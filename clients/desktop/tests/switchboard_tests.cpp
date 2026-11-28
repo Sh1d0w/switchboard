@@ -275,6 +275,15 @@ private slots:
         QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
     }
 
+    // A helper started with the user's push/PR permission says so on its card.
+    void helperCardShowsPassedOnGrant() {
+        ChatModel m;
+        m.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "integrator"}, {"grant", QVariantMap{{"push", true}, {"pr", true}}}}));
+        m.apply(ev(2, "subagent_started", {{"child", "th_3"}, {"role", "tester"}, {"grant", QVariantMap{{"push", false}, {"pr", false}}}}));
+        QCOMPARE(m.items()[0].meta.value("grant").toString(), QString("push, PR"));
+        QVERIFY(!m.items()[1].meta.contains("grant"));
+    }
+
     // Done shows on the helper's card in the parent, and as a line in the helper's own chat.
     void chatDoneUpdatesTheCard() {
         ChatModel parent;
