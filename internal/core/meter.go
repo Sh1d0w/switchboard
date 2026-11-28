@@ -10,9 +10,9 @@ import (
 )
 
 // tokenUsage is one model response's tokens: input not served from cache, cache reads,
-// cache writes, and output (reasoning included).
+// cache writes, and output (reasoning included; reasoning alone, when the vendor says).
 type tokenUsage struct {
-	input, cached, cacheWrite, output int64
+	input, cached, cacheWrite, output, reasoning int64
 }
 
 // meter passes a model response through unchanged while reading the vendor's usage report
@@ -36,16 +36,21 @@ type meter struct {
 
 // timing is when a stream's request started and its first and last output tokens arrived
 // (text, reasoning or a tool call: not the role chunk a server may send before prefill),
-// and how many events carried output, to count tokens by when a vendor reports no usage.
+// how many events carried output, and whether any carried reasoning (a vendor may count
+// reasoning it never streams). A plain response's first token is its first byte.
 type timing struct {
 	start, first, last time.Time
 	chunks             int64
+	reasoning          bool
 }
 
 const meterBodyCap = 4 << 20
 
 func (m *meter) Read(p []byte) (int, error) {
 	n, err := m.ReadCloser.Read(p)
+	if n > 0 && !m.sse && m.t.first.IsZero() {
+		m.t.first = m.now()
+	}
 	m.feed(p[:n])
 	if err == io.EOF {
 		m.finish()
@@ -96,13 +101,14 @@ func (m *meter) parse(b []byte) {
 		if m.captureText && m.text.Len() < 256<<10 {
 			m.text.WriteString(modelText(v, m.sse))
 		}
-		if m.sse && hasOutput(v) {
+		if out, reasoning := streamed(v); m.sse && out {
 			now := m.now()
 			if m.t.first.IsZero() {
 				m.t.first = now
 			}
 			m.t.last = now
 			m.t.chunks++
+			m.t.reasoning = m.t.reasoning || reasoning
 		}
 	}
 }
@@ -114,31 +120,42 @@ func (m *meter) now() time.Time {
 	return time.Now()
 }
 
-// hasOutput is whether a stream event carries tokens the model wrote: text, reasoning or a
-// tool call's arguments, in any of the vendors' formats.
-func hasOutput(v any) bool {
+// streamed is whether a stream event carries tokens the model wrote (text, reasoning or a
+// tool call's arguments, in any of the vendors' formats), and whether they're reasoning.
+func streamed(v any) (out, reasoning bool) {
 	x, _ := v.(map[string]any)
 	list := func(v any) []any { l, _ := v.([]any); return l }
 	obj := func(v any) map[string]any { o, _ := v.(map[string]any); return o }
+	str := func(v any) bool { s, _ := v.(string); return s != "" }
 	for _, c := range list(x["choices"]) { // OpenAI-style chat completions
 		d := obj(obj(c)["delta"])
-		for _, k := range []string{"content", "reasoning_content", "reasoning", "refusal"} {
-			if s, _ := d[k].(string); s != "" {
-				return true
-			}
+		if str(d["reasoning_content"]) || str(d["reasoning"]) {
+			return true, true
 		}
-		if len(list(d["tool_calls"])) > 0 {
-			return true
+		if str(d["content"]) || str(d["refusal"]) || len(list(d["tool_calls"])) > 0 {
+			return true, false
+		}
+		for _, p := range list(d["content"]) { // Mistral: a list of text and thinking parts
+			if obj(p)["type"] == "thinking" {
+				return true, true
+			}
+			out = out || str(obj(p)["text"])
 		}
 	}
 	for _, c := range list(x["candidates"]) { // Google
-		if len(list(obj(obj(c)["content"])["parts"])) > 0 {
-			return true
+		for _, p := range list(obj(obj(c)["content"])["parts"]) {
+			if str(obj(p)["text"]) || obj(p)["functionCall"] != nil {
+				out, reasoning = true, reasoning || obj(p)["thought"] == true
+			}
 		}
 	}
-	typ, _ := x["type"].(string)
-	return typ == "content_block_delta" || // Anthropic
-		strings.HasPrefix(typ, "response.") && strings.HasSuffix(typ, ".delta") // OpenAI Responses
+	switch typ, _ := x["type"].(string); {
+	case typ == "content_block_delta": // Anthropic
+		return true, obj(x["delta"])["type"] == "thinking_delta"
+	case strings.HasPrefix(typ, "response.") && strings.HasSuffix(typ, ".delta"): // OpenAI Responses
+		return true, strings.Contains(typ, "reasoning")
+	}
+	return out, reasoning
 }
 
 // modelText is the text a model wrote in one response (or, streaming, one event), in any
@@ -219,14 +236,17 @@ func (m *meter) take(u map[string]any) {
 	up(&m.raw.cached, num(u["cache_read_input_tokens"]))
 	up(&m.raw.cacheWrite, num(u["cache_creation_input_tokens"]))
 	up(&m.raw.cached, num(sub("input_tokens_details", "cached_tokens")))
+	up(&m.raw.reasoning, num(sub("output_tokens_details", "reasoning_tokens")))
 	// OpenAI Chat Completions and compatible servers
 	up(&m.raw.input, num(u["prompt_tokens"]))
 	up(&m.raw.output, num(u["completion_tokens"]))
 	up(&m.raw.cached, num(sub("prompt_tokens_details", "cached_tokens")))
+	up(&m.raw.reasoning, num(sub("completion_tokens_details", "reasoning_tokens")))
 	// Google
 	up(&m.raw.input, num(u["promptTokenCount"]))
 	up(&m.raw.output, num(u["candidatesTokenCount"])+num(u["thoughtsTokenCount"]))
 	up(&m.raw.cached, num(u["cachedContentTokenCount"]))
+	up(&m.raw.reasoning, num(u["thoughtsTokenCount"]))
 }
 
 func (m *meter) finish() {
