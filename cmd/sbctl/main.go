@@ -177,12 +177,13 @@ func run(cmd string, args []string) error {
 		model := fs.String("model", "", "")
 		title := fs.String("title", "", "")
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi // (repeatable: --allow push --allow pr)
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "chat new <project-id> [message]"); err != nil {
+		if err := need(pos, 1, "chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]"); err != nil {
 			return err
 		}
-		grant, err := grantOf(*allow)
+		grant, err := grantOf(allow.String())
 		if err != nil {
 			return err
 		}
@@ -204,12 +205,13 @@ func run(cmd string, args []string) error {
 	case "send":
 		fs := flag.NewFlagSet("send", flag.ExitOnError)
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args)
 		if err := need(pos, 2, "send <chat-id> <message> [--wait] [--allow push,pr]"); err != nil {
 			return err
 		}
-		grant, err := grantOf(*allow)
+		grant, err := grantOf(allow.String())
 		if err != nil {
 			return err
 		}
