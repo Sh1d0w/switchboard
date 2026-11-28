@@ -43,7 +43,8 @@ Item {
         width: msg.colW
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, agent: agentC,
-            system: systemC, media: mediaC, artifact: artifactC, question: questionC, error: errorC
+            system: systemC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
+            approval: approvalC, git: gitC
         })[msg.kind] || systemC
     }
 
@@ -450,6 +451,100 @@ Item {
                     PrimaryButton { text: qsTr("Answer"); enabled: ans.text.trim() !== ""; onClicked: backend.answer(msg.meta.id, ans.text) }
                 }
             }
+        }
+    }
+
+    // ---- approval: the agent wants to push or open a PR without the user's go-ahead ----
+    Component {
+        id: approvalC
+        Rectangle {
+            readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            readonly property bool isPR: msg.meta.action === "open_pull_request"
+            implicitHeight: acol2.implicitHeight + 26
+            radius: Math.max(Ui.radius, 12)
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.09 : 0.04)
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.5 : 0.2)
+            Behavior on color { ColorAnimation { duration: Ui.normal } }
+            ColumnLayout {
+                id: acol2
+                x: 16; y: 13
+                width: parent.width - 32
+                spacing: 8
+                RowLayout {
+                    spacing: 8
+                    Text { text: "⇡"; color: Ui.warn; font.pixelSize: Ui.fontLarge; font.bold: true }
+                    Text {
+                        text: isPR ? qsTr("The agent wants to open a pull request") : qsTr("The agent wants to push")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    textFormat: Text.PlainText // agent-written
+                    text: isPR ? qsTr("“%1” from %2 in %3").arg(msg.meta.title || "").arg(msg.meta.chat_branch || "").arg(msg.meta.repo || "")
+                               : qsTr("Branch %1 of %2 to its remote%3").arg(msg.meta.chat_branch || "").arg(msg.meta.repo || "")
+                                     .arg(msg.meta.branch ? qsTr(" as %1").arg(msg.meta.branch) : "")
+                }
+                Text {
+                    visible: !!msg.meta.commit
+                    text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((msg.meta.commit || "").slice(0, 12))
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.family: Ui.mono
+                }
+                RowLayout {
+                    visible: pending
+                    spacing: 8
+                    PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
+                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(msg.meta.id, "deny") }
+                    Text { text: qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this."); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6 }
+                }
+                Text {
+                    visible: !pending
+                    text: msg.status === "approved" ? qsTr("✓ Approved") : msg.status === "declined" ? qsTr("✕ Declined") : qsTr("Answered")
+                    color: msg.status === "approved" ? Ui.ok : Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
+    // ---- pushed branch / opened PR ----
+    Component {
+        id: gitC
+        Rectangle {
+            implicitHeight: 56
+            radius: Math.max(Ui.radius, 12)
+            color: gHover.hovered ? Ui.raised : Ui.surface
+            border.color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, gHover.hovered ? 0.6 : 0.35)
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 12
+                Rectangle {
+                    implicitWidth: 32; implicitHeight: 32; radius: 9
+                    color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.15)
+                    Text { anchors.centerIn: parent; text: msg.meta.number ? "⇄" : "⇡"; color: Ui.ok; font.pixelSize: 16; font.bold: true }
+                }
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                    Text {
+                        width: parent.width
+                        text: msg.text || (msg.meta.url || "")
+                        textFormat: Text.PlainText
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight
+                    }
+                }
+                Text { visible: !!msg.meta.url; text: qsTr("Open ↗"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+            }
+            HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            TapHandler { onTapped: if (msg.meta.url) backend.openLink(msg.meta.url) }
         }
     }
 

@@ -239,6 +239,29 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
         it.meta = {{"icon", "handoff"}};
+    } else if (type == "approval") {
+        it.kind = "approval";
+        it.key = text("id");
+        it.status = "pending";
+        it.meta = p;
+    } else if (type == "approval_resolved") {
+        const int row = find("approval", text("id"));
+        if (row < 0)
+            return false;
+        m_items[row].status = p.value("approved").toBool() ? "approved" : "declined";
+        update(row, live);
+        return true;
+    } else if (type == "pushed") {
+        it.kind = "git";
+        it.title = tr("Pushed %1 to %2").arg(text("branch"), text("repo"));
+        it.meta = p;
+    } else if (type == "pull_request") {
+        it.kind = "git";
+        const QString word = text("kind") == "merge_request" ? tr("merge request") : tr("pull request");
+        it.title = p.value("exists").toBool() ? tr("Updated %1 #%2").arg(word).arg(p.value("number").toInt())
+                                              : tr("Opened %1 #%2").arg(word).arg(p.value("number").toInt());
+        it.text = text("title");
+        it.meta = p;
     } else if (type == "runner" && text("state") == "fresh_session") {
         it.kind = "system";
         it.title = tr("The agent's session couldn't be restored; it continues from a summary of this chat.");

@@ -347,10 +347,11 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
 
 // ---------- actions ----------
 
-void Backend::sendMessage(const QString &text) {
+void Backend::sendMessage(const QString &text, bool push, bool pr) {
     if (m_threadId.isEmpty() || text.trimmed().isEmpty())
         return;
-    call("POST", "/threads/" + m_threadId + "/messages", QVariantMap{{"text", text}}, [this, text](const QString &err, const QVariant &) {
+    const QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
+    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text](const QString &err, const QVariant &) {
         if (!err.isEmpty())
             emit messageFailed(text, err);
     });
@@ -685,7 +686,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             m_buildLogTimer.start();
     } else if (type == "build") {
         loadProject();
-    } else if (type == "question" || type == "answer") {
+    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved") {
         loadInbox();
     } else if (type == "artifact") {
         loadArtifacts();

@@ -16,6 +16,15 @@ Rectangle {
     readonly property bool isHelper: (t.parent_id || "") !== ""
     readonly property bool working: t.status === "running" || t.status === "starting"
 
+    // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
+    // the composer offers the permission as chips; it is only given when the user clicks
+    // them (words alone never grant anything: "don't push yet" mentions push too).
+    readonly property bool mentionsGit: /\b(push|publish|pull request|merge request)\b/i.test(input.text) || /\b(PR|MR)s?\b/.test(input.text)
+    property bool grantPush: false
+    property bool grantPR: false
+    function resetGrants() { grantPush = false; grantPR = false }
+    Connections { target: backend; function onThreadSelected() { pane.resetGrants() } }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -299,6 +308,29 @@ Rectangle {
                     anchors.bottomMargin: 8
                     height: 36
                     spacing: 8
+                    Row {
+                        spacing: 6
+                        visible: pane.mentionsGit || pane.grantPush || pane.grantPR
+                        opacity: visible ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                        Text { text: qsTr("Allow:"); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
+                        Repeater {
+                            model: [{ k: "push", t: qsTr("push") }, { k: "pr", t: qsTr("open PR/MR") }]
+                            delegate: Chip {
+                                required property var modelData
+                                readonly property bool on: modelData.k === "push" ? pane.grantPush : pane.grantPR
+                                text: (on ? "✓ " : "") + modelData.t
+                                filled: on
+                                tint: on ? Ui.ok : Ui.muted
+                                clickable: true
+                                implicitHeight: 24
+                                onClicked: {
+                                    if (modelData.k === "push") pane.grantPush = !on
+                                    else { pane.grantPR = !on; if (!on) pane.grantPush = true } // a PR needs a push
+                                }
+                            }
+                        }
+                    }
                     Text {
                         Layout.fillWidth: true
                         text: qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
@@ -327,8 +359,9 @@ Rectangle {
         const text = input.text.trim()
         if (text === "")
             return
-        backend.sendMessage(text)
+        backend.sendMessage(text, grantPush, grantPR)
         input.text = ""
+        resetGrants()
         list.atEnd = true
     }
 

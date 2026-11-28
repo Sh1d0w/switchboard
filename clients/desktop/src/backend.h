@@ -77,7 +77,8 @@ public:
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
-    Q_INVOKABLE void sendMessage(const QString &text);
+    // push/pr: permission given by this message ("push it", "open a PR").
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);

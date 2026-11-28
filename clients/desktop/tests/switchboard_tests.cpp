@@ -95,6 +95,18 @@ private slots:
         QVERIFY(!m.items()[0].streaming);
     }
 
+    void approvalResolvesInPlace() {
+        ChatModel m;
+        m.apply(ev(1, "approval", {{"id", "ib_1"}, {"action", "push_branch"}, {"repo", "app"}}));
+        m.apply(ev(2, "approval_resolved", {{"id", "ib_1"}, {"approved", true}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].status, QString("approved"));
+        m.apply(ev(3, "pull_request", {{"number", 7}, {"kind", "pull_request"}, {"url", "https://x/7"}, {"title", "T"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[1].kind, QString("git"));
+        QVERIFY(m.items()[1].title.contains("#7"));
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
