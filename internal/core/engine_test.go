@@ -146,3 +146,38 @@ func TestTitlesArePlainText(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestSchedules(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "s", DefaultModel: "pv_none/m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SaveSchedule(&store.Schedule{ProjectID: p.ID, Name: "deps", Cron: "0 3 *", Task: "x"}); err == nil {
+		t.Error("bad timetable accepted")
+	}
+	x := &store.Schedule{ProjectID: p.ID, Name: " Nightly deps ", Cron: "0  3 * * *", Task: "Update dependencies", Enabled: true}
+	if err := e.SaveSchedule(x); err != nil {
+		t.Fatal(err)
+	}
+	if x.Name != "Nightly deps" || x.Cron != "0 3 * * *" {
+		t.Errorf("not normalised: %+v", x)
+	}
+	xs, _ := e.Schedules(p.ID)
+	if len(xs) != 1 || xs[0].Next == 0 {
+		t.Fatalf("schedules %+v", xs)
+	}
+	child, err := e.RunSchedule(x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child.Kind != "sub" || child.ParentID == "" {
+		t.Errorf("child %+v", child)
+	}
+	if cur, _ := e.st.Thread(child.ID); !strings.HasPrefix(cur.Title, "Nightly deps · ") {
+		t.Errorf("title %q", cur.Title)
+	}
+	if got, _ := e.st.Schedule(x.ID); got.LastThread != child.ID || got.LastRun == 0 || got.LastError != "" {
+		t.Errorf("run not recorded: %+v", got)
+	}
+}

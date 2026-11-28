@@ -16,6 +16,23 @@ Sheet {
     subtitle: editing ? "" : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.")
 
     ListModel { id: repoRows }
+    property var schedules: []
+    function loadSchedules() {
+        if (!editing) { schedules = []; return }
+        backend.request("GET", "/projects/" + backend.projectId + "/schedules", null, (e, r) => dlg.schedules = e ? [] : r)
+    }
+    // A timetable in words, for the common shapes; anything else shows as cron.
+    function describe(cron) {
+        const f = cron.split(" ")
+        const at = /^\d+$/.test(f[0]) && /^\d+$/.test(f[1]) ? ("0" + f[1]).slice(-2) + ":" + ("0" + f[0]).slice(-2) : ""
+        if (at && f[2] === "*" && f[3] === "*") {
+            if (f[4] === "*") return qsTr("Every day at %1").arg(at)
+            if (f[4] === "1-5") return qsTr("Weekdays at %1").arg(at)
+            if (/^[0-7]$/.test(f[4])) return qsTr("Every %1 at %2").arg(Qt.locale().dayName(Number(f[4]) % 7)).arg(at)
+        }
+        if (cron === "0 * * * *") return qsTr("Every hour")
+        return cron
+    }
     property string network: "open"
     property var allow: []
 
@@ -34,6 +51,7 @@ Sheet {
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
+        loadSchedules()
         open()
     }
 
@@ -269,6 +287,93 @@ Sheet {
         Layout.fillWidth: true
         model: backend.models.map(m => backend.modelLabel(m.id))
         Material.roundedScale: theme.radius
+    }
+
+    FieldLabel { text: qsTr("SCHEDULED RUNS"); visible: dlg.editing }
+    Text {
+        visible: dlg.editing
+        Layout.fillWidth: true
+        text: qsTr("A helper starts with the task at these times, in its own container and branch, and reports to the project's chat. Times are the server's.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    Repeater {
+        model: dlg.editing ? dlg.schedules : []
+        delegate: RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: 8
+            Switch {
+                checked: modelData.enabled
+                onToggled: backend.request("PUT", "/schedules/" + modelData.id, { name: modelData.name, cron: modelData.cron, task: modelData.task, enabled: checked },
+                                           (e) => { dlg.err = e || ""; dlg.loadSchedules() })
+            }
+            Column {
+                Layout.fillWidth: true
+                Text { width: parent.width; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
+                Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    color: modelData.last_error ? Ui.bad : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    text: dlg.describe(modelData.cron)
+                          + (modelData.enabled && modelData.next ? qsTr(" · next %1").arg(new Date(modelData.next).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
+                          + (modelData.last_error ? qsTr(" · last run failed: %1").arg(modelData.last_error) : "")
+                }
+            }
+            PrimaryButton {
+                text: qsTr("Run now"); quiet: true
+                onClicked: backend.request("POST", "/schedules/" + modelData.id + "/run", null, (e) => { dlg.err = e || ""; dlg.loadSchedules() })
+            }
+            IconButton { glyph: "✕"; tip: qsTr("Delete schedule"); onClicked: backend.request("DELETE", "/schedules/" + modelData.id, null, () => dlg.loadSchedules()) }
+        }
+    }
+    RowLayout {
+        visible: dlg.editing
+        Layout.fillWidth: true
+        spacing: 8
+        TextField { id: schName; Layout.preferredWidth: 160; placeholderText: qsTr("Name"); Material.roundedScale: theme.radius }
+        ComboBox {
+            id: schWhen
+            Layout.preferredWidth: 150
+            model: [qsTr("Every day"), qsTr("Weekdays"), qsTr("Every Monday"), qsTr("Every hour"), qsTr("Custom (cron)")]
+            Material.roundedScale: theme.radius
+        }
+        TextField {
+            id: schAt
+            visible: schWhen.currentIndex < 3
+            Layout.preferredWidth: 80
+            text: "03:00"
+            inputMask: "99:99"
+            Material.roundedScale: theme.radius
+        }
+        TextField {
+            id: schCron
+            visible: schWhen.currentIndex === 4
+            Layout.fillWidth: true
+            placeholderText: "0 3 * * *"
+            font.family: Ui.mono
+            Material.roundedScale: theme.radius
+        }
+        Item { visible: schWhen.currentIndex !== 4; Layout.fillWidth: true }
+    }
+    RowLayout {
+        visible: dlg.editing
+        Layout.fillWidth: true
+        spacing: 8
+        CodeArea { id: schTask; Layout.fillWidth: true; rows: 2; placeholder: qsTr("Task, e.g. Update dependencies, run the tests and open a PR if they pass.") }
+        PrimaryButton {
+            text: qsTr("Add schedule"); quiet: true
+            enabled: schName.text.trim() !== "" && schTask.text.trim() !== ""
+            onClicked: {
+                const hm = schAt.text.split(":"), h = Number(hm[0]), m = Number(hm[1])
+                if (schWhen.currentIndex < 3 && !(h >= 0 && h < 24 && m >= 0 && m < 60)) { dlg.err = qsTr("Enter a time like 03:00"); return }
+                const cron = [m + " " + h + " * * *", m + " " + h + " * * 1-5", m + " " + h + " * * 1", "0 * * * *", schCron.text][schWhen.currentIndex]
+                backend.request("POST", "/projects/" + backend.projectId + "/schedules", { name: schName.text, cron: cron, task: schTask.text, enabled: true }, (e) => {
+                    dlg.err = e || ""
+                    if (!e) { schName.text = ""; schTask.text = ""; schCron.text = ""; dlg.loadSchedules() }
+                })
+            }
+        }
     }
 
     Text { visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }

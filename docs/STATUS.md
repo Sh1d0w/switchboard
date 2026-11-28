@@ -102,7 +102,7 @@ were not re-reviewed.
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
 - Approvals exist for pushes and PRs; inside the container everything is allowed (no "ask" mode).
 - Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
-  Android, vector memory search, scheduled runs.
+  Android, vector memory search.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
   key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
