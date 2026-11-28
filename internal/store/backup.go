@@ -105,8 +105,9 @@ func (c Counts) Empty() bool {
 // the backup was taken survives (its container, workspace, home and agent session aren't
 // in a backup), so chats come back stopped, their agent sessions forgotten, messages being
 // handed over queued again, push permissions ended, and approvals bound to commits staged
-// for pushing (not in a backup) denied. Scheduled backups wait until the user resumes them,
-// so a test restore never prunes the backups of the server it came from.
+// for pushing (not in a backup) denied. Scheduled backups and automations wait until the
+// user resumes them, so a test restore never prunes the backups of the server it came from
+// or runs its automations a second time.
 func (s *Store) PrepareRestored() error {
 	if err := s.stopRestored(); err != nil {
 		return fmt.Errorf("preparing the restored database: %w", err)
@@ -138,6 +139,14 @@ func (s *Store) stopRestored() error {
 		{`UPDATE mailbox SET delivered=0 WHERE delivered=?`, []any{mailInFlight}},
 		{`DELETE FROM grants`, nil},
 		{`UPDATE inbox SET answer='deny', answered=? WHERE answered=0 AND kind='approval'`, []any{now()}},
+		// automations wait until the user switches them back on (the server the backup came
+		// from may still run them), and the user is told; runs that were going are over
+		{`INSERT OR REPLACE INTO inbox(id,project_id,thread_id,kind,body,created) SELECT 'ib_restored_' || project_id, project_id, '', 'automation',
+			json_object('action','automations_paused','name','','count',COUNT(*),
+				'error','Restored from a backup: this project''s automations are paused. Switch them back on when this is the server to keep.'), ?
+			FROM schedules WHERE enabled=1 GROUP BY project_id`, []any{now()}},
+		{`UPDATE schedules SET enabled=0 WHERE enabled=1`, nil},
+		{`UPDATE automation_runs SET status='stopped', ended=?, error='the server was restored from a backup' WHERE status IN ('starting','running','needs_you')`, []any{now()}},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {
 			return err

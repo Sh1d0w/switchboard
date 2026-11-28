@@ -80,7 +80,9 @@ func populate(t *testing.T, e *Engine, st *store.Store) populated {
 	p.project = pr.ID
 	_ = st.PutSecret(pr.ID, "TOKEN", "hunter2-project-secret", "chat")
 	_ = st.PutConnection(&store.Connection{Kind: "gitlab", Name: "GitLab", BaseURL: "https://gitlab.com", Account: "me", Secret: json.RawMessage(`{"token":"glpat-secret"}`)})
-	_ = st.PutSchedule(&store.Schedule{ProjectID: pr.ID, Name: "nightly", Cron: "0 3 * * *", Task: "run the tests", Enabled: true})
+	nightly := &store.Automation{ProjectID: pr.ID, Name: "nightly", Cron: "0 3 * * *", TZ: "UTC", Task: "run the tests", Mode: "helper", Notify: "attention", After: "archive", CreatedBy: "user", Enabled: true}
+	_ = st.CreateAutomation(nightly)
+	_ = st.AddRun(&store.AutomationRun{AutomationID: nightly.ID, ProjectID: pr.ID, Trigger: "schedule", Status: "done", Ended: 1})
 	_, tok, err := st.CreateMachine("gpu-box", []string{"gpu"}, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -210,8 +212,20 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	} else if c, _ := st2.Connection(cs[0].ID); !strings.Contains(string(c.Secret), "glpat-secret") {
 		t.Fatal("connection secret")
 	}
-	if ss, _ := st2.Schedules(p.project); len(ss) != 1 || ss[0].Task != "run the tests" {
-		t.Fatal("schedules")
+	// automations and their run history come back, the automations paused (a test restore
+	// mustn't run them twice), with a notice in the inbox
+	if ss, _ := st2.Automations(p.project); len(ss) != 1 || ss[0].Task != "run the tests" || ss[0].Enabled {
+		t.Fatalf("automations %+v", ss)
+	} else if runs, _ := st2.Runs(ss[0].ID, 0); len(runs) != 1 || runs[0].Status != "done" {
+		t.Fatalf("automation runs %+v", runs)
+	}
+	notice := false
+	its, _ := st2.Inbox(true)
+	for _, it := range its {
+		notice = notice || (it.Kind == "automation" && strings.Contains(it.Body, "automations_paused"))
+	}
+	if !notice {
+		t.Fatal("no notice that automations were paused")
 	}
 	if m, err := st2.MachineByToken(p.token); err != nil || m.Name != "gpu-box" {
 		t.Fatalf("machine token: %v", err) // machines reconnect with their tokens
@@ -237,8 +251,8 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if n, _ := st2.PendingMail(p.chat); n != 1 {
 		t.Fatal("mail")
 	}
-	if items, _ := st2.Inbox(true); len(items) != 0 {
-		t.Fatal("pending approval survived")
+	if items, _ := st2.Inbox(true); len(items) != 1 || items[0].Kind != "automation" { // (the paused automations' notice)
+		t.Fatalf("pending approval survived: %+v", items)
 	}
 	// backups: same destination and key, paused
 	c, _ := st2.BackupConfig()

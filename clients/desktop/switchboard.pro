@@ -22,6 +22,7 @@ HEADERS += \
     src/markdown.h \
     src/netguard.h \
     src/previewsandbox.h \
+    src/schedule.h \
     src/threadmodel.h \
     src/theme.h \
     src/translator.h
@@ -37,6 +38,7 @@ SOURCES += \
     src/diffmodel.cpp \
     src/markdown.cpp \
     src/previewsandbox.cpp \
+    src/schedule.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
     src/translator.cpp

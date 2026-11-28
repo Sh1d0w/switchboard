@@ -100,8 +100,12 @@ sbctl — Switchboard from the terminal
 
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
-  sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
-  sbctl schedule list <project> | run <id> | rm <id>
+  sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
+                     [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
+                     [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
+  sbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
+  sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
+  sbctl schedule add|list|run|rm …                   (older form of automation)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
   sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
   sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
@@ -876,7 +880,36 @@ gone.
 sbctl artifact rm "$AR1" "$AR2"
 ```
 
-## Schedules
+## Automations
+
+An automation starts an agent with instructions on a timetable; see [Automations](../concepts/automations.md).
+
+### sbctl automation add
+
+```
+sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") [options] "instructions"
+```
+
+Options: `--tz Europe/Berlin` (default this computer's zone), `--repo NAME` (repeat; default all), `--model ID`, `--mode helper|chat`, `--notify never|attention|always`, `--after archive|keep`, `--allow-push`, `--allow-pr`, `--paused`. `--cron` is read in the time zone; `--once` is a local date and time there. Prints `automation ID added: <timetable in words>`.
+
+### sbctl automation set
+
+```
+sbctl automation set <id> [--name N] [--cron C | --once T] [--task "instructions"] [options]
+```
+
+Changes only the flags given, and prints the timetable and the new revision.
+
+### sbctl automation list, runs, preview
+
+`list [project]` prints one line per automation (id, on or paused, name, timetable, next run) and its last run. `runs <id>` prints its run history. `preview (--cron C | --once T) [--tz Z]` prints a timetable in words and its next three runs, or what's wrong with it.
+
+### sbctl automation pause, resume, run, rm
+
+Switch it off or on, start a run now (prints the run's chat), or delete it with its history.
+
+### sbctl schedule (older form)
+
 
 A schedule starts a helper under the project's main chat at set times. The helper does the task,
 reports back and is archived like any helper.
@@ -1097,6 +1130,13 @@ Every command the program dispatches, with the REST call it makes:
 | `artifacts` | `GET /api/v1/projects/{id}/artifacts` |
 | `artifact` | `GET /api/v1/artifacts/{id}` |
 | `artifact rm` | `DELETE /api/v1/artifacts/{id}` |
+| `automation list` | `GET /api/v1/automations[?project=]` |
+| `automation add` | `POST /api/v1/automations` |
+| `automation set`, `pause`, `resume` | `PATCH /api/v1/automations/{id}` |
+| `automation run` | `POST /api/v1/automations/{id}/run` |
+| `automation runs` | `GET /api/v1/automations/{id}/runs` |
+| `automation rm` | `DELETE /api/v1/automations/{id}` |
+| `automation preview` | `POST /api/v1/automations/preview` |
 | `schedule add` | `POST /api/v1/projects/{id}/schedules` |
 | `schedule list` | `GET /api/v1/projects/{id}/schedules` |
 | `schedule run` | `POST /api/v1/schedules/{id}/run` |

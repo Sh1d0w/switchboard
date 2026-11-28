@@ -48,6 +48,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
+    // Every project's automations (GET /automations), kept live from `automation` events,
+    // and the server's own time zone (what an automation without one runs in).
+    Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
+    Q_PROPERTY(QString serverTz READ serverTz NOTIFY automationsChanged)
     Q_PROPERTY(QString buildLog READ buildLog NOTIFY buildLogChanged)
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
     // GET /backup: settings (never the secret or key), status, job, warning (Settings → Backups)
@@ -82,6 +86,8 @@ public:
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
     QVariantMap artifact() const { return m_artifact; }
+    QVariantList automations() const { return m_automations; }
+    QString serverTz() const { return m_serverTz; }
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
     QVariantMap backup() const { return m_backup; }
@@ -217,8 +223,26 @@ public:
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
     Q_INVOKABLE void loadMachines();
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
+    // ---- automations ----
+    Q_INVOKABLE void loadAutomations();
+    Q_INVOKABLE QVariantMap automation(const QString &id) const;
+    // the automation that started a chat ("" when none did)
+    Q_INVOKABLE QString threadAutomation(const QString &threadId) const;
+    // Opens the Automations popup on one (or on the list, for ""); from chats, the inbox,
+    // the sidebar and project settings.
+    Q_INVOKABLE void openAutomation(const QString &id) { emit automationRequested(id, {}); }
+    // the Automations popup on one project's list
+    Q_INVOKABLE void openAutomationsFor(const QString &projectId) { emit automationRequested({}, {{"project_id", projectId}}); }
+    // "Review in editor" on an agent's proposal: the popup opens it as an unsaved draft.
+    Q_INVOKABLE void reviewAutomation(const QVariantMap &approval) { emit automationRequested(approval.value("automation_id").toString(), approval); }
+    // What a toast says for an `automation` event whose notify is set ("" for none).
+    static QString automationToast(const QVariantMap &payload);
+    // Applies one `automation` event's payload to the list (tests call it directly).
+    void applyAutomation(const QVariantMap &payload);
     // Generic call for dialogs: callback(error, data).
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
+    Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
 
 signals:
     void connectedChanged();
@@ -252,6 +276,10 @@ signals:
     void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);
+    void automationsChanged();
+    // an automation changed or one of its runs moved on (the popup reloads its runs)
+    void automationEvent(const QString &id, const QString &action);
+    void automationRequested(const QString &id, const QVariantMap &approval);
     // a chat's review comments changed (a review sent, a reply, re-anchored): the diff reloads them
     void reviewEvent(const QString &threadId, const QString &type);
 
@@ -301,6 +329,8 @@ private:
     bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantMap m_stats;
     QVariantMap m_artifact;
+    QVariantList m_automations;
+    QString m_serverTz;
     QVariantList m_connections;
     QVariantMap m_backup;
     QTimer m_backupTimer;

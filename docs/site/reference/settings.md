@@ -130,7 +130,7 @@ Open **Project settings** from the gear in the project chat's header. With `sbct
 | Allowlist | `allow` | none | Network → Allowlist | `--allow host,*.host,@npm` |
 | Default model | `default_model` | the first model that can use tools | Default model | `--model ID` |
 | Fallback model | `fallback_model` | empty (wait and retry) | When its provider keeps limiting requests | `--fallback-model ID` |
-| Scheduled runs | separate route | none | Scheduled runs (only when editing) | `sbctl schedule add` |
+| Automations | separate routes | none | Automations (Ctrl+Shift+T; a link row in project settings) | `sbctl automation add` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
@@ -236,17 +236,17 @@ The fallback model is used when a chat's provider keeps limiting requests: a wai
 
 <!-- source: internal/api/api.go:874-881, internal/core/usage.go:39-70, clients/desktop/src/ProjectDialog.qml:379-389 -->
 
-### Scheduled runs
+### Automations
 
-A schedule starts a helper under the project's main chat with a task, at times given by a five-field cron expression in the server's time zone. Each run gets its own container and branch and reports to the main chat. A schedule has a `name`, a `cron` and a `task`, and is `enabled` or not. A time missed while the server was off runs once when it starts again. A run that fails to start is retried every 5 minutes.
+Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), as a helper under the main chat or a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings show a summary row that opens it.
 
 ```bash
-sbctl schedule add pj_abc --name nightly --cron "0 3 * * *" "Update dependencies, run the tests and open a PR if they pass."
+sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
 ```
 
-Through the API, send `"enabled": true` when you create a schedule: the field defaults to `false` when you leave it out. The app and `sbctl` always send it.
+Schedules made before keep running as they did (helper, server time, every repository).
 
-<!-- source: internal/core/schedules.go:13-108, internal/store/store.go:763-776, internal/api/api.go:293-324, cmd/sbctl/main.go:393, clients/desktop/src/ProjectDialog.qml:392-472 -->
+<!-- source: internal/core/automations.go, internal/store/automations.go, internal/api/automations.go, cmd/sbctl/automation.go -->
 
 ### Skills
 
@@ -351,7 +351,7 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Container security | `--network none`, all capabilities dropped, `no-new-privileges`, runs as your user | `internal/core/runtime.go:445-451` |
 | Push and pull-request permission from your message | the turn it started, and 2 hours at most; a message that waited longer than 2 hours carries none | `internal/store/store.go:1418-1424` |
 | Ask mode: unanswered approval denied after | 30 minutes | `internal/core/permissions.go:16` |
-| Scheduled runs checked every | 20 seconds; a failed start is retried every 5 minutes | `internal/core/schedules.go:75-108` |
+| Automations checked every | 20 seconds; a failed start is retried every 5 minutes; at most one run every 15 minutes; 50 runs kept | `internal/core/automations.go`, `internal/core/timetable.go` |
 | Model request size | 32 MB at most | `internal/core/net.go:348` |
 | Host git operations time out after | 10 minutes | `internal/core/env.go:44-47` |
 

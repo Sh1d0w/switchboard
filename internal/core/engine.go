@@ -53,10 +53,11 @@ type Engine struct {
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
-	statsMu       sync.Mutex
-	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
-	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
-	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
+	statsMu     sync.Mutex
+	stats       map[string]ChatStats // thread id -> its context and speed (stats.go)
+	permissions sync.Map             // inbox item id -> *pendingPermission (permissions.go)
+	retries     sync.Map             // automation id -> no new start before (automations.go)
+	runChats    sync.Map             // chat id -> the automation run it is (automations.go)
 
 	tidyRetry sync.Map // project id -> no automatic memory tidy before (memtidy.go)
 	clock     func() time.Time

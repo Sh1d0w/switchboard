@@ -175,7 +175,7 @@ Rectangle {
         }
     }
 
-    Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible; onActivated: panel.toggleEdit() }
+    Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible && !(panel.Window.window && panel.Window.window.automationsOpen); onActivated: panel.toggleEdit() }
 
     Toast { id: toastHint }
 

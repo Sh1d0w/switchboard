@@ -32,8 +32,12 @@ const usage = `sbctl — Switchboard from the terminal
 
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
-  sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
-  sbctl schedule list <project> | run <id> | rm <id>
+  sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
+                     [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
+                     [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
+  sbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
+  sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
+  sbctl schedule add|list|run|rm …                   (older form of automation)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
   sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
   sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
@@ -137,6 +141,8 @@ func run(cmd string, args []string) error {
 		return machineCmd(args)
 	case "schedule":
 		return scheduleCmd(args)
+	case "automation", "automations":
+		return automationCmd(args)
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
@@ -835,6 +841,16 @@ func render(e event, live bool) {
 		if s("action") == "skill_save" {
 			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
 			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
+			break
+		}
+		if s("action") == "automation_save" {
+			prop, _ := p["proposal"].(map[string]any)
+			str := func(k string) string { v, _ := prop[k].(string); return visible(v) }
+			verb := map[string]string{"create": "create", "edit": "change"}[s("op")]
+			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
 				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
 			}
 			break
