@@ -578,7 +578,6 @@ func hunkStart(h string) (int, int) {
 // lines [Old, Old+OldN) became new lines [New, New+NewN). OldN 0: lines inserted after Old.
 type lineHunk struct{ Old, OldN, New, NewN int }
 
-
 // parseLineMap reads the file and hunk headers of git diff -U0 into path -> hunks. A file
 // is named by its old path (the one a comment made at the old commit uses).
 func parseLineMap(lines []string) map[string][]lineHunk {
