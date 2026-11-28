@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"switchboard/internal/store"
@@ -471,24 +470,21 @@ func (e *Engine) machineKeeps(t *store.Thread) bool {
 }
 
 // removeStrayContainers removes this control plane's chat containers that belong to no
-// chat (deleted while it was down). Only containers labelled as its own: another instance
-// on the same Docker keeps its chats.
+// chat (deleted while it was down). Only its own containers (hostChats: labelled as its own,
+// or from before with its workspace of the chat): another instance on the same Docker keeps
+// its chats.
 func (e *Engine) removeStrayContainers() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := docker(ctx, "ps", "-a", "--filter", "label=switchboard.host="+e.hostLabel(), "--format", `{{.ID}} {{.Label "switchboard.thread"}}`)
+	boxes, err := hostChats(ctx, e.hostLabel(), e.cfg.DataDir, true)
 	if err != nil {
 		return
 	}
-	for _, line := range strings.Split(out, "\n") {
-		cid, id, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if !validThreadID(id) {
-			continue
-		}
-		if _, err := e.st.Thread(id); errors.Is(err, store.ErrNotFound) {
-			_, _ = docker(ctx, "rm", "-f", cid) // (by its id: the name may be another server's)
-			e.removeChatFiles(id)
-			log.Printf("removed the container of a deleted chat (%s)", id)
+	for _, b := range boxes {
+		if _, err := e.st.Thread(b.Thread); errors.Is(err, store.ErrNotFound) {
+			_, _ = docker(ctx, "rm", "-f", b.ID) // (by its id: the name may be another server's)
+			e.removeChatFiles(b.Thread)
+			log.Printf("removed the container of a deleted chat (%s)", b.Thread)
 		}
 	}
 }

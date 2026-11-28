@@ -188,6 +188,7 @@ A pool machine (`switchboardd machine`) keeps the same kind of layout for the ch
 ```text
 ~/.local/share/switchboard-machine/    machine -data
 ├── id                                 this machine's id, from the control plane
+├── instance                           this directory's own id and path (labels the containers)
 ├── machine-id                         shared by the chat containers here
 ├── assets/<version>/                  runner and images (as on the control plane)
 ├── build/<project id>/                last image build of each project
@@ -256,6 +257,6 @@ The packaged app installs the server as `/usr/bin/switchboardd` and `/usr/bin/sb
 Docker keeps a few things of Switchboard's in its own storage. None of them need a backup:
 
 - the base image `switchboard/base:<hash>` and each project's image `switchboard/p-<project id>:<hash>`, rebuilt from the bootstrap script when missing. A project image is labelled `switchboard.host` with the server (or machine) that built it, and older ones that server built are removed after a newer build. Project images built before images carried that label are never pruned automatically; once no chat uses them, remove them with `docker rmi` (`docker images 'switchboard/p-*' --filter dangling=false` lists them; the label column is in `docker inspect`).
-- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project` and `switchboard.host` (`local@<instance>` or `machine:<id>`). When another server's (or machine's) container on the same Docker already has that name, the new one is `sb-<chat id>-<8 hex>`. A server stops, removes or reuses only containers with its own `switchboard.host`.
+- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project` and `switchboard.host` (`local@<instance>`, or `machine:<id>@<instance>` with the instance from the machine's `instance` file, which a copy of its data directory elsewhere makes anew). When another server's (or machine's) container on the same Docker already has that name, the new one is `sb-<chat id>-<8 hex>`. A server or machine stops, removes, counts or reuses only containers with its own `switchboard.host`; one labelled as before instances (`local` or none, or `machine:<id>`) is its own only when it mounts its workspace of that chat (`<data dir>/threads/<chat>/work`), and is then also removed when its chat was deleted. **Limitation:** two servers (or machines) whose data directories have the same path on one Docker (say, in different mount namespaces) can't tell their containers from before apart; give each its own data directory path.
 
 <!-- source: internal/core/images.go:35-65, internal/core/images.go:104-106, internal/core/env.go:96-120, internal/core/runtime.go:121, internal/core/runtime.go:445-449 -->

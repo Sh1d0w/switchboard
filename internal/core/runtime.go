@@ -752,25 +752,20 @@ func (e *Engine) hostLabel() string { return store.LocalMachine + "@" + e.instan
 
 // runningContainers lists the chat containers this control plane runs.
 func (e *Engine) runningContainers(ctx context.Context) (map[string]bool, error) {
-	return runningChats(ctx, e.hostLabel())
+	return runningChats(ctx, e.hostLabel(), e.cfg.DataDir)
 }
 
 // runningChats lists the chat containers a host (a control plane, or a machine agent) runs;
-// containers carry their host in a label. A control plane also counts containers from before
-// it labelled them per instance ("local", or none) as its own while they run (they're never
-// removed as strays: they might be another instance's).
-func runningChats(ctx context.Context, host string) (map[string]bool, error) {
-	out, err := docker(ctx, "ps", "--filter", "label=switchboard=1", "--format", `{{.Label "switchboard.thread"}} {{.Label "switchboard.host"}}`)
+// containers carry their host in a label. One from before hosts labelled them per instance
+// counts as the host's only when it mounts its chat's workspace in dataDir (hostChats).
+func runningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	boxes, err := hostChats(ctx, host, dataDir, false)
 	if err != nil {
 		return nil, err
 	}
-	legacy := strings.HasPrefix(host, store.LocalMachine+"@")
 	running := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		id, h, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if id != "" && (h == host || (legacy && (h == "" || h == store.LocalMachine))) {
-			running[id] = true
-		}
+	for _, b := range boxes {
+		running[b.Thread] = true
 	}
 	return running, nil
 }
@@ -1214,8 +1209,22 @@ func (e *Engine) writeChatConfig(rt *threadRT, p *store.Project, t *store.Thread
 // Exported for the machine agent, which starts chats the same way.
 
 func Docker(ctx context.Context, args ...string) (string, error) { return docker(ctx, args...) }
-func RunningChats(ctx context.Context, host string) (map[string]bool, error) {
-	return runningChats(ctx, host)
+func RunningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	return runningChats(ctx, host, dataDir)
+}
+
+// HostContainers lists host's chat containers, stopped ones too (hostChats): container id ->
+// chat id.
+func HostContainers(ctx context.Context, host, dataDir string) (map[string]string, error) {
+	boxes, err := hostChats(ctx, host, dataDir, true)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, b := range boxes {
+		out[b.ID] = b.Thread
+	}
+	return out, nil
 }
 func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
 	return containerArgs(spec, paths, host, image, uid, gid)

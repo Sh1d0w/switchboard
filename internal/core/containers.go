@@ -42,18 +42,72 @@ func chatBoxes(ctx context.Context, threadID string) ([]chatBox, error) {
 	return boxes, nil
 }
 
-// owns says whether a container is host's. A control plane also owns one from before
-// containers were labelled per instance ("local", or no host) when its /work is this chat's
-// workspace here (work): another control plane's mounts its own data directory.
+// owns says whether a container is host's. A host also owns one labelled as its containers
+// were before (legacyHost) when its /work is this chat's workspace here (work): another
+// control plane's, or a twin machine agent's, mounts its own data directory.
 func owns(ctx context.Context, b chatBox, host, work string) bool {
 	if b.Host == host {
 		return true
 	}
-	if (b.Host != "" && b.Host != store.LocalMachine) || !strings.HasPrefix(host, store.LocalMachine+"@") || work == "" {
+	if !legacyHost(b.Host, host) || work == "" {
 		return false
 	}
 	src, err := docker(ctx, "container", "inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}`, b.ID)
 	return err == nil && src != "" && samePath(src, work)
+}
+
+// legacyHost: label is how host's containers were labelled before hosts were labelled per
+// instance: "local" or none for a control plane ("local@<instance>"), "machine:<id>" for a
+// machine agent ("machine:<id>@<instance>").
+func legacyHost(label, host string) bool {
+	if strings.HasPrefix(host, store.LocalMachine+"@") {
+		return label == "" || label == store.LocalMachine
+	}
+	if id, _, ok := strings.Cut(host, "@"); ok && strings.HasPrefix(host, "machine:") {
+		return label == id
+	}
+	return false
+}
+
+// chatWork is a chat's workspace in a data directory (a control plane's and a machine
+// agent's both keep it at threads/<chat>/work); "" for no data directory.
+func chatWork(dataDir, threadID string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "threads", threadID, "work")
+}
+
+// hostBox is one of host's chat containers, with the runner version it was started with.
+type hostBox struct {
+	chatBox
+	Thread, Runner string
+}
+
+// hostChats lists host's chat containers (all: stopped ones too). One labelled as host's
+// were before (legacyHost) counts only when it mounts its chat's workspace in dataDir (owns).
+func hostChats(ctx context.Context, host, dataDir string, all bool) ([]hostBox, error) {
+	args := []string{"ps"}
+	if all {
+		args = append(args, "-a")
+	}
+	out, err := docker(ctx, append(args, "--filter", "label=switchboard=1", "--format",
+		`{{.ID}}|{{.Names}}|{{.Label "switchboard.host"}}|{{.State}}|{{.Label "switchboard.thread"}}|{{.Label "switchboard.runner"}}`)...)
+	if err != nil {
+		return nil, err
+	}
+	var boxes []hostBox
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(strings.TrimSpace(line), "|")
+		if len(f) != 6 || f[0] == "" || !validThreadID(f[4]) {
+			continue
+		}
+		b := hostBox{chatBox: chatBox{ID: f[0], Name: f[1], Host: f[2], State: f[3]}, Thread: f[4], Runner: f[5]}
+		if owns(ctx, b.chatBox, host, chatWork(dataDir, b.Thread)) {
+			boxes = append(boxes, b)
+		}
+	}
+	return boxes, nil
 }
 
 // samePath: two spellings of one directory (links resolved where they exist).
