@@ -433,6 +433,9 @@ func (e *Engine) stopSearxng(ctx context.Context) {
 	s := &e.web.sx
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if e.webMode() == webBuiltin { // (switched back while this waited for the lock)
+		return
+	}
 	name := e.searxngContainer(ctx)
 	if c := inspectSearxng(ctx, name); c.exists {
 		if _, err := docker(ctx, "rm", "-fv", name); err != nil {
