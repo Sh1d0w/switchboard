@@ -1,7 +1,12 @@
 #include "backend.h"
 #include "hostsetup.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QCoreApplication>
 #include <QProcess>
 #include <QDir>
@@ -91,6 +96,14 @@ QVariantMap Backend::helper(const QString &threadId) const {
     return {{"state", state}, {"title", t.value("title")}, {"done", done}, {"total", todos.size()},
             {"current", current}, {"stage", working ? m_stageOf.value(threadId).first : QString()},
             {"subject", working ? m_stageOf.value(threadId).second : QString()}};
+}
+
+QVariant Backend::pref(const QString &key, const QVariant &fallback) const {
+    return QSettings().value("ui/" + key, fallback);
+}
+
+void Backend::setPref(const QString &key, const QVariant &value) {
+    QSettings().setValue("ui/" + key, value);
 }
 
 QVariantList Backend::teamPlan() const {
@@ -362,6 +375,13 @@ void Backend::setConnected(bool c) {
 // ---------- REST ----------
 
 void Backend::call(const QString &method, const QString &path, const QVariant &body, Callback cb) {
+    callStatus(method, path, body, [cb](int, const QString &err, const QVariant &data) {
+        if (cb)
+            cb(err, data);
+    });
+}
+
+void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
@@ -389,7 +409,7 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
             setConnected(true);
         }
         if (cb)
-            cb(err, json);
+            cb(status, err, json);
     });
 }
 
@@ -659,7 +679,7 @@ void Backend::loadArtifacts() {
     if (m_projectId.isEmpty())
         return;
     const QString pid = m_projectId;
-    call("GET", "/projects/" + pid + "/artifacts", {}, [this, pid](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + pid + "/artifacts?limit=1000", {}, [this, pid](const QString &err, const QVariant &data) {
         if (!err.isEmpty() || pid != m_projectId)
             return;
         m_artifacts = data.toList();
@@ -700,6 +720,8 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong())
                     continue;
                 t.insert("unread", local.value("unread", false));
+                if (local.contains("placement"))
+                    t.insert("placement", local.value("placement")); // (not in the list)
                 m_threads.insert(id, t);
             }
             scheduleTree();
@@ -797,15 +819,26 @@ void Backend::rebuildTree() {
                                 {"count", active.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
         if (!expanded)
             continue;
+        // what deleting a chat takes with it: its helpers (theirs too), and a workspace that
+        // may hold unsaved work (kept as unsaved, or not checked and freed yet)
+        std::function<int(const QString &)> helpers = [&](const QString &id) {
+            int n = 0;
+            for (const auto &k : kids.value(id))
+                n += 1 + helpers(k.value("id").toString());
+            return n;
+        };
         auto agentRow = [&](const QVariantMap &c, const char *type) {
             const QString id = c.value("id").toString();
+            const QString disk = c.value("disk").toString();
+            const bool unsaved = disk == "kept" || (!c.value("machine_id").toString().isEmpty() && disk != "freed");
             QString title = c.value("title").toString();
             if (title.isEmpty())
                 title = c.value("role").toString();
             // Archived rows have their own keys: moving to the archive is a remove + insert.
             return QVariantMap{{"key", (qstrcmp(type, "archived") == 0 ? "x:" : "t:") + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
                                {"agentState", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
-                               {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")}};
+                               {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
+                               {"helpers", helpers(id)}, {"unsaved", unsaved}};
         };
         for (const auto &c : active)
             rows.append(agentRow(c, "agent"));
@@ -871,6 +904,24 @@ void Backend::deleteThread(const QString &threadId) {
     call("DELETE", "/threads/" + threadId, {}, [this](const QString &err, const QVariant &) {
         emit toast(err.isEmpty() ? tr("Chat deleted") : err);
     });
+}
+
+void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
+    call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
+         [this](const QString &err, const QVariant &res) {
+             if (!err.isEmpty()) {
+                 emit toast(err);
+                 return;
+             }
+             const QVariantMap r = res.toMap();
+             const int deleted = r.value("deleted").toList().size();
+             const QVariantList skipped = r.value("skipped").toList();
+             QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
+             if (!skipped.isEmpty())
+                 msg += " · " + (skipped.size() == 1 ? tr("1 kept: %1").arg(skipped.first().toMap().value("reason").toString())
+                                                     : tr("%1 kept (working, or not archived)").arg(skipped.size()));
+             emit toast(msg);
+         });
 }
 
 void Backend::deleteProject(const QString &projectId) {
@@ -948,6 +999,13 @@ void Backend::selectThread(const QString &id) {
             emit todosChanged();
             m_stats = data.toMap().value("stats").toMap();
             emit statsChanged();
+            const QVariant placement = data.toMap().value("placement");
+            if (placement.isValid() && m_threads.contains(id)) { // why it runs where it does
+                QVariantMap t = m_threads.value(id).toMap();
+                t.insert("placement", placement);
+                m_threads.insert(id, t);
+                emit threadChanged();
+            }
         }
     });
     m_historyLoading = true;
@@ -988,14 +1046,112 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
 
 // ---------- actions ----------
 
-void Backend::sendMessage(const QString &text, bool push, bool pr) {
-    if (m_threadId.isEmpty() || text.trimmed().isEmpty())
+void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments) {
+    if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
         return;
-    const QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
-    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text](const QString &err, const QVariant &) {
+    QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
+    if (!attachments.isEmpty())
+        body.insert("attachments", attachments);
+    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text, attachments](const QString &err, const QVariant &) {
         if (!err.isEmpty())
-            emit messageFailed(text, err);
+            emit messageFailed(text, err, attachments);
     });
+}
+
+// ---------- attachments ----------
+
+int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
+    const int handle = ++m_uploadSeq;
+    QJSValue onDone = done, onProgress = progress;
+    auto finish = [this, onDone](const QString &err, const QVariant &ref) mutable {
+        if (onDone.isCallable() && m_engine)
+            onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
+    };
+    auto *f = new QFile(QUrl(fileUrl).toLocalFile());
+    if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
+        delete f;
+        QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
+        return handle;
+    }
+    QUrl url(m_base + "/api/v1/threads/" + threadId + "/attachments");
+    url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    req.setTransferTimeout(600000);
+    QNetworkReply *reply = m_net.post(req, f);
+    f->setParent(reply);
+    m_uploads.insert(handle, reply);
+    connect(reply, &QNetworkReply::uploadProgress, this, [onProgress](qint64 sent, qint64 total) mutable {
+        if (onProgress.isCallable() && total > 0)
+            onProgress.call({double(sent) / double(total)});
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish]() mutable {
+        reply->deleteLater();
+        m_uploads.remove(handle);
+        if (reply->property("sbCancelled").toBool())
+            return; // removed before it finished
+        if (reply->error() == QNetworkReply::OperationCanceledError) // the transfer timed out
+            return finish(tr("The upload timed out."), {});
+        const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status < 200 || status >= 300) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+        }
+        finish(err, err.isEmpty() ? json : QVariant());
+    });
+    return handle;
+}
+
+void Backend::cancelUpload(int handle) {
+    if (QNetworkReply *r = m_uploads.take(handle)) {
+        r->setProperty("sbCancelled", true);
+        r->abort();
+    }
+}
+
+void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!threadId.isEmpty() && hex.match(sha).hasMatch())
+        call("DELETE", "/threads/" + threadId + "/attachments/" + sha, {});
+}
+
+QVariantMap Backend::localFile(const QString &fileUrl) const {
+    const QUrl url(fileUrl);
+    const QFileInfo fi(url.isLocalFile() ? url.toLocalFile() : fileUrl);
+    static const QMimeDatabase db;
+    return {{"url", QUrl::fromLocalFile(fi.absoluteFilePath()).toString()}, {"name", fi.fileName()}, {"size", fi.size()},
+            {"mime", fi.isFile() ? db.mimeTypeForFile(fi).name() : QString()}, {"dir", fi.isDir()}, {"exists", fi.exists()}};
+}
+
+QVariantList Backend::pasteFiles() {
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md)
+        return {};
+    QVariantList out;
+    if (md->hasUrls()) { // files copied in a file manager
+        for (const QUrl &u : md->urls())
+            if (u.isLocalFile())
+                out << localFile(u.toString());
+        if (!out.isEmpty())
+            return out;
+    }
+    if (!md->hasImage() || md->hasText()) // text with a picture of it (an office app) pastes as text
+        return {};
+    const QImage img = qvariant_cast<QImage>(md->imageData());
+    if (img.isNull())
+        return {};
+    // into the attachment cache, which forgets it in two weeks
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    QDir().mkpath(dir);
+    const QString path = dir + "/pasted-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".png";
+    if (!img.save(path, "PNG"))
+        return {};
+    QVariantMap f = localFile(QUrl::fromLocalFile(path).toString());
+    f.insert("name", tr("Pasted image %1.png").arg(QDateTime::currentDateTime().toString("HH.mm.ss")));
+    return {f};
 }
 
 void Backend::openMain() { findMain(true); }
@@ -1085,11 +1241,21 @@ void Backend::answer(const QString &inboxId, const QString &text) {
     });
 }
 
-void Backend::openArtifact(const QString &id, int version) {
+void Backend::openArtifact(const QString &id, int version, bool fromLink) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    call("GET", path, {}, [this](const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink](int status, const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
-            emit toast(err);
+            if (status == 404) { // an old card or link: it was deleted
+                emit toast(tr("This artifact was deleted."));
+                if (m_artifact.value("id") == id)
+                    closeArtifact();
+            } else {
+                emit toast(err);
+            }
+            return;
+        }
+        if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
+            emit toast(tr("That artifact belongs to another project."));
             return;
         }
         const QVariantMap prev = m_artifact;
@@ -1207,6 +1373,15 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
 // Links in agent-written text: only web and mail links leave the app, without credentials
 // in them (they disguise where a link goes) and without a prefilled mail.
 bool Backend::openLink(const QString &url) {
+    if (url.startsWith(QLatin1String("artifact:"), Qt::CaseInsensitive)) {
+        const QString id = artifactLinkId(url);
+        if (id.isEmpty()) {
+            emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
+            return false;
+        }
+        openArtifact(id, 0, true);
+        return true;
+    }
     QUrl u(url);
     const QString scheme = u.scheme().toLower();
     if (!QStringList{"http", "https", "mailto"}.contains(scheme) || !u.userInfo().isEmpty()) {
@@ -1216,6 +1391,13 @@ bool Backend::openLink(const QString &url) {
     if (scheme == "mailto")
         u.setQuery(QString());
     return QDesktopServices::openUrl(u);
+}
+
+// artifact:ar_0123456789 (or artifact://ar_…): only an id of the server's own form.
+QString Backend::artifactLinkId(const QString &url) {
+    static const QRegularExpression re(QStringLiteral("^artifact:(?://)?(ar_[0-9a-f]{10})/?$"), QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(url.trimmed());
+    return m.hasMatch() ? m.captured(1).toLower() : QString();
 }
 
 QVariantMap Backend::modelInfo(const QString &modelId) const {
@@ -1326,6 +1508,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
             emit toast(tr("Backups were turned off"));
         return;
     }
+    if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
+        const QVariantList left = p.value("skipped").toList();
+        if (left.size() == 1)
+            emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
+        else if (left.size() > 1)
+            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+        return;
+    }
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
         m_todosOf.remove(id);
@@ -1362,6 +1552,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();
         t.insert("unread", local.value("unread", false));
         t.insert("pending", local.value("pending", 0)); // kept by the client from message events
+        if (local.contains("placement"))
+            t.insert("placement", local.value("placement")); // why it runs where it does
         if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
             t.insert("status", local.value("status")); // a status event newer than this snapshot
             t.insert("updated", local.value("updated"));
@@ -1383,6 +1575,12 @@ void Backend::handleEvent(const QVariantMap &ev) {
             if (p.value("status") != "running" && p.value("status") != "starting")
                 m_chat.endStreaming();
         }
+    } else if (type == "placed" && m_threads.contains(tid)) { // the chat header says why it starts there
+        QVariantMap t = m_threads.value(tid).toMap();
+        t.insert("placement", QVariantMap{{"machine", p.value("machine")}, {"reason", p.value("reason")}, {"warning", p.value("warning").toString()}});
+        m_threads.insert(tid, t);
+        if (tid == m_threadId)
+            emit threadChanged();
     } else if ((type == "user_message" || (type == "agent_message" && p.value("to") == tid)) && m_threads.contains(tid)) {
         QVariantMap t = m_threads.value(tid).toMap();
         if (t.value("status") != "running" && t.value("status") != "starting") { // waits for the agent
@@ -1417,7 +1615,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
-    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact")) {
+    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
         // another project's build or artifacts: nothing on screen to update
     } else if (type == "build_log") {
         m_buildLog += p.value("text").toString() + "\n";
@@ -1433,8 +1631,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
+    } else if (type == "artifacts_deleted") {
+        loadArtifacts();
+        if (p.value("ids").toList().contains(m_artifact.value("id")))
+            closeArtifact();
     } else if (type == "memory_write") {
         emit memoryChanged();
+    } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
+        emit skillsChanged();
     } else if (type == "handoff") {
         loadThreads();
     } else if (type == "connection") {

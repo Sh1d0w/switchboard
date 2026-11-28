@@ -101,8 +101,8 @@ Popup {
                     spacing: 2
                     Row {
                         spacing: 6
-                        Text { textFormat: Text.PlainText; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                        Text { textFormat: Text.PlainText; visible: modelData.private; text: "🔒"; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; visible: modelData.private; name: "lock"; size: 14; color: Ui.muted }
                     }
                     Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                 }

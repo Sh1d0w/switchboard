@@ -1,15 +1,18 @@
 import QtQuick
 
 // The one emphasised action on a surface; quiet for secondary ones (outlined), flat for
-// actions repeated in rows (no outline until hovered).
+// actions repeated in rows (no outline until hovered). An icon can lead the label
+// (icon: "plus") or follow it (trailingIcon: "external-link" for links that leave the app).
 Rectangle {
     id: b
     property alias text: label.text
+    property string icon: ""
+    property string trailingIcon: ""
     property bool quiet: false
     property bool flat: false
     property color tone: Ui.accent // the fill of an emphasised button (Ui.bad: destructive)
     property bool busy: false
-    property string icon: "" // a name from the bundled set (see Icon.qml), before the text
+    readonly property alias hovered: hover.hovered // (for tooltips on it)
     signal clicked()
     implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
@@ -22,23 +25,27 @@ Rectangle {
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+    readonly property color ink: b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
     Row {
         id: content
         anchors.centerIn: parent
         spacing: 6
         opacity: b.busy ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-        Icon { visible: b.icon !== ""; name: b.icon; size: 14; color: label.color; anchors.verticalCenter: parent.verticalCenter }
+        Icon { visible: b.icon !== ""; name: b.icon; size: 16; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
         Text {
             textFormat: Text.PlainText
             id: label
             anchors.verticalCenter: parent.verticalCenter
-            color: b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
+            color: b.ink
             font.pixelSize: Ui.fontBody
             font.weight: Font.DemiBold
         }
+        Icon { visible: b.trailingIcon !== ""; name: b.trailingIcon; size: 14; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
     }
     Spinner { anchors.centerIn: parent; running: b.busy; size: 14; tint: b.quiet ? Ui.accent : Ui.accentText }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { id: press; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
+    // ReleaseWithinBounds takes the tap (an exclusive grab), so handlers under the button,
+    // in a row around it or behind a popup, don't act on it too
+    TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
 }

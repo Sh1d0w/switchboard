@@ -168,8 +168,12 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return ok(w, nil)
 	})
 	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
+		t, err := a.st.Thread(r.PathValue("id"))
+		if err != nil {
 			return err
+		}
+		if t.Kind == "orchestrator" && t.ParentID == "" { // (it goes with its project)
+			return core.ErrDeleteMain
 		}
 		go a.e.DeleteChatLogged(r.PathValue("id"))
 		return ok(w, nil)
@@ -322,14 +326,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, t)
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
-		as, err := a.st.Artifacts(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, nonNil(as))
-		return nil
-	})
+	a.artifactRoutes(h) // list, search and delete
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
@@ -402,6 +399,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if s, ok := a.e.Stats(t.ID); ok {
 			resp["stats"] = s
 		}
+		if pl := a.e.Placement(t.ID); pl != nil { // why it runs where it does
+			resp["placement"] = pl
+		}
 		writeJSON(w, 200, resp)
 		return nil
 	})
@@ -448,16 +448,98 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text  string      `json:"text"`
-			Grant store.Grant `json:"grant"`
+			Text        string             `json:"text"`
+			Grant       store.Grant        `json:"grant"`
+			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant))
+		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
+	})
+	// A file removed from the message being written: gone from the server at once.
+	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.DropAttachment(r.PathValue("id"), r.PathValue("sha")))
+	})
+	// A file to send with a message: the raw bytes, ?name= the file's name. The answer is
+	// the ref to send ({sha, name, mime, size}); the type is sniffed from the bytes.
+	h("POST /api/v1/threads/{id}/attachments", func(w http.ResponseWriter, r *http.Request) error {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, core.MaxAttachmentSize))
+		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("file too large (max %d MB)", core.MaxAttachmentSize>>20)})
+			return nil
+		} else if err != nil {
+			return err
+		}
+		att, err := a.e.UploadAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 201, att)
+		return nil
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
+	})
+	// Done: archive the chat and its helpers and free their disk. 409 when it can't be done
+	// now (a helper still working, unsaved work: listed in "uncommitted"); ?discard=1 frees
+	// workspaces with unsaved work anyway.
+	// Delete archived chats (with their helpers): the ones given, or all archived more than
+	// older_than_days ago (0: all). It answers what goes and what stays (and why) at once;
+	// the deleting itself runs on, and the apps hear thread_deleted.
+	h("POST /api/v1/projects/{id}/archive/delete", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			IDs       []string `json:"ids"`
+			OlderThan *int     `json:"older_than_days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if len(req.IDs) == 0 && (req.OlderThan == nil || *req.OlderThan < 0) {
+			return fmt.Errorf("give ids, or older_than_days")
+		}
+		if req.OlderThan != nil && *req.OlderThan > 36500 {
+			return fmt.Errorf("older_than_days: at most 36500")
+		}
+		older := 0
+		if req.OlderThan != nil {
+			older = *req.OlderThan
+		}
+		plan, err := a.e.PlanArchiveDelete(r.PathValue("id"), req.IDs, time.Duration(older)*24*time.Hour)
+		if err != nil {
+			return err
+		}
+		go a.e.DeleteArchived(plan)
+		writeJSON(w, 200, plan)
+		return nil
+	})
+	// Archived chats are deleted on their own this many days after they were archived or
+	// last active (0: never).
+	h("GET /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
+		return nil
+	})
+	h("PUT /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Days int `json:"days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.SetRetentionDays(req.Days))
+	})
+	h("POST /api/v1/threads/{id}/done", func(w http.ResponseWriter, r *http.Request) error {
+		res, err := a.e.MarkDone(r.Context(), r.PathValue("id"), "user", r.URL.Query().Get("discard") == "1")
+		var refusal *core.DoneRefusal
+		if errors.As(err, &refusal) {
+			writeJSON(w, http.StatusConflict, refusal)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, res)
+		return nil
 	})
 	// artifacts
 	h("GET /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -574,12 +656,14 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		a.e.WarmUp(t) // the project was opened: its next message shouldn't wait
 		writeJSON(w, 200, t)
 		return nil
 	})
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
+	a.skillRoutes(h)
 	root.Handle("/", a.guard(mux))
 	return root
 }
@@ -918,7 +1002,7 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
 	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant); err != nil {
+		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant, nil); err != nil {
 			return err
 		}
 	}

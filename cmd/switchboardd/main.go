@@ -126,6 +126,8 @@ func main() {
 	eng.Restore()
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunSchedules(ctx)
+	// usage samples for placing new chats, while there's a choice of machines
+	go eng.SampleMachines(ctx)
 	// backups run only once the user turned them on
 	go eng.RunBackups(ctx)
 	go func() { // build the base image early so the first chat starts fast

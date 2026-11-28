@@ -185,6 +185,7 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
 		return "", err
 	}
+	e.markWarm(store.LocalMachine, p)
 	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
 		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
 		_ = e.st.UpdateProject(p)
@@ -236,7 +237,8 @@ func tail(s string, n int) string {
 // publishing the branch — runs inside the chat's container, because the mirrors and
 // workspaces are agent-writable and host git there would run agent-planted hooks/config.
 
-var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// (never starting with a dot: /work/.opencode, .claude, .agents… are read as configuration)
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
 // ProjectRepos returns the project's repos, or one implicit repo named after the project.
 func ProjectRepos(p *store.Project) []store.Repo {
@@ -257,7 +259,10 @@ func ValidateRepos(repos []store.Repo) error {
 			}
 		}
 		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
-			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
+			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only, not starting with a dot)", r.Name)
+		}
+		if "/work/"+r.Name == AttachmentsDir {
+			return fmt.Errorf("the repo name %q is reserved (the user's attachments go there)", r.Name)
 		}
 		if seen[r.Name] {
 			return fmt.Errorf("duplicate repo name %q", r.Name)
@@ -341,13 +346,28 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 // and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
 // repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
+	whole := func(m string) bool {
+		fi, err := os.Lstat(m)
+		hd, herr := os.Lstat(filepath.Join(m, "HEAD"))
+		return err == nil && herr == nil && fi.IsDir() && hd.Mode().IsRegular()
+	}
+	missing := false
+	for _, r := range ProjectRepos(p) {
+		missing = missing || !whole(e.mirrorPath(p.ID, r.Name))
+	}
+	if !missing {
+		return nil
+	}
+	l := e.lock("make-mirrors:" + p.ID) // a new project's first helpers start together
+	l.Lock()
+	defer l.Unlock()
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
 		return err
 	}
 	for _, r := range ProjectRepos(p) {
 		m := e.mirrorPath(p.ID, r.Name)
-		if fi, err := os.Lstat(m); err == nil {
-			if hd, err := os.Lstat(filepath.Join(m, "HEAD")); err == nil && fi.IsDir() && hd.Mode().IsRegular() {
+		if _, err := os.Lstat(m); err == nil {
+			if whole(m) {
 				continue
 			}
 			aside := fmt.Sprintf("%s.damaged-%d", m, time.Now().Unix())
@@ -381,7 +401,11 @@ func (e *Engine) buildMirror(p *store.Project, r store.Repo, m string) error {
 	if r.URL != "" {
 		// The mirror starts as a local copy of the host-only upstream cache. --no-hardlinks:
 		// the mirror must not share files with it.
-		if err := e.ensureUpstream(context.Background(), p, r); err != nil {
+		l := e.lock("upstream:" + e.upstreamPath(p.ID, r.Name)) // (as refreshUpstream, which may clone it too)
+		l.Lock()
+		err := e.ensureUpstream(context.Background(), p, r)
+		l.Unlock()
+		if err != nil {
 			return err
 		}
 		if _, err := git(stage, "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), built); err != nil {
@@ -418,6 +442,8 @@ func seedRepo(stage, dst, name string) error {
 	return err
 }
 
+// parentBranch is the branch a helper starts from: its parent's latest committed work. A
+// lean parent has none: its helpers start from the project's base, sb/main (base.go).
 func (e *Engine) parentBranch(t *store.Thread) string {
 	if t.ParentID == "" {
 		return ""
@@ -425,6 +451,9 @@ func (e *Engine) parentBranch(t *store.Thread) string {
 	p, err := e.st.Thread(t.ParentID)
 	if err != nil {
 		return ""
+	}
+	if e.leanNow(p) {
+		return mainBranch
 	}
 	return p.Branch
 }

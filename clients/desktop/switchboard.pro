@@ -12,6 +12,8 @@ TEMPLATE = app
 
 HEADERS += \
     src/backend.h \
+    src/clipboard.h \
+    src/highlighter.h \
     src/hostsetup.h \
     src/iconprovider.h \
     src/chatmodel.h \
@@ -25,6 +27,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/highlighter.cpp \
     src/hostsetup.cpp \
     src/iconprovider.cpp \
     src/chatmodel.cpp \

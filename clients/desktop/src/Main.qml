@@ -25,6 +25,23 @@ ApplicationWindow {
     property bool inspectorOpen: false
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
+    // start a message in the open chat (a skill's /name), ready for the user to finish and send
+    // Starts a message with text (a skill's "/name "), keeping what the user had written: it
+    // follows as the skill's words (a skill already there gives way). toMain: in the project's
+    // chat, opened first if another (or none) is open.
+    property string pendingCompose: ""
+    function compose(text, toMain) {
+        if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
+            pendingCompose = text
+            backend.openMain()
+            return
+        }
+        if (backend.threadId === "" || chat.sendQueued) return
+        const draft = chat.composer.text.replace(/^\s*\/[a-z0-9-]*\s*/, "")
+        chat.composer.text = text + draft
+        chat.composer.cursorPosition = chat.composer.length
+        chat.composer.forceActiveFocus()
+    }
     function inspect(tab) {
         if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
@@ -63,13 +80,17 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
+    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened
+    // (also while one animates in or out)
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.popupOpen && (help.visible || lightbox.visible || win.artifactOpen)
+        enabled: !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen)
         onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : backend.closeArtifact()
     }
 
@@ -77,7 +98,10 @@ ApplicationWindow {
         target: backend
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
-        function onThreadSelected() { if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus()) }
+        function onThreadSelected() {
+            if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
+            else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
+        }
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -89,6 +113,10 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
+            // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
+            // pointer handlers under an accepted press a passive grab, and empty popup areas
+            // accept nothing): nothing here acts while a popup shows.
+            enabled: !win.popupShown
             spacing: 0
             Sidebar {
                 Layout.preferredWidth: 264
@@ -111,12 +139,14 @@ ApplicationWindow {
             }
             Inspector {
                 id: inspector
+                onBrowseArtifacts: artifactsBrowser.open()
                 Layout.fillHeight: true
                 Layout.preferredWidth: win.inspectorOpen ? Math.min(560, win.width * 0.4) : 0
                 visible: Layout.preferredWidth > 1
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 onClose: win.closeInspector()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
+                onUseSkill: (name) => win.compose("/" + name + " ")
             }
         }
 
@@ -135,7 +165,7 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 56; height: 56; radius: Math.max(Ui.radius, 14)
                     color: Ui.accent
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 28; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 28; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText
@@ -177,8 +207,9 @@ ApplicationWindow {
 
     ModelPicker { id: picker; objectName: "picker" }
     Settings { id: settings; objectName: "settings" }
-    ProjectDialog { id: projectDlg; objectName: "projectDlg" }
+    ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }
+    ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

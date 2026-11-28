@@ -19,9 +19,28 @@ import (
 //
 //   - finished (archived; helpers are archived when done) and idle for a while: the
 //     container, workspace and home go. The transcript, artifacts and committed branch stay,
-//     so it can be reopened (it starts fresh from its branch).
-//   - deleted: all of it, with its helpers: also the branch, transcript, artifacts and the
-//     attachments nothing else refers to.
+//     so it can be reopened (it starts fresh from its branch). A workspace with unsaved work
+//     (as Done checks it, below) is kept instead, and the chat says so once; a machine that
+//     is offline is asked again next time. Machines keep a finished chat's copy until this
+//     check freed it.
+//   - marked done (done.go: the user's Done button, or switchboard_mark_done once the user
+//     confirmed the job was delivered), with its helpers: the same, at once instead of after
+//     a while. What goes: the container, the workspace (/work) and the home (tool caches,
+//     test output, the agent session), wherever the chat ran. What stays: on the control
+//     plane the transcript, artifacts, memory, attachments and todos; in its repositories
+//     the committed and published branch (it may be in a pull request). It is refused while
+//     a workspace holds anything the project's copies don't (changed or untracked files in
+//     any worktree, commits on no branch of those copies, stashes, entries in /work outside
+//     the repositories; files git ignores and the home aren't looked at) or can't be looked
+//     at (its machine is offline), unless the user chose to discard it. A chat in a turn is
+//     freed only once the turn ended and its branch was published. Nothing is freed that
+//     changed while it was being looked at. A message brings it back like any archived chat.
+//   - deleted (one chat, archived chats in bulk, or on their own after the retention
+//     setting's days in the archive: retention.go): all of it, with its helpers: also the
+//     branch, transcript, artifacts it made and the attachments and images (in messages,
+//     media, artifacts, uploads) nothing else refers to. The retention setting only takes
+//     archived chats whose disk was checked and freed, never one holding unsaved work or
+//     committed work that isn't in the project base, its parent's branch or upstream yet.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
 //     build files, here and on every machine.
 //
@@ -74,22 +93,50 @@ func RemoveTree(dir, image string) error {
 	return os.RemoveAll(dir)
 }
 
-// sweepFinished reclaims finished chats that still hold a container or a workspace here;
-// machines drop theirs with machineGC.
+// sweepBudget bounds one sweep (checks can take minutes on machines); what's left waits
+// for the next one, which starts there.
+var sweepBudget = 3 * time.Minute
+
+// sweepFinished frees finished chats' disk here and on machines, each checked first, in the
+// background (one sweep at a time).
 func (e *Engine) sweepFinished() {
+	if !e.sweeping.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer e.sweeping.Store(false)
+		e.sweep()
+	}()
+}
+
+func (e *Engine) sweep() {
 	threads, err := e.st.Threads("")
 	if err != nil {
 		return
 	}
-	for i := range threads {
+	end := time.Now().Add(sweepBudget)
+	n := len(threads)
+	start := 0
+	if n > 0 {
+		start = e.sweepFrom % n
+	}
+	for k := 0; k < n; k++ {
+		i := (start + k) % n
+		if k > 0 && time.Now().After(end) {
+			e.sweepFrom = i // the rest next time, from here: no chat waits forever
+			break
+		}
 		if finished(&threads[i]) {
 			e.reclaimIfFinished(threads[i].ID)
 		}
 	}
+	e.applyRetention() // archived chats past the retention setting
 }
 
-// reclaimIfFinished reclaims a chat if, looked at again under its start lock, it's still
-// finished and idle (it may have been reopened meanwhile).
+// reclaimIfFinished frees a finished chat's disk if, under its start lock, it's still
+// finished and quiet, and its workspace holds nothing unsaved. With unsaved work the
+// workspace is kept and the chat says so once; when it can't be checked (its machine is
+// offline) it waits for the next sweep.
 func (e *Engine) reclaimIfFinished(id string) {
 	l := e.lock("start:" + id)
 	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
@@ -104,71 +151,142 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}()
 	defer l.Unlock()
 	t, err := e.st.Thread(id)
-	if err != nil || !finished(t) {
+	if err != nil || !finished(t) || !e.quiet(t) || t.Disk == diskKept {
 		return
 	}
-	if n, _ := e.st.PendingMail(id); n > 0 {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if doneRequestOf(t) != nil { // marked done but never freed (its turn didn't end well)
+		reclaimed = e.completeDone(ctx, id, checkNow)
 		return
 	}
-	if rt := e.liveRuntime(id); rt != nil {
-		rt.mu.Lock()
-		busy := rt.busy
-		rt.mu.Unlock()
-		if busy {
-			return
+	home := e.homeMachine(t)
+	remote := home != "" && home != store.LocalMachine && t.Disk != diskFreed
+	if !exists(e.threadDir(id)) && e.liveRuntime(id) == nil && !remote {
+		if t.Disk == "" { // nothing left to free (it never ran, or was freed before disk states)
+			e.setDisk(t.ID, diskFreed)
 		}
+		return
 	}
-	if exists(e.threadDir(id)) || e.liveRuntime(id) != nil {
-		e.reclaim(t)
+	mark := e.turnMark(id)
+	work, err := e.unsaved(ctx, t)
+	if err != nil { // e.g. its machine is offline: next time
+		log.Printf("chat %s: not freed yet, can't check its workspace: %v", id, err)
+		return
+	}
+	if len(work) > 0 {
+		e.keepWork(t, mark, "Switchboard kept this chat's workspace instead of freeing it: "+unsavedReason(work)+
+			" It stays until the chat works again, or is marked done with its work discarded.")
+		return
+	}
+	disk := t.Disk
+	if _, ok := e.freeIfUnchanged(id, mark, func(x *store.Thread) bool { return finished(x) && x.Disk == disk }); ok {
+		e.setDisk(id, diskFreed)
 		reclaimed = true
 	}
 }
 
-// finished: archived (helpers are when done) and left alone a while.
+// finished: archived (helpers are when done) and left alone a while, or marked done.
 func finished(t *store.Thread) bool {
-	return t.Archived && t.Status != "running" && t.Status != "starting" && time.Since(time.UnixMilli(t.Updated)) > finishedAfter
+	return t.Archived && t.Status != "running" && t.Status != "starting" && (t.DoneBy != "" || time.Since(time.UnixMilli(t.Updated)) > finishedAfter)
 }
 
 // DeleteChat deletes a chat and its helpers, with everything they made.
+// The project's main chat goes only with its project.
 func (e *Engine) DeleteChat(id string) error {
-	t, err := e.st.Thread(id)
-	if err != nil {
-		return err
+	if t, err := e.st.Thread(id); err == nil && t.Kind == "orchestrator" && t.ParentID == "" {
+		return ErrDeleteMain
 	}
+	_, _, err := e.deleteTree(id, nil)
+	return err
+}
+
+// ErrDeleteMain: deleting a project's main chat on its own.
+var ErrDeleteMain = errors.New("the project's main chat can't be deleted on its own: delete the project instead")
+
+// subtree is a chat and all its helpers (theirs too), the chat first.
+func (e *Engine) subtree(t *store.Thread) ([]*store.Thread, error) {
 	all := []*store.Thread{t}
-	for i := 0; i < len(all); i++ { // the whole tree
+	for i := 0; i < len(all); i++ {
 		kids, err := e.st.Children(all[i].ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for k := range kids {
 			all = append(all, &kids[k])
 		}
 	}
-	ids := make([]string, len(all))
+	return all, nil
+}
+
+// deleteTree deletes a chat and its helpers, and returns their ids. guard, when given, looks
+// at all of them once more, read again under their start locks just before anything goes
+// (what was decided earlier may no longer hold): a reason not to skips the deletion.
+func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (deleted []string, skipped string, err error) {
+	t, err := e.st.Thread(id)
+	if err != nil {
+		return nil, "", err
+	}
+	all, err := e.subtree(t)
+	if err != nil {
+		return nil, "", err
+	}
+	ids, late, skipped, err := e.deleteLocked(id, all, guard)
+	if err != nil || skipped != "" {
+		return nil, skipped, err
+	}
+	// helpers started while this was under way (their parent row is gone now) go too, once
+	// the locks above are released (taking theirs while holding those could deadlock)
+	for _, k := range late {
+		more, _, err := e.deleteTree(k, nil)
+		if err != nil {
+			log.Printf("deleting chat %s: %v", k, err)
+		}
+		ids = append(ids, more...)
+	}
+	return ids, "", nil
+}
+
+// deleteLocked is deleteTree's work under the chats' start locks. The rows go first: if
+// that fails, nothing else has gone (no chat is left without its branch or workspace).
+func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*store.Thread) string) (ids, late []string, skipped string, err error) {
 	unlock := e.lockStarts(all) // nothing starts them again meanwhile
 	defer unlock()
-	for i, c := range all {
-		_ = e.Stop(c.ID, false)
-		e.reclaim(c)
-		e.denyPermissions(c.ID)
-		ids[i] = c.ID
+	if guard != nil {
+		fresh := make([]*store.Thread, 0, len(all))
+		for _, c := range all {
+			if x, err := e.st.Thread(c.ID); err == nil {
+				fresh = append(fresh, x)
+			}
+		}
+		if len(fresh) == 0 || fresh[0].ID != id {
+			return nil, nil, "it's gone", nil
+		}
+		if why := guard(fresh); why != "" {
+			return nil, nil, why, nil
+		}
+		all = fresh
 	}
-	if p, err := e.st.Project(t.ProjectID); err == nil {
-		e.deleteBranches(p, all)
+	for _, c := range all {
+		_ = e.Stop(c.ID, false)
+		e.denyPermissions(c.ID)
+		ids = append(ids, c.ID)
 	}
 	blobs, err := e.st.DeleteThreads(ids)
 	if err != nil {
-		return err
+		return nil, nil, "", err
+	}
+	for _, c := range all {
+		e.reclaim(c)
+	}
+	if p, err := e.st.Project(all[0].ProjectID); err == nil {
+		e.deleteBranches(p, all)
 	}
 	e.removeBlobs(blobs)
-	// helpers started while this was under way (their parent row is gone now) go too
 	for _, c := range all {
 		if kids, err := e.st.Children(c.ID); err == nil {
 			for _, k := range kids {
-				if err := e.DeleteChat(k.ID); err != nil {
-					log.Printf("deleting chat %s: %v", k.ID, err)
-				}
+				late = append(late, k.ID)
 			}
 		}
 	}
@@ -176,7 +294,7 @@ func (e *Engine) DeleteChat(id string) error {
 		e.locks.Delete("fallback:" + c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
-	return nil
+	return ids, late, "", nil
 }
 
 // DeleteChatLogged and DeleteProjectLogged delete in the background, logging failures.
@@ -243,6 +361,7 @@ func (e *Engine) DeleteProject(id string) error {
 	}
 	e.InvalidateSecrets(id)
 	e.memIndexed.Delete(id)
+	e.forgetProject(id)
 	go pruneImages("switchboard/p-"+id, "")    // all of its images
 	e.machineConns.Range(func(k, _ any) bool { // machines drop their copies
 		if mid := k.(string); e.machineOnline(mid) && mid != store.LocalMachine {
@@ -276,7 +395,7 @@ func (e *Engine) lockStarts(chats []*store.Thread) func() {
 func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
 	var refs []string
 	for _, c := range chats {
-		if c.Branch != "" && ValidRef("refs/heads/"+c.Branch) {
+		if c.Branch != "" && c.Branch != mainBranch && ValidRef("refs/heads/"+c.Branch) { // (the base is never a chat's)
 			refs = append(refs, "refs/heads/"+c.Branch)
 		}
 	}
@@ -305,9 +424,13 @@ const deleteRefsScript = `repo="$1"; shift
 cd "/sb/repos/$repo.git" 2>/dev/null || exit 0
 for ref in "$@"; do ` + gitSafe + ` update-ref -d "$ref" 2>/dev/null || true; done`
 
+// removeBlobs removes files whose rows went, unless the same bytes were stored again
+// meanwhile (an upload holds blobMu while its rows and file settle).
 func (e *Engine) removeBlobs(shas []string) {
+	e.blobMu.Lock()
+	defer e.blobMu.Unlock()
 	for _, sha := range shas {
-		if ValidSHA(sha) {
+		if _, err := e.st.Blob(sha); store.ValidBlobSHA(sha) && errors.Is(err, store.ErrNotFound) {
 			_ = os.Remove(e.BlobPath(sha))
 		}
 	}
@@ -326,7 +449,7 @@ func (e *Engine) machineGC(machineID string) {
 			continue
 		}
 		keepProjects[t.ProjectID] = true
-		if !finished(&t) || e.liveRuntime(t.ID) != nil {
+		if e.machineKeeps(&t) {
 			keepThreads = append(keepThreads, t.ID)
 		}
 	}
@@ -334,7 +457,14 @@ func (e *Engine) machineGC(machineID string) {
 	for p := range keepProjects {
 		projects = append(projects, p)
 	}
+	e.coldExcept(machineID, keepProjects) // the others' images and copies go there
 	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
+}
+
+// machineKeeps: a chat's machine keeps its copy (until the sweep checked it for unsaved
+// work and freed it).
+func (e *Engine) machineKeeps(t *store.Thread) bool {
+	return !finished(t) || e.liveRuntime(t.ID) != nil || t.Disk != diskFreed
 }
 
 // removeStrayContainers removes this control plane's chat containers that belong to no
