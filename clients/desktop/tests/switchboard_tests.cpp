@@ -15,6 +15,11 @@
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
+#include <QJSValue>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
 
 static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload) {
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
@@ -142,6 +147,51 @@ private slots:
             QCOMPARE(m.data(m.index(row), m.roleNames().key("meta")).toMap().value("attachments").toList().size(), 2);
         }
         QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
+    }
+
+    // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
+    // (and opens nothing); the message sends the server's refs.
+    void attachmentStripTapAndRemove() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/AttachmentStrip.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 72);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *strip = view.rootObject();
+        QSignalSpy opened(strip, SIGNAL(openImage(QString)));
+        const QVariantList refs{QVariantMap{{"sha", QString(64, 'a')}, {"name", "a.png"}, {"mime", "image/png"}, {"size", 10}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "b.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        QMetaObject::invokeMethod(strip, "restore", Q_ARG(QVariant, QVariant(refs)));
+        QTRY_COMPARE(strip->property("count").toInt(), 2);
+        QTest::qWait(400); // the add transition
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(30, 44)); // the thumbnail
+        QTRY_COMPARE(opened.count(), 1);
+        QVERIFY(opened.at(0).at(0).toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+
+        // hovering shows its remove button (clicked before the tile's tooltip shows: in this
+        // short window it would cover the button)
+        QTest::mouseMove(&view, QPoint(400, 40), 50);
+        QTest::qWait(200);
+        QTest::mouseMove(&view, QPoint(59, 12), 20);
+        QTest::qWait(250);
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(59, 12));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(59, 12), 80);
+        QTRY_COMPARE(strip->property("count").toInt(), 1);
+        QCOMPARE(opened.count(), 1);
+        QVariant out;
+        QMetaObject::invokeMethod(strip, "refs", Q_RETURN_ARG(QVariant, out));
+        const QVariantList left = out.value<QJSValue>().toVariant().toList();
+        QCOMPARE(left.size(), 1);
+        QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
     }
 
     void toolProgressUpdatesInPlace() {

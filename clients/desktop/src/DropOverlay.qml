@@ -69,10 +69,11 @@ Item {
                     radius: 36
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.4)
-                    ClipIcon {
+                    Icon {
                         anchors.centerIn: parent
-                        size: 32
-                        tint: Ui.accent
+                        name: "paperclip"
+                        size: 30
+                        color: Ui.accent
                         SequentialAnimation on anchors.verticalCenterOffset {
                             running: ov.active
                             loops: Animation.Infinite

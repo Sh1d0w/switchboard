@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Shapes
 
 // The files waiting to go with the next message, above the composer's text: image
-// thumbnails and file cards. Each uploads as soon as it's added and can be removed (✕)
+// thumbnails and file cards. Each uploads as soon as it's added and can be removed (x)
 // until the message is sent.
 Item {
     id: strip
@@ -207,7 +207,7 @@ Item {
                     radius: 12
                     visible: tile.error !== ""
                     color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45)
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "!"; color: "white"; font.pixelSize: 20; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: "circle-alert"; size: 22; color: "white" }
                 }
                 HoverHandler { cursorShape: tile.error === "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 TapHandler { enabled: tile.error === ""; onTapped: strip.openImage(tile.url) }
@@ -231,28 +231,21 @@ Item {
             ToolTip.delay: 500
             ToolTip.text: tile.error !== "" ? tile.name + " — " + tile.error : tile.name + " · " + Ui.fileSize(tile.size)
 
-            // ---- ✕ ----
+            // ---- remove ----
             Rectangle {
                 x: tile.width - 15
                 y: 2
                 width: 20; height: 20
                 radius: 10
-                color: xHover.hovered ? Ui.bad : Ui.raised
+                color: xTap.pressed ? Qt.darker(Ui.bad, 1.2) : xHover.hovered ? Ui.bad : Ui.raised // (no press scale: it would move the release out of bounds)
                 border.color: xHover.hovered ? Ui.bad : Ui.line
                 opacity: tile.hovered || tile.error !== "" ? 1 : 0
-                scale: tile.hovered || tile.error !== "" ? (xTap.pressed ? 0.85 : 1) : 0.6
+                scale: tile.hovered || tile.error !== "" ? 1 : 0.6
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                 Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text {
-                    textFormat: Text.PlainText
-                    anchors.centerIn: parent
-                    text: "✕"
-                    color: xHover.hovered ? "white" : Ui.text
-                    font.pixelSize: 10
-                    font.bold: true
-                }
+                Icon { anchors.centerIn: parent; name: "x"; size: 12; color: xHover.hovered ? "white" : Ui.text }
                 HoverHandler { id: xHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { id: xTap; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: strip.remove(tile.uid) }
             }
