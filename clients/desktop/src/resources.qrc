@@ -30,6 +30,7 @@
         <file>FieldLabel.qml</file>
         <file>Field.qml</file>
         <file>AskCard.qml</file>
+        <file>Welcome.qml</file>
         <file>Select.qml</file>
         <file>CodeArea.qml</file>
         <file>StatusLamp.qml</file>

@@ -47,6 +47,74 @@ static QString configDir() {
     return qEnvironmentVariable("XDG_CONFIG_HOME", QDir::homePath() + "/.config") + "/switchboard";
 }
 
+// The choice of where the control plane runs: config/server (another machine) or
+// config/local (this one). SB_ADDR (development) chooses for itself.
+bool Backend::setupDone() {
+    return qEnvironmentVariableIsSet("SB_ADDR") || QFile::exists(configDir() + "/server") || QFile::exists(configDir() + "/local");
+}
+
+static bool markLocal() {
+    QDir().mkpath(configDir());
+    QFile f(configDir() + "/local");
+    return f.open(QIODevice::WriteOnly);
+}
+
+void Backend::runHere(const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto done = [this, fn](const QString &err) mutable {
+        if (!err.isEmpty()) {
+            if (fn.isCallable())
+                fn.call({QJSValue(err)});
+            return;
+        }
+        if (!markLocal()) {
+            if (fn.isCallable())
+                fn.call({QJSValue(tr("Couldn't save the choice in %1").arg(configDir()))});
+            return;
+        }
+        emit setupDoneChanged();
+        refresh();
+        if (fn.isCallable())
+            fn.call({QJSValue(QString())});
+    };
+    // Already running here (make start, or set up before)?
+    QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
+    probe.setTransferTimeout(2000);
+    QNetworkReply *r = m_net.get(probe);
+    connect(r, &QNetworkReply::finished, this, [this, r, done]() mutable {
+        r->deleteLater();
+        if (r->error() == QNetworkReply::NoError)
+            return done({});
+        if (QStandardPaths::findExecutable("switchboardd").isEmpty())
+            return done(tr("The Switchboard server (switchboardd) isn't installed on this computer. Install the full package, or connect to a server."));
+        // the package's user service: starts now and with every login
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [this, p, done](int code) mutable {
+            p->deleteLater();
+            if (code != 0)
+                return done(tr("Couldn't start it: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()));
+            waitForLocal(20, done);
+        });
+        p->start("systemctl", {"--user", "enable", "--now", "switchboardd.service"});
+    });
+}
+
+// waitForLocal polls this computer's control plane until it answers (tries, half a second
+// apart), then calls done("") or done(error).
+void Backend::waitForLocal(int tries, std::function<void(const QString &)> done) {
+    QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
+    probe.setTransferTimeout(1000);
+    QNetworkReply *r = m_net.get(probe);
+    connect(r, &QNetworkReply::finished, this, [this, r, tries, done]() {
+        r->deleteLater();
+        if (r->error() == QNetworkReply::NoError)
+            return done({});
+        if (tries <= 0)
+            return done(tr("It started but doesn't answer yet: journalctl --user -u switchboardd"));
+        QTimer::singleShot(500, this, [this, tries, done] { waitForLocal(tries - 1, done); });
+    });
+}
+
 Backend::Server Backend::chosenServer() {
     QFile f(configDir() + "/server");
     if (f.open(QIODevice::ReadOnly)) {
@@ -112,6 +180,7 @@ void Backend::connectTo(const QString &rawUrl, const QString &rawToken, const QJ
 void Backend::useThisMachine() {
     QFile::remove(configDir() + "/server");
     QFile::remove(configDir() + "/server-token");
+    markLocal();
     restartApp();
 }
 

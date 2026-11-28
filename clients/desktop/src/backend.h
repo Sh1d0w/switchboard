@@ -82,8 +82,13 @@ public:
     static Server localServer();
     Q_PROPERTY(QString serverUrl READ serverUrl CONSTANT)
     Q_PROPERTY(bool remoteServer READ remoteServer CONSTANT)
+    // where the control plane runs has been chosen (first launch asks)
+    Q_PROPERTY(bool setupDone READ setupDone NOTIFY setupDoneChanged)
     QString serverUrl() const { return m_base; }
     bool remoteServer() const { return chosenServer().remote; }
+    static bool setupDone();
+    // first launch: run the control plane here (the packaged switchboardd service)
+    Q_INVOKABLE void runHere(const QJSValue &callback);
     // Checks the server and token, saves them and restarts the app on that server; the
     // callback gets an error message when the check fails.
     Q_INVOKABLE void connectTo(const QString &url, const QString &token, const QJSValue &callback);
@@ -132,6 +137,7 @@ public:
 
 signals:
     void connectedChanged();
+    void setupDoneChanged();
     void errorChanged();
     void projectsChanged();
     void projectChanged();
@@ -174,6 +180,7 @@ private:
     void rebuildTree();
     void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
     void loadModels();
+    void waitForLocal(int tries, std::function<void(const QString &)> done);
     void pruneCache();
     void loadInbox();
     void loadArtifacts();

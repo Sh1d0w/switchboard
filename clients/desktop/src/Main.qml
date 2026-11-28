@@ -177,4 +177,11 @@ ApplicationWindow {
     Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg" }
     InboxPopup { id: inbox; objectName: "inbox" }
+
+    // First launch: choose where the control plane runs; nothing else until that's done.
+    Welcome {
+        anchors.fill: parent
+        visible: !backend.setupDone
+        z: 1000
+    }
 }

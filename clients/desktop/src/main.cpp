@@ -71,7 +71,8 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    backend.refresh();
+    if (Backend::setupDone()) // otherwise the welcome screen asks where the control plane runs
+        backend.refresh();
 
     return app.exec();
 }
