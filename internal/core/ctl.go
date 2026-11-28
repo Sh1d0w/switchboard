@@ -69,7 +69,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if idle {
 				// The turn starts from the remote's latest commits (at most one fetch a minute),
 				// refreshed before any mail is taken so nothing is stranded if this request dies.
-				if n, _ := e.st.PendingMail(rt.id); n > 0 {
+				// (A lean chat has no checkout to refresh.)
+				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) {
 					if p, err := e.st.Project(t0.ProjectID); err == nil {
 						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 						e.refreshUpstream(ctx, p)
