@@ -23,7 +23,7 @@ make one, check its runs and let agents manage them for you. For how runs work, 
    - **Project**, **Model** (the project's default unless you pick one) and
      **Repositories** (all of them, or only some: a run checks out only those).
    - **Allow push** / **Allow PR**, if its runs may push their own branch or open a pull
-     request without asking.
+     request without asking. Allowing a PR also allows the push it needs.
 4. **When**: pick **Once**, **Hourly**, **Daily**, **Weekdays**, **Weekly**, **Monthly** or
    **Cron**, set the time, and check the time zone. The preview under it says the timetable
    in words and lists the next three runs.
@@ -32,6 +32,8 @@ make one, check its runs and let agents manage them for you. For how runs work, 
    finished run's chat is archived or kept open.
 6. **Save** (`Ctrl+S`).
 
+![The Automations screen: the list on the left, the editor on the right](../../screenshots/automations-list-editor.png)
+
 To try it at once, press **Run now** (`Ctrl+Enter`). The **Runs** tab lists every run with
 its outcome and a link to its chat.
 
@@ -39,16 +41,23 @@ its outcome and a link to its chat.
 
 | Keys | Does |
 |---|---|
-| `Ctrl+Shift+T` | Open or close Automations |
+| `Ctrl+Shift+T` | Open Automations (pressed again, the same as `Esc`) |
 | `Ctrl+N` | New automation |
 | `Ctrl+S` | Save |
 | `Ctrl+Enter` | Run now |
 | `Ctrl+D` | Duplicate |
 | `Ctrl+F` | Search |
-| `Up` / `Down` | Move through the list |
+| `Up` / `Down` | Move through the list (from the search box, into the list) |
 | `Space` | Switch the focused automation on or off |
-| `Delete` | Arm delete (press again to confirm) |
-| `Esc` | Close (with unsaved changes, the first `Esc` asks to discard) |
+| `Delete` | Arm delete; `Delete` again confirms |
+| `Esc` | Close the ⋯ menu, else close (with unsaved changes, the first `Esc` asks to discard) |
+
+In the time field, `Up` / `Down` change the minutes by 1 and the mouse wheel by 5 (and
+AM/PM on a 12-hour locale). The date picker takes the arrow keys, `PgUp` / `PgDn` and
+`Enter`; the time zone list filters as you type.
+
+Clicking another automation while you have unsaved changes doesn't discard them: the save
+bar turns yellow and shakes until you save or discard.
 
 ## From a chat
 
@@ -57,7 +66,10 @@ Ask the project's coordinator, or one of your own chats:
 > every weekday at 9 summarise the repo's recent commits
 
 The agent proposes an automation, and an approval card appears in the chat (and in the
-inbox) with exactly what would be saved. **Approve** saves it; **Decline** doesn't;
+inbox, which links to it) with exactly what would be saved.
+
+![An agent's proposal, waiting for approval](../../screenshots/automations-approval-card.png)
+ **Approve** saves it; **Decline** doesn't;
 **Review in editor** opens it in Automations as a draft you can change and save yourself.
 You can also ask an agent to list, pause ("pause the nightly check while I'm away") or
 delete automations; pausing and deleting happen at once and the chat shows **Resume** or
