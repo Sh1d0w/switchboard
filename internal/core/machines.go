@@ -34,7 +34,7 @@ const (
 // MachineCommand is work for a machine.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage
+	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage | load
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
 	seq     int64           // order of sending
@@ -471,6 +471,7 @@ func (e *Engine) reapMachines() {
 			_ = e.st.DeleteMachine(m.ID)
 			_ = e.st.SetSetting("remove_machine:"+m.ID, "")
 			e.machineConns.Delete(m.ID)
+			e.forgetMachine(m.ID)
 			log.Printf("machine %s (%s) removed from the pool", m.ID, m.Name)
 			e.machinesChanged()
 		}
