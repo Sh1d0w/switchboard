@@ -40,7 +40,25 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); open() }
+    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); open() }
+    // archived chats are deleted on their own after this many days (0: never)
+    property int retention: 0
+    readonly property var retentionDays: [0, 7, 14, 30, 90]
+    function loadRetention() {
+        backend.request("GET", "/settings/retention", null, (e, r) => {
+            if (e) { dlg.err = e; return }
+            dlg.retention = r.days || 0
+            const i = dlg.retentionDays.indexOf(dlg.retention)
+            retSel.currentIndex = i >= 0 ? i : dlg.retentionDays.length // custom
+            retCustom.text = dlg.retention > 0 ? String(dlg.retention) : ""
+        })
+    }
+    function saveRetention(days) {
+        backend.request("PUT", "/settings/retention", { days: days }, (e) => {
+            dlg.err = e || ""
+            if (!e) dlg.retention = days
+        })
+    }
     function loadUsage() {
         backend.request("GET", "/usage?days=" + usageDays, null, (e, r) => { dlg.usage = e ? [] : r; if (e) dlg.err = e })
     }
@@ -66,7 +84,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention() } }
             }
         }
     }
@@ -483,6 +501,60 @@ Sheet {
             Switch {
                 checked: backend.showDetails
                 onToggled: backend.showDetails = checked
+            }
+        }
+    }
+    Rectangle {
+        visible: dlg.tab === 5
+        Layout.fillWidth: true
+        implicitHeight: ret.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        ColumnLayout {
+            id: ret
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text { textFormat: Text.PlainText; text: qsTr("Delete archived chats after"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text {
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("A chat left in the archive this long goes with its helpers: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work is never deleted.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                Select {
+                    id: retSel
+                    Layout.preferredWidth: 140
+                    Layout.alignment: Qt.AlignTop
+                    model: [qsTr("Never"), qsTr("7 days"), qsTr("14 days"), qsTr("30 days"), qsTr("90 days"), qsTr("Custom…")]
+                    onActivated: (i) => {
+                        if (i < dlg.retentionDays.length) dlg.saveRetention(dlg.retentionDays[i])
+                        else { if (retCustom.text === "") retCustom.text = "60"; retCustom.forceActiveFocus(); retCustom.selectAll() }
+                    }
+                }
+            }
+            RowLayout { // a number of days of one's own
+                visible: retSel.currentIndex === dlg.retentionDays.length
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                Field {
+                    id: retCustom
+                    Layout.preferredWidth: 80
+                    horizontalAlignment: TextInput.AlignRight
+                    validator: IntValidator { bottom: 1; top: 365 }
+                    onEditingFinished: if (acceptableInput && parseInt(text) !== dlg.retention) dlg.saveRetention(parseInt(text))
+                }
+                Text { textFormat: Text.PlainText; text: qsTr("days (1 to 365)"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
             }
         }
     }

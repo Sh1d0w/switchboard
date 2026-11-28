@@ -6,6 +6,7 @@ static const QHash<int, QByteArray> kRoles = {
     {ThreadModel::DepthRole, "depth"},     {ThreadModel::UnreadRole, "unread"},    {ThreadModel::AttentionRole, "attention"},
     {ThreadModel::CountRole, "count"},     {ThreadModel::WorkingRole, "working"},  {ThreadModel::ExpandedRole, "expanded"},
     {ThreadModel::KindRole, "kind"},       {ThreadModel::ModelRole, "modelId"},
+    {ThreadModel::HelpersRole, "helpers"}, {ThreadModel::UnsavedRole, "unsaved"},
 };
 
 QHash<int, QByteArray> ThreadModel::roleNames() const { return kRoles; }
@@ -15,8 +16,8 @@ QVariant ThreadModel::data(const QModelIndex &index, int role) const {
         return {};
     const QVariant v = m_rows.at(index.row()).toMap().value(QString::fromLatin1(kRoles.value(role)));
     switch (role) { // typed defaults, so QML required properties never see undefined
-    case DepthRole: case CountRole: case WorkingRole: case AttentionRole: return v.toInt();
-    case UnreadRole: case ExpandedRole: return v.toBool();
+    case DepthRole: case CountRole: case WorkingRole: case AttentionRole: case HelpersRole: return v.toInt();
+    case UnreadRole: case ExpandedRole: case UnsavedRole: return v.toBool();
     default: return v.isValid() ? v : QVariant(QString());
     }
 }
