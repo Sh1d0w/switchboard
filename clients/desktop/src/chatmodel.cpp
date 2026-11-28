@@ -236,6 +236,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
         it.meta = {{"icon", "handoff"}};
+    } else if (type == "runner" && text("state") == "fresh_session") {
+        it.kind = "system";
+        it.title = tr("The agent's session couldn't be restored; it continues from a summary of this chat.");
+        it.meta = {{"icon", "handoff"}};
     } else if (type == "start_hook" && !p.value("ok").toBool()) {
         it.kind = "error";
         it.text = tr("Start hook failed:\n%1").arg(text("output"));

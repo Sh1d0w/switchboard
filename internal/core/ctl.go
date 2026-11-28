@@ -31,7 +31,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
-		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID})
+		// brief lets the runner continue from a summary if the agent session can't be restored.
+		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID)})
 	})
 
 	// GET /next?idle=1 long-polls for work. Control commands always; mail only when idle.
