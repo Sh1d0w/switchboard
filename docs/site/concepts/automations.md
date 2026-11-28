@@ -57,8 +57,9 @@ steps and comma lists; Sunday is `0` or `7`. When both day fields are restricted
 matching either one runs (as in cron).
 
 - **Time zones and daylight saving.** A time that doesn't exist on the day the clocks go
-  forward (02:30 in New York on 8 March 2026) doesn't run that day; a daily 09:00 stays at
-  09:00 local time across the change.
+  forward (02:30 in New York on 8 March 2026) doesn't run that day; a time in the hour the
+  clocks go back over (01:30 on 1 November 2026) runs once, not twice; a daily 09:00 stays at
+  09:00 local time across either change.
 - **At most every 15 minutes.** A timetable that would start runs closer together than 15
   minutes is refused, whatever its shape (`*/5 * * * *` and `0,5 * * * *` alike).
 - **Missed times.** If the server was off when an automation came due, it runs once when
@@ -86,12 +87,16 @@ only their mirrors are mounted, and only they are checked out under `/work`. If 
 chosen repository has since been removed from the project, the run can't start (it never
 falls back to all of them).
 
-**Overlap.** If an automation comes due while its previous run is still starting or
-running, that time is recorded as **skipped**. **Run now** always starts a run.
+**Overlap.** If an automation comes due while any run of it is still starting or running,
+that time is recorded as **skipped**; skips in a row share one history row ("Skipped ×3").
+**Run now** always starts a run.
 
-**Couldn't start.** When a run can't start (no default model, the helper limit reached, its
-model removed), it's recorded as *couldn't start*, retried every 5 minutes until it starts,
-and put in your inbox once.
+**Couldn't start.** When a run can't start for now (the project's helper limit reached), it's
+recorded as *couldn't start* and retried every 5 minutes until it starts. When it can't start
+until you change something (its repositories or model are gone, the project has no default
+model), it isn't retried: it tries again at its next time. Either way you're told once, in
+the inbox. A run whose chat hasn't begun working 35 minutes after it was made (a project
+image's first build can take up to half an hour) is recorded as *couldn't start* too.
 
 ### Run history
 
@@ -103,7 +108,7 @@ stay); deleting a project deletes both.
 |---|---|
 | starting | Its chat is being made and its container started. |
 | running | Its agent is working. |
-| done | Its agent finished (the chat's turn ended, or the helper reported). |
+| done | Its agent finished: a helper when it reports; an own-chat run when its turn ends with none of its own helpers still working. |
 | needs you | It asked a question or is waiting for an approval. When you answer and it then finishes, it shows *needed you · answered*. |
 | error | Its chat stopped with an error. |
 | stopped | It was stopped, or its chat deleted. |
@@ -126,8 +131,9 @@ stay); deleting a project deletes both.
 
 A run can push its own branch, or push and open a pull request, only when you switched on
 **Allow push** or **Allow PR** for its automation. That works like the push and PR chips on
-your own message, for the run's own branch only, and it's read live: switching it off holds
-at once, even for a run already going. Without them, a run that tries to push asks you to
+your own message, for the run's own branch only, and only while the run is going (not for
+whatever happens in its chat later). It's read live: switching it off holds at once, even
+for a run already going. Without them, a run that tries to push asks you to
 approve, as any chat does. Agents can't switch these on.
 
 <!-- source: internal/core/automations.go (automationGrant), internal/core/tools.go (gitAction) -->
@@ -149,8 +155,10 @@ words with the time zone and next runs, repositories, model, mode, notify, the f
 instructions, and for a change every changed field as old → new. You can **Approve**,
 **Decline**, or **Review in editor**, which opens the proposal as an unsaved draft in the
 Automations screen; saving your own version declines the agent's proposal and tells it so.
-A proposal is bound to the revision the agent saw: if the automation changed since, approving
-saves nothing and the agent is told to look again. An agent may have at most 3 proposals
+A proposal is bound to the revision the agent saw: if the automation changed since
+(including being paused or switched on), approving saves nothing and the agent is told to look
+again. Approving a change saves only the fields the card lists; everything else, the on/off
+switch included, stays as it is unless the agent proposed changing it. An agent may have at most 3 proposals
 waiting per chat.
 
 ## Safety
@@ -175,6 +183,13 @@ they did: run as a helper, in the server's time zone (shown as *Server time*), o
 repository, notify when they need you, archive when done, no push or PR. The
 `/projects/{id}/schedules` routes and `sbctl schedule` still work. The first time the
 Automations screen shows such a row, it says "Scheduled runs now live here."
+
+**Restoring a backup** pauses every automation (the server the backup came from may still
+run them) and ends the runs that were going; each project with automations that were on gets
+a notice in the inbox. Switch them back on when the restored server is the one to keep.
+
+**Pausing** always works, even for an automation whose repositories or model are gone, and a
+one-off that already ran can still be renamed and edited; giving it a new time arms it again.
 
 ## See also
 
