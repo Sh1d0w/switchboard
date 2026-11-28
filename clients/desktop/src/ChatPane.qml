@@ -11,6 +11,8 @@ Rectangle {
     signal pickModel()
     signal openImage(string url)
     signal editProject()
+    signal toggleInspector()
+    property bool inspectorOpen: false
     property alias composer: input
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
@@ -99,6 +101,12 @@ Rectangle {
                     tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
+                }
+                IconButton {
+                    glyph: "◫"
+                    active: pane.inspectorOpen
+                    tip: qsTr("Changes, artifacts and memory (Ctrl+B)")
+                    onClicked: pane.toggleInspector()
                 }
                 IconButton { glyph: "⚙"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }

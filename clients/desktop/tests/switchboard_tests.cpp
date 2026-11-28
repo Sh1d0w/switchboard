@@ -4,6 +4,8 @@
 #include <QtTest>
 
 #include "chatmodel.h"
+#include "markdown.h"
+#include "previewsandbox.h"
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
@@ -16,6 +18,24 @@ class SwitchboardTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void previewSandboxAllowsOnlyBundledFiles() {
+        QVERIFY(PreviewSandbox::allowed(QUrl("qrc:/preview/mermaid.min.js")));
+        QVERIFY(PreviewSandbox::allowed(QUrl("data:image/png;base64,AAAA")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("qrc:/Main.qml")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("qrc:/preview/../Main.qml")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("https://example.com/x.png")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("http://127.0.0.1:7777/api/v1/projects")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("file:///etc/passwd")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("blob:qrc://x")));
+    }
+
+    void markdownNeverLoadsRemoteImages() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString html = md.render("![x](https://evil.example/t.png) and <img src=\"https://evil.example/u.png\">", 14);
+        QVERIFY(!html.contains("<img", Qt::CaseInsensitive));
+    }
+
     void deltasStreamIntoOneRow() {
         ChatModel m;
         m.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "Hel"}}));

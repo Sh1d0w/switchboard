@@ -840,6 +840,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
+    } else if (type == "memory_write") {
+        emit memoryChanged();
     } else if (type == "handoff") {
         loadThreads();
     } else if (type == "connection") {

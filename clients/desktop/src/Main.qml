@@ -20,6 +20,12 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
+    property bool inspectorOpen: false
+    function inspect(tab) {
+        if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) inspectorOpen = false
+        else { inspector.tab = tab; inspectorOpen = true }
+    }
+    onArtifactOpenChanged: if (artifactOpen) { inspector.tab = "artifacts"; inspectorOpen = true }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
@@ -41,6 +47,10 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: projectDlg.openFor(true) }
+    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.inspectorOpen = !win.inspectorOpen }
+    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
+    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
+    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened
@@ -82,12 +92,16 @@ ApplicationWindow {
                 onPickModel: picker.open()
                 onOpenImage: (url) => lightbox.show(url)
                 onEditProject: projectDlg.openFor(true)
+                inspectorOpen: win.inspectorOpen
+                onToggleInspector: win.inspectorOpen = !win.inspectorOpen
             }
-            ArtifactPanel {
+            Inspector {
+                id: inspector
                 Layout.fillHeight: true
-                Layout.preferredWidth: win.artifactOpen ? Math.min(520, win.width * 0.38) : 0
+                Layout.preferredWidth: win.inspectorOpen ? Math.min(560, win.width * 0.4) : 0
                 visible: Layout.preferredWidth > 1
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                onClose: { backend.closeArtifact(); win.inspectorOpen = false }
             }
         }
 

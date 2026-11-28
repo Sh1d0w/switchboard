@@ -4,18 +4,21 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // An artifact opened beside the chat: read it, step through versions, edit and save.
-// Markdown and plans render natively; code, mermaid and HTML show as source in this
-// first build (HTML runs only in a sandboxed web view, which comes later).
+// Markdown and plans render natively; HTML and mermaid diagrams render in the preview
+// sandbox (SandboxView), with their source a click away; code shows as source.
 Rectangle {
     id: panel
     readonly property var a: backend.artifact
     readonly property bool hasArtifact: a.id !== undefined
     property bool editing: false
+    property bool showSource: false
+    readonly property bool previewable: a.kind === "html" || a.kind === "mermaid"
     property bool saving: false
     property string editingId: ""  // the artifact being edited
     property int baseVersion: 0    // the version the edit started from (conflict check)
     color: Ui.sidebar
     clip: true
+    onVisibleChanged: if (!visible) showSource = false
 
     // A different artifact (or none) leaves edit mode, so its text can never be saved
     // into another artifact.
@@ -42,11 +45,8 @@ Rectangle {
         }
     }
 
-    Rectangle { width: 1; height: parent.height; color: Ui.line }
-
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 1
         spacing: 0
         visible: panel.hasArtifact
 
@@ -67,6 +67,13 @@ Rectangle {
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }
+                IconButton {
+                    glyph: "</>"
+                    visible: panel.previewable && !panel.editing
+                    active: panel.showSource
+                    tip: panel.showSource ? qsTr("Show the preview") : qsTr("Show the source")
+                    onClicked: panel.showSource = !panel.showSource
+                }
                 IconButton { glyph: "‹"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                 IconButton { glyph: "›"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
@@ -76,16 +83,25 @@ Rectangle {
                     active: panel.editing
                     onClicked: panel.toggleEdit()
                 }
-                IconButton { glyph: "✕"; tip: qsTr("Close (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
+                IconButton { glyph: "✕"; tip: qsTr("Back to the artifacts (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
+        }
+
+        // preview (HTML, diagrams): created only while shown
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            active: panel.previewable && !panel.showSource && !panel.editing && panel.visible
+            visible: active
+            sourceComponent: SandboxView { kind: panel.a.kind; source: panel.a.content || "" }
         }
 
         // read view
         ScrollView {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: !panel.editing
+            visible: !panel.editing && !(panel.previewable && !panel.showSource)
             contentWidth: availableWidth
             TextEdit {
                 width: parent.width

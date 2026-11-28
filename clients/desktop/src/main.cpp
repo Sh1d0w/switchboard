@@ -7,16 +7,19 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QtWebEngineQuick>
 #include <QUrl>
 
 #include "backend.h"
 #include "chatmodel.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "previewsandbox.h"
 #include "theme.h"
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
+    QtWebEngineQuick::initialize(); // for sandboxed HTML and diagram previews; must precede the app
     QGuiApplication app(argc, argv);
     app.setApplicationName("switchboard");
     app.setApplicationVersion("0.1.0");
@@ -44,6 +47,7 @@ int main(int argc, char *argv[]) {
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
+    PreviewSandbox preview;
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
@@ -55,6 +59,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("markdown", &markdown);
+    engine.rootContext()->setContextProperty("preview", &preview);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
     engine.load(QUrl("qrc:/Main.qml"));
