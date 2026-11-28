@@ -123,7 +123,7 @@ Rectangle {
                     ToolTip.delay: 500
                 }
                 PrimaryButton {
-                    visible: pane.isHelper && !pane.working && !pane.t.done
+                    visible: pane.isHelper && !pane.working && !pane.t.done_by
                     text: qsTr("✓ Mark done")
                     quiet: true
                     ToolTip.visible: hovered
@@ -183,7 +183,9 @@ Rectangle {
                         wrapMode: Text.WrapAnywhere
                         maximumLineCount: 4
                         elide: Text.ElideRight
-                        text: modelData.repo + ":  " + (modelData.files || []).join("  ")
+                        // (a helper's own helpers are marked done with it: say whose work it is)
+                        text: (modelData.chat && modelData.chat !== pane.doneBlock.id ? (backend.helper(modelData.chat).title || modelData.chat) + " · " : "")
+                              + modelData.repo + ":  " + (modelData.files || []).join("  ")
                         color: Ui.text
                         font.pixelSize: Ui.fontSmall
                         font.family: Ui.mono
