@@ -77,8 +77,10 @@ choose helpers from).
 
 Only what a chat completion needs: the model (the chat's own), messages, tools, sampling and
 reasoning settings, and usage. Switchboard refuses OpenRouter's routing options (`provider`,
-`models`, `route`, `preset`, `transforms`) and its `plugins` (web search, file parsing,
-charged per result), on every network. Files or audio given by URL (OpenRouter would fetch
+`models`, `route`, `preset`, `transforms`), its `plugins` (web search, file parsing,
+charged per result) and any tool that isn't one of the chat's own functions
+(`"type": "function"`: OpenRouter's server tools, such as its web search, run on its side),
+on every network. Files or audio given by URL (OpenRouter would fetch
 them) and `:online` models need a project with full internet.
 
 ## From the terminal

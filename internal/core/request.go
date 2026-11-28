@@ -234,6 +234,12 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 				return fmt.Errorf("%q isn't forwarded to OpenRouter", k)
 			}
 		}
+		// the chat's own functions only: any other tool is one OpenRouter runs on its side
+		for _, t := range r.Tools {
+			if t["type"] != "function" {
+				return fmt.Errorf("OpenRouter's %v tool isn't forwarded: only the chat's own (function) tools are", t["type"])
+			}
+		}
 	}
 	if openNetwork {
 		return nil

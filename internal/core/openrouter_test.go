@@ -544,6 +544,19 @@ func TestOpenRouterRequestFields(t *testing.T) {
 	if r, _ := parseRequest(KindOpenRouter, "/chat/completions", []byte(`{"messages":[]}`)); r.check(KindOpenRouter, "a/b", true) == nil {
 		t.Error("a request without a model was forwarded")
 	}
+	// tools: only the chat's own functions, never one OpenRouter runs (its server tools), on
+	// any network
+	fn := `{"type":"function","function":{"name":"bash","parameters":{"type":"object"}}}`
+	for tools, allowed := range map[string]bool{"[" + fn + "]": true, `[{"type":"openrouter:web_search"}]`: false,
+		`[{"type":"web_search_preview"}]`: false, `[{"name":"x","input_schema":{}}]`: false, `[{"function":{"name":"x"}}]`: false} {
+		r, err := parseRequest(KindOpenRouter, "/chat/completions", []byte(`{"model":"a/b","messages":[],"tools":`+tools+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.check(KindOpenRouter, "a/b", true) == nil; got != allowed {
+			t.Errorf("tools %s: forwarded %v", tools, got)
+		}
+	}
 	// files by URL: OpenRouter would fetch them; inline data is fine
 	for body, remote := range map[string]bool{
 		`{"model":"a/b","messages":[{"role":"user","content":[{"type":"file","file":{"filename":"x.pdf","file_data":"https://evil.example/x.pdf"}}]}]}`:       true,
