@@ -10,15 +10,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"switchboard/internal/store"
 )
@@ -36,15 +40,54 @@ var (
 )
 
 func init() {
-	// Development: exchange codes with a stand-in for OpenRouter (an http(s) URL ending in
-	// /api/v1), to try the connect flow end to end without an account.
-	if v := os.Getenv("SB_OPENROUTER_API"); strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") {
-		openRouterAPI = strings.TrimRight(v, "/")
-		k := kinds[KindOpenRouter]
-		k.baseURL = openRouterAPI // new accounts use it too
-		kinds[KindOpenRouter] = k
+	if v := os.Getenv("SB_OPENROUTER_API"); v != "" {
+		if err := useOpenRouterStandIn(v); err != nil {
+			log.Printf("SB_OPENROUTER_API ignored: %v", err)
+		}
 	}
 }
+
+// useOpenRouterStandIn points OpenRouter's API (key exchange, catalog, new accounts) at a
+// stand-in, for development: https anywhere, plain http only on this computer.
+func useOpenRouterStandIn(raw string) error {
+	u, err := url.Parse(strings.TrimRight(raw, "/"))
+	if err != nil || u.Host == "" || !strings.HasSuffix(u.Path, "/v1") {
+		return errors.New("an http(s) URL ending in /v1 is required")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		return errors.New("plain http only for a stand-in on this computer (127.0.0.1, ::1, localhost)")
+	}
+	openRouterAPI = u.String()
+	k := kinds[KindOpenRouter]
+	k.baseURL = openRouterAPI // new accounts use it too, and keys go only there
+	kinds[KindOpenRouter] = k
+	log.Printf("!!! SB_OPENROUTER_API: OpenRouter is a stand-in at %s (keys, sign-ins and chats go there) !!!", openRouterAPI)
+	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// cleanLabel makes a vendor's name for a model safe to show and to put in an agent's
+// instructions: one short line, no backticks or control characters.
+func cleanLabel(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '`' || unicode.IsControl(r) || r == ' ' || r == ' ' {
+			return ' '
+		}
+		return r
+	}, s)
+	return oneLineText(s, n)
+}
+
+// modelIDRe is what a catalog model id may look like ("anthropic/claude-opus-5.5",
+// "~openai/gpt-sol-latest", "acme/tiny-7b:free").
+var modelIDRe = regexp.MustCompile(`^[A-Za-z0-9~][A-Za-z0-9._:/@+-]{0,199}$`)
 
 // CatalogModel is one model in a vendor's catalog, with what it can do, its price, and
 // whether it can drive an agent (Usable; Reason says why not).
@@ -135,17 +178,17 @@ func parseOpenRouterModels(b []byte) ([]CatalogModel, error) {
 	}
 	out := make([]CatalogModel, 0, len(r.Data))
 	for _, d := range r.Data {
-		if d.ID == "" || len(d.ID) > 200 {
+		if !modelIDRe.MatchString(d.ID) { // ids reach agents' instructions and configs
 			continue
 		}
-		m := CatalogModel{ID: d.ID, Name: strings.TrimSpace(d.Name), Created: d.Created, Context: d.ContextLength}
+		m := CatalogModel{ID: d.ID, Name: cleanLabel(d.Name, 80), Created: d.Created, Context: d.ContextLength}
 		if m.Name == "" {
 			m.Name = d.ID
 		}
 		if m.Context == 0 {
 			m.Context = d.TopProvider.ContextLength
 		}
-		m.Description = oneLineText(d.Description, 240)
+		m.Description = cleanLabel(d.Description, 240)
 		var variable bool
 		m.PriceIn, variable = perMillion(d.Pricing["prompt"])
 		m.Variable = variable
@@ -199,13 +242,13 @@ func oneLineText(s string, n int) string {
 	return s
 }
 
-// Catalog lists a curated provider's whole catalog, marking the models the user enabled.
+// Catalog lists OpenRouter's whole catalog, marking the models the user enabled.
 func (e *Engine) Catalog(ctx context.Context, providerID string, fresh bool) ([]CatalogModel, error) {
 	pv, err := e.st.Provider(providerID)
 	if err != nil {
 		return nil, err
 	}
-	if !kindOf(pv).curated {
+	if pv.Kind != KindOpenRouter {
 		return nil, fmt.Errorf("%s lists its models itself; there is no catalog to pick from", pv.Name)
 	}
 	cat, err := openRouterCatalog(ctx, pv, fresh)
@@ -236,7 +279,7 @@ func (e *Engine) SetEnabledModels(ctx context.Context, providerID string, ids []
 	if err != nil {
 		return nil, err
 	}
-	if !kindOf(pv).curated {
+	if pv.Kind != KindOpenRouter {
 		return nil, fmt.Errorf("%s lists its models itself", pv.Name)
 	}
 	if len(ids) > 200 {
@@ -326,17 +369,18 @@ func (e *Engine) providerModels(providerID string) ([]store.Model, error) {
 
 type openRouterAuth struct {
 	verifier string
-	callback string
 	started  time.Time
 }
 
 var orAuths = struct {
 	sync.Mutex
-	m map[string]openRouterAuth // state -> pending sign-in
+	m map[string]openRouterAuth // nonce (the last part of the callback path) -> pending sign-in
 }{m: map[string]openRouterAuth{}}
 
-// OpenRouter's codes live ten minutes; a sign-in left open longer is dropped.
-const openRouterAuthTTL = 10 * time.Minute
+const (
+	openRouterAuthTTL = 10 * time.Minute // OpenRouter's codes live ten minutes
+	maxOpenRouterAuth = 16
+)
 
 // validLoopbackCallback: the app's one-shot listener on this computer, http (a loopback
 // address can't have a certificate) on a port of its own, at /callback.
@@ -354,47 +398,52 @@ func validLoopbackCallback(raw string) error {
 	return nil
 }
 
-// StartOpenRouterAuth begins connecting an OpenRouter account: it keeps a PKCE verifier and
-// a one-time state for this sign-in, and returns the page the user's browser opens. The
-// verifier never leaves the control plane except to OpenRouter's key exchange.
-func (e *Engine) StartOpenRouterAuth(callback string) (authURL, state string, err error) {
+// StartOpenRouterAuth begins connecting an OpenRouter account. It keeps a PKCE verifier
+// under a one-time nonce and returns the page the user's browser opens, whose way back is
+// the app's listener at <callback>/<nonce>: the browser's return is matched by its path,
+// which OpenRouter keeps as given (it doesn't promise to echo a state parameter). The
+// verifier never leaves the control plane except to OpenRouter's key exchange. When too
+// many sign-ins are open, the oldest is dropped.
+func (e *Engine) StartOpenRouterAuth(callback string) (authURL, nonce, fullCallback string, err error) {
 	if err := validLoopbackCallback(callback); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	verifier := base64.RawURLEncoding.EncodeToString(raw) // 43 characters, as RFC 7636 asks
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	state = randomState()
+	nonce = randomState()
 	orAuths.Lock()
+	oldest := ""
 	for s, a := range orAuths.m {
 		if time.Since(a.started) > openRouterAuthTTL {
 			delete(orAuths.m, s)
+		} else if oldest == "" || a.started.Before(orAuths.m[oldest].started) {
+			oldest = s
 		}
 	}
-	if len(orAuths.m) >= 16 {
-		orAuths.Unlock()
-		return "", "", errors.New("too many sign-ins are open; finish or cancel one first")
+	if len(orAuths.m) >= maxOpenRouterAuth {
+		delete(orAuths.m, oldest)
 	}
-	orAuths.m[state] = openRouterAuth{verifier: verifier, callback: callback, started: time.Now()}
+	orAuths.m[nonce] = openRouterAuth{verifier: verifier, started: time.Now()}
 	orAuths.Unlock()
+	fullCallback = callback + "/" + nonce
 	q := url.Values{
-		"callback_url":          {callback},
+		"callback_url":          {fullCallback},
 		"code_challenge":        {challenge},
 		"code_challenge_method": {"S256"},
-		"state":                 {state},
-		"key_label":             {"Switchboard"},
+		"key_label":             {"Switchboard"}, // a prefill; OpenRouter may ignore it
 	}
-	return openRouterAuthURL + "?" + q.Encode(), state, nil
+	return openRouterAuthURL + "?" + q.Encode(), nonce, fullCallback, nil
 }
 
 // CancelOpenRouterAuth forgets a sign-in the user gave up on.
-func (e *Engine) CancelOpenRouterAuth(state string) {
+func (e *Engine) CancelOpenRouterAuth(nonce string) {
 	orAuths.Lock()
-	delete(orAuths.m, state)
+	delete(orAuths.m, nonce)
 	orAuths.Unlock()
 }
 
@@ -412,12 +461,12 @@ func validCode(s string) bool {
 }
 
 // CompleteOpenRouterAuth exchanges the code the browser brought back for the user's API
-// key, with the sign-in's verifier (its state is used up either way), and stores it: on
+// key, with the sign-in's verifier (its nonce is used up either way), and stores it: on
 // providerID (reconnecting), or as a new provider. The code is never logged or echoed.
-func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, state, code, providerID, name string) (*store.Provider, error) {
+func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, nonce, code, providerID, name string) (*store.Provider, error) {
 	orAuths.Lock()
-	a, ok := orAuths.m[state]
-	delete(orAuths.m, state)
+	a, ok := orAuths.m[nonce]
+	delete(orAuths.m, nonce)
 	orAuths.Unlock()
 	if !ok || time.Since(a.started) > openRouterAuthTTL {
 		return nil, errors.New("this sign-in expired or was already used; connect again")
@@ -434,6 +483,9 @@ func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, state, code, provid
 		if p.Kind != KindOpenRouter {
 			return nil, fmt.Errorf("%s isn't an OpenRouter provider", p.Name)
 		}
+		if err := AtVendor(p); err != nil { // the new key goes nowhere but OpenRouter
+			return nil, err
+		}
 		pv = p
 	}
 	key, err := exchangeOpenRouterCode(ctx, code, a.verifier)
@@ -449,7 +501,7 @@ func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, state, code, provid
 	if strings.TrimSpace(name) == "" {
 		name = "OpenRouter"
 	}
-	return e.st.CreateProvider(strings.TrimSpace(name), KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
+	return e.st.CreateProvider(cleanLabel(name, 60), KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
 }
 
 // exchangeOpenRouterCode is POST /auth/keys: the code and its verifier for a user key.
@@ -477,7 +529,7 @@ func exchangeOpenRouterCode(ctx context.Context, code, verifier string) (string,
 	}
 	_ = json.Unmarshal(b, &r)
 	if resp.StatusCode >= 300 || r.Key == "" {
-		msg := oneLineText(r.Error.Message, 200)
+		msg := cleanLabel(r.Error.Message, 200)
 		if msg == "" {
 			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		}
@@ -486,17 +538,21 @@ func exchangeOpenRouterCode(ctx context.Context, code, verifier string) (string,
 	return r.Key, nil
 }
 
-// CheckProviderKey asks the vendor whether a pasted key works, for kinds whose model list
-// doesn't need one (OpenRouter's is public, so a wrong key would otherwise look fine until
-// the first chat). Only a refusal is an error: an unreachable vendor isn't the key's fault.
-func CheckProviderKey(ctx context.Context, kind, baseURL, key string) error {
-	if kind != KindOpenRouter || key == "" {
+// CheckProviderKey checks a pasted key before it is saved: a vendor provider's key goes to
+// its vendor's own address only, and OpenRouter (whose model list is public, so a wrong key
+// would otherwise look fine until the first chat) is asked whether it takes the key. Only
+// a refusal counts: an unreachable vendor isn't the key's fault.
+func CheckProviderKey(ctx context.Context, pv *store.Provider, key string) error {
+	if err := AtVendor(pv); err != nil {
+		return err
+	}
+	if pv.Kind != KindOpenRouter || key == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	_, err := providerRequest(ctx, &store.Provider{Kind: kind, BaseURL: baseURL, APIKey: key}, "GET", "/key", nil)
-	if err != nil && (strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "HTTP 403")) {
+	_, err := providerRequest(ctx, &store.Provider{Kind: pv.Kind, BaseURL: pv.BaseURL, APIKey: key}, "GET", "/key", nil)
+	if s := statusOf(err); s == http.StatusUnauthorized || s == http.StatusForbidden {
 		return errors.New("OpenRouter didn't accept this key; check it, or connect the account instead")
 	}
 	return nil
@@ -511,6 +567,9 @@ func (e *Engine) OpenRouterAccount(ctx context.Context, providerID string) (map[
 	}
 	if pv.Kind != KindOpenRouter {
 		return nil, fmt.Errorf("%s isn't an OpenRouter provider", pv.Name)
+	}
+	if err := AtVendor(pv); err != nil {
+		return nil, err
 	}
 	if !pv.HasKey {
 		return nil, errors.New("no key set")
@@ -531,6 +590,6 @@ func (e *Engine) OpenRouterAccount(ctx context.Context, providerID string) (map[
 	if err := json.Unmarshal(b, &r); err != nil {
 		return nil, fmt.Errorf("unexpected answer from OpenRouter")
 	}
-	return map[string]any{"label": r.Data.Label, "usage": r.Data.Usage, "limit": r.Data.Limit,
+	return map[string]any{"label": cleanLabel(r.Data.Label, 60), "usage": r.Data.Usage, "limit": r.Data.Limit,
 		"limit_remaining": r.Data.LimitRemaining, "free_tier": r.Data.FreeTier}, nil
 }

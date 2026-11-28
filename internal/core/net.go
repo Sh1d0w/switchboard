@@ -421,8 +421,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	outOfCredits := func() { // OpenRouter: 402, before or inside a response
 		if pv.Kind == KindOpenRouter {
-			g.e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " is out of credits for " + m.Name +
-				": add credits on openrouter.ai, or switch this chat to another model."}, false)
+			g.e.creditsRefused(t, pv)
 		}
 	}
 	start := time.Now()

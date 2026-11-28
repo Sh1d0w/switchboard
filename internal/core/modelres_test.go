@@ -42,6 +42,8 @@ func TestResolveModel(t *testing.T) {
 		or("anthropic/claude-opus-5.5", "Anthropic: Claude Opus 5.5"),
 		or("anthropic/claude-opus-5", "Anthropic: Claude Opus 5"),
 		or("openai/gpt-sol", "OpenAI: GPT Sol"),
+		or("google/gemini-3-pro", "Google: Gemini 3 Pro"),
+		or("openai/o3-mini", "OpenAI: o3 Mini"),
 		choice("Anthropic", "pv_an", "claude-opus-5-5", "Claude Opus 5.5", &yes),
 		choice("rtx5090", "pv_local", "inkling-2-mini", "", nil), // untested self-hosted: may call tools
 		choice("rtx5090", "pv_local", "Qwen3-Embedding-0.6B", "", nil),
@@ -73,11 +75,22 @@ func TestResolveModel(t *testing.T) {
 		{"sonnet 9", "", "", "no model matches"},
 		{"fable 5", "", "", "no model matches"},
 		{"", "", "", "no model named"},
-		// a model known not to call tools can't drive a helper
-		{"no tools 7b", "", "", "can't call tools"},
+		// a model known not to call tools can't drive a helper: named exactly, it says why;
+		// otherwise it isn't a candidate at all
 		{"acme/no-tools-7b", "", "", "can't call tools"},
-		// embedding models aren't offered by the fuzzy tier
+		{"no tools 7b", "", "", "no model matches"},
+		// embedding models don't run helpers
+		{"Qwen3-Embedding-0.6B", "", "", "embedding model"},
 		{"qwen", "", "", "no model matches"},
+		// too little to go on: one word of a longer name never picks a model
+		{"pro", "", "", "too vague"},
+		{"o3", "", "", "too vague"},
+		{"5", "", "", "too vague"},
+		{"gpt", "", "", "too vague"},
+		{"mini", "", "", "too vague"},
+		{"gemini 3 pro", "", "pv_or/google/gemini-3-pro", ""},
+		{"gemini pro", "", "pv_or/google/gemini-3-pro", ""},
+		{"o3 mini", "", "pv_or/openai/o3-mini", ""},
 	}
 	for _, c := range cases {
 		got, err := resolveModel(c.query, all, c.prefer)
