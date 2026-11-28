@@ -1,0 +1,231 @@
+// Package core is the Switchboard engine: it owns projects, threads, containers,
+// the per-thread unix sockets (LLM gateway + runner control), agent messaging,
+// memory and artifacts. In local mode the control plane and the machine daemon
+// are the same process; the boundary between them is the runner control socket.
+package core
+
+import (
+	"encoding/json"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"switchboard/internal/store"
+)
+
+type Config struct {
+	DataDir   string // durable state: db, memory, workspaces, blobs
+	RunDir    string // tmpfs: sockets and start-only secrets (keep the path short)
+	RunnerDir string // host path of the runner source, mounted read-only into containers
+	ImagesDir string // host path of images/ (base Dockerfile)
+	UID, GID  int
+	MaxDepth  int
+	MaxActive int // per project
+}
+
+type Engine struct {
+	cfg     Config
+	st      *store.Store
+	hub     *Hub
+	mu      sync.Mutex
+	rts     map[string]*threadRT // live thread runtimes, by thread id
+	emitMu  sync.Mutex           // keeps event ids and publish order identical
+	secMu   sync.Mutex
+	secrets map[string][]string // project -> secret values to mask (cache)
+	locks   sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+}
+
+func New(cfg Config, st *store.Store) (*Engine, error) {
+	for _, d := range []string{cfg.DataDir, cfg.RunDir, filepath.Join(cfg.DataDir, "blobs"), filepath.Join(cfg.DataDir, "projects"), filepath.Join(cfg.DataDir, "threads")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.MaxDepth == 0 {
+		cfg.MaxDepth = 2
+	}
+	if cfg.MaxActive == 0 {
+		cfg.MaxActive = 4
+	}
+	return &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}}, nil
+}
+
+func (e *Engine) Store() *store.Store { return e.st }
+func (e *Engine) Hub() *Hub           { return e.hub }
+
+func (e *Engine) lock(key string) *sync.Mutex {
+	m, _ := e.locks.LoadOrStore(key, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}
+
+// Emit records an event (unless ephemeral) and fans it out to subscribers.
+// Secret values of the project are masked before anything is stored or sent.
+func (e *Engine) Emit(projectID, threadID, typ string, payload any, ephemeral bool) *store.Event {
+	var raw json.RawMessage
+	switch p := payload.(type) {
+	case json.RawMessage:
+		raw = p
+	case []byte:
+		raw = p
+	default:
+		b, err := json.Marshal(p)
+		if err != nil {
+			b = []byte(`{}`)
+		}
+		raw = b
+	}
+	ev := &store.Event{ProjectID: projectID, ThreadID: threadID, Type: typ, Payload: e.mask(projectID, raw), Ephemeral: ephemeral}
+	if ephemeral {
+		e.hub.Publish(ev)
+		return ev
+	}
+	e.emitMu.Lock() // publish in id order, or SSE clients would skip events
+	defer e.emitMu.Unlock()
+	if err := e.st.AppendEvent(ev); err != nil {
+		log.Printf("emit %s: %v", typ, err)
+	}
+	e.hub.Publish(ev)
+	return ev
+}
+
+// InvalidateSecrets drops the masking cache after a secret changes.
+func (e *Engine) InvalidateSecrets(projectID string) {
+	e.secMu.Lock()
+	delete(e.secrets, projectID)
+	e.secMu.Unlock()
+}
+
+func (e *Engine) secretValues(projectID string) []string {
+	e.secMu.Lock()
+	defer e.secMu.Unlock()
+	if v, ok := e.secrets[projectID]; ok {
+		return v
+	}
+	secs, _ := e.st.Secrets(projectID)
+	var vals []string
+	for _, x := range secs {
+		if len(x.Value) >= 6 { // shorter values would mask ordinary words
+			vals = append(vals, x.Value)
+		}
+	}
+	e.secrets[projectID] = vals
+	return vals
+}
+
+// mask replaces secret values inside the JSON payload's string values (never keys).
+func (e *Engine) mask(projectID string, raw json.RawMessage) json.RawMessage {
+	if projectID == "" {
+		return raw
+	}
+	vals := e.secretValues(projectID)
+	if len(vals) == 0 {
+		return raw
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return raw
+	}
+	changed := false
+	var walk func(any) any
+	walk = func(x any) any {
+		switch t := x.(type) {
+		case string:
+			for _, s := range vals {
+				if strings.Contains(t, s) {
+					t = strings.ReplaceAll(t, s, "•••")
+					changed = true
+				}
+			}
+			return t
+		case map[string]any:
+			for k, vv := range t {
+				t[k] = walk(vv)
+			}
+		case []any:
+			for i, vv := range t {
+				t[i] = walk(vv)
+			}
+		}
+		return x
+	}
+	v = walk(v)
+	if !changed {
+		return raw
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return b
+}
+
+// maskText masks secret values in plain text (build logs).
+func (e *Engine) maskText(projectID, s string) string {
+	for _, v := range e.secretValues(projectID) {
+		s = strings.ReplaceAll(s, v, "•••")
+	}
+	return s
+}
+
+func (e *Engine) projectDir(id string) string { return filepath.Join(e.cfg.DataDir, "projects", id) }
+func (e *Engine) threadDir(id string) string  { return filepath.Join(e.cfg.DataDir, "threads", id) }
+func (e *Engine) memoryDir(id string) string  { return filepath.Join(e.projectDir(id), "memory") }
+func (e *Engine) sockDir(threadID string) string {
+	return filepath.Join(e.cfg.RunDir, "t", threadID)
+}
+
+// BlobPath is where a blob's bytes live on disk.
+func (e *Engine) BlobPath(sha string) string { return filepath.Join(e.cfg.DataDir, "blobs", sha) }
+
+// ---------- hub ----------
+
+// Sub is one event subscriber. If its buffer fills, Lagged is set and the subscriber
+// must re-read stored events from the database (ephemeral deltas are simply dropped).
+type Sub struct {
+	C       chan *store.Event
+	project string
+	lagged  atomic.Bool
+}
+
+func (s *Sub) TakeLagged() bool { return s.lagged.Swap(false) }
+
+type Hub struct {
+	mu   sync.Mutex
+	subs map[*Sub]struct{}
+}
+
+func NewHub() *Hub { return &Hub{subs: map[*Sub]struct{}{}} }
+
+func (h *Hub) Subscribe(projectID string) *Sub {
+	s := &Sub{C: make(chan *store.Event, 2048), project: projectID}
+	h.mu.Lock()
+	h.subs[s] = struct{}{}
+	h.mu.Unlock()
+	return s
+}
+
+func (h *Hub) Unsubscribe(s *Sub) {
+	h.mu.Lock()
+	delete(h.subs, s)
+	h.mu.Unlock()
+}
+
+func (h *Hub) Publish(ev *store.Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for s := range h.subs {
+		if s.project != "" && s.project != ev.ProjectID {
+			continue
+		}
+		select {
+		case s.C <- ev:
+		default:
+			if ev.ID > 0 {
+				s.lagged.Store(true)
+			}
+		}
+	}
+}

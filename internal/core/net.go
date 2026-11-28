@@ -1,0 +1,316 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"path"
+	"strings"
+	"sync"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// Containers run with --network none. Their only ways out are two unix sockets the
+// runner exposes on 127.0.0.1 inside the container:
+//   gw.sock     → the LLM gateway (adds the provider's API key, which never enters the container)
+//   egress.sock → an HTTP(S) proxy enforcing the project's network policy
+// Private, loopback, link-local and CGNAT (tailnet) destinations are always refused.
+
+// Presets expand "@name" entries in a restricted allowlist.
+var Presets = map[string][]string{
+	"@npm":    {"registry.npmjs.org", "*.npmjs.org", "registry.yarnpkg.com"},
+	"@pypi":   {"pypi.org", "files.pythonhosted.org"},
+	"@docker": {"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "*.docker.io"},
+	"@github": {"github.com", "*.github.com", "*.githubusercontent.com", "codeload.github.com"},
+	"@gitlab": {"gitlab.com", "*.gitlab.com"},
+	"@go":     {"proxy.golang.org", "sum.golang.org", "storage.googleapis.com"},
+	"@crates": {"crates.io", "static.crates.io", "index.crates.io"},
+	"@pub":    {"pub.dev", "pub.dartlang.org", "storage.googleapis.com"},
+	"@debian": {"deb.debian.org", "security.debian.org"},
+	"@unity":  {"*.unity.com", "*.unity3d.com"},
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+var thisNet = netip.MustParsePrefix("0.0.0.0/8")
+
+func publicAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a) && !thisNet.Contains(a)
+}
+
+// hostAllowed applies the allowlist (exact host, *.suffix wildcard, @preset).
+func hostAllowed(host string, allow []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	var rules []string
+	for _, a := range allow {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if exp, ok := Presets[a]; ok {
+			rules = append(rules, exp...)
+		} else if a != "" {
+			rules = append(rules, a)
+		}
+	}
+	for _, r := range rules {
+		if r == host {
+			return true
+		}
+		if strings.HasPrefix(r, "*.") && strings.HasSuffix(host, r[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// policyError is a refusal by the network policy (as opposed to an upstream failure).
+type policyError struct{ msg string }
+
+func (p policyError) Error() string { return p.msg }
+
+func denied(format string, a ...any) error { return policyError{fmt.Sprintf(format, a...)} }
+
+// policyDial resolves host, refuses non-public addresses, and dials the checked IP
+// (so a DNS answer cannot change between the check and the connection).
+func policyDial(ctx context.Context, p *store.Project, hostport string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return nil, err
+	}
+	switch p.Network {
+	case "none":
+		return nil, denied("network access is disabled for this project")
+	case "restricted":
+		if !hostAllowed(host, p.Allow) {
+			return nil, denied("%s is not in this project's allowlist", host)
+		}
+	}
+	var addrs []netip.Addr
+	if a, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{a}
+	} else {
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("cannot resolve %s", host)
+		}
+		addrs = ips
+	}
+	d := net.Dialer{Timeout: 15 * time.Second}
+	var lastErr error = fmt.Errorf("no usable address for %s", host)
+	for _, a := range addrs {
+		if !publicAddr(a) {
+			lastErr = denied("%s resolves to a private or local address; refused", host)
+			continue
+		}
+		c, err := d.DialContext(ctx, "tcp", netip.AddrPortFrom(a.Unmap(), mustPort(port)).String())
+		if err == nil {
+			return c, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func mustPort(p string) uint16 {
+	var n uint16
+	for _, c := range p {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		n = n*10 + uint16(c-'0')
+	}
+	return n
+}
+
+// ---------- egress proxy (one handler per chat socket) ----------
+
+type egressProxy struct {
+	e        *Engine
+	threadID string
+	tr       *http.Transport // plain-HTTP forwarding; dials through policyDial
+	mu       sync.Mutex
+	reported map[string]time.Time // host -> last egress_blocked event (rate limit)
+}
+
+func newEgressProxy(e *Engine, threadID string) *egressProxy {
+	x := &egressProxy{e: e, threadID: threadID, reported: map[string]time.Time{}}
+	x.tr = &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			p, err := x.project()
+			if err != nil {
+				return nil, err
+			}
+			return policyDial(ctx, p, addr)
+		},
+		ResponseHeaderTimeout: 60 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConnsPerHost:   4,
+	}
+	return x
+}
+
+func (x *egressProxy) project() (*store.Project, error) {
+	t, err := x.e.st.Thread(x.threadID)
+	if err != nil {
+		return nil, err
+	}
+	return x.e.st.Project(t.ProjectID)
+}
+
+// fail answers a refused or failed request: 403 for policy refusals (reported to the
+// chat once a minute per host), 502 for upstream errors.
+func (x *egressProxy) fail(w http.ResponseWriter, p *store.Project, host string, err error) {
+	var pe policyError
+	if !errors.As(err, &pe) {
+		http.Error(w, "upstream error: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	x.mu.Lock()
+	now := time.Now()
+	report := now.Sub(x.reported[host]) > time.Minute
+	if report {
+		x.reported[host] = now
+		if len(x.reported) > 256 {
+			for h, t := range x.reported {
+				if now.Sub(t) > time.Minute {
+					delete(x.reported, h)
+				}
+			}
+		}
+	}
+	x.mu.Unlock()
+	if report && p != nil {
+		x.e.Emit(p.ID, x.threadID, "egress_blocked", map[string]string{"host": host, "reason": pe.msg}, false)
+	}
+	http.Error(w, "Blocked by Switchboard network policy: "+pe.msg, http.StatusForbidden)
+}
+
+func (x *egressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p, err := x.project()
+	if err != nil {
+		http.Error(w, "unknown chat", http.StatusForbidden)
+		return
+	}
+	if r.Method == http.MethodConnect {
+		x.connect(w, r, p)
+		return
+	}
+	if r.URL.Host == "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") {
+		http.Error(w, "this is a forward proxy; send absolute URLs", http.StatusBadRequest)
+		return
+	}
+	host := r.URL.Hostname()
+	rp := &httputil.ReverseProxy{
+		Rewrite:   func(pr *httputil.ProxyRequest) { pr.Out.URL = r.URL; pr.Out.Host = r.URL.Host },
+		Transport: x.tr,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			x.fail(w, p, host, err)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (x *egressProxy) connect(w http.ResponseWriter, r *http.Request, p *store.Project) {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		http.Error(w, "bad CONNECT target", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	up, err := policyDial(ctx, p, r.Host)
+	cancel()
+	if err != nil {
+		x.fail(w, p, host, err)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		up.Close()
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	down, buf, err := hj.Hijack()
+	if err != nil {
+		up.Close()
+		return
+	}
+	_, _ = down.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	if buf.Reader.Buffered() > 0 {
+		b, _ := buf.Reader.Peek(buf.Reader.Buffered())
+		_, _ = up.Write(b)
+	}
+	go func() { _, _ = io.Copy(up, down); closeWrite(up) }()
+	_, _ = io.Copy(down, up)
+	down.Close()
+	up.Close()
+}
+
+func closeWrite(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+}
+
+// ---------- LLM gateway ----------
+
+type gateway struct {
+	e        *Engine
+	threadID string
+}
+
+func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	t, err := g.e.st.Thread(g.threadID)
+	if err != nil {
+		http.Error(w, "unknown chat", http.StatusForbidden)
+		return
+	}
+	m, err := g.e.st.Model(t.ModelID)
+	if err != nil {
+		http.Error(w, "chat has no model selected", http.StatusBadGateway)
+		return
+	}
+	pv, err := g.e.st.Provider(m.ProviderID)
+	if err != nil {
+		http.Error(w, "provider removed", http.StatusBadGateway)
+		return
+	}
+	target, err := url.Parse(pv.BaseURL)
+	if err != nil {
+		http.Error(w, "bad provider URL", http.StatusBadGateway)
+		return
+	}
+	// Only the OpenAI-style API below /v1/ is reachable; clean the path so "../" can't
+	// reach other paths on the provider host with the key attached.
+	clean := path.Clean(r.URL.Path)
+	if !strings.HasPrefix(clean, "/v1/") {
+		http.Error(w, "only /v1/ paths are forwarded", http.StatusNotFound)
+		return
+	}
+	suffix := strings.TrimPrefix(clean, "/v1")
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = target.Scheme
+			pr.Out.URL.Host = target.Host
+			pr.Out.URL.Path = strings.TrimRight(target.Path, "/") + suffix
+			pr.Out.URL.RawQuery = r.URL.RawQuery
+			pr.Out.Host = target.Host
+			pr.Out.Header.Del("Authorization")
+			if pv.APIKey != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+pv.APIKey)
+			}
+		},
+		FlushInterval: -1,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			log.Printf("gateway %s: %v", g.threadID, err)
+			http.Error(w, "model endpoint unreachable: "+err.Error(), http.StatusBadGateway)
+		},
+	}
+	rp.ServeHTTP(w, r)
+}

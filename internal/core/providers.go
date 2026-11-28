@@ -1,0 +1,189 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+var httpClient = &http.Client{Timeout: 120 * time.Second}
+
+func providerRequest(ctx context.Context, pv *store.Provider, method, path string, body any) ([]byte, error) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, pv.BaseURL+path, rd)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if pv.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+pv.APIKey)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		return b, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))
+	}
+	return b, nil
+}
+
+// RefreshModels reads GET /models from the endpoint and syncs the model table.
+func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.Model, error) {
+	pv, err := e.st.Provider(providerID)
+	if err != nil {
+		return nil, err
+	}
+	b, err := providerRequest(ctx, pv, "GET", "/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Data []struct {
+			ID          string `json:"id"`
+			MaxModelLen int    `json:"max_model_len"`
+			Context     int    `json:"context_length"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(b, &resp); err != nil {
+		return nil, fmt.Errorf("endpoint did not return an OpenAI-style model list: %v", err)
+	}
+	var names []string
+	ctxs := map[string]int{}
+	for _, m := range resp.Data {
+		names = append(names, m.ID)
+		ctxs[m.ID] = max(m.MaxModelLen, m.Context)
+	}
+	if err := e.st.SyncModels(pv.ID, names, ctxs); err != nil {
+		return nil, err
+	}
+	all, err := e.st.Models()
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Model
+	for _, m := range all {
+		if m.ProviderID == pv.ID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// TestModel probes tool calling, reasoning output and vision (with a known-answer image,
+// because some endpoints accept images and silently drop them).
+func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, error) {
+	m, err := e.st.Model(modelID)
+	if err != nil {
+		return nil, err
+	}
+	pv, err := e.st.Provider(m.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	type msg = map[string]any
+	call := func(body msg) (msg, error) {
+		body["model"] = m.Name
+		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", body)
+		if err != nil {
+			return nil, err
+		}
+		var r struct {
+			Choices []struct {
+				Message msg `json:"message"`
+			} `json:"choices"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil || len(r.Choices) == 0 {
+			return nil, fmt.Errorf("unexpected response")
+		}
+		return r.Choices[0].Message, nil
+	}
+	caps := m.Caps
+	var notes []string
+	yes, no := true, false
+
+	// 1. tool call
+	tools := []msg{{"type": "function", "function": msg{"name": "read_file", "description": "Read a file",
+		"parameters": msg{"type": "object", "properties": msg{"path": msg{"type": "string"}}, "required": []string{"path"}}}}}
+	ok := 0
+	for i := 0; i < 3; i++ {
+		r, err := call(msg{"max_tokens": 1500, "tools": tools, "messages": []msg{
+			{"role": "system", "content": "You are a coding agent. Use tools."},
+			{"role": "user", "content": "What is in src/main.go? Look before answering."}}})
+		if err != nil {
+			return nil, fmt.Errorf("model call failed: %v", err)
+		}
+		if _, has := r["reasoning_content"]; has {
+			caps.Reason = &yes
+		} else if _, has := r["reasoning"]; has {
+			caps.Reason = &yes
+		}
+		tc, _ := r["tool_calls"].([]any)
+		if len(tc) > 0 {
+			first, _ := tc[0].(msg)
+			f, _ := first["function"].(msg)
+			if f["name"] == "read_file" && strings.Contains(fmt.Sprint(f["arguments"]), "main.go") {
+				ok++
+			}
+		}
+	}
+	caps.Tools = boolPtr(ok >= 2)
+	notes = append(notes, fmt.Sprintf("tool calls %d/3", ok))
+
+	// 2. vision: left half red, right half blue. Ask which colour is on the left.
+	img := image.NewRGBA(image.Rect(0, 0, 128, 64))
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 128; x++ {
+			c := color.RGBA{220, 30, 30, 255}
+			if x >= 64 {
+				c = color.RGBA{30, 60, 220, 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	var pngBuf bytes.Buffer
+	_ = png.Encode(&pngBuf, img)
+	r, err := call(msg{"max_tokens": 1500, "messages": []msg{{"role": "user", "content": []msg{
+		{"type": "text", "text": "This image has two halves. Answer with one word: what colour is the LEFT half?"},
+		{"type": "image_url", "image_url": msg{"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBuf.Bytes())}}}}}})
+	if err != nil {
+		caps.Vision = &no
+		notes = append(notes, "vision: endpoint rejected images")
+	} else {
+		ans := strings.ToLower(fmt.Sprint(r["content"]))
+		if strings.Contains(ans, "red") && !strings.Contains(ans, "blue") {
+			caps.Vision = &yes
+			notes = append(notes, "vision ok")
+		} else {
+			caps.Vision = &no
+			notes = append(notes, "vision: wrong answer (images ignored)")
+		}
+	}
+	caps.Note = strings.Join(notes, "; ")
+	if err := e.st.SetModelCaps(m.ID, caps); err != nil {
+		return nil, err
+	}
+	return e.st.Model(m.ID)
+}
+
+func boolPtr(b bool) *bool { return &b }

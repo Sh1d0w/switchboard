@@ -1,0 +1,213 @@
+package core
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// ctlHandler serves the runner inside one chat's container. The socket itself is the
+// credential: it exists only in that chat's socket directory.
+func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
+	mux := http.NewServeMux()
+	thread := func() (*store.Thread, error) { return e.st.Thread(rt.id) }
+
+	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
+		if t.Status == "starting" {
+			e.setStatus(t, "idle")
+		}
+		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID})
+	})
+
+	// GET /next?idle=1 long-polls for work. Control commands always; mail only when idle.
+	mux.HandleFunc("GET /next", func(w http.ResponseWriter, r *http.Request) {
+		idle := r.URL.Query().Get("idle") == "1"
+		rt.mu.Lock()
+		rt.busy = !idle
+		rt.mu.Unlock()
+		deadline := time.After(25 * time.Second)
+		for {
+			ch := rt.wait()
+			if c, ok := rt.popControl(); ok {
+				writeJSON(w, 200, c)
+				return
+			}
+			if idle {
+				mails, err := e.st.TakeMail(rt.id, 20, true)
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				if len(mails) > 0 {
+					ids := make([]int64, len(mails))
+					for i, m := range mails {
+						ids[i] = m.ID
+					}
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails), MailIDs: ids})
+					return
+				}
+			}
+			select {
+			case <-ch:
+			case <-deadline:
+				w.WriteHeader(http.StatusNoContent)
+				return
+			case <-r.Context().Done():
+				return
+			}
+		}
+	})
+
+	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var evs []struct {
+			Type      string          `json:"type"`
+			Payload   json.RawMessage `json:"payload"`
+			Ephemeral bool            `json:"ephemeral"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&evs); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		for _, ev := range evs {
+			if !runnerEventTypes[ev.Type] {
+				continue
+			}
+			switch ev.Type {
+			case "run_started":
+				var p struct {
+					MailIDs []int64 `json:"mail_ids"`
+				}
+				_ = json.Unmarshal(ev.Payload, &p)
+				_ = e.st.ConfirmMail(t.ID, p.MailIDs)
+				rt.mu.Lock()
+				rt.busy, rt.lastWork = true, time.Now()
+				rt.mu.Unlock()
+				e.setStatus(t, "running")
+			case "run_finished":
+				rt.mu.Lock()
+				rt.busy, rt.lastWork = false, time.Now()
+				rt.mu.Unlock()
+				if cur, err := thread(); err == nil && cur.Status == "running" {
+					e.setStatus(cur, "idle")
+				}
+			case "session":
+				var p struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(ev.Payload, &p)
+				_ = e.st.SetThreadField(t.ID, "session_id", p.ID)
+				continue
+			case "todo_update":
+				var p struct {
+					Items json.RawMessage `json:"items"`
+				}
+				if json.Unmarshal(ev.Payload, &p) == nil && len(p.Items) > 0 {
+					_ = e.st.SetTodos(t.ID, p.Items)
+				}
+			}
+			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, 200, e.toolsFor(t))
+	})
+
+	mux.HandleFunc("POST /tool", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Name string          `json:"name"`
+			Args json.RawMessage `json:"args"`
+		}
+		// 50 MB attachments arrive base64-encoded (~67 MB).
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 80<<20)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		out, err := e.callTool(r.Context(), rt, t, req.Name, req.Args)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"text": "Error: " + err.Error(), "is_error": true})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"text": out})
+	})
+
+	// Permission requests from the harness. Auto mode: allow (the container is the sandbox).
+	mux.HandleFunc("POST /permission", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var req map[string]any
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
+		e.Emit(t.ProjectID, t.ID, "permission", map[string]any{"request": req, "decision": "allow", "mode": "auto"}, false)
+		writeJSON(w, 200, map[string]bool{"allow": true})
+	})
+	return mux
+}
+
+// Event types a runner may emit. Anything else is dropped.
+var runnerEventTypes = map[string]bool{
+	"run_started": true, "run_finished": true, "assistant_delta": true, "assistant_text": true,
+	"reasoning_delta": true, "reasoning": true, "tool_progress": true, "tool_call": true,
+	"todo_update": true, "session": true, "start_hook": true, "error": true, "runner": true,
+}
+
+func (e *Engine) formatMail(mails []store.Mail) string {
+	var parts []string
+	for _, m := range mails {
+		switch m.Kind {
+		case "user", "system":
+			parts = append(parts, m.Body)
+		case "answer":
+			parts = append(parts, "[The user answered your question]\n"+m.Body)
+		case "report":
+			parts = append(parts, "[Report from helper "+e.agentLabel(m.FromThread)+"]\n"+m.Body)
+		default:
+			parts = append(parts, "[Message from "+e.agentLabel(m.FromThread)+"]\n"+m.Body)
+		}
+	}
+	return strings.Join(parts, "\n\n---\n\n")
+}
+
+func (e *Engine) agentLabel(threadID string) string {
+	t, err := e.st.Thread(threadID)
+	if err != nil {
+		return threadID
+	}
+	if t.Role != "" {
+		return t.ID + " (" + t.Role + ")"
+	}
+	return t.ID + " (" + t.Kind + ")"
+}
