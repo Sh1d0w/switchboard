@@ -9,12 +9,17 @@
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
+        <file>SkillsEditor.qml</file>
+        <file>SkillPicker.qml</file>
+        <file>SkillChip.qml</file>
+        <file>SkillApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
+        <file>ArtifactsBrowser.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
@@ -50,6 +55,17 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>RichMessage.qml</file>
+        <file>CodeBlock.qml</file>
+        <file>CopyButton.qml</file>
+        <file>CodeState.qml</file>
+        <file>RoundedImage.qml</file>
+        <file>FileChip.qml</file>
+        <file>AttachButton.qml</file>
+        <file>AttachmentStrip.qml</file>
+        <file>AttachmentGrid.qml</file>
+        <file>DropOverlay.qml</file>
+        <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

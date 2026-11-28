@@ -161,6 +161,12 @@ func (e *Engine) MachineAPI() http.Handler {
 		e.machineCall(w, r, m, rt)
 	}))
 
+	// A file the user sent the chat, streamed (not through the call relay, which buffers and
+	// base64-encodes: attachments can be 20 MB).
+	mux.HandleFunc("GET /machine/v1/t/{tid}/attachments/{sha}", chat(func(w http.ResponseWriter, r *http.Request, m *store.Machine, t *store.Thread, rt *threadRT) {
+		e.serveAttachment(w, r, t.ID, r.PathValue("sha"))
+	}))
+
 	// The chat's model API (the gateway), streamed through.
 	mux.HandleFunc("/machine/v1/t/{tid}/gw/", chat(func(w http.ResponseWriter, r *http.Request, m *store.Machine, t *store.Thread, rt *threadRT) {
 		r2 := r.Clone(r.Context())

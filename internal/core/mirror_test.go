@@ -44,3 +44,32 @@ func TestDamagedMirrorIsNeverRepairedInPlace(t *testing.T) {
 		t.Fatal("the new mirror kept the planted hooks")
 	}
 }
+
+// A new project's mirrors are made by its first helpers, which start together (the lean
+// orchestrator makes none): every start gets the same, whole mirror.
+func TestMirrorsMadeOnceWhenHelpersStartTogether(t *testing.T) {
+	e := newTestEngine(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if err := seedRepo(t.TempDir(), remote, "app"); err != nil {
+		t.Fatal(err)
+	}
+	p := &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: remote}}}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 4)
+	for range 4 {
+		go func() { errs <- e.ensureMirrors(p) }()
+	}
+	for range 4 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := git(e.mirrorPath(p.ID, "app"), "log", "-1", "--format=%s", "main"); err != nil || out != "Initial commit" {
+		t.Fatalf("mirror: %q %v", out, err)
+	}
+	if old, _ := filepath.Glob(e.mirrorPath(p.ID, "app") + ".damaged-*"); len(old) > 0 {
+		t.Fatalf("a concurrent start found a half-made mirror: %v", old)
+	}
+}

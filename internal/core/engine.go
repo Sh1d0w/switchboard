@@ -48,6 +48,7 @@ type Engine struct {
 
 	machineConns sync.Map // machine id -> *machineConn
 	usageReads   sync.Map // machine id -> *usageRead (hostusage.go)
+	place        placer   // where new chats start (placement.go)
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
@@ -55,7 +56,13 @@ type Engine struct {
 	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
 	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
 	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
-	bk            backupState          // the backup, check or restore under way (backup.go)
+
+	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
+	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
+	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
+	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
+	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
+	bk             backupState    // the backup, check or restore under way (backup.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
