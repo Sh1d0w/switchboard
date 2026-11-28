@@ -604,7 +604,7 @@ func (e *Engine) trackRun(threadID string, runID int64) { e.runChats.Store(threa
 // "" for no change.
 func runStatus(run, chat string, openInbox bool) string {
 	switch chat {
-	case "starting", "running":
+	case "running": // (a chat goes starting, then idle once its container is up, then running)
 		if run == "starting" {
 			return "running"
 		}
