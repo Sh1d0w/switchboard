@@ -1185,6 +1185,80 @@ func TestMcpPreamble(t *testing.T) {
 	}
 }
 
+// Review findings: a legacy server's 401 with a JSON body is a 401; a known-modern server
+// isn't downgraded by a bare 400; a token endpoint's stray 404 isn't "sign in again"; an
+// abandoned sign-in doesn't replace the client the tokens belong to; a secret with characters
+// JSON escapes is still found; a new address forgets the tool choices.
+func TestMcpReviewRegressions(t *testing.T) {
+	m := newMcpEnv(t)
+	f := newFakeMCP(t)
+	f.legacy, f.jsonErrors = true, true
+	v := m.addKeyServer(t, f, "")
+	_ = m.e.SetProjectMcp(m.p.ID, v.ID, true, map[string]string{"get_issue": "allow"})
+	f.key = "rotated-elsewhere-123"
+	_, err := m.call(t, "mcp_call", `{"server":"tracker","tool":"get_issue","arguments":{}}`)
+	var na errNeedsAuth
+	if !errors.As(err, &na) {
+		t.Errorf("legacy 401 with a JSON body: %v", err)
+	}
+	if s, _ := m.e.st.McpServer(v.ID); s.Status != "needs_auth" || s.StatusDetail != "The key was refused" {
+		t.Errorf("status %s %q", s.Status, s.StatusDetail)
+	}
+
+	f2 := newFakeMCP(t)
+	v2 := m.addKeyServer(t, f2, "")
+	_, _ = m.e.st.UpdateMcpServer(v2.ID, func(x *store.McpServer) error { x.Name, x.Slug = "Two", "two"; return nil })
+	_ = m.e.SetProjectMcp(m.p.ID, v2.ID, true, map[string]string{"get_issue": "allow"})
+	f2.bare400 = true
+	if _, err := m.call(t, "mcp_call", `{"server":"two","tool":"get_issue","arguments":{}}`); err == nil {
+		t.Error("a bare 400 succeeded")
+	}
+	if s, _ := m.e.st.McpServer(v2.ID); s.Era != "modern" || f2.inits.Load() != 0 {
+		t.Errorf("a known-modern server was downgraded: era %q, %d initialize", s.Era, f2.inits.Load())
+	}
+
+	// a secret with &, < and quotes
+	_ = m.e.st.PutSecret(m.p.ID, "DB_URL", `pg://u:p&ss"<w>@db/x`, "chat")
+	if _, err := m.call(t, "mcp_call", `{"server":"two","tool":"get_issue","arguments":{"id":"pg://u:p&ss\"<w>@db/x"}}`); err == nil || !strings.Contains(err.Error(), "DB_URL") {
+		t.Errorf("escaped secret: %v", err)
+	}
+
+	// OAuth: an abandoned sign-in on another port doesn't replace the client
+	m2, _, a, s := oauthReady(t)
+	before := readClient(s)
+	st, err := m2.e.StartMcpAuth(context.Background(), s.ID, "http://127.0.0.1:40123/callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2.e.CancelMcpAuth(st.State)
+	if after, _ := m2.e.st.McpServer(s.ID); readClient(after).ClientID != before.ClientID {
+		t.Error("an abandoned sign-in replaced the stored client")
+	}
+	// a stray 404 from the token endpoint: retried, still connected
+	a.failRefresh = "404"
+	if _, err := m2.e.mcpRefresh(context.Background(), s.ID, readCred(s).Access, false); !errors.Is(err, errSignInUnreachable) {
+		t.Errorf("token endpoint 404: %v", err)
+	}
+	if s2, _ := m2.e.st.McpServer(s.ID); s2.Status != "connected" {
+		t.Errorf("a 404 changed the status to %s", s2.Status)
+	}
+	// a new address: the tool choices go, and the old token isn't usable
+	f3 := newFakeMCP(t)
+	if _, err := m2.e.PatchMcpServer(context.Background(), s.ID, McpServerPatch{URL: strPtr(f3.url())}); err != nil {
+		t.Fatal(err)
+	}
+	if pol, _ := m2.e.st.McpPolicies(m2.p.ID, s.ID); len(pol) != 0 {
+		t.Errorf("policies kept after a new address: %v", pol)
+	}
+	s3, _ := m2.e.st.McpServer(s.ID)
+	if _, _, err := m2.e.mcpAuthFor(context.Background(), s3, ""); err == nil {
+		t.Error("a server with a new address signs requests")
+	}
+	if len(f3.Calls()) != 0 {
+		t.Error("the new address was called")
+	}
+}
+
 func TestVendorMCPRefusedEverywhere(t *testing.T) {
 	for _, open := range []bool{true, false} {
 		for _, body := range []string{`{"model":"m1","mcp_servers":[{"url":"https://x"}]}`, `{"model":"m1","mcp_servers":{"a":1}}`,

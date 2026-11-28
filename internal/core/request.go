@@ -13,11 +13,12 @@ type modelRequest struct {
 	Model      string
 	Tools      []map[string]any
 	MCPServers []any
-	// HasMCPServers: the request names vendor-side MCP servers in any form
-	HasMCPServers bool
 	Compaction bool     // OpenCode's request to summarise the conversation
 	Keys       []string // its top-level fields
 	Remote     string   // content the vendor would fetch or look up itself (a URL, a stored file)
+
+	// HasMCPServers: the request names vendor-side MCP servers in any form
+	HasMCPServers bool
 }
 
 // parseRequest reads a model request. Top-level fields may appear once, in one spelling:

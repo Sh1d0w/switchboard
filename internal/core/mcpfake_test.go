@@ -42,23 +42,25 @@ type fakeMCP struct {
 	srv *httptest.Server
 	mu  sync.Mutex
 
-	legacy      bool              // speaks only the protocol with initialize and sessions
-	sse         bool              // answers as an event stream
-	versions    []string          // modern: the versions it accepts (default 2026-07-28)
-	tools       []map[string]any  // its tools/list
-	auth        string            // "" none | "bearer"
-	tokens      map[string]bool   // accepted access tokens
-	key         string            // a static key (Authorization: Bearer <key>)
-	prmPath     string            // where its resource metadata is ("" none)
-	prmInHeader bool              // the 401 names resource_metadata
-	challenge   string            // scope in the 401
-	resource    string            // the resource the metadata names (default the URL)
-	issuer      string            // its authorization server
-	prmScopes   []string          // scopes_supported in the resource metadata
+	legacy      bool               // speaks only the protocol with initialize and sessions
+	sse         bool               // answers as an event stream
+	versions    []string           // modern: the versions it accepts (default 2026-07-28)
+	tools       []map[string]any   // its tools/list
+	auth        string             // "" none | "bearer"
+	tokens      map[string]bool    // accepted access tokens
+	key         string             // a static key (Authorization: Bearer <key>)
+	prmPath     string             // where its resource metadata is ("" none)
+	prmInHeader bool               // the 401 names resource_metadata
+	challenge   string             // scope in the 401
+	resource    string             // the resource the metadata names (default the URL)
+	issuer      string             // its authorization server
+	prmScopes   []string           // scopes_supported in the resource metadata
 	result      func(fakeCall) any // a tools/call result (default: echo)
 	delay       time.Duration
 	huge        bool
 	redirectTo  string
+	jsonErrors  bool // errors come with a JSON-RPC body
+	bare400     bool // tools/call answers a bare 400 (a gateway in front)
 
 	sessions  map[string]bool
 	inits     atomic.Int32
@@ -130,6 +132,10 @@ func (f *fakeMCP) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case f.key != "":
 		if authz != "Bearer "+f.key {
+			if f.jsonErrors { // a JSON-RPC error body with the 401
+				f.write(w, 401, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32001, "message": "Unauthorized"}})
+				return
+			}
 			w.WriteHeader(401)
 			return
 		}
@@ -219,6 +225,10 @@ func (f *fakeMCP) serve(w http.ResponseWriter, r *http.Request) {
 	case "tools/list":
 		reply(map[string]any{"tools": f.tools})
 	case "tools/call":
+		if f.bare400 {
+			w.WriteHeader(400)
+			return
+		}
 		n := f.callCount.Add(1)
 		f.mu.Lock()
 		c := fakeCall{Tool: msg.Params.Name, Args: msg.Params.Arguments, Headers: r.Header.Clone()}
@@ -254,22 +264,22 @@ func (f *fakeMCP) serve(w http.ResponseWriter, r *http.Request) {
 // fakeAS is an authorization server: metadata, registration, authorize (codes are made by
 // the test), token (with rotation) and revocation.
 type fakeAS struct {
-	t      *testing.T
-	srv    *httptest.Server
-	mu     sync.Mutex
-	path   string // an issuer with a path ("/tenant"), served at the path-inserted URL
-	mcp    *fakeMCP
-	noDCR  bool
-	dcrErr bool
-	dcrSecret string
-	noS256 bool
-	wrongIssuer bool
+	t            *testing.T
+	srv          *httptest.Server
+	mu           sync.Mutex
+	path         string // an issuer with a path ("/tenant"), served at the path-inserted URL
+	mcp          *fakeMCP
+	noDCR        bool
+	dcrErr       bool
+	dcrSecret    string
+	noS256       bool
+	wrongIssuer  bool
 	issSupported bool
-	scopes []string
-	expiresIn int64
-	rotate    bool
-	failRefresh string // "" | "invalid_grant" | "500"
-	noRefresh bool
+	scopes       []string
+	expiresIn    int64
+	rotate       bool
+	failRefresh  string // "" | "invalid_grant" | "500"
+	noRefresh    bool
 
 	clients   map[string][]string // client id -> redirect uris
 	codes     map[string]fakeCode
@@ -359,6 +369,10 @@ func (a *fakeAS) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			case "500":
 				w.WriteHeader(500)
+				return
+			case "404":
+				w.WriteHeader(404)
+				_, _ = w.Write([]byte("<html>not here</html>"))
 				return
 			}
 			a.mu.Lock()
