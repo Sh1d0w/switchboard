@@ -16,6 +16,13 @@ Sheet {
     property string providerId: ""
     property var catalog: []
     property var picked: ({})        // id -> true
+    // what the filters see of the ticks, taken when a filter changes, so ticking a row
+    // doesn't rebuild the list (and its tick can animate)
+    property var pickedAtFilter: ({})
+    function refilter() { pickedAtFilter = Object.assign({}, picked) }
+    onQueryChanged: refilter()
+    onAgentReadyChanged: refilter()
+    onPickedOnlyChanged: refilter()
     property var initial: ({})
     property bool loading: false
     property bool saving: false
@@ -48,6 +55,7 @@ Sheet {
             catalog.forEach(m => { if (m.enabled) p[m.id] = true })
             picked = p
             initial = Object.assign({}, p)
+            refilter()
         })
     }
     function save() {
@@ -75,8 +83,8 @@ Sheet {
     readonly property var shown: {
         const words = query.toLowerCase().split(/\s+/).filter(w => w)
         let out = catalog.filter(m => {
-            if (pickedOnly && !picked[m.id]) return false
-            if (agentReady && !m.usable && !picked[m.id]) return false
+            if (pickedOnly && !pickedAtFilter[m.id]) return false
+            if (agentReady && !m.usable && !pickedAtFilter[m.id]) return false
             if (needVision && !m.vision) return false
             if (needReasoning && !m.reasoning) return false
             if (freeOnly && (m.price_in > 0 || m.price_out > 0 || m.variable_price)) return false
@@ -86,7 +94,7 @@ Sheet {
         const by = {
             name: (a, b) => a.name.localeCompare(b.name),
             // a router's price varies: after the priced ones
-            price: (a, b) => (a.variable_price - b.variable_price) || (a.price_in + a.price_out) - (b.price_in + b.price_out) || a.name.localeCompare(b.name),
+            price: (a, b) => (!!a.variable_price - !!b.variable_price) || (a.price_in + a.price_out) - (b.price_in + b.price_out) || a.name.localeCompare(b.name),
             context: (a, b) => b.context - a.context || a.name.localeCompare(b.name),
             newest: (a, b) => (b.created || 0) - (a.created || 0)
         }[sort]
@@ -202,7 +210,8 @@ Sheet {
                         Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
                         CheckMark { anchors.centerIn: parent; tint: Ui.accentText; shown: row.on }
                         Icon { anchors.centerIn: parent; visible: !row.usable && !row.on; name: "ban"; size: 11; color: Ui.muted }
-                        TapHandler { id: tp; onTapped: om.toggle(row.modelData) }
+                        // takes the tap, so the row's own handler doesn't toggle it back
+                        TapHandler { id: tp; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: om.toggle(row.modelData) }
                     }
                     ColumnLayout {
                         id: col

@@ -117,11 +117,18 @@ ColumnLayout {
             Layout.fillWidth: true
             number: 1
             title: qsTr("Connect your account")
-            summary: !orc.provider ? "" : orc.account && orc.account.label
-                     ? (orc.account.limit !== null && orc.account.limit !== undefined
-                        ? qsTr("Connected · key “%1” · %2 used of %3").arg(orc.account.label).arg(orc.money(orc.account.usage)).arg(orc.money(orc.account.limit))
-                        : qsTr("Connected · key “%1” · %2 used").arg(orc.account.label).arg(orc.money(orc.account.usage)))
-                     : qsTr("Connected.")
+            // where the key goes, and what OpenRouter says about it (its label may be absent)
+            summary: {
+                if (!orc.provider)
+                    return ""
+                const a = orc.account, parts = [qsTr("Connected to %1").arg(orc.provider.base_url)]
+                if (a && a.label)
+                    parts.push(qsTr("key “%1”").arg(a.label))
+                if (a)
+                    parts.push(a.limit !== null && a.limit !== undefined ? qsTr("%1 used of %2").arg(orc.money(a.usage)).arg(orc.money(a.limit))
+                                                                          : qsTr("%1 used").arg(orc.money(a.usage)))
+                return parts.join(" · ")
+            }
             // open again while reconnecting or replacing the key
             state_: orc.provider && orc.step === "" && !orc.pasting ? 2 : 1
             Text {

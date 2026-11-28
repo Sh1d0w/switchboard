@@ -38,20 +38,29 @@ bool LoopbackAuth::listen(int timeoutMs) {
         return m_server->isListening();
     m_server = new QTcpServer(this);
     m_server->setMaxPendingConnections(8);
-    // 127.0.0.1 only: nothing else on the network can reach it
+    // the loopback interface only: nothing else on the network can reach it
     if (!m_server->listen(QHostAddress::LocalHost, 0)) {
         delete m_server;
         m_server = nullptr;
         return false;
     }
-    connect(m_server, &QTcpServer::newConnection, this, &LoopbackAuth::onConnection);
+    connect(m_server, &QTcpServer::newConnection, this, [this] { onConnection(m_server); });
+    // "localhost" may resolve to ::1 first: answer there too, on the same port, when we can
+    m_server6 = new QTcpServer(this);
+    m_server6->setMaxPendingConnections(8);
+    if (m_server6->listen(QHostAddress::LocalHostIPv6, m_server->serverPort()))
+        connect(m_server6, &QTcpServer::newConnection, this, [this] { onConnection(m_server6); });
+    else {
+        delete m_server6;
+        m_server6 = nullptr;
+    }
     m_timeout.start(timeoutMs);
     return true;
 }
 
 quint16 LoopbackAuth::port() const { return m_server ? m_server->serverPort() : 0; }
 
-QString LoopbackAuth::callbackUrl() const { return QStringLiteral("http://localhost:%1/callback").arg(port()); }
+QString LoopbackAuth::callbackBase() const { return QStringLiteral("http://localhost:%1/callback").arg(port()); }
 
 bool LoopbackAuth::listening() const { return m_server && m_server->isListening() && !m_done; }
 
@@ -65,12 +74,13 @@ void LoopbackAuth::cancel() {
 void LoopbackAuth::finish() {
     m_done = true;
     m_timeout.stop();
-    if (m_server)
-        m_server->close(); // no more connections; ones being answered finish on their own
+    for (QTcpServer *s : {m_server, m_server6})
+        if (s)
+            s->close(); // no more connections; ones being answered finish on their own
 }
 
-void LoopbackAuth::onConnection() {
-    while (QTcpSocket *s = m_server->nextPendingConnection()) {
+void LoopbackAuth::onConnection(QTcpServer *server) {
+    while (QTcpSocket *s = server->nextPendingConnection()) {
         if (m_done) {
             s->abort();
             s->deleteLater();
@@ -114,32 +124,19 @@ void LoopbackAuth::handle(QTcpSocket *s) {
         return;
     }
     const QUrl url(QString::fromLatin1(target));
-    if (url.path() != QLatin1String("/callback") || m_done) { // a favicon, a probe: not the sign-in
+    // Anything but this sign-in's own path (a favicon, a probe, a guess at the nonce): a
+    // 404, and the listener keeps waiting for the real one.
+    if (m_done || !sameSecret(url.path(QUrl::FullyEncoded).toUtf8(), m_path)) {
         respond(s, 404, tr("Not found"), QString());
         return;
     }
-    const QUrlQuery q(url);
-    const QString code = q.queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);
-    const QByteArray state = q.queryItemValue(QStringLiteral("state"), QUrl::FullyDecoded).toUtf8();
-    if (!sameSecret(state, m_state)) {
-        // not the sign-in this app started (or the user turned it down: no state then)
-        finish();
-        if (code.isEmpty()) {
-            respond(s, 400, tr("Not connected"), tr("OpenRouter didn't connect your account. You can close this tab and try again in Switchboard."));
-            emit failed(tr("OpenRouter didn't connect the account (was it declined?). Try again when you're ready."));
-        } else {
-            respond(s, 400, tr("This sign-in doesn't match"), tr("This page didn't come from the sign-in Switchboard started, so nothing was connected. Start again in Switchboard."));
-            emit failed(tr("The browser came back from a sign-in this app didn't start, so nothing was connected. Connect again."));
-        }
-        return;
-    }
-    if (code.isEmpty()) {
-        finish();
-        respond(s, 400, tr("Not connected"), tr("OpenRouter didn't connect your account. You can close this tab and try again in Switchboard."));
-        emit failed(tr("OpenRouter didn't connect the account. Try again when you're ready."));
-        return;
-    }
+    const QString code = QUrlQuery(url).queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);
     finish(); // one use
+    if (code.isEmpty()) { // turned down on OpenRouter's side
+        respond(s, 400, tr("Not connected"), tr("OpenRouter didn't connect your account. You can close this tab and try again in Switchboard."));
+        emit failed(tr("OpenRouter didn't connect the account (was it declined?). Try again when you're ready."));
+        return;
+    }
     respond(s, 200, tr("OpenRouter is connected"), tr("You can close this tab and go back to Switchboard."));
     emit received(code);
 }
