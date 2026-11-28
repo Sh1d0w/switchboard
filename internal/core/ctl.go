@@ -37,6 +37,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID)})
 	})
 
+	// GET /brief: a summary of the transcript, for continuing when the agent's session is lost.
+	mux.HandleFunc("GET /brief", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"brief": e.handoffBrief(rt.id)})
+	})
+
 	// GET /next?idle=1 long-polls for work. Control commands always; mail only when idle.
 	mux.HandleFunc("GET /next", func(w http.ResponseWriter, r *http.Request) {
 		idle := r.URL.Query().Get("idle") == "1"

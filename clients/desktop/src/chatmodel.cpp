@@ -59,8 +59,7 @@ void ChatModel::clear() {
     m_items.clear();
     m_index.clear();
     m_maxId = 0;
-    m_compactionKey.clear();
-    m_summaryRow.clear();
+    m_summaries.clear();
     endResetModel();
     emit countChanged();
 }
@@ -72,8 +71,7 @@ void ChatModel::load(const QVariantList &events) {
     m_items.clear();
     m_index.clear();
     m_maxId = 0;
-    m_compactionKey.clear();
-    m_summaryRow.clear();
+    m_summaries.clear();
     for (const auto &e : events)
         applyInto(e.toMap(), false);
     // Anything still marked streaming in stored history was interrupted.
@@ -84,6 +82,22 @@ void ChatModel::load(const QVariantList &events) {
 }
 
 bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
+
+void ChatModel::removeRow(int row) {
+    beginRemoveRows({}, row, row);
+    m_items.removeAt(row);
+    m_index.clear();
+    for (int i = 0; i < m_items.size(); ++i)
+        if (!m_items[i].key.isEmpty())
+            m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+    QSet<int> pending;
+    for (int r : std::as_const(m_pendingRows))
+        if (r != row)
+            pending.insert(r > row ? r - 1 : r);
+    m_pendingRows = pending;
+    endRemoveRows();
+    emit countChanged();
+}
 
 int ChatModel::find(const QString &kind, const QString &key) const {
     return key.isEmpty() ? -1 : m_index.value(kind + ':' + key, -1);
@@ -125,23 +139,6 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 ts = e.value("ts").toLongLong();
     auto text = [&](const char *k) { return p.value(k).toString(); };
 
-    if (type == "assistant_delta" || type == "reasoning_delta" || type == "assistant_text" || type == "reasoning") {
-        // the summary written by a compaction goes into the compaction's row
-        const QString key = text("message_id");
-        if (!m_compactionKey.isEmpty() && !key.isEmpty() && find("assistant", key) < 0 && find("reasoning", key) < 0) {
-            if (const int row = find("compaction", m_compactionKey); row >= 0)
-                m_summaryRow.insert(key, row);
-            m_compactionKey.clear();
-        }
-        if (const auto it = m_summaryRow.constFind(key); it != m_summaryRow.constEnd()) {
-            if (type == "assistant_delta" || type == "assistant_text") {
-                Item &c = m_items[*it];
-                c.detail = type == "assistant_text" ? text("text") : c.detail + text("text");
-                update(*it, live);
-            }
-            return true;
-        }
-    }
     if (type == "assistant_delta" || type == "reasoning_delta") {
         const QString kind = type == "assistant_delta" ? "assistant" : "reasoning";
         const QString key = text("message_id");
@@ -166,6 +163,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const QString kind = type == "assistant_text" ? "assistant" : "reasoning";
         const QString key = text("message_id");
         const int row = find(kind, key);
+        if (kind == "assistant" && m_summaries.contains(text("text").trimmed())) { // a compaction's summary
+            if (row >= 0)
+                removeRow(row);
+            return true;
+        }
         if (row >= 0) {
             m_pendingRows.remove(row);
             m_items[row].text = text("text");
@@ -262,7 +264,16 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const qint64 from = p.value("from").toLongLong();
         it.title = from > 0 ? tr("Context compacted at %1 tokens: the conversation so far was summarised").arg(QLocale().toString(from))
                             : tr("Context compacted: the conversation so far was summarised");
-        m_compactionKey = it.key; // the next new message is its summary
+        const QString summary = text("summary").trimmed();
+        it.detail = summary;
+        if (!summary.isEmpty()) {
+            m_summaries.insert(summary);
+            for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 200; --r) // already shown as an answer
+                if (m_items[r].kind == "assistant" && m_items[r].text.trimmed() == summary) {
+                    removeRow(r);
+                    break;
+                }
+        }
     } else if (type == "schedule_ran") {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));

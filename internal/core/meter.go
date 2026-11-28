@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,13 +21,16 @@ type tokenUsage struct {
 // body ends.
 type meter struct {
 	io.ReadCloser
-	sse        bool
-	overflow   bool // a body too large to read the usage from
-	line, body bytes.Buffer
-	raw        tokenUsage // as the vendor counts
-	done       func(tokenUsage, timing)
-	once       sync.Once
-	t          timing
+	sse      bool
+	overflow bool // a body too large to read the usage from
+	// captureText keeps the text the model wrote (a compaction's summary) in text.
+	captureText bool
+	text        strings.Builder
+	line, body  bytes.Buffer
+	raw         tokenUsage // as the vendor counts
+	done        func(tokenUsage, timing)
+	once        sync.Once
+	t           timing
 }
 
 // timing is when a response's first bytes and its end arrived.
@@ -77,8 +81,9 @@ func (m *meter) feed(b []byte) {
 }
 
 func (m *meter) event(line []byte) {
-	// most events are text deltas: only parse the ones that can carry usage
-	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && bytes.Contains(data, []byte("sage")) {
+	// most events are text deltas: only parse the ones that can carry usage (or, when the
+	// text is wanted, all of them)
+	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && (m.captureText || bytes.Contains(data, []byte("sage"))) {
 		m.parse(data)
 	}
 }
@@ -87,7 +92,49 @@ func (m *meter) parse(b []byte) {
 	var v any
 	if json.Unmarshal(b, &v) == nil {
 		m.walk(v)
+		if m.captureText && m.text.Len() < 256<<10 {
+			m.text.WriteString(modelText(v, m.sse))
+		}
 	}
+}
+
+// modelText is the text a model wrote in one response (or, streaming, one event), in any
+// of the vendors' formats.
+func modelText(v any, delta bool) string {
+	x, _ := v.(map[string]any)
+	var out strings.Builder
+	str := func(v any) { s, _ := v.(string); out.WriteString(s) }
+	list := func(v any) []any { l, _ := v.([]any); return l }
+	obj := func(v any) map[string]any { o, _ := v.(map[string]any); return o }
+	for _, c := range list(x["choices"]) { // OpenAI-style chat completions
+		if delta {
+			str(obj(obj(c)["delta"])["content"])
+		} else {
+			str(obj(obj(c)["message"])["content"])
+		}
+	}
+	for _, c := range list(x["candidates"]) { // Google
+		for _, p := range list(obj(obj(c)["content"])["parts"]) {
+			str(obj(p)["text"])
+		}
+	}
+	switch x["type"] {
+	case "content_block_delta": // Anthropic stream
+		str(obj(x["delta"])["text"])
+	case "response.output_text.delta": // OpenAI Responses stream
+		str(x["delta"])
+	}
+	if !delta {
+		for _, b := range list(x["content"]) { // Anthropic message
+			str(obj(b)["text"])
+		}
+		for _, o := range list(x["output"]) { // OpenAI Responses
+			for _, c := range list(obj(o)["content"]) {
+				str(obj(c)["text"])
+			}
+		}
+	}
+	return out.String()
 }
 
 // walk reads the usage objects where vendors put them: at the top ("usage", Google's

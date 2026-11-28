@@ -42,10 +42,6 @@ func LoadVaultKey(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return nil, err
-	}
 	if _, err := tmp.Write(b); err != nil {
 		tmp.Close()
 		return nil, err
@@ -93,6 +89,19 @@ func (s *Store) UseVaultKey(key []byte) error {
 			return fmt.Errorf("vault.key doesn't open the stored credentials (was it replaced or lost? restore it from a backup): %v", err)
 		}
 	}
+	// Anything to encrypt? Then the file needs rewriting afterwards, even after a crash.
+	for _, c := range sealedColumns {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + c.table + ` WHERE ` + c.col + ` != '' AND ` + c.col + ` NOT LIKE '` + sealedPrefix + `%'`).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			if _, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES('vault_scrubbed','0') ON CONFLICT(key) DO UPDATE SET value='0'`); err != nil {
+				return err
+			}
+			break
+		}
+	}
 	sealed := 0
 	for _, c := range sealedColumns {
 		n, err := s.sealColumn(c.table, c.col)
@@ -110,6 +119,9 @@ func (s *Store) UseVaultKey(key []byte) error {
 			return err
 		}
 		if _, err := s.db.Exec(`VACUUM`); err != nil {
+			return err
+		}
+		if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil { // the rewritten pages, into the file
 			return err
 		}
 		if _, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES('vault_scrubbed','1') ON CONFLICT(key) DO UPDATE SET value='1'`); err != nil {

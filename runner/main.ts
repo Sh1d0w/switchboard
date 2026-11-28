@@ -280,6 +280,11 @@ async function startAgent(resumeId: string, brief = "") {
       emit("runner", { state: "resumed" });
     } catch {
       sessionId = "";
+      if (!brief) {
+        try {
+          brief = (await ctl("GET", "/brief")).json?.brief ?? "";
+        } catch {}
+      }
       if (brief) preface = brief; // continue from the transcript summary instead of a blank slate
       emit("runner", { state: "fresh_session" });
     } finally {
@@ -301,7 +306,12 @@ async function restartAgent(newPreface: string | null) {
   await acp.stop();
   sessionId = "";
   if (newPreface) preface = newPreface;
-  await startAgent(resume);
+  try {
+    await startAgent(resume);
+  } catch (e) {
+    if (!sessionId) sessionId = resume; // the next attempt resumes the same session
+    throw e;
+  }
 }
 
 async function runPrompt(text: string, mailIds: number[]) {

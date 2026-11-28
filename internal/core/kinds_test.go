@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -65,7 +66,7 @@ func TestGatewayPerKind(t *testing.T) {
 			e := newTestEngine(t)
 			srv, got := stubVendor(t, `{}`)
 			th := chatOn(t, e, c.kind, srv.URL+c.prefix, "sk-real")
-			gw := &gateway{e: e, threadID: th.ID}
+			gw := newGateway(e, th.ID)
 
 			// inference: our key only, whatever the container sent
 			req := httptest.NewRequest("POST", c.okPath+"?alt=sse&key=stolen&access_token=x&%24key=y", strings.NewReader(`{}`))
@@ -227,7 +228,7 @@ func TestGatewayMetersUsage(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
-			(&gateway{e: e, threadID: th.ID}).ServeHTTP(rec, httptest.NewRequest("POST", c.path, strings.NewReader(`{}`)))
+			newGateway(e, th.ID).ServeHTTP(rec, httptest.NewRequest("POST", c.path, strings.NewReader(`{}`)))
 			if rec.Body.String() != c.body {
 				t.Fatal("the response was changed on its way through")
 			}
@@ -267,13 +268,17 @@ func TestPricesDontMarkTested(t *testing.T) {
 }
 
 func TestIsCompaction(t *testing.T) {
-	step := `{"messages":[{"role":"user","content":"What did we do so far?"},{"role":"assistant","content":"## Objective"},{"role":"user","content":"go on"}],"tools":[]}`
-	first := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"<conversation>\nuser: hi\n</conversation>\n\nCreate a new anchored summary from the conversation history"}]}`
-	again := `{"contents":[{"role":"user","parts":[{"text":"<conversation>...</conversation>\n\nHere is the summary of the conversation before the <conversation> above:\n\n<prior-summary>\n## Objective\n</prior-summary>"}]}]}`
-	quoted := `{"messages":[{"role":"user","content":"Explain what an anchored summary is"}]}`
-	for body, want := range map[string]bool{step: false, first: true, again: true, quoted: false} {
-		if got := isCompaction([]byte(body)); got != want {
-			t.Errorf("isCompaction(%.40s…) = %v", body, got)
+	step := `{"messages":[{"role":"user","content":"What did we do so far?"},{"role":"assistant","content":"## Objective"},{"role":"user","content":"go on"}],"tools":[{"type":"function"}]}`
+	first := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"<conversation>\nuser: hi\n</conversation>\n\nCreate a new anchored summary"}],"tools":[]}`
+	anthropic := `{"messages":[{"role":"user","content":[{"type":"text","text":"<conversation>\n...</conversation>"}]}]}`
+	google := `{"contents":[{"role":"user","parts":[{"text":"<conversation>\n...</conversation>\n<prior-summary>"}]}]}`
+	// a step whose last message is a tool result quoting such text is no compaction
+	quoted := `{"messages":[{"role":"user","content":"read stats.go"},{"role":"tool","content":"<conversation>\n anchored summary"}],"tools":[{"type":"function"}]}`
+	withTools := `{"messages":[{"role":"user","content":"<conversation>\nx"}],"tools":[{"type":"function"}]}`
+	for body, want := range map[string]bool{step: false, first: true, anthropic: true, google: true, quoted: false, withTools: false} {
+		r, err := parseRequest(KindCompatible, "/chat/completions", []byte(body))
+		if err != nil || r.Compaction != want {
+			t.Errorf("%.50s…: %v %v", body, r, err)
 		}
 	}
 }
@@ -290,13 +295,72 @@ func TestCheckRequest(t *testing.T) {
 		{KindAnthropic, "/messages", `{"model":"m1","mcp_servers":[{"url":"https://x"}]}`, false, false},
 		{KindOpenAI, "/responses", `{"model":"m1","tools":[{"type":"function","name":"f"}]}`, false, true},
 		{KindOpenAI, "/responses", `{"model":"m1","tools":[{"type":"mcp","server_url":"https://x"}]}`, false, false},
+		{KindCompatible, "/chat/completions", `{"model":"m1","tools":[{"googleSearch":{}}]}`, false, false},
+		{KindCompatible, "/chat/completions", `{"model":"m1","web_search_options":{}}`, false, false},
 		{KindGoogle, "/models/m1:streamGenerateContent", `{"tools":[{"functionDeclarations":[]}]}`, false, true},
 		{KindGoogle, "/models/m1:streamGenerateContent", `{"tools":[{"googleSearch":{}}]}`, false, false},
 		{KindGoogle, "/models/other:generateContent", `{}`, true, false},
+		// one reading only: no repeated or odd-cased fields
+		{KindAnthropic, "/messages", `{"model":"other","Model":"m1"}`, true, false},
+		{KindAnthropic, "/messages", `{"model":"other","model":"m1"}`, true, false},
+		{KindAnthropic, "/messages", `{"model":"m1","tools":[{"type":"web_search_20250305"}],"tools":[]}`, false, false},
+		{KindAnthropic, "/messages", `[1]`, true, false},
 	}
 	for i, c := range cases {
-		if err := checkRequest(c.kind, c.suffix, []byte(c.body), "m1", c.open); (err == nil) != c.ok {
+		r, err := parseRequest(c.kind, c.suffix, []byte(c.body))
+		if err == nil {
+			err = r.check(c.kind, "m1", c.open)
+		}
+		if (err == nil) != c.ok {
 			t.Errorf("%d: %v", i, err)
 		}
+	}
+}
+
+func TestGatewayReportsCompactions(t *testing.T) {
+	e := newTestEngine(t)
+	status := 200
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"## Objective\\n\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"content\":\"- ship it\"}}],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":20}}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+	th := chatOn(t, e, KindCompatible, srv.URL+"/v1", "")
+	gw := newGateway(e, th.ID)
+	body := `{"model":"m1","messages":[{"role":"user","content":"<conversation>\nuser: hi\n</conversation>"}]}`
+	send := func(parent string) {
+		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+		if parent != "" {
+			req.Header.Set("X-Opencode-Parent-Session-Id", parent)
+		}
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, req)
+		_, _ = io.ReadAll(rec.Result().Body)
+	}
+	summaries := func() []string {
+		evs, _ := e.st.Events(th.ProjectID, th.ID, 0, 100)
+		var out []string
+		for _, ev := range evs {
+			if ev.Type == "context_compacted" {
+				var p struct {
+					Summary string `json:"summary"`
+				}
+				_ = json.Unmarshal(ev.Payload, &p)
+				out = append(out, p.Summary)
+			}
+		}
+		return out
+	}
+	send("")
+	if got := summaries(); len(got) != 1 || got[0] != "## Objective\n- ship it" {
+		t.Fatalf("summaries %q", got)
+	}
+	send("ses_parent") // an OpenCode subagent's compaction isn't the chat's
+	status = 500       // nor is one that failed
+	send("")
+	if got := summaries(); len(got) != 1 {
+		t.Errorf("summaries %q", got)
 	}
 }

@@ -57,9 +57,10 @@ private:
     void update(int row, bool live);
 
     QVector<Item> m_items;
-    // Compaction: the summary message that follows a compaction is shown inside it.
-    QString m_compactionKey;          // a compaction waiting for its summary
-    QHash<QString, int> m_summaryRow; // summary message id -> its compaction row
+    // Compaction summaries: an agent message with one of these texts is shown inside its
+    // compaction row, not as an answer (events may arrive in either order).
+    QSet<QString> m_summaries;
+    void removeRow(int row);
     QSet<int> m_pendingRows; // rows with streamed text not yet signalled
     QTimer m_flush;
     QHash<QString, int> m_index; // kind:key -> row

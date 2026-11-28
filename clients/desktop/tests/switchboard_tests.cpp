@@ -145,17 +145,35 @@ private slots:
     }
 
     void compactionSummaryFoldsIntoItsRow() {
+        // as OpenCode sends it: reasoning under a part id, the summary under a message id,
+        // the gateway's event before or after them
+        const QVariantMap compacted{{"from", 20000}, {"limit", 24000}, {"summary", "## Objective\n- read data.txt"}};
+        for (const bool eventFirst : {true, false}) {
+            ChatModel m;
+            m.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Before."}}));
+            if (eventFirst)
+                m.apply(ev(2, "context_compacted", compacted));
+            m.apply(ev(3, "reasoning_delta", {{"message_id", "prt_1"}, {"text", "summarising"}}));
+            m.apply(ev(4, "assistant_delta", {{"message_id", "msg_s"}, {"text", "## Objective\n"}}));
+            m.apply(ev(5, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- read data.txt\n"}}));
+            if (!eventFirst)
+                m.apply(ev(6, "context_compacted", compacted));
+            m.apply(ev(7, "assistant_text", {{"message_id", "msg_b"}, {"text", "After."}}));
+            QStringList kinds;
+            for (const auto &it : m.items())
+                kinds << it.kind + (it.kind == "assistant" ? ":" + it.text : QString());
+            const QStringList want = eventFirst ? QStringList{"assistant:Before.", "compaction", "reasoning", "assistant:After."}
+                                                : QStringList{"assistant:Before.", "reasoning", "compaction", "assistant:After."};
+            QCOMPARE(kinds, want); // the summary itself is never an answer
+        }
+    }
+
+    void compactionWithoutSummaryKeepsTheNextAnswer() {
         ChatModel m;
-        m.apply(ev(1, "assistant_text", {{"message_id", "a"}, {"text", "Before."}}));
-        m.apply(ev(2, "context_compacted", {{"from", 20000}, {"limit", 24000}}));
-        m.apply(ev(3, "reasoning_delta", {{"message_id", "s"}, {"text", "thinking about the summary"}}));
-        m.apply(ev(4, "assistant_delta", {{"message_id", "s"}, {"text", "## Objective\n"}}));
-        m.apply(ev(5, "assistant_text", {{"message_id", "s"}, {"text", "## Objective\n- read data.txt"}}));
-        m.apply(ev(6, "assistant_text", {{"message_id", "b"}, {"text", "After."}}));
-        QCOMPARE(m.rowCount(), 3); // the summary is not an answer of its own
-        QCOMPARE(m.items()[1].kind, QString("compaction"));
-        QCOMPARE(m.items()[1].detail, QString("## Objective\n- read data.txt"));
-        QCOMPARE(m.items()[2].text, QString("After."));
+        m.apply(ev(1, "context_compacted", {{"from", 1}, {"summary", ""}}));
+        m.apply(ev(2, "assistant_text", {{"message_id", "msg_x"}, {"text", "A real answer."}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[1].text, QString("A real answer."));
     }
 
     void endStreamingClearsCaret() {
