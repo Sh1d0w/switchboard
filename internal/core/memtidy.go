@@ -457,7 +457,7 @@ func (e *Engine) memoryWritten(projectID, threadID string) {
 		trigger = "writes"
 	}
 	if trigger != "" && e.autoAllowed(projectID, s) { // (checked again there)
-		go e.autoTidy(projectID, trigger)
+		e.goBG(func() { e.autoTidy(projectID, trigger) })
 	}
 }
 
@@ -647,7 +647,7 @@ func (e *Engine) tidyTurnEnded(id, stop string) {
 	if failed {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 	defer cancel()
 	if _, err := e.MarkDone(ctx, id, id, true); err != nil {
 		log.Printf("memory tidy %s: marking it done: %v", id, err)

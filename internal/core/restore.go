@@ -255,8 +255,8 @@ func (e *Engine) StartRestore(req RestoreRequest, finish func()) error {
 	if _, err := e.bk.start("restore", req.Name); err != nil {
 		return err
 	}
-	go func() {
-		ctx := context.Background()
+	started := e.goBG(func() {
+		ctx := e.bgCtx
 		err := func() error {
 			body, size, err := cl.Get(ctx, cl.Config().Prefix+req.Name)
 			if err != nil {
@@ -287,7 +287,12 @@ func (e *Engine) StartRestore(req RestoreRequest, finish func()) error {
 		}
 		time.Sleep(1500 * time.Millisecond) // the app sees "restarting"
 		finish()
-	}()
+	})
+	if !started {
+		err := errors.New("switchboard is shutting down")
+		e.bk.finish(err, nil)
+		return err
+	}
 	return nil
 }
 

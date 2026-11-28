@@ -87,7 +87,7 @@ func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter str
 	persistent := secs >= 60 || len(rt.limits) >= 3
 	rt.mu.Unlock()
 	if persistent && e.canFallBack(t) {
-		go e.fallBack(t) // not while holding the vendor's response
+		e.goBG(func() { e.fallBack(t) }) // not while holding the vendor's response
 		return
 	}
 	if !quiet {

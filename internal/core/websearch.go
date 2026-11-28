@@ -224,16 +224,16 @@ func (e *Engine) SetWebSearch(s WebSearchSettings) error {
 	w.sx.setErr(nil)
 	switch {
 	case s.Mode != webBuiltin && before.Mode == webBuiltin:
-		go e.stopSearxng(context.Background())
+		e.goBG(func() { e.stopSearxng(e.bgCtx) })
 	case s.Mode == webBuiltin && (before.Mode != webBuiltin || before.Proxy != strings.Join(proxies, ", ")):
 		w.sx.stateMu.Lock()
 		w.sx.failErr = nil // a change is worth a new try
 		w.sx.stateMu.Unlock()
 		run := e.kickSearxng()
-		go func() { // (a start already under way may have used the old settings)
+		e.goBG(func() { // (a start already under way may have used the old settings)
 			<-run.done
 			e.kickSearxng()
-		}()
+		})
 	}
 	return nil
 }

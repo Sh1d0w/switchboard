@@ -101,9 +101,8 @@ func (e *Engine) kickSearxng() *startRun {
 		return r
 	}
 	r := &startRun{done: make(chan struct{})}
-	s.run = r
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	started := e.goBG(func() {
+		ctx, cancel := context.WithTimeout(e.bgCtx, 12*time.Minute)
 		defer cancel()
 		err := e.ensureSearxng(ctx, false, false)
 		s.stateMu.Lock()
@@ -114,7 +113,13 @@ func (e *Engine) kickSearxng() *startRun {
 		s.stateMu.Unlock()
 		r.err = err
 		close(r.done)
-	}()
+	})
+	if !started { // shutting down
+		r.err = errors.New("switchboard is shutting down")
+		close(r.done)
+		return r
+	}
+	s.run = r
 	return r
 }
 

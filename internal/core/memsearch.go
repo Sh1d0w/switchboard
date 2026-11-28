@@ -343,7 +343,7 @@ func documentText(model string, c store.MemoryChunk) string {
 func (e *Engine) kickEmbedding() {
 	e.embedOnce.Do(func() {
 		e.embedKick = make(chan struct{}, 1)
-		go e.embedWorker()
+		e.goBG(e.embedWorker)
 	})
 	select {
 	case e.embedKick <- struct{}{}:
@@ -364,9 +364,11 @@ func (e *Engine) embedWorker() {
 		select {
 		case <-e.embedKick:
 		case <-retry.C:
+		case <-e.bgCtx.Done(): // closed
+			return
 		}
 		failed := false
-		for {
+		for e.bgCtx.Err() == nil {
 			m, pv := e.embeddingModel() // re-read: the model may change mid-pass
 			if m == nil {
 				break
@@ -424,7 +426,7 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 		for i, c := range cs {
 			texts[i] = documentText(m.Name, c)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(e.bgCtx, 2*time.Minute)
 		defer cancel()
 		vecs, err := embedTexts(ctx, pv, m.Name, texts)
 		if err != nil {
