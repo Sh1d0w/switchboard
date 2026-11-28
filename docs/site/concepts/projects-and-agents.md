@@ -144,9 +144,9 @@ sequenceDiagram
 
 Open a helper in the sidebar and type. The helper acts on it at once. The coordinator gets
 a copy, `[Switchboard] The user wrote this in the chat of your helper …` (never with your
-push permission), so it can save decisions to memory and tell other helpers what affects
-them. The helper's chat shows "Shared with the coordinator, so it can keep the other
-helpers in step".
+push permission), so it can tell other helpers what affects them. The helper you told
+saves your decisions to memory: its turn is yours, the copy's isn't. The helper's chat
+shows "Shared with the coordinator, so it can keep the other helpers in step".
 
 The copy goes to the chat that runs the helper's work: the coordinator for its helpers,
 and your own chat for the helpers that chat started (and their helpers), never to the

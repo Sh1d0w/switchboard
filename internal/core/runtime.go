@@ -1010,8 +1010,9 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 }
 
 // relayToCoordinator keeps the chat that runs a helper's work in the loop when the user talks
-// to the helper directly: it gets the user's words (never a grant), so it can tell other
-// helpers what affects them and save decisions to memory. The helper's chat shows that it was
+// to the helper directly: it gets the user's words (never a grant, and its turn isn't the
+// user's), so it can tell other helpers what affects them. The helper the user told saves
+// their decisions to memory (that turn is the user's). The helper's chat shows that it was
 // shared.
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
@@ -1037,6 +1038,9 @@ func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 			return
 		}
 		c = p
+	}
+	if c.Kind == "sub" { // (a helper without a parent runs nobody's work)
+		return
 	}
 	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
 		log.Printf("relay to %s: %v", c.ID, err)

@@ -28,7 +28,6 @@ func TestChangesIgnoresTheMirrorsConfig(t *testing.T) {
 	sc := hashObject(t, m, "commit", signed)
 	mustGit(t, m, "update-ref", "refs/heads/"+th.Branch, sc)
 	mustGit(t, m, "config", "log.showSignature", "true")
-	mustGit(t, m, "config", "gpg.program", "/sb/repos/app.git/gpg.sh") // (where it was mounted)
 	// a replace ref that would show other work in place of the branch's first commit
 	parent := mustGit(t, m, "rev-parse", tip+"^")
 	fake := hashObject(t, m, "commit", "tree "+tree+"\nparent "+parent+"\nauthor a <a@x> 1700000000 +0000\ncommitter a <a@x> 1700000000 +0000\n\nFAKE-SUBJECT\n")
@@ -39,23 +38,27 @@ func TestChangesIgnoresTheMirrorsConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := e.Changes(context.Background(), th.ID)
-	if err != nil || len(got) != 1 || got[0].Error != "" {
-		t.Fatalf("%+v %v", got, err)
-	}
-	c := got[0]
-	all := strings.Join(c.Commits, "\n")
-	for _, f := range c.Files {
-		all += "\n" + f.Path + "\n" + f.Patch
-	}
-	if strings.Contains(all, "PWNED") {
-		t.Errorf("the mirror's gpg.program ran: %q", all)
-	}
-	if strings.Contains(all, "FAKE-SUBJECT") || !strings.Contains(all, "Signed work") || !strings.Contains(all, "Add feature") || c.Head != sc {
-		t.Errorf("a replace ref changed what's shown: head %s, commits %q", c.Head, c.Commits)
-	}
-	if len(c.Files) != 1 || c.Files[0].Added != 1 || !strings.Contains(c.Files[0].Patch, "+hello") {
-		t.Errorf("the mirror's attributes hid the change: %+v", c.Files)
+	// (the program named where the mirror was mounted before, and where it is now)
+	for _, at := range []string{"/sb/repos/app.git/gpg.sh", "/sb/mirror/gpg.sh"} {
+		mustGit(t, m, "config", "gpg.program", at)
+		got, err := e.Changes(context.Background(), th.ID)
+		if err != nil || len(got) != 1 || got[0].Error != "" {
+			t.Fatalf("%+v %v", got, err)
+		}
+		c := got[0]
+		all := strings.Join(c.Commits, "\n")
+		for _, f := range c.Files {
+			all += "\n" + f.Path + "\n" + f.Patch
+		}
+		if strings.Contains(all, "PWNED") {
+			t.Errorf("the mirror's gpg.program (%s) ran: %q", at, all)
+		}
+		if strings.Contains(all, "FAKE-SUBJECT") || !strings.Contains(all, "Signed work") || !strings.Contains(all, "Add feature") || c.Head != sc {
+			t.Errorf("a replace ref changed what's shown: head %s, commits %q", c.Head, c.Commits)
+		}
+		if len(c.Files) != 1 || c.Files[0].Added != 1 || !strings.Contains(c.Files[0].Patch, "+hello") {
+			t.Errorf("the mirror's attributes hid the change: %+v", c.Files)
+		}
 	}
 }
 

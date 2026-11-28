@@ -190,9 +190,14 @@ const (
 	// refspecs update, so none of the mirror's config (its remotes, promisors, url
 	// rewrites) applies while the file protocol is on; fetched <ref> is the commit a ref
 	// there points at. The mirror's refs are then moved with update-ref, the commit there.
+	// The mirror's branch tips that it has are refs there too (refs/have/*), so a fetch
+	// asks for and checks only what's new.
 	gitFetch = `fetch() {
   fr=/tmp/fetch.git; rm -rf "$fr"
   ` + gitSafe + ` init -q --bare --object-format="$(` + gitSafe + ` rev-parse --show-object-format)" "$fr" >/dev/null
+  ` + gitSafe + ` for-each-ref --format='%(objectname)' refs/heads 2>/dev/null |
+    GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null |
+    awk '$2 == "commit" && $1 ~ /^[0-9a-f]+$/ { print $1 " refs/have/" NR }' > "$fr/packed-refs" || :
   GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` -c protocol.file.allow=always fetch -q --no-tags --no-write-fetch-head "$@"
 }
 fetched() { GIT_DIR=/tmp/fetch.git GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
