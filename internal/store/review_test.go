@@ -47,7 +47,7 @@ func TestReviewCommentsLifecycle(t *testing.T) {
 	if n, _ := s.CountReviewDrafts(a.ID); n != 2 {
 		t.Fatalf("drafts: %d", n)
 	}
-	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "agent", Body: "hi"}, ReviewReplied); err == nil {
+	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "agent", Body: "hi"}, ReviewReplied, 0); err == nil {
 		t.Fatal("replied to a draft")
 	}
 	if err := s.SetReviewState(c1.ID, ReviewResolved); !errors.Is(err, ErrNotFound) {
@@ -60,10 +60,18 @@ func TestReviewCommentsLifecycle(t *testing.T) {
 	if err := s.SetReviewDraftBody(c1.ID, "edited"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("edited a sent comment: %v", err)
 	}
-	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "agent", Body: "done"}, ReviewResolved); err != nil {
+	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "agent", Body: "done"}, ReviewResolved, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "user", Body: "thanks"}, ReviewOpen); err != nil {
+	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "user", Body: "thanks"}, ReviewOpen, 0); err != nil {
+		t.Fatal(err)
+	}
+	// an author's replies on one comment are capped (the user's don't count toward the agent's)
+	if err := s.AddReviewReply(&ReviewReply{CommentID: c1.ID, Author: "agent", Body: "again"}, ReviewReplied, 1); !errors.Is(err, ErrTooManyReplies) {
+		t.Fatalf("a reply over the cap: %v", err)
+	}
+	// and two batched moves/outdates go in together
+	if err := s.ReanchorReviews([]ReviewMove{{ID: c1.ID, Start: 3, End: 4, Commit: "c1"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MoveReviewComment(c2.ID, 12, 12, "c2"); err != nil {
@@ -116,7 +124,7 @@ func TestReviewCommentsLifecycle(t *testing.T) {
 	}
 	// and the project's delete takes the rest (also chats it wasn't given)
 	_, _ = s.SendReviewDrafts(b.ID, "rv_b")
-	if err := s.AddReviewReply(&ReviewReply{CommentID: other.ID, Author: "agent", Body: "x"}, ReviewReplied); err != nil {
+	if err := s.AddReviewReply(&ReviewReply{CommentID: other.ID, Author: "agent", Body: "x"}, ReviewReplied, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.DeleteProject(a.ProjectID); err != nil {

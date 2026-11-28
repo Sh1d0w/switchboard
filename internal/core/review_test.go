@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -41,6 +43,8 @@ func reviewFixture(t *testing.T) *reviewFix {
 	if err := e.st.CreateThread(f.other); err != nil {
 		t.Fatal(err)
 	}
+	_ = e.st.SetThreadField(f.other.ID, "branch", "sb/"+f.other.ID)
+	f.other, _ = e.st.Thread(f.other.ID)
 	return f
 }
 
@@ -75,6 +79,7 @@ func TestReviewInputValidation(t *testing.T) {
 		"empty body":    func(r *ReviewInput) { r.Body = "  \n" },
 		"body 16 KB":    func(r *ReviewInput) { r.Body = strings.Repeat("x", maxReviewBody+1) },
 		"snippet":       func(r *ReviewInput) { r.Snippet = strings.Repeat("x", maxReviewSnippet+1) },
+		"no code":       func(r *ReviewInput) { r.Snippet = "" },
 	} {
 		bad := ok
 		mut(&bad)
@@ -146,7 +151,7 @@ func TestReviewDraftsSendAsOneUserMessage(t *testing.T) {
 		"`api/server.go`, lines 41-42 (comment " + cs[0].ID + ")", "```go\nfunc Serve() {\n\tlisten()\n```", "Call it Start, and return the error.",
 		"`src/App.tsx`, line 7 of the base (removed by your changes)", "````tsx\nconst x = 1 // ```\n````", // a fence the snippet can't close
 		"`README.md`, line 3", "Typo: hello",
-		"Address each comment, amend and commit, and reply per comment with what you did; ask if something is unclear.",
+		"Address each comment and commit, and reply per comment with what you did; ask if something is unclear.",
 		"switchboard_review_reply(comment_id, text, resolved)",
 	} {
 		if !strings.Contains(body, want) {
@@ -243,6 +248,10 @@ func TestReviewReplyTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft, _ := e.AddReviewDraft(f.helper.ID, in("c.go", 1, 1, "p", "later"))
+	// (one blank line has no code to keep: that's fine)
+	if _, err := e.AddReviewDraft(f.helper.ID, in("c.go", 2, 2, "", "blank line")); err != nil {
+		t.Fatalf("a comment on a blank line: %v", err)
+	}
 
 	out, err := tool(t, e, f.helper, "review_reply", map[string]any{"comment_id": cs[0].ID, "text": "It's the default; documented it in a comment."})
 	if err != nil || !strings.Contains(out, "stays open") {
@@ -316,46 +325,93 @@ func TestReviewReplyTool(t *testing.T) {
 	}
 }
 
-func TestReanchor(t *testing.T) {
-	patch := "@@ -1,3 +1,4 @@\n package a\n-func Old() {}\n+func New() {\n+\treturn\n+}\n \n@@ -20,2 +21,3 @@ func x\n ctx\n+added\n tail"
-	old, new := patchSides(patch)
-	if new[2] != "func New() {" || new[4] != "}" || new[5] != "" || old[2] != "func Old() {}" || new[22] != "added" || old[21] != "tail" || new[23] != "tail" {
-		t.Fatalf("sides: old %v new %v", old, new)
+// addedFile is the diff of a file new on the branch: every line added.
+func addedFile(lines ...string) string {
+	p := fmt.Sprintf("@@ -0,0 +1,%d @@\n", len(lines))
+	for _, l := range lines {
+		p += "+" + l + "\n"
 	}
-	c := &store.ReviewComment{Side: "new", LineStart: 2, LineEnd: 3, Snippet: "func New() {\n\treturn"}
-	if s, e, ok := reanchor(c, patch); !ok || s != 2 || e != 3 {
-		t.Fatalf("in place: %d %d %v", s, e, ok)
+	return strings.TrimSuffix(p, "\n")
+}
+
+func sidesOf(patch string) *[2]map[int]string {
+	o, n := patchSides(patch)
+	return &[2]map[int]string{o, n}
+}
+
+func TestLineMapsFollowGit(t *testing.T) {
+	m := parseLineMap(strings.Split("--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,4 @@\n@@ -2 +6 @@\n@@ -8,2 +11,0 @@\n--- \"a/we\\tird.go\"\n+++ \"b/we\\tird.go\"\n@@ -1 +1 @@", "\n"))
+	if len(m["x.go"]) != 3 || m["x.go"][0] != (lineHunk{0, 0, 1, 4}) || m["x.go"][1] != (lineHunk{2, 1, 6, 1}) || m["x.go"][2] != (lineHunk{8, 2, 11, 0}) || len(m["we\tird.go"]) != 1 {
+		t.Fatalf("parsed: %#v", m)
 	}
-	// three lines added above: it follows
-	moved := "@@ -1,3 +1,7 @@\n package a\n+// one\n+// two\n+// three\n-func Old() {}\n+func New() {\n+\treturn \n+}\n"
-	if s, e, ok := reanchor(c, moved); !ok || s != 5 || e != 6 {
-		t.Fatalf("moved: %d %d %v", s, e, ok)
+	for _, c := range []struct {
+		start, end, ws, we int
+		ok                 bool
+	}{
+		{1, 1, 5, 5, true},     // four lines inserted above
+		{2, 2, 0, 0, false},    // the line itself changed
+		{3, 7, 7, 11, true},    // between the changes
+		{7, 8, 0, 0, false},    // runs into a removal
+		{10, 12, 12, 14, true}, // below everything: +4, -2
+	} {
+		s, e, ok := mapLines(m["x.go"], c.start, c.end)
+		if ok != c.ok || (ok && (s != c.ws || e != c.we)) {
+			t.Errorf("lines %d-%d: %d-%d %v", c.start, c.end, s, e, ok)
+		}
 	}
-	// changed: outdated
-	if _, _, ok := reanchor(c, "@@ -1,3 +1,4 @@\n package a\n-func Old() {}\n+func New() error {\n+\treturn nil\n+}\n"); ok {
-		t.Fatal("changed code still anchored")
+	// an insertion inside a range touches it; one right after it doesn't
+	if _, _, ok := mapLines([]lineHunk{{3, 0, 4, 2}}, 2, 4); ok {
+		t.Error("an insertion inside the range was ignored")
 	}
-	// too far away to count as the same code
-	far := "@@ -1,1 +1,200 @@\n package a\n" + strings.Repeat("+x\n", 150) + "+func New() {\n+\treturn\n"
-	if _, _, ok := reanchor(c, far); ok {
-		t.Fatal("followed code 150 lines away")
+	if s, e, ok := mapLines([]lineHunk{{4, 0, 5, 2}}, 2, 4); !ok || s != 2 || e != 4 {
+		t.Errorf("an insertion below the range moved it: %d-%d %v", s, e, ok)
 	}
-	// the old side
-	o := &store.ReviewComment{Side: "old", LineStart: 2, LineEnd: 2, Snippet: "func Old() {}"}
-	if s, _, ok := reanchor(o, patch); !ok || s != 2 {
-		t.Fatalf("old side: %d %v", s, ok)
+}
+
+// A comment on a "}" follows its own brace, by git's account of what moved, and is never
+// matched to another "}" by text.
+func TestReanchorFollowsGitNotText(t *testing.T) {
+	v1 := []string{"func a() {", "\tx()", "}", "func b() {", "\ty()", "}"}
+	c := &store.ReviewComment{Path: "x.go", Side: "new", LineStart: 3, LineEnd: 3, Commit: shaA, Snippet: "}"}
+	// four lines inserted above: line 3 is now line 7
+	v2 := append([]string{"package x", "", "import \"fmt\"", ""}, v1...)
+	maps := map[string]map[string][]lineHunk{shaA: {"x.go": {{0, 0, 1, 4}}}}
+	if s, e, res := reanchor(c, sidesOf(addedFile(v2...)), maps, shaB, false); res != reanchorMove || s != 7 || e != 7 {
+		t.Fatalf("after an insertion above: %d-%d %v", s, e, res)
 	}
-	// blank lines only stay put or go
-	b := &store.ReviewComment{Side: "new", LineStart: 4, LineEnd: 4, Snippet: ""}
-	if _, _, ok := reanchor(b, patch); ok {
-		t.Fatal("a blank line that moved was followed")
+	// a() deleted: its "}" is gone, even though b's "}" now sits on line 3
+	v3 := v1[3:]
+	maps = map[string]map[string][]lineHunk{shaA: {"x.go": {{1, 3, 0, 0}}}}
+	if _, _, res := reanchor(c, sidesOf(addedFile(v3...)), maps, shaB, false); res != reanchorOutdated {
+		t.Fatalf("a deleted brace matched another: %v", res)
 	}
-	b.LineStart, b.LineEnd = 5, 5
-	if _, _, ok := reanchor(b, patch); !ok {
-		t.Fatal("a blank line in place was lost")
+	// no line map for its commit: outdated (kept only while the diff is cut short)
+	if _, _, res := reanchor(c, sidesOf(addedFile(v2...)), nil, shaB, false); res != reanchorOutdated {
+		t.Fatalf("without a line map: %v", res)
 	}
-	if _, _, ok := reanchor(c, ""); ok {
-		t.Fatal("anchored in a file no longer changed")
+	if _, _, res := reanchor(c, sidesOf(""), nil, shaB, true); res != reanchorKeep {
+		t.Fatalf("a cut-short diff decided: %v", res)
+	}
+	// mapped, but the code isn't there (whitespace-only changes git would show are covered by
+	// the map; this is a map that disagrees with the diff): outdated, not moved
+	maps = map[string]map[string][]lineHunk{shaA: {"x.go": {{0, 0, 1, 1}}}}
+	if _, _, res := reanchor(c, sidesOf(addedFile(v2...)), maps, shaB, false); res != reanchorOutdated {
+		t.Fatalf("an unconfirmed mapping: %v", res)
+	}
+	// at the tip already: confirmed in place
+	at := *c
+	at.Commit = shaB
+	if s, _, res := reanchor(&at, sidesOf(addedFile(v1...)), nil, shaB, false); res != reanchorMove || s != 3 {
+		t.Fatalf("in place: %d %v", s, res)
+	}
+	// the old side (the base) is confirmed in place
+	o := &store.ReviewComment{Path: "x.go", Side: "old", LineStart: 2, LineEnd: 2, Commit: shaA, Snippet: "func Old() {}"}
+	patch := "@@ -1,3 +1,4 @@\n package a\n-func Old() {}\n+func New() {\n+\treturn\n+}\n "
+	if s, _, res := reanchor(o, sidesOf(patch), nil, shaB, false); res != reanchorMove || s != 2 {
+		t.Fatalf("old side: %d %v", s, res)
+	}
+	if _, _, res := reanchor(o, sidesOf("@@ -1,2 +1,2 @@\n package a\n-func Older() {}\n+x"), nil, shaB, false); res != reanchorOutdated {
+		t.Fatalf("old side changed: %v", res)
 	}
 }
 
@@ -364,16 +420,17 @@ func TestReanchorReviewsOnTheChatsDiff(t *testing.T) {
 	e := f.e
 	_, cs, err := e.SendReview(f.helper.ID, "", store.Grant{}, []ReviewInput{
 		in("a.go", 2, 3, "func New() {\n\treturn", "moves"),
-		in("a.go", 2, 2, "func New() {", "stays? no: changes below"),
+		in("a.go", 1, 1, "package a", "changes"),
 		in("gone.go", 1, 1, "x", "file reverted"),
 		{Repo: "web", Path: "w.ts", Side: "new", LineStart: 1, LineEnd: 1, Commit: shaA, Snippet: "w", Body: "other repo"},
 	}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	moved := "@@ -1,3 +1,6 @@\n package a\n+// one\n+// two\n-func Old() {}\n+func New() {\n+\treturn\n+}\n"
+	now := addedFile("package b", "// one", "// two", "func New() {", "\treturn", "}")
 	changed := []RepoChanges{
-		{Repo: "app", Head: shaB, Files: []FileChange{{Path: "a.go", Patch: moved}}},
+		{Repo: "app", Head: shaB, Files: []FileChange{{Path: "a.go", Patch: now}},
+			lineMaps: map[string]map[string][]lineHunk{shaA: {"a.go": {{1, 1, 1, 3}}, "gone.go": {{1, 1, 0, 0}}}}},
 		{Repo: "web", Error: "Couldn't read the changes."}, // nothing decided from it
 	}
 	e.reanchorReviews(f.helper.ID, changed)
@@ -385,10 +442,10 @@ func TestReanchorReviewsOnTheChatsDiff(t *testing.T) {
 	if c := got[cs[0].ID]; c.Outdated || c.LineStart != 4 || c.LineEnd != 5 || c.Commit != shaB {
 		t.Fatalf("moved comment: %+v", c)
 	}
-	if c := got[cs[1].ID]; c.Outdated || c.LineStart != 4 || c.Commit != shaB {
-		t.Fatalf("followed one-line comment: %+v", c)
+	if c := got[cs[1].ID]; !c.Outdated || c.LineStart != 1 || c.Commit != shaA {
+		t.Fatalf("changed line: %+v", c)
 	}
-	if c := got[cs[2].ID]; !c.Outdated || c.LineStart != 1 || c.Commit != shaA {
+	if c := got[cs[2].ID]; !c.Outdated {
 		t.Fatalf("comment on a file no longer changed: %+v", c)
 	}
 	if c := got[cs[3].ID]; c.Outdated || c.Commit != shaA {
@@ -403,6 +460,72 @@ func TestReanchorReviewsOnTheChatsDiff(t *testing.T) {
 	e.reanchorReviews(f.helper.ID, []RepoChanges{{Repo: "app", Head: shaA, Files: []FileChange{{Path: "gone.go", Patch: "@@ -0,0 +1 @@\n+x"}}}})
 	if c, _ := e.st.ReviewComment(cs[2].ID); !c.Outdated {
 		t.Fatal("an outdated comment came back")
+	}
+}
+
+// The same patch reads the same in the app (DiffModel::parse) and here: shared fixture.
+func TestPatchSidesMatchesTheAppsFixture(t *testing.T) {
+	raw, err := os.ReadFile("testdata/diff-lines.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Patch string   `json:"patch"`
+		Rows  [][3]any `json:"rows"` // [old, new, text] for each code line
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	old, new := patchSides(fx.Patch)
+	n := 0
+	for _, r := range fx.Rows {
+		o, nw, text := int(r[0].(float64)), int(r[1].(float64)), r[2].(string)
+		if o > 0 && old[o] != text || nw > 0 && new[nw] != text {
+			t.Errorf("row %v: old %q new %q", r, old[o], new[nw])
+		}
+		if o > 0 {
+			n++
+		}
+		if nw > 0 {
+			n++
+		}
+	}
+	if n != len(old)+len(new) {
+		t.Errorf("the fixture has %d side lines, patchSides %d", n, len(old)+len(new))
+	}
+}
+
+// The agent has a bounded say on one comment; a draft whose code changed is flagged when sent.
+func TestReviewReplyCapAndOutdatedDrafts(t *testing.T) {
+	f := reviewFixture(t)
+	e := f.e
+	_, cs, err := e.SendReview(f.helper.ID, "", store.Grant{}, []ReviewInput{in("a.go", 1, 1, "x", "y")}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxAgentReplies; i++ {
+		if _, err := tool(t, e, f.helper, "review_reply", map[string]any{"comment_id": cs[0].ID, "text": "more"}); err != nil {
+			t.Fatalf("reply %d: %v", i, err)
+		}
+	}
+	if _, err := tool(t, e, f.helper, "review_reply", map[string]any{"comment_id": cs[0].ID, "text": "more"}); err == nil || !strings.Contains(err.Error(), "already replied") {
+		t.Fatalf("reply over the cap: %v", err)
+	}
+	takeAll(t, e, f.helper.ID)
+	d, _ := e.AddReviewDraft(f.helper.ID, in("b.go", 3, 3, "z", "still?"))
+	if err := e.st.ReanchorReviews(nil, []string{d.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.SendReview(f.helper.ID, "", store.Grant{}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	ms := takeAll(t, e, f.helper.ID)
+	if len(ms) != 1 || !strings.Contains(ms[0].Body, "Written on an earlier version") {
+		t.Fatalf("an outdated draft went unflagged: %+v", ms)
+	}
+	// and a chat without a branch has nothing to review
+	if _, err := e.AddReviewDraft(f.lead.ID, in("a.go", 1, 1, "x", "y")); err == nil {
+		t.Fatal("reviewed the coordinator, which has no branch")
 	}
 }
 

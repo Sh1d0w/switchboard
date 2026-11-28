@@ -21,6 +21,9 @@ type RepoChanges struct {
 	Files     []FileChange `json:"files"`
 	Truncated bool         `json:"truncated"`
 	Error     string       `json:"error,omitempty"` // e.g. nothing committed yet
+	// How lines moved from each review comment's commit to Head: commit -> path -> the
+	// changed ranges (git diff -U0 commit Head). A commit missing here couldn't be mapped.
+	lineMaps map[string]map[string][]lineHunk
 }
 
 type FileChange struct {
@@ -55,6 +58,7 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := []RepoChanges{}
+	comments, _ := e.st.ReviewComments(t.ID)
 	for _, r := range ProjectRepos(p) {
 		// The base is the default branch's commit in the host-only upstream copy, so an
 		// agent moving the mirror's branches can't hide its changes. Without an upstream,
@@ -80,7 +84,8 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 		res, err := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 			"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
 			"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", e.reposDir(p.ID)+":/sb/repos:ro",
-			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep)
+			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep,
+			strings.Join(reviewCommits(comments, r.Name), " "))
 		if err != nil {
 			if strings.Contains(err.Error(), "NO_BRANCH") {
 				rc.Error = "Nothing committed yet."
@@ -98,9 +103,11 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 }
 
 // The script prints four sections (the tip, commits, numstat, patch), each after a line holding
-// the separator. Renames show as a deletion and an addition, so every file has one path.
+// the separator, then one per review comment commit ($7, checked shas): how its lines moved
+// to the tip ("map <sha>" and the hunk headers of git diff -U0), or "nomap <sha>". Renames
+// show as a deletion and an addition, so every file has one path.
 const changesScript = `set -e
-repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"
+repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"; maps="$7"
 cd "/sb/repos/$repo.git" 2>/dev/null || { echo NO_BRANCH >&2; exit 3; }
 G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c diff.external="
 $G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo NO_BRANCH >&2; exit 3; }
@@ -123,6 +130,15 @@ $D --numstat "$base" "$ref" | head -n 2000
 echo "$sep"
 $D --no-color "$base" "$ref" | head -c "$max"
 echo
+for c in $maps; do
+  echo "$sep"
+  if $G cat-file -e "$c^{commit}" 2>/dev/null; then
+    echo "map $c"
+    $D -U0 --no-color "$c" "$ref" | grep -E '^(--- |\+\+\+ |@@ )' | head -c "$max" || true
+  else
+    echo "nomap $c"
+  fi
+done
 echo "$sep"`
 
 // parseChanges reads the script's sections; the separator only counts as a whole line.
@@ -136,9 +152,17 @@ func parseChanges(out, sep string, rc *RepoChanges) {
 			sections[len(sections)-1] = append(sections[len(sections)-1], l)
 		}
 	}
-	if len(sections) != 5 { // four sections and the end marker
+	if len(sections) < 5 { // four sections, the line maps and the end marker
 		rc.Error = "Couldn't read the changes."
 		return
+	}
+	for _, m := range sections[4 : len(sections)-1] {
+		if len(m) > 0 && strings.HasPrefix(m[0], "map ") && shaRe.MatchString(m[0][4:]) {
+			if rc.lineMaps == nil {
+				rc.lineMaps = map[string]map[string][]lineHunk{}
+			}
+			rc.lineMaps[m[0][4:]] = parseLineMap(m[1:])
+		}
 	}
 	if len(sections[0]) > 0 && shaRe.MatchString(sections[0][0]) {
 		rc.Head = sections[0][0]

@@ -960,19 +960,36 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 			return err
 		}
 	}
+	e.wakeForUser(t)
+	e.relayToCoordinator(t, text, len(atts))
+	return nil
+}
+
+// wakeForUser brings a chat back for the user's message: out of a stopped, done or failed
+// state and out of the archive, and woken (or started).
+func (e *Engine) wakeForUser(t *store.Thread) {
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
 		e.setStatus(t, "idle")
 	}
 	_ = e.SetArchived(t.ID, false)
 	e.wake(t.ID)
-	e.relayToCoordinator(t, text, len(atts))
-	return nil
 }
 
 // relayToCoordinator keeps the project's main chat in the loop when the user talks to a helper
 // directly: it gets the user's words (never a grant), so it can tell other helpers what affects
 // them and save decisions to memory. The helper's chat shows that it was shared.
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
+	body := text
+	if files > 0 {
+		body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that helper)", files))
+	}
+	e.relayMail(t, "relay", body)
+}
+
+// relayMail puts mail from a helper's chat in the project's coordinator (its top-level
+// orchestrator) and wakes it; the helper's chat shows that it was shared. kind is "relay"
+// (the user's words) or "system" (a summary, e.g. of a code review).
+func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	if t.ParentID == "" {
 		return
 	}
@@ -984,11 +1001,7 @@ func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 		if c.Kind != "orchestrator" || c.ParentID != "" || c.ID == t.ID {
 			continue
 		}
-		body := text
-		if files > 0 {
-			body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that helper)", files))
-		}
-		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: "relay", Body: body}); err != nil {
+		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
 			log.Printf("relay to coordinator %s: %v", c.ID, err)
 			return
 		}
