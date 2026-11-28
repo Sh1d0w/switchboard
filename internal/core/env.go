@@ -510,6 +510,38 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 	return nil
 }
 
+// MemoryDelete removes a memory file (the user's editor); git keeps its history.
+func (e *Engine) MemoryDelete(projectID, rel string) error {
+	l := e.lock("memory:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	if err := e.ensureMemory(projectID); err != nil {
+		return err
+	}
+	p, err := e.safeMemPath(projectID, rel)
+	if err != nil {
+		return err
+	}
+	if p == filepath.Join(e.memoryDir(projectID), "MEMORY.md") {
+		return fmt.Errorf("MEMORY.md is the memory's index; edit it instead")
+	}
+	if err := os.Remove(p); err != nil {
+		if os.IsNotExist(err) {
+			return store.ErrNotFound
+		}
+		return err
+	}
+	d := e.memoryDir(projectID)
+	if _, err := git(d, "add", "-A"); err != nil {
+		return err
+	}
+	if _, err := git(d, "commit", "-q", "-m", "delete "+rel, "--author", "user <user@switchboard.local>"); err != nil {
+		return err
+	}
+	e.Emit(projectID, "", "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": "user"}, false)
+	return nil
+}
+
 func (e *Engine) MemoryList(projectID string) ([]string, error) {
 	if err := e.ensureMemory(projectID); err != nil {
 		return nil, err

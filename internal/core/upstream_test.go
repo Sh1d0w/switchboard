@@ -324,3 +324,31 @@ func TestExportIgnoresHostileMirrorConfig(t *testing.T) {
 		t.Fatalf("remote got %q", got)
 	}
 }
+
+func TestChangesShowsTheChatBranch(t *testing.T) {
+	e, _, th, _ := newRepoProject(t)
+	got, err := e.Changes(context.Background(), th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Error != "" {
+		t.Fatalf("changes: %+v", got)
+	}
+	c := got[0]
+	if len(c.Commits) != 1 || !strings.HasSuffix(c.Commits[0], "Add feature") {
+		t.Errorf("commits: %q", c.Commits)
+	}
+	if len(c.Files) != 1 || c.Files[0] != (FileChange{Path: "feature.txt", Added: 1, Removed: 0}) {
+		t.Errorf("files: %+v", c.Files)
+	}
+	if !strings.Contains(c.Patch, "+hello") {
+		t.Errorf("patch: %q", c.Patch)
+	}
+	th2 := &store.Thread{ProjectID: th.ProjectID, Kind: "sub", Branch: "sb/t2"}
+	if err := e.st.CreateThread(th2); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := e.Changes(context.Background(), th2.ID); len(got) != 1 || got[0].Error != "Nothing committed yet." {
+		t.Errorf("no branch: %+v", got)
+	}
+}

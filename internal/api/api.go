@@ -167,6 +167,12 @@ func New(e *core.Engine, token, base string) http.Handler {
 		}
 		return ok(w, a.e.MemoryWrite(r.PathValue("id"), "", r.PathValue("path"), req.Content, "edited by user"))
 	})
+	h("DELETE /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		return ok(w, a.e.MemoryDelete(r.PathValue("id"), r.PathValue("path")))
+	})
 	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
 		as, err := a.st.Artifacts(r.PathValue("id"))
 		if err != nil {
@@ -213,6 +219,14 @@ func New(e *core.Engine, token, base string) http.Handler {
 		return nil
 	})
 	// threads
+	h("GET /api/v1/threads/{id}/changes", func(w http.ResponseWriter, r *http.Request) error {
+		c, err := a.e.Changes(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, c)
+		return nil
+	})
 	h("GET /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		t, err := a.st.Thread(r.PathValue("id"))
 		if err != nil {
