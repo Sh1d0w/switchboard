@@ -399,6 +399,7 @@ Rectangle {
 
     Connections {
         target: backend
+        function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
         // A failed send gives the text and files back instead of losing them.
         function onMessageFailed(text, error, attachments) {
             if (input.text.trim() === "") input.text = text
@@ -410,8 +411,10 @@ Rectangle {
     property bool sendQueued: false
     function send() {
         const text = input.text.trim()
-        if (text === "" && strip.count === 0)
+        if (text === "" && strip.count === 0) {
+            sendQueued = false
             return
+        }
         if (strip.failed > 0) {
             sendQueued = false
             backend.toast(qsTr("Remove the files that couldn't be attached first"))
