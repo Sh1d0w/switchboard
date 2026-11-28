@@ -23,6 +23,8 @@
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
+        <file>OpenRouterConnect.qml</file>
+        <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
         <file>MachineUsage.qml</file>
         <file>UsageMeter.qml</file>

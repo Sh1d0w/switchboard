@@ -78,7 +78,7 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 			if r.Remote == "" {
 				var v any
 				if json.Unmarshal(raw, &v) == nil {
-					r.Remote = remoteContent(v)
+					r.Remote = remoteContent(v, kind == KindOpenRouter)
 				}
 			}
 		}
@@ -90,6 +90,9 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 // notContent are keys under which a request carries tool calls, tool results and the
 // vendor's own output (citations), not content the vendor would fetch: the agent's tools use
 // those, and history repeats them.
+// writtenText are keys whose strings are what someone wrote (a URL in them is just text).
+var writtenText = map[string]bool{"text": true, "thinking": true, "reasoning": true, "signature": true, "type": true, "filename": true, "name": true}
+
 var notContent = map[string]bool{"input": true, "arguments": true, "args": true, "response": true,
 	"functioncall": true, "function_call": true, "functionresponse": true, "function_response": true,
 	"annotations": true, "citations": true, "output": true}
@@ -97,18 +100,26 @@ var notContent = map[string]bool{"input": true, "arguments": true, "args": true,
 // remoteContent finds content the vendor would fetch or look up on its side rather than
 // receive inline: on a typed content part (and the objects it holds, like image_url or
 // source), any URL, URI or file id that isn't inline data; Google's fileData; a reference to
-// a stored item.
-func remoteContent(v any) string {
+// a stored item. Strict (OpenRouter, which fetches file_data given as a URL): also any
+// http(s) value in a typed part, other than the text a person or model wrote.
+func remoteContent(v any, strict bool) string {
 	remote := func(k string, x any) bool {
 		lk := strings.ToLower(k)
 		s, isStr := x.(string)
-		return isStr && s != "" && !strings.HasPrefix(s, "data:") &&
-			(strings.HasSuffix(lk, "url") || strings.HasSuffix(lk, "uri") || lk == "file_id" || lk == "fileid")
+		if !isStr || s == "" || strings.HasPrefix(s, "data:") {
+			return false
+		}
+		if strict && !writtenText[lk] {
+			if ls := strings.ToLower(strings.TrimSpace(s)); strings.HasPrefix(ls, "http://") || strings.HasPrefix(ls, "https://") || lk == "file_data" {
+				return true
+			}
+		}
+		return strings.HasSuffix(lk, "url") || strings.HasSuffix(lk, "uri") || lk == "file_id" || lk == "fileid"
 	}
 	switch t := v.(type) {
 	case []any:
 		for _, x := range t {
-			if r := remoteContent(x); r != "" {
+			if r := remoteContent(x, strict); r != "" {
 				return r
 			}
 		}
@@ -146,7 +157,7 @@ func remoteContent(v any) string {
 			if notContent[strings.ToLower(k)] {
 				continue
 			}
-			if r := remoteContent(x); r != "" {
+			if r := remoteContent(x, strict); r != "" {
 				return r
 			}
 		}
@@ -185,6 +196,19 @@ func isCompactionPrompt(messages json.RawMessage) bool {
 	return strings.HasPrefix(text, "<conversation>\n")
 }
 
+// openRouterFields are the top-level fields a chat completion to OpenRouter may carry
+// (prompt_cache_key: OpenCode's OpenRouter package sends its session as a cache hint).
+var openRouterFields = map[string]bool{}
+
+func init() {
+	for _, f := range strings.Fields(`model messages tools tool_choice stream stream_options usage reasoning
+		max_tokens max_completion_tokens temperature top_p top_k frequency_penalty presence_penalty
+		repetition_penalty min_p seed stop response_format parallel_tool_calls logprobs top_logprobs user
+		prompt_cache_key`) {
+		openRouterFields[f] = true
+	}
+}
+
 // searchFields are request fields that make a vendor search or browse the web.
 // previous_response_id reads conversation state the vendor stored (other projects' too,
 // under the same key).
@@ -198,8 +222,24 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 	if r.Model != "" && r.Model != model {
 		return fmt.Errorf("this chat uses %s, not %s", model, r.Model)
 	}
+	if kind == KindOpenRouter {
+		// Only what a chat needs, on every network: OpenRouter's routing (provider, models,
+		// route, preset, transforms) could reach other models, and its plugins (web search,
+		// file parsing) run and are paid per result on its side.
+		if r.Model == "" {
+			return fmt.Errorf("the request names no model")
+		}
+		for _, k := range r.Keys {
+			if !openRouterFields[k] {
+				return fmt.Errorf("%q isn't forwarded to OpenRouter", k)
+			}
+		}
+	}
 	if openNetwork {
 		return nil
+	}
+	if kind == KindOpenRouter && strings.HasSuffix(model, ":online") {
+		return fmt.Errorf("%s searches the web on OpenRouter's side: that needs a project with full internet access", model)
 	}
 	if len(r.MCPServers) > 0 {
 		return fmt.Errorf("remote MCP servers need a project with full internet access")

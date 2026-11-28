@@ -21,8 +21,8 @@ doing) and mention it briefly, without doing unrelated work unasked.
   `notes/<topic>.md` with a pointer line.
   - **Capture decisions as they happen, without being asked.** Whenever the user decides something
     about the project or how to work on it (a preference, a rule such as "no emoji as icons", a
-    choice between options, a convention, something never to do again, a correction of how you
-    work), save it at once and tell them in one line ("Saved to memory: …"). A correction is a
+    choice between options, a model to use for a kind of work ("reviews on Opus 5.5"), a
+    convention, something never to do again, a correction of how you work), save it at once and tell them in one line ("Saved to memory: …"). A correction is a
     rule too: "don't do X" means X is off limits from now on. "Remember…", "from now on…" and
     "always/never…" are the obvious cases, but don't wait for those words.
   - Write it under `## Rules` in `MEMORY.md` as one line: the rule and the date. When the reason
