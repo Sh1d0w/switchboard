@@ -59,15 +59,21 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		return fmt.Errorf("chat %s: the model's provider was removed", t.ID)
 	}
 	k := kindOf(pv)
-	perm := "allow" // Auto mode: free inside the container; the container is the sandbox
+	// Auto: free inside the container (the container is the sandbox). Ask: commands and edits
+	// wait for the user (askPermission); fetching follows the network policy either way.
+	perm := "allow"
+	if p.Permission == "ask" {
+		perm = "ask"
+	}
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		"provider": map[string]any{
 			"sb": map[string]any{
 				// the gateway (socket-forwarded to 127.0.0.1:4000) swaps in the real key
-				"npm":     k.npm,
-				"name":    "Switchboard",
-				"options": map[string]any{"baseURL": "http://127.0.0.1:4000" + k.prefix, "apiKey": "switchboard"},
+				"npm":  k.npm,
+				"name": "Switchboard",
+				// includeUsage: compatible servers then report tokens in streams (the gateway meters them)
+				"options": map[string]any{"baseURL": "http://127.0.0.1:4000" + k.prefix, "apiKey": "switchboard", "includeUsage": true},
 				"models":  ocModels,
 			},
 		},
@@ -76,7 +82,7 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		"disabled_providers": []string{"opencode"},
 		"autoupdate":         false,
 		"share":              "disabled",
-		"permission":         map[string]string{"edit": perm, "bash": perm, "webfetch": perm},
+		"permission":         map[string]string{"edit": perm, "bash": perm, "webfetch": "allow"},
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	// Rewrite in place (not rename): file bind mounts pin the inode.

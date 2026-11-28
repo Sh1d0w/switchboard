@@ -1,61 +1,56 @@
 package core
 
 import (
-	"encoding/json"
 	"strconv"
-	"sync"
 	"time"
 
 	"switchboard/internal/store"
 )
 
-// recordUsage stores the tokens a turn used, as the agent reported them at its end.
-func (e *Engine) recordUsage(t *store.Thread, payload json.RawMessage) {
-	var p struct {
-		Usage struct {
-			Input  int64 `json:"inputTokens"`
-			Output int64 `json:"outputTokens"`
-			Cached int64 `json:"cachedReadTokens"`
-		} `json:"usage"`
-	}
-	if json.Unmarshal(payload, &p) != nil || p.Usage.Input+p.Usage.Output == 0 {
+// recordUsage stores one model response's tokens (measured by the gateway) with its cost at
+// the model's current prices.
+func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
+	if u.input+u.output+u.cached+u.cacheWrite == 0 {
 		return
 	}
-	_ = e.st.AddUsage(t.ProjectID, t.ID, t.ModelID, p.Usage.Input, p.Usage.Output, p.Usage.Cached)
-}
-
-// UsageReport is usage per project and model with its cost (when the model has prices).
-type UsageReport struct {
-	store.Usage
-	Cost float64 `json:"cost"`
-}
-
-func (e *Engine) Usage(days int) ([]UsageReport, error) {
-	rows, err := e.st.UsageSince(time.Now().AddDate(0, 0, -days).UnixMilli())
-	if err != nil {
-		return nil, err
+	c := m.Caps
+	cachedPrice := c.PriceCached
+	if cachedPrice == 0 {
+		cachedPrice = c.PriceIn
 	}
-	out := []UsageReport{}
-	for _, u := range rows {
-		r := UsageReport{Usage: u}
-		if m, err := e.st.Model(u.ModelID); err == nil {
-			r.Cost = (float64(u.Input)*m.Caps.PriceIn + float64(u.Output)*m.Caps.PriceOut) / 1e6
-		}
-		out = append(out, r)
-	}
-	return out, nil
+	cost := (float64(u.input+u.cacheWrite)*c.PriceIn + float64(u.cached)*cachedPrice + float64(u.output)*c.PriceOut) / 1e6
+	_ = e.st.AddUsage(store.Usage{ProjectID: t.ProjectID, ThreadID: t.ID, ModelID: m.ID,
+		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost})
 }
 
-var rateNotes sync.Map // thread id -> time of the last rate-limit notice
+// Usage sums usage per project and model since local midnight days-1 days ago (days=1 is
+// today).
+func (e *Engine) Usage(days int) ([]store.Usage, error) {
+	y, mo, d := time.Now().Date()
+	since := time.Date(y, mo, d-(days-1), 0, 0, 0, 0, time.Local)
+	rows, err := e.st.UsageSince(since.UnixMilli())
+	if rows == nil {
+		rows = []store.Usage{}
+	}
+	return rows, err
+}
 
 // rateLimited tells the chat its provider is limiting requests (OpenCode retries by itself);
 // at most once a minute per chat.
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {
-	now := time.Now()
-	if last, ok := rateNotes.Load(t.ID); ok && now.Sub(last.(time.Time)) < time.Minute {
+	rt := e.liveRuntime(t.ID)
+	if rt == nil {
 		return
 	}
-	rateNotes.Store(t.ID, now)
+	rt.mu.Lock()
+	quiet := time.Since(rt.lastLimit) < time.Minute
+	if !quiet {
+		rt.lastLimit = time.Now()
+	}
+	rt.mu.Unlock()
+	if quiet {
+		return
+	}
 	secs, _ := strconv.Atoi(retryAfter)
 	e.Emit(t.ProjectID, t.ID, "rate_limited", map[string]any{"provider": pv.Name, "retry_after": secs}, false)
 }

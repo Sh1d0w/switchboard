@@ -68,10 +68,12 @@ func TestGatewayPerKind(t *testing.T) {
 			gw := &gateway{e: e, threadID: th.ID}
 
 			// inference: our key only, whatever the container sent
-			req := httptest.NewRequest("POST", c.okPath+"?alt=sse&key=stolen", strings.NewReader(`{}`))
-			req.Header.Set("Authorization", "Bearer from-container")
-			req.Header.Set("X-Api-Key", "from-container")
-			req.Header.Set("X-Goog-Api-Key", "from-container")
+			req := httptest.NewRequest("POST", c.okPath+"?alt=sse&key=stolen&access_token=x&%24key=y", strings.NewReader(`{}`))
+			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Openai-Organization", "X-Http-Method-Override", "Cookie"} {
+				req.Header.Set(h, "from-container")
+			}
+			req.Header.Set("Anthropic-Version", "2023-06-01")
+			req.Header.Set("X-Stainless-Lang", "js")
 			rec := httptest.NewRecorder()
 			gw.ServeHTTP(rec, req)
 			if rec.Code != 200 || len(*got) != 1 {
@@ -84,22 +86,27 @@ func TestGatewayPerKind(t *testing.T) {
 			if s.header.Get(c.keyHeader) != c.keyValue {
 				t.Errorf("%s = %q", c.keyHeader, s.header.Get(c.keyHeader))
 			}
-			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
+			for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key", "Openai-Organization", "X-Http-Method-Override", "Cookie"} {
 				if h != c.keyHeader && s.header.Get(h) != "" {
 					t.Errorf("%s leaked: %q", h, s.header.Get(h))
 				}
 			}
-			if strings.Contains(s.query, "stolen") || !strings.Contains(s.query, "alt=sse") {
+			if s.header.Get("Anthropic-Version") == "" || s.header.Get("X-Stainless-Lang") == "" {
+				t.Error("SDK headers dropped")
+			}
+			if s.query != "alt=sse" {
 				t.Errorf("query %q", s.query)
 			}
 
-			// anything but inference and model lists is refused, with or without tricks
-			for _, p := range []string{c.prefix + "/files", c.prefix + "/batches", c.prefix + "/models/../files",
-				c.prefix + "/organizations/x", "/admin", c.prefix + "/messages/batches"} {
+			// anything but inference (POST) and model lists (GET) is refused, with or without tricks
+			for _, mp := range []string{"GET " + c.prefix + "/files", "POST " + c.prefix + "/batches", "GET " + c.prefix + "/models/../files",
+				"GET " + c.prefix + "/organizations/x", "GET /admin", "POST " + c.prefix + "/messages/batches",
+				"DELETE " + c.prefix + "/models/ft:gpt-4o:org::abc", "PUT " + c.prefix + "/models", "GET " + c.okPath} {
+				method, p, _ := strings.Cut(mp, " ")
 				rec := httptest.NewRecorder()
-				gw.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+				gw.ServeHTTP(rec, httptest.NewRequest(method, p, nil))
 				if rec.Code != http.StatusNotFound {
-					t.Errorf("%s: %d", p, rec.Code)
+					t.Errorf("%s: %d", mp, rec.Code)
 				}
 			}
 			if len(*got) != 1 {
@@ -144,7 +151,7 @@ func TestCompleteAndListPerKind(t *testing.T) {
 	for kind, reply := range map[string]string{
 		KindAnthropic:  `{"id":"m","type":"message","role":"assistant","model":"m1","content":[{"type":"text","text":"Fix login"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
 		KindGoogle:     `{"candidates":[{"content":{"parts":[{"text":"Fix login"}]}}]}`,
-		KindOpenAI:     `{"choices":[{"message":{"content":"Fix login"}}]}`,
+		KindOpenAI:     `{"output":[{"type":"reasoning","content":[]},{"type":"message","content":[{"type":"output_text","text":"Fix login"}]}]}`,
 		KindCompatible: `{"choices":[{"message":{"content":"Fix login"}}]}`,
 	} {
 		srv, got := stubVendor(t, reply)
@@ -182,24 +189,79 @@ func TestNormalizeProvider(t *testing.T) {
 	if _, _, err := NormalizeProvider("bogus", "", "k"); err == nil {
 		t.Error("unknown kind accepted")
 	}
+	if _, _, err := NormalizeProvider("anthropic", "https://proxy.example/anthropic", "k"); err == nil {
+		t.Error("a vendor URL without its version path accepted")
+	}
 }
 
-func TestUsageCost(t *testing.T) {
+func TestGatewayMetersUsage(t *testing.T) {
+	cases := []struct {
+		kind, prefix, path, contentType, body string
+		want                                  store.Usage
+	}{
+		{KindAnthropic, "/v1", "/v1/messages", "text/event-stream",
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"cache_read_input_tokens\":5000,\"cache_creation_input_tokens\":200,\"output_tokens\":1}}}\n\n" +
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"hi\"}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":300}}\n\n",
+			store.Usage{Input: 1000, Cached: 5000, CacheWrite: 200, Output: 300}},
+		{KindOpenAI, "/v1", "/v1/responses", "text/event-stream",
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4000,\"input_tokens_details\":{\"cached_tokens\":3000},\"output_tokens\":50}}}\n\n",
+			store.Usage{Input: 1000, Cached: 3000, Output: 50}},
+		{KindGoogle, "/v1beta", "/v1beta/models/gemini-x:streamGenerateContent", "text/event-stream",
+			"data: {\"usageMetadata\":{\"promptTokenCount\":900,\"candidatesTokenCount\":10}}\r\n\r\ndata: {\"usageMetadata\":{\"promptTokenCount\":900,\"candidatesTokenCount\":40,\"thoughtsTokenCount\":60,\"cachedContentTokenCount\":400}}\r\n\r\n",
+			store.Usage{Input: 500, Cached: 400, Output: 100}},
+		{KindCompatible, "/v1", "/v1/chat/completions", "application/json",
+			`{"choices":[{"message":{"content":"x"}}],"usage":{"prompt_tokens":120,"completion_tokens":30}}`,
+			store.Usage{Input: 120, Output: 30}},
+	}
+	for _, c := range cases {
+		t.Run(c.kind, func(t *testing.T) {
+			e := newTestEngine(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", c.contentType)
+				_, _ = w.Write([]byte(c.body))
+			}))
+			t.Cleanup(srv.Close)
+			th := chatOn(t, e, c.kind, srv.URL+c.prefix, "k")
+			if err := e.st.SetModelPrices(th.ModelID, 4, 20, 0.4); err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			(&gateway{e: e, threadID: th.ID}).ServeHTTP(rec, httptest.NewRequest("POST", c.path, strings.NewReader(`{}`)))
+			if rec.Body.String() != c.body {
+				t.Fatal("the response was changed on its way through")
+			}
+			u, err := e.Usage(1)
+			if err != nil || len(u) != 1 {
+				t.Fatalf("%v %v", u, err)
+			}
+			got := u[0]
+			if got.Input != c.want.Input || got.Cached != c.want.Cached || got.CacheWrite != c.want.CacheWrite || got.Output != c.want.Output || got.Requests != 1 {
+				t.Errorf("usage %+v, want %+v", got, c.want)
+			}
+			wantCost := (float64(c.want.Input+c.want.CacheWrite)*4 + float64(c.want.Cached)*0.4 + float64(c.want.Output)*20) / 1e6
+			if diff := got.Cost - wantCost; diff > 1e-9 || diff < -1e-9 {
+				t.Errorf("cost %v, want %v", got.Cost, wantCost)
+			}
+		})
+	}
+}
+
+func TestPricesDontMarkTested(t *testing.T) {
 	e := newTestEngine(t)
 	th := chatOn(t, e, KindAnthropic, "https://api.anthropic.com/v1", "k")
-	if err := e.st.SetModelPrices(th.ModelID, 4, 20); err != nil {
+	if err := e.st.SetModelPrices(th.ModelID, 4, 20, 0.4); err != nil {
 		t.Fatal(err)
 	}
-	e.recordUsage(th, json.RawMessage(`{"stop_reason":"end_turn","usage":{"inputTokens":1000000,"outputTokens":500000,"cachedReadTokens":10}}`))
-	e.recordUsage(th, json.RawMessage(`{"usage":{}}`)) // nothing used: not recorded
-	u, err := e.Usage(30)
-	if err != nil || len(u) != 1 {
-		t.Fatalf("%v %v", u, err)
+	if m, _ := e.st.Model(th.ModelID); m.Tested != 0 || m.Caps.PriceCached != 0.4 {
+		t.Errorf("model %+v", m)
 	}
-	if u[0].Input != 1000000 || u[0].Output != 500000 || u[0].Cached != 10 || u[0].Turns != 1 || u[0].Cost != 14 {
-		t.Errorf("usage %+v", u[0])
+	// a refresh keeps prices and applies what the vendor now says
+	yes := true
+	if err := e.st.SyncModels(strings.Split(th.ModelID, "/")[0], []string{"m1"}, map[string]store.Caps{"m1": {Vision: &yes, Context: 1000}}); err != nil {
+		t.Fatal(err)
 	}
-	if m, _ := e.st.Model(th.ModelID); m.Tested != 0 {
-		t.Error("setting prices marked the model tested")
+	if m, _ := e.st.Model(th.ModelID); m.Caps.PriceIn != 4 || m.Caps.Context != 1000 || m.Caps.Vision == nil || !*m.Caps.Vision {
+		t.Errorf("after refresh %+v", m.Caps)
 	}
 }

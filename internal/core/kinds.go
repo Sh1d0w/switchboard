@@ -22,10 +22,13 @@ type providerKind struct {
 	npm     string // OpenCode's provider package (bundled in OpenCode)
 	baseURL string // default; the stored base URL includes the API version path
 	prefix  string // the version path OpenCode sends, e.g. "/v1"
-	// paths the gateway forwards (after the prefix): inference and model lists only, so a
-	// chat can't reach a vendor's file, batch or admin APIs with the user's key
-	paths *regexp.Regexp
-	auth  func(h http.Header, key string)
+	// what the gateway forwards, as "METHOD /path" after the prefix: inference (POST) and
+	// model lists (GET) only, so a chat can't reach a vendor's file, batch, fine-tuning or
+	// admin APIs with the user's key
+	routes *regexp.Regexp
+	auth   func(h http.Header, key string)
+	// whether the vendor's input token count includes the cached part
+	inputIncludesCached bool
 }
 
 const (
@@ -38,24 +41,53 @@ const (
 var kinds = map[string]providerKind{
 	KindCompatible: {
 		npm: "@ai-sdk/openai-compatible", prefix: "/v1",
-		paths: regexp.MustCompile(`^/(chat/completions|completions|responses|models(/[^/]+)?)$`),
-		auth:  bearer,
+		routes: regexp.MustCompile(`^(POST /(chat/completions|completions|responses)|GET /models(/[^/]+)?)$`),
+		auth:   bearer, inputIncludesCached: true,
 	},
 	KindOpenAI: {
 		npm: "@ai-sdk/openai", baseURL: "https://api.openai.com/v1", prefix: "/v1",
-		paths: regexp.MustCompile(`^/(responses|chat/completions|models(/[^/]+)?)$`),
-		auth:  bearer,
+		routes: regexp.MustCompile(`^(POST /(responses|chat/completions)|GET /models(/[^/]+)?)$`),
+		auth:   bearer, inputIncludesCached: true,
 	},
 	KindAnthropic: {
 		npm: "@ai-sdk/anthropic", baseURL: "https://api.anthropic.com/v1", prefix: "/v1",
-		paths: regexp.MustCompile(`^/(messages|messages/count_tokens|models(/[^/]+)?)$`),
-		auth:  func(h http.Header, key string) { h.Set("x-api-key", key) },
+		routes: regexp.MustCompile(`^(POST /messages(/count_tokens)?|GET /models(/[^/]+)?)$`),
+		auth:   func(h http.Header, key string) { h.Set("x-api-key", key) },
 	},
 	KindGoogle: {
 		npm: "@ai-sdk/google", baseURL: "https://generativelanguage.googleapis.com/v1beta", prefix: "/v1beta",
-		paths: regexp.MustCompile(`^/models(/[A-Za-z0-9._-]+(:(generateContent|streamGenerateContent|countTokens))?)?$`),
-		auth:  func(h http.Header, key string) { h.Set("x-goog-api-key", key) },
+		routes: regexp.MustCompile(`^(POST /models/[A-Za-z0-9._-]+:(generateContent|streamGenerateContent|countTokens)|GET /models(/[A-Za-z0-9._-]+)?)$`),
+		auth:   func(h http.Header, key string) { h.Set("x-goog-api-key", key) }, inputIncludesCached: true,
 	},
+}
+
+// What a request from a container may carry to a vendor: the SDKs' content headers, and
+// query parameters for paging and streaming. Everything else (credentials of any kind,
+// method overrides, organisation or project selectors) is dropped.
+var (
+	forwardHeaders = []string{"Content-Type", "Accept", "User-Agent", "Anthropic-Version", "Openai-Beta"}
+	forwardQuery   = []string{"alt", "beta", "pageSize", "pageToken", "limit", "after_id", "before_id"}
+)
+
+// forwardableHeaders builds the headers sent upstream. Anthropic beta features (some run
+// tools on Anthropic's side, such as web fetch) are passed only for projects with full
+// internet access.
+func forwardableHeaders(in http.Header, openNetwork bool) http.Header {
+	out := http.Header{}
+	for _, k := range forwardHeaders {
+		if v := in.Values(k); len(v) > 0 {
+			out[k] = v
+		}
+	}
+	for k, v := range in {
+		if strings.HasPrefix(k, "X-Stainless-") {
+			out[k] = v
+		}
+	}
+	if v := in.Values("Anthropic-Beta"); len(v) > 0 && openNetwork {
+		out["Anthropic-Beta"] = v
+	}
+	return out
 }
 
 func bearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
@@ -86,14 +118,10 @@ func NormalizeProvider(kind, baseURL, key string) (string, string, error) {
 	if kind != KindCompatible && key == "" {
 		return "", "", fmt.Errorf("an API key is required for %s", kind)
 	}
-	return kind, strings.TrimRight(baseURL, "/"), nil
-}
-
-// stripAuth removes every credential a request from a container could carry.
-func stripAuth(h http.Header) {
-	for _, k := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Proxy-Authorization", "Cookie"} {
-		h.Del(k)
+	if kind != KindCompatible && !strings.HasSuffix(strings.TrimRight(u.Path, "/"), k.prefix) {
+		return "", "", fmt.Errorf("a %s base URL ends in %s, like %s", kind, k.prefix, k.baseURL)
 	}
+	return kind, strings.TrimRight(baseURL, "/"), nil
 }
 
 // ---------- Switchboard's own calls ----------
@@ -112,9 +140,9 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 			if m.Lifecycle == "retired" {
 				continue
 			}
-			vision := m.Capabilities.ImageInput.Supported
+			vision, thinking := m.Capabilities.ImageInput.Supported, m.Capabilities.Thinking.Supported
 			names = append(names, m.ID)
-			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &yes, Context: int(m.MaxInputTokens)}
+			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens)}
 		}
 		if err := iter.Err(); err != nil {
 			return nil, nil, err
@@ -168,14 +196,21 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 	return names, caps, nil
 }
 
-// OpenAI's list includes embedding, audio and image models; keep the chat ones.
+// OpenAI's list includes embedding, audio, image, search and research models; keep the ones
+// an agent can work with (fine-tuned ones included).
 func openAIChatModel(id string) bool {
-	if strings.Contains(id, "embedding") || strings.Contains(id, "audio") || strings.Contains(id, "tts") ||
-		strings.Contains(id, "whisper") || strings.Contains(id, "image") || strings.Contains(id, "dall-e") ||
-		strings.Contains(id, "moderation") || strings.Contains(id, "realtime") || strings.Contains(id, "transcribe") {
-		return false
+	for _, not := range []string{"embedding", "audio", "tts", "whisper", "image", "dall-e", "moderation",
+		"realtime", "transcribe", "instruct", "search", "deep-research", "babbage", "davinci"} {
+		if strings.Contains(id, not) {
+			return false
+		}
 	}
-	return strings.HasPrefix(id, "gpt-") || strings.HasPrefix(id, "o") || strings.HasPrefix(id, "codex")
+	for _, p := range []string{"gpt-", "o1", "o3", "o4", "o5", "codex", "chatgpt-", "ft:"} {
+		if strings.HasPrefix(id, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func contains(xs []string, x string) bool {
@@ -233,17 +268,39 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			out.WriteString(p.Text)
 		}
 		return out.String(), nil
-	default:
-		body := map[string]any{
-			"model":    model,
-			"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
+	case KindOpenAI: // the Responses API, which OpenCode uses for this kind too
+		b, err := providerRequest(ctx, pv, "POST", "/responses", map[string]any{
+			"model": model, "instructions": system, "input": user, "max_output_tokens": 1024,
+		})
+		if err != nil {
+			return "", err
 		}
-		if pv.Kind == KindOpenAI {
-			body["max_completion_tokens"] = 1024
-		} else {
-			body["max_tokens"] = 600 // local reasoning models think first
+		var r struct {
+			Output []struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"output"`
 		}
-		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", body)
+		if json.Unmarshal(b, &r) != nil {
+			return "", fmt.Errorf("unexpected response")
+		}
+		var out strings.Builder
+		for _, o := range r.Output {
+			for _, c := range o.Content {
+				if c.Type == "output_text" {
+					out.WriteString(c.Text)
+				}
+			}
+		}
+		return out.String(), nil
+	default: // self-hosted OpenAI-compatible servers
+		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
+			"model":      model,
+			"max_tokens": 600, // local reasoning models think first
+			"messages":   []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
+		})
 		if err != nil {
 			return "", err
 		}
@@ -262,6 +319,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 }
 
 func anthropicClient(pv *store.Provider) anthropic.Client {
-	return anthropic.NewClient(option.WithAPIKey(pv.APIKey), option.WithBaseURL(strings.TrimSuffix(pv.BaseURL, "/v1")+"/"),
-		option.WithHTTPClient(httpClient), option.WithMaxRetries(1))
+	// Only the provider's own key and URL: nothing from the daemon's environment.
+	return anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithAPIKey(pv.APIKey),
+		option.WithBaseURL(strings.TrimSuffix(pv.BaseURL, "/v1")+"/"), option.WithHTTPClient(httpClient), option.WithMaxRetries(1))
 }

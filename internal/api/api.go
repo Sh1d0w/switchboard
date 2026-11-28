@@ -119,19 +119,22 @@ func New(e *core.Engine, token, base string) http.Handler {
 	// The user's prices for a model (USD per million tokens), for the usage report.
 	h("PATCH /api/v1/models/{id...}", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			PriceIn  float64 `json:"price_in"`
-			PriceOut float64 `json:"price_out"`
+			PriceIn     float64 `json:"price_in"`
+			PriceOut    float64 `json:"price_out"`
+			PriceCached float64 `json:"price_cached"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		if req.PriceIn < 0 || req.PriceOut < 0 || req.PriceIn > 10000 || req.PriceOut > 10000 {
-			return fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
+		for _, p := range []float64{req.PriceIn, req.PriceOut, req.PriceCached} {
+			if p < 0 || p > 10000 {
+				return fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
+			}
 		}
 		if _, err := a.st.Model(r.PathValue("id")); err != nil {
 			return err
 		}
-		return ok(w, a.st.SetModelPrices(r.PathValue("id"), req.PriceIn, req.PriceOut))
+		return ok(w, a.st.SetModelPrices(r.PathValue("id"), req.PriceIn, req.PriceOut, req.PriceCached))
 	})
 	h("POST /api/v1/models/test", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
@@ -659,6 +662,7 @@ type projectReq struct {
 	DefaultModel *string            `json:"default_model"`
 	Network      *string            `json:"network"`
 	Allow        *[]string          `json:"allow"`
+	Permission   *string            `json:"permission"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -700,6 +704,12 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 		default:
 			return fmt.Errorf("network must be open, restricted or none")
 		}
+	}
+	if req.Permission != nil {
+		if *req.Permission != "auto" && *req.Permission != "ask" {
+			return fmt.Errorf("permission must be auto or ask")
+		}
+		p.Permission = *req.Permission
 	}
 	if req.Allow != nil {
 		p.Allow = *req.Allow

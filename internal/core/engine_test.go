@@ -1,11 +1,13 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -179,5 +181,70 @@ func TestSchedules(t *testing.T) {
 	}
 	if got, _ := e.st.Schedule(x.ID); got.LastThread != child.ID || got.LastRun == 0 || got.LastError != "" {
 		t.Errorf("run not recorded: %+v", got)
+	}
+}
+
+func TestAskMode(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "a", Permission: "ask"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(th); err != nil {
+		t.Fatal(err)
+	}
+	req := map[string]any{"tool": map[string]any{"title": "rm -rf build", "kind": "execute", "rawInput": map[string]any{"command": "rm -rf build"}}}
+	ask := func() chan bool {
+		out := make(chan bool, 1)
+		go func() { out <- e.askPermission(context.Background(), th, req) }()
+		return out
+	}
+	pending := func() store.InboxItem {
+		for i := 0; i < 200; i++ {
+			if items, _ := e.st.Inbox(true); len(items) == 1 {
+				return items[0]
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("no approval waiting")
+		return store.InboxItem{}
+	}
+
+	got := ask()
+	it := pending()
+	if !strings.Contains(it.Body, "rm -rf build") {
+		t.Errorf("approval body %s", it.Body)
+	}
+	if err := e.AnswerInbox(it.ID, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	if !<-got {
+		t.Error("approved request was denied")
+	}
+
+	got = ask()
+	if err := e.AnswerInbox(pending().ID, "deny"); err != nil {
+		t.Fatal(err)
+	}
+	if <-got {
+		t.Error("denied request was allowed")
+	}
+
+	got = ask()
+	pending()
+	_ = e.Stop(th.ID, false)
+	if <-got {
+		t.Error("request allowed after stop")
+	}
+	if items, _ := e.st.Inbox(true); len(items) != 0 {
+		t.Errorf("stopped chat left %d approvals", len(items))
+	}
+
+	// auto mode never asks
+	p.Permission = "auto"
+	_ = e.st.UpdateProject(p)
+	if !e.askPermission(context.Background(), th, req) {
+		t.Error("auto mode denied")
 	}
 }

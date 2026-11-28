@@ -695,6 +695,10 @@ func render(e event, live bool) {
 	case "media":
 		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
 	case "approval":
+		if s("action") == "tool" {
+			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
+			break
+		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
 		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":

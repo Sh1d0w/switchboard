@@ -17,7 +17,8 @@ import (
 	"switchboard/internal/store"
 )
 
-var httpClient = &http.Client{Timeout: 120 * time.Second}
+// Redirects aren't followed: the next host would get the provider's key.
+var httpClient = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func providerRequest(ctx context.Context, pv *store.Provider, method, path string, body any) ([]byte, error) {
 	var rd io.Reader

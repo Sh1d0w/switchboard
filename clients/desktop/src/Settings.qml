@@ -22,6 +22,15 @@ Sheet {
         { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" }
     ]
     readonly property var kindInfo: kinds.find(k => k.id === kind)
+    property string priceFor: ""   // the model whose prices are being edited
+    readonly property var priceModel: priceFor ? (backend.models.find(m => m.id === priceFor) || null) : null
+    property var prices: ({})
+    function editPrices(m) {
+        if (priceFor === m.id) { priceFor = ""; return }
+        prices = { in: m.caps.price_in ? String(m.caps.price_in) : "", out: m.caps.price_out ? String(m.caps.price_out) : "",
+                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "" }
+        priceFor = m.id
+    }
     property bool owner: false     // this app holds the server's own token
     property var devices: []
     property var added: null       // the device just added: its token is shown once
@@ -36,7 +45,8 @@ Sheet {
     function loadUsage() {
         backend.request("GET", "/usage?days=" + usageDays, null, (e, r) => { dlg.usage = e ? [] : r; if (e) dlg.err = e })
     }
-    function tokens(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n) }
+    function tokens(n) { return n >= 999500 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n) }
+    function money(v) { return v > 0 && v < 0.01 ? "<$0.01" : "$" + v.toLocaleString(Qt.locale(), 'f', 2) }
     width: Math.min(680, (parent ? parent.width : 800) - 60)
 
     // tabs
@@ -103,10 +113,11 @@ Sheet {
                         Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning") }
                         IconButton {
                             glyph: "$"
-                            active: (modelData.caps.price_in || 0) + (modelData.caps.price_out || 0) > 0
-                            tip: active ? qsTr("Prices: $%1 in / $%2 out per million tokens").arg(modelData.caps.price_in || 0).arg(modelData.caps.price_out || 0)
-                                        : qsTr("Set prices, for the cost in Usage")
-                            onClicked: priceRow.visible = !priceRow.visible
+                            active: dlg.priceFor === modelData.id || (modelData.caps.price_in || 0) + (modelData.caps.price_out || 0) > 0
+                            tip: (modelData.caps.price_in || modelData.caps.price_out)
+                                 ? qsTr("Prices: $%1 in / $%2 out per million tokens").arg(modelData.caps.price_in || 0).arg(modelData.caps.price_out || 0)
+                                 : qsTr("Set prices, for the cost in Usage")
+                            onClicked: dlg.editPrices(modelData)
                         }
                         PrimaryButton {
                             text: modelData.tested ? qsTr("Re-test") : qsTr("Test")
@@ -121,29 +132,29 @@ Sheet {
                     }
                 }
                 RowLayout { // prices of the model whose $ was clicked
-                    id: priceRow
-                    visible: false
+                    visible: dlg.priceModel !== null && dlg.priceModel.provider_id === card.modelData.id
                     Layout.fillWidth: true
                     spacing: 8
-                    Text { text: qsTr("USD per million tokens"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    ComboBox {
-                        id: priceModel
-                        Layout.fillWidth: true
-                        model: backend.models.filter(m => m.provider_id === card.modelData.id)
-                        textRole: "name"
-                        Material.roundedScale: theme.radius
-                        onActivated: (i) => { pin.text = String(model[i].caps.price_in || ""); pout.text = String(model[i].caps.price_out || "") }
+                    Text { text: qsTr("%1, USD per million tokens:").arg(dlg.priceModel ? dlg.priceModel.name : ""); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; elide: Text.ElideRight }
+                    Repeater {
+                        model: [[qsTr("input"), "in"], [qsTr("cached"), "cached"], [qsTr("output"), "out"]]
+                        TextField {
+                            required property var modelData
+                            Layout.preferredWidth: 86
+                            placeholderText: modelData[0]
+                            text: dlg.prices[modelData[1]] || ""
+                            onTextEdited: dlg.prices[modelData[1]] = text
+                            validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
+                            Material.roundedScale: theme.radius
+                        }
                     }
-                    TextField { id: pin; Layout.preferredWidth: 80; placeholderText: qsTr("input"); inputMethodHints: Qt.ImhFormattedNumbersOnly; Material.roundedScale: theme.radius }
-                    TextField { id: pout; Layout.preferredWidth: 80; placeholderText: qsTr("output"); inputMethodHints: Qt.ImhFormattedNumbersOnly; Material.roundedScale: theme.radius }
                     PrimaryButton {
                         text: qsTr("Save")
                         quiet: true
-                        enabled: priceModel.currentIndex >= 0
                         onClicked: {
-                            const m = priceModel.model[priceModel.currentIndex]
-                            backend.request("PATCH", "/models/" + m.id, { price_in: Number(pin.text) || 0, price_out: Number(pout.text) || 0 },
-                                            (e) => { dlg.err = e || ""; if (!e) { priceRow.visible = false; backend.refresh() } })
+                            const n = (v) => Number(String(v || "0").replace(",", ".")) || 0
+                            backend.request("PATCH", "/models/" + dlg.priceFor, { price_in: n(dlg.prices.in), price_out: n(dlg.prices.out), price_cached: n(dlg.prices.cached) },
+                                            (e) => { dlg.err = e || ""; if (!e) { dlg.priceFor = ""; backend.refresh() } })
                         }
                     }
                 }
@@ -235,7 +246,7 @@ Sheet {
         Layout.fillWidth: true
         Text {
             Layout.fillWidth: true
-            text: qsTr("Tokens agents used, per project and model. Costs show for models you gave prices ($ next to a model).")
+            text: qsTr("Tokens per project and model, as the providers reported them for every request. Costs use the prices a model had when it was used ($ next to a model).")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
         Repeater {
@@ -262,11 +273,14 @@ Sheet {
                 color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight
             }
             Text { Layout.fillWidth: true; text: (backend.models, backend.providers, backend.modelLabel(modelData.model_id)); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
-            Text { text: qsTr("%1 in · %2 out").arg(dlg.tokens(modelData.input)).arg(dlg.tokens(modelData.output)); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+            Text {
+                text: qsTr("%1 in · %2 cached · %3 out").arg(dlg.tokens(modelData.input + modelData.cache_write)).arg(dlg.tokens(modelData.cached)).arg(dlg.tokens(modelData.output))
+                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
+            }
             Text {
                 Layout.preferredWidth: 70
                 horizontalAlignment: Text.AlignRight
-                text: modelData.cost > 0 ? "$" + modelData.cost.toLocaleString(Qt.locale(), 'f', 2) : "—"
+                text: modelData.cost > 0 ? dlg.money(modelData.cost) : "—"
                 color: modelData.cost > 0 ? Ui.strong : Ui.muted; font.pixelSize: Ui.fontBody; font.family: Ui.mono
             }
         }
@@ -277,7 +291,7 @@ Sheet {
         Item { Layout.fillWidth: true }
         Text {
             readonly property real total: dlg.usage.reduce((s, u) => s + u.cost, 0)
-            text: qsTr("Total: %1").arg(total > 0 ? "$" + total.toLocaleString(Qt.locale(), 'f', 2) : qsTr("no priced usage"))
+            text: qsTr("Total: %1").arg(total > 0 ? dlg.money(total) : qsTr("no priced usage"))
             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
         }
     }
