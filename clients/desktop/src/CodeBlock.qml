@@ -3,31 +3,53 @@ import QtQuick.Controls
 
 // One code block of an answer: a quiet surface a shade darker than the chat, a header with
 // the language and a copy button, and highlighted monospace code that scrolls sideways (or
-// wraps, from the header). Long blocks fold to their first lines with "Show all"; while an
-// answer streams, an open block shows its newest lines and keeps its height.
-//   CodeBlock { code: "go build ./..."; lang: "bash" }
+// wraps, from the header). Long blocks fold to their first lines with "Show all", also while
+// they stream in, so nothing jumps when the block closes.
+//   CodeBlock { code: "go build ./..."; lang: "bash"; label: "bash" }
 Rectangle {
     id: block
     property string code: ""
     property string lang: ""
+    property string label: "" // the header's name for the language (markdown.segments' label)
     property bool closed: true
     property bool live: false // the answer is still streaming
     property int lines: 1
     property bool wrap: false
     property bool expanded: false
+    // where folding and wrapping are kept for the session ("" = not kept), see CodeState
+    property string stateKey: ""
 
-    readonly property int fold: 20 // lines shown folded, and while an open block grows
+    readonly property int fold: 20 // lines shown folded
     readonly property bool long: lines > fold
     readonly property bool growing: live && !closed
-    readonly property bool folded: long && !expanded && !growing
-    // where the streaming caret goes: after the last character, in block coordinates
+    readonly property bool folded: long && !expanded
+    // a block still streaming is highlighted on every update: not cached
+    readonly property string html: (markdown.revision, markdown.highlight(code, lang, folded ? fold : 0, !growing))
+    // where the streaming caret goes, in block coordinates: after the last character, or
+    // after the line count when the end is folded away
     readonly property rect caret: {
+        if (folded)
+            return Qt.rect(footer.x + footerRow.x + footerRow.width + 2, footer.y + footerRow.y, 0, footerRow.height)
         const r = edit.positionToRectangle(edit.length)
         return Qt.rect(view.x + edit.x - view.contentX + r.x, view.y + edit.y - view.contentY + r.y, r.width, r.height)
     }
-    readonly property string label: ({ cpp: "c++", javascript: "javascript", "": qsTr("text") })[lang] ?? lang
 
-    implicitHeight: header.height + view.height + (footer.visible ? footer.height : 0)
+    function restore() {
+        const s = CodeState.get(stateKey)
+        if (s) {
+            expanded = s.expanded
+            wrap = s.wrap
+        } else if (expanded || wrap) {
+            save() // a streamed block's key settles when it closes: keep what was chosen
+        }
+    }
+    function save() { CodeState.put(stateKey, { expanded: expanded, wrap: wrap }) }
+    onStateKeyChanged: restore()
+    onExpandedChanged: save()
+    onWrapChanged: save()
+    Component.onCompleted: restore()
+
+    implicitHeight: header.height + view.height + (long ? footer.height : 0)
     radius: 8
     color: Ui.sidebar
     border.color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.4)
@@ -96,7 +118,8 @@ Rectangle {
         contentHeight: edit.height
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
-        acceptedButtons: Qt.NoButton // a drag selects text; the wheel and touchpads scroll
+        // scrolled by the wheel handler below and the scroll bar; a drag selects text
+        interactive: false
         clip: true
         // a slim thumb, faint while idle so a wide block shows it scrolls
         ScrollBar.horizontal: ScrollBar {
@@ -124,8 +147,7 @@ Rectangle {
             rightPadding: 14
             textFormat: TextEdit.RichText // escaped spans from the highlighter; no links, no images
             // re-highlighted when the theme changes; a folded block lays out only what shows
-            text: (markdown.revision, markdown.highlight(block.code, block.lang,
-                                                    block.folded ? block.fold : block.growing ? -block.fold : 0))
+            text: block.html
             color: Ui.text
             font.family: Ui.mono
             font.pixelSize: Ui.fontBody
@@ -135,6 +157,30 @@ Rectangle {
             selectByMouse: true
             selectionColor: Ui.selection
             selectedTextColor: Ui.strong
+        }
+    }
+
+    // Sideways scrolling: only gestures that are mostly sideways (or Shift + wheel) move the
+    // block; everything else goes on to the chat, so a touchpad scrolling the chat isn't
+    // caught by a wide block it passes over.
+    MouseArea {
+        anchors.fill: view
+        acceptedButtons: Qt.NoButton
+        onWheel: (wheel) => {
+            const pixel = wheel.pixelDelta.x !== 0 || wheel.pixelDelta.y !== 0
+            let dx = pixel ? wheel.pixelDelta.x : wheel.angleDelta.x / 120 * 48
+            let dy = pixel ? wheel.pixelDelta.y : wheel.angleDelta.y / 120 * 48
+            if (wheel.modifiers & Qt.ShiftModifier && dx === 0) {
+                dx = dy
+                dy = 0
+            }
+            const room = view.contentWidth - view.width
+            if (room <= 0 || Math.abs(dx) <= Math.abs(dy)) {
+                wheel.accepted = false
+                return
+            }
+            view.contentX = Math.max(0, Math.min(room, view.contentX - dx))
+            wheel.accepted = true
         }
     }
 
@@ -164,11 +210,11 @@ Rectangle {
             color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, block.folded ? 0 : 0.28)
         }
         Row {
+            id: footerRow
             anchors.centerIn: parent
             spacing: 6
             Icon {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: !block.growing
                 name: block.expanded ? "chevron-up" : "chevron-down"
                 size: 14
                 color: moreHover.hovered ? Ui.strong : Ui.muted
@@ -176,15 +222,14 @@ Rectangle {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: block.growing ? qsTr("%1 lines").arg(block.lines)
-                    : block.expanded ? qsTr("Show less") : qsTr("Show all %1 lines").arg(block.lines)
+                text: block.expanded ? qsTr("Show less") : qsTr("Show all %1 lines").arg(block.lines)
                 color: moreHover.hovered ? Ui.strong : Ui.muted
                 font.pixelSize: Ui.fontSmall
                 font.features: { "tnum": 1 }
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
             }
         }
-        HoverHandler { id: moreHover; enabled: !block.growing; cursorShape: Qt.PointingHandCursor }
-        TapHandler { enabled: !block.growing; onTapped: block.expanded = !block.expanded }
+        HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: block.expanded = !block.expanded }
     }
 }

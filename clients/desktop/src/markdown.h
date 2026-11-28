@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QList>
 #include <QObject>
@@ -39,18 +40,22 @@ public:
     // held back, so prose doesn't flip to code and back.
     static QList<Segment> split(const QString &markdown, bool streaming = false);
 
-    // [{kind: "md", html}, {kind: "code", lang, code, closed, lines}], every role in every row.
+    // [{kind: "md", html}, {kind: "code", lang, label, code, closed, lines}], every role in every row.
     Q_INVOKABLE QVariantList segments(const QString &markdown, int fontPixelSize, bool streaming = false) const;
     // The code as highlighted rich text in the theme's colours (see Highlight::toHtml for
-    // `lines`). Cached, so a finished block is highlighted once.
-    Q_INVOKABLE QString highlight(const QString &code, const QString &lang, int lines = 0) const;
+    // `lines`). Cached unless `keep` is false (a block still streaming), so a finished block is
+    // highlighted once.
+    Q_INVOKABLE QString highlight(const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
+    qsizetype cachedChars() const { return m_cacheChars; } // memory the caches hold, in QChars (tests)
 
 private:
     Theme *m_theme;
     Highlight::Palette m_palette;
-    mutable QHash<QString, QString> m_prose, m_code; // rendered segments, cleared with the theme
+    // rendered segments by a digest of what they were made from; cleared with the theme
+    mutable QHash<QByteArray, QString> m_prose, m_code;
     mutable qsizetype m_cacheChars = 0;
-    QString cached(QHash<QString, QString> &cache, const QString &key, const std::function<QString()> &make) const;
+    QString cached(QHash<QByteArray, QString> &cache, std::initializer_list<QStringView> key, const std::function<QString()> &make,
+                   bool keep) const;
     int m_revision = 0;
     void themeChanged();
 

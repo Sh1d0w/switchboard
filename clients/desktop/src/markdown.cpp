@@ -1,6 +1,7 @@
 #include "markdown.h"
 
 #include <QColor>
+#include <QCryptographicHash>
 #include <QFont>
 #include <QFontDatabase>
 #include <QList>
@@ -32,6 +33,7 @@ namespace {
 
 struct Fence {
     int indent = 0;
+    int base = 0; // the content column of the list item it sits in (0 outside lists)
     QChar ch;
     int length = 0;
     QString info;
@@ -44,11 +46,12 @@ int leadingSpaces(QStringView line) {
     return i;
 }
 
-// ``` or ~~~ (three or more), indented at most three spaces; a backtick fence's info
-// string has no backticks (```inline``` is not a fence).
-bool openingFence(QStringView line, Fence *f) {
+// ``` or ~~~ (three or more), indented at most three spaces past `base` (the content column
+// of the list item it is in); a backtick fence's info string has no backticks (```inline```
+// is not a fence).
+bool openingFence(QStringView line, Fence *f, int base) {
     const int i = leadingSpaces(line);
-    if (i > 3 || i >= line.size() || (line[i] != u'`' && line[i] != u'~'))
+    if (i < base || i - base > 3 || i >= line.size() || (line[i] != u'`' && line[i] != u'~'))
         return false;
     int j = i;
     while (j < line.size() && line[j] == line[i])
@@ -58,14 +61,14 @@ bool openingFence(QStringView line, Fence *f) {
     const QStringView info = line.mid(j).trimmed();
     if (line[i] == u'`' && info.contains(u'`'))
         return false;
-    *f = {i, line[i], j - i, info.toString()};
+    *f = {i, base, line[i], j - i, info.toString()};
     return true;
 }
 
 // The same character, at least as many, nothing after but spaces.
 bool closingFence(QStringView line, const Fence &f) {
     const int i = leadingSpaces(line);
-    if (i > 3)
+    if (i > f.base + 3)
         return false;
     int j = i;
     while (j < line.size() && line[j] == f.ch)
@@ -76,7 +79,7 @@ bool closingFence(QStringView line, const Fence &f) {
 // While streaming: a last, unfinished line that may yet close the fence ("`", "``").
 bool mayCloseFence(QStringView line, const Fence &f) {
     const int i = leadingSpaces(line);
-    if (i > 3 || line.isEmpty())
+    if (i > f.base + 3 || line.isEmpty())
         return false;
     for (int j = i; j < line.size(); ++j)
         if (line[j] != f.ch)
@@ -86,9 +89,9 @@ bool mayCloseFence(QStringView line, const Fence &f) {
 
 // While streaming: a last, unfinished prose line that may yet open a fence ("`", "``",
 // or "```py" whose language is still arriving).
-bool mayOpenFence(QStringView line) {
+bool mayOpenFence(QStringView line, int base) {
     const int i = leadingSpaces(line);
-    if (i > 3 || i >= line.size() || (line[i] != u'`' && line[i] != u'~'))
+    if (i < base || i - base > 3 || i >= line.size() || (line[i] != u'`' && line[i] != u'~'))
         return false;
     int j = i;
     while (j < line.size() && line[j] == line[i])
@@ -123,17 +126,27 @@ QString dedent(QStringView line, int columns) {
 
 bool isBlankLine(QStringView line) { return line.trimmed().isEmpty(); }
 
-bool isListItem(QStringView line) {
-    int i = leadingSpaces(line);
+// A list item's content column ("  - x" → 4, "1.  x" → 4), or -1 when the line isn't one.
+int listItemContent(QStringView line) {
+    const int i = leadingSpaces(line);
     if (i >= line.size())
-        return false;
-    if (line[i] == u'-' || line[i] == u'*' || line[i] == u'+')
-        return i + 1 == line.size() || line[i + 1] == u' ' || line[i + 1] == u'\t';
-    int d = i;
-    while (d < line.size() && d - i < 9 && line[d].isDigit())
-        ++d;
-    return d > i && d < line.size() && (line[d] == u'.' || line[d] == u')')
-        && (d + 1 == line.size() || line[d + 1] == u' ' || line[d + 1] == u'\t');
+        return -1;
+    int m = i; // the marker's end
+    if (line[i] == u'-' || line[i] == u'*' || line[i] == u'+') {
+        m = i + 1;
+    } else {
+        while (m < line.size() && m - i < 9 && line[m].isDigit())
+            ++m;
+        if (m == i || m >= line.size() || (line[m] != u'.' && line[m] != u')'))
+            return -1;
+        ++m;
+    }
+    if (m < line.size() && line[m] != u' ' && line[m] != u'\t')
+        return -1;
+    int c = m;
+    while (c < line.size() && line[c] == u' ' && c - m < 5)
+        ++c;
+    return (c == line.size() || c - m > 4) ? m + 1 : c; // an empty item, or indented code after it
 }
 
 } // namespace
@@ -157,10 +170,19 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
         prose.clear();
     };
     bool inList = false, previousBlank = true;
+    QList<int> items; // content columns of the open list items, outermost first
+    auto baseFor = [&](QStringView line) { // the content column of the item a line sits in
+        const int n = leadingSpaces(line);
+        for (int k = items.size() - 1; k >= 0; --k)
+            if (items[k] <= n)
+                return items[k];
+        return 0;
+    };
     for (int i = 0; i < lines.size(); ++i) {
         const QStringView line = lines[i];
+        const int base = inList ? baseFor(line) : 0;
         Fence f;
-        if (openingFence(line, &f)) {
+        if (openingFence(line, &f, base)) {
             if (unfinished(i))
                 break; // its language may still be arriving
             flush();
@@ -182,7 +204,7 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
             previousBlank = true;
             continue;
         }
-        if (unfinished(i) && mayOpenFence(line))
+        if (unfinished(i) && mayOpenFence(line, base))
             break;
         // indented code (four columns), outside lists, after a blank line
         if (!inList && previousBlank && !isBlankLine(line) && indentColumns(line) >= 4) {
@@ -201,10 +223,16 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
             continue;
         }
         const bool blank = isBlankLine(line);
-        if (isListItem(line))
+        if (const int content = listItemContent(line); content >= 0) {
+            const int marker = leadingSpaces(line);
+            while (!items.isEmpty() && items.last() > marker) // its siblings and their children end
+                items.removeLast();
+            items.append(content);
             inList = true;
-        else if (!blank && indentColumns(line) == 0)
+        } else if (!blank && indentColumns(line) == 0) {
             inList = false;
+            items.clear();
+        }
         previousBlank = blank;
         prose.append(line.toString());
     }
@@ -214,36 +242,51 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
 
 QVariantList Markdown::segments(const QString &markdown, int px, bool streaming) const {
     QVariantList out;
-    for (const Segment &s : split(markdown, streaming)) {
+    const QList<Segment> parts = split(markdown, streaming);
+    for (int k = 0; k < parts.size(); ++k) {
+        const Segment &s = parts[k];
         if (s.kind == Segment::Prose) {
-            const QString html = cached(m_prose, QString::number(px) + u'\x1f' + s.text, [&] { return render(s.text, px); });
-            out.append(QVariantMap{{"kind", "md"}, {"html", html}, {"lang", QString()}, {"code", QString()},
-                                   {"closed", true}, {"lines", 0}});
+            // while streaming, the last segment is still being written: not worth keeping
+            const bool open = streaming && k == parts.size() - 1;
+            const QString html = cached(m_prose, {QString::number(px), s.text}, [&] { return render(s.text, px); }, !open);
+            out.append(QVariantMap{{"kind", "md"}, {"html", html}, {"lang", QString()}, {"label", QString()},
+                                   {"code", QString()}, {"closed", true}, {"lines", 0}});
         } else {
-            out.append(QVariantMap{{"kind", "code"}, {"html", QString()}, {"lang", s.lang}, {"code", s.text},
-                                   {"closed", s.closed}, {"lines", int(s.text.count(u'\n') + 1)}});
+            out.append(QVariantMap{{"kind", "code"}, {"html", QString()}, {"lang", s.lang}, {"label", Highlight::label(s.lang)},
+                                   {"code", s.text}, {"closed", s.closed}, {"lines", int(s.text.count(u'\n') + 1)}});
         }
     }
     return out;
 }
 
-QString Markdown::highlight(const QString &code, const QString &lang, int lines) const {
-    return cached(m_code, lang + u'\x1f' + QString::number(lines) + u'\x1f' + code,
-                  [&] { return Highlight::toHtml(code, lang, m_palette, lines); });
+QString Markdown::highlight(const QString &code, const QString &lang, int lines, bool keep) const {
+    return cached(m_code, {lang, QString::number(lines), code},
+                  [&] { return Highlight::toHtml(code, lang, m_palette, lines); }, keep);
 }
 
-// A streaming answer adds a version of its last segment every few frames, so the caches are
-// bounded by size and simply start over when full.
-QString Markdown::cached(QHash<QString, QString> &cache, const QString &key, const std::function<QString()> &make) const {
+// Finished segments are kept, so each is rendered once. They are found by a digest of what
+// they were made from (a block's code isn't held twice), and the caches are bounded by the
+// memory they hold, starting over when full.
+QString Markdown::cached(QHash<QByteArray, QString> &cache, std::initializer_list<QStringView> parts,
+                         const std::function<QString()> &make, bool keep) const {
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    for (QStringView part : parts) {
+        hash.addData(QByteArrayView(reinterpret_cast<const char *>(part.data()), part.size() * qsizetype(sizeof(QChar))));
+        hash.addData(QByteArrayView("\x1f\0", 2));
+    }
+    const QByteArray key = hash.result();
     auto it = cache.constFind(key);
     if (it != cache.constEnd())
         return *it;
     const QString value = make();
-    m_cacheChars += key.size() + value.size();
+    if (!keep)
+        return value;
+    const qsizetype size = key.size() / 2 + value.capacity(); // in QChars
+    m_cacheChars += size;
     if (m_cacheChars > 8'000'000) {
         m_prose.clear();
         m_code.clear();
-        m_cacheChars = key.size() + value.size();
+        m_cacheChars = size;
     }
     cache.insert(key, value);
     return value;

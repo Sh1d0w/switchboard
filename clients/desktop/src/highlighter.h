@@ -58,6 +58,8 @@ constexpr int MaxLine = 2000;    // a longer line is shown plain
 // "{.python}" → "python". An unknown name comes back cleaned up; an empty one stays empty.
 QString languageId(const QString &info);
 bool isKnown(const QString &languageId);
+// What a code block's header shows for a language id: "text" for none, "c++" for cpp.
+QString label(const QString &languageId);
 QList<Token> tokenize(const QString &code, const QString &language);
 // Rich text for the code. lines > 0 renders only the first `lines` lines, lines < 0 only
 // the last -lines (a streaming block's tail); 0 renders everything.

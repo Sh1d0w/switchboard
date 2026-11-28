@@ -17,6 +17,7 @@ Item {
     required property bool streaming
     required property var meta
     required property bool fresh
+    required property double ts // when it arrived (ms): identifies it for the session
     property real columnWidth: 720
     signal openThread(string id)
     signal openImage(string url)
@@ -111,24 +112,26 @@ Item {
     Component {
         id: assistantC
         Item {
-            implicitHeight: answer.implicitHeight + 8
+            // the margin beside the answer holds its copy button; a narrow pane has none, so
+            // a row under the answer is kept for it (always, so nothing moves on hover)
+            readonly property bool inMargin: msg.colX >= 36
+            implicitHeight: answer.implicitHeight + (inMargin ? 8 : 30)
             RichMessage {
                 id: answer
                 width: parent.width
                 text: msg.text
                 streaming: msg.streaming
+                stateKey: msg.ts > 0 ? "assistant/" + msg.ts : ""
             }
-            // Copy the whole answer (its markdown): shown on hover, in the margin beside its
-            // last line when there is room, so nothing moves.
+            // Copy the whole answer (its markdown): shown on hover, beside its last line.
             Item {
                 width: parent.width + 40
                 height: parent.height
                 HoverHandler { id: answerHover }
             }
             CopyButton {
-                readonly property bool inMargin: msg.colX >= width + 10
-                x: inMargin ? parent.width + 6 : parent.width - width
-                y: parent.height - height - (inMargin ? 10 : 0)
+                x: parent.inMargin ? parent.width + 6 : parent.width - width
+                y: parent.height - height - (parent.inMargin ? 10 : 2)
                 text: msg.text
                 tip: qsTr("Copy message")
                 opacity: !msg.streaming && (answerHover.hovered || hovered || copied) ? 1 : 0

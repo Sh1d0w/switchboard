@@ -12,7 +12,7 @@ namespace {
 // How a language is scanned. Most are C-like streams of tokens (Generic); the rest are
 // read line by line (diff, markdown, YAML, TOML, ini/env, a console transcript) or have
 // their own few rules (shell words and commands, markup tags).
-enum Mode : quint8 { Generic, Shell, Console, Docker, Diff, Markup, Markdown, Yaml, Toml, Ini, Json };
+enum Mode : quint8 { None, Generic, Shell, Console, Docker, Diff, Markup, Markdown, Yaml, Toml, Ini, Json };
 
 struct Lang {
     QString id;
@@ -32,6 +32,7 @@ struct Lang {
     bool keyColon = false;                  // `name:` is a property (QML)
     bool stringPrefixes = false;            // f"…", r'…', b"…", u8"…"
     bool doubledQuote = false;              // 'it''s' (SQL)
+    bool requireClose = false;              // a quote without its closing one on the line is not a string
 };
 
 QSet<QString> words(const char *list) {
@@ -226,11 +227,19 @@ QHash<QString, Lang> buildLanguages() {
     kotlin.capsAreTypes = kotlin.annotations = kotlin.tripleQuotes = true;
     add(kotlin);
 
-    // Generic rules only: what most languages share.
+    // Plain text, program output and logs: nothing to colour (and a fence without a language).
+    Lang text;
+    text.id = "text";
+    text.mode = None;
+    add(text);
+
+    // Generic rules only, for languages without their own set: strings closed on their line,
+    // // and /* */ comments, numbers, calls and constants. (# is too often not a comment.)
     Lang generic;
-    generic.id = "";
+    generic.id = "*";
     generic.constants = words("true false null nil None True False undefined");
     generic.quotes = "\"'`";
+    generic.requireClose = true;
     add(generic);
     return all;
 }
@@ -268,6 +277,7 @@ const QHash<QString, QString> &aliases() {
         alias("rust", "rust rs");
         alias("java", "java");
         alias("kotlin", "kotlin kt kts");
+        alias("text", "text txt plain plaintext output log logs none nohighlight raw");
         return m;
     }();
     return map;
@@ -289,6 +299,8 @@ public:
         : s(code), p(code.constData()), lang(lang), limit(int(qMin<qsizetype>(code.size(), MaxChars))) {}
 
     QList<Token> run() {
+        if (lang.mode == None)
+            return out;
         int i = 0;
         end = limit;
         while (i < limit) {
@@ -308,7 +320,7 @@ public:
             case Console: consoleLine(i, le); i = le + 1; continue;
             default: break;
             }
-            i = streamLine(i);
+            i = streamLine(i, le);
         }
         return out;
     }
@@ -331,6 +343,13 @@ private:
     bool inFence = false;
     int blockScalarIndent = -1;
 
+    // The line being scanned: found once per line, so tokens never rescan it.
+    int lineStartAt = 0, lineEndAt = 0, lineFirstAt = 0;
+    void setLine(int start, int stop) {
+        lineStartAt = start;
+        lineEndAt = stop;
+        lineFirstAt = skipBlanks(start, stop);
+    }
     int lineEnd(int i) const {
         while (i < limit && p[i] != u'\n')
             ++i;
@@ -374,7 +393,9 @@ private:
     }
 
     // A string from p[i] (the quote). Unterminated single-line strings end at the line's end.
+    mutable bool closedString = false; // whether the last stringEnd() found its closing quote
     int stringEnd(int i, QChar quote, bool multiline, bool escapes = true) const {
+        closedString = false;
         int j = i + 1;
         while (j < end) {
             const QChar c = p[j];
@@ -387,6 +408,7 @@ private:
                     j += 2;
                     continue;
                 }
+                closedString = true;
                 return j + 1;
             }
             if (c == u'\n' && !multiline)
@@ -455,9 +477,9 @@ private:
 
     // Scans tokens until the end of the current line; returns the position after its '\n'
     // (or further, when a comment or string runs over several lines).
-    int streamLine(int i) {
-        const int lineStart = i;
-        int le = lineEnd(i);
+    int streamLine(int i, int le) {
+        // (le: the end of this line, found by run())
+        setLine(i, le);
         if (lang.mode == Shell || lang.mode == Docker) {
             commandPosition = !continued;
             fromLine = declaring = false;
@@ -493,17 +515,27 @@ private:
                 ++i;
                 continue;
             }
-            const int next = (lang.mode == Shell || lang.mode == Docker) ? shellToken(i, lineStart)
+            const int next = (lang.mode == Shell || lang.mode == Docker) ? shellToken(i)
                            : lang.mode == Markup                       ? markupToken(i)
-                                                                       : genericToken(i, lineStart);
+                                                                       : genericToken(i);
             i = qMax(next, i + 1);
-            if (i > le) // a token ran over lines: carry on from there
-                le = lineEnd(i);
+            if (i > lineEndAt) { // a token ran over lines: carry on in the line it ended on
+                int ls = i; // back over the token's own text, so this stays linear
+                while (ls > 0 && p[ls - 1] != u'\n')
+                    --ls;
+                const int e = lineEnd(i);
+                if (e - ls > MaxLine) { // ...unless that line is very long: its rest stays plain
+                    resetLine();
+                    return e + 1;
+                }
+                setLine(ls, e);
+            }
         }
         return i;
     }
 
-    int genericToken(int i, int lineStart) {
+    int genericToken(int i) {
+        const int le = lineEndAt;
         const QChar c = p[i];
         // comments
         if (!lang.blockOpen.isEmpty() && at(i, lang.blockOpen)) {
@@ -511,39 +543,36 @@ private:
             add(i, e, Comment);
             return e;
         }
-        if ((!lang.lineComment.isEmpty() && at(i, lang.lineComment))
-            || (c == u'#' && lang.id.isEmpty() && (i == lineStart || isBlank(p[i - 1])))) { // # in unknown languages
-            const int e = lineEnd(i);
-            add(i, e, Comment);
-            return e;
+        if (!lang.lineComment.isEmpty() && at(i, lang.lineComment)) {
+            add(i, le, Comment);
+            return le;
         }
         // #include and friends; Rust's #[attributes]
-        if (c == u'#' && lang.preprocessor && skipBlanks(lineStart, i) == i) {
-            int e = skipBlanks(i + 1, lineEnd(i));
+        if (c == u'#' && lang.preprocessor && i == lineFirstAt) {
+            int e = skipBlanks(i + 1, le);
             const int w = e;
-            while (e < limit && p[e].isLetter())
+            while (e < le && p[e].isLetter())
                 ++e;
             add(i, e, Meta);
             const QStringView directive(p + w, e - w);
             if (directive == u"include" || directive == u"import") {
-                const int a = skipBlanks(e, lineEnd(e));
-                if (a < limit && p[a] == u'<') {
+                const int a = skipBlanks(e, le);
+                if (a < le && p[a] == u'<') {
                     int b = a;
-                    while (b < limit && p[b] != u'>' && p[b] != u'\n')
+                    while (b < le && p[b] != u'>')
                         ++b;
-                    add(a, b + 1, String);
-                    return b + 1;
+                    add(a, qMin(b + 1, le), String);
+                    return qMin(b + 1, le);
                 }
             }
             return e;
         }
-        if (c == u'#' && lang.rust && i + 1 < limit && (p[i + 1] == u'[' || (p[i + 1] == u'!' && i + 2 < limit && p[i + 2] == u'['))) {
+        if (c == u'#' && lang.rust && i + 1 < le && (p[i + 1] == u'[' || (p[i + 1] == u'!' && i + 2 < le && p[i + 2] == u'['))) {
             int e = i;
-            const int le = lineEnd(i);
             while (e < le && p[e] != u']')
                 ++e;
-            add(i, e + 1, Meta);
-            return e + 1;
+            add(i, qMin(e + 1, le), Meta);
+            return qMin(e + 1, le);
         }
         if (c == u'@' && lang.annotations && i + 1 < limit && isIdentStart(p[i + 1], false)) {
             int e = i + 1;
@@ -572,6 +601,8 @@ private:
         }
         if (lang.quotes.contains(c) || lang.multiQuotes.contains(c)) {
             const int e = stringEnd(i, c, lang.multiQuotes.contains(c));
+            if (lang.requireClose && !closedString) // unknown languages: a lone ' or " is just a character
+                return i + 1;
             const int after = nextNonBlank(e);
             const bool key = lang.mode == Json && after < limit && p[after] == u':';
             add(i, e, key ? Property : String);
@@ -664,13 +695,13 @@ private:
             || c == u'\'' || c == u'"' || c == u'$' || c == u'`' || c == u'\n' || isBlank(c);
     }
 
-    int shellToken(int i, int lineStart) {
+    int shellToken(int i) {
+        const int le = lineEndAt;
         const QChar c = p[i];
-        const bool wordStart = i == lineStart || isBlank(p[i - 1]) || QStringLiteral(";|&(").contains(p[i - 1]);
+        const bool wordStart = i == lineStartAt || isBlank(p[i - 1]) || QStringLiteral(";|&(").contains(p[i - 1]);
         if (c == u'#' && wordStart) {
-            const int e = lineEnd(i);
-            add(i, e, Comment);
-            return e;
+            add(i, le, Comment);
+            return le;
         }
         if (c == u'\'' || c == u'"') {
             const int e = stringEnd(i, c, true, c == u'"');
@@ -680,13 +711,12 @@ private:
             return e;
         }
         if (c == u'$') {
-            if (i + 1 < limit && p[i + 1] == u'{') {
+            if (i + 1 < le && p[i + 1] == u'{') {
                 int e = i + 2;
-                const int le = lineEnd(i);
                 while (e < le && p[e] != u'}')
                     ++e;
-                add(i, e + 1, Variable);
-                return e + 1;
+                add(i, qMin(e + 1, le), Variable);
+                return qMin(e + 1, le);
             }
             if (i + 1 < limit && p[i + 1] == u'(') {
                 add(i, i + 2, Variable);
@@ -798,13 +828,14 @@ private:
         continued = declaring = false;
         const int saved = end;
         end = le; // a command's strings end with its line
+        setLine(prompt, le);
         int k = prompt;
         while (k < le) {
             if (isBlank(p[k])) {
                 ++k;
                 continue;
             }
-            k = qMax(shellToken(k, prompt), k + 1);
+            k = qMax(shellToken(k), k + 1);
         }
         end = saved;
     }
@@ -1131,6 +1162,9 @@ private:
 
     // TOML and ini/env: [sections], key = value, comments.
     int keyValueLine(int i, int le, bool toml) {
+        // where to carry on: the next line, or past the line a multi-line string ended on
+        // (the rest of that line stays plain)
+        auto after = [this, le](int e) { return e > le ? lineEnd(e) + 1 : le + 1; };
         const int b = skipBlanks(i, le);
         if (b == le)
             return le + 1;
@@ -1146,8 +1180,7 @@ private:
             while (e < le && p[e] == u']')
                 ++e;
             add(b, e, Type);
-            valueTokens(e, le, false, toml);
-            return le + 1;
+            return after(valueTokens(e, le, false, toml));
         }
         int k = b;
         if (!toml && at(k, "export ")) {
@@ -1157,27 +1190,20 @@ private:
         int sep = k;
         while (sep < le && p[sep] != u'=' && !(!toml && p[sep] == u':'))
             ++sep;
-        if (sep == le) { // no key: a bare value line (an array continuing, say)
-            const int e = valueTokens(k, le, false, toml);
-            return qMax(e, le) + (e > le ? 0 : 1);
-        }
+        if (sep == le) // no key: a bare value line (an array continuing, say)
+            return after(valueTokens(k, le, false, toml));
         int keyEnd = sep;
         while (keyEnd > k && isBlank(p[keyEnd - 1]))
             --keyEnd;
         add(k, keyEnd, Property);
-        const int e = valueTokens(sep + 1, le, false, toml);
-        if (e > le) { // a multi-line string ended inside a later line
-            const int rest = lineEnd(e);
-            return rest + 1;
-        }
-        return le + 1;
+        return after(valueTokens(sep + 1, le, false, toml));
     }
 };
 
 const Lang &lookup(const QString &id) {
     const auto &all = languages();
-    auto it = all.constFind(id);
-    return it != all.constEnd() ? *it : *all.constFind(QString());
+    auto it = all.constFind(id.isEmpty() ? QStringLiteral("text") : id);
+    return it != all.constEnd() && id != u"*" ? *it : *all.constFind(QStringLiteral("*"));
 }
 
 double luminance(const QColor &c) {
@@ -1210,8 +1236,11 @@ void escapeInto(QString &out, QStringView text) {
         case '&': out += QLatin1String("&amp;"); break;
         case '"': out += QLatin1String("&quot;"); break;
         case '\r': break;
-        case 0x2028: case 0x2029: out += u' '; break; // would split the line
-        default: out += c;
+        case '\t': out += c; break;
+        // characters the rich text engine would take as structure: line and paragraph
+        // separators, frame markers (U+FDD0, U+FDD1), object replacement, controls
+        case 0x2028: case 0x2029: case 0xFDD0: case 0xFDD1: case 0xFFFC: out += QChar(0xFFFD); break;
+        default: out += (c.unicode() < 0x20 || c.unicode() == 0x7F) ? QChar(0xFFFD) : c;
         }
     }
 }
@@ -1245,7 +1274,15 @@ QString languageId(const QString &info) {
     return clean.left(20);
 }
 
-bool isKnown(const QString &id) { return !id.isEmpty() && languages().contains(id); }
+QString label(const QString &id) {
+    if (id.isEmpty() || id == u"*")
+        return QStringLiteral("text");
+    if (id == u"cpp")
+        return QStringLiteral("c++");
+    return id;
+}
+
+bool isKnown(const QString &id) { return !id.isEmpty() && id != u"*" && languages().contains(id); }
 
 QList<Token> tokenize(const QString &code, const QString &language) {
     return Scanner(code, lookup(languageId(language))).run();
@@ -1303,8 +1340,11 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
                                                                                  : QString());
     }
     const QString lineStyle = QStringLiteral("margin:0;white-space:pre-wrap;line-height:128%");
+    // room for what is rendered (a folded block renders 20 lines, not the whole code)
+    const qsizetype shownChars = qMin<qsizetype>((last < starts.size() ? starts[last] : code.size()) - starts[first],
+                                                 qsizetype(last - first) * MaxLine);
     QString out;
-    out.reserve(int(code.size() * 1.4) + 64);
+    out.reserve(shownChars * 3 / 2 + (last - first) * 90 + 64);
     int t = 0;
     for (int ln = first; ln < last; ++ln) {
         const int ls = starts[ln];
@@ -1351,6 +1391,7 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
                  + QLatin1String("</span>");
         out += QLatin1String("</p>");
     }
+    out.squeeze(); // it is cached: keep only what it holds
     return out;
 }
 
