@@ -1,73 +1,111 @@
 ---
-title: Where chats run (placement)
-description: How Switchboard picks a machine for a new chat today, and the load-aware placement that's coming.
+title: Where a chat runs (placement)
+description: How Switchboard picks the machine a new chat starts on, and why a chat stays there.
 sidebar_position: 14
 tags: [concepts, machines]
-status: draft
 ---
 
-# Where chats run (placement)
+# Where a chat runs
 
-> **Coming soon.** Load-aware placement is being built on a separate branch. The first
-> section describes what the code does **today** (verified); the rest describes the design
-> that will replace it. Re-check this page when the branch merges.
+Chats run in Docker containers on the machines in your pool: the server itself ("This
+machine") and any others you added in **Settings → Machines**. When a chat starts and has
+nowhere to run yet, Switchboard picks the machine with the most room for it. Once a chat
+has started somewhere, that machine is its *home*.
 
-## Today: the least busy machine
+<!-- source: internal/core/placement.go; internal/core/machines.go (placeChat, pickMachine); clients/desktop/src/ChatPane.qml (on <machine> tooltip); clients/desktop/src/MachinesPane.qml (price) -->
 
-<!-- source: internal/core/machines.go:303-378 (placeChat, pickMachine, awaitMachine) -->
+## A chat stays on its home machine
 
-When a chat's container starts:
+A chat's workspace, its uncommitted work and the agent's session live on its home machine,
+so it always starts there again. It moves only when its machine is drained (**Runs chats**
+off), removed, or loses a label the project needs. It then starts on another machine from
+its branch, with a hand-off brief, and the uncommitted work stays behind. If the home
+machine is offline, the chat waits for it.
 
-1. **A chat stays on its home machine.** Its workspace, uncommitted work and agent session
-   live there. If that machine is offline, the chat waits a minute for it, then says so; it
-   moves only when the machine is drained or removed, or loses the project's labels. Then it
-   starts from its branch on another machine with a hand-off brief, and uncommitted work stays
-   behind.
-2. **A new chat** goes to the machine with the lowest **running chats ÷ capacity** among
-   machines that are active (Runs chats on), online, and have **all** of the project's
-   labels. On a tie, this machine (the control plane's) wins.
-3. If machines that fit exist but are offline, a new chat waits up to a minute for one to
-   reconnect. If none fits, it fails with "no online machine has the labels this project
-   needs" or "no machine is available to run this chat".
+Running chats are never moved to even out the load. Only the start of a new chat, or of
+one whose home machine is gone, is a placement.
 
-Capacity is a weight, not a hard cap: a machine at capacity can still get a chat if every
-other fitting machine is busier.
+## The candidates
 
-## Coming: load-aware placement
+A machine can take a new chat when it:
 
-<!-- source: design brief (not yet in code); verify against the merged branch -->
+- runs chats (it isn't draining or being removed),
+- is online, and
+- has every label the project asks for.
 
-The new placement looks at how much room each machine really has, not just how many chats it
-runs.
+If only one machine qualifies, the chat goes there, and nothing is measured.
 
-- **Headroom score.** Each fitting machine is scored by its free CPU, free memory, free disk
-  and its running chats, from the usage machines already report (the same numbers as
-  **Settings → Machines → ⓘ**).
-- **Locality bonus.** A machine that already has the project's image and repositories gets a
-  bonus: the chat starts faster there and nothing has to be copied.
-- **Price tie-break.** When scores are close, the cheaper machine wins.
-- **Burst spreading.** When several chats start at once (a coordinator starting four helpers),
-  they're spread across machines instead of all landing on the one that looked best a moment
-  ago.
-- **One machine, no choice.** With a single machine that fits, every chat goes there, with no
-  scoring.
+## How the best machine is chosen
 
-The rules that don't change: labels still decide which machines may run a project, a chat
-still stays on its home machine, and drained or removed machines still take no new chats.
+With more than one candidate, each gets a score from its latest usage sample. The server
+reads every machine's CPU, load, memory and disks every 30 seconds while there is a choice
+of machines. It never reads them at the moment of placement, so a placement takes no
+extra time.
 
-```mermaid
-flowchart TD
-  new[New chat] --> home{Has a home machine<br/>that still fits?}
-  home -- yes --> stay[Stay there]
-  home -- no --> fit[Machines: active, online,<br/>with the project's labels]
-  fit --> one{Only one?}
-  one -- yes --> it[Use it]
-  one -- no --> score[Score headroom:<br/>CPU, memory, disk, running chats]
-  score --> loc[+ locality bonus]
-  loc --> tie[Price breaks ties]
-  tie --> spread[Spread a burst of starts]
-  spread --> pick[Start the chat]
-```
+| Part | Weight | What counts |
+|---|---|---|
+| CPU | 0.35 | how idle it is: the mean of busy time (smoothed over samples) and the 1-minute load per core |
+| Memory | 0.25 | available ÷ total |
+| Disk | 0.10 | free ÷ total, on the disk Docker keeps images and containers on |
+| Chats | 0.30 | 1 − (chats there ÷ its capacity) |
+| Image | +0.10 | the project's image for its current bootstrap is already built there |
+| Repositories | +0.03 | the project's repositories are already there (always true on the server) |
+| Price | up to +0.03 | cheaper machines score more; a machine without a price counts as free |
+
+The highest score wins. A tie goes to the server, then to the machine added first.
+
+**Locality** saves a build. A machine that hasn't run the project yet builds its image
+before the first chat starts there, which can take minutes. The bonus is worth about a
+third of a machine's CPU, so a busy machine with the image still loses to an idle one
+without it. A new bootstrap script, or a new base image, makes every built image stale
+until it's built again.
+
+**Price** is a tie-breaker. Set a machine's cost per hour in **Settings → Machines → Edit**,
+in any currency (use the same one for every machine). It decides between machines with
+about as much room. It never sends a chat to a crowded machine because it's cheap.
+
+## Floors and full machines
+
+Some machines are passed over while others are better:
+
+1. A machine with less than **5 GiB free** on Docker's disk, or less than **1 GiB of
+   memory available**, is skipped.
+2. A machine running as many chats as its **capacity** comes after the ones with room.
+   Capacity is a preference, not a limit: when every machine is full, the chat still starts
+   on the least full one.
+
+If every candidate is below a floor, the chat starts on the least short one (the most free
+disk, then the most memory), and the chat shows a warning saying so.
+
+A machine without a recent sample counts as half free: an older agent, a machine that
+isn't Linux, or one that just connected. It is never skipped for its floors.
+
+## Many chats at once
+
+When a coordinator starts several helpers at once, they would otherwise all pick the machine
+that looked idle a moment ago. Each placement therefore counts against its machine right
+away:
+
+- as a chat, for 90 seconds, and for as long as the chat is still starting (an image build),
+  until it runs there or its start fails;
+- as one busy core and 1 GiB of memory, until a usage sample includes it.
+
+Six chats started together on equal machines split evenly.
+
+## Seeing why
+
+Every placement records its reason: the strongest few factors that set the winner apart.
+For example, "best of 3 machines: CPU 12% busy, its image is built there, 1 of 4 chats".
+
+- **Desktop:** hover over **on `<machine>`** in the chat's header (it reads **on the server**
+  when the chat runs on the server and there was a choice). A warning icon appears there
+  when the chat had to start on a machine short of disk or memory, and the chat shows a
+  line with the warning.
+- **API:** `GET /api/v1/threads/{id}` returns `placement` (`machine`, `reason`, `warning`).
+  Each placement is also a `placed` event on the chat, with every candidate's scores.
+
+The feature inventory lists each rule with its acceptance criteria as `PLACE-001` to
+`PLACE-008`, in the [feature inventory](../reference/features.md).
 
 ## Related
 

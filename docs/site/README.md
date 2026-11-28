@@ -6,8 +6,9 @@ names the source files it was checked against in HTML comments such as
 `<!-- source: internal/core/done.go:167-265 -->`, so you can re-verify a page when the code
 changes.
 
-The pages were verified against `master` at commit `7e6df0d` (merged into this branch as
-`789d29a`), which includes skills, the guarded project base and the retention fixes. Features that live on
+The pages were verified against `master` at commit `4256d32` (merged into this branch),
+which includes skills, the guarded project base, retention fixes, code blocks and
+load-aware placement. Features that live on
 unmerged branches or exist only as a design are marked `status: draft` in their front
 matter and carry a "Coming soon" note.
 
@@ -53,6 +54,8 @@ status: draft        # only on pages for features that aren't merged yet
 - `sidebar_position`: Docusaurus ordering. For Starlight, map it to `sidebar.order`; for
   MkDocs, use the `nav` list below or the `awesome-pages` plugin.
 - `tags`: Docusaurus and MkDocs Material (`tags` plugin) read them; Starlight ignores them.
+- Some reference pages use Docusaurus admonitions (`:::note … :::`). Starlight reads the same
+  syntax; for MkDocs, convert them to `!!! note` or add an admonition plugin that accepts it.
 - `status: draft`: not a standard key. Show it with a banner (a Docusaurus theme swizzle, a
   Starlight `banner`, or an MkDocs Material admonition), or filter drafts out of a release
   build. Each draft page also has a `> Coming soon` quote at the top, so it reads right even

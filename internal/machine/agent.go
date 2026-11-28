@@ -253,7 +253,7 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	switch c.Type {
 	case "memory", "policy":
 		key = "project:" + p.ProjectID
-	case "usage", "gc": // their own queues: a gc can take a while, usage is asked for live
+	case "usage", "load", "gc": // their own queues: a gc can take a while, usage is asked for live
 		key = c.Type
 	}
 	a.mu.Lock()
@@ -468,6 +468,8 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			}
 		case "usage": // read-only, of fixed paths: nothing in the payload is used
 			data, err = core.CollectHostUsage(ctx, a.DataDir, a.hostLabel())
+		case "load": // the same, light: CPU, memory and disks for placement
+			data, err = core.CollectHostLoad(ctx, a.DataDir)
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}

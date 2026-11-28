@@ -833,10 +833,13 @@ These are part of the desktop app, not of the contract:
 
 <!-- source: clients/desktop/src/hostsetup.h:9-64; clients/desktop/src/Welcome.qml:131-157, 221-239; clients/desktop/src/Main.qml:61-95; clients/desktop/src/HelpOverlay.qml:32-40 -->
 
-## 5. Coming soon (draft)
+## 5. Code blocks
 
-:::caution Coming soon (draft)
-The feature below is on a branch that isn't merged into `master`. Its behaviour may still change. Don't build it into a client until it lands.
+:::note Merged
+Code blocks were merged into `master` after this section was written from the branch
+(commit `0f9e33e`). Master has later fixes (`8340c06`: a linear highlighter, touchpad
+scrolling, fold and wrap state kept per message). Re-check the details below against
+`clients/desktop/src/CodeBlock.qml`, `CodeState.qml`, `RichMessage.qml` and `CopyButton.qml`.
 :::
 
 ### Code blocks in answers

@@ -68,13 +68,15 @@ The installer asks for the token, downloads this control plane's own binary, and
 
 ## Where chats go
 
-A new chat goes to the **least busy** machine (running chats ÷ capacity) that has **Runs
-chats** on, is online, and has all of the project's labels. Then it stays there: its
-workspace, uncommitted work and agent session live on that machine. See
-[Where chats run](../concepts/placement.md) for the details, and for the load-aware placement
-that's coming.
+A new chat goes to the machine with the **most room** among those that have **Runs chats**
+on, are online, and have all of the project's labels: a score of free CPU, memory and disk
+and running chats against capacity, with a bonus where the project's image is already built
+and a small tie-break for cheaper machines. With one candidate, it simply goes there. Then it
+stays there: its workspace, uncommitted work and agent session live on that machine. See
+[Where a chat runs](../concepts/placement.md) for the details.
 
-The chat header shows **on `<machine>`** when a chat runs elsewhere.
+The chat header shows **on `<machine>`** when a chat runs elsewhere; hover it to see why it
+started there.
 
 ## Labels: send projects to the right machines
 
@@ -107,11 +109,12 @@ API: `GET /api/v1/machines/{id}/usage`.
 
 ## Change capacity and labels
 
-**Edit** a machine to rename it, change its labels or its capacity (1–256; new machines
-default to 4). Capacity is how many chats count as "full" when choosing the least busy
-machine.
+**Edit** a machine to rename it, change its labels, its capacity (1–256; new machines
+default to 4) or its price per hour (any currency, the same for every machine; empty means
+free). Capacity is a preference, not a limit: a machine at capacity comes after the ones
+with room. The price only breaks near-ties.
 
-<!-- source: internal/core/machines.go:380-410; internal/api/machines.go:51-84 -->
+<!-- source: internal/core/machines.go (CreateMachine, UpdateMachine); internal/core/placement.go; internal/api/machines.go (PATCH price) -->
 
 ## Take a machine out
 

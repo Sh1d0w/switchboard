@@ -8,7 +8,7 @@ status: draft
 
 # Connect OpenRouter
 
-> **Coming soon.** OpenRouter support is being built on a separate branch and isn't in a
+> **Coming soon.** OpenRouter support is in review on a separate branch and isn't in a
 > release yet. This page describes the design; check the steps when it merges.
 
 <!-- source: design brief (not yet in code); verify against the merged branch and add file:line sources -->
@@ -32,9 +32,15 @@ and the gateway adds it to requests: it never enters a container.
 
 ## Pick models
 
-OpenRouter lists hundreds of models, so its model list has a **search box**. Each model shows
-its **prices** (input and output, per million tokens) as OpenRouter reports them, so
-**Settings → Usage** can show costs without you entering prices by hand.
+OpenRouter lists hundreds of models, so Switchboard shows its **catalog** with a **search
+box**, and you **enable** the models you want. Only enabled models appear in the model
+picker (Ctrl+K) and can be used by chats and helpers.
+
+## Cost
+
+OpenRouter reports what each request cost (`usage.cost` in its response). Switchboard records
+that figure, so **Settings → Usage** shows real costs for OpenRouter models without you
+entering prices by hand.
 
 Test a model before you rely on it, as with any provider: agents need tool calling.
 
