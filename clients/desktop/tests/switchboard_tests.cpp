@@ -12,6 +12,8 @@
 #include "markdown.h"
 #include "netguard.h"
 #include "previewsandbox.h"
+#include "schedule.h"
+#include <QTimeZone>
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
@@ -540,6 +542,149 @@ private slots:
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
+    }
+
+    // ---- automations ----
+
+    // Each preset's controls make its cron, and reading that cron back gives the same preset
+    // and controls; anything no preset makes opens as Cron.
+    void schedulePresetsRoundTrip() {
+        const QList<QVariantMap> cases = {
+            {{"preset", "hourly"}, {"minute", 15}, {"every", 1}},
+            {{"preset", "hourly"}, {"minute", 0}, {"every", 4}},
+            {{"preset", "daily"}, {"minute", 30}, {"hour", 3}},
+            {{"preset", "weekdays"}, {"minute", 0}, {"hour", 9}},
+            {{"preset", "weekly"}, {"minute", 5}, {"hour", 18}, {"days", QVariantList{1, 4}}},
+            {{"preset", "weekly"}, {"minute", 0}, {"hour", 7}, {"days", QVariantList{0, 6}}},
+            {{"preset", "monthly"}, {"minute", 0}, {"hour", 2}, {"dom", 31}},
+        };
+        const QStringList crons = {"15 * * * *", "0 */4 * * *", "30 3 * * *", "0 9 * * 1-5", "5 18 * * 1,4", "0 7 * * 0,6", "0 2 31 * *"};
+        for (int i = 0; i < cases.size(); ++i) {
+            QCOMPARE(Schedule::compose(cases[i]), crons[i]);
+            const QVariantMap back = Schedule::parse(crons[i]);
+            QCOMPARE(back.value("preset").toString(), cases[i].value("preset").toString());
+            QCOMPARE(Schedule::compose(back), crons[i]);
+        }
+        // switching presets keeps the time and days
+        QVariantMap s = Schedule::parse("45 6 * * 2,3");
+        s.insert("preset", "daily");
+        QCOMPARE(Schedule::compose(s), QString("45 6 * * *"));
+        s.insert("preset", "weekly");
+        QCOMPARE(Schedule::compose(s), QString("45 6 * * 2,3"));
+        // Sunday as 7, repeats and order are tidied
+        QCOMPARE(Schedule::compose(Schedule::parse("0 9 * * 7,1,1")), QString("0 9 * * 0,1"));
+        for (const char *other : {"*/5 * * * *", "0 9 1 1 *", "0 9-17 * * *", "0 */5 * * *", "0 9 1 * 1", "a b c d e", "", "0 9 * *"})
+            QCOMPARE(Schedule::parse(other).value("preset").toString(), QString("cron"));
+        QCOMPARE(Schedule::parse("", 1'800'000'000'000).value("preset").toString(), QString("once"));
+        QCOMPARE(Schedule::compose({{"preset", "once"}}), QString());
+        QCOMPARE(Schedule::compose({{"preset", "cron"}, {"cron", "  0  3 * * * "}}), QString("0 3 * * *"));
+    }
+
+    void scheduleInWords() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom)); // 24-hour
+        Schedule s;
+        QVERIFY(Schedule::use24h());
+        QCOMPARE(s.describe("0 9 * * 1-5"), QString("Weekdays at 09:00"));
+        QCOMPARE(s.describe("30 3 * * *"), QString("Every day at 03:30"));
+        QCOMPARE(s.describe("15 * * * *"), QString("Every hour at :15"));
+        QCOMPARE(s.describe("5 */2 * * *"), QString("Every 2 hours at :05"));
+        QCOMPARE(s.describe("0 9 * * 1"), QString("Every Monday at 09:00"));
+        QCOMPARE(s.describe("0 9 * * 4,1"), QString("Every Mon and Thu at 09:00"));
+        QCOMPARE(s.describe("0 9 * * 0,1,3"), QString("Every Mon, Wed, Sun at 09:00"));
+        QCOMPARE(s.describe("0 10 * * 6,0"), QString("Weekends at 10:00"));
+        QCOMPARE(s.describe("0 2 15 * *"), QString("Monthly on day 15 at 02:00"));
+        QCOMPARE(s.describe("*/20 9-17 * * 1-5"), QString("Custom: */20 9-17 * * 1-5"));
+        const qint64 once = Schedule::moment(2026, 11, 30, 9, 0, "Europe/Sofia");
+        QCOMPARE(s.describe("", once, "Europe/Sofia"), QString("Once, Mon 30 Nov 09:00"));
+        // in another zone the same moment reads at that zone's time
+        QCOMPARE(s.when(once, "UTC", true), QString("07:00"));
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // 12-hour
+        QVERIFY(!Schedule::use24h());
+        QCOMPARE(s.describe("30 15 * * *"), QString("Every day at 3:30 PM"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    void scheduleShortTimes() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Schedule s;
+        const qint64 now = QDateTime(QDate(2026, 11, 28), QTime(10, 0)).toMSecsSinceEpoch();
+        QCOMPARE(s.nextText(now + 5 * 3600'000, now), QString("next in 5 h"));
+        QCOMPARE(s.nextText(now + 12 * 60'000, now), QString("next in 12 min"));
+        QCOMPARE(s.nextText(now + 20'000, now), QString("next in under a minute"));
+        const qint64 monday = QDateTime(QDate(2026, 11, 30), QTime(9, 0)).toMSecsSinceEpoch();
+        QCOMPARE(s.nextText(monday, now), QString("next Mon 09:00"));
+        QCOMPARE(s.ago(now - 21 * 3600'000, now), QString("21h"));
+        QCOMPARE(s.ago(now - 3 * 86400'000LL, now), QString("3d"));
+        QCOMPARE(s.duration(6 * 60'000), QString("6 min"));
+        QCOMPARE(s.duration(80 * 60'000), QString("1 h 20 min"));
+        QCOMPARE(s.duration(45'000), QString("45 s"));
+        // a moment and its parts agree in a zone with daylight saving (Sofia: UTC+3 in July)
+        const qint64 july = Schedule::moment(2027, 7, 1, 3, 0, "Europe/Sofia");
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(july, QTimeZone::UTC).time().hour(), 0);
+        QCOMPARE(Schedule::parts(july, "Europe/Sofia").value("hour").toInt(), 3);
+        QVERIFY(Schedule::zones().contains("Europe/Sofia"));
+        QVERIFY(!Schedule::zones().contains("UTC+03:00"));
+        QCOMPARE(Schedule::findZones("sofia").value(0), QString("Europe/Sofia"));
+        QVERIFY(Schedule::findZones("new york").contains("America/New_York"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The list follows `automation` events (upserts, deletes), and a run that should tell the
+    // user makes a toast; one that shouldn't, doesn't.
+    void automationEventsKeepTheListLive() {
+        Backend b("http://127.0.0.1:1");
+        QSignalSpy toasts(&b, &Backend::toast);
+        QSignalSpy changed(&b, &Backend::automationEvent);
+        const QVariantMap a{{"id", "au_1"}, {"name", "Nightly <b>deps</b>"}, {"enabled", true}};
+        b.applyAutomation({{"action", "created"}, {"automation", a}, {"by", "user"}});
+        QCOMPARE(b.automations().size(), 1);
+        QCOMPARE(b.automation("au_1").value("name").toString(), QString("Nightly <b>deps</b>"));
+        QVariantMap a2 = a;
+        a2.insert("enabled", false);
+        b.applyAutomation({{"action", "paused"}, {"automation", a2}, {"by", "t1"}, {"reason", "asked"}});
+        QCOMPARE(b.automations().size(), 1);
+        QCOMPARE(b.automation("au_1").value("enabled").toBool(), false);
+        b.applyAutomation({{"action", "run"}, {"automation", a2}, {"run", QVariantMap{{"status", "running"}}}});
+        QCOMPARE(toasts.count(), 0);
+        b.applyAutomation({{"action", "run"}, {"automation", a2}, {"notify", true}, {"run", QVariantMap{{"status", "error"}, {"error", "exit\n1"}}}});
+        QCOMPARE(toasts.count(), 1);
+        QCOMPARE(toasts.at(0).at(0).toString(), QString("Nightly <b>deps</b> failed: exit 1")); // (shown as plain text)
+        b.applyAutomation({{"action", "deleted"}, {"automation", a2}});
+        QCOMPARE(b.automations().size(), 0);
+        QCOMPARE(changed.count(), 5);
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "needs_you"}}}}), QString("Nightly <b>deps</b> needs you"));
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "done"}}}}), QString("Nightly <b>deps</b> finished"));
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "running"}}}}), QString());
+    }
+
+    // In the transcript: a helper-mode run's start is its own row; an agent's pause or delete
+    // shows with its reason; changes the user made in the popup don't.
+    void automationsInTheTranscript() {
+        ChatModel m;
+        const QVariantMap a{{"id", "au_1"}, {"name", "Changelog"}};
+        m.apply(ev(1, "automation_ran", {{"automation", "au_1"}, {"name", "Changelog"}, {"child", "t9"}, {"run", QVariantMap{{"id", 3}}}}));
+        m.apply(ev(2, "automation", {{"action", "updated"}, {"automation", a}, {"by", "user"}}));
+        m.apply(ev(3, "automation", {{"action", "paused"}, {"automation", a}, {"by", "t1"}, {"reason", "the user\nasked"}}));
+        m.apply(ev(4, "automation", {{"action", "deleted"}, {"automation", a}, {"by", "t1"}, {"reason", "done with it"}}));
+        m.apply(ev(5, "automation", {{"action", "created"}, {"automation", a}, {"by", "t1"}})); // (its approval card says so)
+        m.apply(ev(6, "schedule_ran", {{"schedule", "Old one"}, {"child", "t8"}}));
+        QCOMPARE(m.rowCount(), 4);
+        QCOMPARE(m.items()[0].kind, QString("automation"));
+        QCOMPARE(m.items()[0].status, QString("ran"));
+        QCOMPARE(m.items()[0].title, QString("Changelog"));
+        QCOMPARE(m.items()[0].meta.value("child").toString(), QString("t9"));
+        QCOMPARE(m.items()[1].status, QString("paused"));
+        QCOMPARE(m.items()[1].detail, QString("the user asked"));
+        QCOMPARE(m.items()[2].status, QString("deleted"));
+        QCOMPARE(m.items()[2].meta.value("automation").toMap().value("id").toString(), QString("au_1")); // (for Restore)
+        QCOMPARE(m.items()[3].kind, QString("system")); // the legacy event still reads
+        // an automation approval resolves in place, with its outcome
+        m.apply(ev(7, "approval", {{"id", "ib_5"}, {"action", "automation_save"}, {"op", "create"}}));
+        m.apply(ev(8, "approval_resolved", {{"id", "ib_5"}, {"approved", false}, {"action", "automation_save"}, {"outcome", "replaced"},
+                                            {"message", "the user saved their own version"}, {"automation_id", "au_2"}}));
+        QCOMPARE(m.items()[4].status, QString("declined"));
+        QCOMPARE(m.items()[4].meta.value("outcome").toString(), QString("replaced"));
+        QCOMPARE(m.items()[4].meta.value("automation_id").toString(), QString("au_2"));
     }
 };
 

@@ -540,6 +540,21 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));
         it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "automation_ran") { // a helper-mode run started under this chat
+        it.kind = "automation";
+        it.key = text("child");
+        it.status = "ran";
+        it.title = text("name");
+        it.meta = p;
+    } else if (type == "automation") { // an agent paused or deleted one (the user asked); the list shows the rest
+        const QString action = text("action");
+        if (text("by") == "user" || (action != "paused" && action != "deleted"))
+            return false;
+        it.kind = "automation";
+        it.status = action;
+        it.title = p.value("automation").toMap().value("name").toString();
+        it.detail = oneLine(text("reason"), 200);
+        it.meta = p;
     } else if (type == "rate_limited") {
         it.kind = "system";
         const int secs = p.value("retry_after").toInt();
@@ -562,6 +577,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (row < 0)
             return false;
         m_items[row].status = p.value("approved").toBool() ? "approved" : "declined";
+        if (p.contains("outcome")) { // an automation's: saved, stale, replaced by the user's own…
+            m_items[row].meta.insert("outcome", p.value("outcome"));
+            m_items[row].meta.insert("message", p.value("message"));
+            if (p.contains("automation_id"))
+                m_items[row].meta.insert("automation_id", p.value("automation_id"));
+        }
         update(row, live);
         return true;
     } else if (type == "pushed") {

@@ -26,23 +26,25 @@ Sheet {
                     spacing: 8
                     Text {
                         textFormat: Text.PlainText
-                        text: modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
+                        text: col.auto ? qsTr("Automation") : modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
                         color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
                     }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: (backend.threads, backend.chatLabel(modelData.thread_id))
+                        text: (backend.threads, modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
                         color: Ui.link; font.pixelSize: Ui.fontSmall + 1
                         TapHandler { onTapped: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() } }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
-                readonly property var req: modelData.kind === "approval" ? JSON.parse(modelData.body) : null
+                readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" ? JSON.parse(modelData.body) : null
+                // an automation: an agent's proposal to approve, or one that couldn't start
+                readonly property bool auto: !!req && (req.action === "automation_save" || req.action === "automation_failed")
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -60,9 +62,56 @@ Sheet {
                     meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
                     pending: true
                 }
+                // an automation: its name (plain text) and what can be done here
+                Text {
+                    visible: col.auto
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // the agent's or the user's words
+                    wrapMode: Text.Wrap
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    text: !col.auto ? "" : col.req.action === "automation_save"
+                        ? (col.req.op === "edit" ? qsTr("Approve changes to the automation: %1") : qsTr("Approve automation: %1")).arg(col.req.name || "")
+                        : qsTr("Automation couldn't start: %1").arg(col.req.name || "")
+                }
+                Text {
+                    visible: col.auto && (col.req.error || col.req.reason || "") !== ""
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: col.req && col.req.error ? Ui.bad : Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    text: !col.auto ? "" : col.req.error ? col.req.error : qsTr("Why: %1").arg(col.req.reason || "")
+                }
+                RowLayout {
+                    visible: col.auto
+                    spacing: 8
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_save"
+                        text: qsTr("Open in chat")
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                    }
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_failed"
+                        text: qsTr("Open automation")
+                        onClicked: { dlg.close(); backend.openAutomation(col.req.automation_id || "") }
+                    }
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_failed"
+                        text: qsTr("Dismiss")
+                        quiet: true
+                        onClicked: backend.answer(modelData.id, "dismiss")
+                    }
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_save"
+                        text: qsTr("Decline")
+                        quiet: true
+                        onClicked: backend.answer(modelData.id, "deny")
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save")
+                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save") && !col.auto
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }

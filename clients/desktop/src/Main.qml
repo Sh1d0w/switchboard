@@ -70,7 +70,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== ""; onActivated: picker.open() }
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; onActivated: projectDlg.openFor(false) }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !automations.opened; onActivated: projectDlg.openFor(false) }
+    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
     Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
     Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
@@ -84,9 +85,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
     // (also while one animates in or out)
-    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -125,6 +126,7 @@ ApplicationWindow {
                 onOpenSettings: settings.openTab(0)
                 onOpenServer: settings.openTab(3)
                 onOpenInbox: inbox.open()
+                onOpenAutomations: automations.open()
             }
             ChatPane {
                 id: chat
@@ -209,6 +211,7 @@ ApplicationWindow {
     ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
+    AutomationsBrowser { id: automations; objectName: "automations" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {
