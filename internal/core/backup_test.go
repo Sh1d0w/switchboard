@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +61,7 @@ func hostGit(t *testing.T, dir string, args ...string) string {
 type populated struct {
 	project, chat, helper, token, blob, artifact string
 	refs                                         string // the mirror's refs
-	memLog                                       string
+	memLog, skillLog                             string
 }
 
 // populate fills a control plane with one of everything.
@@ -123,6 +124,10 @@ func populate(t *testing.T, e *Engine, st *store.Store) populated {
 		t.Fatal(err)
 	}
 	p.memLog = hostGit(t, e.memoryDir(pr.ID), "log", "--format=%H %s")
+	if _, err := e.SaveSkill(pr.ID, "", Skill{Name: "release", Description: "Release a version", Body: "Run the tests, then tag the release."}, "add release"); err != nil {
+		t.Fatal(err)
+	}
+	p.skillLog = hostGit(t, filepath.Join(e.projectDir(pr.ID), "skills"), "log", "--format=%H %s")
 	// the shared repository with the chats' branches, and a planted hook
 	if err := e.ensureMirrors(pr); err != nil {
 		t.Fatal(err)
@@ -261,13 +266,32 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m, "hooks")); err == nil {
 		t.Fatal("hooks restored")
 	}
-	for _, f := range []string{"instance", "machine-id", "vault.key"} {
+	for _, f := range []string{"machine-id", "vault.key"} {
 		a, _ := os.ReadFile(filepath.Join(src, f))
 		b, _ := os.ReadFile(filepath.Join(dst, f))
 		if len(a) == 0 || !bytes.Equal(a, b) {
 			t.Fatalf("%s differs", f)
 		}
 	}
+	// a new instance (the original may still run on this Docker); the old one is noted for
+	// the first start's cleanup
+	oldInst, _ := os.ReadFile(filepath.Join(src, "instance"))
+	newInst, _ := os.ReadFile(filepath.Join(dst, "instance"))
+	marker, _ := os.ReadFile(filepath.Join(dst, restoredMarker))
+	if len(strings.TrimSpace(string(newInst))) != 16 || bytes.Equal(oldInst, newInst) || strings.TrimSpace(string(marker)) != strings.TrimSpace(string(oldInst)) {
+		t.Fatalf("instance: old %q new %q marker %q", oldInst, newInst, marker)
+	}
+	if e2.instance == e.instance {
+		t.Fatal("the restored engine kept the old instance")
+	}
+	// skills, with their history
+	if sk, err := e2.Skill(p.project, "release", ""); err != nil || !strings.Contains(sk.Body, "tag the release") {
+		t.Fatalf("skill: %v", err)
+	}
+	if got := hostGit(t, filepath.Join(e2.projectDir(p.project), "skills"), "log", "--format=%H %s"); got != p.skillLog {
+		t.Fatalf("skills history\n%s\nwant\n%s", got, p.skillLog)
+	}
+	hostGit(t, filepath.Join(e2.projectDir(p.project), "skills"), "fsck", "--no-progress")
 	for _, f := range []string{"threads", "tmp/x", "projects/" + p.project + "/upstream"} {
 		if _, err := os.Stat(filepath.Join(dst, f)); err == nil && f != "threads" {
 			t.Fatalf("%s restored", f)
@@ -595,6 +619,29 @@ func TestBackupSkipsBrokenRepository(t *testing.T) {
 	w := backupWarning(c, BackupStatus{LastSuccess: &BackupRun{At: time.Now().UnixMilli(), Skipped: res.Skipped}}, time.Now())
 	if !strings.Contains(w, "left out 1") {
 		t.Fatalf("warning %q", w)
+	}
+}
+
+// A new, empty control plane answers a machine it doesn't know with "try again later", so
+// a machine waiting for its server to be restored doesn't take itself for removed (and
+// uninstall); once the server is in use, an unknown machine is told it was removed.
+func TestUnknownMachineOnNewServer(t *testing.T) {
+	e, st := plane(t, t.TempDir())
+	hello := func() int {
+		req := httptest.NewRequest("POST", "/machine/v1/hello", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer sbm_"+strings.Repeat("ab", 32))
+		w := httptest.NewRecorder()
+		e.MachineAPI().ServeHTTP(w, req)
+		return w.Code
+	}
+	if c := hello(); c != 503 {
+		t.Fatalf("new server: %d", c)
+	}
+	if err := st.CreateProject(&store.Project{Name: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := hello(); c != 401 {
+		t.Fatalf("server in use: %d", c)
 	}
 }
 

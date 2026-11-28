@@ -68,7 +68,15 @@ func RestoreArchive(r io.Reader, key []byte, dataDir string) (backup.Meta, error
 	if err := prepareRestored(stage); err != nil {
 		return meta, err
 	}
-	if err := os.WriteFile(filepath.Join(stage, completeMarker), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+	// A restored server is a new instance: the original may still run on this Docker (a
+	// test restore), and its containers carry the old id. The old id is kept in the marker,
+	// for the one-time cleanup of containers left from before (AfterRestore).
+	old, _ := os.ReadFile(filepath.Join(stage, "instance"))
+	_ = os.Remove(filepath.Join(stage, "instance"))
+	if _, err := instanceID(stage); err != nil {
+		return meta, err
+	}
+	if err := os.WriteFile(filepath.Join(stage, completeMarker), []byte(strings.TrimSpace(string(old))+"\n"), 0o600); err != nil {
 		return meta, err
 	}
 	ok = true
@@ -150,12 +158,16 @@ func FinishPendingRestore(dataDir string) (done bool, aside string, err error) {
 // when a restore swaps the directory.
 func LockDataDir(dataDir string) (unlock func(), err error) {
 	dataDir = filepath.Clean(dataDir)
-	if err := os.MkdirAll(filepath.Dir(dataDir), 0o700); err != nil {
-		return nil, err
-	}
+	_ = os.MkdirAll(filepath.Dir(dataDir), 0o700)
 	f, err := os.OpenFile(dataDir+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, err
+	if err != nil { // a parent this user can't write: the lock goes inside (a restore there
+		// can't swap the directory anyway, as that needs the parent too)
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			return nil, err
+		}
+		if f, err = os.OpenFile(filepath.Join(dataDir, ".lock"), os.O_RDWR|os.O_CREATE, 0o600); err != nil {
+			return nil, err
+		}
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
@@ -164,17 +176,23 @@ func LockDataDir(dataDir string) (unlock func(), err error) {
 	return func() { f.Close() }, nil
 }
 
-// AfterRestore runs on the first start after a restore, before Restore: containers this
-// control plane left running when its data was lost are of chats whose workspaces are
-// gone, so they go (their chats start again from their branches).
+// AfterRestore runs on the first start after a restore, before Restore. The restored
+// server has a new instance id, so containers of the one that was lost aren't taken for
+// its own; those whose workspaces are gone (or were under this data directory) go now,
+// and their chats start again from their branches.
 func (e *Engine) AfterRestore() {
 	marker := filepath.Join(e.cfg.DataDir, restoredMarker)
-	if _, err := os.Stat(marker); err != nil {
+	oldID, err := os.ReadFile(marker)
+	if err != nil {
 		return
 	}
+	old := strings.TrimSpace(string(oldID))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host="+e.hostLabel())
+	var out string
+	if len(old) == 16 {
+		out, err = docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host="+store.LocalMachine+"@"+old)
+	}
 	var stale []string
 	for _, id := range strings.Fields(out) {
 		if err != nil {
@@ -272,6 +290,9 @@ func (e *Engine) StartRestore(req RestoreRequest, finish func()) error {
 	}()
 	return nil
 }
+
+// Empty: nothing is set up on this server yet (it may be about to be restored).
+func (e *Engine) Empty() bool { return e.requireEmpty() == nil }
 
 func (e *Engine) requireEmpty() error {
 	c, err := e.st.Counts()
