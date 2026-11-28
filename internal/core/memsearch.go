@@ -8,12 +8,10 @@ import (
 	"fmt"
 	"log"
 	"math"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -21,13 +19,16 @@ import (
 )
 
 // Memory search is hybrid: BM25 over the memory's chunks (SQLite FTS5, always on) and, when
-// an embedding model is set (Settings > Models > Memory search), cosine similarity over their
-// vectors. The two rankings are merged with Reciprocal Rank Fusion. Without a model, or when
-// it can't be reached, search is BM25 alone.
+// an embedding model is set (Settings > Models > Memory search; any OpenAI-compatible
+// /embeddings endpoint), cosine similarity over their vectors. The two rankings are merged
+// with Reciprocal Rank Fusion. Without a model, or when it can't be reached, search is BM25
+// alone.
 
-const embeddingModelKey = "memory_embedding_model"
-
-var memoryIndexed sync.Map // project id -> true once indexed from disk in this process
+const (
+	embeddingModelKey = "memory_embedding_model"
+	maxQueryTerms     = 32  // words of a query used for the keyword search
+	minSimilarity     = 0.3 // vector hits below this cosine are noise
+)
 
 // ---------- chunking and indexing ----------
 
@@ -40,17 +41,30 @@ func chunkMarkdown(path, text string) []store.MemoryChunk {
 	var headings []string
 	var body []string
 	start := 0
+	heading := func() string {
+		var parts []string
+		for _, h := range headings {
+			if h != "" {
+				parts = append(parts, h)
+			}
+		}
+		return strings.Join(parts, " › ")
+	}
 	flush := func() {
 		b := strings.TrimSpace(strings.Join(body, "\n"))
 		if b != "" {
-			sum := sha256.Sum256([]byte(path + "\x00" + strings.Join(headings, " › ") + "\x00" + b))
-			out = append(out, store.MemoryChunk{Path: path, Line: start, Heading: strings.Join(headings, " › "), Body: b, Hash: hex.EncodeToString(sum[:16])})
+			h := heading()
+			sum := sha256.Sum256([]byte(path + "\x00" + h + "\x00" + b))
+			out = append(out, store.MemoryChunk{Path: path, Line: start, Heading: h, Body: b, Hash: hex.EncodeToString(sum[:16])})
 		}
 		body = body[:0]
 	}
-	size := 0
+	size, fenced := 0, false
 	for i, line := range strings.Split(text, "\n") {
-		if level := headingLevel(line); level > 0 {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced = !fenced // "# …" inside a code block is a comment, not a heading
+		}
+		if level := headingLevel(line); level > 0 && !fenced {
 			flush()
 			if level <= len(headings) {
 				headings = headings[:level-1]
@@ -63,10 +77,14 @@ func chunkMarkdown(path, text string) []store.MemoryChunk {
 			continue
 		}
 		blank := strings.TrimSpace(line) == ""
-		if blank && size > maxChunk {
+		// split long sections at a paragraph break, and anything far too long (one huge
+		// list) at a line, so every chunk fits an embedding model
+		if (blank && size > maxChunk) || (size > 2*maxChunk && !fenced) {
 			flush()
 			size = 0
-			continue
+			if blank {
+				continue
+			}
 		}
 		if len(body) == 0 {
 			if blank {
@@ -102,18 +120,21 @@ func (e *Engine) indexMemoryFile(projectID, rel string) {
 	if err := e.st.ReplaceMemoryChunks(projectID, rel, chunks); err != nil {
 		log.Printf("memory index %s/%s: %v", projectID, rel, err)
 	}
-	go e.embedMemory()
+	e.kickEmbedding()
 }
 
 // ensureMemoryIndex builds a project's index from its files once per process (files may
 // have changed while the daemon was off).
 func (e *Engine) ensureMemoryIndex(projectID string) error {
-	if _, ok := memoryIndexed.Load(projectID); ok {
+	if _, ok := e.memIndexed.Load(projectID); ok {
 		return nil
 	}
 	l := e.lock("memory:" + projectID)
 	l.Lock()
 	defer l.Unlock()
+	if _, ok := e.memIndexed.Load(projectID); ok {
+		return nil
+	}
 	files, err := e.MemoryList(projectID)
 	if err != nil {
 		return err
@@ -128,8 +149,8 @@ func (e *Engine) ensureMemoryIndex(projectID string) error {
 	if err := e.st.ReplaceMemoryChunks(projectID, "", all); err != nil {
 		return err
 	}
-	memoryIndexed.Store(projectID, true)
-	go e.embedMemory()
+	e.memIndexed.Store(projectID, true)
+	e.kickEmbedding()
 	return nil
 }
 
@@ -144,53 +165,60 @@ type MemoryHit struct {
 
 // MemorySearch finds the memory chunks that best answer q.
 func (e *Engine) MemorySearch(ctx context.Context, projectID, q string, limit int) ([]MemoryHit, error) {
+	out := []MemoryHit{}
+	if strings.TrimSpace(q) == "" {
+		return out, nil
+	}
 	if err := e.ensureMemoryIndex(projectID); err != nil {
 		return nil, err
 	}
 	const pool = 40
-	ranked := [][]int64{}
-	byID := map[int64]store.MemoryChunk{}
-
+	var ranked [][]int64
 	if match := ftsQuery(q); match != "" {
-		hits, err := e.st.SearchMemoryText(projectID, match, pool)
+		hits, err := e.st.SearchMemoryText(ctx, projectID, match, pool)
 		if err != nil {
 			return nil, err
 		}
-		var ids []int64
-		for _, h := range hits {
-			ids = append(ids, h.ID)
-			byID[h.ID] = h
+		ids := make([]int64, len(hits))
+		for i, h := range hits {
+			ids[i] = h.ID
 		}
 		ranked = append(ranked, ids)
 	}
 	if ids := e.vectorSearch(ctx, projectID, q, pool); len(ids) > 0 {
 		ranked = append(ranked, ids)
-		chunks, err := e.st.MemoryChunks(projectID) // the texts of chunks only meaning found
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range chunks {
-			if _, ok := byID[c.ID]; !ok {
-				byID[c.ID] = c
-			}
-		}
 	}
-	out := []MemoryHit{}
-	for _, id := range fuse(ranked, limit) {
-		c := byID[id]
-		out = append(out, MemoryHit{Path: c.Path, Line: c.Line, Heading: c.Heading, Text: clip(c.Body, 700)})
+	ids := fuse(ranked, limit)
+	chunks, err := e.st.MemoryChunksByID(projectID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if c, ok := chunks[id]; ok { // gone if the file was re-indexed meanwhile
+			out = append(out, MemoryHit{Path: c.Path, Line: c.Line, Heading: c.Heading, Text: clip(c.Body, 3*maxChunk)})
+		}
 	}
 	return out, nil
 }
 
-// ftsQuery turns free text into an FTS5 query: each word, quoted (no FTS syntax from the
-// caller), prefix-matched, any of them.
+// ftsQuery turns free text into an FTS5 query: distinct words (at most maxQueryTerms),
+// quoted so no FTS syntax comes from the caller, any of them; the last word also matches as
+// a prefix (it may be half typed). Stemming covers other word forms.
 func ftsQuery(q string) string {
 	var terms []string
+	seen := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
-		if len([]rune(w)) >= 2 {
-			terms = append(terms, `"`+w+`"*`)
+		if len([]rune(w)) < 2 || seen[w] || len(w) > 64 {
+			continue
 		}
+		seen[w] = true
+		terms = append(terms, `"`+w+`"`)
+		if len(terms) == maxQueryTerms {
+			break
+		}
+	}
+	if len(terms) > 0 {
+		terms[len(terms)-1] += "*"
 	}
 	return strings.Join(terms, " OR ")
 }
@@ -260,8 +288,13 @@ func (e *Engine) vectorSearch(ctx context.Context, projectID, q string, limit in
 	}
 	var all []scored
 	for id, v := range vecs {
-		if len(v) == len(qv[0]) {
-			all = append(all, scored{id, dot(v, qv[0])})
+		if len(v) != len(qv[0]) { // the model now makes vectors of another size: start over
+			_ = e.st.DropMemoryVectors(m.ID, "")
+			e.kickEmbedding()
+			return nil
+		}
+		if sc := dot(v, qv[0]); sc >= minSimilarity {
+			all = append(all, scored{id, sc})
 		}
 	}
 	sort.Slice(all, func(a, b int) bool { return all[a].score > all[b].score })
@@ -299,89 +332,129 @@ func documentText(model string, c store.MemoryChunk) string {
 	return text
 }
 
-var embedMu sync.Mutex // one embedding pass at a time
+// kickEmbedding wakes the embedding worker (started on first use).
+func (e *Engine) kickEmbedding() {
+	e.embedOnce.Do(func() {
+		e.embedKick = make(chan struct{}, 1)
+		go e.embedWorker()
+	})
+	select {
+	case e.embedKick <- struct{}{}:
+	default: // a pass is already due
+	}
+}
 
-// embedMemory embeds every chunk the current model hasn't seen, in batches.
-func (e *Engine) embedMemory() {
-	if !embedMu.TryLock() {
-		return
-	}
-	defer embedMu.Unlock()
-	m, pv := e.embeddingModel()
-	if m == nil {
-		return
-	}
+// embedWorker embeds every chunk the current embedding model hasn't seen, one batch at a
+// time, whenever memory changes or the model does. A batch the provider refuses is retried
+// item by item, so one bad chunk can't hold the rest up; failures are tried again later.
+func (e *Engine) embedWorker() {
+	retry := time.NewTimer(time.Hour)
+	retry.Stop()
+	failed := map[string]bool{} // model + chunk hash -> refused this process
 	for {
-		chunks, err := e.st.ChunksWithoutVector(m.ID, 32)
-		if err != nil || len(chunks) == 0 {
-			return
+		select {
+		case <-e.embedKick:
+		case <-retry.C:
+			clear(failed)
 		}
-		texts := make([]string, len(chunks))
-		for i, c := range chunks {
-			texts[i] = documentText(m.Name, c)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		vecs, err := embedTexts(ctx, pv, m.Name, texts)
-		cancel()
-		if err != nil || len(vecs) != len(chunks) {
-			log.Printf("memory embeddings with %s: %v", m.ID, err)
-			return // tried again on the next write or search setting change
-		}
-		for i, c := range chunks {
-			if err := e.st.PutMemoryVector(c.Hash, m.ID, vecs[i]); err != nil {
-				return
+		hadError := false
+		for {
+			m, pv := e.embeddingModel() // re-read: the model may change mid-pass
+			if m == nil {
+				break
 			}
+			chunks, err := e.st.ChunksWithoutVector(m.ID, 64)
+			if err != nil {
+				hadError = true
+				break
+			}
+			var todo []store.MemoryChunk
+			for _, c := range chunks {
+				if !failed[m.ID+c.Hash] {
+					todo = append(todo, c)
+				}
+			}
+			if len(todo) == 0 {
+				break
+			}
+			if len(todo) > 32 {
+				todo = todo[:32]
+			}
+			if !e.embedBatch(m, pv, todo, failed) {
+				hadError = true
+			}
+		}
+		if hadError {
+			retry.Reset(2 * time.Minute)
 		}
 	}
 }
 
+// embedBatch embeds chunks (one by one when the batch is refused); false when any failed.
+func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.MemoryChunk, failed map[string]bool) bool {
+	embed := func(cs []store.MemoryChunk) error {
+		texts := make([]string, len(cs))
+		for i, c := range cs {
+			texts[i] = documentText(m.Name, c)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		vecs, err := embedTexts(ctx, pv, m.Name, texts)
+		if err != nil {
+			return err
+		}
+		for i, c := range cs {
+			if err := e.st.PutMemoryVector(c.Hash, m.ID, vecs[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := embed(chunks); err == nil {
+		return true
+	} else if len(chunks) == 1 {
+		failed[m.ID+chunks[0].Hash] = true
+		log.Printf("memory embeddings with %s: %v", m.ID, err)
+		return false
+	}
+	ok := true
+	for _, c := range chunks {
+		if err := embed([]store.MemoryChunk{c}); err != nil {
+			failed[m.ID+c.Hash] = true
+			log.Printf("memory embeddings with %s (%s:%d): %v", m.ID, c.Path, c.Line, err)
+			ok = false
+		}
+	}
+	return ok
+}
+
 // embedTexts asks a provider for normalised embedding vectors.
 func embedTexts(ctx context.Context, pv *store.Provider, model string, texts []string) ([][]float32, error) {
-	var out [][]float32
-	switch pv.Kind {
-	case KindGoogle:
-		reqs := make([]map[string]any, len(texts))
-		for i, t := range texts {
-			reqs[i] = map[string]any{"model": "models/" + model, "content": map[string]any{"parts": []map[string]string{{"text": t}}}}
+	if pv.Kind == KindAnthropic || pv.Kind == KindGoogle {
+		return nil, fmt.Errorf("memory embeddings use an OpenAI-compatible /embeddings endpoint")
+	}
+	b, err := providerRequest(ctx, pv, "POST", "/embeddings", map[string]any{"model": model, "input": texts})
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	if len(r.Data) != len(texts) {
+		return nil, fmt.Errorf("asked for %d embeddings, got %d", len(texts), len(r.Data))
+	}
+	out := make([][]float32, len(texts))
+	for _, d := range r.Data {
+		if d.Index < 0 || d.Index >= len(out) {
+			return nil, fmt.Errorf("embedding index out of range")
 		}
-		b, err := providerRequest(ctx, pv, "POST", "/models/"+url.PathEscape(model)+":batchEmbedContents", map[string]any{"requests": reqs})
-		if err != nil {
-			return nil, err
-		}
-		var r struct {
-			Embeddings []struct {
-				Values []float32 `json:"values"`
-			} `json:"embeddings"`
-		}
-		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, err
-		}
-		for _, x := range r.Embeddings {
-			out = append(out, x.Values)
-		}
-	case KindAnthropic:
-		return nil, fmt.Errorf("Anthropic has no embeddings API; pick a model from another provider")
-	default: // OpenAI and compatible servers (vLLM, llama.cpp, Ollama…)
-		b, err := providerRequest(ctx, pv, "POST", "/embeddings", map[string]any{"model": model, "input": texts})
-		if err != nil {
-			return nil, err
-		}
-		var r struct {
-			Data []struct {
-				Index     int       `json:"index"`
-				Embedding []float32 `json:"embedding"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, err
-		}
-		out = make([][]float32, len(r.Data))
-		for _, d := range r.Data {
-			if d.Index < 0 || d.Index >= len(out) {
-				return nil, fmt.Errorf("embedding index out of range")
-			}
-			out[d.Index] = d.Embedding
-		}
+		out[d.Index] = d.Embedding
 	}
 	for i := range out {
 		if len(out[i]) == 0 {
@@ -446,12 +519,13 @@ func (e *Engine) SetEmbeddingModel(ctx context.Context, modelID string) error {
 	if err := e.st.SetSetting(embeddingModelKey, modelID); err != nil {
 		return err
 	}
+	_ = e.st.DropMemoryVectors("", modelID) // other models' vectors are of no use now
 	if modelID != "" {
 		ps, _ := e.st.Projects()
 		for _, p := range ps {
 			_ = e.ensureMemoryIndex(p.ID)
 		}
-		go e.embedMemory()
+		e.kickEmbedding()
 	}
 	return nil
 }

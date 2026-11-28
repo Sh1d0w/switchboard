@@ -20,8 +20,12 @@ func (e *Engine) SaveSchedule(x *store.Schedule) error {
 	if x.Name == "" || x.Task == "" {
 		return fmt.Errorf("a schedule needs a name and a task")
 	}
-	if _, err := parseCron(x.Cron); err != nil {
+	c, err := parseCron(x.Cron)
+	if err != nil {
 		return err
+	}
+	if c.next(time.Now()).IsZero() {
+		return fmt.Errorf("%q never comes round (within five years)", x.Cron)
 	}
 	if _, err := e.st.Project(x.ProjectID); err != nil {
 		return err
@@ -60,11 +64,14 @@ func (e *Engine) RunSchedule(id string) (*store.Thread, error) {
 				}
 			}
 			e.Emit(main.ProjectID, main.ID, "schedule_ran", map[string]string{"schedule": x.Name, "child": child.ID}, false)
-			_ = e.st.ScheduleRan(x.ID, time.Now().UnixMilli(), child.ID, "")
+			_ = e.st.ScheduleRan(x.ID, time.Now().UnixMilli(), child.ID)
 			return child, nil
 		}
 	}
-	_ = e.st.ScheduleRan(x.ID, time.Now().UnixMilli(), "", err.Error())
+	if err.Error() != x.LastError { // tried again every tick until it starts; said once
+		log.Printf("schedule %s (%s): %v", x.ID, x.Name, err)
+		_ = e.st.ScheduleFailed(x.ID, err.Error())
+	}
 	return nil, err
 }
 
@@ -82,11 +89,9 @@ func (e *Engine) RunSchedules(ctx context.Context) {
 				if err != nil || !x.Enabled {
 					continue
 				}
-				from := time.UnixMilli(max(x.LastRun, x.Created))
+				from := time.UnixMilli(max(x.LastRun, x.Created, x.Since))
 				if due := c.next(from); !due.IsZero() && !due.After(now) {
-					if _, err := e.RunSchedule(x.ID); err != nil {
-						log.Printf("schedule %s (%s): %v", x.ID, x.Name, err)
-					}
+					_, _ = e.RunSchedule(x.ID)
 				}
 			}
 		}

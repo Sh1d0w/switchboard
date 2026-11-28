@@ -126,11 +126,18 @@ class Acp {
 
   private async answer(m: any) {
     if (m.method === "session/request_permission") {
-      let allow = true;
-      try {
-        const r = await ctl("POST", "/permission", { tool: m.params?.toolCall, options: m.params?.options });
-        allow = !!r.json?.allow;
-      } catch {}
+      // The daemon decides. If it can't be reached (restarting), keep asking for a minute,
+      // then deny: a request is never allowed without its answer.
+      let allow = false;
+      for (let tries = 0; tries < 30; tries++) {
+        try {
+          const r = await ctl("POST", "/permission", { tool: m.params?.toolCall, options: m.params?.options });
+          allow = r.status === 200 && !!r.json?.allow;
+          break;
+        } catch {
+          await sleep(2000);
+        }
+      }
       const opts: any[] = m.params?.options ?? [];
       const pick =
         opts.find((o) => o.kind === (allow ? "allow_once" : "reject_once")) ??

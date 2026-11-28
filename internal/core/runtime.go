@@ -285,7 +285,7 @@ func (e *Engine) startContainer(threadID string) error {
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
 	name := containerName(t.ID)
 	_, _ = docker(ctx, "rm", "-f", name)
-	args := []string{"run", "-d", "--name", name, "--init",
+	args := []string{"run", "-d", "--pull=never", "--name", name, "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + t.ID, "--label", "switchboard.project=" + p.ID,
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",

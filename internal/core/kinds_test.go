@@ -57,7 +57,7 @@ func TestGatewayPerKind(t *testing.T) {
 	}{
 		{KindAnthropic, "/v1", "/v1/messages", "X-Api-Key", "sk-real"},
 		{KindOpenAI, "/v1", "/v1/responses", "Authorization", "Bearer sk-real"},
-		{KindGoogle, "/v1beta", "/v1beta/models/gemini-x:streamGenerateContent", "X-Goog-Api-Key", "sk-real"},
+		{KindGoogle, "/v1beta", "/v1beta/models/m1:streamGenerateContent", "X-Goog-Api-Key", "sk-real"},
 		{KindCompatible, "/v1", "/v1/chat/completions", "Authorization", "Bearer sk-real"},
 	}
 	for _, c := range cases {
@@ -207,7 +207,7 @@ func TestGatewayMetersUsage(t *testing.T) {
 		{KindOpenAI, "/v1", "/v1/responses", "text/event-stream",
 			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":4000,\"input_tokens_details\":{\"cached_tokens\":3000},\"output_tokens\":50}}}\n\n",
 			store.Usage{Input: 1000, Cached: 3000, Output: 50}},
-		{KindGoogle, "/v1beta", "/v1beta/models/gemini-x:streamGenerateContent", "text/event-stream",
+		{KindGoogle, "/v1beta", "/v1beta/models/m1:streamGenerateContent", "text/event-stream",
 			"data: {\"usageMetadata\":{\"promptTokenCount\":900,\"candidatesTokenCount\":10}}\r\n\r\ndata: {\"usageMetadata\":{\"promptTokenCount\":900,\"candidatesTokenCount\":40,\"thoughtsTokenCount\":60,\"cachedContentTokenCount\":400}}\r\n\r\n",
 			store.Usage{Input: 500, Cached: 400, Output: 100}},
 		{KindCompatible, "/v1", "/v1/chat/completions", "application/json",
@@ -274,6 +274,29 @@ func TestIsCompaction(t *testing.T) {
 	for body, want := range map[string]bool{step: false, first: true, again: true, quoted: false} {
 		if got := isCompaction([]byte(body)); got != want {
 			t.Errorf("isCompaction(%.40s…) = %v", body, got)
+		}
+	}
+}
+
+func TestCheckRequest(t *testing.T) {
+	cases := []struct {
+		kind, suffix, body string
+		open, ok           bool
+	}{
+		{KindAnthropic, "/messages", `{"model":"m1","tools":[{"name":"bash","input_schema":{}}]}`, false, true},
+		{KindAnthropic, "/messages", `{"model":"other"}`, true, false},
+		{KindAnthropic, "/messages", `{"model":"m1","tools":[{"type":"web_search_20250305","name":"web_search"}]}`, false, false},
+		{KindAnthropic, "/messages", `{"model":"m1","tools":[{"type":"web_search_20250305","name":"web_search"}]}`, true, true},
+		{KindAnthropic, "/messages", `{"model":"m1","mcp_servers":[{"url":"https://x"}]}`, false, false},
+		{KindOpenAI, "/responses", `{"model":"m1","tools":[{"type":"function","name":"f"}]}`, false, true},
+		{KindOpenAI, "/responses", `{"model":"m1","tools":[{"type":"mcp","server_url":"https://x"}]}`, false, false},
+		{KindGoogle, "/models/m1:streamGenerateContent", `{"tools":[{"functionDeclarations":[]}]}`, false, true},
+		{KindGoogle, "/models/m1:streamGenerateContent", `{"tools":[{"googleSearch":{}}]}`, false, false},
+		{KindGoogle, "/models/other:generateContent", `{}`, true, false},
+	}
+	for i, c := range cases {
+		if err := checkRequest(c.kind, c.suffix, []byte(c.body), "m1", c.open); (err == nil) != c.ok {
+			t.Errorf("%d: %v", i, err)
 		}
 	}
 }

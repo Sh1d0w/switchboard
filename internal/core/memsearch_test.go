@@ -3,10 +3,12 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -34,11 +36,35 @@ func TestChunkMarkdown(t *testing.T) {
 	if again := chunkMarkdown("MEMORY.md", md); again[0].Hash != cs[0].Hash {
 		t.Error("hashes not stable")
 	}
+	// a "# comment" in a code block is not a heading; a huge list is split anyway
+	code := chunkMarkdown("n.md", "# Setup\n\n```bash\n# install deps\nnpm ci\n```\n")
+	if len(code) != 1 || code[0].Heading != "Setup" {
+		t.Errorf("code fence: %+v", code)
+	}
+	big := chunkMarkdown("n.md", strings.Repeat("- item\n", 5000))
+	for _, c := range big {
+		if len(c.Body) > 3*maxChunk {
+			t.Fatalf("chunk of %d bytes", len(c.Body))
+		}
+	}
+	if skipped := chunkMarkdown("n.md", "### Deep\n\ntext\n"); skipped[0].Heading != "Deep" {
+		t.Errorf("missing levels: %q", skipped[0].Heading)
+	}
 }
 
 func TestFTSQueryIsSafe(t *testing.T) {
-	if q := ftsQuery(`tests" OR body:* NEAR(x) -y`); q != `"tests"* OR "or"* OR "body"* OR "near"*` {
+	if q := ftsQuery(`tests" OR body:* NEAR(x) -y tests`); q != `"tests" OR "or" OR "body" OR "near"*` {
 		t.Errorf("got %s", q)
+	}
+	if q := ftsQuery(strings.Repeat("word ", 5000) + strings.Repeat("x", 100)); q != `"word"*` {
+		t.Errorf("long query: %.80s", q)
+	}
+	var many []string
+	for i := 0; i < 100; i++ {
+		many = append(many, fmt.Sprintf("w%d", i))
+	}
+	if n := strings.Count(ftsQuery(strings.Join(many, " ")), `"`); n != 2*maxQueryTerms {
+		t.Errorf("terms not capped: %d quotes", n)
 	}
 	if ftsQuery("?! a") != "" {
 		t.Error("nothing searchable should give no query")
@@ -83,8 +109,14 @@ func TestMemorySearchHybrid(t *testing.T) {
 	if err := e.SetEmbeddingModel(ctx, pv.ID+"/emb-1"); err != nil {
 		t.Fatal(err)
 	}
-	e.embedMemory()                                                          // what the background pass does
-	if st, _ := e.MemorySearchStatus(); st.Chunks != 3 || st.Embedded != 3 { // the two notes and MEMORY.md
+	var st MemorySearchStatus // the worker embeds in the background
+	for i := 0; i < 200; i++ {
+		if st, _ = e.MemorySearchStatus(); st.Embedded == 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st.Chunks != 3 || st.Embedded != 3 { // the two notes and MEMORY.md
 		t.Fatalf("status %+v", st)
 	}
 	hits, err = e.MemorySearch(ctx, p.ID, "how do we release", 5)

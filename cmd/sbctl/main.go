@@ -373,6 +373,9 @@ func deviceCmd(args []string) error {
 			return err
 		}
 		fmt.Printf("device %v added. In its Switchboard app choose \"Connect to a server\" and enter:\n\n  server  %s\n  token   %s\n\nThe token is shown only now. Revoke it with: sbctl device rm %v\n", r.Device["id"], r.URL, r.Token, r.Device["id"])
+		if strings.Contains(r.URL, "127.0.0.1") || strings.Contains(r.URL, "localhost") {
+			fmt.Println("\nNote: that address only works on this machine. Put tailscale serve in front of the daemon and\nrestart it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) for the right one.")
+		}
 		return nil
 	case "list":
 		var ds []map[string]any

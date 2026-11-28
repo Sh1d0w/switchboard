@@ -992,6 +992,13 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-ping.C:
+			// a device revoked meanwhile stops receiving (auth only ran when it connected)
+			if !isOwner(r) {
+				tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if _, err := a.st.DeviceByToken(tok); err != nil {
+					return nil
+				}
+			}
 			io.WriteString(w, ": ping\n\n")
 			fl.Flush()
 		case ev := <-sub.C:

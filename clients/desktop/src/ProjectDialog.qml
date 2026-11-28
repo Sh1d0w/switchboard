@@ -321,6 +321,7 @@ Sheet {
         visible: dlg.editing
         Layout.fillWidth: true
         text: qsTr("A helper starts with the task at these times, in its own container and branch, and reports to the project's chat. Times are the server's.")
+              + (dlg.permission === "ask" ? " " + qsTr("This project asks before commands and edits: a scheduled helper waits for your approval at each one.") : "")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
     Repeater {

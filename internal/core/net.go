@@ -313,6 +313,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "couldn't read the request", http.StatusBadRequest)
 			return
 		}
+		if err := checkRequest(pv.Kind, suffix, body, m.Name, openNetwork); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		agentStep = bytes.Contains(body, []byte(`"tools"`))
 		if isCompaction(body) {
 			agentStep = false

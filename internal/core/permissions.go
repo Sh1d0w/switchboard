@@ -71,15 +71,18 @@ func toolDetail(raw any) (string, string) {
 	return clip(string(b), 2000), ""
 }
 
-// resolvePermission delivers the user's answer to a waiting request.
+// resolvePermission delivers the user's answer to a waiting request. An answer nothing
+// waits for anymore (timed out, chat stopped) counts as denied.
 func (e *Engine) resolvePermission(it *store.InboxItem, approved bool) {
+	delivered := false
 	if v, ok := permissions.Load(it.ID); ok {
 		select {
 		case v.(*pendingPermission).answer <- approved:
+			delivered = true
 		default:
 		}
 	}
-	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": "tool"}, false)
+	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved && delivered, "action": "tool"}, false)
 }
 
 // expirePermission closes a request nobody answered (or that can't be answered anymore).
