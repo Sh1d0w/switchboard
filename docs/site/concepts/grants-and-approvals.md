@@ -68,7 +68,11 @@ an **approval card**:
 
 1. Switchboard **stages** the branch's current commit first.
 2. The card shows the action (push, or open a PR/MR), the repository and branch, and the
-   exact commit: "exactly this commit is published if you approve".
+   exact commit: "exactly this commit is published if you approve". **Show changes** unfolds
+   that commit's own diff (its files, lines added and removed, commits and patch), read by the
+   server from its own staged copy, not from the agent's copy of the repository: an agent
+   can't change what you see there after asking. It's compared with the branch the PR targets,
+   or the remote's default branch.
 3. It appears in the chat and under **Needs you** (Ctrl+I, and the badge at the bottom of
    the sidebar).
 4. **Approve** publishes exactly the staged commit, even if the agent committed more since.

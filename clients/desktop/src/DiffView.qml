@@ -17,6 +17,9 @@ FocusScope {
     property string commit: ""      // the branch tip the diff shows (new comments anchor to it)
     property var file: null         // {path, patch, added, removed}
     property bool truncated: false
+    // false: a diff to read only (an approval card's): no comments or comment boxes, and its
+    // scroll position isn't kept with the Changes view's
+    property bool reviewable: true
     readonly property string path: file ? file.path : ""
     readonly property string fileKey: repo + "|" + path
     readonly property var rows: dm.rows
@@ -46,7 +49,7 @@ FocusScope {
     readonly property int lineH: Math.ceil(tm.height) + 4
 
     // ---- review threads on this file ----
-    readonly property var fileComments: Review.forFile(repo, path)
+    readonly property var fileComments: reviewable ? Review.forFile(repo, path) : []
     // Where the threads go, by comment id: row -> [ids]; the rest (outdated, or lines this diff
     // doesn't show) go last. Reassigned only when a thread moves, appears or goes, so a reply
     // or a state change updates the threads in place (each looks its comment up by id) and a
@@ -68,7 +71,7 @@ FocusScope {
     // This file's comment box, and the row it sits under. When the branch moved since the box
     // opened, it stays on its lines only if their code is still there; otherwise it's stale
     // and waits at the end of the file (composerRow -1).
-    readonly property var composer: (Review.composers, Review.composerFor(repo, path))
+    readonly property var composer: reviewable ? (Review.composers, Review.composerFor(repo, path)) : null
     property int composerRow: -1
     function placeComposer() {
         const c = composer
@@ -180,14 +183,14 @@ FocusScope {
         function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
     }
     function saveScroll() {
-        if (restoring || !path || rows.length === 0) return
+        if (restoring || !path || rows.length === 0 || !reviewable) return
         const i = list.indexAt(10, list.contentY + 1)
         if (i < 0) return
         const it = list.itemAtIndex(i)
         Review.scroll[fileKey] = { old: rows[i].old, new: rows[i].new, text: rows[i].text, offset: it ? list.contentY - it.y : 0 }
     }
     function restoreScroll() {
-        const s = Review.scroll[fileKey]
+        const s = reviewable ? Review.scroll[fileKey] : null
         cursor = -1
         if (s) {
             // the same code nearest where it was (lines above it may have come or gone), else
@@ -221,7 +224,7 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         interactive: !dv.dragging
         cacheBuffer: 600
-        bottomMargin: Review.drafts.length > 0 ? 160 : 24 // room above the review bar
+        bottomMargin: dv.reviewable && Review.drafts.length > 0 ? 160 : 24 // room above the review bar
         ScrollBar.vertical: ScrollBar {}
         onContentYChanged: if (!dv.restoring) Qt.callLater(dv.saveScroll)
         highlightFollowsCurrentItem: false
@@ -231,7 +234,7 @@ FocusScope {
             const shift = e.modifiers & Qt.ShiftModifier
             if (e.key === Qt.Key_Down || e.key === Qt.Key_J) { dv.moveCursor(1, shift); e.accepted = true }
             else if (e.key === Qt.Key_Up || e.key === Qt.Key_K) { dv.moveCursor(-1, shift); e.accepted = true }
-            else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_C) && dv.cursor >= 0) {
+            else if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_C) && dv.cursor >= 0 && dv.reviewable) {
                 if (dv.selFrom >= 0) dv.openComposerOn(dv.selLo, dv.selHi)
                 else dv.openComposerOn(dv.cursor, dv.cursor)
                 e.accepted = true
@@ -342,7 +345,7 @@ FocusScope {
                 // the "+" that opens a comment box (pressed through the gutter handler below)
                 Rectangle {
                     id: plus
-                    readonly property bool shown: rowItem.isLine && (rowItem.hovered || rowItem.cursorHere) && !rowItem.selected && !dv.composerOpenHere(rowItem.index)
+                    readonly property bool shown: dv.reviewable && rowItem.isLine && (rowItem.hovered || rowItem.cursorHere) && !rowItem.selected && !dv.composerOpenHere(rowItem.index)
                     x: dv.gutterW + 1 // over the +/- column, clear of the line numbers
                     y: (dv.lineH - height) / 2
                     width: 18; height: 18
@@ -441,6 +444,7 @@ FocusScope {
     // or a box goes through to it.
     MouseArea {
         id: gutter
+        enabled: dv.reviewable // (a diff to read only takes no comments)
         x: 0
         width: dv.gutterW + 20 // the numbers and the "+"
         height: list.height
