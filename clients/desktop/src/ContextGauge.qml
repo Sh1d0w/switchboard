@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
 
-// How full the chat's context is, and how fast the model answered last, e.g.
-// "▰▰▱▱ 42k / 128k · 58 tok/s". The agent compacts the conversation before it's full.
+// How full the chat's context is, and how fast the model decodes (over its recent answers),
+// e.g. "▰▰▱▱ 42k / 128k · 58 tok/s". The agent compacts the conversation before it's full.
 Row {
     id: g
     property var stats: ({})
@@ -41,8 +41,9 @@ Row {
     ToolTip.text: qsTr("Context: %1 of %2 tokens (%3%)").arg(Number(g.stats.context || 0).toLocaleString(Qt.locale(), 'f', 0))
                       .arg(Number(g.stats.limit || 0).toLocaleString(Qt.locale(), 'f', 0)).arg(Math.round(g.used * 100))
                   + (g.stats.known ? "" : "\n" + qsTr("The model's context size isn't known: set it in Settings → Models."))
-                  + "\n" + qsTr("Last answer: %1 tokens, %2 tok/s, first token after %3 s").arg(g.stats.output || 0)
-                      .arg(Math.round(g.stats.tps || 0)).arg(((g.stats.ttft_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
+                  + "\n" + qsTr("Last answer: %1 tokens, first token after %2 s").arg(g.stats.output || 0)
+                      .arg(((g.stats.ttft_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
+                  + (g.stats.tps > 0 ? "\n" + qsTr("Decoding: %1 tok/s over the recent answers").arg(Math.round(g.stats.tps)) : "")
                   + "\n" + qsTr("The conversation is summarised automatically before the context is full.")
                   + (g.stats.compactions ? " " + qsTr("Summarised so far: %1").arg(g.stats.compactions) : "")
 }

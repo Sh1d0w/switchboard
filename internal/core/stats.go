@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -15,9 +16,49 @@ type ChatStats struct {
 	Limit   int     `json:"limit"`   // the model's context size
 	Known   bool    `json:"known"`   // false: Limit is the default, not the model's
 	Output  int64   `json:"output"`  // tokens the last step wrote
-	TPS     float64 `json:"tps"`     // its output tokens per second, from the first token
-	TTFT    int64   `json:"ttft_ms"` // time to its first token
+	TPS     float64 `json:"tps"`     // decode speed over the recent steps (decodeSpeed)
+	TTFT    int64   `json:"ttft_ms"` // the last step's time to its first token
 	Compact int     `json:"compactions"`
+	recent  []decode
+}
+
+// decode is one step's output tokens and the time from its first token to its last.
+type decode struct {
+	tokens int64
+	secs   float64
+}
+
+// Steps that wrote less, or for less time, say more about overhead than decode speed.
+const (
+	decodeMinTokens = 20
+	decodeMinTime   = 100 * time.Millisecond
+	decodeWindow    = 2000 // tokens: the recent steps the speed is averaged over
+	decodeSteps     = 16
+)
+
+// decodeSpeed adds a step to the recent ones and returns them with their speed: output
+// tokens per second of decoding, from each step's first token to its last (so not prefill,
+// tools, or the time between steps), weighted by tokens over the last ~decodeWindow
+// tokens. It's what a model server reports as its decode speed. A step too short to
+// measure leaves the speed as it was.
+func decodeSpeed(recent []decode, u tokenUsage, tm timing) ([]decode, float64) {
+	n := u.output // the vendor's count, reasoning included
+	if n == 0 {
+		n = tm.chunks // no usage reported: about a token per event on compatible servers
+	}
+	if span := tm.last.Sub(tm.first); !tm.first.IsZero() && n >= decodeMinTokens && span >= decodeMinTime {
+		recent = append(slices.Clip(recent[max(0, len(recent)-decodeSteps+1):]), decode{n, span.Seconds()})
+	}
+	var tokens int64
+	var secs float64
+	for i := len(recent) - 1; i >= 0 && tokens < decodeWindow; i-- {
+		tokens += recent[i].tokens
+		secs += recent[i].secs
+	}
+	if secs == 0 {
+		return recent, 0
+	}
+	return recent, float64(tokens) / secs
 }
 
 func (e *Engine) Stats(threadID string) (ChatStats, bool) {
@@ -34,13 +75,15 @@ func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm ti
 	}
 	limit, known := m.Caps.ContextLimit()
 	e.statsMu.Lock()
-	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: e.stats[t.ID].Compact}
+	prev := e.stats[t.ID]
+	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: prev.Compact}
 	if !tm.first.IsZero() {
 		s.TTFT = tm.first.Sub(tm.start).Milliseconds()
-		if gen := tm.end.Sub(tm.first); gen > 200*time.Millisecond && u.output > 0 {
-			s.TPS = float64(u.output) / gen.Seconds()
-		}
 	}
+	if prev.Model != m.ID { // another model's speed isn't this one's
+		prev.recent = nil
+	}
+	s.recent, s.TPS = decodeSpeed(prev.recent, u, tm)
 	e.stats[t.ID] = s
 	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, "chat_stats", s, true)
