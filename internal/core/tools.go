@@ -314,6 +314,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 // branch — asks the user, with the exact commit staged now so approval publishes what
 // the user saw.
 func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
+	if leanChat(t) {
+		return "", fmt.Errorf("you have no checkout or branch to push. Ask a helper (switchboard_spawn_agent) to merge the helpers' branches, run the tests and %s; it uses these tools on its own branch",
+			map[string]string{"push_branch": "push", "open_pull_request": "open the pull request"}[action])
+	}
 	p, r, err := e.gitRepo(t, a["repo"])
 	if err != nil {
 		return "", err
@@ -399,6 +403,11 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 	}
 	return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
 }
+
+// leanChat: a project's main chat, its orchestrator, which gives all code work to helpers.
+// It runs light and starts at once: the plain base image, no checkout or branch of its own,
+// nothing fetched or built before it starts, and it stays up between messages.
+func leanChat(t *store.Thread) bool { return t.Kind == "orchestrator" && t.ParentID == "" }
 
 // MainThread returns the project's main chat (its orchestrator), creating it if needed.
 func (e *Engine) MainThread(projectID string) (*store.Thread, error) {

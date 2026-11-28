@@ -481,11 +481,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if err != nil {
 		return err
 	}
-	if err := e.ensureMirrors(p); err != nil { // the source of truth the machine syncs from
-		return err
-	}
-	e.refreshUpstream(ctx, p)
-	if err := e.ensureMemory(p.ID); err != nil {
+	if err := e.prepareProject(ctx, t, p); err != nil { // the source of truth the machine syncs from
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID)
@@ -501,6 +497,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	c.running[t.ID] = true
 	c.mu.Unlock()
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "machine": t.MachineID}, false)
+	e.startedLean(t)
 	return nil
 }
 

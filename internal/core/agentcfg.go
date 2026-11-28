@@ -129,7 +129,7 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	hook := ""
-	if strings.TrimSpace(p.StartHook) != "" {
+	if strings.TrimSpace(p.StartHook) != "" && !leanChat(t) { // (it sets up the project's image)
 		hook = "#!/usr/bin/env bash\nset -euo pipefail\n" + p.StartHook + "\n"
 	}
 	return map[string]string{"opencode.json": string(b), "AGENTS.md": e.renderPreamble(p, t, m), "start.sh": hook}, nil
@@ -140,9 +140,21 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	if t.Role != "" && t.Kind == "sub" {
 		role = "a helper agent (" + t.Role + ")"
 	}
+	lean, workspace := leanChat(t), "workspace"
+	if lean {
+		workspace = "workspace-lean"
+	}
 	var repos []string
 	for _, r := range ProjectRepos(p) {
-		repos = append(repos, "`/work/"+r.Name+"`")
+		if lean {
+			repos = append(repos, e.repoWithBranch(p, r))
+		} else {
+			repos = append(repos, "`/work/"+r.Name+"`")
+		}
+	}
+	start := "your parent's latest committed work"
+	if parent, err := e.st.Thread(t.ParentID); err == nil && leanChat(parent) {
+		start = "the default branch's latest commit (upstream's, when the repository has one); other helpers' work is on their branches, to merge when your task says so: `git fetch origin && git merge origin/sb/<id>`"
 	}
 	network := map[string]string{
 		"open":       "public internet through Switchboard's proxy (HTTP_PROXY is set). Local network and tailnet addresses are blocked.",
@@ -190,6 +202,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		"{{BRANCH}}", t.Branch, "{{NETWORK}}", network, "{{VISION}}", vision,
 		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos,
 		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", t.Role,
+		"{{START}}", start,
 	)
 	kind := t.Kind
 	if kind == "" {
@@ -198,5 +211,20 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	if kind == "sub" {
 		kind = "subagent"
 	}
-	return r.Replace(prompt("common") + "\n" + prompt(kind))
+	common := strings.Replace(prompt("common"), "{{WORKSPACE}}\n", prompt(workspace), 1) // (before r: it has placeholders)
+	return r.Replace(common + "\n" + prompt(kind))
+}
+
+// repoWithBranch names a repository with its default branch, as the project gives it or the
+// host-only upstream copy has it (never the agent-writable mirror). A new project's may not
+// be known yet.
+func (e *Engine) repoWithBranch(p *store.Project, r store.Repo) string {
+	b, up := r.Branch, e.upstreamPath(p.ID, r.Name)
+	if b == "" && r.URL != "" && exists(filepath.Join(up, "HEAD")) {
+		b = defaultBranch(up)
+	}
+	if !branchNameRe.MatchString(b) {
+		return "`" + r.Name + "`"
+	}
+	return "`" + r.Name + "` (default branch `" + b + "`)"
 }

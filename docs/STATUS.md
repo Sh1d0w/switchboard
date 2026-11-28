@@ -44,7 +44,18 @@ is built and connects to the same daemon.
   starts a turn with them; a crash or restart requeues them.
 - **Multiple repositories per project**, each cloned to `/work/<name>`, one branch `sb/<chat>` each.
   Switchboard publishes a chat's committed branch to the project mirror after every turn; helpers
-  start from their parent's published branch.
+  start from their parent's published branch (the orchestrator's from the default branch's head).
+- **The orchestrator is lean**: a project's main chat coordinates and never checks anything out.
+  Its container runs the plain base image (no project build, no start hook), has no repositories
+  mounted and nothing fetched before it starts or before its turns. Its container is up in under
+  a second (a new project's used to wait 5–20 s for the image and the clone); OpenCode then takes
+  about 9 s to be ready. It stays up for 24 hours idle
+  (others stop after 30 minutes; a machine leaving the pool still stops it); an idle one holds
+  about 600 MB.
+  Helpers do all code work, integration (merging helpers' branches, tests, push, PR) included;
+  `push_branch` and `open_pull_request` tell an orchestrator to ask a helper. An orchestrator
+  from before keeps its session; its old checkouts move to `threads/<id>/work-before-lean` on its
+  next start (nothing is deleted; its old branch stays in the mirror).
 - **npm**: the user's `~/.npmrc` has `min-release-age="7d"`, which this npm rejects. Not edited;
   only versions ≥7 days old are pinned (`opencode-ai@1.19.6`, `modernc.org/sqlite v1.62.0`).
 - **Runner has zero npm dependencies**: hand-written ACP client and MCP server, TypeScript run by

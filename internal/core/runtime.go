@@ -340,6 +340,10 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 	spec := &ChatSpec{ThreadID: t.ID, ProjectID: p.ID, Branch: t.Branch, Config: files, StartSecrets: map[string]string{},
 		Image:  ImageRequest{ProjectID: p.ID, Bootstrap: p.Bootstrap, BuildSecrets: map[string]string{}},
 		Policy: NetPolicy{Network: p.Network, Allow: p.Allow}}
+	lean := leanChat(t) // the base image, no repositories, no start hook (nor its secrets)
+	if lean {
+		spec.Image.Bootstrap = ""
+	}
 	secs, _ := e.st.Secrets(p.ID)
 	for k, v := range p.Env {
 		spec.Env = append(spec.Env, k+"="+v)
@@ -349,16 +353,22 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 		case "chat":
 			spec.Env = append(spec.Env, s.Name+"="+s.Value)
 		case "start":
-			spec.StartSecrets[s.Name] = s.Value
+			if !lean {
+				spec.StartSecrets[s.Name] = s.Value
+			}
 		case "build":
-			spec.Image.BuildSecrets[s.Name] = s.Value
+			if !lean {
+				spec.Image.BuildSecrets[s.Name] = s.Value
+			}
 		}
 	}
-	var repos []repoSpec
-	base := e.parentBranch(t)
-	for _, r := range ProjectRepos(p) {
-		spec.Repos = append(spec.Repos, r.Name)
-		repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
+	repos := []repoSpec{}
+	if !lean {
+		base := e.parentBranch(t)
+		for _, r := range ProjectRepos(p) {
+			spec.Repos = append(spec.Repos, r.Name)
+			repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
+		}
 	}
 	reposJSON, _ := json.Marshal(repos)
 	spec.Env = append(spec.Env, "HOME=/home/sb", "SB_THREAD="+t.ID, "SB_KIND="+t.Kind, "SB_BRANCH="+t.Branch, "SB_REPOS="+string(reposJSON))
@@ -415,7 +425,7 @@ func chatCPUs() string { return strconv.Itoa(min(4, runtime.NumCPU())) }
 
 // containerArgs is the docker run command line of a chat.
 func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
-	return []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
+	args := []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
@@ -429,12 +439,13 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Cfg + ":/sb/cfg:ro",
 		"-v", paths.Sock + ":/sb/sock",
 		"-v", paths.Runner + ":/sb/runner:ro",
-		"-v", paths.Memory + ":/sb/memory:ro",
-		"-v", paths.Repos + ":/sb/repos",
-		"-v", paths.Upstream + ":/sb/upstream:ro",
-		"-v", paths.Secrets + ":/sb/secrets",
-		"--hostname", "switchboard", "-v", paths.Identity + ":/etc/machine-id:ro",
-		"-w", "/work", image, "node", "/sb/runner/main.ts"}
+		"-v", paths.Memory + ":/sb/memory:ro"}
+	if len(spec.Repos) > 0 { // (a lean chat has no checkout and sees no repositories)
+		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
+	}
+	return append(args, "-v", paths.Secrets+":/sb/secrets",
+		"--hostname", "switchboard", "-v", paths.Identity+":/etc/machine-id:ro",
+		"-w", "/work", image, "node", "/sb/runner/main.ts")
 }
 
 // writeChatFiles prepares a chat's directories, config, start secrets and env file.
@@ -448,6 +459,11 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	}
 	for _, d := range []string{paths.Work, paths.Home, paths.Upstream} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if len(spec.Repos) == 0 {
+		if err := setAsideCheckouts(paths.Work); err != nil {
 			return err
 		}
 	}
@@ -493,6 +509,33 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	return os.WriteFile(paths.EnvFile, []byte(strings.Join(spec.Env, "\n")+"\n"), 0o600)
 }
 
+// setAsideCheckouts moves the checkouts a lean chat's workspace still holds from before it
+// was lean to a sibling directory its container doesn't see, so it doesn't work from stale
+// copies. Once, and nothing is deleted; the chat's session lives in its home and carries on.
+func setAsideCheckouts(work string) error {
+	aside := work + "-before-lean"
+	if _, err := os.Lstat(aside); err == nil {
+		return nil
+	}
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		return err
+	}
+	for _, de := range entries {
+		dir := filepath.Join(work, de.Name())
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !de.IsDir() { // (not a link)
+			continue
+		}
+		if err := os.MkdirAll(aside, 0o700); err != nil {
+			return err
+		}
+		if err := os.Rename(dir, filepath.Join(aside, de.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // startContainer starts a chat's container on the machine it was placed on.
 func (e *Engine) startContainer(threadID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
@@ -517,15 +560,11 @@ func (e *Engine) startContainer(threadID string) error {
 		}
 		return e.st.SetSetting("fresh:"+t.ID, "")
 	}
-	image, err := e.EnsureProjectImage(ctx, p.ID, false)
+	image, err := e.chatImage(ctx, t, p)
 	if err != nil {
 		return err
 	}
-	if err := e.ensureMirrors(p); err != nil {
-		return err
-	}
-	e.refreshUpstream(ctx, p) // new chats start from the latest upstream commits
-	if err := e.ensureMemory(p.ID); err != nil {
+	if err := e.prepareProject(ctx, t, p); err != nil {
 		return err
 	}
 	td := e.threadDir(t.ID)
@@ -549,7 +588,39 @@ func (e *Engine) startContainer(threadID string) error {
 		return err
 	}
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
+	e.startedLean(t)
 	return e.st.SetSetting("fresh:"+t.ID, "")
+}
+
+// chatImage is the image a chat runs on here: its project's (built first if needed), or the
+// plain base image for a lean chat, which never waits for a project build.
+func (e *Engine) chatImage(ctx context.Context, t *store.Thread, p *store.Project) (string, error) {
+	if leanChat(t) {
+		tag, _, err := e.EnsureBaseImage(ctx, func(string) {})
+		return tag, err
+	}
+	return e.EnsureProjectImage(ctx, p.ID, false)
+}
+
+// prepareProject readies what a chat's container mounts from its project: the repositories
+// (mirrors, and upstream copies fetched fresh, so new chats start from the latest commits)
+// and memory. A lean chat mounts memory only.
+func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.Project) error {
+	if !leanChat(t) {
+		if err := e.ensureMirrors(p); err != nil {
+			return err
+		}
+		e.refreshUpstream(ctx, p)
+	}
+	return e.ensureMemory(p.ID)
+}
+
+// startedLean records that a lean chat's container was started lean (one from before
+// orchestrators were lean isn't, and is stopped when idle like any other, to come back lean).
+func (e *Engine) startedLean(t *store.Thread) {
+	if leanChat(t) {
+		_ = e.st.SetSetting("lean:"+t.ID, "1")
+	}
 }
 
 // StopContainer removes a chat's container. Workspace, home and history are kept.
@@ -697,6 +768,10 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 	}
 }
 
+// warmIdleStop is how long a lean chat (a project's orchestrator) stays up unused, so the
+// user's next message doesn't wait for its agent to start (an idle one holds about 600 MB).
+const warmIdleStop = 24 * time.Hour
+
 func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop time.Duration) {
 	if !rt.startMu.TryLock() { // a start is in progress; look again next tick
 		return
@@ -721,6 +796,9 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 	pending, _ := e.st.PendingMail(id)
 	if busy || pending > 0 {
 		return
+	}
+	if idleStop > 0 && e.st.Setting("lean:"+id) == "1" { // started lean: it stays ready for the user
+		idleStop = max(idleStop, warmIdleStop)
 	}
 	if (t.Status == "done" && idleFor > 2*time.Minute) || idleFor > idleStop {
 		e.StopContainer(id)
