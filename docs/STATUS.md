@@ -249,8 +249,10 @@ Worth knowing:
 - Remote machines are Linux x86-64 only (no macOS chats yet). They are verified against a
   simulated second machine on the same computer (`SMOKE_MACHINE=1 scripts/smoke.sh`: every
   check passes with all chats placed there), not yet across two real hosts on a tailnet.
-- Subscription engines (Claude Code, Codex sign-in),
-  Android.
+- Android.
+- Not planned (decided 2026-11-28): running chats on a Claude or ChatGPT subscription
+  (Claude Code / Codex sign-in). It would put a login token in reach of agents, and consumer
+  subscriptions may not be meant for third-party tools. Use API keys or your own model.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
   key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the

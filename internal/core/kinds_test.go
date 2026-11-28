@@ -161,7 +161,7 @@ func TestCompleteAndListPerKind(t *testing.T) {
 			prefix = "/v1beta"
 		}
 		pv := &store.Provider{Kind: kind, BaseURL: srv.URL + prefix, APIKey: "k"}
-		ans, err := complete(ctx, pv, "m1", "sys", "task")
+		ans, _, err := complete(ctx, pv, "m1", "sys", "task")
 		if err != nil || ans != "Fix login" {
 			t.Errorf("%s: %q %v", kind, ans, err)
 		}

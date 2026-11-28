@@ -68,13 +68,15 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if err != nil {
 			return
 		}
-		ans, err := complete(ctx, pv, m.Name,
+		ans, used, err := complete(ctx, pv, m.Name,
 			"You write short titles for tasks. Reply with only the title: 3 to 6 words, sentence case, no quotes, no final full stop.",
 			clip(task, 3000))
 		if err != nil {
 			log.Printf("title for %s: %v", t.ID, err)
 			return
 		}
+		// the chat's to pay, like its own requests
+		e.recordUsage(t, m, used.normalise(kindOf(pv).inputIncludesCached))
 		title := cleanTitle(stripThinking(ans))
 		if len([]rune(title)) < 3 {
 			return
