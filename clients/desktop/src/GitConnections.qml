@@ -135,11 +135,12 @@ ColumnLayout {
                 color: Ui.text
                 font.pixelSize: Ui.fontSmall + 1
                 lineHeight: 1.2
-                text: qsTr("Your browser opens GitHub with a ready-made app. Confirm its name and you're done. The app belongs to your account, is private, has no webhooks, and can only read:")
+                text: qsTr("Your browser opens GitHub with a ready-made app. Confirm its name and you're done. The app belongs to your account, is private, has no webhooks, and asks only for:")
             }
             Repeater {
                 model: [
-                    [qsTr("Contents · read"), qsTr("clone the repositories you allow")],
+                    [qsTr("Contents · read & write"), qsTr("clone the repositories you allow and push the agents' branches when you say so")],
+                    [qsTr("Pull requests · read & write"), qsTr("open pull requests for finished work")],
                     [qsTr("Metadata · read"), qsTr("list those repositories")]
                 ]
                 delegate: RowLayout {
@@ -191,7 +192,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 color: Ui.text
                 font.pixelSize: Ui.fontSmall + 1
-                text: qsTr("Open a project's settings (Ctrl+,) and choose ＋ Add repository. Your GitHub repositories appear there. When Switchboard learns to open pull requests, GitHub will ask you to approve the extra permission.")
+                text: qsTr("Open a project's settings (Ctrl+,) and choose ＋ Add repository. Your GitHub repositories appear there. Agents push and open pull requests only when you ask in your message, or after you approve.")
             }
             RowLayout {
                 spacing: 8
@@ -304,8 +305,9 @@ ColumnLayout {
                 model: [
                     [qsTr("Name"), "Switchboard"],
                     [qsTr("Expiration"), qsTr("up to a year; Switchboard tells you when it stops working")],
-                    ["read_api", qsTr("list your projects")],
-                    ["read_repository", qsTr("clone repositories")]
+                    ["api", qsTr("list your projects and open merge requests")],
+                    ["read_repository", qsTr("clone repositories")],
+                    ["write_repository", qsTr("push the agents' branches when you say so")]
                 ]
                 delegate: RowLayout {
                     required property var modelData
@@ -320,7 +322,7 @@ ColumnLayout {
                 PrimaryButton {
                     text: qsTr("Open GitLab token page  ↗")
                     onClicked: backend.openLink((git.glSelfHosted ? glUrl.text.trim().replace(/\/+$/, "") : "https://gitlab.com")
-                                                + "/-/user_settings/personal_access_tokens?name=Switchboard&scopes=read_api,read_repository")
+                                                + "/-/user_settings/personal_access_tokens?name=Switchboard&scopes=api,read_repository,write_repository")
                 }
                 PrimaryButton { text: qsTr("I have a token"); quiet: true; onClicked: { git.glStep = 3; glToken.forceActiveFocus() } }
             }

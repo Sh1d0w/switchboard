@@ -32,9 +32,27 @@ Sheet {
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
-                Text { Layout.fillWidth: true; text: modelData.body; color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+                readonly property var req: modelData.kind === "approval" ? JSON.parse(modelData.body) : null
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    textFormat: Text.PlainText // agent-written
+                    text: !req ? modelData.body
+                        : req.action === "open_pull_request" ? qsTr("Open a pull request “%1” from %2 in %3").arg(req.title).arg(req.chat_branch).arg(req.repo)
+                        : qsTr("Push %1 of %2%3").arg(req.chat_branch).arg(req.repo).arg(req.branch ? qsTr(" as %1").arg(req.branch) : "")
+                }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: modelData.kind === "approval"
+                    spacing: 8
+                    PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
+                    PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: modelData.kind !== "approval"
                     TextField { id: ans; Layout.fillWidth: true; placeholderText: qsTr("Your answer"); Material.roundedScale: theme.radius; onAccepted: if (text.trim()) backend.answer(modelData.id, text) }
                     PrimaryButton { text: qsTr("Answer"); enabled: ans.text.trim() !== ""; onClicked: backend.answer(modelData.id, ans.text) }
                 }
