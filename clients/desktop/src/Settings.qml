@@ -55,7 +55,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -451,6 +451,39 @@ Sheet {
         onSettingUpChanged: if (settingUp) Qt.callLater(dlg.scrollToEnd)
         visible: dlg.tab === 4
         Layout.fillWidth: true
+    }
+
+    // ===== Chat =====
+    Rectangle {
+        visible: dlg.tab === 5
+        Layout.fillWidth: true
+        implicitHeight: dbg.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        RowLayout {
+            id: dbg
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 12
+            Column {
+                Layout.fillWidth: true
+                spacing: 3
+                Text { textFormat: Text.PlainText; text: qsTr("Show every tool call and thought"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text {
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("For debugging agents. Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; helpers appear as cards with their progress.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+            Switch {
+                checked: backend.showDetails
+                onToggled: backend.showDetails = checked
+            }
+        }
     }
 
     // ===== Git connections =====

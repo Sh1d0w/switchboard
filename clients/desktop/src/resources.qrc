@@ -12,7 +12,7 @@
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
-        <file>TodoBar.qml</file>
+        <file>TodoPanel.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
