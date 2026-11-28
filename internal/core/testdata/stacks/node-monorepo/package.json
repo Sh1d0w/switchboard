@@ -1,0 +1,6 @@
+{
+  "name": "mono",
+  "private": true,
+  "packageManager": "pnpm@9.1.0+sha512.abcdef",
+  "engines": { "node": ">=18" }
+}
