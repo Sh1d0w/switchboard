@@ -403,3 +403,27 @@ func TestChangesTrickyFiles(t *testing.T) {
 		t.Errorf("after reset: %+v", got)
 	}
 }
+
+func TestPruneImagesKeepsCurrentAndForeignTags(t *testing.T) {
+	needDocker(t)
+	ctx := context.Background()
+	repo := "switchboard/p-pjprunetest"
+	keep, old, other := repo+":aaaaaaaaaaaa", repo+":bbbbbbbbbbbb", repo+":custom"
+	base, _, err := newTestEngine(t).EnsureBaseImage(ctx, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{keep, old, other} {
+		if _, err := docker(ctx, "tag", base, tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = docker(ctx, "rmi", keep, old, other) })
+	pruneImages(repo, keep)
+	if imageID(ctx, keep) == "" || imageID(ctx, other) == "" {
+		t.Error("removed an image it should keep")
+	}
+	if imageID(ctx, old) != "" {
+		t.Error("old image kept")
+	}
+}
