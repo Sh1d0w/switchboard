@@ -26,8 +26,8 @@ import (
 // Within a tier one match wins; when several tie, one on the spawning chat's provider
 // wins (the same model through two providers); otherwise it is refused with the
 // candidates, and so is no match at all. Versions are whole words: "opus 5" never
-// matches opus-5.5. A model known not to call tools is never chosen: agents work through
-// tools.
+// matches opus-5.5. Tier 4 takes its winner only when the query names it well enough
+// (namesEnough). Models known not to call tools, and embedding models, never run helpers.
 
 // modelChoice is a model with its provider's name, for matching and messages.
 type modelChoice struct {
@@ -130,21 +130,25 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 	if q == "" {
 		return nil, fmt.Errorf("no model named")
 	}
+	// only models that can run a helper take part; naming another exactly says why not
+	var usable []modelChoice
+	for _, c := range choices {
+		if !c.noTools() && !c.embedding() {
+			usable = append(usable, c)
+		}
+	}
+	unusable := func(c modelChoice) error {
+		if c.embedding() {
+			return fmt.Errorf("%s is an embedding model; it can't run an agent. Pick another model", c.label())
+		}
+		return fmt.Errorf("%s can't call tools, and agents work through tools; pick another model", c.label())
+	}
 	pick := func(matches []modelChoice) (*modelChoice, error) {
-		var usable []modelChoice
-		for _, c := range matches {
-			if !c.noTools() {
-				usable = append(usable, c)
-			}
-		}
-		if len(usable) == 0 {
-			return nil, fmt.Errorf("%s can't call tools, and agents work through tools; pick another model", matches[0].label())
-		}
-		if len(usable) == 1 {
-			return &usable[0], nil
+		if len(matches) == 1 {
+			return &matches[0], nil
 		}
 		var same []modelChoice
-		for _, c := range usable {
+		for _, c := range matches {
 			if c.ProviderID == preferProvider {
 				same = append(same, c)
 			}
@@ -152,28 +156,29 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 		if len(same) == 1 {
 			return &same[0], nil
 		}
-		var names []string
-		for _, c := range usable {
-			names = append(names, c.describe())
-		}
-		sort.Strings(names)
-		return nil, fmt.Errorf("%q could be any of: %s. Pass one of these ids, or a more exact name", q, strings.Join(names, "; "))
+		return nil, fmt.Errorf("%q could be any of: %s. Pass one of these ids, or a more exact name", q, describeAll(matches))
 	}
-	// 1. the exact id
+	// 1. the exact id; 2. the exact name or label
+	var exact, exactUsable []modelChoice
 	for _, c := range choices {
 		if c.ID == q {
-			return pick([]modelChoice{c})
+			if c.noTools() || c.embedding() {
+				return nil, unusable(c)
+			}
+			return &c, nil
 		}
-	}
-	// 2. the exact name or label
-	var matches []modelChoice
-	for _, c := range choices {
 		if strings.EqualFold(c.Name, q) || (c.Caps.Label != "" && strings.EqualFold(c.Caps.Label, q)) {
-			matches = append(matches, c)
+			exact = append(exact, c)
+			if !c.noTools() && !c.embedding() {
+				exactUsable = append(exactUsable, c)
+			}
 		}
 	}
-	if len(matches) > 0 {
-		return pick(matches)
+	if len(exactUsable) > 0 {
+		return pick(exactUsable)
+	}
+	if len(exact) > 0 {
+		return nil, unusable(exact[0])
 	}
 	qw := []string{}
 	for _, w := range modelWords(q) {
@@ -182,10 +187,11 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 		}
 	}
 	if len(qw) == 0 {
-		return nil, noModel(q, choices)
+		return nil, noModel(q, usable)
 	}
 	// 3. the same words as its name, the name's last part, or its label
-	for _, c := range choices {
+	var matches []modelChoice
+	for _, c := range usable {
 		if sameWords(qw, modelWords(c.Name)) || sameWords(qw, modelWords(lastPart(c.Name))) ||
 			sameWords(qw, modelWords(c.Caps.Label)) || sameWords(qw, modelWords(stripVendor(c.Caps.Label))) {
 			matches = append(matches, c)
@@ -195,11 +201,12 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 		return pick(matches)
 	}
 	// 4. every word present; fewest words of its own left over
+	asked := map[string]bool{}
+	for _, w := range qw {
+		asked[w] = true
+	}
 	best := -1
-	for _, c := range choices {
-		if c.embedding() {
-			continue
-		}
+	for _, c := range usable {
 		have := map[string]bool{}
 		for _, s := range []string{c.Name, c.Caps.Label, c.provider} {
 			for _, w := range modelWords(s) {
@@ -212,10 +219,6 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 		}
 		if !all {
 			continue
-		}
-		asked := map[string]bool{}
-		for _, w := range qw {
-			asked[w] = true
 		}
 		extra := 0
 		for _, w := range modelWords(lastPart(c.Name)) {
@@ -230,10 +233,66 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 			matches = append(matches, c)
 		}
 	}
-	if len(matches) > 0 {
-		return pick(matches)
+	if len(matches) == 0 {
+		return nil, noModel(q, usable)
 	}
-	return nil, noModel(q, choices)
+	c, err := pick(matches)
+	if err != nil {
+		return nil, err
+	}
+	// a winner by leftovers alone is taken only when the query says enough about it: a
+	// family and a version ("opus 5.5"), or all but one of its name's words ("inkling
+	// mini"). "pro", "o3", "5", "gpt" or "mini" alone never pick a model.
+	if !namesEnough(qw, *c) {
+		return nil, fmt.Errorf("%q is too vague; did you mean %s? Pass its id or a fuller name", q, describeAll(matches))
+	}
+	return c, nil
+}
+
+func isVersion(w string) bool {
+	return w != "" && strings.Trim(w, "0123456789.") == "" && strings.Trim(w, ".") != ""
+}
+
+// namesEnough: the query's words cover a family word and a version of the model's name,
+// or at least two of its words and all but one.
+func namesEnough(qw []string, c modelChoice) bool {
+	core := modelWords(lastPart(c.Name))
+	in := map[string]bool{}
+	for _, w := range core {
+		in[w] = true
+	}
+	family, version, covered := false, false, 0
+	for _, w := range qw {
+		if !in[w] {
+			continue
+		}
+		covered++
+		if isVersion(w) {
+			version = true
+		} else if len(w) >= 3 {
+			family = true
+		}
+	}
+	return (family && version) || (covered >= 2 && covered >= len(core)-1)
+}
+
+func describeAll(cs []modelChoice) string {
+	var names []string
+	for _, c := range cs {
+		names = append(names, c.describe())
+	}
+	sort.Strings(names)
+	if len(names) > 10 {
+		names = append(names[:10], fmt.Sprintf("and %d more", len(names)-10))
+	}
+	return strings.Join(names, "; ")
+}
+
+func noModel(q string, usable []modelChoice) error {
+	if len(usable) == 0 {
+		return fmt.Errorf("no model matches %q, and none is set up for agents; add one in Settings → Models", q)
+	}
+	return fmt.Errorf("no model matches %q. Models you can use: %s", q, describeAll(usable))
 }
 
 // stripVendor drops OpenRouter's "Vendor: " from a label ("Anthropic: Claude Opus 5.5").
@@ -242,23 +301,6 @@ func stripVendor(label string) string {
 		return rest
 	}
 	return label
-}
-
-func noModel(q string, choices []modelChoice) error {
-	var names []string
-	for _, c := range choices {
-		if !c.noTools() && !c.embedding() {
-			names = append(names, c.describe())
-		}
-	}
-	sort.Strings(names)
-	if len(names) > 15 {
-		names = append(names[:15], fmt.Sprintf("and %d more", len(names)-15))
-	}
-	if len(names) == 0 {
-		return fmt.Errorf("no model matches %q, and none is set up for agents; add one in Settings → Models", q)
-	}
-	return fmt.Errorf("no model matches %q. Models you can use: %s", q, strings.Join(names, "; "))
 }
 
 // modelChoices are every model set up, with their providers' names.
@@ -287,7 +329,7 @@ func (e *Engine) spawnModel(parent *store.Thread, requested string) (string, err
 	return e.resolveForChat(parent, requested)
 }
 
-// resolveForChat resolves a model named for a chat (a helper, or a switch); a tie between providers
+// resolveForChat resolves a model named for a helper of this chat; a tie between providers
 // goes to that chat's own provider.
 func (e *Engine) resolveForChat(parent *store.Thread, query string) (string, error) {
 	prefer := ""
@@ -301,16 +343,20 @@ func (e *Engine) resolveForChat(parent *store.Thread, query string) (string, err
 	return m.ID, nil
 }
 
-// modelName is how a model is named to agents: its label and name.
+// modelName is how a model is named to agents: its label, name and price.
 func (e *Engine) modelName(id string) string {
 	m, err := e.st.Model(id)
 	if err != nil {
 		return id
 	}
+	name := m.Name
 	if m.Caps.Label != "" && !strings.EqualFold(m.Caps.Label, m.Name) {
-		return m.Caps.Label + " (" + m.Name + ")"
+		name = m.Caps.Label + " (" + m.Name + ")"
 	}
-	return m.Name
+	if p := modelPrice(*m); p != "" {
+		name += ", " + p + " in/out"
+	}
+	return name
 }
 
 const maxHelperModels = 12
@@ -348,7 +394,7 @@ func (e *Engine) helperModelsSection(own string) string {
 	b.WriteString("\n\n## Models you can give helpers\n\nA helper runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works).\n\n")
 	for i, c := range list {
 		if i == maxHelperModels {
-			fmt.Fprintf(&b, "- …and %d more (pass the exact id)\n", len(list)-i)
+			fmt.Fprintf(&b, "- …and %d more: pass a name or id; if it fits several models or none, the error lists them\n", len(list)-i)
 			break
 		}
 		id := c.Name
@@ -365,9 +411,9 @@ func (e *Engine) helperModelsSection(own string) string {
 		if ctx, known := c.Caps.ContextLimit(); known {
 			what = append(what, shortTokens(ctx)+" context")
 		}
-		switch {
-		case c.Caps.PriceIn > 0 || c.Caps.PriceOut > 0:
-			what = append(what, fmt.Sprintf("$%s/$%s per M tokens in/out", shortPrice(c.Caps.PriceIn), shortPrice(c.Caps.PriceOut)))
+		switch price := modelPrice(c.Model); {
+		case price != "":
+			what = append(what, price+" in/out")
 		case kindOfProvider[c.ProviderID] == KindCompatible:
 			what = append(what, "self-hosted")
 		}
@@ -385,6 +431,14 @@ func (e *Engine) helperModelsSection(own string) string {
 		b.WriteString(line + "\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// modelPrice is a model's price for people and agents ("$4/$20 per M tokens"), "" when unknown.
+func modelPrice(m store.Model) string {
+	if m.Caps.PriceIn <= 0 && m.Caps.PriceOut <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("$%s/$%s per M tokens", shortPrice(m.Caps.PriceIn), shortPrice(m.Caps.PriceOut))
 }
 
 func shortTokens(n int) string {

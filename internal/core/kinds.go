@@ -33,9 +33,6 @@ type providerKind struct {
 	headers func(h http.Header)
 	// the vendor reports each request's cost in its usage (OpenRouter's usage.cost, USD)
 	reportsCost bool
-	// curated: the vendor lists hundreds of models; only the ones the user enables are
-	// kept as models (the rest stay in the catalog, see Catalog)
-	curated bool
 }
 
 const (
@@ -68,7 +65,7 @@ var kinds = map[string]providerKind{
 	KindOpenRouter: {
 		npm: "@openrouter/ai-sdk-provider", baseURL: "https://openrouter.ai/api/v1", prefix: "/v1",
 		routes: regexp.MustCompile(`^(POST /chat/completions|GET /models(/[^/]+)?)$`),
-		auth:   bearer, inputIncludesCached: true, headers: openRouterHeaders, reportsCost: true, curated: true,
+		auth:   bearer, inputIncludesCached: true, headers: openRouterHeaders, reportsCost: true,
 	},
 	KindGoogle: {
 		npm: "@ai-sdk/google", baseURL: "https://generativelanguage.googleapis.com/v1beta", prefix: "/v1beta",
@@ -135,6 +132,10 @@ func NormalizeProvider(kind, baseURL, key string) (string, string, error) {
 	if baseURL == "" {
 		baseURL = k.baseURL
 	}
+	if kind == KindOpenRouter && strings.TrimRight(baseURL, "/") != k.baseURL {
+		// its key comes from a sign-in: it may only ever be sent to OpenRouter
+		return "", "", fmt.Errorf("OpenRouter's address is fixed (%s)", k.baseURL)
+	}
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", "", fmt.Errorf("an http(s) base URL is required, e.g. http://localhost:8000/v1")
@@ -146,6 +147,20 @@ func NormalizeProvider(kind, baseURL, key string) (string, string, error) {
 		return "", "", fmt.Errorf("a %s base URL ends in %s, like %s", kind, k.prefix, k.baseURL)
 	}
 	return kind, strings.TrimRight(baseURL, "/"), nil
+}
+
+// AtVendor is nil when a vendor provider is at its vendor's own address, the only place a
+// new key may be sent to (a replaced key, an account's key). Self-hosted providers are the
+// user's own servers: anything goes.
+func AtVendor(pv *store.Provider) error {
+	k, ok := kinds[pv.Kind]
+	if !ok || pv.Kind == KindCompatible {
+		return nil
+	}
+	if strings.TrimRight(pv.BaseURL, "/") != k.baseURL {
+		return fmt.Errorf("%s isn't at %s's own address (%s), so its key can't be replaced; add it again instead", pv.Name, pv.Kind, k.baseURL)
+	}
+	return nil
 }
 
 // ---------- Switchboard's own calls ----------
@@ -166,7 +181,7 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 			}
 			vision, thinking := m.Capabilities.ImageInput.Supported, m.Capabilities.Thinking.Supported
 			names = append(names, m.ID)
-			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: m.DisplayName}
+			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: cleanLabel(m.DisplayName, 80)}
 		}
 		if err := iter.Err(); err != nil {
 			return nil, nil, err

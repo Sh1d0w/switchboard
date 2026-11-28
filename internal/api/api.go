@@ -88,7 +88,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
-		if err := core.CheckProviderKey(r.Context(), p.Kind, p.BaseURL, strings.TrimSpace(req.APIKey)); err != nil {
+		if err := core.CheckProviderKey(r.Context(), p, strings.TrimSpace(req.APIKey)); err != nil {
 			return err
 		}
 		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
@@ -142,11 +142,11 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		u, state, err := a.e.StartOpenRouterAuth(req.CallbackURL)
+		u, nonce, callback, err := a.e.StartOpenRouterAuth(req.CallbackURL)
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]string{"url": u, "state": state})
+		writeJSON(w, 200, map[string]string{"url": u, "state": nonce, "callback_url": callback})
 		return nil
 	})
 	h("DELETE /api/v1/openrouter/auth/{state}", func(w http.ResponseWriter, r *http.Request) error {
@@ -867,8 +867,10 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := core.CheckProviderKey(r.Context(), kind, base, strings.TrimSpace(req.APIKey)); err != nil {
-		return err
+	if kind == core.KindOpenRouter { // (a new vendor provider may name its own address; this one can't)
+		if err := core.CheckProviderKey(r.Context(), &store.Provider{Name: req.Name, Kind: kind, BaseURL: base}, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
 	}
 	p, err := a.st.CreateProvider(req.Name, kind, base, strings.TrimSpace(req.APIKey))
 	if err != nil {

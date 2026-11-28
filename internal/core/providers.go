@@ -48,7 +48,7 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return b, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))
+		return b, &httpError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))}
 	}
 	return b, nil
 }
@@ -63,7 +63,7 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	if err != nil {
 		return nil, err
 	}
-	if kindOf(pv).curated { // only the models the user enabled (and the vendor still has)
+	if pv.Kind == KindOpenRouter { // only the models the user enabled (and the vendor still has)
 		listed := map[string]bool{}
 		for _, n := range names {
 			listed[n] = true

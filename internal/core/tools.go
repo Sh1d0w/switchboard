@@ -522,8 +522,12 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 	}
 	e.autoTitle(child, task)
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
+	price := ""
+	if m, err := e.st.Model(modelID); err == nil {
+		price = modelPrice(*m) // the helper card shows it
+	}
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
-		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}}, false)
+		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price}, false)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
