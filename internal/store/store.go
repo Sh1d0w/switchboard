@@ -80,7 +80,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
-		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status IN ('done','stopped')`},
+		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
 }
 
 type Store struct {
@@ -98,19 +98,32 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
 	for _, m := range migrations {
-		if _, err := db.Exec(m.add); err != nil {
-			if strings.Contains(err.Error(), "duplicate column") {
-				continue // already applied
-			}
-			return nil, fmt.Errorf("migration %q: %w", m.add, err)
-		}
-		if m.then != "" {
-			if _, err := db.Exec(m.then); err != nil {
-				return nil, fmt.Errorf("migration %q: %w", m.then, err)
-			}
+		if err := migrate(db, m.add, m.then); err != nil {
+			return nil, err
 		}
 	}
 	return &Store{db: db}, nil
+}
+
+// migrate applies one migration and its follow-up in a single transaction.
+func migrate(db *sql.DB, add, then string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(add); err != nil {
+		if strings.Contains(err.Error(), "duplicate column") {
+			return nil // already applied
+		}
+		return fmt.Errorf("migration %q: %w", add, err)
+	}
+	if then != "" {
+		if _, err := tx.Exec(then); err != nil {
+			return fmt.Errorf("migration %q: %w", then, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -759,6 +772,38 @@ func (s *Store) RequeueMail(threadID string) error {
 }
 
 // PendingMail counts messages not yet confirmed (pending or in flight).
+// PendingMailCounts is PendingMail for every chat that has any, in one query.
+func (s *Store) PendingMailCounts() (map[string]int, error) {
+	rows, err := s.db.Query(`SELECT thread_id, COUNT(*) FROM mailbox WHERE delivered IN (0, ?) GROUP BY thread_id`, mailInFlight)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
+// SetTitleIf renames a chat only if its title is still old (a generated title never
+// replaces one set meanwhile).
+func (s *Store) SetTitleIf(id, old, title string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE threads SET title=?, updated=? WHERE id=? AND title=?`, title, now(), id, old)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (s *Store) PendingMail(threadID string) (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered IN (0, ?)`, threadID, mailInFlight).Scan(&n)

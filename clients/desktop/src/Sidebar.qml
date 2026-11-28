@@ -76,17 +76,14 @@ Rectangle {
                 required property string projectId
                 required property string threadId
                 required property string title
-                required property string state
+                required property string agentState
                 required property int depth
                 required property bool unread
                 required property int attention
                 required property int count
                 required property int working
                 required property bool expanded
-                required property bool hidden
                 width: list.width
-                height: hidden ? 0 : implicitHeight
-                visible: !hidden
                 sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow })[rowType]
             }
         }
@@ -156,7 +153,8 @@ Rectangle {
                         Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                     }
                     HoverHandler { id: chevHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: backend.toggleProject(r.projectId) }
+                    // takes the tap, so the row's own handler doesn't also open the project
+                    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: backend.toggleProject(r.projectId) }
                 }
                 Rectangle { // monogram
                     implicitWidth: 22; implicitHeight: 22
@@ -173,6 +171,7 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: r.title
+                    textFormat: Text.PlainText
                     color: current ? Ui.strong : Ui.text
                     font.pixelSize: Ui.fontBody
                     font.weight: current || r.unread ? Font.DemiBold : Font.Normal
@@ -191,7 +190,7 @@ Rectangle {
                     StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
                     Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
                 }
-                AgentState { visible: r.working === 0 && r.attention === 0; state: r.state; compact: true }
+                AgentState { visible: r.working === 0 && r.attention === 0; agentState: r.agentState; compact: true }
             }
             HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
             TapHandler {
@@ -224,7 +223,7 @@ Rectangle {
                 anchors.leftMargin: 22 + 12 + Math.max(0, r.depth - 1) * 14
                 anchors.rightMargin: 8
                 spacing: 8
-                AgentState { state: r.state; compact: true }
+                AgentState { agentState: r.agentState; compact: true }
                 Text {
                     Layout.fillWidth: true
                     text: r.title
@@ -234,9 +233,9 @@ Rectangle {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
-                AgentState { visible: !aHover.hovered; wordOnly: true; state: r.state; opacity: isArchived ? 0.7 : 1 }
+                AgentState { visible: !aHover.hovered || r.agentState === "working" || r.agentState === "needs"; wordOnly: true; agentState: r.agentState; opacity: isArchived ? 0.7 : 1 }
                 IconButton {
-                    visible: aHover.hovered
+                    visible: aHover.hovered && r.agentState !== "working" && r.agentState !== "needs"
                     implicitWidth: 22; implicitHeight: 22
                     glyph: isArchived ? "↺" : "⌄"
                     tip: isArchived ? qsTr("Restore from archive") : qsTr("Archive")
@@ -246,7 +245,7 @@ Rectangle {
             HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.selectThread(r.threadId) }
             ToolTip.visible: aHover.hovered && r.title.length > 28
-            ToolTip.text: r.title
+            ToolTip.text: r.title.replace(/[<>&]/g, "") // titles are plain text
             ToolTip.delay: 600
         }
     }

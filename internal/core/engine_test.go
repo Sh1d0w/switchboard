@@ -137,3 +137,12 @@ func TestMemoryEditAndDelete(t *testing.T) {
 		t.Errorf("second delete: %v", err)
 	}
 }
+
+func TestTitlesArePlainText(t *testing.T) {
+	if got := cleanTitle(stripThinking("<think>hmm</think>\n<b>Fix</b> login")); got != "bFix/b login" {
+		t.Errorf("got %q", got)
+	}
+	if got := fallbackTitle("dev", "<img src=x> go"); strings.ContainsAny(got, "<>") {
+		t.Errorf("got %q", got)
+	}
+}

@@ -4,7 +4,7 @@ import QtQuick
 //   working ● (pulsing)   needs you ◆   queued ◌   idle ○   done ✓   stopped ■   error ✕
 Row {
     id: s
-    property string state: "idle"
+    property string agentState: "idle"
     property bool compact: false // symbol only
     property bool wordOnly: false
     spacing: 5
@@ -18,18 +18,18 @@ Row {
         anchors.verticalCenter: parent.verticalCenter
         StatusLamp {
             anchors.centerIn: parent
-            visible: s.state === "working" || s.state === "starting"
+            visible: s.agentState === "working" || s.agentState === "starting"
             status: "running"
         }
         Text {
             anchors.centerIn: parent
-            visible: !(s.state === "working" || s.state === "starting")
-            text: ({ needs: "◆", queued: "◌", idle: "○", done: "✓", stopped: "■", error: "✕" })[s.state] || "○"
+            visible: !(s.agentState === "working" || s.agentState === "starting")
+            text: ({ needs: "◆", queued: "◌", idle: "○", done: "✓", stopped: "■", error: "✕" })[s.agentState] || "○"
             color: s.tint
-            font.pixelSize: s.state === "stopped" ? 8 : 11
-            font.bold: s.state === "needs" || s.state === "done"
+            font.pixelSize: s.agentState === "stopped" ? 8 : 11
+            font.bold: s.agentState === "needs" || s.agentState === "done"
             SequentialAnimation on opacity { // needs-you gently blinks until handled
-                running: s.state === "needs"
+                running: s.agentState === "needs"
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.35; duration: 700; easing.type: Easing.InOutQuad }
                 NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutQuad }
@@ -42,6 +42,6 @@ Row {
         text: s.word
         color: s.tint
         font.pixelSize: Ui.fontSmall - 1
-        font.weight: s.state === "needs" || s.state === "working" ? Font.DemiBold : Font.Normal
+        font.weight: s.agentState === "needs" || s.agentState === "working" ? Font.DemiBold : Font.Normal
     }
 }

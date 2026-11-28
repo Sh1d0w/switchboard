@@ -1,6 +1,8 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QtTest>
 
 #include "chatmodel.h"
@@ -32,8 +34,23 @@ private slots:
     void markdownNeverLoadsRemoteImages() {
         Theme theme(QDir::tempPath() + "/sb-no-theme");
         Markdown md(&theme);
-        const QString html = md.render("![x](https://evil.example/t.png) and <img src=\"https://evil.example/u.png\">", 14);
+        const QString html = md.render("![x](https://evil.example/t.png) ![r][ref] ![a [b] c](http://e.example/n.png) "
+                                       "<img src=\"https://evil.example/u.png\"> <table background=\"http://e.example/b\">\n\n"
+                                       "```\n![kept](as-code)\n```\n\n[ref]: http://evil.example/r.png\n",
+                                       14);
         QVERIFY(!html.contains("<img", Qt::CaseInsensitive));
+        QVERIFY(!html.contains("background=\"http", Qt::CaseInsensitive)); // shown as text, not markup
+        QVERIFY(html.contains("href=\"https://evil.example/t.png\""));
+        QVERIFY(html.contains("![kept](as-code)")); // code is left alone
+    }
+
+    void markdownHeadingsUsePixelSizes() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QTextDocument doc;
+        doc.setHtml(md.render("# One\n\n## Two\n\nbody", 14));
+        QCOMPARE(doc.begin().begin().fragment().charFormat().intProperty(QTextFormat::FontPixelSize), 21);
+        QCOMPARE(doc.begin().next().begin().fragment().charFormat().intProperty(QTextFormat::FontPixelSize), 18);
     }
 
     void deltasStreamIntoOneRow() {
@@ -93,27 +110,33 @@ private slots:
 
     void threadModelUpdatesRowsInPlace() {
         ThreadModel m;
-        auto row = [](const char *id, const char *state, bool hidden = false) {
-            return QVariantMap{{"key", QString("t:") + id}, {"threadId", id}, {"state", state}, {"hidden", hidden}};
+        auto row = [](const char *key, const char *state = "idle") {
+            return QVariantMap{{"key", key}, {"threadId", key}, {"agentState", state}};
         };
-        m.update({row("a", "idle"), row("b", "idle")});
+        m.update({row("p"), row("a"), row("b")});
         QSignalSpy reset(&m, &QAbstractItemModel::modelReset);
         QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
         QSignalSpy inserted(&m, &QAbstractItemModel::rowsInserted);
         QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
-        m.update({row("a", "working"), row("b", "idle")}); // state change: one row signalled
-        QCOMPARE(reset.count(), 0);
+        m.update({row("p"), row("a", "working"), row("b")}); // a state change: one row signalled
         QCOMPARE(changed.count(), 1);
-        m.update({row("a", "working"), row("c", "idle"), row("b", "idle")}); // a helper appears
+        QCOMPARE(m.data(m.index(1), ThreadModel::StateRole).toString(), QString("working"));
+        m.update({row("p"), row("a", "working"), row("c"), row("b")}); // a helper appears
         QCOMPARE(inserted.count(), 1);
-        QCOMPARE(m.rowCount(), 3);
-        QCOMPARE(m.data(m.index(1), ThreadModel::IdRole).toString(), QString("c"));
-        m.update({row("a", "working"), row("b", "idle")}); // ...and is archived away
+        QCOMPARE(m.data(m.index(2), ThreadModel::IdRole).toString(), QString("c"));
+        // a helper moves to the archive (new key) while the archive opens: removes and inserts
+        m.update({row("p"), row("a", "working"), row("b"), row("archive"), row("search"), row("x:c")});
         QCOMPARE(removed.count(), 1);
-        m.update({row("a", "working"), row("b", "idle", true)}); // filtered by the archive search
+        QCOMPARE(inserted.count(), 4);
+        m.update({row("p")}); // the project collapses
+        QCOMPARE(removed.count(), 6);
         QCOMPARE(reset.count(), 0);
-        QCOMPARE(m.data(m.index(1), ThreadModel::HiddenRole).toBool(), true);
+        QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
+        m.update({row("b"), row("a")});
+        m.update({row("a"), row("b")}); // only a real reorder resets
+        QCOMPARE(reset.count(), 1);
+        QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
     }
 
     void endStreamingClearsCaret() {

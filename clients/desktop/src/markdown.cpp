@@ -3,7 +3,8 @@
 #include <QColor>
 #include <QFont>
 #include <QFontDatabase>
-#include <QRegularExpression>
+#include <QList>
+#include <QUrl>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -16,16 +17,14 @@ static bool isCodeBlock(const QTextBlock &b) {
 }
 
 QString Markdown::render(const QString &markdown, int px) const {
-    // Agent-written markdown may embed images from anywhere: show them as links instead.
-    static const QRegularExpression image(R"(!\[([^\]]*)\]\(([^)]*)\))");
-    QString md = markdown;
-    md.replace(image, QStringLiteral("[▣ \\1](\\2)"));
-
+    // Agent-written markdown is untrusted: raw HTML is not interpreted, and images (in any
+    // markdown form) become links below, so rendering never loads anything.
     QTextDocument doc;
     QFont base;
     base.setPixelSize(px);
     doc.setDefaultFont(base);
-    doc.setMarkdown(md, QTextDocument::MarkdownDialectGitHub);
+    doc.setMarkdown(markdown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub | QTextDocument::MarkdownNoHTML));
+    QList<QPair<int, QString>> images; // position, source
 
     const QColor text(m_theme->foreground()), strong(m_theme->strong()), accent(m_theme->accent()),
         link(m_theme->cyan()), sunken(m_theme->sunken());
@@ -67,15 +66,19 @@ QString Markdown::render(const QString &markdown, int px) const {
             if (!frag.isValid())
                 continue;
             QTextCharFormat cf = frag.charFormat();
+            if (cf.isImageFormat()) {
+                images.append({frag.position(), cf.toImageFormat().name()});
+                continue;
+            }
             if (code) {
                 cf.setFont(mono);
                 cf.setForeground(strong);
             } else if (heading > 0) {
-                cf.setFontPointSize(-1);
-                QFont h = base;
-                h.setPixelSize(heading == 1 ? px + 7 : heading == 2 ? px + 4 : px + 2);
-                h.setWeight(QFont::DemiBold);
-                cf.setFont(h);
+                // The importer sizes headings relatively; replace that with a pixel size.
+                cf.clearProperty(QTextFormat::FontPointSize);
+                cf.clearProperty(QTextFormat::FontSizeAdjustment);
+                cf.setProperty(QTextFormat::FontPixelSize, heading == 1 ? px + 7 : heading == 2 ? px + 4 : px + 2);
+                cf.setFontWeight(QFont::DemiBold);
                 cf.setForeground(strong);
             } else if (cf.fontFixedPitch() || cf.font().fixedPitch()) {
                 cf.setFont(mono);
@@ -86,8 +89,6 @@ QString Markdown::render(const QString &markdown, int px) const {
                 cf.setFontUnderline(false);
             } else if (cf.fontWeight() >= QFont::DemiBold) {
                 cf.setForeground(strong);
-            } else if (cf.fontItalic()) {
-                cf.setForeground(text);
             } else {
                 cf.setForeground(text);
             }
@@ -95,6 +96,17 @@ QString Markdown::render(const QString &markdown, int px) const {
             cur.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
             cur.setCharFormat(cf);
         }
+    }
+    // Images become links to their source (back to front, so positions stay valid).
+    for (auto it = images.crbegin(); it != images.crend(); ++it) {
+        QTextCharFormat lf;
+        lf.setAnchor(true);
+        lf.setAnchorHref(it->second);
+        lf.setForeground(link);
+        const QString name = QUrl(it->second).fileName();
+        cur.setPosition(it->first);
+        cur.setPosition(it->first + 1, QTextCursor::KeepAnchor);
+        cur.insertText(QStringLiteral("▣ ") + (name.isEmpty() ? QObject::tr("image") : name), lf);
     }
     return doc.toHtml();
 }

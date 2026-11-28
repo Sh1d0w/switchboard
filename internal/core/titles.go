@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 	"time"
 	"unicode"
@@ -21,7 +22,17 @@ func fallbackTitle(role, task string) string {
 	if t == "" {
 		return role
 	}
-	return clip(role+": "+t, 60)
+	return plainTitle(clip(role+": "+t, 60))
+}
+
+// plainTitle drops markup characters and control characters: titles are plain text.
+func plainTitle(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '<' || r == '>' || unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func clip(s string, n int) string {
@@ -40,13 +51,7 @@ func cleanTitle(s string) string {
 		s = s[:i]
 	}
 	s = strings.TrimPrefix(s, "Title:")
-	s = strings.Trim(s, " \"'`*#_.")
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
+	s = strings.Trim(plainTitle(s), " \"'`*#_.")
 	return clip(strings.TrimSpace(s), 60)
 }
 
@@ -74,6 +79,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			},
 		})
 		if err != nil {
+			log.Printf("title for %s: %v", t.ID, err)
 			return
 		}
 		var r struct {
@@ -86,17 +92,25 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if json.Unmarshal(b, &r) != nil || len(r.Choices) == 0 {
 			return
 		}
-		title := cleanTitle(r.Choices[0].Message.Content)
+		title := cleanTitle(stripThinking(r.Choices[0].Message.Content))
 		if len([]rune(title)) < 3 {
 			return
 		}
-		if err := e.st.SetThreadField(t.ID, "title", title); err != nil {
+		if changed, err := e.st.SetTitleIf(t.ID, t.Title, title); err != nil || !changed {
 			return
 		}
 		if cur, err := e.st.Thread(t.ID); err == nil {
 			e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
 		}
 	}()
+}
+
+// stripThinking drops a <think>…</think> block some models put before their answer.
+func stripThinking(s string) string {
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		return s[i+len("</think>"):]
+	}
+	return s
 }
 
 // SetArchived files a chat away (or brings it back) and tells clients.
