@@ -161,24 +161,35 @@ func matchArtifact(title, content, kind string, words []string) (string, bool) {
 }
 
 var (
-	tagRe   = regexp.MustCompile(`(?s)<script.*?</script>|<style.*?</style>|<[^>]*>`)
-	spaceRe = regexp.MustCompile(`\s+`)
+	tagRe     = regexp.MustCompile(`(?is)<head.*?</head>|<script.*?</script>|<style.*?</style>|<[^>]*>`)
+	spaceRe   = regexp.MustCompile(`\s+`)
+	headingRe = regexp.MustCompile(`(^|\n)\s*#{1,6}\s+`)
 )
 
-// firstLine is an artifact's first line of text: markdown heading marks and HTML tags
-// removed, at most 160 characters.
+// firstLine is an artifact's first line of text, preferring prose to headings (a title
+// usually repeats the first heading): markdown marks and HTML tags removed, at most 160
+// characters.
 func firstLine(content, kind string) string {
 	if kind == "html" {
 		content = tagRe.ReplaceAllString(content, "\n")
 	}
+	heading := ""
 	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>*- "))
-		if line == "" || line == "```" || strings.HasPrefix(line, "```") && len(line) < 16 {
+		line = strings.TrimSpace(line)
+		isHeading := strings.HasPrefix(line, "#")
+		line = strings.TrimSpace(strings.TrimLeft(line, "#>*- "))
+		if line == "" || strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			continue
+		}
+		if isHeading && kind != "code" {
+			if heading == "" {
+				heading = line
+			}
 			continue
 		}
 		return clip(spaceRe.ReplaceAllString(line, " "), 160)
 	}
-	return ""
+	return clip(heading, 160)
 }
 
 // around cuts text to the characters around byte offset at, on rune boundaries, with its
@@ -194,7 +205,7 @@ func around(text string, at, before, after int) string {
 		_, size := utf8.DecodeRuneInString(text[end:])
 		end += size
 	}
-	out := strings.TrimSpace(spaceRe.ReplaceAllString(text[start:end], " "))
+	out := strings.TrimSpace(spaceRe.ReplaceAllString(headingRe.ReplaceAllString(text[start:end], "$1"), " "))
 	if start > 0 {
 		out = "…" + out
 	}
