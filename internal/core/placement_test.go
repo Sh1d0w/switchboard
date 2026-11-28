@@ -81,6 +81,9 @@ func TestScoreCandidates(t *testing.T) {
 			[]placeCandidate{cand("a", idle()), cand("b", idle()), cand("busy", sample(0.9, 7, 8, 4, 32, 400, 500))}, "a", false, "(tied with b): CPU"},
 		{"a tie otherwise goes to the first listed (the oldest)",
 			[]placeCandidate{cand("mc_1", idle()), cand("mc_2", idle())}, "mc_1", false, ""},
+		{"chats on their way lower the score, not below the memory floor",
+			[]placeCandidate{cand("a", sample(0, 0, 8, 2, 32, 400, 500), func(c *placeCandidate) { c.Unsampled = 3 }),
+				cand("b", sample(0.9, 7, 8, 1.5, 32, 400, 500))}, "a", false, ""},
 		{"placements not sampled yet count as busy cores",
 			[]placeCandidate{cand("small", sample(0, 0, 2, 6, 8, 400, 500), func(c *placeCandidate) { c.Unsampled = 2 }),
 				cand("big", sample(0.2, 2, 16, 20, 32, 400, 500))}, "big", false, ""},
@@ -382,5 +385,33 @@ func TestMachinePrice(t *testing.T) {
 		if e.UpdateMachine(m) == nil {
 			t.Fatalf("price %v accepted", bad)
 		}
+	}
+}
+
+func TestReservationsFollowTheStart(t *testing.T) {
+	f, ids := newPool(t, map[string]*HostUsage{"a": hostUsage(0.05, 8, 28, 300), "b": hostUsage(0.05, 8, 28, 300)}, nil)
+	e := f.e
+	p := f.project(t)
+	slow, failed := f.chat(t, p), f.chat(t, p)
+	long := time.Now().Add(-5 * time.Minute) // past reserveFor
+	e.place.mu.Lock()
+	e.place.reserved = map[string]reservation{slow.ID: {ids["a"], long}, failed.ID: {ids["a"], time.Now()}}
+	e.place.mu.Unlock()
+	e.setStatus(slow, "starting") // building its image
+	e.setStatus(failed, "error")
+	now := time.Now()
+	if !e.place.reserved[slow.ID].pending(e, slow.ID, now) {
+		t.Fatal("a chat still starting after 5 minutes isn't pending")
+	}
+	if e.place.reserved[failed.ID].pending(e, failed.ID, now) {
+		t.Fatal("a failed start still counts")
+	}
+	e.setStatus(slow, "error")
+	e.place.mu.Lock()
+	e.pruneReservations(now)
+	n := len(e.place.reserved)
+	e.place.mu.Unlock()
+	if n != 1 { // the failed one is fresh: kept, but not pending
+		t.Fatalf("%d reservations left", n)
 	}
 }
