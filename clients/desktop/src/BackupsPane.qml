@@ -127,11 +127,11 @@ ColumnLayout {
             text: qsTr("Create a bucket and an access key that can list, read, write and delete in it. Backups are encrypted here before they leave, so the storage never sees what's in them.")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
-        StorageFields { id: storage; Layout.fillWidth: true; secretSaved: pane.s.configured && pane.mode === "change"; onSubmitted: pane.test() }
-        FieldLabel { visible: pane.mode === "change" && pane.s.key_saved; text: qsTr("Current backup key") }
+        StorageFields { id: storage; Layout.fillWidth: true; secretSaved: !!pane.s.configured && pane.mode === "change"; onSubmitted: pane.test() }
+        FieldLabel { visible: pane.mode === "change" && !!pane.s.key_saved; text: qsTr("Current backup key") }
         Field {
             id: currentKey
-            visible: pane.mode === "change" && pane.s.key_saved
+            visible: pane.mode === "change" && !!pane.s.key_saved
             Layout.fillWidth: true
             echoMode: TextInput.Password
             font.family: Ui.mono
@@ -139,7 +139,7 @@ ColumnLayout {
         }
         Text {
             textFormat: Text.PlainText
-            visible: pane.mode === "change" && pane.s.key_saved
+            visible: pane.mode === "change" && !!pane.s.key_saved
             Layout.fillWidth: true
             text: qsTr("Backups hold every secret on this server, so sending them somewhere else needs the key: anyone who can reach this server could otherwise redirect them.")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
@@ -226,7 +226,7 @@ ColumnLayout {
 
     // ===== set up: state, schedule, destination, the backups =====
     ColumnLayout {
-        visible: pane.s.configured && pane.s.key_saved && pane.mode === ""
+        visible: !!pane.s.configured && !!pane.s.key_saved && pane.mode === ""
         Layout.fillWidth: true
         spacing: 12
 
@@ -291,14 +291,14 @@ ColumnLayout {
                 RowLayout {
                     spacing: 8
                     PrimaryButton {
-                        visible: pane.s.enabled
+                        visible: !!pane.s.enabled
                         text: qsTr("Back up now"); icon: "cloud-upload"
                         busy: pane.running && pane.job.kind === "backup"
                         enabled: !pane.running
                         onClicked: backend.request("POST", "/backup/run", null, (e) => { pane.err = e || ""; backend.loadBackup() })
                     }
                     PrimaryButton {
-                        visible: pane.s.paused
+                        visible: !!pane.s.paused
                         text: qsTr("Resume backups"); quiet: true
                         onClicked: pane.enable(true)
                     }
@@ -308,7 +308,7 @@ ColumnLayout {
                         onClicked: pane.enable(true)
                     }
                     PrimaryButton {
-                        visible: pane.s.enabled
+                        visible: !!pane.s.enabled
                         text: qsTr("Turn off"); quiet: true; flat: true
                         onClicked: pane.enable(false)
                     }
@@ -318,7 +318,7 @@ ColumnLayout {
 
         // schedule
         RowLayout {
-            visible: pane.s.enabled
+            visible: !!pane.s.enabled
             Layout.fillWidth: true
             spacing: 10
             Switch { padding: 0; checked: !!pane.s.daily; onToggled: pane.schedule({ daily: checked }) }
@@ -451,7 +451,7 @@ ColumnLayout {
         spacing: 6
         Repeater {
             model: [
-                { icon: "check", tone: Ui.ok, text: qsTr("In a backup: projects, chats and their transcripts, memory with its history, artifacts, attachments, every chat's committed branch, settings, model keys, Git connections, schedules, machines and usage.") },
+                { icon: "check", tone: Ui.ok, text: qsTr("In a backup: projects, chats and their transcripts, memory with its history, artifacts, attachments, every chat's committed branch, settings, model keys, Git connections, automations, machines and usage.") },
                 { icon: "info", tone: Ui.muted, text: qsTr("Not in it: work a running chat hasn't committed yet, and project images (they rebuild from each project's bootstrap).") },
                 { icon: "lock", tone: Ui.muted, text: qsTr("Encrypted (AES-256) on this server before upload. It holds all your secrets: keep the key safe.") }
             ]

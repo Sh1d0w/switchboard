@@ -15,7 +15,7 @@ control plane, and a backup keeps it. That means:
 - provider keys and secrets, and Git connections;
 - every chat's published branch and the branches nobody pushed yet, in the shared
   repositories;
-- schedules and machine enrolments.
+- automations and machine enrolments.
 
 The full reference, with the format, what is left out and why, and the security model, is
 [Backups and disaster recovery](../../disaster-recovery.md).
