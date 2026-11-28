@@ -379,6 +379,10 @@ func TestRunFollowsItsChat(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.statusChanged(th.ID, "starting")
+		e.statusChanged(th.ID, "idle") // its container is up; its turn hasn't begun
+		if r, _ := e.st.Run(run.ID); r.Status != "starting" {
+			t.Errorf("%s: %s before its turn began", c.name, r.Status)
+		}
 		e.statusChanged(th.ID, "running")
 		if r, _ := e.st.Run(run.ID); r.Status != "running" {
 			t.Errorf("%s: %s, want running", c.name, r.Status)
