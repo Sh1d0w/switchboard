@@ -348,12 +348,12 @@ func (e *Engine) relaySummary(t *store.Thread, summary string) {
 }
 
 func reviewSummary(helper string, n int, files []string) string {
-	what := "1 review comment"
+	what, them := "1 review comment", "it"
 	if n != 1 {
-		what = fmt.Sprintf("%d review comments", n)
+		what, them = fmt.Sprintf("%d review comments", n), "them"
 	}
-	return fmt.Sprintf("[Switchboard] The user sent %s to your helper %s on %s. That helper has them and is addressing them; nothing to do unless it affects other work.",
-		what, helper, strings.Join(files, ", "))
+	return fmt.Sprintf("[Switchboard] The user sent %s to your helper %s on %s. That helper has %s and is addressing %s; nothing to do unless it affects other work.",
+		what, helper, strings.Join(files, ", "), them, them)
 }
 
 // reviewFiles names the files a review is on (a few; then how many more).
