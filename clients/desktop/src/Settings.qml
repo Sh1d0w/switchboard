@@ -48,15 +48,22 @@ Sheet {
         backend.request("GET", "/settings/retention", null, (e, r) => {
             if (e) { dlg.err = e; return }
             dlg.retention = r.days || 0
-            const i = dlg.retentionDays.indexOf(dlg.retention)
-            retSel.currentIndex = i >= 0 ? i : dlg.retentionDays.length // custom
-            retCustom.text = dlg.retention > 0 ? String(dlg.retention) : ""
+            showRetention()
         })
+    }
+    // the selector (and a custom number) as saved
+    function showRetention() {
+        const i = retentionDays.indexOf(retention)
+        retSel.currentIndex = i >= 0 ? i : retentionDays.length // custom
+        retCustom.text = i >= 0 ? "" : String(retention)
     }
     function saveRetention(days) {
         backend.request("PUT", "/settings/retention", { days: days }, (e) => {
             dlg.err = e || ""
-            if (!e) dlg.retention = days
+            if (e) { dlg.showRetention(); return } // back to what's saved
+            dlg.retention = days
+            backend.toast(days === 0 ? qsTr("Archived chats stay until you delete them")
+                                     : qsTr("Archived chats are deleted after %1 days").arg(days))
         })
     }
     function loadUsage() {
@@ -527,7 +534,7 @@ Sheet {
                         width: parent.width
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        text: qsTr("A chat left in the archive this long goes with its helpers: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work is never deleted.")
+                        text: qsTr("A chat left in the archive this long goes with its helpers: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work, or work that isn't in the project base or upstream yet, is never deleted.")
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall + 1
                     }
@@ -539,7 +546,7 @@ Sheet {
                     model: [qsTr("Never"), qsTr("7 days"), qsTr("14 days"), qsTr("30 days"), qsTr("90 days"), qsTr("Custom…")]
                     onActivated: (i) => {
                         if (i < dlg.retentionDays.length) dlg.saveRetention(dlg.retentionDays[i])
-                        else { if (retCustom.text === "") retCustom.text = "60"; retCustom.forceActiveFocus(); retCustom.selectAll() }
+                        else retCustom.forceActiveFocus() // saved with Enter or Set
                     }
                 }
             }
@@ -551,10 +558,18 @@ Sheet {
                     id: retCustom
                     Layout.preferredWidth: 80
                     horizontalAlignment: TextInput.AlignRight
+                    placeholderText: qsTr("days")
                     validator: IntValidator { bottom: 1; top: 365 }
-                    onEditingFinished: if (acceptableInput && parseInt(text) !== dlg.retention) dlg.saveRetention(parseInt(text))
+                    onAccepted: retSet.clicked()
                 }
                 Text { textFormat: Text.PlainText; text: qsTr("days (1 to 365)"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                PrimaryButton {
+                    id: retSet
+                    text: qsTr("Set")
+                    quiet: true
+                    enabled: retCustom.acceptableInput && parseInt(retCustom.text) !== dlg.retention
+                    onClicked: if (enabled) dlg.saveRetention(parseInt(retCustom.text))
+                }
             }
         }
     }

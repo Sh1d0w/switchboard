@@ -1419,6 +1419,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
+        const QVariantList left = p.value("skipped").toList();
+        if (left.size() == 1)
+            emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
+        else if (left.size() > 1)
+            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+        return;
+    }
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
         m_todosOf.remove(id);
@@ -1532,6 +1540,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
             closeArtifact();
     } else if (type == "memory_write") {
         emit memoryChanged();
+    } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
+        emit skillsChanged();
     } else if (type == "handoff") {
         loadThreads();
     } else if (type == "connection") {
