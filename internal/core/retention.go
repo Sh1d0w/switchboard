@@ -195,6 +195,9 @@ func (e *Engine) applyRetention() {
 			e.retentionNotice(t, days)
 			continue
 		}
+		if all, err := e.subtree(t); err != nil || guard(all) != "" {
+			continue // (looked at without locks first: a chat starting holds its lock a while)
+		}
 		deleted, skipped, err := e.deleteTree(t.ID, guard)
 		if err != nil || skipped != "" {
 			continue
