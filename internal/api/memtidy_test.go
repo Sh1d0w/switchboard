@@ -39,6 +39,19 @@ func TestMemoryTidyAndRevertAPI(t *testing.T) {
 	if _, out := do(t, h, "GET", base+"/memory-tidy", "", ""); out["schedule"] != "monthly" || out["next_run"] == nil {
 		t.Errorf("after set: %v", out)
 	}
+	// one field alone leaves the other as it is
+	pv, _ := st.CreateProvider("p", core.KindCompatible, "http://127.0.0.1:9/v1", "")
+	_ = st.SyncModels(pv.ID, []string{"cheap"}, nil)
+	if code, _ := do(t, h, "PUT", base+"/memory-tidy", "", `{"model":"`+pv.ID+`/cheap"}`); code != 200 {
+		t.Fatalf("set model: %d", code)
+	}
+	if code, _ := do(t, h, "PUT", base+"/memory-tidy", "", `{"schedule":"off"}`); code != 200 {
+		t.Fatalf("set schedule: %d", code)
+	}
+	if _, out := do(t, h, "GET", base+"/memory-tidy", "", ""); out["schedule"] != "off" || out["model"] != pv.ID+"/cheap" || out["next_run"] != nil {
+		t.Errorf("partial updates: %v", out)
+	}
+	_, _ = do(t, h, "PUT", base+"/memory-tidy", "", `{"model":""}`)
 	for _, bad := range []string{`{"schedule":"hourly"}`, `{"schedule":"weekly","model":"nope/x"}`} {
 		if code, _ := do(t, h, "PUT", base+"/memory-tidy", "", bad); code != 400 {
 			t.Errorf("%s: %d", bad, code)

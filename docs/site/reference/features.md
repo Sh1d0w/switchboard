@@ -508,11 +508,12 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MEM-004 · Memory hygiene
 
-- **Status:** `in progress`
-- **Behaviour:** Near-duplicate check on writes, a weekly or size-triggered tidy helper, rules never dropped without asking, revertable. See [Memory hygiene](../concepts/memory-hygiene.md).
-- **Acceptance:** a tidy run's changes can be reverted and no rule disappears without a question.
-- **Desktop:** to be defined with the branch.
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Status:** `shipped`
+- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy helper (weekly or monthly, past 8 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
+- **Acceptance:** a tidy's line shows counts and a diff that match the memory's history; Revert restores memory as before the tidy; no tidy write can change, drop or add a rule; answering a rule question changes `MEMORY.md` (as the user) without waking an agent; the card's timetable and model round-trip.
+- **API / events / tools:** API: `GET`/`PUT`/`POST /projects/{id}/memory-tidy`, `POST /projects/{id}/memory/revert`; events: `memory_tidied`, `memory_reverted`; tools: `memory_edit`/`memory_write` (`force`), `memory_delete` (tidy only), the tidy's `ask_user` (`rule`, `found`, `update_to`).
+- **Desktop:** memory view → Housekeeping card; the tidy line in the project's chat (opens the tidy's chat, shows what changed, Revert); rule questions in the inbox.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`memory tidy`, `memory revert`)
 
 
 ---

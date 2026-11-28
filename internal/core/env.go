@@ -452,7 +452,7 @@ func (e *Engine) parentBranch(t *store.Thread) string {
 	if err != nil {
 		return ""
 	}
-	if e.leanNow(p) {
+	if e.leanNow(p) || e.isTidy(t) { // (a memory tidy checks facts against the base)
 		return mainBranch
 	}
 	return p.Branch
@@ -524,7 +524,8 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 // MemoryEdit changes one memory file in place under the memory lock, so agents saving at
 // the same time never overwrite each other's entries: old (which must occur exactly once)
 // becomes new, or with old empty, new is appended as a line (creating the file).
-// It isn't checked for duplicates (AgentMemoryEdit is).
+// It isn't checked (agents' edits go through AgentMemoryEdit); the user's answer to a
+// memory tidy's question about a rule is applied with it.
 func (e *Engine) MemoryEdit(projectID, threadID, rel, old, new, reason string) error {
 	return e.AgentMemoryEdit(projectID, threadID, rel, old, new, reason, true)
 }
@@ -551,15 +552,9 @@ func (e *Engine) agentMemoryChange(projectID, threadID, rel, reason string, forc
 		}
 		return cur, err == nil, err
 	}
-	var vecs map[string][]float32
-	if !force && memRel(rel) == indexFile { // embeddings first, outside the lock (a request)
-		if cur, _, err := read(); err == nil {
-			if next, err := change(cur); err == nil {
-				if kept, added := addedEntries(cur, next); len(added) > 0 {
-					vecs = e.embedEntries(append(added, kept...))
-				}
-			}
-		}
+	var tidy *tidyRun // a memory tidy: it keeps every rule, force or not
+	if threadID != "" {
+		tidy = e.tidyRunOf(threadID)
 	}
 	l := e.lock("memory:" + projectID)
 	l.Lock()
@@ -572,8 +567,8 @@ func (e *Engine) agentMemoryChange(projectID, threadID, rel, reason string, forc
 	if err != nil {
 		return err
 	}
-	if !force {
-		if err := e.checkMemoryWrite(projectID, rel, cur, next, existed, vecs); err != nil {
+	if threadID != "" {
+		if err := e.checkMemoryWrite(tidy, projectID, rel, cur, next, existed, force); err != nil {
 			return err
 		}
 	}

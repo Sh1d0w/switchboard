@@ -16,9 +16,9 @@ func (a *API) memoryTidyRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		return nil
 	})
 	h("PUT /api/v1/projects/{id}/memory-tidy", func(w http.ResponseWriter, r *http.Request) error {
-		var req struct {
-			Schedule string `json:"schedule"`
-			Model    string `json:"model"`
+		var req struct { // either may be left out
+			Schedule *string `json:"schedule"`
+			Model    *string `json:"model"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err

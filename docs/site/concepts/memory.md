@@ -138,5 +138,9 @@ From the terminal: `sbctl memory <project-id> [path]`. Over the API:
 
 ## Keeping memory tidy
 
-> **Coming soon:** a near-duplicate check when agents save, and a periodic tidy-up helper.
-> See [Memory hygiene](memory-hygiene.md).
+When an agent saves a line very like one already there, it's refused and pointed at that
+entry. A memory tidy helper (weekly by default, when memory grows, or when you press **Tidy
+memory now** in the memory view) merges duplicate facts, checks them against the
+repositories and moves detail into notes. It never changes your rules: about one that looks
+outdated it asks you, and Switchboard applies your answer. Each tidy can be reverted from
+its line in the chat. See [Memory hygiene](memory-hygiene.md).

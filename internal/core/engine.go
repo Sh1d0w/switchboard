@@ -58,10 +58,8 @@ type Engine struct {
 	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
 	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
 
-	lineVecs     sync.Map     // embedding model + entry text -> vector (memdedup.go)
-	lineVecCount atomic.Int64 // entries in lineVecs
-	tidyRetry    sync.Map     // project id -> no automatic memory tidy before (memtidy.go)
-	clock        func() time.Time
+	tidyRetry sync.Map // project id -> no automatic memory tidy before (memtidy.go)
+	clock     func() time.Time
 
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
 	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)

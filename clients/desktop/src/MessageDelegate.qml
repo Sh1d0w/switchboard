@@ -662,7 +662,10 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(implicitWidth, parent.width)
                     spacing: 8
-                    Icon { name: "sparkles"; size: 14; color: msg.status === "reverted" ? Ui.muted : Ui.accent }
+                    Icon { // (rules are the user's: a tidy changing them is a warning)
+                        name: msg.meta.rules_changed ? "triangle-alert" : "sparkles"; size: 14
+                        color: msg.status === "reverted" ? Ui.muted : msg.meta.rules_changed ? Ui.warn : Ui.accent
+                    }
                     Text {
                         textFormat: Text.PlainText
                         text: msg.title
@@ -682,7 +685,7 @@ Item {
                         visible: !!msg.detail
                         implicitWidth: 22; implicitHeight: 22
                         icon: "chevron-right"; iconSize: 14
-                        tip: tc.open ? qsTr("Hide its report") : qsTr("Show its report")
+                        tip: tc.open ? qsTr("Hide what changed") : qsTr("Show what changed")
                         rotation: tc.open ? 90 : 0
                         Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                         onClicked: tc.open = !tc.open
@@ -721,23 +724,44 @@ Item {
                 font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }
-            Rectangle {
+            Rectangle { // what changed, as git shows it, then the tidy's own report
                 visible: tc.open && !!msg.detail
                 width: parent.width
-                implicitHeight: reportText.implicitHeight + 24
+                implicitHeight: diffCol.implicitHeight + 24
                 radius: Math.max(Ui.radius, 10)
                 color: Ui.surface
                 border.color: Ui.line
-                Text {
-                    id: reportText
+                Column {
+                    id: diffCol
                     x: 14; y: 12
                     width: parent.width - 28
-                    text: tc.open ? (theme.accent, markdown.render(msg.detail || "", Ui.fontSmall + 1)) : ""
-                    textFormat: Text.RichText
-                    wrapMode: Text.Wrap
-                    color: Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
-                    onLinkActivated: (link) => backend.openLink(link)
+                    spacing: 1
+                    Repeater {
+                        model: tc.open ? (msg.detail || "").split("\n") : []
+                        delegate: Text {
+                            required property string modelData
+                            width: diffCol.width
+                            textFormat: Text.PlainText
+                            text: modelData
+                            wrapMode: Text.WrapAnywhere
+                            font.family: Ui.mono
+                            font.pixelSize: Ui.fontSmall
+                            // added and removed lines in the theme's colours; git's headers quiet
+                            readonly property bool header: /^(diff |index |--- |\+\+\+ |new file|deleted file)/.test(modelData)
+                            color: header ? Ui.muted : modelData.startsWith("@@") ? Ui.link
+                                 : modelData.startsWith("+") ? Ui.ok : modelData.startsWith("-") ? Ui.bad : Ui.text
+                        }
+                    }
+                    Item { width: 1; height: 8; visible: !!msg.meta.summary }
+                    Text {
+                        visible: !!msg.meta.summary
+                        width: diffCol.width
+                        textFormat: Text.PlainText
+                        text: qsTr("The tidy's report: %1").arg(msg.meta.summary || "")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.Wrap
+                    }
                 }
             }
         }
