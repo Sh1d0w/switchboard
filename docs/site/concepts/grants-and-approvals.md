@@ -109,6 +109,10 @@ and under **Needs you**) showing the exact command or file: **Allow** or **Deny*
   server restarts.
 - OpenCode sometimes asks twice for one command.
 - A scheduled helper in such a project waits for you at each step.
+- OpenCode's **formatters and language servers are off** in ask mode: they run programs from
+  the repositories (a formatter or language server their `node_modules` or config names)
+  after each edit, without asking. The agent can still format by running the command, which
+  asks. (In the default mode they stay on: the agent runs anything anyway.)
 
 <!-- source: internal/core/permissions.go:11-40; clients/desktop/src/ProjectDialog.qml ("Commands and edits") -->
 
