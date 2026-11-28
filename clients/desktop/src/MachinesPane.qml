@@ -147,7 +147,7 @@ ColumnLayout {
                     Field {
                         id: lbl
                         Layout.fillWidth: true
-                        placeholderText: qsTr("Labels, e.g. gpu, big")
+                        placeholderText: qsTr("Labels, separated by commas")
                         text: row.open ? pane.edit.labels : ""
                         onTextEdited: pane.edit.labels = text // kept when the list refreshes
                     }
@@ -178,7 +178,7 @@ ColumnLayout {
         visible: pane.owner && !pane.added
         Layout.fillWidth: true
         spacing: 8
-        Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Name, e.g. Workstation") }
+        Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
         Field { id: mlabels; Layout.preferredWidth: 160; placeholderText: qsTr("Labels (optional)") }
         PrimaryButton {
             text: qsTr("Add machine")

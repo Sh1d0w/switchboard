@@ -112,7 +112,7 @@ Rectangle {
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                                text: qsTr("Get a token on the server with: sbctl device add “%1”").arg(qsTr("Laptop"))
+                                text: qsTr("Get a token on the server with: sbctl device add <name>")
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                             }
                             PrimaryButton {

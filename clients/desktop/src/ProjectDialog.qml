@@ -101,7 +101,7 @@ Sheet {
     }
 
     FieldLabel { text: qsTr("Name") }
-    Field { id: name; Layout.fillWidth: true; placeholderText: qsTr("e.g. shopapp") }
+    Field { id: name; Layout.fillWidth: true; placeholderText: qsTr("Project name") }
 
     FieldLabel { text: qsTr("Repositories") }
     Text {
@@ -160,7 +160,7 @@ Sheet {
         text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
-    CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: "apt-get update\napt-get install -y golang-go\n# git clone --depth 1 -b 3.24.0 https://github.com/flutter/flutter /opt/flutter" }
+    CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
     RowLayout {
         Layout.fillWidth: true
         visible: dlg.editing
@@ -198,7 +198,7 @@ Sheet {
     }
 
     FieldLabel { text: qsTr("Start hook (optional)") }
-    CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick per-chat steps, before the agent starts\nflutter pub get") }
+    CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick steps for each chat before the agent starts,\n# such as fetching dependencies") }
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
@@ -207,7 +207,7 @@ Sheet {
     }
 
     FieldLabel { text: qsTr("Environment variables") }
-    CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NODE_ENV=development\nFLUTTER_SUPPRESS_ANALYTICS=true" }
+    CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NAME=value" }
 
     FieldLabel { text: qsTr("Secrets"); visible: dlg.editing }
     Text {
@@ -275,7 +275,7 @@ Sheet {
     Field {
         id: labelsField
         Layout.fillWidth: true
-        placeholderText: qsTr("Any machine, or only those with these labels, e.g. gpu")
+        placeholderText: qsTr("Any machine, or only machines with these labels")
     }
     Text {
         readonly property var fits: (labelsField.text, backend.machines.filter(m => dlg.wanted().every(l => (m.labels || []).includes(l))))
