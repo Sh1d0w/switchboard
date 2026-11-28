@@ -121,7 +121,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.identity, err = core.HostIdentity(a.DataDir); err != nil {
 		return err
 	}
-	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b")}
+	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b"), Owner: a.hostLabel}
 	if b, err := os.ReadFile(filepath.Join(a.DataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
 		a.id = strings.TrimSpace(string(b))
 	}
@@ -325,7 +325,7 @@ func (a *Agent) gc(threads, projects []string) {
 			if kind == "threads" {
 				a.stop(id)
 			} else {
-				core.PruneImages("switchboard/p-"+id, "")
+				core.PruneImages("switchboard/p-"+id, "", a.hostLabel())
 			}
 			if err := core.RemoveTree(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
 				log.Printf("removed the copy of %s %s (no longer needed here)", strings.TrimSuffix(kind, "s"), id)
