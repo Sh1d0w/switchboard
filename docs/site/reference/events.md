@@ -194,7 +194,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. | yes | chat, app (waiting count), sbctl |
 | `agent_message` | One agent messaged another or a helper reported back (sent on both chats), or a helper got its task (sent on the helper's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on a helper's task). | yes | chat, app (waiting count), sbctl |
 | `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat. | `to`: the main chat's id. | yes | chat |
-| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task). | yes | chat (helper card), app, sbctl |
+| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (helper card), app, sbctl |
 | `subagent_finished` | A helper reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
 | `schedule_ran` | A schedule started its run as a helper of the main chat. | `schedule` (its name), `child`. | yes | chat |
 

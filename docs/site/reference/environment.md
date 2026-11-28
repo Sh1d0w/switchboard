@@ -26,6 +26,12 @@ switchboardd -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
 
 The flag package accepts both `-flag` and `--flag`.
 
+| Variable | Default | What it does |
+|---|---|---|
+| `SB_OPENROUTER_API` | unset | Development: a stand-in for OpenRouter's API (`…/api/v1`), used for its key exchange, its catalog and new OpenRouter providers, which can then only point there. `https` anywhere, plain `http` only on a loopback host. The server logs a loud line at start when it's set. |
+
+<!-- source: internal/core/openrouter.go:42-75 -->
+
 The server answers only requests addressed to it by a loopback name, an IP address, the host of `-public-url`, or a `*.ts.net` name. Any other `Host` gets `421 unknown host`, which blocks DNS-rebinding pages.
 
 <!-- source: cmd/switchboardd/main.go:38-67, cmd/switchboardd/main.go:75-83, internal/api/machines.go:138-160, internal/api/machines.go:48, internal/core/runtime.go:852-857 -->
