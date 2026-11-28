@@ -177,12 +177,14 @@ func TestWorkspaceStatusCleansUp(t *testing.T) {
 	if err := syscall.Mkfifo(head, 0o644); err != nil { // git hangs reading it
 		t.Fatal(err)
 	}
+	defer func(tag string) { checkTag = tag }(checkTag)
+	checkTag = "test-" + filepath.Base(work) // (other checks may run on this Docker meanwhile)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := WorkspaceStatus(ctx, image, os.Getuid(), os.Getgid(), work, nil); err == nil {
 		t.Fatal("a hung check succeeded")
 	}
-	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "name=sb-check-"); out != "" {
+	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "label=switchboard.check="+checkTag); out != "" {
 		t.Errorf("check containers left: %s", out)
 	}
 }

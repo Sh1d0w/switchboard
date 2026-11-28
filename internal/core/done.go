@@ -551,7 +551,7 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", work+":/work:ro",
+		"--label", "switchboard=1", "--label", "switchboard.check="+checkTag, "-e", "HOME=/tmp", "-v", work+":/work:ro",
 		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
 	cmd.Stdin = strings.NewReader(in.String())
 	out := &capped{max: 8 << 20}
@@ -565,6 +565,9 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 	}
 	return parseWorkspace(out.b.String(), sep)
 }
+
+// checkTag labels check containers (tests find their own by it).
+var checkTag = "1"
 
 // capped keeps at most max bytes of output and notes whether there was more.
 type capped struct {
