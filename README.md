@@ -56,6 +56,8 @@ The first start builds the base image (about a minute). Then, from another termi
 
 ```sh
 ./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
+# or a vendor: provider add NAME --kind anthropic|openai|google|openrouter --key KEY
+# (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
 ./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
 ./bin/sbctl chat new <project-id> --orchestrator --wait "Add rate limiting to the API, with tests"
