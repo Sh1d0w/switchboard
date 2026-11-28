@@ -103,9 +103,10 @@ sbctl — Switchboard from the terminal
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
   sbctl schedule list <project> | run <id> | rm <id>
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [project flags]
   sbctl project set <id> [project flags]             change only the settings you name
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
@@ -141,10 +142,10 @@ sbctl — Switchboard from the terminal
 
 - **`--repo` doesn't need `name=`.** Given a bare URL, the name is the URL's last path part
   without `.git`.
-  <!-- source: cmd/sbctl/main.go:570-580 -->
+  <!-- source: cmd/sbctl/main.go:590-600 -->
 - **`provider add --kind` also accepts `openai-compatible`** (the default). A vendor kind
-  (`anthropic`, `openai` or `google`) can take a base URL too.
-  <!-- source: cmd/sbctl/main.go:463, internal/core/kinds.go:103-125 -->
+  (`anthropic`, `openai` or `google`) can take a base URL too; `openrouter` can't.
+  <!-- source: cmd/sbctl/main.go:473, internal/core/kinds.go:103-125 -->
 - The help text doesn't mention `SB_ADDR` or `help` itself.
 - The "usage:" error of `project build` doesn't list `--force`.
 
@@ -164,7 +165,9 @@ sbctl provider add <name> [<base-url>] [--kind KIND] [--key KEY]
 This adds a provider and lists its models right away. It calls `POST /api/v1/providers` with
 `name`, `kind`, `base_url` and `api_key`.
 
-- `--kind` is `openai-compatible` (the default), `anthropic`, `openai` or `google`.
+- `--kind` is `openai-compatible` (the default), `anthropic`, `openai`, `google` or `openrouter`.
+  OpenRouter's address is fixed, its key is checked first, and it starts with no models:
+  choose them with `provider enable` (or in the app).
 - An OpenAI-compatible endpoint needs a base URL. A vendor kind fills in the vendor's own URL when
   you leave it out, and needs `--key`.
 - A vendor's base URL must end in `/v1` (`/v1beta` for Google).
@@ -179,6 +182,29 @@ sbctl provider add claude --kind anthropic --key "$ANTHROPIC_API_KEY"
 
 The key is stored on the server. Chat containers never see it: the server's gateway adds it to
 each request.
+
+### sbctl provider enable
+
+<!-- source: cmd/sbctl/main.go:481-492, internal/core/openrouter.go:277-333 -->
+
+```text
+sbctl provider enable <provider id> <model>...
+```
+
+For OpenRouter: makes exactly these catalog models the provider's models (`PUT
+/api/v1/providers/{id}/models`) and prints them. Models without tool calling, batch-only ones,
+and ones still in use (to turn off) are refused.
+
+### sbctl models --resolve
+
+<!-- source: cmd/sbctl/main.go:119-128, internal/core/modelres.go:128-345 -->
+
+```text
+sbctl models --resolve "opus 5.5"
+```
+
+Prints the model id a name resolves to, by the rules `spawn_agent` uses, or the error with
+the candidates.
 
 <!-- source: internal/core/net.go:21-25 -->
 
@@ -480,7 +506,7 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
   lets the chat push its own branch. `pr` lets it open a pull request, and push too. Only
   these two words count (any case, comma-separated); anything else is an error and nothing is
   sent, so a typo can't send your message without the permission you meant.
-  <!-- source: cmd/sbctl/main.go:103-117 -->
+  <!-- source: cmd/sbctl/main.go:104-118 -->
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
 permission with your message, and it lasts only for the turn that message starts, on the chat's
@@ -701,7 +727,7 @@ script. Every agent in the project can use it, whatever its model.
 
 ### sbctl skills
 
-<!-- source: cmd/sbctl/main.go:286-313, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
+<!-- source: cmd/sbctl/main.go:296-323, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
 
 ```text
 sbctl skills <project-id> [name]
@@ -716,7 +742,7 @@ With a name, it shows the skill in effect under that name, using
 `GET /api/v1/projects/{id}/skills/{name}`. It prints a heading line, then an `arguments:` line
 if the skill has one, then the instructions. The name works with or without the `/`, here and
 in `skill save` and `skill rm`, so you can paste it as the list shows it.
-<!-- source: cmd/sbctl/main.go:119-120 -->
+<!-- source: cmd/sbctl/main.go:120-121 -->
 
 ```sh
 sbctl skills "$PROJ"
@@ -725,7 +751,7 @@ sbctl skills "$PROJ" bootstrap
 
 ### sbctl skill save
 
-<!-- source: cmd/sbctl/main.go:314-326, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
+<!-- source: cmd/sbctl/main.go:324-336, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
 
 ```text
 sbctl skill save <project-id> <name> <file.md>
@@ -769,7 +795,7 @@ sbctl skill save "$PROJ" release release.md
 
 ### sbctl skill rm
 
-<!-- source: cmd/sbctl/main.go:314-317, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
+<!-- source: cmd/sbctl/main.go:324-327, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
 
 ```text
 sbctl skill rm <project-id> <name>
@@ -944,7 +970,7 @@ it takes no new chats. `resume` sets it back to `active`, which also cancels a p
 
 ### sbctl machine rm
 
-<!-- source: cmd/sbctl/main.go:1082-1110, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
+<!-- source: cmd/sbctl/main.go:1104-1132, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
 
 ```text
 sbctl machine rm <id> [--now]

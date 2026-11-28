@@ -28,9 +28,10 @@ are the original planning documents, kept for history.
 - **Done, archive and retention**: a finished chat frees its container and files, and old
   archived chats go on their own, never with unsaved work
   ([done, archive, retention](docs/site/concepts/done-archive-retention.md)).
+- **Any model**: self-hosted OpenAI-compatible servers, Anthropic, OpenAI, Google, and
+  [OpenRouter](docs/site/how-to/openrouter.md).
 - **Schedules**, **push and PR grants**, **memory**, **machines** and **attachments**: see the docs.
-- Coming on separate branches: OpenRouter ([design](docs/site/how-to/openrouter.md)) and
-  automations.
+- Coming on a separate branch: automations.
 
 ## Install
 
@@ -80,6 +81,8 @@ The first start builds the base image (about a minute). Then, from another termi
 
 ```sh
 ./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
+# or a vendor: provider add NAME --kind anthropic|openai|google|openrouter --key KEY
+# (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
 ./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
 ./bin/sbctl chats <project-id>                                 # the main chat (first) and its helpers

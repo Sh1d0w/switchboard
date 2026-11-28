@@ -13,6 +13,9 @@ import (
 // cache writes, and output (reasoning included; reasoning alone, when the vendor says).
 type tokenUsage struct {
 	input, cached, cacheWrite, output, reasoning int64
+	// cost in USD as the vendor charged it, for vendors that report it (OpenRouter's
+	// usage.cost); 0 otherwise, and then the model's prices give the cost
+	cost float64
 }
 
 // meter passes a model response through unchanged while reading the vendor's usage report
@@ -32,6 +35,9 @@ type meter struct {
 	once        sync.Once
 	t           timing
 	clock       func() time.Time // time.Now when nil (tests set it)
+	// errCode is the code of an error the vendor sent inside a response that had already
+	// started (OpenRouter streams {"error": {"code": 429, …}} with HTTP 200), 0 when none
+	errCode int
 }
 
 // timing is when a stream's request started and its first and last output tokens arrived
@@ -205,6 +211,11 @@ func (m *meter) walk(v any) {
 	if !ok {
 		return
 	}
+	if e, ok := x["error"].(map[string]any); ok { // an error after the response began
+		if c, ok := e["code"].(float64); ok && c >= 400 && c < 600 {
+			m.errCode = int(c)
+		}
+	}
 	for _, k := range []string{"usage", "usageMetadata"} {
 		if u, ok := x[k].(map[string]any); ok {
 			m.take(u)
@@ -241,7 +252,11 @@ func (m *meter) take(u map[string]any) {
 	up(&m.raw.input, num(u["prompt_tokens"]))
 	up(&m.raw.output, num(u["completion_tokens"]))
 	up(&m.raw.cached, num(sub("prompt_tokens_details", "cached_tokens")))
+	up(&m.raw.cacheWrite, num(sub("prompt_tokens_details", "cache_write_tokens"))) // OpenRouter
 	up(&m.raw.reasoning, num(sub("completion_tokens_details", "reasoning_tokens")))
+	if c, ok := u["cost"].(float64); ok && c > 0 && c < 1e6 { // OpenRouter: USD charged
+		m.raw.cost = max(m.raw.cost, c)
+	}
 	// Google
 	up(&m.raw.input, num(u["promptTokenCount"]))
 	up(&m.raw.output, num(u["candidatesTokenCount"])+num(u["thoughtsTokenCount"]))
@@ -260,10 +275,15 @@ func (m *meter) finish() {
 	})
 }
 
-// normalise makes a vendor's count of input exclude cache reads, as Anthropic counts.
-func (u tokenUsage) normalise(inputIncludesCached bool) tokenUsage {
-	if inputIncludesCached {
-		u.input = max(0, u.input-u.cached)
+// normalise makes a vendor's count of input exclude cache reads and writes, as Anthropic
+// counts (a vendor that counts them in input and reports writes: OpenRouter). A cost is
+// kept only from a vendor known to report what it charged.
+func (u tokenUsage) normalise(k providerKind) tokenUsage {
+	if k.inputIncludesCached {
+		u.input = max(0, u.input-u.cached-u.cacheWrite)
+	}
+	if !k.reportsCost {
+		u.cost = 0
 	}
 	return u
 }
