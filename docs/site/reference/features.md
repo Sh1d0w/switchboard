@@ -1075,7 +1075,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 - **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer.
 - **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
 - **Desktop:** Project settings → Automations.
-- **Parity:** Desktop ✅ · Android n/a (old schedules show as automations) · sbctl ✅ (`schedule …`)
+- **Parity:** Desktop ✅ · Android ☐ (the project settings row and the one-time hint) · sbctl ✅ (`schedule …`)
 
 <!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->
 
