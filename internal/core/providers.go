@@ -89,7 +89,7 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 		return nil, err
 	}
 	if pv.Kind != "" && pv.Kind != KindCompatible {
-		ans, err := complete(ctx, pv, m.Name, "Answer with one word.", "Say OK.")
+		ans, _, err := complete(ctx, pv, m.Name, "Answer with one word.", "Say OK.") // (a test, not a chat's: not metered)
 		if err != nil {
 			return nil, fmt.Errorf("model call failed: %v", err)
 		}

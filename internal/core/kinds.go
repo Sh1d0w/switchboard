@@ -223,7 +223,8 @@ func contains(xs []string, x string) bool {
 }
 
 // complete asks a model for a short answer (helper titles, model checks).
-func complete(ctx context.Context, pv *store.Provider, model, system, user string) (string, error) {
+// complete asks a model for one answer, and returns its text and the tokens it cost.
+func complete(ctx context.Context, pv *store.Provider, model, system, user string) (string, tokenUsage, error) {
 	switch pv.Kind {
 	case KindAnthropic:
 		c := anthropicClient(pv)
@@ -234,7 +235,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(user))},
 		})
 		if err != nil {
-			return "", err
+			return "", tokenUsage{}, err
 		}
 		var out strings.Builder
 		for _, b := range msg.Content {
@@ -242,14 +243,15 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 				out.WriteString(t.Text)
 			}
 		}
-		return out.String(), nil
+		u := msg.Usage
+		return out.String(), tokenUsage{input: u.InputTokens, output: u.OutputTokens, cached: u.CacheReadInputTokens, cacheWrite: u.CacheCreationInputTokens}, nil
 	case KindGoogle:
 		b, err := providerRequest(ctx, pv, "POST", "/models/"+url.PathEscape(model)+":generateContent", map[string]any{
 			"systemInstruction": map[string]any{"parts": []map[string]string{{"text": system}}},
 			"contents":          []map[string]any{{"role": "user", "parts": []map[string]string{{"text": user}}}},
 		})
 		if err != nil {
-			return "", err
+			return "", tokenUsage{}, err
 		}
 		var r struct {
 			Candidates []struct {
@@ -261,19 +263,19 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			} `json:"candidates"`
 		}
 		if json.Unmarshal(b, &r) != nil || len(r.Candidates) == 0 {
-			return "", fmt.Errorf("unexpected response")
+			return "", tokenUsage{}, fmt.Errorf("unexpected response")
 		}
 		var out strings.Builder
 		for _, p := range r.Candidates[0].Content.Parts {
 			out.WriteString(p.Text)
 		}
-		return out.String(), nil
+		return out.String(), bodyUsage(b), nil
 	case KindOpenAI: // the Responses API, which OpenCode uses for this kind too
 		b, err := providerRequest(ctx, pv, "POST", "/responses", map[string]any{
 			"model": model, "instructions": system, "input": user, "max_output_tokens": 1024,
 		})
 		if err != nil {
-			return "", err
+			return "", tokenUsage{}, err
 		}
 		var r struct {
 			Output []struct {
@@ -284,7 +286,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			} `json:"output"`
 		}
 		if json.Unmarshal(b, &r) != nil {
-			return "", fmt.Errorf("unexpected response")
+			return "", tokenUsage{}, fmt.Errorf("unexpected response")
 		}
 		var out strings.Builder
 		for _, o := range r.Output {
@@ -294,7 +296,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 				}
 			}
 		}
-		return out.String(), nil
+		return out.String(), bodyUsage(b), nil
 	default: // self-hosted OpenAI-compatible servers
 		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
 			"model":      model,
@@ -302,7 +304,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			"messages":   []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 		})
 		if err != nil {
-			return "", err
+			return "", tokenUsage{}, err
 		}
 		var r struct {
 			Choices []struct {
@@ -312,10 +314,17 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			} `json:"choices"`
 		}
 		if json.Unmarshal(b, &r) != nil || len(r.Choices) == 0 {
-			return "", fmt.Errorf("unexpected response")
+			return "", tokenUsage{}, fmt.Errorf("unexpected response")
 		}
-		return r.Choices[0].Message.Content, nil
+		return r.Choices[0].Message.Content, bodyUsage(b), nil
 	}
+}
+
+// bodyUsage reads the usage a vendor reported in a JSON response.
+func bodyUsage(b []byte) tokenUsage {
+	m := &meter{}
+	m.parse(b)
+	return m.raw
 }
 
 func anthropicClient(pv *store.Provider) anthropic.Client {

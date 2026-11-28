@@ -142,6 +142,22 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	// Once: usage recorded before costs were (or before the model had prices) is priced at
+	// the model's prices now.
+	var done string
+	if db.QueryRow(`SELECT value FROM settings WHERE key='usage_backfilled'`).Scan(&done) != nil {
+		if _, err := db.Exec(`UPDATE usage SET cost = (
+				(usage.input + usage.cache_write) * json_extract(m.caps, '$.price_in')
+				+ usage.cached * COALESCE(NULLIF(json_extract(m.caps, '$.price_cached'), 0), json_extract(m.caps, '$.price_in'))
+				+ usage.output * json_extract(m.caps, '$.price_out')) / 1e6
+			FROM models m WHERE usage.model_id = m.id AND usage.cost = 0
+				AND json_extract(m.caps, '$.price_in') IS NOT NULL AND json_extract(m.caps, '$.price_out') IS NOT NULL`); err != nil {
+			return nil, fmt.Errorf("pricing old usage: %w", err)
+		}
+		if _, err := db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('usage_backfilled','1')`); err != nil {
+			return nil, err
+		}
+	}
 	return &Store{db: db}, nil
 }
 
