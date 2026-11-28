@@ -17,6 +17,7 @@ Item {
     required property bool streaming
     required property var meta
     required property bool fresh
+    required property double ts // when it arrived (ms): identifies it for the session
     property real columnWidth: 720
     signal openThread(string id)
     signal openImage(string url)
@@ -95,50 +96,49 @@ Item {
                     }
                 }
             }
+            // copy the message: shown on hover, beside the bubble
+            HoverHandler { id: userHover }
+            CopyButton {
+                x: userCol.x + bubble.x - width - 6
+                y: userCol.y + bubble.y + bubble.height - height - 2
+                text: msg.text
+                tip: qsTr("Copy message")
+                opacity: msg.text !== "" && (userHover.hovered || hovered || copied) ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+            }
         }
     }
 
-    // ---- assistant (markdown, streams with a caret) ----
+    // ---- assistant (markdown with code blocks, streams with a caret) ----
     Component {
         id: assistantC
         Item {
-            id: assistantItem
-            implicitHeight: body.implicitHeight + 8
-            // While a reply streams, it is re-typeset a few times a second rather than on
-            // every delta (each render parses and lays out the whole message).
-            readonly property string source: msg.text
-            readonly property bool live: msg.streaming
-            property string shown: msg.text
-            onSourceChanged: live ? (throttle.running || throttle.start()) : (shown = source)
-            onLiveChanged: if (!live) { throttle.stop(); shown = source }
-            Timer { id: throttle; interval: 120; onTriggered: assistantItem.shown = assistantItem.source }
-            TextEdit {
-                id: body
+            // the margin beside the answer holds its copy button; a narrow pane has none, so
+            // a row under the answer is kept for it (always, so nothing moves on hover)
+            readonly property bool inMargin: msg.colX >= 36
+            implicitHeight: answer.implicitHeight + (inMargin ? 8 : 30)
+            RichMessage {
+                id: answer
                 width: parent.width
-                // re-rendered when the theme changes (theme.accent is part of the binding)
-                text: (theme.accent, markdown.render(assistantItem.shown, Ui.fontBody + 1))
-                textFormat: TextEdit.RichText
-                color: Ui.text
-                font.pixelSize: Ui.fontBody + 1
-                wrapMode: Text.Wrap
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-                onLinkActivated: (link) => backend.openLink(link)
+                text: msg.text
+                streaming: msg.streaming
+                stateKey: msg.ts > 0 ? "assistant/" + msg.ts : ""
             }
-            Rectangle {
-                // the caret sits after the last character, not at the widest line
-                readonly property rect end: body.positionToRectangle(body.length)
-                visible: msg.streaming
-                width: 7; height: 15; radius: 1
-                color: Ui.accent
-                x: body.x + Math.min(end.x + 3, body.width - 8)
-                y: body.y + end.y + Math.max(0, end.height - 15)
-                SequentialAnimation on opacity {
-                    running: msg.streaming; loops: Animation.Infinite
-                    NumberAnimation { to: 0.15; duration: 480 }
-                    NumberAnimation { to: 1; duration: 480 }
-                }
+            // Copy the whole answer (its markdown): shown on hover, beside its last line.
+            Item {
+                width: parent.width + 40
+                height: parent.height
+                HoverHandler { id: answerHover }
+            }
+            CopyButton {
+                x: parent.inMargin ? parent.width + 6 : parent.width - width
+                y: parent.height - height - (parent.inMargin ? 10 : 2)
+                text: msg.text
+                tip: qsTr("Copy message")
+                opacity: !msg.streaming && (answerHover.hovered || hovered || copied) ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
             }
         }
     }

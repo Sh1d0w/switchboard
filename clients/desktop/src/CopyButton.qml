@@ -1,0 +1,104 @@
+import QtQuick
+import QtQuick.Controls
+
+// Copies `text` to the clipboard, exactly. The copy icon turns into a check for a moment
+// and says "Copied": beside the icon when labelled (code headers), else in a small pill
+// that rises above the button (message hover buttons).
+//   CopyButton { text: code; labelled: true }
+Item {
+    id: btn
+    property string text: ""
+    property bool labelled: false
+    property string tip: qsTr("Copy")
+    property int iconSize: 14
+    property color tint: Ui.muted
+    property bool copied: false
+    readonly property bool hovered: hover.hovered
+
+    // labelled, it is as wide as its longer label, so "Copied" doesn't nudge the header
+    implicitWidth: labelled ? iconSize + 6 + Math.max(copyMetrics.advanceWidth, copiedMetrics.advanceWidth) + 16 : 26
+    implicitHeight: 26
+
+    function copy() {
+        clipboard.copy(btn.text)
+        btn.copied = true
+        reset.restart()
+    }
+    Timer { id: reset; interval: 1500; onTriggered: btn.copied = false }
+    TextMetrics { id: copyMetrics; font.pixelSize: Ui.fontSmall; text: qsTr("Copy") }
+    TextMetrics { id: copiedMetrics; font.pixelSize: Ui.fontSmall; text: qsTr("Copied") }
+
+    Rectangle {
+        anchors.fill: parent
+        radius: Ui.smallRadius + 2
+        color: hover.hovered ? Ui.selection : "transparent"
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+    }
+    Row {
+        anchors.centerIn: parent
+        spacing: 6
+        Item {
+            anchors.verticalCenter: parent.verticalCenter
+            width: btn.iconSize
+            height: btn.iconSize
+            Icon {
+                anchors.centerIn: parent
+                name: "copy"
+                size: btn.iconSize
+                color: hover.hovered ? Ui.strong : btn.tint
+                opacity: btn.copied ? 0 : 1
+                scale: btn.copied ? 0.4 : 1
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+            }
+            Icon {
+                anchors.centerIn: parent
+                name: "check"
+                size: btn.iconSize
+                color: Ui.ok
+                opacity: btn.copied ? 1 : 0
+                scale: btn.copied ? 1 : 0.4
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutBack } }
+            }
+        }
+        Text {
+            visible: btn.labelled
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: btn.copied ? qsTr("Copied") : qsTr("Copy")
+            color: btn.copied ? Ui.ok : hover.hovered ? Ui.strong : btn.tint
+            font.pixelSize: Ui.fontSmall
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+        }
+    }
+
+    // unlabelled: "Copied" rises above the button and fades
+    Rectangle {
+        visible: !btn.labelled && opacity > 0
+        opacity: btn.copied ? 1 : 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: btn.copied ? -height - 4 : -height + 4
+        width: pillText.implicitWidth + 16
+        height: 22
+        radius: 11
+        color: Ui.raised
+        border.color: Ui.line
+        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+        Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+        Text {
+            id: pillText
+            anchors.centerIn: parent
+            textFormat: Text.PlainText
+            text: qsTr("Copied")
+            color: Ui.ok
+            font.pixelSize: Ui.fontSmall
+        }
+    }
+
+    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.copy() }
+    ToolTip.visible: hover.hovered && !btn.copied && !btn.labelled && btn.tip !== ""
+    ToolTip.text: btn.tip
+    ToolTip.delay: 500
+}
