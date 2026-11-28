@@ -21,8 +21,8 @@ Backend::Backend(const QString &baseUrl, const QString &tokenFile, QObject *pare
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
         if (!m_connected)
             refresh(); // also re-reads the token in case switchboardd was set up meanwhile
-        if (!m_stream && !m_streamStarting)
-            openStream(); // resumes from the last event seen
+        else if (!m_stream && !m_streamStarting)
+            startStream(); // resumes from the last event seen
     });
     // Bursts of status events rebuild the sidebar once.
     m_treeTimer.setSingleShot(true);
@@ -141,17 +141,31 @@ void Backend::refresh() {
         startStream();
 }
 
-// One live stream for all projects (the sidebar shows every project's agents): start from
-// "now", then load the current state; overlap is de-duplicated by event id.
+// One live stream for all projects (the sidebar shows every project's agents). The first
+// time: note the newest event, load the chats, then stream from that event, so the replay
+// applies on top of the snapshot in order. After that a reconnect resumes where it stopped.
 void Backend::startStream() {
+    if (m_lastEventId > 0) {
+        openStream();
+        return;
+    }
     m_streamStarting = true;
     call("GET", "/last_event", {}, [this](const QString &err, const QVariant &data) {
-        m_streamStarting = false;
-        if (!err.isEmpty())
-            return; // the reconnect timer tries again
-        m_lastEventId = data.toMap().value("id").toLongLong();
-        openStream();
-        loadThreads();
+        if (!err.isEmpty()) {
+            m_streamStarting = false;
+            m_reconnect.start();
+            return;
+        }
+        const qint64 last = data.toMap().value("id").toLongLong();
+        loadThreads([this, last](bool ok) {
+            m_streamStarting = false;
+            if (!ok) {
+                m_reconnect.start();
+                return;
+            }
+            m_lastEventId = std::max(m_lastEventId, last);
+            openStream();
+        });
     });
 }
 
@@ -212,22 +226,25 @@ void Backend::loadProject() {
     });
 }
 
-void Backend::loadThreads() {
-    call("GET", "/threads", {}, [this](const QString &err, const QVariant &data) {
-        if (!err.isEmpty())
-            return;
-        QVariantMap byId;
-        for (const auto &t : data.toList()) {
-            QVariantMap m = t.toMap();
-            m.insert("unread", m_threads.value(m.value("id").toString()).toMap().value("unread", false));
-            byId.insert(m.value("id").toString(), m);
-        }
-        m_threads = byId;
-        rebuildTree();
-        if (!m_projectId.isEmpty() && m_threadId.isEmpty())
-            openMain(); // finds (or creates) the project's chat and opens it
-        else
+// Loads every chat and merges it with what the stream already told us: a chat the stream
+// updated after the snapshot was taken keeps the newer state, and none is dropped.
+void Backend::loadThreads(std::function<void(bool ok)> done) {
+    call("GET", "/threads", {}, [this, done](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            for (const auto &v : data.toList()) {
+                QVariantMap t = v.toMap();
+                const QString id = t.value("id").toString();
+                const QVariantMap local = m_threads.value(id).toMap();
+                if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong())
+                    continue;
+                t.insert("unread", local.value("unread", false));
+                m_threads.insert(id, t);
+            }
+            scheduleTree();
             emit threadChanged();
+        }
+        if (done)
+            done(err.isEmpty());
     });
 }
 
@@ -265,7 +282,8 @@ QString Backend::stateOf(const QVariantMap &t, int attention) const {
 }
 
 // The whole sidebar as one list: each project (collapsible) with its agents, then its
-// archive (collapsed by default, searchable).
+// archive (collapsed by default, searchable). An archived agent that works or needs you
+// shows with the active ones; a helper of an archived agent is archived with it.
 void Backend::rebuildTree() {
     QHash<QString, int> attention;
     for (const auto &i : std::as_const(m_inbox))
@@ -288,15 +306,18 @@ void Backend::rebuildTree() {
         const QString mainId = mainOf(pid);
         const QVariantMap main = m_threads.value(mainId).toMap();
         QList<QVariantMap> active, archived;
-        std::function<void(const QString &, int)> walk = [&](const QString &id, int depth) {
+        std::function<void(const QString &, int, bool)> walk = [&](const QString &id, int depth, bool underArchived) {
             for (QVariantMap c : kids.value(id)) {
+                const QString st = stateOf(c, attention.value(c.value("id").toString()));
+                const bool busy = st == "working" || st == "needs";
+                const bool inArchive = (underArchived || c.value("archived").toBool()) && !busy;
                 c.insert("depth", depth);
-                (c.value("archived").toBool() ? archived : active).append(c);
-                walk(c.value("id").toString(), depth + 1);
+                (inArchive ? archived : active).append(c);
+                walk(c.value("id").toString(), depth + 1, inArchive);
             }
         };
         if (!mainId.isEmpty())
-            walk(mainId, 1);
+            walk(mainId, 1, false);
         int working = 0, needs = attention.value(mainId);
         const QString mainState = stateOf(main, attention.value(mainId));
         if (mainState == "working")
@@ -308,7 +329,7 @@ void Backend::rebuildTree() {
         }
         const bool expanded = !m_collapsed.contains(pid);
         rows.append(QVariantMap{{"key", "p:" + pid}, {"rowType", "project"}, {"projectId", pid}, {"threadId", mainId},
-                                {"title", p.value("name")}, {"state", mainState}, {"working", working}, {"attention", needs},
+                                {"title", p.value("name")}, {"agentState", mainState}, {"working", working}, {"attention", needs},
                                 {"count", active.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
         if (!expanded)
             continue;
@@ -317,8 +338,9 @@ void Backend::rebuildTree() {
             QString title = c.value("title").toString();
             if (title.isEmpty())
                 title = c.value("role").toString();
-            return QVariantMap{{"key", "t:" + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
-                               {"state", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
+            // Archived rows have their own keys: moving to the archive is a remove + insert.
+            return QVariantMap{{"key", (qstrcmp(type, "archived") == 0 ? "x:" : "t:") + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
+                               {"agentState", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
                                {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")}};
         };
         for (const auto &c : active)
@@ -330,18 +352,20 @@ void Backend::rebuildTree() {
         if (!open)
             continue;
         rows.append(QVariantMap{{"key", "s:" + pid}, {"rowType", "search"}, {"projectId", pid}, {"title", m_archiveQuery.value(pid)}});
+        // Newest first, by creation (a stable order); the 50 most recent matches.
         std::sort(archived.begin(), archived.end(), [](const QVariantMap &a, const QVariantMap &b) {
-            return a.value("updated").toLongLong() > b.value("updated").toLongLong();
+            return a.value("created").toLongLong() > b.value("created").toLongLong();
         });
-        // Non-matching rows stay in the list, hidden, so typing never rebuilds it (which
-        // would take the focus away from the search field).
         const QString q = m_archiveQuery.value(pid).trimmed().toLower();
+        int shown = 0;
         for (auto c : archived) {
-            c.insert("depth", 1);
-            QVariantMap row = agentRow(c, "archived");
             const QString hay = (c.value("title").toString() + " " + c.value("role").toString()).toLower();
-            row.insert("hidden", !q.isEmpty() && !hay.contains(q));
-            rows.append(row);
+            if (!q.isEmpty() && !hay.contains(q))
+                continue;
+            if (++shown > 50)
+                break;
+            c.insert("depth", 1);
+            rows.append(agentRow(c, "archived"));
         }
     }
     m_threadModel.update(rows);
@@ -381,55 +405,51 @@ void Backend::archiveThread(const QString &threadId, bool archived) {
 
 // ---------- selection ----------
 
-void Backend::selectProject(const QString &id) {
-    if (id == m_projectId)
-        return;
+// Makes another project the open one: its settings, artifacts and build log load; the
+// open chat is left to the caller.
+void Backend::switchProject(const QString &id) {
     m_projectId = id;
     m_project.clear();
     for (const auto &p : std::as_const(m_projects))
         if (p.toMap().value("id") == id)
             m_project = p.toMap();
-    m_threadId.clear();
     m_mainError.clear();
-    emit mainErrorChanged();
-    m_todos.clear();
     m_artifacts.clear();
     m_artifact.clear();
     m_buildLog.clear();
-    m_chat.clear();
     m_collapsed.remove(id); // the open project is always expanded
-    rebuildTree();
+    scheduleTree();
+    emit mainErrorChanged();
     emit projectChanged();
-    emit threadSelected();
-    emit threadChanged();
-    emit todosChanged();
     emit artifactsChanged();
     emit artifactChanged();
+    emit buildLogChanged();
     if (id.isEmpty())
         return;
     loadProject();
     loadArtifacts();
-    openMain();
+}
+
+void Backend::selectProject(const QString &id) {
+    if (id == m_projectId)
+        return;
+    switchProject(id);
+    m_threadId.clear();
+    m_todos.clear();
+    m_chat.clear();
+    emit threadSelected();
+    emit threadChanged();
+    emit todosChanged();
+    if (!id.isEmpty())
+        findMain(false);
 }
 
 void Backend::selectThread(const QString &id) {
     if (id == m_threadId)
         return;
     const QString pid = m_threads.value(id).toMap().value("project_id").toString();
-    if (!pid.isEmpty() && pid != m_projectId) { // a chat of another project: switch to it first
-        m_projectId = pid;
-        m_project.clear();
-        for (const auto &p : std::as_const(m_projects))
-            if (p.toMap().value("id") == pid)
-                m_project = p.toMap();
-        m_artifact.clear();
-        m_mainError.clear();
-        emit mainErrorChanged();
-        emit projectChanged();
-        emit artifactChanged();
-        loadProject();
-        loadArtifacts();
-    }
+    if (!pid.isEmpty() && pid != m_projectId) // a chat of another project
+        switchProject(pid);
     m_threadId = id;
     m_chat.clear();
     m_todos.clear();
@@ -489,11 +509,15 @@ void Backend::sendMessage(const QString &text, bool push, bool pr) {
     });
 }
 
-void Backend::openMain() {
+void Backend::openMain() { findMain(true); }
+
+// Finds (or creates) the open project's chat. Unless asked to, it doesn't take over from a
+// chat the user opened while the request was out.
+void Backend::findMain(bool open) {
     if (m_projectId.isEmpty())
         return;
     const QString pid = m_projectId;
-    call("POST", "/projects/" + pid + "/main", {}, [this, pid](const QString &err, const QVariant &data) {
+    call("POST", "/projects/" + pid + "/main", {}, [this, pid, open](const QString &err, const QVariant &data) {
         if (pid != m_projectId)
             return;
         if (m_mainError != err) {
@@ -506,8 +530,9 @@ void Backend::openMain() {
         const QString id = t.value("id").toString();
         if (!m_threads.contains(id))
             m_threads.insert(id, t);
-        rebuildTree();
-        selectThread(id);
+        scheduleTree();
+        if (open || m_threadId.isEmpty())
+            selectThread(id);
     });
 }
 
@@ -772,7 +797,13 @@ void Backend::handleEvent(const QVariantMap &ev) {
 
     if (type == "thread") {
         QVariantMap t = p;
-        t.insert("unread", m_threads.value(t.value("id").toString()).toMap().value("unread", false));
+        const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();
+        t.insert("unread", local.value("unread", false));
+        t.insert("pending", local.value("pending", 0)); // kept by the client from message events
+        if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
+            t.insert("status", local.value("status")); // a status event newer than this snapshot
+            t.insert("updated", local.value("updated"));
+        }
         m_threads.insert(t.value("id").toString(), t);
         scheduleTree();
         if (t.value("id") == m_threadId)
@@ -821,7 +852,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             m_project.insert("secrets", secrets);
             emit projectChanged();
             if (!m_mainError.isEmpty())
-                openMain(); // e.g. a default model was just chosen
+                findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
     } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact")) {

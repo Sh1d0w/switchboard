@@ -17,8 +17,8 @@
 class QNetworkReply;
 class QJSEngine;
 
-// The app's connection to switchboardd: REST for commands, one SSE stream per open
-// project for live events. Holds the state the window shows; QML only lays it out.
+// The app's connection to switchboardd: REST for commands, one SSE stream (all projects)
+// for live events. Holds the state the window shows; QML only lays it out.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
@@ -134,7 +134,9 @@ private:
     void closeStream();
     void onStreamData();
     void handleEvent(const QVariantMap &ev);
-    void loadThreads();
+    void loadThreads(std::function<void(bool ok)> done = {});
+    void switchProject(const QString &id);
+    void findMain(bool open);
     void startStream();
     QString mainOf(const QString &projectId) const;
     QString stateOf(const QVariantMap &thread, int attention) const;

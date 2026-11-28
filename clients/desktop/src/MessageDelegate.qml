@@ -81,12 +81,21 @@ Item {
     Component {
         id: assistantC
         Item {
+            id: assistantItem
             implicitHeight: body.implicitHeight + 8
+            // While a reply streams, it is re-typeset a few times a second rather than on
+            // every delta (each render parses and lays out the whole message).
+            readonly property string source: msg.text
+            readonly property bool live: msg.streaming
+            property string shown: msg.text
+            onSourceChanged: live ? (throttle.running || throttle.start()) : (shown = source)
+            onLiveChanged: if (!live) { throttle.stop(); shown = source }
+            Timer { id: throttle; interval: 120; onTriggered: assistantItem.shown = assistantItem.source }
             TextEdit {
                 id: body
                 width: parent.width
                 // re-rendered when the theme changes (theme.accent is part of the binding)
-                text: (theme.accent, markdown.render(msg.text, Ui.fontBody + 1))
+                text: (theme.accent, markdown.render(assistantItem.shown, Ui.fontBody + 1))
                 textFormat: TextEdit.RichText
                 color: Ui.text
                 font.pixelSize: Ui.fontBody + 1
@@ -268,7 +277,8 @@ Item {
                 }
                 Text {
                     width: parent.width
-                    text: (theme.accent, markdown.render(msg.text, Ui.fontBody))
+                    // collapsed, only the start is typeset
+                    text: (theme.accent, markdown.render(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
                     color: Ui.text
                     font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap

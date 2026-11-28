@@ -25,7 +25,8 @@ Item {
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: btn.clicked() }
+    // ReleaseWithinBounds takes the tap, so a handler on a row around the button doesn't fire too
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: btn.clicked() }
     ToolTip.visible: hover.hovered && btn.tip !== ""
     ToolTip.text: btn.tip
     ToolTip.delay: 500

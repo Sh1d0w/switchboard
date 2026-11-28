@@ -190,12 +190,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = p;
     } else if (type == "subagent_started") {
         it.kind = "system";
-        it.title = tr("Started helper %1 (%2)").arg(text("child"), text("role"));
+        it.title = tr("Started helper: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
         it.detail = oneLine(text("task"), 160);
         it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
     } else if (type == "subagent_finished") {
         it.kind = "system";
-        it.title = tr("Helper %1 (%2) reported back").arg(text("child"), text("role"));
+        it.title = tr("Helper reported back: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
         it.meta = {{"thread", text("child")}, {"icon", "done"}};
     } else if (type == "memory_write") {
         it.kind = "system";
