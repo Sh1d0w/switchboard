@@ -117,8 +117,7 @@ settings aren't stored as secrets.
 | Snippet | about 300 characters |
 
 When SearXNG doesn't answer, the agent gets a clear error and the chat shows "Web search is
-unavailable: …" (at most every 5 minutes). A built-in instance that doesn't answer is started
-or recreated once (at most every two minutes).
+unavailable: …" (at most every 5 minutes). A built-in instance that can't be reached (not started yet, stopped, or failing its health check) is started or replaced once for all waiting searches; one that passes its health check is never restarted by a search, and a failed start is tried again after a minute.
 
 <!-- source: internal/core/websearch.go (webPerMinute, webProjectPerMinute, webCacheTTL, webBackend, kickSearxng, webUnavailable) -->
 

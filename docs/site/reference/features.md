@@ -1058,7 +1058,7 @@ See [Web search](../how-to/web-search.md) and [Security model → Web search](..
 
 ### SEARCH-006 · Limits, cache and outages
 
-- **Behaviour:** 20 searches a minute and 300 a day per chat, 60 a minute and 1,000 a day per project; identical searches within 10 minutes come from a cache. When SearXNG is down the agent gets a clear error and the chat a notice; a built-in instance is started or recreated once for every waiting search.
+- **Behaviour:** 20 searches a minute and 300 a day per chat, 60 a minute and 1,000 a day per project; identical searches within 10 minutes come from a cache. When SearXNG is down the agent gets a clear error and the chat a notice; a built-in instance that can't be reached is started or replaced once for every waiting search (never one that passes its health check).
 - **Acceptance:**
   - the 21st search in a minute fails with the limit and when to try again;
   - repeating a search within 10 minutes doesn't reach SearXNG;
