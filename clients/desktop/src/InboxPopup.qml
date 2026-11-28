@@ -6,8 +6,8 @@ import QtQuick.Layouts
 // Questions agents asked you, across all projects.
 Sheet {
     id: dlg
-    title: qsTr("Inbox")
-    subtitle: backend.inbox.length === 0 ? qsTr("Nothing waiting for you.") : qsTr("Agents keep working on other things while they wait for your answer.")
+    title: qsTr("Needs you")
+    subtitle: backend.inbox.length === 0 ? qsTr("Nothing is waiting for you.") : qsTr("Questions and approvals from your agents. They carry on with other work while they wait.")
     Repeater {
         model: backend.inbox
         delegate: Rectangle {
@@ -23,11 +23,18 @@ Sheet {
                 width: parent.width - 28
                 spacing: 8
                 RowLayout {
-                    Text { text: "?"; color: Ui.warn; font.bold: true }
+                    spacing: 8
                     Text {
+                        textFormat: Text.PlainText
+                        text: modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
+                        color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: modelData.thread_id
-                        color: Ui.link; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                        text: (backend.threads, backend.chatLabel(modelData.thread_id))
+                        elide: Text.ElideRight
+                        color: Ui.link; font.pixelSize: Ui.fontSmall + 1
                         TapHandler { onTapped: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() } }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
@@ -35,6 +42,7 @@ Sheet {
                 readonly property var req: modelData.kind === "approval" ? JSON.parse(modelData.body) : null
                 Text {
                     Layout.fillWidth: true
+                    visible: modelData.kind === "approval" // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -53,11 +61,12 @@ Sheet {
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                 }
-                RowLayout {
+                AskCard {
                     Layout.fillWidth: true
-                    visible: modelData.kind !== "approval"
-                    TextField { id: ans; Layout.fillWidth: true; placeholderText: qsTr("Your answer"); Material.roundedScale: theme.radius; onAccepted: if (text.trim()) backend.answer(modelData.id, text) }
-                    PrimaryButton { text: qsTr("Answer"); enabled: ans.text.trim() !== ""; onClicked: backend.answer(modelData.id, ans.text) }
+                    visible: modelData.kind === "question"
+                    itemId: modelData.id
+                    question: modelData.body
+                    ask: modelData.ask || ({ kind: "text", options: [], allow_other: true })
                 }
             }
         }

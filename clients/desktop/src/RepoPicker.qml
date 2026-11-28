@@ -12,7 +12,6 @@ Popup {
     height: 520
     modal: true
     padding: 0
-    Material.roundedScale: theme.radius
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.4) }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -54,7 +53,7 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 10
-        Text { Layout.margins: 18; Layout.bottomMargin: 0; text: qsTr("Add a repository"); color: Ui.strong; font.pixelSize: Ui.fontLarge + 1; font.weight: Font.DemiBold }
+        Text { textFormat: Text.PlainText; Layout.margins: 18; Layout.bottomMargin: 0; text: qsTr("Add a repository"); color: Ui.strong; font.pixelSize: Ui.fontLarge + 1; font.weight: Font.DemiBold }
         Flow {
             Layout.fillWidth: true
             Layout.leftMargin: 18
@@ -73,14 +72,13 @@ Popup {
             }
         }
         // connection: search + list
-        TextField {
+        Field {
             id: search
             visible: picker.source !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 18
             Layout.rightMargin: 18
             placeholderText: qsTr("Search repositories")
-            Material.roundedScale: theme.radius
             onTextEdited: debounce.restart()
         }
         ListView {
@@ -103,16 +101,17 @@ Popup {
                     spacing: 2
                     Row {
                         spacing: 6
-                        Text { text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
-                        Text { visible: modelData.private; text: "🔒"; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
+                        Text { textFormat: Text.PlainText; visible: modelData.private; text: "🔒"; font.pixelSize: Ui.fontSmall }
                     }
-                    Text { width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                 }
                 HoverHandler { id: rHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { picker.picked(modelData.name, modelData.url, picker.source); picker.close() } }
             }
             Spinner { anchors.centerIn: parent; running: picker.loading; size: 20 }
             Text {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - 60
                 horizontalAlignment: Text.AlignHCenter
@@ -132,6 +131,7 @@ Popup {
             Layout.rightMargin: 18
             spacing: 8
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: backend.connections.length === 0
@@ -139,8 +139,8 @@ Popup {
                       : qsTr("Public repositories, local paths, or SSH URLs that work with this machine's own git setup.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
-            TextField { id: urlField; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git"; Material.roundedScale: theme.radius }
-            TextField { id: nameField; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)"); Material.roundedScale: theme.radius }
+            Field { id: urlField; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
+            Field { id: nameField; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
             Item { Layout.fillHeight: true }
             PrimaryButton {
                 Layout.alignment: Qt.AlignRight

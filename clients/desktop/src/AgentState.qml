@@ -22,6 +22,7 @@ Row {
             status: "running"
         }
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             visible: !(s.agentState === "working" || s.agentState === "starting")
             text: ({ needs: "◆", queued: "◌", idle: "○", done: "✓", stopped: "■", error: "✕" })[s.agentState] || "○"
@@ -37,6 +38,7 @@ Row {
         }
     }
     Text {
+        textFormat: Text.PlainText
         visible: !s.compact
         anchors.verticalCenter: parent.verticalCenter
         text: s.word

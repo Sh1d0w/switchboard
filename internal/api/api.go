@@ -191,6 +191,19 @@ func New(e *core.Engine, token, base string) http.Handler {
 	h("POST /api/v1/projects", a.createProject)
 	h("GET /api/v1/projects/{id}", a.getProject)
 	h("PATCH /api/v1/projects/{id}", a.patchProject)
+	// deleting removes everything the project or chat made, everywhere (cleanup.go)
+	h("DELETE /api/v1/projects/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.e.DeleteProject(r.PathValue("id")); err != nil {
+			return err
+		}
+		return ok(w, nil)
+	})
+	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		if err := a.e.DeleteChat(r.PathValue("id")); err != nil {
+			return err
+		}
+		return ok(w, nil)
+	})
 	h("POST /api/v1/projects/{id}/build", func(w http.ResponseWriter, r *http.Request) error {
 		id := r.PathValue("id")
 		if _, err := a.st.Project(id); err != nil {
@@ -671,6 +684,20 @@ func (a *API) seen(d *store.Device) {
 	}
 }
 
+// reposAllowed: other devices may add repositories on Git hosts only; a path on the
+// server's disk (which it would read with its own access) takes the server's own token.
+func reposAllowed(r *http.Request, req projectReq) error {
+	if req.Repos == nil || isOwner(r) {
+		return nil
+	}
+	for _, repo := range *req.Repos {
+		if repo.URL != "" && !core.RemoteRepoURL(repo.URL) {
+			return fmt.Errorf("repository %q: only the server itself can add a repository from its disk; use a Git host URL", repo.Name)
+		}
+	}
+	return nil
+}
+
 func isOwner(r *http.Request) bool { v, _ := r.Context().Value(ownerKey{}).(bool); return v }
 
 var errOwnerOnly = errors.New("only the server's own token can manage devices (use sbctl on the server)")
@@ -818,6 +845,9 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
+	if err := reposAllowed(r, req); err != nil {
+		return err
+	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
@@ -862,6 +892,9 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	permission := p.Permission
 	if err := req.apply(p, a.st); err != nil {
+		return err
+	}
+	if err := reposAllowed(r, req); err != nil {
 		return err
 	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {

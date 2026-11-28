@@ -23,9 +23,10 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Text { text: bar.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-            Text { text: qsTr("Todos  %1 / %2").arg(bar.done).arg(bar.items.length); color: Ui.strong; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+            Text { textFormat: Text.PlainText; text: bar.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; text: qsTr("Todos  %1 / %2").arg(bar.done).arg(bar.items.length); color: Ui.strong; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: !bar.open && bar.current !== undefined
                 text: bar.current ? "▶ " + bar.current.content : ""
@@ -53,11 +54,13 @@ Rectangle {
                 Layout.leftMargin: 18
                 spacing: 8
                 Text {
+                    textFormat: Text.PlainText
                     text: modelData.status === "completed" ? "☑" : modelData.status === "in_progress" ? "▶" : modelData.status === "cancelled" ? "⊘" : "☐"
                     color: modelData.status === "completed" ? Ui.ok : modelData.status === "in_progress" ? Ui.accent : Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                 }
                 Text {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: modelData.content
                     color: modelData.status === "completed" ? Ui.muted : Ui.text

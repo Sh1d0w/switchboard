@@ -7,6 +7,7 @@
 
 #include "chatmodel.h"
 #include "markdown.h"
+#include "netguard.h"
 #include "previewsandbox.h"
 #include "theme.h"
 #include "threadmodel.h"
@@ -20,6 +21,19 @@ class SwitchboardTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // QML may fetch only the daemon's blobs (agent markdown embeds images).
+    void networkGuardAllowsOnlyBlobs() {
+        GuardedNetworkAccessManager g(QUrl("http://127.0.0.1:7777"), [] { return QByteArray("t"); });
+        const QString sha(64, 'a');
+        QVERIFY(g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/" + sha)));
+        QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/projects")));
+        QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/../projects")));
+        QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/%2e%2e/projects")));
+        QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/x?y=1")));
+        QVERIFY(!g.allowed(QUrl("http://evil.example/api/v1/blobs/" + sha)));
+        QVERIFY(!g.allowed(QUrl("http://u@127.0.0.1:7777/api/v1/blobs/" + sha)));
+    }
+
     void previewSandboxAllowsOnlyItsOwnPages() {
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/0b6c2d1e")));
         QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/mermaid.min.js")));
@@ -193,6 +207,19 @@ private slots:
         QCOMPARE(m.rowCount(), 2);
         QCOMPARE(m.items()[1].kind, QString("git"));
         QVERIFY(m.items()[1].title.contains("#7"));
+    }
+
+    // An answer marks its question's card, which keeps the options and the choice.
+    void answerShowsOnItsQuestion() {
+        ChatModel m;
+        const QVariantMap ask{{"kind", "choice"}, {"options", QVariantList{QVariantMap{{"label", "SQLite"}}, QVariantMap{{"label", "PostgreSQL"}}}}};
+        m.apply(ev(1, "question", {{"id", "ib_9"}, {"text", "Which database?"}, {"ask", ask}}));
+        QCOMPARE(m.items()[0].status, QString("pending"));
+        m.apply(ev(2, "answer", {{"id", "ib_9"}, {"text", "SQLite"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].status, QString("answered"));
+        QCOMPARE(m.items()[0].meta.value("answer").toString(), QString("SQLite"));
+        QCOMPARE(m.items()[0].meta.value("ask").toMap().value("kind").toString(), QString("choice"));
     }
 
     void themeFallsBack() {

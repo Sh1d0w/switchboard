@@ -1,0 +1,137 @@
+package core
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// Questions for the user come in a few shapes, so the apps can offer the right control:
+// one of a few described options (click one), several of them (tick, then send), yes or no,
+// or free text. Unless the agent says otherwise, the user can always answer in their own
+// words instead.
+
+type AskOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+type Ask struct {
+	Kind       string      `json:"kind"` // choice | multi | confirm | text
+	Options    []AskOption `json:"options,omitempty"`
+	AllowOther bool        `json:"allow_other"`
+}
+
+var askSchema = obj(map[string]any{
+	"question": str("The question, in one or two sentences. Put the choices in options, not here."),
+	"kind": map[string]any{"type": "string", "enum": []string{"choice", "multi", "confirm", "text"},
+		"description": "choice: pick one option; multi: pick any number; confirm: yes or no; text: a free answer. Default: choice when options are given, else text."},
+	"options": map[string]any{"type": "array", "minItems": 2, "maxItems": 6,
+		"description": "For choice and multi: 2 to 6 options, each a short label and a one-line description of what it means or costs.",
+		"items": obj(map[string]any{
+			"label":       str("A few words, e.g. 'PostgreSQL'"),
+			"description": str("One line: what choosing it means"),
+			"recommended": map[string]any{"type": "boolean", "description": "Your suggestion (at most one)"},
+		}, "label")},
+	"allow_other": map[string]any{"type": "boolean", "description": "Let the user answer in their own words too (default true)"},
+}, "question")
+
+// parseAsk reads ask_user's arguments into the question and how it's answered.
+func parseAsk(raw json.RawMessage) (string, Ask, error) {
+	var in struct {
+		Question   string      `json:"question"`
+		Kind       string      `json:"kind"`
+		Options    []AskOption `json:"options"`
+		AllowOther *bool       `json:"allow_other"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return "", Ask{}, fmt.Errorf("bad arguments: %v", err)
+	}
+	q := strings.TrimSpace(in.Question)
+	if q == "" || len(q) > 2000 {
+		return "", Ask{}, fmt.Errorf("the question must be 1 to 2000 characters")
+	}
+	a := Ask{Kind: in.Kind, AllowOther: in.AllowOther == nil || *in.AllowOther}
+	if a.Kind == "" {
+		a.Kind = "text"
+		if len(in.Options) > 0 {
+			a.Kind = "choice"
+		}
+	}
+	switch a.Kind {
+	case "text":
+		a.AllowOther = true
+	case "confirm":
+		a.Options = nil
+	case "choice", "multi":
+		if len(in.Options) < 2 || len(in.Options) > 6 {
+			return "", Ask{}, fmt.Errorf("%s needs 2 to 6 options", a.Kind)
+		}
+		seen, recommended := map[string]bool{}, false
+		for _, o := range in.Options {
+			o.Label = oneLine(o.Label, 80)
+			o.Description = oneLine(o.Description, 300)
+			if o.Label == "" || seen[strings.ToLower(o.Label)] {
+				return "", Ask{}, fmt.Errorf("each option needs a label of its own")
+			}
+			seen[strings.ToLower(o.Label)] = true
+			o.Recommended = o.Recommended && !recommended
+			recommended = recommended || o.Recommended
+			a.Options = append(a.Options, o)
+		}
+	default:
+		return "", Ask{}, fmt.Errorf("kind is choice, multi, confirm or text")
+	}
+	return q, a, nil
+}
+
+// answer checks a user's answer against how the question asked for one and returns it as
+// the agent reads it. Several choices arrive one per line.
+func (a Ask) answer(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("the answer is empty")
+	}
+	isOption := func(s string) bool {
+		for _, o := range a.Options {
+			if o.Label == s {
+				return true
+			}
+		}
+		return false
+	}
+	switch a.Kind {
+	case "confirm":
+		if raw == "Yes" || raw == "No" || a.AllowOther {
+			return raw, nil
+		}
+	case "choice":
+		if isOption(raw) || a.AllowOther {
+			return raw, nil
+		}
+	case "multi":
+		var picked []string
+		for _, l := range strings.Split(raw, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				if !isOption(l) && !a.AllowOther {
+					return "", fmt.Errorf("%q isn't one of the options", l)
+				}
+				picked = append(picked, l)
+			}
+		}
+		return strings.Join(picked, "; "), nil
+	default:
+		return raw, nil
+	}
+	return "", fmt.Errorf("pick one of the options")
+}
+
+// oneLine trims s to one line of at most n bytes.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		s = strings.TrimSpace(s[:n])
+	}
+	return s
+}

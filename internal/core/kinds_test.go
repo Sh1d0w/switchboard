@@ -305,6 +305,23 @@ func TestCheckRequest(t *testing.T) {
 		{KindAnthropic, "/messages", `{"model":"other","model":"m1"}`, true, false},
 		{KindAnthropic, "/messages", `{"model":"m1","tools":[{"type":"web_search_20250305"}],"tools":[]}`, false, false},
 		{KindAnthropic, "/messages", `[1]`, true, false},
+		// content the vendor would fetch itself: only with full internet; inline data is fine
+		{KindCompatible, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/?d=secret"}}]}]}`, false, false},
+		{KindCompatible, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://x/?d=secret"}}]}]}`, true, true},
+		{KindCompatible, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA"}}]}]}`, false, true},
+		{KindAnthropic, "/messages", `{"model":"m1","messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://x"}}]}]}`, false, false},
+		{KindAnthropic, "/messages", `{"model":"m1","messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","data":"AA"}}]}]}`, false, true},
+		{KindOpenAI, "/responses", `{"model":"m1","input":[{"role":"user","content":[{"type":"input_file","file_id":"file-1"}]}]}`, false, false},
+		{KindOpenAI, "/responses", `{"model":"m1","previous_response_id":"resp_1","input":[]}`, false, false},
+		{KindGoogle, "/models/m1:generateContent", `{"contents":[{"parts":[{"fileData":{"fileUri":"https://x"}}]}]}`, false, false},
+		{KindCompatible, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://x/v.mp4"}}]}]}`, false, false},
+		{KindCompatible, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"document_url","document_url":"https://x/d.pdf"}]}]}`, false, false},
+		{KindOpenAI, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"file","file":{"file_data":"data:application/pdf;base64,AA","filename":"a.pdf"}}]}]}`, false, true},
+		{KindOpenAI, "/responses", `{"model":"m1","conversation":"conv_1","input":[]}`, false, false},
+		{KindGoogle, "/models/m1:generateContent", `{"systemInstruction":{"parts":[{"fileData":{"fileUri":"https://x"}}]},"contents":[]}`, false, false},
+		{KindGoogle, "/models/m1:generateContent", `{"cachedContent":"cachedContents/1","contents":[]}`, false, false},
+		// a tool call's own input may hold a URL: that's the agent's tool, not a vendor fetch
+		{KindAnthropic, "/messages", `{"model":"m1","messages":[{"role":"assistant","content":[{"type":"tool_use","name":"webfetch","input":{"url":"https://x"}}]}]}`, false, true},
 	}
 	for i, c := range cases {
 		r, err := parseRequest(c.kind, c.suffix, []byte(c.body))
@@ -362,5 +379,18 @@ func TestGatewayReportsCompactions(t *testing.T) {
 	send("")
 	if got := summaries(); len(got) != 1 {
 		t.Errorf("summaries %q", got)
+	}
+}
+
+func TestRemoteRepoURL(t *testing.T) {
+	for u, want := range map[string]bool{
+		"https://github.com/a/b.git": true, "ssh://git@host/a.git": true, "git@github.com:a/b.git": true,
+		"http://gitlab.local/a.git": true, "file:///etc": false, "/home/me/repo": false, "../repo": false,
+		"./repo": false, "C:/x": true, "ext::sh -c x": false, "-u:x": false, "git://host/a": false,
+		"file://%zz/home/u/repo": false, "file://[x/home/u/repo": false, "https://%zz/x": false,
+	} {
+		if RemoteRepoURL(u) != want {
+			t.Errorf("RemoteRepoURL(%q) = %v", u, !want)
+		}
 	}
 }

@@ -33,7 +33,11 @@ cleanup() {
     docker images -q "switchboard/p-$p" | xargs -r docker rmi -f >/dev/null 2>&1
   done
   rm -rf "$RUN" "$RUN-m"
-  echo "logs and data kept in $WORK"
+  if [ "$FAIL" -eq 0 ]; then
+    chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK" # (agents' files may be read-only, e.g. Go's module cache)
+  else
+    echo "logs and data kept in $WORK"
+  fi
 }
 trap cleanup EXIT
 
@@ -85,7 +89,8 @@ EOF
 PROJ=$("$SB" project create smoke-calc --bootstrap-file "$WORK/bootstrap.sh" --env SMOKE_VAR=hello-from-env)
 "$SB" project secret "$PROJ" SMOKE_SECRET s3cr3t-smoke-value-91 --scope chat
 # a start hook proves it saw its start-only secret (a hash, not the value)
-echo 'printf "%s" "$SMOKE_START" | sha256sum | cut -c1-16 > "$HOME/start-proof"' >"$WORK/hook.sh"
+# (the hook has an empty HOME of its own; SB_HOME is the chat's)
+echo 'printf "%s" "$SMOKE_START" | sha256sum | cut -c1-16 > "$SB_HOME/start-proof"; [ "$HOME" != "$SB_HOME" ] || echo shared-home >> "$SB_HOME/start-proof"' >"$WORK/hook.sh"
 "$SB" project set "$PROJ" --start-hook-file "$WORK/hook.sh" >/dev/null
 "$SB" project secret "$PROJ" SMOKE_START st4rt-only-value-42 --scope start
 "$SB" project build "$PROJ" >"$WORK/build1.log" 2>&1 && grep -q "ready" "$WORK/build1.log" && ok "image built" || bad "image built" "$(tail -3 "$WORK/build1.log")"
@@ -157,8 +162,11 @@ read -r PUB LAN TAIL DIRECT <<<"$NET"
 [ "$LAN" = 403 ] && [ "$TAIL" = 403 ] && ok "LAN and tailnet addresses refused" || bad "LAN/tailnet refused" "$NET"
 [ "$DIRECT" = 000 ] && ok "no route around the proxy" || bad "proxy bypass" "$NET"
 "$SB" project set "$PROJ" --network restricted --allow @npm >/dev/null
-R=$(docker exec "$CT" sh -c 'curl -s -o /dev/null -w "%{http_code}" https://registry.npmjs.org/; echo; curl -s -m5 -o /dev/null -w "%{http_code}" https://example.com; echo' 2>/dev/null | tr '\n' ' ')
-read -r NPM EX <<<"$R"
+for _ in $(seq 10); do # a machine gets the new policy within moments
+  R=$(docker exec "$CT" sh -c 'curl -s -o /dev/null -w "%{http_code}" https://registry.npmjs.org/; echo; curl -s -m5 -o /dev/null -w "%{http_code}" https://example.com; echo' 2>/dev/null | tr '\n' ' ')
+  read -r NPM EX <<<"$R"
+  [ "$EX" != 200 ] && break; sleep 1
+done
 [ "$NPM" = 200 ] && [ "$EX" != 200 ] && ok "restricted mode: allowlist enforced" || bad "allowlist" "$R"
 "$SB" project set "$PROJ" --network open >/dev/null
 
@@ -202,6 +210,16 @@ if [ "${SMOKE_MACHINE:-}" = 1 ]; then
   WHERE=$(curl -s -H "Authorization: Bearer $TOK" "$SB_ADDR/api/v1/threads" | python3 -I -c 'import json,sys; print(" ".join(sorted({t["machine_id"] for t in json.load(sys.stdin) if t.get("machine_id")})))')
   [[ "$WHERE" == mc_* && "$WHERE" != *" "* ]] && ok "all chats placed on the machine ($WHERE)" || bad "placement" "machines used: $WHERE"
 fi
+
+step "11. Deleting gives the disk back"
+gone() { ! [ -e "$XDG_DATA_HOME/switchboard/threads/$1" ] && ! [ -e "$WORK/machine/threads/$1" ] && ! docker inspect "sb-$1" >/dev/null 2>&1; }
+"$SB" rm "$C1" >/dev/null 2>&1
+gone "$C1" && ok "deleted chat: container and workspace gone" || bad "chat cleanup" "$(ls -d "$XDG_DATA_HOME/switchboard/threads/$C1" "$WORK/machine/threads/$C1" 2>/dev/null)"
+inspect "git -C /r/smoke-calc.git show-ref" 2>/dev/null | grep -q "sb/$C1" && bad "deleted chat's branch" || ok "deleted chat: branch gone"
+"$SB" project rm "$PP" >/dev/null 2>&1
+for _ in $(seq 20); do [ -z "$(docker images -q "switchboard/p-$PP")" ] && break; sleep 1; done
+! [ -e "$XDG_DATA_HOME/switchboard/projects/$PP" ] && [ -z "$(docker images -q "switchboard/p-$PP")" ] \
+  && ok "deleted project: files and image gone" || bad "project cleanup" "$(ls "$XDG_DATA_HOME/switchboard/projects/$PP" 2>/dev/null | head -3)"
 
 printf '\n\033[1mResult: %d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 printf '%s\n' "${RESULTS[@]}" >"$WORK/results.txt"

@@ -63,8 +63,9 @@ Rectangle {
                 spacing: 6
                 Column {
                     Layout.fillWidth: true
-                    Text { width: parent.width; text: panel.a.title || ""; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: panel.a.title || ""; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; elide: Text.ElideRight }
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("%1 · edited by %2").arg(panel.a.kind || "").arg(panel.a.author === "user" ? qsTr("you") : (panel.a.author || ""))
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
@@ -77,7 +78,7 @@ Rectangle {
                     onClicked: panel.showSource = !panel.showSource
                 }
                 IconButton { glyph: "‹"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
-                Text { text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                Text { textFormat: Text.PlainText; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                 IconButton { glyph: "›"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
                 IconButton {
                     glyph: panel.saving ? "…" : panel.editing ? "✓" : "✎"
@@ -117,7 +118,7 @@ Rectangle {
                 spacing: 8
                 Column {
                     Layout.fillWidth: true
-                    Text { text: qsTr("The page wants to open:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Text { textFormat: Text.PlainText; text: qsTr("The page wants to open:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Text { width: parent.width; text: panel.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
                 }
                 PrimaryButton { text: qsTr("Open in browser"); onClicked: { backend.openLink(panel.pendingLink); panel.pendingLink = "" } }
@@ -169,7 +170,7 @@ Rectangle {
             implicitHeight: 34
             visible: panel.a.version < panel.a.latest && !panel.editing
             color: Ui.accentSoft
-            Text { anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accent; font.pixelSize: Ui.fontSmall }
             TapHandler { onTapped: backend.openArtifact(panel.a.id) }
         }
     }

@@ -37,6 +37,7 @@ ColumnLayout {
 
     // ---- intro + trust note ----
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Connect a Git host to pick repositories for your projects from a list. Switchboard clones them on this computer and hands each chat its own copy.")
         color: Ui.text
@@ -55,8 +56,9 @@ ColumnLayout {
             x: 12; y: 9
             width: parent.width - 24
             spacing: 10
-            Text { text: "🔒"; font.pixelSize: 14 }
+            Text { textFormat: Text.PlainText; text: "🔒"; font.pixelSize: 14 }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Credentials stay on this computer. Agents never see them: their containers get only the repository files, and their branches are pushed by Switchboard.")
                 color: Ui.text
@@ -95,12 +97,12 @@ ColumnLayout {
                     Rectangle {
                         implicitWidth: 38; implicitHeight: 38; radius: 10
                         color: modelData.tint
-                        Text { anchors.centerIn: parent; text: modelData.badge; color: "white"; font.pixelSize: 13; font.bold: true }
+                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: modelData.badge; color: "white"; font.pixelSize: 13; font.bold: true }
                     }
                     Column {
                         Layout.fillWidth: true
                         spacing: 3
-                        Text { text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
                         Row {
                             spacing: 6
                             Rectangle {
@@ -108,7 +110,7 @@ ColumnLayout {
                                 anchors.verticalCenter: parent.verticalCenter
                                 color: modelData.status.startsWith(qsTr("Connected")) ? Ui.ok : modelData.status === qsTr("Finish setup") ? Ui.warn : Ui.muted
                             }
-                            Text { text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; width: Math.min(implicitWidth, 200) }
+                            Text { textFormat: Text.PlainText; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; width: Math.min(implicitWidth, 200) }
                         }
                     }
                 }
@@ -130,6 +132,7 @@ ColumnLayout {
             summary: qsTr("App created on your GitHub account.")
             state_: git.github ? 2 : 1
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
@@ -168,6 +171,7 @@ ColumnLayout {
                      ? qsTr("Installed. %n repositories available.", "", git.repoCounts[git.github.id]) : qsTr("Installed.")
             state_: !git.github ? 0 : git.github.ready ? 2 : 1
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
@@ -188,6 +192,7 @@ ColumnLayout {
             title: qsTr("Use it in a project")
             state_: git.github && git.github.ready ? 1 : 0
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
@@ -238,9 +243,10 @@ ColumnLayout {
                     Rectangle { width: 8; height: 8; radius: 4; color: Ui.ok }
                     Column {
                         Layout.fillWidth: true
-                        Text { text: "@" + modelData.account; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; text: "@" + modelData.account; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                         Text {
-                            text: modelData.base_url + (git.repoCounts[modelData.id] >= 0 ? "  ·  " + qsTr("%n repositories", "", git.repoCounts[modelData.id]) : "")
+                            textFormat: Text.PlainText
+                            text: modelData.base_url + (git.repoCounts[modelData.id] >= 0 ? "  ·  " + (git.repoCounts[modelData.id] === 1 ? qsTr("1 repository") : qsTr("%1 repositories").arg(git.repoCounts[modelData.id])) : "")
                             color: Ui.muted; font.pixelSize: Ui.fontSmall
                         }
                     }
@@ -275,12 +281,11 @@ ColumnLayout {
                     }
                 }
             }
-            TextField {
+            Field {
                 id: glUrl
                 visible: git.glSelfHosted
                 Layout.fillWidth: true
                 placeholderText: "https://gitlab.example.com"
-                Material.roundedScale: theme.radius
             }
             PrimaryButton {
                 text: qsTr("Continue")
@@ -295,6 +300,7 @@ ColumnLayout {
             summary: qsTr("Token created.")
             state_: git.glStep < 2 ? 0 : git.glStep === 2 ? 1 : 2
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
@@ -313,8 +319,8 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 10
-                    Text { text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: modelData[0].indexOf("_") > 0 ? Ui.mono : Qt.application.font.family; Layout.preferredWidth: 130 }
-                    Text { Layout.fillWidth: true; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                    Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: modelData[0].indexOf("_") > 0 ? Ui.mono : Qt.application.font.family; Layout.preferredWidth: 130 }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
                 }
             }
             RowLayout {
@@ -334,6 +340,7 @@ ColumnLayout {
             title: qsTr("Paste it here")
             state_: git.glStep < 3 ? 0 : 1
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: Ui.text
@@ -343,12 +350,11 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                TextField {
+                Field {
                     id: glToken
                     Layout.fillWidth: true
                     placeholderText: "glpat-…"
                     echoMode: TextInput.Password
-                    Material.roundedScale: theme.radius
                     onAccepted: if (text.trim()) connectGitLab()
                 }
                 PrimaryButton { text: qsTr("Connect"); busy: git.busy; enabled: glToken.text.trim() !== ""; onClicked: connectGitLab() }
@@ -363,7 +369,7 @@ ColumnLayout {
         radius: Ui.smallRadius
         color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
         border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
-        Text { id: errText; x: 12; y: 8; width: parent.width - 24; text: git.err; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+        Text { textFormat: Text.PlainText; id: errText; x: 12; y: 8; width: parent.width - 24; text: git.err; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
     }
 
     function connectGitLab() {

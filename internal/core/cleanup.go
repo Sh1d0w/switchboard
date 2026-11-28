@@ -1,0 +1,312 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// Disk space follows the chat. Everything a chat makes while it works (its container, its
+// copy of the repositories, its home with tool caches and test output) lives in places tied
+// to it, and goes when the chat is finished or deleted, wherever it ran:
+//
+//   - finished (archived; helpers are archived when done) and idle for a while: the
+//     container, workspace and home go. The transcript, artifacts and committed branch stay,
+//     so it can be reopened (it starts fresh from its branch).
+//   - deleted: all of it, with its helpers: also the branch, transcript, artifacts and the
+//     attachments nothing else refers to.
+//   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
+//     build files, here and on every machine.
+//
+// Machines are told what they should still hold whenever they connect, so one that was
+// offline catches up.
+
+const finishedAfter = 10 * time.Minute // an archived chat keeps its workspace this long (a quick follow-up reuses it)
+
+// reclaim frees a finished chat's disk wherever it ran.
+func (e *Engine) reclaim(t *store.Thread) {
+	e.StopContainer(t.ID)
+	e.removeChatFiles(t.ID)
+	if t.MachineID != "" && t.MachineID != store.LocalMachine {
+		if _, err := e.st.Machine(t.MachineID); err == nil {
+			_ = e.command(nil, t.MachineID, "forget", map[string]string{"thread_id": t.ID})
+		}
+	}
+	if t.SessionID != "" { // the agent session lived in the home that's gone
+		_ = e.st.SetThreadField(t.ID, "session_id", "")
+	}
+	e.statsMu.Lock()
+	delete(e.stats, t.ID)
+	e.statsMu.Unlock()
+}
+
+// removeChatFiles removes a chat's files on this computer.
+func (e *Engine) removeChatFiles(id string) {
+	for _, p := range []string{e.threadDir(id), e.sockDir(id), filepath.Join(e.cfg.RunDir, "s", id), filepath.Join(e.cfg.RunDir, "s", id+".env")} {
+		if err := RemoveTree(p, e.images.BaseTag()); err != nil {
+			log.Printf("cleanup %s: %v", p, err)
+		}
+	}
+}
+
+// RemoveTree removes a directory a chat used. Docker may have made some of it as root (the
+// mount points of older chats): what this user can't remove goes with a one-shot container
+// that sees only that directory, with no network and only the right to delete.
+func RemoveTree(dir, image string) error {
+	err := os.RemoveAll(dir)
+	if err == nil || image == "" {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, derr := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", "0:0",
+		"--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges",
+		"--label", "switchboard=1", "-v", dir+":/x", image, "sh", "-c", "rm -rf /x/* /x/.[!.]* /x/..?*"); derr != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+// sweepFinished reclaims finished chats that still hold a container or a workspace here;
+// machines drop theirs with machineGC.
+func (e *Engine) sweepFinished() {
+	threads, err := e.st.Threads("")
+	if err != nil {
+		return
+	}
+	for i := range threads {
+		if finished(&threads[i]) {
+			e.reclaimIfFinished(threads[i].ID)
+		}
+	}
+}
+
+// reclaimIfFinished reclaims a chat if, looked at again under its start lock, it's still
+// finished and idle (it may have been reopened meanwhile).
+func (e *Engine) reclaimIfFinished(id string) {
+	l := e.lock("start:" + id)
+	l.Lock()
+	defer l.Unlock()
+	t, err := e.st.Thread(id)
+	if err != nil || !finished(t) {
+		return
+	}
+	if n, _ := e.st.PendingMail(id); n > 0 {
+		return
+	}
+	if rt := e.liveRuntime(id); rt != nil {
+		rt.mu.Lock()
+		busy := rt.busy
+		rt.mu.Unlock()
+		if busy {
+			return
+		}
+	}
+	if exists(e.threadDir(id)) || e.liveRuntime(id) != nil {
+		e.reclaim(t)
+	}
+}
+
+// finished: archived (helpers are when done) and left alone a while.
+func finished(t *store.Thread) bool {
+	return t.Archived && t.Status != "running" && t.Status != "starting" && time.Since(time.UnixMilli(t.Updated)) > finishedAfter
+}
+
+// DeleteChat deletes a chat and its helpers, with everything they made.
+func (e *Engine) DeleteChat(id string) error {
+	t, err := e.st.Thread(id)
+	if err != nil {
+		return err
+	}
+	all := []*store.Thread{t}
+	for i := 0; i < len(all); i++ { // the whole tree
+		kids, err := e.st.Children(all[i].ID)
+		if err != nil {
+			return err
+		}
+		for k := range kids {
+			all = append(all, &kids[k])
+		}
+	}
+	ids := make([]string, len(all))
+	unlock := e.lockStarts(all) // nothing starts them again meanwhile
+	defer unlock()
+	for i, c := range all {
+		_ = e.Stop(c.ID, false)
+		e.reclaim(c)
+		e.denyPermissions(c.ID)
+		ids[i] = c.ID
+	}
+	if p, err := e.st.Project(t.ProjectID); err == nil {
+		e.deleteBranches(p, all)
+	}
+	blobs, err := e.st.DeleteThreads(ids)
+	if err != nil {
+		return err
+	}
+	e.removeBlobs(blobs)
+	for _, c := range all {
+		e.locks.Delete("fallback:" + c.ID)
+		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
+	}
+	return nil
+}
+
+// DeleteProject deletes a project with everything in it, here and on every machine.
+func (e *Engine) DeleteProject(id string) error {
+	p, err := e.st.Project(id)
+	if err != nil {
+		return err
+	}
+	threads, err := e.st.Threads(id)
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(threads))
+	all := make([]*store.Thread, len(threads))
+	for i := range threads {
+		all[i] = &threads[i]
+	}
+	unlock := e.lockStarts(all) // nothing starts them again meanwhile
+	defer unlock()
+	for i := range threads {
+		_ = e.Stop(threads[i].ID, false)
+		e.reclaim(&threads[i])
+		e.denyPermissions(threads[i].ID)
+		ids[i] = threads[i].ID
+	}
+	blobs, err := e.st.DeleteThreads(ids)
+	if err != nil {
+		return err
+	}
+	more, err := e.st.DeleteProject(id)
+	if err != nil {
+		return err
+	}
+	e.removeBlobs(append(blobs, more...))
+	for _, dir := range []string{e.projectDir(id), filepath.Join(e.cfg.DataDir, "build", id)} {
+		if err := RemoveTree(dir, e.images.BaseTag()); err != nil {
+			log.Printf("cleanup %s: %v", dir, err)
+		}
+	}
+	e.InvalidateSecrets(id)
+	e.memIndexed.Delete(id)
+	go pruneImages("switchboard/p-"+id, "")    // all of its images
+	e.machineConns.Range(func(k, _ any) bool { // machines drop their copies
+		if mid := k.(string); e.machineOnline(mid) && mid != store.LocalMachine {
+			e.machineGC(mid)
+		}
+		return true
+	})
+	e.Emit("", "", "project_deleted", map[string]string{"id": p.ID}, true)
+	return nil
+}
+
+// lockStarts holds the start locks of chats being deleted (in id order).
+func (e *Engine) lockStarts(chats []*store.Thread) func() {
+	ids := make([]string, len(chats))
+	for i, c := range chats {
+		ids[i] = c.ID
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		e.lock("start:" + id).Lock()
+	}
+	return func() {
+		for _, id := range ids {
+			e.lock("start:" + id).Unlock()
+		}
+	}
+}
+
+// deleteBranches removes deleted chats' branches from the project's shared repositories
+// (agent-writable, so with git in a network-less container).
+func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
+	var refs []string
+	for _, c := range chats {
+		if c.Branch != "" && ValidRef("refs/heads/"+c.Branch) {
+			refs = append(refs, "refs/heads/"+c.Branch)
+		}
+	}
+	if len(refs) == 0 || !exists(e.reposDir(p.ID)) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	image, _, err := e.EnsureBaseImage(ctx, func(string) {})
+	if err != nil {
+		return
+	}
+	tmp, err := os.MkdirTemp(e.spoolDir(), "refs-")
+	if err != nil {
+		return
+	}
+	defer os.RemoveAll(tmp)
+	for _, r := range ProjectRepos(p) {
+		if _, err := GitContainer(ctx, image, e.cfg.UID, e.cfg.GID, e.reposDir(p.ID), true, tmp, "/in:ro", deleteRefsScript, append([]string{r.Name}, refs...)...); err != nil {
+			log.Printf("project %s: removing chat branches from %s: %v", p.ID, r.Name, err)
+		}
+	}
+}
+
+const deleteRefsScript = `repo="$1"; shift
+cd "/sb/repos/$repo.git" 2>/dev/null || exit 0
+for ref in "$@"; do ` + gitSafe + ` update-ref -d "$ref" 2>/dev/null || true; done`
+
+func (e *Engine) removeBlobs(shas []string) {
+	for _, sha := range shas {
+		if ValidSHA(sha) {
+			_ = os.Remove(e.BlobPath(sha))
+		}
+	}
+}
+
+// machineGC tells a machine which chats and projects it should still hold; it removes the
+// rest of its copies (deleted, finished, or moved while it was away).
+func (e *Engine) machineGC(machineID string) {
+	threads, err := e.st.Threads("")
+	if err != nil {
+		return
+	}
+	keepThreads, keepProjects := []string{}, map[string]bool{}
+	for _, t := range threads {
+		if t.MachineID != machineID {
+			continue
+		}
+		keepProjects[t.ProjectID] = true
+		if !finished(&t) || e.liveRuntime(t.ID) != nil {
+			keepThreads = append(keepThreads, t.ID)
+		}
+	}
+	projects := make([]string, 0, len(keepProjects))
+	for p := range keepProjects {
+		projects = append(projects, p)
+	}
+	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
+}
+
+// removeStrayContainers removes this control plane's chat containers that belong to no
+// chat (deleted while it was down). Only containers labelled as its own: another instance
+// on the same Docker keeps its chats.
+func (e *Engine) removeStrayContainers() {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := docker(ctx, "ps", "-a", "--filter", "label=switchboard.host="+e.hostLabel(), "--format", `{{.Label "switchboard.thread"}}`)
+	if err != nil {
+		return
+	}
+	for _, id := range strings.Fields(out) {
+		if _, err := e.st.Thread(id); errors.Is(err, store.ErrNotFound) {
+			_, _ = docker(ctx, "rm", "-f", containerName(id))
+			e.removeChatFiles(id)
+			log.Printf("removed the container of a deleted chat (%s)", id)
+		}
+	}
+}

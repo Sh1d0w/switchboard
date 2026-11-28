@@ -16,6 +16,7 @@ Rectangle {
     border.width: 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Text {
+        textFormat: Text.PlainText
         id: label
         anchors.centerIn: parent
         color: chip.filled ? Qt.lighter(chip.tint, 1.15) : chip.tint

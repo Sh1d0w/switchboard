@@ -46,6 +46,7 @@ Rectangle {
                     Row {
                         spacing: 6
                         Text {
+                            textFormat: Text.PlainText
                             visible: pane.isHelper
                             text: (backend.project.name || "") + "  ›"
                             color: crumbHover.hovered ? Ui.accent : Ui.muted
@@ -55,6 +56,7 @@ Rectangle {
                             TapHandler { onTapped: backend.openMain() }
                         }
                         Text {
+                            textFormat: Text.PlainText
                             text: pane.isHelper ? pane.t.role : (backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
@@ -65,6 +67,7 @@ Rectangle {
                         spacing: 8
                         StatusPill { status: pane.t.status || "idle" }
                         Text {
+                            textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
                             text: pane.t.branch || ""
                             color: Ui.muted
@@ -96,8 +99,8 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
-                        Text { text: "⌄"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        Text { textFormat: Text.PlainText; text: "⌄"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
@@ -173,7 +176,7 @@ Rectangle {
                 border.color: Ui.line
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Text { id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
                 TapHandler { onTapped: { list.atEnd = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
@@ -193,9 +196,10 @@ Rectangle {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
                     }
-                    Text { anchors.centerIn: parent; text: pane.isHelper ? "◇" : "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: pane.isHelper ? "◇" : "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : (backend.project.name || "")
@@ -204,6 +208,7 @@ Rectangle {
                     font.weight: Font.DemiBold
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
@@ -236,7 +241,7 @@ Rectangle {
                             Behavior on color { ColorAnimation { duration: Ui.fast } }
                             Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                             Behavior on scale { NumberAnimation { duration: Ui.fast } }
-                            Text { id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            Text { textFormat: Text.PlainText; id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
                             HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { id: sTap; onTapped: { input.text = modelData; input.forceActiveFocus(); input.cursorPosition = input.length } }
                         }
@@ -294,6 +299,7 @@ Rectangle {
                         id: input
                         // Material hides its own placeholder in a background-less field; draw ours.
                         Text {
+                            textFormat: Text.PlainText
                             visible: input.text === "" && !input.preeditText
                             y: input.topPadding
                             text: pane.working ? qsTr("Add to the conversation — delivered after the current step")
@@ -331,7 +337,7 @@ Rectangle {
                         visible: pane.mentionsGit || pane.grantPush || pane.grantPR
                         opacity: visible ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                        Text { text: qsTr("Allow:"); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
+                        Text { textFormat: Text.PlainText; text: qsTr("Allow:"); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
                         Repeater {
                             model: [{ k: "push", t: qsTr("push") }, { k: "pr", t: qsTr("open PR/MR") }]
                             delegate: Chip {
@@ -350,6 +356,7 @@ Rectangle {
                         }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus ? 0.9 : 0.5)
@@ -391,6 +398,7 @@ Rectangle {
         visible: backend.threadId === "" && backend.projectId !== ""
         Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 18; running: backend.mainError === "" }
         Text {
+            textFormat: Text.PlainText
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap

@@ -19,7 +19,7 @@ Rectangle {
         radius: Math.max(Ui.radius, 8)
         color: Ui.raised
         border.color: Ui.line
-        Text { x: 24; y: 18; text: qsTr("Keyboard"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+        Text { textFormat: Text.PlainText; x: 24; y: 18; text: qsTr("Keyboard"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
         GridLayout {
             id: grid
             x: 24; y: 50
@@ -32,7 +32,7 @@ Rectangle {
                     ["Enter", qsTr("Send message")], ["Shift+Enter", qsTr("New line")],
                     ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New project")],
                     ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+.", qsTr("Stop chat and its helpers")],
-                    ["Ctrl+I", qsTr("Inbox")], ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")],
+                    ["Ctrl+I", qsTr("Needs you")], ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")],
                     ["Ctrl+B", qsTr("Show or hide the side panel")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
                     ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+M", qsTr("Project memory")],
                     ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
@@ -42,8 +42,8 @@ Rectangle {
                     required property var modelData
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
-                    Text { text: modelData[0]; color: Ui.accent; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.preferredWidth: 150 }
-                    Text { text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; Layout.fillWidth: true }
+                    Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.accent; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.preferredWidth: 150 }
+                    Text { textFormat: Text.PlainText; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; Layout.fillWidth: true }
                 }
             }
         }

@@ -52,12 +52,13 @@ func (rt *threadRT) wait() <-chan struct{} {
 	return rt.ch
 }
 
-// recentlyStarted: its container started (or was found) in the last two minutes, so its
-// machine may not have reported it yet.
-func (rt *threadRT) recentlyStarted() bool {
+// awaitingReport: a chat's container started on its machine (or this control plane just
+// restarted) and the machine hasn't reported in since; two minutes at most.
+func (e *Engine) awaitingReport(rt *threadRT) bool {
 	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	return time.Since(rt.started) < 2*time.Minute
+	started := rt.started
+	rt.mu.Unlock()
+	return time.Since(started) < 2*time.Minute && !e.conn(rt.machine).polledSince(started)
 }
 
 func (rt *threadRT) signal() {
@@ -131,6 +132,7 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
+		go e.machinesChanged() // its machine's load
 		return rt, nil
 	}
 	dir := e.sockDir(threadID)
@@ -162,6 +164,7 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		}()
 	}
 	e.rts[threadID] = rt
+	go e.machinesChanged() // its machine's load
 	return rt, nil
 }
 
@@ -176,8 +179,11 @@ func (e *Engine) dropRuntime(threadID string) {
 	rt := e.rts[threadID]
 	delete(e.rts, threadID)
 	e.mu.Unlock()
-	defer func() { // a drained machine may now be empty
-		if rt != nil && rt.machine != store.LocalMachine {
+	defer func() {
+		if rt != nil {
+			e.machinesChanged() // its machine's load
+		}
+		if rt != nil && rt.machine != store.LocalMachine { // a drained machine may now be empty
 			go e.reapMachines()
 		}
 	}()
@@ -236,12 +242,21 @@ func (e *Engine) ensureRunning(threadID string) {
 			return
 		}
 		if home := e.homeMachine(t); home != machine {
-			// a move: the agent session stays behind (the hand-off brief carries on), and the
-			// old machine's copy of the chat goes
+			// A move: the chat starts fresh from its branch there (until a start succeeds),
+			// the agent session stays behind (the hand-off brief carries on), and the old
+			// machine's copy goes.
+			if home != "" { // (a new chat has nothing stale anywhere)
+				_ = e.st.SetSetting("fresh:"+t.ID, "1")
+			}
 			if t.SessionID != "" {
 				_ = e.st.SetThreadField(t.ID, "session_id", "")
 			}
-			if home != "" && home != store.LocalMachine {
+			switch _, err := e.st.Machine(home); {
+			case home == store.LocalMachine:
+				td := e.threadDir(t.ID)
+				_ = os.RemoveAll(filepath.Join(td, "work"))
+				_ = os.RemoveAll(filepath.Join(td, "home"))
+			case home != "" && err == nil:
 				_ = e.command(nil, home, "forget", map[string]string{"thread_id": t.ID})
 			}
 		}
@@ -266,7 +281,7 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 	if rt.machine != store.LocalMachine {
 		// a machine reports its containers when it polls, which can lag a fresh start
 		c := e.conn(rt.machine)
-		return c.online() && (c.isRunning(rt.id) || rt.recentlyStarted())
+		return c.online() && (c.isRunning(rt.id) || e.awaitingReport(rt))
 	}
 	state, _ := docker(context.Background(), "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
 	return state == "running"
@@ -300,6 +315,8 @@ type ChatSpec struct {
 	Config       map[string]string `json:"config"`        // the cfg dir (agentFiles)
 	Repos        []string          `json:"repos"`         // repository names
 	Policy       NetPolicy         `json:"policy"`
+	// Fresh: the chat moved here; any workspace and home left from an earlier stay are stale
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // chatSpec prepares what a chat's container needs: its branch, agent config, environment
@@ -412,9 +429,32 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 
 // writeChatFiles prepares a chat's directories, config, start secrets and env file.
 func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
+	if spec.Fresh { // an old copy would publish its stale branch over the chat's newer one
+		for _, d := range []string{paths.Work, paths.Home} {
+			if err := os.RemoveAll(d); err != nil {
+				return err
+			}
+		}
+	}
 	for _, d := range []string{paths.Work, paths.Home, paths.Upstream} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
+		}
+	}
+	// The config files are mounted over these. Made here (as this user), or Docker makes them
+	// as root and the chat's home can't be removed later. Through os.Root: the agent writes
+	// this home, and a link it left must not lead the host elsewhere.
+	home, err := os.OpenRoot(paths.Home)
+	if err != nil {
+		return err
+	}
+	defer home.Close()
+	if err := home.MkdirAll(".config/opencode", 0o700); err != nil {
+		return fmt.Errorf("the chat's home: %v", err)
+	}
+	for _, f := range []string{"opencode.json", "AGENTS.md"} {
+		if fh, err := home.OpenFile(".config/opencode/"+f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			fh.Close()
 		}
 	}
 	if err := writeConfigFiles(paths.Cfg, spec.Config); err != nil {
@@ -452,8 +492,12 @@ func (e *Engine) startContainer(threadID string) error {
 	if err != nil {
 		return err
 	}
+	spec.Fresh = e.st.Setting("fresh:"+t.ID) == "1"
 	if t.MachineID != "" && t.MachineID != store.LocalMachine {
-		return e.startRemote(ctx, t, p, spec)
+		if err := e.startRemote(ctx, t, p, spec); err != nil {
+			return err
+		}
+		return e.st.SetSetting("fresh:"+t.ID, "")
 	}
 	image, err := e.EnsureProjectImage(ctx, p.ID, false)
 	if err != nil {
@@ -482,11 +526,11 @@ func (e *Engine) startContainer(threadID string) error {
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
 	_, _ = docker(ctx, "rm", "-f", containerName(t.ID))
-	if _, err := docker(ctx, containerArgs(spec, paths, store.LocalMachine, image, e.cfg.UID, e.cfg.GID)...); err != nil {
+	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
 		return err
 	}
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
-	return nil
+	return e.st.SetSetting("fresh:"+t.ID, "")
 }
 
 // StopContainer removes a chat's container. Workspace, home and history are kept.
@@ -502,23 +546,29 @@ func (e *Engine) StopContainer(threadID string) {
 	_ = os.RemoveAll(filepath.Join(e.cfg.RunDir, "s", threadID))
 }
 
-// runningContainers lists the chat containers running on this machine (not a machine
-// agent's that may share its Docker).
-func runningContainers(ctx context.Context) (map[string]bool, error) {
-	return runningChats(ctx, store.LocalMachine)
+// hostLabel marks this control plane's chat containers: another control plane or a machine
+// agent may share the Docker (a test instance, a simulated machine).
+func (e *Engine) hostLabel() string { return store.LocalMachine + "@" + e.instance }
+
+// runningContainers lists the chat containers this control plane runs.
+func (e *Engine) runningContainers(ctx context.Context) (map[string]bool, error) {
+	return runningChats(ctx, e.hostLabel())
 }
 
-// runningChats lists the chat containers a host (this control plane, or a machine agent)
-// runs; containers carry their host in a label (ones from before labels are this one's).
+// runningChats lists the chat containers a host (a control plane, or a machine agent) runs;
+// containers carry their host in a label. A control plane also counts containers from before
+// it labelled them per instance ("local", or none) as its own while they run (they're never
+// removed as strays: they might be another instance's).
 func runningChats(ctx context.Context, host string) (map[string]bool, error) {
 	out, err := docker(ctx, "ps", "--filter", "label=switchboard=1", "--format", `{{.Label "switchboard.thread"}} {{.Label "switchboard.host"}}`)
 	if err != nil {
 		return nil, err
 	}
+	legacy := strings.HasPrefix(host, store.LocalMachine+"@")
 	running := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		id, h, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if id != "" && (h == host || (h == "" && host == store.LocalMachine)) {
+		if id != "" && (h == host || (legacy && (h == "" || h == store.LocalMachine))) {
 			running[id] = true
 		}
 	}
@@ -528,11 +578,12 @@ func runningChats(ctx context.Context, host string) (map[string]bool, error) {
 // Restore re-attaches sockets for containers that survived a daemon restart.
 func (e *Engine) Restore() {
 	e.expireOrphanedPermissions()
-	running, err := runningContainers(context.Background())
+	running, err := e.runningContainers(context.Background())
 	if err != nil {
 		log.Printf("restore: %v", err)
 		return
 	}
+	e.removeStrayContainers()
 	threads, _ := e.st.Threads("")
 	for _, t := range threads {
 		live := t.Status == "running" || t.Status == "starting" || t.Status == "idle"
@@ -540,6 +591,9 @@ func (e *Engine) Restore() {
 			// its machine reports it when it next polls (Reconcile gives it a while)
 			if _, err := e.st.Machine(t.MachineID); err == nil && live {
 				if _, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+					// A message its runner was being handed went with this process's calls. (If
+					// the runner got it just before, it runs twice: better than never.)
+					_ = e.st.RequeueMail(t.ID)
 					continue
 				}
 			}
@@ -564,13 +618,22 @@ func (e *Engine) Restore() {
 func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
-	for {
+	for n := 0; ; n++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		running, err := runningContainers(ctx)
+		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
+			e.sweepFinished()
+			e.machineConns.Range(func(k, _ any) bool {
+				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
+					e.machineGC(id)
+				}
+				return true
+			})
+		}
+		running, err := e.runningContainers(ctx)
 		if err != nil {
 			continue
 		}
@@ -587,8 +650,8 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 				// a machine reports its containers when it polls; one that's gone quiet has
 				// lost them as far as its chats are concerned (they're taken back if it returns)
 				up = e.conn(rt.machine).isRunning(id)
-				if !up && rt.recentlyStarted() {
-					continue // starting there, or this control plane just restarted
+				if !up && e.awaitingReport(rt) {
+					continue // started there, or this control plane just restarted: not reported yet
 				}
 				if _, seen := removing[rt.machine]; !seen {
 					removing[rt.machine] = e.removing(rt.machine)
@@ -600,6 +663,18 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			e.reconcileOne(id, rt, up, stopAfter)
 		}
 		e.reapMachines()
+		e.machineConns.Range(func(_, v any) bool { // a machine went quiet: the apps show it
+			c := v.(*machineConn)
+			on := c.online()
+			c.mu.Lock()
+			flipped := on != c.shown
+			c.shown = on
+			c.mu.Unlock()
+			if flipped {
+				e.machinesChanged()
+			}
+			return true
+		})
 	}
 }
 
@@ -710,21 +785,25 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 		return nil
 	}
 	old := t.ModelID
-	if err := e.st.SetThreadField(t.ID, "model_id", modelID); err != nil {
-		return err
-	}
-	_ = e.st.SetThreadField(t.ID, "session_id", "")
 	brief := e.handoffBrief(t.ID)
-	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
-	if rt := e.liveRuntime(t.ID); rt != nil {
-		t.ModelID = modelID
+	rt := e.liveRuntime(t.ID)
+	if rt != nil { // the running agent's config first: on failure nothing has changed
 		p, err := e.st.Project(t.ProjectID)
 		if err != nil {
 			return err
 		}
-		if err := e.writeChatConfig(rt, p, t); err != nil {
+		nt := *t
+		nt.ModelID = modelID
+		if err := e.writeChatConfig(rt, p, &nt); err != nil {
 			return err
 		}
+	}
+	if err := e.st.SetThreadField(t.ID, "model_id", modelID); err != nil {
+		return err
+	}
+	_ = e.st.SetThreadField(t.ID, "session_id", "")
+	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
+	if rt != nil {
 		rt.push(Command{Type: "restart", Preface: brief})
 	} else if brief != "" {
 		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: brief})
@@ -818,6 +897,9 @@ func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 func WriteChatFiles(spec *ChatSpec, paths ChatPaths) error       { return writeChatFiles(spec, paths) }
 func WriteConfigFiles(dir string, files map[string]string) error { return writeConfigFiles(dir, files) }
 func ContainerName(threadID string) string                       { return containerName(threadID) }
+
+// PruneImages removes a repository's images except keep ("": all of them).
+func PruneImages(repo, keep string) { pruneImages(repo, keep) }
 
 // Git runs git in dir (no dir: the current one), with a timeout from ctx.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {

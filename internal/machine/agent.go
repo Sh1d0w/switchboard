@@ -11,12 +11,16 @@ package machine
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,12 +45,17 @@ type Agent struct {
 	identity  string // the machine-id file all chat containers here share
 	uid, gid  int
 
-	mu     sync.Mutex
-	id     string           // this machine's id (persisted: it labels the containers)
-	chats  map[string]*chat // running here, by thread id
-	locks  sync.Map         // "chat:<id>" / "project:<id>" -> *sync.Mutex
-	cpTips sync.Map         // project/repo -> the control plane's branch tips at the last sync
-	pushed sync.Map         // thread/repo -> the branch tip last sent to the control plane
+	boot string // this process, for the control plane
+
+	mu       sync.Mutex
+	id       string                           // this machine's id (persisted: it labels the containers)
+	chats    map[string]*chat                 // running here (or starting), by thread id
+	queues   map[string][]core.MachineCommand // commands waiting, per chat or project
+	starting map[string]int                   // chats and projects with a start under way
+	seen     map[string]time.Time             // commands received (the control plane may resend)
+	locks    sync.Map                         // "chat:<id>" / "project:<id>" -> *sync.Mutex
+	cpTips   sync.Map                         // project/repo -> the control plane's branch tips at the last sync
+	pushed   sync.Map                         // thread/repo -> the branch tip last sent to the control plane
 }
 
 var (
@@ -59,6 +68,24 @@ var (
 
 func validID(s string) bool { return idRe.MatchString(s) }
 
+// SecureServer refuses a control plane reached in the clear: the token, chats' secrets and
+// the self-update binary travel this way. https, or http to this computer or a Tailscale
+// address (WireGuard encrypts those).
+func SecureServer(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("SB_SERVER %q isn't a URL", raw)
+	}
+	if u.Scheme == "https" {
+		return nil
+	}
+	if a, err := netip.ParseAddr(u.Hostname()); u.Scheme == "http" && err == nil &&
+		(a.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(a) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a)) {
+		return nil
+	}
+	return fmt.Errorf("SB_SERVER must be https (e.g. https://box.tailnet.ts.net, via tailscale serve): %s would send the machine's token and chats' secrets in the clear", raw)
+}
+
 func validName(s string) bool {
 	return s != "" && len(s) < 100 && s[0] != '.' && !strings.ContainsAny(s, "/\\ \x00") && !strings.Contains(s, "..")
 }
@@ -69,12 +96,20 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.Server == "" || !strings.HasPrefix(a.Token, "sbm_") {
 		return fmt.Errorf("set SB_SERVER and SB_TOKEN (a machine token from Settings > Machines)")
 	}
+	if err := SecureServer(a.Server); err != nil {
+		return err
+	}
 	a.client = &http.Client{Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second}}
-	a.chats = map[string]*chat{}
+	a.chats, a.queues, a.seen = map[string]*chat{}, map[string][]core.MachineCommand{}, map[string]time.Time{}
+	a.starting = map[string]int{}
+	a.boot = randomID()
 	a.uid, a.gid = os.Getuid(), os.Getgid()
 	_ = os.RemoveAll(a.spool()) // bundles left by a crash
 	for _, d := range []string{a.DataDir, a.RunDir, a.spool()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+		if err := core.SecureDir(d); err != nil {
 			return err
 		}
 	}
@@ -100,6 +135,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			continue
 		case errors.Is(err, ErrRemoved):
+			a.removeAll()
 			return err
 		case err != nil && ctx.Err() == nil:
 			log.Printf("control plane: %v (reconnecting)", err)
@@ -118,7 +154,7 @@ func (a *Agent) session(ctx context.Context) error {
 		MachineID string `json:"machine_id"`
 		Name      string `json:"name"`
 	}
-	status, body, err := a.post(ctx, "/machine/v1/hello", map[string]any{"info": info}, &hello)
+	status, body, err := a.post(ctx, "/machine/v1/hello", map[string]any{"info": info, "boot": a.boot}, &hello)
 	if status == http.StatusConflict {
 		log.Printf("control plane: %s", strings.TrimSpace(string(body)))
 		return errOutdated
@@ -143,23 +179,192 @@ func (a *Agent) session(ctx context.Context) error {
 		return fmt.Errorf("docker: %v", err)
 	}
 	a.reattach(ctx, running)
+	var acked []string
 	for ctx.Err() == nil {
+		served := a.served() // before listing containers: one that starts meanwhile isn't a death
 		running, err := core.RunningChats(ctx, a.hostLabel())
 		if err != nil {
 			return fmt.Errorf("docker: %v", err)
 		}
 		var cmds []core.MachineCommand
 		pctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": keys(running)}, &cmds)
+		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked}, &cmds)
 		cancel()
 		if err != nil {
 			return err
 		}
+		acked = acked[:0]
 		for _, c := range cmds {
-			go a.handle(ctx, c)
+			acked = append(acked, c.ID)
+			a.enqueue(ctx, c)
 		}
 	}
 	return nil
+}
+
+// served lists the chats served here whose container should be up (not starting).
+func (a *Agent) served() map[string]bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := map[string]bool{}
+	for id, ch := range a.chats {
+		if !ch.starting {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// report is what runs here as far as the control plane is concerned: the chats being
+// served whose container runs or is starting. A container this agent has let go of (being
+// removed) isn't reported; a chat that was served before the containers were listed and
+// isn't among them died, and is let go of.
+func (a *Agent) report(running, served map[string]bool) []string {
+	a.mu.Lock()
+	var out, dead []string
+	for id, ch := range a.chats {
+		switch {
+		case running[id] || ch.starting:
+			out = append(out, id)
+		case served[id]:
+			dead = append(dead, id)
+		}
+	}
+	a.mu.Unlock()
+	for _, id := range dead {
+		if l := a.lock("chat:" + id); l.TryLock() { // not while a command handles it
+			a.stop(id)
+			l.Unlock()
+		}
+	}
+	return out
+}
+
+// enqueue runs commands in the order sent, one at a time per chat (start, stop, forget,
+// config) or per project (memory, policy); a command seen before (resent because an answer
+// got lost) is skipped.
+func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
+	var p struct {
+		ThreadID  string `json:"thread_id"`
+		ProjectID string `json:"project_id"`
+	}
+	_ = json.Unmarshal(c.Payload, &p)
+	key := "chat:" + p.ThreadID
+	if c.Type == "memory" || c.Type == "policy" {
+		key = "project:" + p.ProjectID
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for id, at := range a.seen {
+		if now.Sub(at) > 10*time.Minute {
+			delete(a.seen, id)
+		}
+	}
+	if _, dup := a.seen[c.ID]; dup {
+		return
+	}
+	a.seen[c.ID] = now
+	q, busy := a.queues[key]
+	a.queues[key] = append(q, c)
+	if busy {
+		return // its worker takes it in turn
+	}
+	go func() {
+		for {
+			a.mu.Lock()
+			q := a.queues[key]
+			if len(q) == 0 {
+				delete(a.queues, key)
+				a.mu.Unlock()
+				return
+			}
+			next := q[0]
+			a.queues[key] = q[1:]
+			a.mu.Unlock()
+			a.handle(ctx, next)
+		}
+	}()
+}
+
+// gc removes the copies of chats and projects this machine no longer needs: deleted,
+// finished, or moved elsewhere (it may have been offline when that happened).
+func (a *Agent) gc(threads, projects []string) {
+	keep := map[string]bool{}
+	for _, id := range append(threads, projects...) {
+		keep[id] = true
+	}
+	a.mu.Lock()
+	for id, ch := range a.chats { // what runs here stays, whatever the list says
+		keep[id], keep[ch.saved.ProjectID] = true, true
+	}
+	a.mu.Unlock()
+	for _, kind := range []string{"threads", "projects"} {
+		dir := filepath.Join(a.DataDir, kind)
+		entries, _ := os.ReadDir(dir)
+		for _, d := range entries {
+			id := d.Name()
+			if keep[id] || !validID(id) {
+				continue
+			}
+			l := a.lock("chat:" + id)
+			if kind == "projects" {
+				l = a.lock("project:" + id)
+			}
+			l.Lock()
+			if a.inUse(id) { // started meanwhile
+				l.Unlock()
+				continue
+			}
+			if kind == "threads" {
+				a.stop(id)
+			} else {
+				core.PruneImages("switchboard/p-"+id, "")
+			}
+			if err := core.RemoveTree(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
+				log.Printf("removed the copy of %s %s (no longer needed here)", strings.TrimSuffix(kind, "s"), id)
+			}
+			l.Unlock()
+		}
+	}
+}
+
+// inUse: a chat (or a project's chat) runs here, is starting, or has a command waiting.
+func (a *Agent) inUse(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.starting[id] > 0 || len(a.queues["chat:"+id]) > 0 || len(a.queues["project:"+id]) > 0 {
+		return true
+	}
+	for tid, ch := range a.chats {
+		if tid == id || ch.saved.ProjectID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// removeAll clears this machine once it has left the pool: its chats' containers stop and
+// their sockets and secrets go (workspaces stay on disk).
+func (a *Agent) removeAll() {
+	running, err := core.RunningChats(context.Background(), a.hostLabel())
+	if err != nil {
+		running = map[string]bool{}
+	}
+	a.mu.Lock()
+	for id := range a.chats {
+		running[id] = true
+	}
+	a.mu.Unlock()
+	for id := range running {
+		a.stop(id)
+	}
+}
+
+func randomID() string {
+	b := make([]byte, 12)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (a *Agent) machineID() string {
@@ -198,17 +403,28 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		case "start":
 			var spec core.ChatSpec
 			if err = json.Unmarshal(c.Payload, &spec); err == nil {
+				a.mu.Lock()
+				a.starting[spec.ThreadID]++
+				a.starting[spec.ProjectID]++
+				a.mu.Unlock()
 				l := a.lock("chat:" + spec.ThreadID)
 				l.Lock()
 				err = a.start(ctx, &spec)
 				l.Unlock()
+				a.mu.Lock()
+				for _, k := range []string{spec.ThreadID, spec.ProjectID} {
+					if a.starting[k]--; a.starting[k] <= 0 {
+						delete(a.starting, k)
+					}
+				}
+				a.mu.Unlock()
 			}
 		case "stop", "forget":
 			l := a.lock("chat:" + p.ThreadID)
 			l.Lock()
 			a.stop(p.ThreadID)
 			if c.Type == "forget" { // the chat moved to another machine
-				err = os.RemoveAll(filepath.Join(a.DataDir, "threads", p.ThreadID))
+				err = core.RemoveTree(filepath.Join(a.DataDir, "threads", p.ThreadID), a.images.BaseTag())
 				a.pushed.Range(func(k, _ any) bool {
 					if strings.HasPrefix(k.(string), p.ThreadID+"/") {
 						a.pushed.Delete(k)
@@ -226,6 +442,14 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			err = a.syncMemory(ctx, p.ProjectID)
 		case "policy":
 			a.setPolicy(p.ProjectID, p.Policy)
+		case "gc":
+			var keep struct {
+				Threads  []string `json:"threads"`
+				Projects []string `json:"projects"`
+			}
+			if err = json.Unmarshal(c.Payload, &keep); err == nil {
+				a.gc(keep.Threads, keep.Projects)
+			}
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}

@@ -133,14 +133,16 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 56; height: 56; radius: Math.max(Ui.radius, 14)
                     color: Ui.accent
-                    Text { anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 28; font.bold: true }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 28; font.bold: true }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: !backend.connected ? qsTr("Connecting to Switchboard…") : win.needsProvider ? qsTr("Add your first model") : qsTr("Create your first project")
                     color: Ui.strong; font.pixelSize: Ui.fontTitle + 3; font.weight: Font.DemiBold
                 }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap

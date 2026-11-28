@@ -44,6 +44,7 @@ Rectangle {
                         color: on ? Ui.selection : th.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                         Behavior on color { ColorAnimation { duration: Ui.fast } }
                         Text {
+                            textFormat: Text.PlainText
                             id: tl
                             anchors.centerIn: parent
                             text: modelData.label + (modelData.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length : "")
@@ -94,6 +95,7 @@ Rectangle {
                                 radius: Math.max(Ui.smallRadius, 7)
                                 color: Ui.accentSoft
                                 Text {
+                                    textFormat: Text.PlainText
                                     anchors.centerIn: parent
                                     text: ({ plan: "☰", markdown: "¶", code: "</>", html: "◱", mermaid: "⟡" })[modelData.kind] || "▤"
                                     color: Ui.accent
@@ -105,6 +107,7 @@ Rectangle {
                                 spacing: 2
                                 Text { width: parent.width; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
                                 Text {
+                                    textFormat: Text.PlainText
                                     text: qsTr("%1 · v%2").arg(modelData.kind).arg(modelData.version)
                                     color: Ui.muted; font.pixelSize: Ui.fontSmall
                                 }
@@ -114,6 +117,7 @@ Rectangle {
                         TapHandler { onTapped: backend.openArtifact(modelData.id) }
                     }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         width: parent.width - 48
                         visible: arts.count === 0

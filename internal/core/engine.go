@@ -5,13 +5,17 @@
 package core
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"switchboard/internal/store"
 )
@@ -40,6 +44,7 @@ type Engine struct {
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
 	images     *ImageBuilder
+	instance   string // this control plane (labels its containers; DataDir/instance)
 
 	machineConns sync.Map // machine id -> *machineConn
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
@@ -58,6 +63,11 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 			return nil, err
 		}
 	}
+	for _, d := range []string{cfg.DataDir, cfg.RunDir} {
+		if err := SecureDir(d); err != nil {
+			return nil, err
+		}
+	}
 	if cfg.MaxDepth == 0 {
 		cfg.MaxDepth = 2
 	}
@@ -69,7 +79,40 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if err := e.ensureLocalMachine(); err != nil {
 		return nil, err
 	}
+	var err error
+	if e.instance, err = instanceID(cfg.DataDir); err != nil {
+		return nil, err
+	}
 	return e, nil
+}
+
+// SecureDir makes sure a directory holding sockets, secrets or data is this user's alone:
+// not a link, owned by this user (a directory someone else made in /tmp first is refused),
+// and 0700.
+func SecureDir(dir string) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok || int(st.Uid) != os.Getuid() {
+		return fmt.Errorf("%s must be a directory of this user's (it isn't): remove it or choose another", dir)
+	}
+	return os.Chmod(dir, 0o700)
+}
+
+// instanceID is this control plane's id, made once in its data directory.
+func instanceID(dataDir string) (string, error) {
+	path := filepath.Join(dataDir, "instance")
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) == 16 {
+		return strings.TrimSpace(string(b)), nil
+	}
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	id := hex.EncodeToString(b)
+	return id, os.WriteFile(path, []byte(id+"\n"), 0o600)
 }
 
 func (e *Engine) Store() *store.Store { return e.st }

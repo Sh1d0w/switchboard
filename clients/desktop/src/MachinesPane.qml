@@ -22,7 +22,7 @@ ColumnLayout {
         const i = m.info || {}
         const parts = []
         if (i.hostname) parts.push(i.hostname)
-        if (i.cpus) parts.push(qsTr("%n CPUs", "", i.cpus))
+        if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
         if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
         if (m.id === "local") parts.unshift(qsTr("the server itself"))
         return parts.join(" · ")
@@ -30,6 +30,7 @@ ColumnLayout {
     Component.onCompleted: backend.loadMachines()
 
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Chats run in Docker on these machines. A new chat goes to the least busy one that's online and has the labels its project asks for, and stays there. Add machines on your tailnet when you run a lot of chats, and remove them when you don't.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
@@ -83,7 +84,7 @@ ColumnLayout {
                         Layout.fillWidth: false // layouts fill by default
                         Layout.preferredWidth: 96
                         spacing: 3
-                        Text { Layout.alignment: Qt.AlignRight; text: qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; Layout.alignment: Qt.AlignRight; text: qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity); color: Ui.text; font.pixelSize: Ui.fontSmall }
                         Rectangle {
                             Layout.preferredWidth: 90; height: 4; radius: 2
                             color: Ui.line
@@ -93,21 +94,12 @@ ColumnLayout {
                             }
                         }
                     }
-                    IconButton {
-                        visible: pane.owner
-                        glyph: "⚙"; tip: qsTr("Labels and capacity")
-                        active: row.open
-                        onClicked: {
-                            if (row.open) { pane.editing = ""; return }
-                            pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity) }
-                            pane.editing = row.m.id
-                        }
-                    }
                     Row {
-                    Layout.preferredWidth: 190
+                    Layout.preferredWidth: 250
                     layoutDirection: Qt.RightToLeft
-                    spacing: 8
+                    spacing: 6
                     ConfirmButton {
+                        flat: true
                         visible: pane.owner && row.m.id !== "local" && !row.m.removing
                         text: qsTr("Remove")
                         confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
@@ -116,10 +108,12 @@ ColumnLayout {
                     PrimaryButton {
                         visible: pane.owner && !row.m.removing
                         quiet: true
+                        flat: true
                         text: row.m.state === "draining" ? qsTr("Resume") : qsTr("Drain")
                         onClicked: pane.patch(row.m.id, { state: row.m.state === "draining" ? "active" : "draining" })
                     }
-                    ConfirmButton { // its chats stop now; their committed work is safe here
+                    ConfirmButton {
+                        flat: true // its chats stop now; their committed work is safe here
                         visible: pane.owner && row.m.removing
                         text: qsTr("Remove now")
                         confirmText: qsTr("Stop its chats?")
@@ -128,8 +122,20 @@ ColumnLayout {
                     PrimaryButton {
                         visible: pane.owner && row.m.removing
                         quiet: true
+                        flat: true
                         text: qsTr("Keep")
                         onClicked: pane.patch(row.m.id, { state: "active" })
+                    }
+                    PrimaryButton {
+                        visible: pane.owner
+                        quiet: true
+                        flat: true
+                        text: row.open ? qsTr("Close") : qsTr("Edit")
+                        onClicked: {
+                            if (row.open) { pane.editing = ""; return }
+                            pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity) }
+                            pane.editing = row.m.id
+                        }
                     }
                     }
                 }
@@ -137,20 +143,22 @@ ColumnLayout {
                     visible: row.open
                     width: parent.width
                     spacing: 8
-                    TextField {
+                    Text { textFormat: Text.PlainText; text: qsTr("Labels"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    Field {
                         id: lbl
                         Layout.fillWidth: true
                         placeholderText: qsTr("Labels, e.g. gpu, big")
                         text: row.open ? pane.edit.labels : ""
-                        Material.roundedScale: theme.radius
+                        onTextEdited: pane.edit.labels = text // kept when the list refreshes
                     }
-                    TextField {
+                    Text { textFormat: Text.PlainText; Layout.leftMargin: 6; text: qsTr("Chats at once"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                    Field {
                         id: cap
-                        Layout.preferredWidth: 110
-                        placeholderText: qsTr("Chats at once")
+                        Layout.preferredWidth: 56
+                        horizontalAlignment: TextInput.AlignHCenter
                         text: row.open ? pane.edit.capacity : ""
+                        onTextEdited: pane.edit.capacity = text
                         validator: IntValidator { bottom: 1; top: 256 }
-                        Material.roundedScale: theme.radius
                     }
                     PrimaryButton {
                         text: qsTr("Save")
@@ -165,13 +173,13 @@ ColumnLayout {
         }
     }
 
-    FieldLabel { visible: pane.owner && !pane.added; text: qsTr("ADD A MACHINE") }
+    FieldLabel { visible: pane.owner && !pane.added; text: qsTr("Add a machine") }
     RowLayout {
         visible: pane.owner && !pane.added
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Name, e.g. Workstation"); Material.roundedScale: theme.radius }
-        TextField { id: mlabels; Layout.preferredWidth: 160; placeholderText: qsTr("Labels (optional)"); Material.roundedScale: theme.radius }
+        Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Name, e.g. Workstation") }
+        Field { id: mlabels; Layout.preferredWidth: 160; placeholderText: qsTr("Labels (optional)") }
         PrimaryButton {
             text: qsTr("Add machine")
             enabled: mname.text.trim() !== ""
@@ -193,27 +201,28 @@ ColumnLayout {
             x: 14; y: 12
             width: parent.width - 28
             spacing: 8
-            Text { Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on your tailnet), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on your tailnet), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             Repeater {
                 model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
                 RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    Text { Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    TextField { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall; Material.roundedScale: theme.radius }
+                    Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                     IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: pane.added && pane.added.server.indexOf("127.0.0.1") >= 0
                 text: qsTr("This server only knows its local address, which other machines can't reach. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) and add the machine again.")
                 color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
             }
-            Text { Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
             PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: pane.added = null }
         }
     }
     TextEdit { id: clip; visible: false }
-    Text { visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
 }

@@ -12,7 +12,6 @@ Popup {
     height: Math.min(520, list.contentHeight + 150)
     modal: true
     padding: 0
-    Material.roundedScale: theme.radius
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -30,12 +29,11 @@ Popup {
 
     contentItem: ColumnLayout {
         spacing: 0
-        TextField {
+        Field {
             id: filter
             Layout.fillWidth: true
             Layout.margins: 14
             placeholderText: qsTr("Switch model for this chat")
-            Material.roundedScale: theme.radius
             Keys.onDownPressed: list.incrementCurrentIndex()
             Keys.onUpPressed: list.decrementCurrentIndex()
             onAccepted: picker.choose(list.currentIndex)
@@ -50,6 +48,7 @@ Popup {
             highlight: Rectangle { color: Ui.selection; radius: Ui.smallRadius }
             section.property: "group"
             section.delegate: Text {
+                textFormat: Text.PlainText
                 required property string section
                 text: section.toUpperCase()
                 color: Ui.muted
@@ -69,8 +68,8 @@ Popup {
                     anchors.leftMargin: 18
                     anchors.rightMargin: 18
                     spacing: 6
-                    Text { text: modelData.id === picker.current ? "●" : ""; color: Ui.accent; font.pixelSize: 9; Layout.preferredWidth: 10 }
-                    Text { Layout.fillWidth: true; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                    Text { textFormat: Text.PlainText; text: modelData.id === picker.current ? "●" : ""; color: Ui.accent; font.pixelSize: 9; Layout.preferredWidth: 10 }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                     Chip { visible: modelData.caps.tools === true; text: qsTr("tools") }
                     Chip { visible: modelData.caps.tools === false; text: qsTr("chat only"); tint: Ui.warn }
                     Chip { visible: modelData.caps.vision === true; text: qsTr("vision") }
@@ -82,6 +81,7 @@ Popup {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.margins: 14
             text: qsTr("Switching writes a handoff summary and starts a new session on the new model. Files and branch stay as they are.")

@@ -237,6 +237,18 @@ async function runStartHook() {
   try {
     if (!fs.existsSync(hook)) return;
     const env: Record<string, string> = { ...process.env } as any;
+    // The hook sees start-only secrets. Programs it runs come from the image, not from
+    // directories the agent can write (a shim left there would capture them).
+    env.PATH = (env.PATH ?? "")
+      .split(":")
+      .filter((d) => d.startsWith("/") && !/^\/(home|work|tmp|sb)(\/|$)/.test(d))
+      .join(":");
+    delete env.BASH_ENV;
+    delete env.ENV;
+    // Nor do its programs read settings the agent could have left in its home (~/.npmrc,
+    // ~/.gitconfig…): a fresh, empty home. SB_HOME is the chat's, to put files in.
+    env.SB_HOME = env.HOME ?? "/home/sb";
+    env.HOME = fs.mkdtempSync("/tmp/hook-home-");
     for (const f of files) env[f] = fs.readFileSync(path.join(secDir, f), "utf8");
     let out = "";
     const code: number = await new Promise((resolve) => {

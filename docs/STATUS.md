@@ -174,6 +174,76 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
 - Not yet: branch deletions don't propagate between copies, and a removed machine's project
   copies stay on its disk (`~/.local/share/switchboard-machine`).
 
+## Questions for the user
+
+`ask_user` takes a kind: `choice` (2–6 options, each a label, a one-line description and an
+optional recommendation; one click answers), `multi` (tick several, send), `confirm`
+(yes/no) or `text`. Unless the agent sets `allow_other: false`, the user can answer in their
+own words. Answers are checked against the options on the server, reach the agent as a
+message, and the question's card keeps the choice. Agents talk to each other with
+`send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
+
+## Disk space
+
+Everything a chat makes lives in places tied to it, and goes with it, wherever it ran:
+
+- **Finished** (archived: helpers are archived when done; archive any chat yourself) and
+  left alone 10 minutes: its container, workspace and home go (build and tool caches, test
+  output, temp files), on this computer and on its machine. Its transcript, artifacts and
+  committed branch stay, so it can be reopened; it then starts fresh from its branch.
+- **Deleted** (an archived chat's ×, or `sbctl rm`): the chat and its helpers with all of
+  that plus their branches, transcripts, artifacts and the attachments nothing else uses.
+- **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
+  chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
+  on every machine.
+- Machines are told what they should still hold whenever they connect (and every 10
+  minutes), so one that was offline catches up. Containers of deleted chats found at start
+  are removed. Old base and project images go when a newer one is built. The desktop app
+  keeps opened attachments two weeks. Usage records stay (they're what was spent).
+- Not removed: Docker's build cache (shared with your other builds; `docker builder prune`).
+
+## Security model (audited 2026-11-28)
+
+What can reach what:
+
+- **Internet / LAN:** nothing. The daemon listens on 127.0.0.1 only; other devices reach it
+  through `tailscale serve` (tailnet-only HTTPS; never use Funnel). Machine agents and chat
+  containers listen on nothing but private unix sockets. Containers publish no ports.
+- **Web pages in your browser:** no token, no cookies, no CORS; the daemon answers only
+  requests addressed to its own names (loopback, the public URL, `*.ts.net`, tailnet IPs), so
+  DNS rebinding gets nothing.
+- **Tailnet devices:** need a device token. Device and machine management, and repositories
+  from the server's own disk, take the server's own (owner) token.
+- **Agents (prompt injection):** each chat runs in `--network none` with all capabilities
+  dropped; its only ways out are the model gateway (fixed vendor routes, the chat's own model,
+  key added on the host; outside "open" projects no vendor-side tools, searches, URL fetches
+  or stored files) and the egress proxy (resolves then dials; refuses loopback, private, link-
+  local, CGNAT/tailnet, reserved ranges, and this computer's own addresses and networks).
+  Host git never runs in a directory an agent can write: mirrors are built in host-only
+  staging and renamed in, and a damaged one is moved aside (regression test). Push grants end
+  with the turn and after two hours at most. Start hooks get a PATH without agent-writable
+  directories and a fresh, empty HOME (`$SB_HOME` is the chat's).
+- **The desktop app:** agent text is shown as plain text; previews run in a sandbox with no
+  network; QML fetches only the daemon's blobs; agent attachments open directly only when
+  inert (images, PDF, text), anything else is saved and its folder shown; videos load on
+  click; links lose credentials; redirects aren't followed with the token.
+- **Pool machines:** an `sbm_` token works only on `/machine/v1/`, for the chats placed on
+  that machine; machines need https (or loopback/tailnet), and everything they receive is
+  validated on both sides.
+
+Worth knowing:
+
+- A machine receives the secrets of the chats it runs (never provider keys or Git
+  credentials). Give sensitive projects a label only trusted machines have.
+- Chat-scope secrets and project variables are visible to `docker inspect` on the machine
+  running the chat (as with any container env). Build secrets never enter image layers, but
+  the bootstrap script does: don't inline secrets there.
+- "Restricted" limits destinations, not what's sent: preset hosts (GitHub, npm…) accept
+  uploads. Chats of one project share its repositories and can rewrite each other's branches.
+- Start-only secrets are hidden from the agent. A hook that runs tools in the workspace
+  (`/work`) reads settings the agent could have left there (`.npmrc`…): keep hooks to what
+  they need.
+
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines are Linux x86-64 only (no macOS chats yet). They are verified against a

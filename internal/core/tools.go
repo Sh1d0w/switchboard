@@ -59,8 +59,8 @@ var allTools = []ToolDef{
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
 	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it. Use when the user asks for a PR/MR. Write a clear title and a description of what changed and how it was verified.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
-	{"ask_user", "Ask the user a question that only they can answer. The answer arrives later as a message; continue with other work meanwhile.",
-		obj(map[string]any{"question": str("The question, with options if relevant")}, "question")},
+	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
+		askSchema},
 }
 
 func (e *Engine) depth(t *store.Thread) int {
@@ -290,11 +290,16 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
 
 	case "ask_user":
-		it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "question", Body: s("question")}
+		q, ask, err := parseAsk(raw)
+		if err != nil {
+			return "", err
+		}
+		askJSON, _ := json.Marshal(ask)
+		it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "question", Body: q, Ask: askJSON}
 		if err := e.st.PutInbox(it); err != nil {
 			return "", err
 		}
-		e.Emit(t.ProjectID, t.ID, "question", map[string]string{"id": it.ID, "text": it.Body}, false)
+		e.Emit(t.ProjectID, t.ID, "question", map[string]any{"id": it.ID, "text": it.Body, "ask": ask}, false)
 		return "Question sent to the user (" + it.ID + "). Their answer will arrive as a message; continue with anything that doesn't depend on it.", nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
@@ -487,13 +492,21 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 // AnswerInbox records the user's answer and delivers it to the asking agent. For approvals
 // the answer is "approve" or "deny"; an approved action runs now and the agent is told.
 func (e *Engine) AnswerInbox(id, answer string) error {
-	it, err := e.st.AnswerInbox(id, answer)
+	it, err := e.st.AnswerInbox(id, answer, func(it *store.InboxItem, answer string) (string, error) {
+		var ask Ask
+		if it.Kind != "question" || len(it.Ask) == 0 || json.Unmarshal(it.Ask, &ask) != nil {
+			return answer, nil
+		}
+		return ask.answer(answer)
+	})
 	if err != nil {
 		return err
 	}
+	answer = it.Answer
 	if it.Kind == "approval" {
 		return e.resolveApproval(it, answer)
 	}
+
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "answer", Body: "Q: " + it.Body + "\nA: " + answer}); err != nil {
 		return err

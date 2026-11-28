@@ -23,7 +23,7 @@ Item {
         Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
     }
     Spinner { anchors.centerIn: parent; size: 32; running: sb.stopMode; tint: Ui.bad }
-    Text { // arrow
+    Text { textFormat: Text.PlainText; // arrow
         anchors.centerIn: parent
         text: "↑"
         font.pixelSize: 17

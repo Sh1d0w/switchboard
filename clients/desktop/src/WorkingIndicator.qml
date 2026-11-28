@@ -44,6 +44,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             anchors.verticalCenter: parent.verticalCenter
             text: backend.activity || qsTr("Working")
             color: Ui.muted

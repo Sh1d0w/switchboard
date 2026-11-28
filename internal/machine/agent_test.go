@@ -37,3 +37,12 @@ func TestCheckSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestSecureServer(t *testing.T) {
+	for u, ok := range map[string]bool{"https://box.tail1.ts.net": true, "http://127.0.0.1:7777": true,
+		"http://100.101.102.103:7777": true, "http://box.example.com": false, "http://192.168.1.5:7777": false, "ftp://x": false} {
+		if (SecureServer(u) == nil) != ok {
+			t.Errorf("SecureServer(%q) ok = %v", u, !ok)
+		}
+	}
+}

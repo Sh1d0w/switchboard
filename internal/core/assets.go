@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"switchboard/images"
@@ -52,6 +53,7 @@ func WriteAssets(dir string) (runnerDir, imagesDir string, err error) {
 		pruneAssets(dir)
 		return runnerDir, imagesDir, nil
 	}
+	defer pruneAssets(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", "", err
 	}
@@ -92,18 +94,30 @@ func WriteAssets(dir string) (runnerDir, imagesDir string, err error) {
 	if err := os.Rename(tmp, final); err != nil {
 		return "", "", err
 	}
-	pruneAssets(dir)
 	return runnerDir, imagesDir, nil
 }
 
+// pruneAssets removes versions replaced over a week ago (they may still serve containers
+// started before: a version's week starts when another one takes over), and unfinished
+// writes.
 func pruneAssets(dir string) {
+	_ = os.Remove(filepath.Join(dir, Version, ".superseded")) // in use again
 	entries, _ := os.ReadDir(dir)
 	for _, d := range entries {
-		if d.Name() == Version {
+		path := filepath.Join(dir, d.Name())
+		marker := filepath.Join(path, ".superseded")
+		if d.IsDir() && d.Name() != Version && !strings.HasPrefix(d.Name(), ".") && !exists(marker) {
+			_ = os.WriteFile(marker, nil, 0o644)
 			continue
 		}
-		if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > 7*24*time.Hour {
-			_ = os.RemoveAll(filepath.Join(dir, d.Name()))
+		if strings.HasPrefix(d.Name(), ".new-") {
+			if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
+				_ = os.RemoveAll(path)
+			}
+			continue
+		}
+		if fi, err := os.Stat(filepath.Join(path, ".superseded")); err == nil && d.Name() != Version && time.Since(fi.ModTime()) > 7*24*time.Hour {
+			_ = os.RemoveAll(path)
 		}
 	}
 }
