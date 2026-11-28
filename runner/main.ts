@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
-import { ctl, sleep, SOCK_DIR } from "./ctl.ts";
+import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
 
 // ---------- local forwarders ----------
@@ -326,7 +326,7 @@ async function restartAgent(newPreface: string | null) {
   }
 }
 
-async function runPrompt(text: string, mailIds: number[]) {
+async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = []) {
   if (acp.dead) await restartAgent(null);
   if (preface) {
     text = preface + "\n\n" + text;
@@ -335,6 +335,15 @@ async function runPrompt(text: string, mailIds: number[]) {
   emit("run_started", { mail_ids: mailIds });
   await flush();
   await fetchUpstream();
+  // The user's attachments land in /work first; images also go to a model that can see.
+  text += await saveFiles(files);
+  const prompt: any[] = [{ type: "text", text }];
+  for (const f of files) {
+    if (!f.image) continue;
+    try {
+      prompt.push({ type: "image", mimeType: f.mime, data: fs.readFileSync(f.path).toString("base64"), uri: `file://${f.path}` });
+    } catch {}
+  }
   // While the prompt runs, keep polling for control commands (cancel / restart / reload).
   const ac = new AbortController();
   let restartWith: string | null = null;
@@ -357,7 +366,7 @@ async function runPrompt(text: string, mailIds: number[]) {
   let stopReason = "error";
   let usage: unknown;
   try {
-    const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const r = await acp.request("session/prompt", { sessionId, prompt });
     stopReason = r?.stopReason ?? "end_turn";
     usage = r?.usage;
   } catch (e: any) {
@@ -400,7 +409,7 @@ async function main() {
     if (r.status !== 200) continue;
     const cmd = r.json;
     try {
-      if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? []);
+      if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? [], cmd.files ?? []);
       else if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
       else if (cmd.type === "reload") await restartAgent(null);
     } catch (e: any) {

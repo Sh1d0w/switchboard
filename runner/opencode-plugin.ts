@@ -2,15 +2,19 @@
 // that arrived for this chat while it works (from the user, or other agents) are handed over
 // with the tool's result, so a busy agent hears them now rather than when its turn ends.
 import http from "node:http";
+import { saveFiles } from "./ctl.ts";
 
 function interject(): Promise<string> {
   return new Promise((resolve) => {
     const req = http.request({ socketPath: "/sb/sock/ctl.sock", path: "/interject", method: "POST", timeout: 5000 }, (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
-      res.on("end", () => {
+      res.on("end", async () => {
         try {
-          resolve(res.statusCode === 200 ? (JSON.parse(Buffer.concat(chunks).toString()).text ?? "") : "");
+          if (res.statusCode !== 200) return resolve("");
+          const r = JSON.parse(Buffer.concat(chunks).toString());
+          // files the user attached land in /work before the agent reads about them
+          resolve(r.text ? r.text + (await saveFiles(r.files)) : "");
         } catch {
           resolve("");
         }
