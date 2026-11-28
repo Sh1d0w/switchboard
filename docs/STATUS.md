@@ -44,7 +44,33 @@ is built and connects to the same daemon.
   starts a turn with them; a crash or restart requeues them.
 - **Multiple repositories per project**, each cloned to `/work/<name>`, one branch `sb/<chat>` each.
   Switchboard publishes a chat's committed branch to the project mirror after every turn; helpers
-  start from their parent's published branch.
+  start from their parent's published branch (the orchestrator's from the project's base, below).
+  A published branch only moves forward: a chat reopened after its workspace was freed continues
+  from it, and a rewritten history is refused (the agent is told), never forced over it.
+- **The orchestrator is lean**: a project's main chat coordinates and never checks anything out.
+  Its container runs the plain base image (no project build, no start hook), has no repositories
+  mounted and nothing fetched before it starts or before its turns. Its container is up in under
+  a second (a new project's used to wait 5–20 s for the image and the clone); OpenCode then takes
+  about 9 s to be ready, so it starts when an app opens the project, ahead of the first message
+  (which then gets its first event in about 2 s, the model's time). An idle one holds about
+  600 MB, so the 3 most recently used stay up for 2 hours idle; others, and any on a machine that
+  doesn't take chats, stop after the usual 30 minutes.
+  Helpers do all code work, integration (merging helpers' branches, tests, push, PR) included;
+  `push_branch` and `open_pull_request` tell an orchestrator to ask a helper. The user's
+  push/PR permission on a message to the main chat passes to the helpers it starts or messages
+  during that turn (each still only for its own branch), and approvals for those helpers reach
+  the orchestrator too.
+- **The project's base, `sb/main`**: a branch in each repository's mirror that the
+  orchestrator's helpers (and scheduled runs) start from. It's made from the default branch's
+  head (upstream's) when first needed, and only moves forward: the orchestrator's `accept` tool
+  fast-forwards it to a helper's verified branch, and refuses otherwise (an integrator helper,
+  starting from the base, merges instead). Helpers take newer upstream work with
+  `git merge upstream/<default>`. Deleting chats never touches it.
+- **Orchestrators from before** come up lean on their next start, keeping their session. Their
+  branch, holding the work they merged, becomes the base when it fast-forwards it (or there's
+  none yet), and they get a one-time note saying how things work now. Their checkouts move to
+  `threads/<id>/work-before-lean` (nothing is deleted); ones with uncommitted changes are named
+  in the chat. Until then, a container still running from before works the old way.
 - **npm**: the user's `~/.npmrc` has `min-release-age="7d"`, which this npm rejects. Not edited;
   only versions ≥7 days old are pinned (`opencode-ai@1.19.6`, `modernc.org/sqlite v1.62.0`).
 - **Runner has zero npm dependencies**: hand-written ACP client and MCP server, TypeScript run by
