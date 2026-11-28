@@ -19,6 +19,24 @@ No. Model calls go through a gateway on the host that adds the key; Git pushes r
 host with your connection's token. Neither enters a container. Agents do see **Chat**-scope
 secrets you give them.
 
+### Can agents use Jira, Linear or GitHub issues?
+
+Yes, through [connected tools](concepts/connected-tools.md): add the service's MCP server in
+**Settings → Git connections → Connected tools**, sign in once, then switch it on in each
+project that should use it. Tools that only read run on their own; tools that create or
+change things wait for your approval, unless you allow them. See
+[Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
+
+### Can agents see my Jira or Linear sign-in?
+
+No. Connected tool sign-ins stay on the control plane, encrypted; the control plane makes the
+calls and adds the sign-in. Agents only see the tools and what they return.
+
+### Can an agent add its own MCP server?
+
+No. Servers are added only in Settings (or with `sbctl` or the API), and a model request
+that names vendor-side MCP servers is refused.
+
 ### Can an agent push to GitHub on its own?
 
 No. Pushes and pull requests need a grant on your own message (the **Allow** chips) or your

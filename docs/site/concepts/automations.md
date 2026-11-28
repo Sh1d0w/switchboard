@@ -35,6 +35,7 @@ rows became automations unchanged (see [Migration](#migration)).
 | Notify | Never · Only when it needs me (default) · Every time it finishes. |
 | After the run | Archive when it finishes (default) · Keep it open until I mark it done. |
 | Allow push / Allow PR | Off by default. Only you can switch them on. |
+| May use 'Ask' tools without asking | Off by default. Only you can switch it on. See [Connected tools in a run](#connected-tools-in-a-run). |
 | On / Paused | Paused automations never start on their own; you can still run them by hand. |
 
 ## Timetables
@@ -138,6 +139,33 @@ approve, as any chat does. Agents can't switch these on.
 
 <!-- source: internal/core/automations.go (automationGrant), internal/core/tools.go (gitAction) -->
 
+## Connected tools in a run
+
+A run can use the project's [connected tools](connected-tools.md) like any chat. Tools set
+to **Allow** run at once. A tool set to **Ask** waits for your approval, so the run shows as
+**needs you** until you answer, which doesn't suit a run at 03:00.
+
+**May use 'Ask' tools without asking** (in the editor's **Permissions**, beside Allow push and
+Allow PR) lets the automation's runs call **Ask** tools without waiting for you:
+
+- It's **off by default**, and only you can switch it on, in the app, `sbctl` or the API.
+  An agent's proposal can't set it: the proposal card says "Push, pull requests and 'Ask'
+  tools stay off: only you can allow them."
+- It holds **only while a run is going**, for the run's own chat and the helpers it starts,
+  and it's read at each call: switching it off holds from the next call.
+- **Off** tools stay off, and in an **Ask me first** project every call still asks.
+- Each call it lets through is logged as *automation* in the project's Activity, and shows in
+  the run's chat as a line ending "ran without asking: this automation may". The agent's
+  result starts with "[Ran without asking: this automation may use 'Ask' tools]".
+- The editor shows the switch when the project has connected tools switched on (or when it's
+  already on). The automations list marks such an automation with a plug icon.
+
+Use it only for instructions you trust to run unattended: a run that reads something hostile
+(an issue's text, say) could be steered into a write you'd have declined. See
+[Security model → Worth knowing](security-model.md#worth-knowing).
+
+<!-- source: internal/core/mcp.go (mcpAutomationMay); internal/core/automation_tools.go (allow_mcp_ask ignored in proposals); clients/desktop/src/AutomationEditor.qml -->
+
 ## Asking an agent
 
 The coordinator and your own standalone chats can list, propose, pause and delete
@@ -148,7 +176,7 @@ automations when you ask them to ("every weekday at 9, summarise yesterday's mer
 | List automations | Nothing. |
 | Create one; change what one does or when; switch one on | A turn **your own message** started, **and** your approval of the exact proposal. |
 | Pause or delete one | A turn your own message started. Happens at once; the chat shows it with **Resume** / **Restore**. |
-| Allow push / Allow PR | Never: only you can set these. |
+| Allow push / Allow PR, May use 'Ask' tools without asking | Never: only you can set these. |
 
 The approval card shows exactly what will be saved: name and project, the timetable in
 words with the time zone and next runs, repositories, model, mode, notify, the full
@@ -171,7 +199,8 @@ Automations run with nobody watching, so who can change them is narrow:
 - A run's turn is never "the user's turn": its instructions travel as a system message, so
   it gets none of the permissions your own messages give (such as deleting artifacts or
   proposing automations).
-- Pushes and PRs come only from the toggles you set.
+- Pushes and PRs come only from the toggles you set, and so do connected tool calls that
+  run without asking.
 - Names, instructions and reasons an agent wrote are shown as plain text.
 
 <!-- source: internal/core/automation_tools.go (automationToolsFor, automationTool, toolAutomationSave, applyProposal) -->

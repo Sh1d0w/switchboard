@@ -75,7 +75,7 @@ On start, both directories must be real directories owned by the user running Sw
 
 | Path | Holds | Written by | Agents | Back up |
 |---|---|---|---|---|
-| `switchboard.db` | Providers and models, projects, secrets, chats, every event (transcripts), the mailbox, to-dos, artifacts and their versions, blob and upload records, Git connections, the inbox, usage, schedules, server settings, the recorded tips of `sb/main` and of each chat's published branch, the memory search index and vectors, machines. Mode `0600`. | Control plane | No | **Yes** |
+| `switchboard.db` | Providers and models, projects, secrets, chats, every event (transcripts), the mailbox, to-dos, artifacts and their versions, blob and upload records, Git connections, the inbox, usage, schedules (automations), connected tool servers with their project attachments, tool policies and call log, server settings, the recorded tips of `sb/main` and of each chat's published branch, the memory search index and vectors, machines. Mode `0600`. | Control plane | No | **Yes** |
 | `switchboard.db-wal`, `switchboard.db-shm` | SQLite's log and index for the database. Recent writes may still be in the log. | Control plane | No | **Yes**, with the database |
 | `vault.key` | The AES-256 key for provider keys, project secrets and Git connection secrets. Created on first start, mode `0600`. | Control plane, once | No | **Yes**, with the database (see below) |
 | `instance` | A 16-character id. Containers are labelled with it, so a server only manages its own containers on a shared Docker. | Control plane, once | No | Yes |
@@ -106,7 +106,20 @@ A chat's `threads/<id>/` folder goes when its disk is freed: when the chat is ar
 
 ### Keep vault.key with the database
 
-Provider keys, project secrets and Git connection secrets are stored encrypted with the key in `vault.key`. The key lives in its own file so that a copy of the database alone (a backup, a synced folder) reveals none of them.
+Provider keys, project secrets, Git connection secrets and connected tool sign-ins are stored encrypted with the key in `vault.key`. The key lives in its own file so that a copy of the database alone (a backup, a synced folder) reveals none of them.
+
+For [connected tools](../concepts/connected-tools.md) (remote MCP servers), `switchboard.db` has four tables:
+
+| Table | Holds |
+|---|---|
+| `mcp_servers` | Each server: name, slug, address, how it signs in, status, the sign-in's issuer and scopes, its tool list, timeout. Two columns are encrypted: `client` (the client id and any client secret Switchboard signs in with) and `credential` (the tokens, or the key and the header it goes in). |
+| `mcp_project_servers` | Which servers each project uses, and whether each is switched on. |
+| `mcp_tool_policy` | Each project's choice per tool (allow, ask, off), with a hash of the tool's definition the choice was made against. |
+| `mcp_calls` | The call log: time, project, chat, server, tool, how it was let through, outcome, duration, sizes and a hash of the arguments (never the arguments or the result). A chat's rows go when the chat is deleted, by hand or by retention, and a project's with the project. |
+
+Automations live in the `schedules` table; its `allow_mcp_ask` column is the **May use 'Ask' tools without asking** switch. Backups include all of these. A restored backup holds sign-ins that may have been renewed (and so used up) since, so after a restore every server signed in through the browser shows **Sign in again** ("Restored from a backup: sign in again").
+
+<!-- source: internal/store/mcp.go; internal/store/store.go (migrations); internal/store/vault.go (sealedColumns); internal/store/backup.go (PrepareRestored, stopRestored) -->
 
 That also means **a database without its key is no use for those credentials**. If `vault.key` is missing, Switchboard makes a new one, then sees that it can't open the stored credentials and refuses to start:
 

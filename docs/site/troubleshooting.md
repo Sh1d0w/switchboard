@@ -143,6 +143,50 @@ make status                                # running? which chat containers are 
 
 <!-- source: internal/core/repopolicy.go; internal/core/upstream.go:39-70; internal/core/tools.go:353-356; internal/core/env.go:250-259; internal/core/connections.go:356-358; internal/core/base.go:194-214,320-322 -->
 
+## Connected tools
+
+See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
+
+- **The dialog stays on "Waiting for the browser…"**: The browser couldn't come back to `http://127.0.0.1:33418/callback` on this computer (you signed in on another device, or something blocked the address). Press **Paste the address instead**, copy the whole address the browser ended on (it starts with `http://127.0.0.1:33418/callback?code=`) and paste it. The page itself may not load; that's fine.
+
+- **`Port 33418 is in use: close what uses it and try again`**: A server with a client ID you registered must sign in through port 33418, the address you registered with the service, and another program has it. Close that program (or a sign-in still waiting in another Switchboard window) and try again. Servers that register on their own (Jira, Linear) fall back to another port.
+
+- **`this address isn't public: connected tool servers must be on the public internet`**: The address points at your LAN, your tailnet or this computer (or its name resolves to one). Only servers on the public internet can be added for now.
+
+- **`the address must start with https://`**: Plain `http` isn't accepted. Use the server's `https://` address.
+
+- **`The service doesn't offer a way to register: enter a client ID`**: The service (GitHub, for one) doesn't let apps register themselves. Register an OAuth app with it, with the callback `http://127.0.0.1:33418/callback`, and enter its client ID in the dialog. For GitHub, a personal access token is simpler.
+
+- **`the service refused to register Switchboard (…): enter a client ID instead`**: The service has a registration endpoint but turned Switchboard away. Register an app by hand, as above.
+
+- **`the service's sign-in server changed (now …): enter the client ID again for it`**: The server now sends you to a different sign-in service, and a client ID belongs to the service it was registered with. Register the client there and enter its ID again.
+
+- **"Jira needs you to sign in again" in Needs you, or Sign in again on the row**: The service stopped accepting the sign-in (revoked, expired, or a password change). Press **Sign in** and go through the browser again; the items close by themselves. After a backup restore every browser sign-in shows this, with "Restored from a backup: sign in again".
+
+- **`the sign-in came back from an unexpected server and was refused; sign in again`** or **`…came back without its issuer…`**: The answer the browser brought back didn't name the sign-in service Switchboard started with (a protection against one service's answer being passed off as another's). Nothing from it was used. Start the sign-in again; if it keeps happening, check you're signing in on the service's real page.
+
+- **`this sign-in expired or was already used; sign in again`**: A sign-in has to finish within 10 minutes, and its address works once. Start again.
+
+- **`that doesn't look like the address the browser ended on (it has ?code=… in it)`**: Paste the whole address from the browser's address bar after you approved, not the sign-in page's address.
+
+- **Key refused**, or **`the server refused the key: check it and try again`**: The key or token is wrong, expired or lacks access, or it's sent the wrong way (check **Sent as** and **Header**; some services want the raw value, not "Bearer"). Remove the server and add it again with a good key.
+
+- **"Needs more access: …" on the row, or an agent says the sign-in "doesn't allow this (it needs the scope …)"**: The service refused a call because your sign-in lacks that permission. Sign in again and grant it (on Atlassian, the `v2` endpoint asks for more scopes), or use a token with more access.
+
+- **`couldn't reach the sign-in service; try again shortly`**: Renewing the sign-in failed for a network reason. Switchboard keeps the sign-in and retries; nothing to do unless it lasts.
+
+- **Can't be reached on the row**: The server didn't answer. Press the retry button; check the address and that the service is up.
+
+- **Agents say `connected tools are unavailable: this project has no network access`**: The project's network policy is **No network**. Choose Allowlist or Full internet to use connected tools.
+
+- **An agent doesn't seem to know a tool exists**: The tool may be **Off** (agents don't see Off tools), or the server is switched off for the project. Check Project settings → Connected tools → Choose tools. If the service added tools, press **Read its tools again** on the server's row in Settings.
+
+- **`this tool needs interactive input, which Switchboard doesn't support`**: The tool wants to ask you something mid-call. Switchboard doesn't support that; use another tool or do that step yourself.
+
+- **`… didn't answer within …: whether the call ran is unknown (it was not sent again)`**: The call timed out. Check on the service whether it happened before asking the agent to try again. A slow server can get a longer timeout (up to 300 seconds) with `PATCH /api/v1/mcp/servers/{id}` and `timeout_s`.
+
+<!-- source: internal/core/mcp.go; internal/core/mcpoauth.go; internal/core/mcpclient.go; clients/desktop/src/McpConnect.qml, McpConnections.qml -->
+
 ## Machines
 
 - **A machine stays offline**: On the machine: `systemctl --user status` for the agent's service and its log. It needs to

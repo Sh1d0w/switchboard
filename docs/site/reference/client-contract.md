@@ -216,7 +216,7 @@ Switching **Show every tool call and thought** reloads the open chat's history i
 
 ### Project-level and server-wide events
 
-Some events have no chat: `project`, `build`, `build_log`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact` and `artifacts_deleted` of a project that isn't open.
+Some events have no chat: `project`, `build`, `build_log`, `project_mcp`, `mcp_auth`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection`, `mcp_servers`, `inbox_resolved` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact` and `artifacts_deleted` of a project that isn't open.
 
 The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `GET /projects/{id}/last_event`. The desktop doesn't use them.
 
@@ -224,7 +224,7 @@ The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `
 
 ### Event types
 
-There are 50 event types: 39 emitted by the control plane and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
+There are 55 event types: 44 emitted by the control plane and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
 
 In the last column, **state** is what the desktop updates, **tidy** is the default transcript and **debug** is the transcript with **Show every tool call and thought** on. Where only one transcript is named, both views show the same.
 
@@ -255,8 +255,8 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 |---|---|---|---|
 | `agent_message` | yes | `from`, `to`, `text`, `kind` (`kind` absent on a helper's first task) | Emitted to both chats. State: if `to` is this chat and it isn't working, its `pending` count goes up. Transcript: a message card "sender → recipient" (by helper title), plus " · report" when `kind` is `report`; markdown body, folded to 4 lines when 400 characters or more, tap to unfold. |
 | `answer` | yes | `id`, `question`, `text` | Reloads the inbox. The question's card shows the answer; with no card, a system line "You answered: …". |
-| `approval` | yes | Push or PR: `id`, `action` (`push_branch`, `open_pull_request`), `repo`, `branch`, `title`, `chat_branch`, `commit`. Ask mode: `id`, `action: "tool"`, `title`, `kind` (`edit`, `execute`), `detail`. Skill: `id`, `action: "skill_save"`, `name`, `description`, `arguments`, `body`, `exists`, `overrides` | Reloads the inbox. An approval card, or a skill approval card for `skill_save` (section 4). |
-| `approval_resolved` | yes | `id`, `approved`, `action` | Reloads the inbox. The card shows Approved/Allowed or Denied. |
+| `approval` | yes | Push or PR: `id`, `action` (`push_branch`, `open_pull_request`), `repo`, `branch`, `title`, `chat_branch`, `commit`. Ask mode: `id`, `action: "tool"`, `title`, `kind` (`edit`, `execute`), `detail`. Skill: `id`, `action: "skill_save"`, `name`, `description`, `arguments`, `body`, `exists`, `overrides`. Connected tool: `id`, `action: "mcp_call"`, `server_id`, `server_name`, `server` (slug), `tool`, `title`, `args` (an object), `destructive` (a boolean), `automation` (`{id, name, allow_mcp_ask}` or `null`); the inbox item's body has `args` and `destructive` as strings instead | Reloads the inbox. An approval card, a skill approval card for `skill_save`, or a connected tool approval card for `mcp_call` (section 4). |
+| `approval_resolved` | yes | `id`, `approved`, `action`; for `mcp_call` also `outcome` (`done`, `failed`, `stale`, `declined`), `server_name`, `tool` | Reloads the inbox. The card shows Approved/Allowed or Denied; a connected tool call's card shows its outcome (section 4). |
 | `archive_deleted` | no | `deleted` (how many chats), `skipped`: `[{id, reason}]` | Sent when a bulk delete of archived chats has run. When some weren't deleted after all, a toast: "An archived chat wasn't deleted: reason" or "N archived chats weren't deleted: they changed meanwhile, or failed". |
 | `artifact` | yes | `id`, `title`, `kind`, `version`, `action` (`created`, `updated`), `by` (a chat id or `user`) | Reloads the project's artifact list. If that artifact is open and `by` isn't `user`, reloads it. Transcript: one card per artifact, updated in place. |
 | `artifacts_deleted` | yes, unless the user deleted them (then no chat and not stored) | `ids`, `titles`, `count`, `reason`, `by` | Reloads the list; closes the open artifact if it was deleted. Transcript: "Deleted an artifact" or "Deleted N artifacts", plus ": reason"; the titles as detail; their cards stay, marked deleted. |
@@ -271,12 +271,17 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `error` | yes | `message`, `kind` (`retention` for archive clean-up notices) | An error row. |
 | `handoff` | yes | `from`, `to`, `reason` (`rate_limited` or empty) | Reloads all chats. A system line "Switched model: a → b" or "Rate limited: switched model a → b" (the part after the last `/` of each model id). |
 | `interjected` | no | `mail_ids`, `kinds` (each message's mail kind: `user`, `agent`, `report`, …) | For each `user` in `kinds`, the newest of your bubbles not marked yet gets a small muted "✓ Reached the agent mid-task" under it (a check icon), in both views; no row of its own, so a run of steps stays one line. Other agents' messages have rows of their own. Live only (not stored), so the mark is gone after a reload. |
+| `inbox_resolved` | no | `id` | The server closed an inbox item itself (a sign-in item when its server signs in again). Reloads the inbox and the connected tool servers. |
 | `machines` | no | none | Reloads the machine list (one load at a time, one more after). |
+| `mcp_auth` | yes | `id` (inbox item), `server_id`, `server_name`, `reason` | Project-level. Reloads the inbox and the connected tool servers (section 4, "Needs you"). |
+| `mcp_call` | yes | `server` (slug), `server_id`, `server_name`, `tool`, `policy` (`allow`, `ask`, `automation`, `off`), `outcome` (`ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown`, `stale`), `ms`, `approval_id` | Debug: a system line with the plug icon, "Jira · getJiraIssue · 412 ms", plus " · " and the outcome when it isn't `ok` ("the tool reported an error", "refused", "declined", "not run: the tool changed", "no answer in time", "failed"). With `policy` `automation` the line also shows in the tidy view, ending " · ran without asking: this automation may". |
+| `mcp_servers` | no | none | Reloads `GET /mcp/servers` (Settings → Git connections → Connected tools, and the names the transcript uses for "Using Jira"). |
 | `media` | yes | `sha`, `mime`, `name`, `size`, `caption` | A media row: picture, video or file chip, with the caption under it. |
 | `memory_write` | yes | `path`, `reason` (`deleted` for a user's delete), `by` | Refreshes the memory view if it's open and not being edited. In a chat: a system line "Saved to memory: path" with the reason. |
 | `permission` | yes | `request`, `decision: "allow"`, `mode: "auto"` | A record of a tool request allowed automatically. No rendering on desktop (deliberately: nothing happened that needs you). |
 | `project` | yes | the project | Adds or renames it in the list. If it's the open project: refreshes its settings, retries opening its main chat if that had failed. |
 | `project_deleted` | no | `id` | Drops its chats; reloads everything (another project opens). |
+| `project_mcp` | no | `server_id` | Project-level. If that project's settings are open, reloads `GET /projects/{id}/mcp`. |
 | `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists` | A Git card "Opened pull request #N" or "Updated merge request #N" with the title; **Open** goes to `url`. |
 | `pushed` | yes | `repo`, `branch`, `commit`, `url` | A Git card "Pushed branch to repo"; **Open** goes to `url`. |
 | `question` | yes | `id`, `text`, `ask`: `{kind, options, allow_other}` | Reloads the inbox. A question card (section 4). In another chat: marks it unread. |
@@ -372,7 +377,10 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Project secrets | `PUT /projects/{id}/secrets/{name}` `{value, scope}` (`chat`, `start`, `build`), `DELETE /projects/{id}/secrets/{name}` | Values never come back: `GET /projects/{id}` lists names |
 | Network presets | `GET /presets` → `{"@name": [hosts]}` | Project settings loads it each time it opens: a chip per preset, sorted by name, its hosts as the tooltip. If the call fails no chips show, and the project's saved `@` entries are kept on save. |
 | A project's chats (desktop: create unused) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop doesn't create top-level chats, but shows the ones made here (by `sbctl chat new`, say) in the sidebar, after the main chat's helpers. |
-| Automations | `GET /automations?project=`, `GET`/`POST /automations`, `PATCH /automations/{id}` (`if_rev`, `resolves`), `DELETE /automations/{id}`, `POST /automations/{id}/run`, `GET /automations/{id}/runs`, `POST /automations/preview`, `POST /automations/restore` | See [AUTO-001…010](features.md#auto-automations). The schedules routes remain as aliases. |
+| Automations | `GET /automations?project=`, `GET`/`POST /automations`, `PATCH /automations/{id}` (`if_rev`, `resolves`, `allow_mcp_ask`), `DELETE /automations/{id}`, `POST /automations/{id}/run`, `GET /automations/{id}/runs`, `POST /automations/preview`, `POST /automations/restore` | See [AUTO-001…010](features.md#auto-automations). The schedules routes remain as aliases. The editor shows **May use 'Ask' tools without asking** when `GET /projects/{id}/mcp` has a server with `enabled` (or the switch is already on). |
+| Connected tools: servers | `GET /mcp/catalog`, `GET`/`POST /mcp/servers`, `PATCH`/`DELETE /mcp/servers/{id}`, `POST /mcp/servers/{id}/disconnect`, `POST /mcp/servers/{id}/refresh-tools` | Settings → Git connections → Connected tools. See [MCP-001…004](features.md#mcp-connected-tools). Never shows a key: `has_key` only. |
+| Connected tools: sign-in | `POST /mcp/servers/{id}/auth` `{callback_url}` → `{url, state, callback_url, scopes, issuer}`, `POST /mcp/auth/complete` `{state, code, iss?, error?}` or `{redirect}`, `DELETE /mcp/auth/{state}` | Section 4, "Connected tool sign-in". |
+| Connected tools: a project | `GET /projects/{id}/mcp`, `PUT /projects/{id}/mcp/{server}` `{enabled, tools}`, `DELETE /projects/{id}/mcp/{server}`, `GET /projects/{id}/mcp/calls?limit=&before=`; `GET /projects/{id}` (`mcp_reach`) | Project settings → Connected tools; the Network line. Changes apply at once (no Save). |
 | Providers and models | `GET /providers`, `POST /providers` `{name, kind, base_url, api_key}`, `DELETE /providers/{id}`, `POST /providers/{id}/refresh`, `GET /models`, `PATCH /models/{id...}` `{price_in, price_out, price_cached, context}`, `POST /models/test` `{id}` | Model ids contain `/` (`provider/model`): the PATCH route takes the rest of the path as the id, and the desktop sends it unencoded. `/models/test` can take minutes. |
 | Usage | `GET /usage?days=` (1 to 366, default 30) | Settings → Usage |
 | Archive retention | `GET /settings/retention` → `{days}`, `PUT /settings/retention` `{days}` | Section 4 |
@@ -450,6 +458,8 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 | `ask_user` | Asking you |
 | `attach` | Attaching a file |
 | `web_search` | Searching the web |
+| `mcp_tools` | Checking connected tools |
+| `mcp_call` | "Using " and the server's name, looked up from the `server` field of the event's `input` JSON (found in the text when the JSON was clipped) in `GET /mcp/servers` (`slug` → `name`); "Using a connected tool" when it isn't known |
 | `push_branch` | Pushing the branch |
 | `open_pull_request` | Opening a pull request |
 | `memory_…` | Using project memory |
@@ -460,7 +470,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 (The tool name is the lower-case letters and underscores after `switchboard_`.) Otherwise, with the same guard (the kind is none of the seven above), a title containing `todo` (any case) → "Updating the plan". Then by kind: `read` → Reading, `edit` → Editing, `delete` → Deleting, `move` → Moving files, `search` → Searching the code, `execute` → Running, `fetch` → Browsing the web, `think` → Thinking; anything else → Working.
 
-**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool (except `web_search`) or a todo tool. A `switchboard_web_search` step's subject is the `query` from the event's `input` JSON (found in the text when the JSON was clipped), followed by " · " and the `site` when there is one. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
+**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool (except `web_search` and `mcp_call`) or a todo tool. A `switchboard_web_search` step's subject is the `query` from the event's `input` JSON (found in the text when the JSON was clipped), followed by " · " and the `site` when there is one. A `switchboard_mcp_call` step's subject is the `tool` from its `input` the same way. A connected tool step counts as `other`. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
 
 <!-- source: clients/desktop/src/chatmodel.cpp:155-336; clients/desktop/src/backend.cpp:51-52, 59-71; clients/desktop/src/Settings.qml:483-512 -->
 
@@ -585,23 +595,53 @@ Panel rules:
 
 ### "Needs you"
 
-`GET /inbox` lists what waits for the user, across all projects: `{id, project_id, thread_id, kind, body, ask, answer, created, answered}`. `kind` is `question` or `approval`. For an approval, `body` is JSON with `action`:
+`GET /inbox` lists what waits for the user, across all projects: `{id, project_id, thread_id, kind, body, ask, answer, created, answered}`. `kind` is `question`, `approval`, `automation` (a notice) or `mcp_auth` (a connected tool server needs a new sign-in). For an approval, `body` is JSON with `action`:
 
 | `action` | Meaning | Other fields |
 |---|---|---|
 | `push_branch` | The agent wants to push without the user's go-ahead | `repo`, `branch` (the target; empty for the chat's own), `chat_branch`, `commit`, `key`, and the unused `title`, `body`, `base` |
 | `open_pull_request` | The agent wants to open a PR/MR | the same, with `title` (required), `body` and `base` |
 | `tool` | A permission request: in a project with `permission: "ask"`, a command or file edit waits for the user (30 min at most) | `title`, `kind` (`edit` or `execute`), `detail` |
+| `mcp_call` | An agent called a connected tool set to Ask (or any connected tool in an ask-mode project). At most 3 wait per chat; stopping the chat declines them. | All strings: `server_id`, `server_name`, `server` (slug), `tool`, `title`, `args` (the exact arguments as canonical JSON: parse it), `def_hash`, `destructive` (`"1"` or `""`) |
 
-The desktop reloads the inbox on `question`, `answer`, `approval`, `approval_resolved`, `thread_deleted`, and after each answer.
+An `mcp_auth` item has no chat (`thread_id` is empty) and its `body` is JSON `{action: "mcp_auth", server_id, server_name, reason}`. There is at most one per project and server, and the server closes it (with `inbox_resolved`) once the server is signed in again.
+
+The desktop reloads the inbox on `question`, `answer`, `approval`, `approval_resolved`, `thread_deleted`, `mcp_auth`, `inbox_resolved`, and after each answer.
+
+A connected tool call shows in the sheet as "Approve Jira: Create an issue" (server name, then the tool's title, or its name) above the same approval card as in the chat. A sign-in item shows "Jira needs you to sign in again", then the reason and ". Its tools fail until then; chats carry on without them.", with **Sign in** (opens Settings → Git connections) and **Dismiss** (answers `dismiss`). Tapping a sign-in item also opens Settings → Git connections.
 
 The **Needs you** sheet lists every item: "Approval" or "Question", the chat's label (its title, plus ", project" unless it's the main chat; tap opens it), then for an approval its text ("Push chat_branch of repo as branch", "Open a pull request "title" from chat_branch in repo", or the command or file in monospace) with **Approve** and **Deny**, and for a question an ask card.
 
-Answering: `POST /inbox/{id}/answer` with `{"text": "approve"}` or `{"text": "deny"}` for approvals (only `approve` approves), the answer text for questions. A 409 "version conflict" or 404 "not found" means it was answered elsewhere (another device) or is gone: don't show it as an error, just reload.
+Answering: `POST /inbox/{id}/answer` with `{"text": "approve"}` or `{"text": "deny"}` for approvals (only `approve` approves; for `mcp_call`, `{"text": "approve", "always": true}` also sets the tool to Allow in the project), `{"text": "dismiss"}` for a sign-in item, the answer text for questions. A 409 "version conflict" or 404 "not found" means it was answered elsewhere (another device) or is gone: don't show it as an error, just reload.
 
 **Approval cards in the transcript**: "The agent wants to push", "…to open a pull request", "…to edit a file", "…to run a command" or "…to use a tool"; the details; for push/PR "Commit abc123def456 — exactly this commit is published if you approve"; while pending, **Approve** (or **Allow** for tools) and **Deny**, with the tip to tick "Allow push / open PR/MR" next time. A card is pending only while its status is pending *and* its id is in the inbox. Resolved: "Approved"/"Allowed", "Denied", or "Answered".
 
-<!-- source: internal/store/store.go:1519-1530; internal/core/tools.go:328-330, 360-393, 563-606; internal/core/permissions.go:15-50; clients/desktop/src/InboxPopup.qml:1-81; clients/desktop/src/MessageDelegate.qml:830-946; clients/desktop/src/backend.cpp:562-575, 601-608, 1156-1165; clients/desktop/src/Sidebar.qml:132-154 -->
+**Connected tool approval cards** (`action` `mcp_call`, in the chat and the inbox; the screenshot is in [Grants and approvals](../concepts/grants-and-approvals.md#connected-tool-calls)):
+
+- A plug icon, "Jira wants to: Create an issue" (the server's name, then the tool's title, else its name), the tool's name in monospace under it, and a **destructive** chip when `destructive`. The card is tinted red when destructive, yellow otherwise, with a slow pulse on its border while pending.
+- Each argument on its own row: the name in monospace, the value as plain text (a string as is, anything else as indented JSON). A value over 3 lines or 240 characters folds to its first 2 lines (200 characters) and "…", with "N lines, Show all" / "Show less". No arguments: "No arguments.".
+- "This runs with your Jira sign-in, with exactly these arguments." (with the server's name).
+- When the event's `automation` is set: "From the automation "Nightly triage". Its runs wait for you on 'Ask' tools unless "May use 'Ask' tools without asking" is on in its settings."
+- Pending: **Decline** (`deny`), **Approve** (red when destructive), **Approve and always allow this tool** (`approve` with `always`).
+- Resolved, from `approval_resolved`: "Declined", "Approved, but it failed" (`failed`), "Not run: the tool changed since" (`stale`), "Approved · done" (`done`), "Approved · running…" (approved, outcome not known yet).
+- Every string on the card is the agent's or the server's: render it as plain text.
+
+<!-- source: internal/store/store.go:1519-1530; internal/core/tools.go:328-330, 360-393, 563-606; internal/core/permissions.go:15-50; internal/core/mcp.go (askMcp, resolveMcpApproval); clients/desktop/src/InboxPopup.qml:1-200; clients/desktop/src/McpApprovalCard.qml; clients/desktop/src/MessageDelegate.qml:830-1010; clients/desktop/src/backend.cpp:562-575, 601-608, 1156-1165, 1826-1837; clients/desktop/src/Sidebar.qml:132-154 -->
+
+### Connected tool sign-in
+
+The browser sign-in for a connected tool server (Settings → Git connections → Connected tools):
+
+1. Listen on `127.0.0.1`, port **33418** first, else a random free port, on the fixed path `/callback`. (A server with a client id you entered needs 33418: if it's busy, the server answers "Port 33418 is in use: close what uses it and try again".)
+2. `POST /mcp/servers/{id}/auth` with `{callback_url: "http://127.0.0.1:<port>/callback"}`. Check the answer's `callback_url` is the one you sent.
+3. Show "It will ask for:" and the `scopes` (or "It asks for no particular access."), with **Continue in browser** and **Cancel**. Only then open `url`.
+4. While waiting ("Waiting for the browser…"), offer **Paste the address instead** and **Cancel**. Cancel calls `DELETE /mcp/auth/{state}`.
+5. When the browser arrives at the callback with the `state` you were given, send its whole query to `POST /mcp/auth/complete`: `state`, `code`, and `iss` and `error` when present (an absent `iss` isn't an empty one). A pasted address goes as `{state, redirect}`.
+6. The answer is the server, `connected`; reload `GET /mcp/servers`.
+
+A device that can't listen on loopback (Android in phase 1, `sbctl`, a browser on another computer) skips step 1's listener and uses only the paste path: the user copies the address the browser ended on (`http://127.0.0.1:33418/callback?code=…`; the page may fail to load, which is fine).
+
+<!-- source: clients/desktop/src/loopbackauth.cpp; clients/desktop/src/backend.cpp (mcp sign-in, 1402-1500); clients/desktop/src/McpConnect.qml; internal/core/mcpoauth.go (StartMcpAuth, CompleteMcpAuth) -->
 
 ### Ask cards
 

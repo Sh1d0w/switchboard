@@ -13,8 +13,8 @@ tags: [reference, glossary]
 - **ACP**: Agent Client Protocol, how the runner drives OpenCode inside the container.
 
 - **Approval**: A card asking you to allow one action: a push or pull request of an exact commit, a
-  command or edit (ask mode), or an agent saving a skill. Shown in the chat and under
-  **Needs you**.
+  command or edit (ask mode), an agent saving a skill or proposing an automation, or a call to
+  a connected tool set to Ask. Shown in the chat and under **Needs you**.
 
 - **Archive**: Where finished chats go. Archived chats can be brought back with a message; their disk is
   freed after 10 minutes.
@@ -34,6 +34,10 @@ tags: [reference, glossary]
 - **Bootstrap script**: A project's install script, run once as root to build the project image.
 
 - **Chat**: One conversation with one agent, in its own container. Called a **thread** in the API.
+
+- **Connected tool**: A tool on an outside service (Jira, Linear, GitHub…) that agents call
+  through a remote **MCP server** you added in Settings and attached to the project. Each tool
+  is Allow, Ask or Off per project. See [Connected tools](concepts/connected-tools.md).
 
 - **Control plane**: `switchboardd`, the server that holds all state and runs the agents. Also "the server".
 
@@ -69,6 +73,11 @@ tags: [reference, glossary]
   plane's own.
 
 - **Machine token**: The `sbm_…` token a pool machine uses on `/machine/v1/`.
+
+- **MCP server**: A server that offers tools to AI agents over the Model Context Protocol. In
+  Switchboard, "MCP server" means a **remote** one you add in Settings → Git connections →
+  Connected tools; the control plane is its client and keeps the sign-in. (Each agent also
+  reaches Switchboard's own tools through a local MCP server called `switchboard`.)
 
 - **Memory**: The project's markdown files (`MEMORY.md` and `notes/`) on the control plane, shared by all
   chats and models. See [Project memory](concepts/memory.md).

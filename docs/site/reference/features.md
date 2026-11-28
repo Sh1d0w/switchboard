@@ -47,7 +47,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 | `CHG` | Changes and review | | `BACK` | Backups |
 | `PLACE` | Placement (where chats run) | | | |
 | `AUTO` | Automations | | `SEC` | Client-side safety |
-| `SEARCH` | Web search | | | |
+| `SEARCH` | Web search | | `MCP` | Connected tools |
 
 
 ---
@@ -530,9 +530,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### PROJ-001 · Create and edit a project
 
-- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model.
-- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover.
-- **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}`, `GET /presets`, `GET /connections/{id}/repos`.
+- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model, and a **Connected tools** section (MCP-005, MCP-006). Under Network, a line lists the hosts the project's chats also reach through Switchboard's connected tools: "Also reachable through Switchboard: mcp.atlassian.com (Jira)" (MCP-009).
+- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover; the Network line lists `mcp_reach` from `GET /projects/{id}` (each `host (name)`, comma separated) and is hidden when it's empty.
+- **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}` (`mcp_reach`, `mcp_hosts`), `GET /presets`, `GET /connections/{id}/repos`.
 - **Desktop:** Ctrl+N; Ctrl+, (project settings).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project create/set/show/list`)
 
@@ -722,18 +722,18 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### NOTIF-001 · Needs you inbox
 
-- **Behaviour:** Everything waiting for you across projects: push/PR approvals (exact commit), ask-mode command/edit requests, questions, skill saves. A count in the sidebar footer.
-- **Acceptance:** the count matches pending items and answering removes the item on every client.
-- **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer`; events: `approval`, `question`, `approval_resolved`, `answer`.
+- **Behaviour:** Everything waiting for you across projects: push/PR approvals (exact commit), ask-mode command/edit requests, questions, skill saves, connected tool calls set to Ask ("Approve Jira: Create an issue" with the approval card, MCP-008), and sign-in items (kind `mcp_auth`: "Jira needs you to sign in again", the reason, **Sign in** and **Dismiss**, MCP-004). A count in the sidebar footer.
+- **Acceptance:** the count matches pending items and answering removes the item on every client; an `mcp_auth` item opens Settings → Git connections and closes itself (`inbox_resolved`) when the server signs in again.
+- **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer` (`always` for a connected tool call; `dismiss` for `mcp_auth`); events: `approval`, `question`, `approval_resolved`, `answer`, `mcp_auth`, `inbox_resolved`.
 - **Desktop:** Ctrl+I; "N needs you" badge.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`inbox`, `approve`, `deny`, `answer`)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`inbox`, `approve [--always]`, `deny`, `answer`)
 
 ### NOTIF-002 · Approval cards in the chat
 
-- **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards.
-- **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer.
+- **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards. A connected tool call has its own card (`action: "mcp_call"`): the server, the tool, every argument exactly, Decline / Approve / Approve and always allow this tool (MCP-008).
+- **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer; a connected tool card shows its outcome from `approval_resolved` (`done`, `failed`, `stale`, `declined`).
 - **Desktop:** transcript.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch`)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`watch`; a connected tool call prints without its details)
 
 ### NOTIF-003 · Question cards
 
@@ -1122,7 +1122,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-002 · Create and edit an automation
 
-- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
+- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), May use 'Ask' tools without asking (off by default; shown when the project has a connected tool switched on, or when it's on; MCP-013), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
 - **Acceptance:** every field round-trips through `GET`; a save with a stale `if_rev` gets 409 and the user is told; the server's validation message is shown; the project can't change after creation.
 - **API / events / tools:** API: `POST /automations` (201), `PATCH /automations/{id}` (partial; `if_rev`); events: `automation` (`created`, `updated`).
 - **Desktop:** Automations → New (Ctrl+N), select a row, Save (Ctrl+S), ⋯ → Duplicate (Ctrl+D).
@@ -1171,17 +1171,17 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 ### AUTO-008 · Agents propose, pause and delete automations
 
 - **Behaviour:** The coordinator and the user's standalone chats have `automation_list`, `automation_save`, `automation_pause` and `automation_delete`; helpers and chats an automation started don't. All but listing need a turn the user's own message started. `automation_save` never saves: it raises an approval bound to the exact proposal and the automation's revision (at most 3 waiting per chat) and never sets Allow push / PR. The card (`approval`, `action: "automation_save"`) says create or change (changed fields old → new, old instructions struck through), name and project, the timetable in words with zone and next run, repositories, model, mode, notify, after, the instructions (plain text, 8 lines then Show all), the agent's reason and "It will run on its own, without you present."; buttons Approve, Review in editor, Decline. Resolved cards show "Approved · Open automation" or "Declined". Pause and delete show in the chat as system rows with Resume and Restore. The inbox lists "Approve automation: <Name>" with Open in chat and Decline.
-- **Acceptance:** approving saves exactly what the card showed; a change to the automation after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told; Review in editor opens the proposal as an unsaved draft and saving it answers the approval (`outcome: "replaced"`); a helper's or a run's attempt is refused.
+- **Acceptance:** approving saves exactly what the card showed; a change to the automation after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told; Review in editor opens the proposal as an unsaved draft and saving it answers the approval (`outcome: "replaced"`); a helper's or a run's attempt is refused; a proposal never sets `allow_push`, `allow_pr` or `allow_mcp_ask`, and its card says "Push, pull requests and 'Ask' tools stay off: only you can allow them."
 - **API / events / tools:** API: `POST /inbox/{id}/answer` (`approve` / `deny`), `POST /automations` and `PATCH /automations/{id}` with `resolves: <inbox id>`; events: `approval`, `approval_resolved` (`outcome`: saved, stale, failed, declined, replaced), `automation` (in the agent's chat for pause and delete, with `by` and `reason`); tools: `automation_list`, `automation_save`, `automation_pause`, `automation_delete`.
 - **Desktop:** the chat's approval card; inbox.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`log` shows the proposal; `approve`, `deny`)
 
 ### AUTO-009 · Allow push and pull requests
 
-- **Behaviour:** Per automation, user-only toggles: *This automation may push its own branch* and *…and open a pull request*. A run with them on pushes its own branch (and opens a PR) without asking, only while the run is going; they're read live. Without them it asks like any chat.
+- **Behaviour:** Per automation, user-only toggles: *Allow push* (this automation may push its own branch) and *Allow pull request* (…and open a pull request for it). A run with them on pushes its own branch (and opens a PR) without asking, only while the run is going; they're read live. Without them it asks like any chat. The same section holds the connected tools switch, *May use 'Ask' tools without asking* (MCP-013).
 - **Acceptance:** only the client sets them (an agent's proposal can't, and its card says they stay off); a run's push asks for approval when they're off.
-- **API / events / tools:** API: `allow_push`, `allow_pr` on `POST`/`PATCH /automations`; tools: `push_branch`, `open_pull_request`.
-- **Desktop:** Automations → editor → What runs.
+- **API / events / tools:** API: `allow_push`, `allow_pr` (and `allow_mcp_ask`, MCP-013) on `POST`/`PATCH /automations`; tools: `push_branch`, `open_pull_request`.
+- **Desktop:** Automations → editor → Permissions.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`--allow-push`, `--allow-pr`)
 
 ### AUTO-010 · Scheduled runs from before
@@ -1191,6 +1191,166 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 - **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
 - **Desktop:** Project settings → Automations.
 - **Parity:** Desktop ✅ · Android ☐ (the project settings row and the one-time hint) · sbctl ✅ (`schedule …`)
+
+---
+
+## MCP: connected tools
+
+See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md) and [Security model → Connected tools](../concepts/security-model.md#connected-tools).
+
+### MCP-001 · Add and remove tool servers
+
+- **Behaviour:** Settings → Git connections → Connected tools lists every remote MCP server with its status (Connected, Sign in again, Key refused, Can't be reached, Not signed in, Not checked), host, a detail line ("Signed in · 23 tools · used by 2 projects", or the status detail) and its actions. **Add a tool server** offers the catalog (Jira and Confluence, Linear, GitHub) and Other…; Atlassian shows its two endpoints with what each asks for. Servers are global and each is one account. Remove asks for a second click and takes the server out of every project, with its tool choices (the call log stays). Only `https` addresses on the public internet are accepted.
+- **Acceptance:**
+  - the catalog comes from `GET /mcp/catalog`;
+  - an `http://`, user-info, LAN, tailnet or loopback address is refused with the server's error ("This address isn't public…"), checked at save and at every connection;
+  - a new server appears without reloading (`mcp_servers`);
+  - no response ever carries a token, key or client secret (`has_key`, `client_id` only);
+  - Remove needs a second click and the server leaves every project.
+- **API / events / tools:** API: `GET /mcp/catalog`, `GET`/`POST /mcp/servers`, `PATCH`/`DELETE /mcp/servers/{id}`, `POST /mcp/servers/{id}/refresh-tools`; events: `mcp_servers`.
+- **Desktop:** Settings → Git connections → Connected tools; Add a tool server.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `catalog`, `add`, `rm`, `tools`)
+
+### MCP-002 · Sign in to a server in the browser
+
+- **Behaviour:** For an OAuth server the client listens on `127.0.0.1`, port 33418 first (else a random port), at `/callback`; asks the control plane to start the sign-in; shows "It will ask for:" and the scopes **before** opening the browser; then waits ("Waiting for the browser…") with **Paste the address instead** and **Cancel**. The browser's return is matched by `state`, and its whole query (`code`, `state`, `iss`, `error`) goes to the server. A service without automatic registration needs a client ID (the dialog shows "Register this address there: `http://127.0.0.1:33418/callback`" with copy); such a client needs port 33418. Paste-the-address is the path for `sbctl`, another device, and Android.
+- **Acceptance:**
+  - the scopes are shown before the browser opens;
+  - a pasted address (`{state, redirect}`) completes the sign-in like the listener;
+  - Cancel calls `DELETE /mcp/auth/{state}`;
+  - a `state` works once and expires after 10 minutes;
+  - an `iss` that doesn't match (or is missing when the service promises one) is refused and nothing from the answer is used;
+  - "The service doesn't offer a way to register: enter a client ID" lets you enter one in place.
+- **API / events / tools:** API: `POST /mcp/servers/{id}/auth` `{callback_url}`, `POST /mcp/auth/complete`, `DELETE /mcp/auth/{state}`; events: `mcp_servers`.
+- **Desktop:** Add a tool server → In the browser → Continue → Continue in browser; a row's **Sign in** / **Sign in again**.
+- **Parity:** Desktop ✅ · Android ☐ (paste-the-address sign-in) · sbctl ✅ (`mcp connect`, pasting the address)
+
+### MCP-003 · Connect with a key or token
+
+- **Behaviour:** **With a key or token**: Sent as Bearer token, Basic (user:token) or Raw value, in a header (default `Authorization`; not `Host`, `Cookie`, `Accept`, `Content-*`, `Mcp-*`, `Connection`, `Transfer-Encoding`, `User-Agent`). The key is tested by listing the server's tools before it's saved, stored encrypted and never shown again, and sent only to the server's address. A refused key later shows **Key refused**. GitHub's preset opens on this, with where to make a token.
+- **Acceptance:**
+  - a refused key isn't saved and the server's error is shown;
+  - the key never comes back (`has_key`, `header`, `scheme` only);
+  - changing the address asks for the key again ("Enter the key again for the new address").
+- **API / events / tools:** API: `POST /mcp/servers` (`auth: "header"`, `header: {name, scheme, value}`), `PATCH /mcp/servers/{id}` (`header`).
+- **Desktop:** Add a tool server → With a key or token.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp add --key`, `--header`, `--scheme`)
+
+### MCP-004 · Sign-ins renew themselves
+
+- **Behaviour:** A browser sign-in renews 60 seconds before it expires and once after a refusal, one renewal at a time per server, saving a new refresh token before using it; servers attached to a project are renewed weekly. Network trouble is retried and the server stays connected. Only when renewing truly fails (or a key is refused, or after a backup restore) does the server become `needs_auth`: its row says Sign in again (or Key refused) with the reason, and each project using it gets one `mcp_auth` inbox item, closed by itself when the server signs in again. Agents are told the server needs a new sign-in and carry on. A call refused for a missing scope sets "Needs more access: …".
+- **Acceptance:**
+  - a failed renewal makes exactly one `mcp_auth` item per project and server, not repeated while open;
+  - signing in again closes them (`inbox_resolved`);
+  - **Sign in** on the item opens Settings → Git connections; **Dismiss** answers `dismiss`;
+  - a restored backup shows every browser sign-in as "Restored from a backup: sign in again".
+- **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer` (`dismiss`), `GET /mcp/servers` (`status`, `status_detail`); events: `mcp_auth`, `inbox_resolved`, `mcp_servers`.
+- **Desktop:** Needs you; Settings → Git connections → Connected tools.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `inbox`, `answer … dismiss`, `mcp connect`)
+
+### MCP-005 · Attach servers to a project
+
+- **Behaviour:** Project settings → Connected tools lists every server with a switch; on attaches it to the project (applies at once, no Save), and every chat, helper and automation run of the project can then use it. Each row shows the status and "14 allowed · 7 ask · 2 off" with **Choose tools**. With no servers: "None connected yet. Add one in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access."
+- **Acceptance:**
+  - switching a server on or off takes effect on agents' next call, without restarting chats;
+  - switching it off keeps the tool choices; detaching drops them;
+  - the section follows `project_mcp` events from other devices.
+- **API / events / tools:** API: `GET /projects/{id}/mcp`, `PUT /projects/{id}/mcp/{server}` `{enabled}`, `DELETE /projects/{id}/mcp/{server}`; events: `project_mcp`, `mcp_servers`.
+- **Desktop:** Project settings (Ctrl+,) → Connected tools.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp list`, `attach [--off]`, `detach`)
+
+### MCP-006 · Choose tools: Allow, Ask, Off
+
+- **Behaviour:** **Choose tools** lists a server's tools in two groups, Reading and Changing things, each with Allow all / Ask all, a search, and per tool Allow | Ask | Off with badges **destructive**, **new**, **changed** and **schema too large**. Defaults on attach: for a catalog server, tools marked read-only Allow and the rest Ask; for a custom server, every tool Ask. A tool that appears later is Ask (new); an allowed tool whose definition changes falls back to Ask (changed) until chosen again; a definition over 16 KB stays Off.
+- **Acceptance:**
+  - choices apply at once and survive a reload;
+  - a changed definition demotes Allow to Ask and shows "changed";
+  - a too-large tool can't be set to Allow or Ask;
+  - Off tools are hidden from agents.
+- **API / events / tools:** API: `GET /projects/{id}/mcp` (`tools`: `policy`, `read_only`, `destructive`, `new`, `changed`, `too_large`), `PUT /projects/{id}/mcp/{server}` `{tools}`; events: `project_mcp`.
+- **Desktop:** Project settings → Connected tools → Choose tools.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp policy`, `project mcp list`)
+
+### MCP-007 · Agents look up and call connected tools
+
+- **Behaviour:** Agents get `switchboard_mcp_tools` (the index; a search; the full description and input schema of up to 8 tools inside `<mcp-tools>`) and `switchboard_mcp_call` (server, tool, arguments), plus a short "Connected tools" index in their instructions (40 names per server, 2 KB). A call is checked in order: network not none, server attached and on, signed in, tool exists, no project secret in the arguments, then the policy. Results come back framed in `<mcp-result>` as untrusted (text joined, images and audio omitted, links listed and never fetched, 60,000 characters, secrets masked); an error result is a tool error the agent can correct. Limits: 30 calls a minute and 1,500 a day per chat, 90 and 6,000 per project, 4 at once per server, 60 s per call (10–300 per server), 64 KB arguments, 4 MB responses; a timed-out call isn't resent. Server instructions never reach a prompt; a tool needing interactive input fails. A model request naming vendor-side MCP servers is refused in every mode.
+- **Acceptance:**
+  - the tools are offered only when the project's network isn't `none` and a server is attached and on (never to a memory tidy);
+  - result text can't close `<mcp-result>` or open another frame;
+  - a call carrying a project secret's value is refused;
+  - an approved call's result arrives as a system message that opens no user-only tool.
+- **API / events / tools:** tools: `switchboard_mcp_tools`, `switchboard_mcp_call`; events: `mcp_call`, `tool_progress`, `tool_call`.
+- **Desktop:** nothing to do (the agent's tools).
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
+
+### MCP-008 · Approve a tool call
+
+- **Behaviour:** A call to an Ask tool (or any call in an ask-mode project) raises an approval bound to the server, tool, exact arguments and the tool's definition hash, and returns to the agent at once. The card: "Jira wants to: Create an issue", the tool name, each argument (long ones fold: "N lines, Show all"), a destructive badge, "This runs with your Jira sign-in, with exactly these arguments.", an automation note when the chat is a run's, and **Decline**, **Approve**, **Approve and always allow this tool** (also sets the tool to Allow for the project). On approve the server re-checks that the server is attached and on, the tool isn't Off, its definition is unchanged and the chat isn't stopped, then runs exactly the stored arguments. Resolved: "Approved · done", "Approved, but it failed", "Declined", "Not run: the tool changed since". Stopping a chat declines its waiting calls; at most 3 wait per chat.
+- **Acceptance:**
+  - the arguments shown are exactly the ones run;
+  - a definition change between asking and approving gives `stale` and runs nothing;
+  - "always" sets the tool to Allow;
+  - the card renders every string as plain text.
+- **API / events / tools:** API: `POST /inbox/{id}/answer` `{text: "approve" | "deny", always?}`; events: `approval` (`action: "mcp_call"`), `approval_resolved` (`outcome`: done, failed, stale, declined).
+- **Desktop:** the chat's approval card; Needs you ("Approve Jira: Create an issue").
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`inbox`, `approve [--always]`, `deny`; `log` and `watch` don't describe the call)
+
+### MCP-009 · Connected tools follow the network policy
+
+- **Behaviour:** **No network**: no connected tools (not offered; a call fails "connected tools are unavailable: this project has no network access"). **Allowlist** and **Full internet**: attaching a server is the allowance, even for a host not on the allowlist; calls leave from the control plane, not the egress proxy. Every plane-side request is `https` to a public address, pinned to the address checked, with no redirects, proxy or cookies. `GET /projects/{id}` returns `mcp_reach` so the Network section can say "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
+- **Acceptance:**
+  - a No-network project's chats have no `switchboard_mcp_*` tools;
+  - an Allowlist project can call an attached server whose host isn't listed;
+  - `mcp_reach` lists the hosts of the servers switched on for the project;
+  - a policy change applies to the next call.
+- **API / events / tools:** API: `PATCH /projects/{id}` (`network`), `GET /projects/{id}` (`mcp_reach`, `mcp_hosts`); tools: `switchboard_mcp_call`.
+- **Desktop:** Project settings → Network (the "Also reachable through Switchboard" line, Desktop ✅; see PROJ-001) and Connected tools.
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server); the Network line is a client item in PROJ-001 (Desktop ✅ · Android ☐)
+
+### MCP-010 · Connected tools in the transcript
+
+- **Behaviour:** In the tidy view a `switchboard_mcp_call` step reads "Using Jira" (the server's name, from the `server` in its input via `GET /mcp/servers`; "Using a connected tool" when unknown) with the tool's name as its subject, and `switchboard_mcp_tools` reads "Checking connected tools"; both count as `other` steps. The debug view adds an `mcp_call` line: "Jira · getJiraIssue · 412 ms", with the outcome when it isn't ok. A call an automation ran without asking shows in the tidy view too, ending "ran without asking: this automation may".
+- **Acceptance:** the stage and subject follow the [client contract](client-contract.md#tidy-transcript-and-the-debug-view), also when the input JSON was clipped; `mcp_call` lines show only in the debug view unless their `policy` is `automation`.
+- **API / events / tools:** events: `tool_progress`, `tool_call`, `mcp_call`; API: `GET /mcp/servers` (slug → name).
+- **Desktop:** a chat's work row; the debug view.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (`log` and `watch` don't print `mcp_call`)
+
+### MCP-011 · Activity: which chat called which tool
+
+- **Behaviour:** Choose tools → **Activity** lists the project's calls to that server, newest first: time, chat, tool, how it was let through (allowed, approved, automation), outcome and duration. The log holds a hash of the arguments, never the arguments or the result. It follows the chat's retention: a chat's rows go when the chat is deleted (by hand, in bulk or by retention) and with the project.
+- **Acceptance:**
+  - every call that runs, is approved or declined, or is refused for a secret or an Off tool, has a row;
+  - deleting a chat removes its rows;
+  - paging with `before` returns older rows.
+- **API / events / tools:** API: `GET /projects/{id}/mcp/calls?limit=&before=`; events: `mcp_call`.
+- **Desktop:** Project settings → Connected tools → Choose tools → Activity.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp calls`)
+
+### MCP-012 · Helpers and automation runs use connected tools
+
+- **Behaviour:** Every chat of a project with an attached server gets the tools: the coordinator, plain chats, helpers and automation runs (not a memory tidy). A helper's approvals show in its own chat and in Needs you; a lean coordinator relaying a helper's approved call hears only the outcome, never the result. An automation run whose call waits for approval shows as needs you.
+- **Acceptance:**
+  - a helper and a run can call an attached server's tools;
+  - a run waiting on an approval is `needs_you`;
+  - the relayed line carries no result text.
+- **API / events / tools:** tools: `switchboard_mcp_tools`, `switchboard_mcp_call`; events: `approval`, `automation` (`run`).
+- **Desktop:** nothing beyond MCP-008 and MCP-010.
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
+
+### MCP-013 · An automation may use 'Ask' tools without asking
+
+- **Behaviour:** A per-automation, user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, off by default), in the editor's Permissions beside Allow push and Allow pull request. While a run is going, its chat and the helpers it starts may call Ask tools without waiting; each such call is logged with policy `automation`, the agent sees "[Ran without asking: this automation may use 'Ask' tools]", and the chat shows the line in the tidy view. Off tools stay off and ask-mode projects still ask. It's read at each call (switching it off holds from the next call) and has no effect outside an active run. Agents' proposals never set it. The editor shows it when the project has a connected tool switched on (or when it's on); the automations list marks such an automation with a plug icon; a run's approval card names the automation and the switch. Cross-reference: AUTO-009.
+- **Acceptance:**
+  - off: a run's Ask call waits and the run becomes `needs_you`;
+  - on: it runs and is logged as `automation`;
+  - an agent's proposal can't set it;
+  - it doesn't apply to an ordinary chat or after the run ends;
+  - an ask-mode project still asks.
+- **API / events / tools:** API: `allow_mcp_ask` on `POST`/`PATCH /automations`; events: `automation`, `mcp_call` (`policy: "automation"`).
+- **Desktop:** Automations → editor → Permissions; the list's plug icon.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation add`/`set --allow-mcp-ask`)
+
+<!-- source: internal/core/mcp.go, internal/core/mcpclient.go, internal/core/mcpoauth.go, internal/api/mcp.go, internal/store/mcp.go, cmd/sbctl/mcp.go, clients/desktop/src (McpConnections.qml, McpConnect.qml, McpProjectSection.qml, McpTools.qml, McpApprovalCard.qml, AutomationEditor.qml, InboxPopup.qml, chatmodel.cpp) -->
 
 <!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->
 

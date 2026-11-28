@@ -29,8 +29,9 @@ The flag package accepts both `-flag` and `--flag`.
 | Variable | Default | What it does |
 |---|---|---|
 | `SB_OPENROUTER_API` | unset | Development: a stand-in for OpenRouter's API (`…/api/v1`), used for its key exchange, its catalog and new OpenRouter providers, which can then only point there. `https` anywhere, plain `http` only on a loopback host. The server logs a loud line at start when it's set. |
+| `SB_MCP_LOOPBACK` | unset | Development only: `1` allows [connected tool servers](../concepts/connected-tools.md) (and their sign-in servers) on this computer's loopback addresses (`127.0.0.1`, `::1`, `localhost`), over plain `http` too. Every other private or local address is still refused. The server logs a loud line at start when it's set. It can't be set through the API or the app. Never set it on a server you use. |
 
-<!-- source: internal/core/openrouter.go:42-75 -->
+<!-- source: internal/core/openrouter.go:42-75; internal/core/mcpclient.go (mcpLoopback, mcpAddrOK) -->
 
 The server answers only requests addressed to it by a loopback name, an IP address, the host of `-public-url`, or a `*.ts.net` name. Any other `Host` gets `421 unknown host`, which blocks DNS-rebinding pages.
 
