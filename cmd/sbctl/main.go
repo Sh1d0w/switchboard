@@ -843,7 +843,14 @@ func render(e event, live bool) {
 	case "artifacts_deleted":
 		fmt.Printf("%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
 	case "media":
-		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
+		by := "" // a helper's file, shown in the main chat too
+		if s("from") != "" {
+			by = " by " + s("from")
+			if s("role") != "" {
+				by += " (" + s("role") + ")"
+			}
+		}
+		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
 	case "approval":
 		if s("action") == "tool" {
 			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
@@ -864,6 +871,15 @@ func render(e event, live bool) {
 			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
 				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
 			}
+			break
+		}
+		if s("action") == "mcp_call" { // a connected tool's call: its exact arguments, one line
+			args, _ := json.Marshal(p["args"])
+			line := visible(string(args))
+			if r := []rune(line); len(r) > 300 {
+				line = string(r[:299]) + "…"
+			}
+			fmt.Printf("%s   %s? wants to call %s %s with %s — sbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
 			break
 		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]

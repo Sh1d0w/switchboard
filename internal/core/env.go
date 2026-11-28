@@ -108,10 +108,16 @@ var generatedTag = regexp.MustCompile(`^[0-9a-f]{12}$`)
 // pruneImages removes the older images Switchboard built for one repository (a project's
 // previous bootstraps, previous base images), keeping keep. Only tags Switchboard generates
 // are touched, and an image a container still uses stays (docker refuses to remove it).
-func pruneImages(repo, keep string) {
+// With an owner, only images labelled as that host's go: another control plane on this
+// Docker has the same project ids (a project image's tag isn't unique to a server).
+func pruneImages(repo, keep, owner string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := docker(ctx, "images", "--filter", "reference="+repo+":*", "--format", "{{.Repository}}:{{.Tag}}")
+	args := []string{"images", "--filter", "reference=" + repo + ":*", "--format", "{{.Repository}}:{{.Tag}}"}
+	if owner != "" {
+		args = append(args, "--filter", "label=switchboard.host="+owner)
+	}
+	out, err := docker(ctx, args...)
 	if err != nil {
 		return
 	}
@@ -630,6 +636,16 @@ func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	}
 	if p == filepath.Join(e.memoryDir(projectID), "MEMORY.md") {
 		return fmt.Errorf("MEMORY.md is the memory's index; edit it instead")
+	}
+	if threadID != "" { // an agent (the memory tidy) deletes only notes nothing relies on
+		base := ""
+		if r := e.tidyRunOf(threadID); r != nil {
+			base = r.Base
+		}
+		if e.keptNote(projectID, threadID, base, rel) {
+			return fmt.Errorf("%s isn't deleted: MEMORY.md points to it, or you moved facts into it this run. "+
+				"Delete only notes nothing in memory points to", memRel(rel))
+		}
 	}
 	if err := os.Remove(p); err != nil {
 		if os.IsNotExist(err) {

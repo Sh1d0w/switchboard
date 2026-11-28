@@ -48,12 +48,15 @@ The coordinator follows a strict role:
 3. **Delegate planning too.** For non-obvious work the first helper is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
-4. **Track with todos**: one item per helper, plus integrate and report.
+4. **Track with todos** (recommended, not enforced): one item per helper, plus integrate and
+   report. Without a list, the plan panel shows its helpers.
 5. **Wait properly** with `switchboard_wait_for_messages`, never `sleep`.
 6. **Stay your single point of contact**: answer "how's it going?" from
    `switchboard_team_status`, forward your changes to the right helper, keep the team in step.
 7. **Integrate through a helper**, then **accept** verified work into the project's base.
-8. **Report** what changed, what was verified, and what's open.
+8. **Report** what changed, what was verified, and what's open. Screenshots and files its
+   helpers attached are already in your chat, under each helper's name, and it points to
+   them.
 9. **Manage artifacts itself** when you ask about them (search, cite, delete on request).
 10. **Close finished work** with `switchboard_mark_done`, only after you confirm.
 
@@ -75,8 +78,12 @@ parent's published branch. It:
   blocked;
 - tells its parent at once when it changes something others depend on (an API, a schema, a
   shared file);
-- commits, then calls `switchboard_report` as its final action. A report is refused while
-  the workspace has uncommitted or untracked files: the branch is what gets merged. Its
+- attaches the screenshots and files you should see with `switchboard_attach`: they show in
+  its chat and in the main chat, as "Screenshots from <helper>", and it names them in its
+  report;
+- commits, ticks off its todo list, then calls `switchboard_report` as its final action. A
+  report is refused while the workspace has uncommitted or untracked files (the branch is
+  what gets merged), and while its todo list has items pending or in progress. Its
   branch is published just before, and Switchboard records the commits the report was made
   at (what the coordinator's `accept` takes).
 
@@ -144,11 +151,15 @@ sequenceDiagram
 
 Open a helper in the sidebar and type. The helper acts on it at once. The coordinator gets
 a copy, `[Switchboard] The user wrote this in the chat of your helper …` (never with your
-push permission), so it can save decisions to memory and tell other helpers what affects
-them. The helper's chat shows "Shared with the coordinator, so it can keep the other
-helpers in step".
+push permission), so it can tell other helpers what affects them. The helper you told
+saves your decisions to memory: its turn is yours, the copy's isn't. The helper's chat
+shows "Shared with the coordinator, so it can keep the other helpers in step".
 
-<!-- source: internal/core/runtime.go (relayToCoordinator); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
+The copy goes to the chat that runs the helper's work: the coordinator for its helpers,
+and your own chat for the helpers that chat started (and their helpers), never to the
+coordinator for those.
+
+<!-- source: internal/core/runtime.go (relayToCoordinator, relayMail); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
 
 ### Questions for you
 

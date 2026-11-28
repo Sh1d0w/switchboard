@@ -227,9 +227,9 @@ func TestTidyRuleGuard(t *testing.T) {
 	if err := e.AgentMemoryWrite(p.ID, "th_tidy", "MEMORY.md", "# Project memory\n\n## Facts\n", "tidy", true); err == nil {
 		t.Error("a tidy dropped the rules section")
 	}
-	// another agent may (the rule guard is the tidy's)
-	if err := e.AgentMemoryEdit(p.ID, "th_other", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use pnpm (2026-11-28)", "the user said so", true); err != nil {
-		t.Error(err)
+	// another agent may only in a turn the user's message started (TestRulesNeedTheUsersTurn)
+	if err := e.AgentMemoryEdit(p.ID, "th_other", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use pnpm (2026-11-28)", "the user said so", true); err == nil {
+		t.Error("an agent changed a rule outside the user's turn")
 	}
 }
 
@@ -279,7 +279,7 @@ func TestTidyFactGuard(t *testing.T) {
 		case "fold": // close enough to both to be an update of either, but they differ
 			cur, next = liveFacts+"- The API listens on port 8080\n- The API listens on 0.0.0.0\n", liveFacts+"- The API listens on 0.0.0.0 port 8080\n"
 		}
-		err := checkTidyFacts(cur, next, nil)
+		err := checkTidyFacts("", cur, next, nil)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: refused: %v", c.name, err)
@@ -287,7 +287,7 @@ func TestTidyFactGuard(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if err := checkTidyFacts(liveFacts, replace(build, ""), nil); err == nil || !strings.Contains(err.Error(), "Leave it, or replace it with a corrected version of the same fact") {
+	if err := checkTidyFacts("", liveFacts, replace(build, ""), nil); err == nil || !strings.Contains(err.Error(), "Leave it, or replace it with a corrected version of the same fact") {
 		t.Errorf("the error doesn't say what to do: %v", err)
 	}
 }

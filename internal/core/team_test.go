@@ -46,6 +46,8 @@ func TestTeamStatus(t *testing.T) {
 	if err := e.deliver(lead, h, "agent", "Also cover the empty input"); err != nil {
 		t.Fatal(err)
 	}
+	items, _ = json.Marshal([]map[string]string{{"content": "Unit tests", "status": "completed"}, {"content": "Edge cases", "status": "completed"}})
+	_ = e.st.SetTodos(h.ID, items) // (report needs them ticked)
 	if _, err := e.callTool(context.Background(), nil, h, "report", json.RawMessage(`{"result":"All 12 tests pass on the branch"}`)); err != nil {
 		t.Fatal(err)
 	}

@@ -328,6 +328,36 @@ private slots:
         QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
     }
 
+    // Settings → Backups before the server has answered (no settings yet): every binding
+    // still gets a value, so the pane loads without warnings ("Unable to assign [undefined]
+    // to bool"), in each of its modes.
+    void backupsPaneLoadsCleanBeforeTheServerAnswers() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        QList<QQmlError> warnings;
+        connect(view.engine(), &QQmlEngine::warnings, this, [&](const QList<QQmlError> &w) { warnings += w; });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/BackupsPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(backend.backup().isEmpty());
+        for (const char *mode : {"setup", "change", "key", "restore", ""}) {
+            view.rootObject()->setProperty("mode", QString(mode));
+            QTest::qWait(50);
+        }
+        QStringList seen;
+        for (const QQmlError &e : warnings)
+            seen << e.toString();
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join("\n")));
+    }
+
     // A file's diff as rows with both line numbers, and the anchors review comments use.
     void diffModelNumbersLinesAndAnchors() {
         DiffModel m;
@@ -727,6 +757,49 @@ private slots:
         QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
     }
 
+    // A helper's files, forwarded to the main chat (media with "from"): one row per run of files
+    // from the same helper, attributed to it, the same live and replayed. The chat's own files
+    // stay media rows of their own.
+    void helperMediaGroupsUnderTheHelper() {
+        auto media = [](qint64 id, const char *sha, const char *name, const char *from, const char *mime = "image/png") {
+            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10}, {"caption", ""}};
+            if (*from)
+                p.insert({{"from", from}, {"role", "implementer"}, {"title", "Drag and drop"}});
+            return ev(id, "media", p);
+        };
+        const QVariantList evs{
+            ev(1, "subagent_started", {{"child", "th_2"}, {"role", "implementer"}, {"title", "Drag and drop"}}),
+            media(2, "a", "01-empty.png", "th_2"),
+            media(3, "b", "02-attached.png", "th_2"),
+            media(4, "c", "notes.pdf", "th_2", "application/pdf"),
+            media(5, "d", "other.png", "th_3"),
+            media(6, "e", "mine.png", ""),
+            media(7, "f", "04-limit.png", "th_2"),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        history.load(evs);
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items()) {
+                QStringList names;
+                for (const auto &f : it.meta.value("items").toList())
+                    names << f.toMap().value("name").toString();
+                out << it.kind + "/" + it.meta.value("from").toString() + "/" + names.join(",");
+            }
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"helper//", "helperMedia/th_2/01-empty.png,02-attached.png,notes.pdf",
+                                           "helperMedia/th_3/other.png", "media//", "helperMedia/th_2/04-limit.png"}));
+        const auto &row = live.items()[1];
+        QCOMPARE(row.title, QString("Drag and drop"));
+        const QVariantMap first = row.meta.value("items").toList().first().toMap();
+        QCOMPARE(first.value("sha").toString(), QString(64, 'a'));
+        QCOMPARE(first.value("mime").toString(), QString("image/png"));
+    }
+
     // A helper started with the user's push/PR permission says so on its card.
     void helperCardShowsPassedOnGrant() {
         ChatModel m;
@@ -956,6 +1029,10 @@ private slots:
         backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
         backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
         backend.m_chat.apply(ev(2, "warning", {{"message", "Couldn't update app"}}));
+        for (const char *name : {"log.txt", "notes.pdf"}) // a helper's files, in the main chat (no pictures: nothing to fetch)
+            backend.m_chat.apply(ev(name[0] == 'n' ? 4 : 3, "media", {{"sha", QString(64, name[0])}, {"name", name}, {"mime", name[0] == 'n' ? "application/pdf" : "text/plain"},
+                                                 {"size", 10}, {"caption", "the empty state"}, {"from", "h1"}, {"role", "tester"}, {"title", "h1 title"}}));
+        QCOMPARE(backend.m_chat.items().last().kind, QString("helperMedia"));
         QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
         QStringList warnings;
         for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
@@ -986,6 +1063,18 @@ private slots:
                     QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
+                    // the header: a coordinator shows what it does, not a branch
+                    bool lean = false, attributed = false;
+                    std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) { // (delegates are items, not QObject children)
+                        const QString text = item->property("text").toString();
+                        lean |= text == "plans and delegates · base sb/main";
+                        attributed |= text == "Files from h1 title";
+                        for (const QQuickItem *c : item->childItems())
+                            walk(c);
+                    };
+                    walk(qobject_cast<const QQuickItem *>(pane));
+                    QCOMPARE(lean, QString(id) == "main");
+                    QVERIFY2(attributed, "the helper's files aren't attributed to it");
                 }
             }
             QTest::qWait(50);

@@ -364,8 +364,9 @@ func (e *Engine) DeleteProject(id string) error {
 	e.InvalidateSecrets(id)
 	e.memIndexed.Delete(id)
 	e.forgetProject(id)
-	go pruneImages("switchboard/p-"+id, "")    // all of its images
-	e.machineConns.Range(func(k, _ any) bool { // machines drop their copies
+	go pruneImages("switchboard/p-"+id, "", e.hostLabel()) // all of its images this server built
+	// machines drop their copies
+	e.machineConns.Range(func(k, _ any) bool {
 		if mid := k.(string); e.machineOnline(mid) && mid != store.LocalMachine {
 			e.machineGC(mid)
 		}
@@ -475,13 +476,17 @@ func (e *Engine) machineKeeps(t *store.Thread) bool {
 func (e *Engine) removeStrayContainers() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := docker(ctx, "ps", "-a", "--filter", "label=switchboard.host="+e.hostLabel(), "--format", `{{.Label "switchboard.thread"}}`)
+	out, err := docker(ctx, "ps", "-a", "--filter", "label=switchboard.host="+e.hostLabel(), "--format", `{{.ID}} {{.Label "switchboard.thread"}}`)
 	if err != nil {
 		return
 	}
-	for _, id := range strings.Fields(out) {
+	for _, line := range strings.Split(out, "\n") {
+		cid, id, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if !validThreadID(id) {
+			continue
+		}
 		if _, err := e.st.Thread(id); errors.Is(err, store.ErrNotFound) {
-			_, _ = docker(ctx, "rm", "-f", containerName(id))
+			_, _ = docker(ctx, "rm", "-f", cid) // (by its id: the name may be another server's)
 			e.removeChatFiles(id)
 			log.Printf("removed the container of a deleted chat (%s)", id)
 		}

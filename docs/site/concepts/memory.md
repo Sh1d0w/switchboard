@@ -66,6 +66,10 @@ When your request conflicts with a rule, the agent says so and asks which wins. 
 tell saves it: the coordinator saves what you tell it, and passes on to helpers the rules
 that apply to their tasks.
 
+Rules change only when you ask: an agent's write that adds, rewords or removes a rule is
+refused unless your own message started the turn (see
+[Memory hygiene](memory-hygiene.md#your-rules-stay-yours)).
+
 <!-- source: internal/core/prompts/common.md:24-44; internal/core/prompts/orchestrator.md:54-58 -->
 
 ## How agents get it

@@ -7,6 +7,8 @@
 #   SMOKE_MACHINE=1 scripts/smoke.sh  the same, with every chat on a second machine (a
 #                                     machine agent on this computer, own data and runtime)
 #
+#   SMOKE_PORT=7799 scripts/smoke.sh  another port for the isolated server (default 7788)
+#
 # Results are checked inside throwaway containers (never with host git/go in
 # agent-written directories).
 set -uo pipefail
@@ -15,7 +17,8 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 ENDPOINT="${1:-http://localhost:8000/v1}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sbsmoke.XXXXXX")"
 export XDG_DATA_HOME="$WORK/data"
-export SB_ADDR="http://127.0.0.1:7788"
+PORT="${SMOKE_PORT:-7788}"
+export SB_ADDR="http://127.0.0.1:$PORT"
 RUN="${XDG_RUNTIME_DIR:-/tmp}/sbsmoke-$$"
 SB="$ROOT/bin/sbctl"
 PASS=0 FAIL=0
@@ -52,9 +55,11 @@ inspect() {
 log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'); grep -qiE "$2" <<<"$out"; }
 
 ( cd "$ROOT" && go build -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
+# (after the build, which keeps Go's own cache: nothing below reads your config or cache)
+export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 # the daemon runs its built-in runner and base image (as an installed one does)
 start_daemon() {
-  "$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
+  "$ROOT/bin/switchboardd" -addr "127.0.0.1:$PORT" -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
   DPID=$!
   for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
 }
@@ -187,7 +192,10 @@ step "9. Push to the real remote: with your message's permission, and with appro
 REMOTE="$WORK/remote.git"
 git init -q --bare -b main "$REMOTE" && SEED="$WORK/seed" && git clone -q "$REMOTE" "$SEED" 2>/dev/null
 echo "# pushdemo" >"$SEED/README.md" && git -C "$SEED" add -A && git -C "$SEED" -c user.name=t -c user.email=t@t commit -qm init && git -C "$SEED" push -q origin main
+# local repositories must live in a folder the repository policy allows
+curl -s -o /dev/null -X PUT -d "{\"local_folders\":[\"$WORK\"]}" "$SB_ADDR/api/v1/settings/repositories"
 PP=$("$SB" project create push-demo --repo "app=$REMOTE")
+[ -n "$PP" ] && ok "local repository in an allowed folder accepted" || bad "project with a local repository"
 timeout 400 "$SB" chat new "$PP" --wait "Create NOTES.md with one line 'hello from switchboard', commit it, and stop." >"$WORK/push0.log" 2>&1
 MAIN=$(head -1 "$WORK/push0.log")
 timeout 300 "$SB" send "$MAIN" --wait --allow push "Push your branch now." >"$WORK/push1.log" 2>&1

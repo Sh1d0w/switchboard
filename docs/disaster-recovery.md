@@ -44,7 +44,7 @@ file against its manifest. It restores nothing.
 
 | In the backup | Why |
 |---|---|
-| `switchboard.db` | Projects, chats and their transcripts, artifacts, settings, providers and model keys, Git connections, schedules, machines (their token hashes), usage, inbox. A consistent copy (`VACUUM INTO`), taken while the server runs. |
+| `switchboard.db` | Projects, chats and their transcripts, artifacts, settings, providers and model keys, Git connections, automations, machines (their token hashes), usage, inbox. A consistent copy (`VACUUM INTO`), taken while the server runs. |
 | `vault.key` | It opens the credentials sealed inside the database. |
 | `projects/<id>/memory/` | Each project's memory and its git history. It's copied under the memory lock. |
 | `projects/<id>/skills/` | The project's skills and their git history. It's copied under the skills lock. |
@@ -183,7 +183,7 @@ systemctl --user start switchboardd
 
 - **Back as they were at the backup:**
   - Projects, chats and transcripts, memory with its history, artifacts and attachments;
-  - settings, models and keys, Git connections, schedules, machines and usage.
+  - settings, models and keys, Git connections, automations, machines and usage.
 - **Chats come back stopped.**
   - Their workspaces weren't in the backup. A chat starts again from its branch when you
     message it.
@@ -193,8 +193,13 @@ systemctl --user start switchboardd
     never taken for its own. At the first start, those whose workspaces are gone are
     removed. One whose workspace still exists elsewhere is left alone: it belongs to
     another Switchboard, such as the original during a test restore on the same computer.
-    A test restore beside the original on one Docker host shares container names with it,
-    one per chat. Don't open the same chats in both.
+  - A test restore beside the original on one Docker host is safe for the original. The
+    restored server finds containers by their `switchboard.host` label (`local@<instance>`)
+    and never stops, removes or reuses the original's. Whichever starts a chat second names
+    its container `sb-<chat>-<suffix>` (the first has the usual `sb-<chat>`). Each prunes only
+    project images it built (labelled with its instance); with the same bootstrap they may
+    share an image tag, and one pruned by the other is built again when needed. The two still
+    share the project's repositories on GitHub or GitLab, so don't push from both.
   - A chat whose workspace was kept because it had unsaved work loses that work: the
     workspace isn't in the backup.
 - **Scheduled backups are paused** until you press **Resume backups** in Settings →

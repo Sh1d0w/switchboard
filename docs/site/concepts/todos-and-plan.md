@@ -18,9 +18,13 @@ When the plan changes (you ask for something new, or drop something), the agent 
 list first, then carries on.
 
 - **Helpers** start with 5–10 items, each a visible outcome ("Upload endpoint for images",
-  not "look at code").
-- **The coordinator** keeps one item per helper (named after what it delivers), plus
-  integrate and report.
+  not "look at code"). A helper can't report while its list has items `pending` or
+  `in_progress`: `report` answers "Update your todo list first: mark finished items completed
+  and dropped ones cancelled", so a finished helper's list is always ticked off. A helper that
+  never wrote a list may still report; the reminder after its task asks for one.
+- **The coordinator** is encouraged to keep one item per helper (named after what it
+  delivers), plus integrate and report. It isn't forced to: without a list of its own, the
+  plan panel shows its helpers instead (below).
 
 The todo tool is the agent harness's own (OpenCode's). The runner picks up any tool call
 whose title mentions "todo" and whose input has a `todos` list, and ACP plan updates, and

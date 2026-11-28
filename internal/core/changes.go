@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
-
-	"switchboard/internal/store"
 )
 
 // RepoChanges is what a chat committed on its branch in one repository, compared with the
@@ -84,11 +85,22 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 			baseSHA = ""
 		}
 		rc := RepoChanges{Repo: r.Name, Branch: t.Branch, Base: base, Commits: []string{}, Files: []FileChange{}}
-		sep := "SB-" + store.NewID("") // a line an agent can't put into a commit or file
-		res, err := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
-			"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
-			"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", e.reposDir(p.ID)+":/sb/repos:ro",
-			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep,
+		// Only this repository's mirror is mounted (never a link an agent left in its place),
+		// and the separator, a line an agent can't put into a commit or file, comes on stdin:
+		// nothing in the container can read it from the command line.
+		mirror := e.mirrorPath(p.ID, r.Name)
+		if fi, err := os.Lstat(mirror); err != nil || !fi.IsDir() {
+			rc.Error = "Nothing committed yet."
+			out = append(out, rc)
+			continue
+		}
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		sep := "SB-" + hex.EncodeToString(b)
+		res, err := checkContainer(ctx, 60*time.Second, "sb-check-"+hex.EncodeToString(b[:8]), sep+"\n", 64<<20,
+			"--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID), "--read-only", "--tmpfs", "/tmp:rw,size=64m,mode=1777",
+			"--mount", "type=bind,src="+mirror+",dst=/sb/mirror,readonly",
+			image, "sh", "-c", changesScript, "sh", "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch),
 			strings.Join(reviewCommits(comments, r.Name), " "))
 		if err != nil {
 			if strings.Contains(err.Error(), "NO_BRANCH") {
@@ -106,39 +118,72 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	return out, nil
 }
 
-// The script prints four sections (the tip, commits, numstat, patch), each after a line holding
-// the separator, then one per review comment commit ($7, checked shas): how its lines moved
-// to the tip ("map <sha>" and the hunk headers of git diff -U0), or "nomap <sha>". Renames
-// show as a deletion and an addition, so every file has one path.
+// The script reads the separator from stdin, then prints four sections (the tip, commits,
+// numstat, patch), each after a line holding it, then one per review comment commit ($5,
+// checked shas): how its lines moved to the tip ("map <sha>" and git diff -U0), or "nomap
+// <sha>". Renames show as a deletion and an addition, so every file has one path.
+//
+// The mirror is agent-written, config and all, so git never runs in it: a fresh repository
+// in /tmp borrows its objects (objects/info/alternates), and the branch, the default branch
+// and HEAD are read from the mirror's files, as commit ids. Nothing the mirror's config,
+// attributes, hooks, replace refs or grafts say applies, so no program it names runs
+// (gpg.program for a signed commit, a diff driver, a filter) and no change is hidden.
 const changesScript = `set -e
-repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"; maps="$7"
-cd "/sb/repos/$repo.git" 2>/dev/null || { echo NO_BRANCH >&2; exit 3; }
-G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c diff.external="
-$G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo NO_BRANCH >&2; exit 3; }
+IFS= read -r sep
+ref="$1"; def="$2"; basesha="$3"; max="$4"; maps="$5"
+m=/sb/mirror
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/nonexistent \
+  GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_ATTR_NOSYSTEM=1
+hex() { case "$1" in ""|*[!0-9a-f]*) return 1 ;; esac; [ ${#1} -eq 40 ] || [ ${#1} -eq 64 ]; }
+# a ref of the mirror, from its files: a commit id (a loose ref, else packed-refs), or nothing
+at() {
+  v=""
+  if [ -L "$m/$1" ]; then :
+  elif [ -f "$m/$1" ]; then IFS= read -r v < "$m/$1" || :
+  elif [ -f "$m/packed-refs" ] && [ ! -L "$m/packed-refs" ]; then
+    v=$(awk -v r="$1" '$2 == r && $1 !~ /^[#^]/ { print $1; exit }' "$m/packed-refs")
+  fi
+  if hex "$v"; then echo "$v"; fi
+}
+tip=$(at "$ref")
+[ -n "$tip" ] && [ -d "$m/objects" ] || { echo NO_BRANCH >&2; exit 3; }
+fmt=sha1; [ ${#tip} -eq 64 ] && fmt=sha256
+r=/tmp/view.git
+git init -q --bare --object-format=$fmt "$r" >/dev/null
+echo "$m/objects" > "$r/objects/info/alternates"
+export GIT_DIR="$r"
+G="git -c protocol.allow=never -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+  -c core.commitGraph=false -c log.showSignature=false -c gpg.program=false -c diff.external= -c core.attributesFile=/dev/null"
+$G cat-file -e "$tip^{commit}" 2>/dev/null || { echo NO_BRANCH >&2; exit 3; }
 other=""
-if [ -n "$basesha" ] && $G cat-file -e "$basesha^{commit}" 2>/dev/null; then other="$basesha"
+if hex "$basesha" && $G cat-file -e "$basesha^{commit}" 2>/dev/null; then other="$basesha"
 else
-  [ -n "$def" ] || def=$($G symbolic-ref --short HEAD 2>/dev/null || true)
-  [ -n "$def" ] && other="refs/heads/$def"
+  if [ -z "$def" ] && [ -f "$m/HEAD" ] && [ ! -L "$m/HEAD" ]; then
+    IFS= read -r h < "$m/HEAD" || :
+    case "$h" in "ref: refs/heads/"*) def=${h#ref: refs/heads/} ;; esac
+  fi
+  case "$def" in *..*|*[!A-Za-z0-9._/-]*) def="" ;; esac
+  [ -n "$def" ] && other=$(at "refs/heads/$def")
 fi
 base=""
-[ -n "$other" ] && base=$($G merge-base "$ref" "$other" 2>/dev/null || true)
+[ -n "$other" ] && base=$($G merge-base "$tip" "$other" 2>/dev/null || true)
 [ -n "$base" ] || base=$($G hash-object -t tree /dev/null)
 D="$G diff --no-ext-diff --no-textconv --no-renames"
 echo "$sep"
-$G rev-parse "$ref^{commit}"
+echo "$tip"
 echo "$sep"
-{ $G log --format='%h %s' -n 50 "$base..$ref" 2>/dev/null || $G log --format='%h %s' -n 50 "$ref"; } | cut -c1-200
+{ $G log --format='%h %s' -n 50 "$base..$tip" 2>/dev/null || $G log --format='%h %s' -n 50 "$tip"; } | cut -c1-200
 echo "$sep"
-$D --numstat "$base" "$ref" | head -n 2000
+$D --numstat "$base" "$tip" | head -n 2000
 echo "$sep"
-$D --no-color "$base" "$ref" | head -c "$max"
+$D --no-color "$base" "$tip" | head -c "$max"
 echo
 for c in $maps; do
   echo "$sep"
-  if $G cat-file -e "$c^{commit}" 2>/dev/null; then
+  if hex "$c" && $G cat-file -e "$c^{commit}" 2>/dev/null; then
     echo "map $c"
-    $D -U0 --no-color "$c" "$ref" | grep -E '^(--- |\+\+\+ |@@ )' | head -c "$max" || true
+    $D -U0 --no-color "$c" "$tip" | head -c "$max" || true
+    echo
   else
     echo "nomap $c"
   fi

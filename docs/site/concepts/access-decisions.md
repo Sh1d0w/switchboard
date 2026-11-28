@@ -137,6 +137,15 @@ When accounts exist, every event and memory commit authored "user" should record
 | Restore (empty server only) | `POST /restore`, `/restore/list` | Only on an empty server | **Owner** (bootstrap: allow only from the server's own machine) |
 | **Server update and restart** (upload and run a new binary) | `POST /server/update`, `PUT /server/update/{file}`, `POST /server/restart` | None beyond reachability | **Owner, needs re-auth**. This is full control of the server; the backup key gate is not a real boundary while this is open. |
 
+## Left open on the agent side
+
+Not about callers of the API, but recorded here for the same reason: each is a known gap a
+prompt-injected agent could use, accepted for now, with what would close it.
+
+| Gap | Why it's open | What limits it today | What would close it |
+|---|---|---|---|
+| **The approval card shows no diff of the staged commit.** You approve "commit X" by its id; the Changes panel shows the branch in the mirror as it is now. An agent can move its branch, or rewrite objects in the mirror (git doesn't re-check a stored object's hash when it reads it), after asking. | The card would need the staged commit's own diff, read on the host from the stage copy. | The card names the exact commit that's published, and only that commit is; the panel lists its commits with their ids. The staged copy is taken on the host when the agent asks, as a bundle the host verifies and indexes itself. | Show the staged commit's diff (from the host-only stage repository) on the approval card. |
+
 ## When adding accounts: checklist
 
 1. Bootstrap the first Owner from the server's own machine (a one-time code printed in the
