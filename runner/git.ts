@@ -25,8 +25,9 @@ async function verify(ref: string, dir: string): Promise<boolean> {
 }
 
 // Clone missing repos from the project mirrors and put each on the chat's branch. Repos with
-// a real remote also get it as the read-only `upstream` remote. Helpers start from their
-// parent's latest published branch; everyone else from upstream's latest default branch.
+// a real remote also get it as the read-only `upstream` remote. A chat whose branch is already
+// published (reopened after its workspace was freed) continues from it; a new helper starts
+// from its parent's latest published branch, everyone else from upstream's default branch.
 export async function prepareWorkspace(): Promise<string[]> {
   const problems: string[] = [];
   for (const r of REPOS) {
@@ -36,7 +37,8 @@ export async function prepareWorkspace(): Promise<string[]> {
         await git(["clone", "-q", "--", `/sb/repos/${r.name}.git`, dir]);
         await ensureUpstreamRemote(r, dir);
         let start = "HEAD";
-        if (r.base && (await verify(`origin/${r.base}`, dir))) start = `origin/${r.base}`;
+        if (BRANCH && (await verify(`origin/${BRANCH}`, dir))) start = `origin/${BRANCH}`;
+        else if (r.base && (await verify(`origin/${r.base}`, dir))) start = `origin/${r.base}`;
         else if (r.upstream && (await verify("upstream/HEAD", dir))) start = "upstream/HEAD";
         await git(["checkout", "-q", "-B", BRANCH, start], dir);
         await git(["config", "user.name", `Switchboard agent ${process.env.SB_THREAD}`], dir);
