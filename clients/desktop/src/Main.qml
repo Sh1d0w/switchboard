@@ -148,7 +148,7 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                     color: Ui.muted; font.pixelSize: Ui.fontBody
                     text: !backend.connected ? (backend.error || qsTr("Waiting for switchboardd on this machine."))
-                        : win.needsProvider ? qsTr("Point Switchboard at any OpenAI-compatible endpoint, like the model server on your RTX 5090.")
+                        : win.needsProvider ? qsTr("Connect a model: your own OpenAI-compatible server, or a vendor's API.")
                         : qsTr("A project holds your repositories, the bootstrap script for its containers, memory and chats.")
                 }
                 Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: !backend.connected; size: 18 }

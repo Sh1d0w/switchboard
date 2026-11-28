@@ -16,7 +16,7 @@ Sheet {
     property var usage: []
     property int usageDays: 30
     readonly property var kinds: [
-        { id: "openai-compatible", name: qsTr("Self-hosted"), hint: qsTr("Any OpenAI-compatible server: vLLM, llama.cpp, Ollama, LM Studio, your RTX 5090 box. The key is optional."), url: "" },
+        { id: "openai-compatible", name: qsTr("Self-hosted"), hint: qsTr("Any server with an OpenAI-compatible API, such as one you run on your own hardware. The key is optional."), url: "" },
         { id: "anthropic", name: qsTr("Anthropic"), hint: qsTr("Claude models with an API key from the Claude Console (your plan's API credits apply)."), url: "https://platform.claude.com/settings/keys" },
         { id: "openai", name: qsTr("OpenAI"), hint: qsTr("GPT and o-series models with an API key from the OpenAI platform."), url: "https://platform.openai.com/api-keys" },
         { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" }
@@ -195,7 +195,7 @@ Sheet {
         textFormat: Text.PlainText
         visible: dlg.tab === 0
         Layout.fillWidth: true
-        text: qsTr("Agents search project memory by keywords, always. Pick an embedding model to also search by meaning, e.g. Qwen3-Embedding-0.6B served next to your model (vLLM: --runner pooling; llama.cpp: --embeddings).")
+        text: qsTr("Agents always search project memory by keywords. Pick an embedding model to also search by meaning; any provider that serves embeddings works.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
     RowLayout {
@@ -269,7 +269,7 @@ Sheet {
         Layout.fillWidth: true
         spacing: 8
         Field { id: pname; Layout.preferredWidth: 140; placeholderText: qsTr("Name") }
-        Field { id: purl; visible: dlg.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: "http://rtx5090:8000/v1" }
+        Field { id: purl; visible: dlg.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: qsTr("Address, e.g. http://host:port/v1") }
         Field {
             id: pkey
             visible: dlg.kind !== "openai-compatible"
@@ -427,7 +427,7 @@ Sheet {
         visible: dlg.tab === 3 && dlg.owner && !dlg.added
         Layout.fillWidth: true
         spacing: 8
-        Field { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name, e.g. Laptop or Phone") }
+        Field { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name") }
         PrimaryButton {
             text: qsTr("Add device")
             enabled: dname.text.trim() !== ""
