@@ -3,9 +3,10 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+
+	"switchboard/internal/tzname"
 )
 
 const automationUsage = `usage:
@@ -85,21 +86,7 @@ func (f *automationFlags) body(all bool) (map[string]any, error) {
 }
 
 // localZone is this computer's IANA zone, or "" (the server's) when it can't tell.
-func localZone() string {
-	if z := strings.TrimPrefix(os.Getenv("TZ"), ":"); z != "" {
-		if _, err := time.LoadLocation(z); err == nil {
-			return z
-		}
-	}
-	if l, err := os.Readlink("/etc/localtime"); err == nil {
-		if i := strings.Index(l, "zoneinfo/"); i >= 0 {
-			if _, err := time.LoadLocation(l[i+9:]); err == nil {
-				return l[i+9:]
-			}
-		}
-	}
-	return ""
-}
+func localZone() string { return tzname.Local() }
 
 func onceAt(s, tz string) (int64, error) {
 	loc := time.Local

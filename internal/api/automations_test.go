@@ -76,7 +76,7 @@ func TestAutomationsAPI(t *testing.T) {
 		t.Errorf("stale if_rev: %d %v", code, out)
 	}
 	code, out = do(t, h, "PATCH", "/api/v1/automations/"+id, "", `{"enabled":false}`)
-	if code != 200 || out["enabled"] != false || out["rev"].(float64) != 1 {
+	if code != 200 || out["enabled"] != false || out["rev"].(float64) != 2 {
 		t.Errorf("switch: %d %v", code, out)
 	}
 	code, out = do(t, h, "POST", "/api/v1/automations/"+id+"/run", "", "")

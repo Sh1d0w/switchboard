@@ -31,7 +31,7 @@ type Automation struct {
 	Enabled   bool     `json:"enabled"`
 	CreatedBy string   `json:"created_by"`  // "user", or the chat of the agent whose proposal the user approved
 	Approved  int64    `json:"approved_at"` // when the user approved an agent's proposal (0: the user's own)
-	Rev       int      `json:"rev"`         // bumped by every change to what it does or when (not by switching it)
+	Rev       int      `json:"rev"`         // bumped by every change: what it does, when, and switching it on or off
 	Created   int64    `json:"created"`
 	Updated   int64    `json:"updated"`
 	Legacy    bool     `json:"legacy"` // made as a schedule, before automations
@@ -143,9 +143,9 @@ func (s *Store) UpdateAutomation(x *Automation, ifRev int) error {
 	return tx.Commit()
 }
 
-// definitionChanged: what the automation does, or when, differs (its switch doesn't count).
+// definitionChanged: what the automation does or when, or its switch, differs.
 func definitionChanged(a, b *Automation) bool {
-	return a.Name != b.Name || a.Task != b.Task || a.Cron != b.Cron || a.OnceAt != b.OnceAt || a.TZ != b.TZ ||
+	return a.Enabled != b.Enabled || a.Name != b.Name || a.Task != b.Task || a.Cron != b.Cron || a.OnceAt != b.OnceAt || a.TZ != b.TZ ||
 		reposJSON(a.Repos) != reposJSON(b.Repos) || a.Model != b.Model || a.Mode != b.Mode || a.Notify != b.Notify ||
 		a.After != b.After || a.AllowPush != b.AllowPush || a.AllowPR != b.AllowPR
 }
@@ -198,13 +198,15 @@ func (s *Store) SetAutomationError(id, errText string) error {
 	return err
 }
 
-// SetAutomationEnabled switches an automation on or off (no rev change; switching it on
-// counts from now).
+// SetAutomationEnabled switches an automation on or off (a new rev when it changes;
+// switching it on counts from now). Nothing else is checked: a broken automation can always
+// be paused.
 func (s *Store) SetAutomationEnabled(id string, on bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec(`UPDATE schedules SET since=CASE WHEN enabled=0 AND ?=1 THEN ? ELSE since END, enabled=?, updated=? WHERE id=?`,
-		b2i(on), now(), b2i(on), now(), id)
+	res, err := s.db.Exec(`UPDATE schedules SET since=CASE WHEN enabled=0 AND ?=1 THEN ? ELSE since END,
+		rev=CASE WHEN enabled!=? THEN rev+1 ELSE rev END, enabled=?, updated=? WHERE id=?`,
+		b2i(on), now(), b2i(on), b2i(on), now(), id)
 	if err != nil {
 		return err
 	}
@@ -252,19 +254,20 @@ type AutomationRun struct {
 	Error      string `json:"error"`
 	Attempts   int    `json:"attempts"` // tries to start it
 	Answered   bool   `json:"answered"` // it needed the user, who answered, and then it finished
+	Repeats    int    `json:"repeats"`  // skipped: how many times in a row (one row for them all)
 	ThreadGone bool   `json:"thread_gone"`
 }
 
 // RunsKept is how many runs each automation's history keeps.
 const RunsKept = 50
 
-const runCols = `r.id,r.automation_id,r.project_id,r.thread_id,r.trigger,r.started,r.ended,r.status,r.error,r.attempts,r.answered,
+const runCols = `r.id,r.automation_id,r.project_id,r.thread_id,r.trigger,r.started,r.ended,r.status,r.error,r.attempts,r.answered,r.repeats,
 	(r.thread_id != '' AND NOT EXISTS(SELECT 1 FROM threads t WHERE t.id=r.thread_id))`
 
 func scanRun(sc interface{ Scan(...any) error }) (*AutomationRun, error) {
 	var r AutomationRun
 	var answered, gone int
-	err := sc.Scan(&r.ID, &r.AutomationID, &r.ProjectID, &r.ThreadID, &r.Trigger, &r.Started, &r.Ended, &r.Status, &r.Error, &r.Attempts, &answered, &gone)
+	err := sc.Scan(&r.ID, &r.AutomationID, &r.ProjectID, &r.ThreadID, &r.Trigger, &r.Started, &r.Ended, &r.Status, &r.Error, &r.Attempts, &answered, &r.Repeats, &gone)
 	r.Answered, r.ThreadGone = answered == 1, gone == 1
 	return &r, err
 }
@@ -276,8 +279,11 @@ func (s *Store) AddRun(r *AutomationRun) error {
 	if r.Started == 0 {
 		r.Started = now()
 	}
-	res, err := s.db.Exec(`INSERT INTO automation_runs(automation_id,project_id,thread_id,trigger,started,ended,status,error,attempts,answered) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		r.AutomationID, r.ProjectID, r.ThreadID, r.Trigger, r.Started, r.Ended, r.Status, r.Error, r.Attempts, b2i(r.Answered))
+	if r.Repeats < 1 {
+		r.Repeats = 1
+	}
+	res, err := s.db.Exec(`INSERT INTO automation_runs(automation_id,project_id,thread_id,trigger,started,ended,status,error,attempts,answered,repeats) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		r.AutomationID, r.ProjectID, r.ThreadID, r.Trigger, r.Started, r.Ended, r.Status, r.Error, r.Attempts, b2i(r.Answered), r.Repeats)
 	if err != nil {
 		return err
 	}
@@ -291,8 +297,8 @@ func (s *Store) AddRun(r *AutomationRun) error {
 func (s *Store) UpdateRun(r *AutomationRun) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE automation_runs SET thread_id=?, status=?, ended=?, error=?, attempts=?, answered=? WHERE id=?`,
-		r.ThreadID, r.Status, r.Ended, r.Error, r.Attempts, b2i(r.Answered), r.ID)
+	_, err := s.db.Exec(`UPDATE automation_runs SET thread_id=?, status=?, ended=?, error=?, attempts=?, answered=?, repeats=? WHERE id=?`,
+		r.ThreadID, r.Status, r.Ended, r.Error, r.Attempts, b2i(r.Answered), max(r.Repeats, 1), r.ID)
 	return err
 }
 
@@ -315,6 +321,21 @@ func (s *Store) Runs(automationID string, limit int) ([]AutomationRun, error) {
 // RunOf is the run that started a chat (ErrNotFound: none).
 func (s *Store) RunOf(threadID string) (*AutomationRun, error) {
 	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM automation_runs r WHERE r.thread_id=? ORDER BY r.id DESC LIMIT 1`, threadID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
+// RunsActive are an automation's runs not finished yet (starting, running, needing the
+// user), newest first.
+func (s *Store) RunsActive(automationID string) ([]AutomationRun, error) {
+	return s.queryRuns(`WHERE r.automation_id=? AND r.status IN ('starting','running','needs_you') ORDER BY r.id DESC`, automationID)
+}
+
+// LastRunBy is an automation's newest run with that trigger (ErrNotFound: none).
+func (s *Store) LastRunBy(automationID, trigger string) (*AutomationRun, error) {
+	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM automation_runs r WHERE r.automation_id=? AND r.trigger=? ORDER BY r.id DESC LIMIT 1`, automationID, trigger))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

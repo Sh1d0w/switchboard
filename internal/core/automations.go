@@ -70,7 +70,8 @@ func (e *Engine) normalizeAutomation(x *store.Automation, checkWhen bool) error 
 		x.Cron = ""
 	}
 	if err := checkTimetable(x.Cron, x.OnceAt, x.TZ); err != nil {
-		if checkWhen || !strings.Contains(err.Error(), "at most every") {
+		var often errTooOften
+		if checkWhen || !errors.As(err, &often) { // (a row from before keeps its timing until changed)
 			return err
 		}
 	}
@@ -108,8 +109,9 @@ func (e *Engine) normalizeAutomation(x *store.Automation, checkWhen bool) error 
 }
 
 // view fills what the engine adds to an automation: its timetable in words, next runs, the
-// run going on and the last one.
-func (e *Engine) view(x *store.Automation, last *store.AutomationRun) {
+// run going on (the newest of those not finished, which needn't be its newest run) and the
+// last one.
+func (e *Engine) view(x *store.Automation, last, active *store.AutomationRun) {
 	x.Describe = describeTimetable(x.Cron, x.OnceAt, x.TZ)
 	x.Next = []int64{}
 	if x.Enabled {
@@ -120,12 +122,16 @@ func (e *Engine) view(x *store.Automation, last *store.AutomationRun) {
 		}
 	}
 	x.Last, x.RunningThread, x.Failing = last, "", false
+	if active != nil {
+		x.RunningThread = active.ThreadID
+	}
 	if last != nil {
-		if last.Status == "starting" || last.Status == "running" || last.Status == "needs_you" {
-			x.RunningThread = last.ThreadID
-		}
 		x.Failing = last.Status == "error" || last.Status == "start_failed" || last.Status == "stopped"
 	}
+}
+
+func runActive(status string) bool {
+	return status == "starting" || status == "running" || status == "needs_you"
 }
 
 // Automations lists a project's automations ("" every project's), as the app shows them.
@@ -135,8 +141,14 @@ func (e *Engine) Automations(projectID string) ([]store.Automation, error) {
 		return nil, err
 	}
 	last, _ := e.st.LastRuns(projectID)
+	active := map[string]*store.AutomationRun{}
+	if rs, err := e.st.ActiveRuns(); err == nil {
+		for i := range rs { // (oldest first: the newest one going wins)
+			active[rs[i].AutomationID] = &rs[i]
+		}
+	}
 	for i := range xs {
-		e.view(&xs[i], last[xs[i].ID])
+		e.view(&xs[i], last[xs[i].ID], active[xs[i].ID])
 	}
 	return xs, nil
 }
@@ -147,11 +159,14 @@ func (e *Engine) Automation(id string) (*store.Automation, error) {
 	if err != nil {
 		return nil, err
 	}
-	var last *store.AutomationRun
+	var last, active *store.AutomationRun
 	if rs, _ := e.st.Runs(id, 1); len(rs) > 0 {
 		last = &rs[0]
 	}
-	e.view(x, last)
+	if rs, _ := e.st.RunsActive(id); len(rs) > 0 {
+		active = &rs[0]
+	}
+	e.view(x, last, active)
 	return x, nil
 }
 
@@ -161,7 +176,7 @@ func (e *Engine) emitAutomation(action string, x *store.Automation, by, reason s
 	if cur, err := e.Automation(x.ID); err == nil {
 		x = cur
 	} else if x.Describe == "" { // deleted: the definition as it was
-		e.view(x, nil)
+		e.view(x, nil, nil)
 	}
 	payload := map[string]any{"action": action, "automation": x, "by": by}
 	if reason != "" {
@@ -261,9 +276,20 @@ func (e *Engine) UpdateAutomation(id string, p AutomationPatch, ifRev int, resol
 	if ifRev >= 0 && cur.Rev != ifRev {
 		return nil, fmt.Errorf("%w: the automation changed since you opened it (now revision %d)", store.ErrConflict, cur.Rev)
 	}
+	if p.Enabled != nil && onlyEnabled(p) { // the switch: never blocked by the rest of it
+		if err := e.SetAutomationEnabled(id, *p.Enabled, "user", ""); err != nil {
+			return nil, err
+		}
+		e.replaceProposal(resolves, cur)
+		return e.Automation(id)
+	}
 	x := *cur
 	x.Repos = slices.Clone(cur.Repos)
 	p.apply(&x)
+	// a one-off that ran, given a new time, is armed again
+	if spent := cur.OnceAt > 0 && !cur.Enabled && cur.LastRun >= cur.OnceAt; spent && p.Enabled == nil && x.OnceAt > 0 && x.OnceAt != cur.OnceAt {
+		x.Enabled = true
+	}
 	whenChanged := x.Cron != cur.Cron || x.OnceAt != cur.OnceAt || x.TZ != cur.TZ || (x.Enabled && !cur.Enabled)
 	if err := e.normalizeAutomation(&x, whenChanged); err != nil {
 		return nil, err
@@ -275,9 +301,6 @@ func (e *Engine) UpdateAutomation(id string, p AutomationPatch, ifRev int, resol
 		return nil, err
 	}
 	action := "updated"
-	if p.Enabled != nil && onlyEnabled(p) {
-		action = map[bool]string{true: "enabled", false: "paused"}[x.Enabled]
-	}
 	if x.Enabled && !cur.Enabled {
 		e.retries.Delete(x.ID)
 	}
@@ -303,7 +326,7 @@ func (e *Engine) DeleteAutomation(id, by, reason string) error {
 		return err
 	}
 	e.retries.Delete(id)
-	e.view(x, nil)
+	e.view(x, nil, nil)
 	x.Next = []int64{}
 	e.emitAutomation("deleted", x, by, reason, nil, false)
 	return nil
@@ -317,10 +340,7 @@ func (e *Engine) RestoreAutomation(def store.Automation) (*store.Automation, err
 	}
 	x := store.Automation{ID: def.ID, ProjectID: def.ProjectID, Name: def.Name, Task: def.Task, Cron: def.Cron, OnceAt: def.OnceAt, TZ: def.TZ,
 		Repos: def.Repos, Model: def.Model, Mode: def.Mode, Notify: def.Notify, After: def.After, AllowPush: def.AllowPush, AllowPR: def.AllowPR,
-		CreatedBy: def.CreatedBy, Approved: def.Approved}
-	if x.CreatedBy == "" {
-		x.CreatedBy = "user"
-	}
+		CreatedBy: "user", Rev: max(def.Rev, 0) + 1} // (you brought it back: yours, and newer than any proposal for it)
 	if x.OnceAt > 0 && x.OnceAt <= time.Now().UnixMilli() { // a one-off that ran: kept as it was, off
 		x.Enabled = false
 	}
@@ -349,8 +369,16 @@ func (e *Engine) SetAutomationEnabled(id string, on bool, by, reason string) err
 	if err != nil {
 		return err
 	}
-	if on && x.OnceAt > 0 && x.OnceAt <= time.Now().UnixMilli() {
-		return fmt.Errorf("its one-off time has passed: pick a new time to switch it on")
+	if on && !x.Enabled {
+		if x.OnceAt > 0 && x.OnceAt <= time.Now().UnixMilli() {
+			return fmt.Errorf("its one-off time has passed: pick a new time to switch it on")
+		}
+		if err := checkTimetable(x.Cron, x.OnceAt, x.TZ); err != nil {
+			var often errTooOften
+			if !errors.As(err, &often) || !x.Legacy { // (a row from before may keep its timing)
+				return err
+			}
+		}
 	}
 	if err := e.st.SetAutomationEnabled(id, on); err != nil {
 		return err
@@ -434,11 +462,19 @@ func runRepos(t *store.Thread, p *store.Project) (map[string]bool, error) {
 	return only, nil
 }
 
+// errBroken is a start that can't succeed until the user changes something (its
+// repositories or model are gone, the project has no default model): not retried.
+type errBroken struct{ msg string }
+
+func (e errBroken) Error() string { return e.msg }
+
+func broken(format string, a ...any) error { return errBroken{fmt.Sprintf(format, a...)} }
+
 // startRun makes and starts the chat of one run.
 func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 	p, err := e.st.Project(x.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, broken("its project is gone")
 	}
 	var repos []string // nil: all
 	if len(x.Repos) > 0 {
@@ -449,13 +485,13 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 			}
 		}
 		if len(repos) == 0 {
-			return nil, fmt.Errorf("none of its repositories (%s) is in the project any more", strings.Join(x.Repos, ", "))
+			return nil, broken("none of its repositories (%s) is in the project any more", strings.Join(x.Repos, ", "))
 		}
 	}
 	model := x.Model
 	if model != "" {
 		if _, err := e.st.Model(model); err != nil {
-			return nil, fmt.Errorf("its model %q is gone: pick another", model)
+			return nil, broken("its model %q is gone: pick another", model)
 		}
 	}
 	loc, err := zone(x.TZ)
@@ -470,7 +506,7 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 			model = p.DefaultModel
 		}
 		if model == "" {
-			return nil, fmt.Errorf("pick a default model for the project first")
+			return nil, broken("pick a default model for the project first")
 		}
 		t := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: model}
 		prep(t)
@@ -489,6 +525,9 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 		}
 		e.wake(t.ID)
 		return t, nil
+	}
+	if model == "" && p.DefaultModel == "" {
+		return nil, broken("pick a default model for the project first")
 	}
 	main, err := e.MainThread(x.ProjectID)
 	if err != nil {
@@ -514,7 +553,6 @@ func (e *Engine) dueAutomations(now time.Time) {
 	if err != nil {
 		return
 	}
-	last, _ := e.st.LastRuns("")
 	for i := range xs {
 		x := &xs[i]
 		if !x.Enabled {
@@ -537,44 +575,63 @@ func (e *Engine) dueAutomations(now time.Time) {
 		if v, ok := e.retries.Load(x.ID); ok && now.Before(v.(time.Time)) {
 			continue // a failed start is tried again every few minutes
 		}
-		e.runDue(x, last[x.ID], now)
+		e.runDue(x, now)
 	}
 }
 
-// runDue starts one automation that came due: skipped when its previous run is still going,
-// retried later when it can't start.
-func (e *Engine) runDue(x *store.Automation, last *store.AutomationRun, now time.Time) {
+// runDue starts one automation that came due: skipped when a run of it is still going
+// (consecutive skips share one row), retried later when it can't start for now, and not
+// retried when it can't start until the user changes it (told once either way).
+func (e *Engine) runDue(x *store.Automation, now time.Time) {
 	ms := now.UnixMilli()
-	if last != nil && (last.Status == "starting" || last.Status == "running") {
+	if active, _ := e.st.RunsActive(x.ID); slices.ContainsFunc(active, func(r store.AutomationRun) bool { return r.Status == "starting" || r.Status == "running" }) {
 		run := &store.AutomationRun{AutomationID: x.ID, ProjectID: x.ProjectID, Trigger: "schedule", Started: ms, Ended: ms, Status: "skipped",
 			Error: "the previous run was still going"}
-		_ = e.st.AddRun(run)
+		if newest, _ := e.st.Runs(x.ID, 1); len(newest) == 1 && newest[0].Status == "skipped" {
+			run = &newest[0]
+			run.Repeats++
+			run.Ended = ms
+			_ = e.st.UpdateRun(run)
+		} else {
+			_ = e.st.AddRun(run)
+		}
 		_ = e.st.AutomationDue(x.ID, ms, "", "")
 		e.emitAutomation("run", x, "user", "", run, false)
 		return
 	}
-	// a start that failed before is this one, tried again
+	// a start that failed for now before is this one, tried again (a run by hand meanwhile
+	// doesn't count)
 	run := &store.AutomationRun{AutomationID: x.ID, ProjectID: x.ProjectID, Trigger: "schedule", Started: ms, Status: "starting"}
-	retry := last != nil && last.Status == "start_failed" && last.Trigger == "schedule" && last.Ended == 0
+	prev, _ := e.st.LastRunBy(x.ID, "schedule")
+	retry := prev != nil && prev.Status == "start_failed" && prev.Ended == 0
 	if retry {
-		run = last
+		run = prev
 	}
 	run.Attempts++
 	t, err := e.startRun(x)
 	if err != nil {
+		var bad errBroken
+		permanent := errors.As(err, &bad)
+		told := retry || (permanent && prev != nil && prev.Status == "start_failed" && prev.Error == err.Error())
 		run.Status, run.Error = "start_failed", err.Error()
+		if permanent { // not tried again before its next time
+			run.Ended = ms
+			_ = e.st.AutomationDue(x.ID, ms, "", err.Error())
+			e.retries.Delete(x.ID)
+		} else {
+			e.retries.Store(x.ID, now.Add(retryAfter))
+			_ = e.st.SetAutomationError(x.ID, err.Error())
+		}
 		if retry {
 			_ = e.st.UpdateRun(run)
 		} else {
 			_ = e.st.AddRun(run)
 		}
-		e.retries.Store(x.ID, now.Add(retryAfter))
-		_ = e.st.SetAutomationError(x.ID, err.Error())
-		if run.Attempts == 1 { // said once: a notice in the inbox, and the app's toast
+		if !told { // said once: a notice in the inbox, and the app's toast
 			log.Printf("automation %s (%s) couldn't start: %v", x.ID, x.Name, err)
 			e.automationNotice(x, err)
 		}
-		e.emitAutomation("run", x, "user", "", run, run.Attempts == 1 && x.Notify != "never")
+		e.emitAutomation("run", x, "user", "", run, !told && x.Notify != "never")
 		return
 	}
 	e.retries.Delete(x.ID)
@@ -601,14 +658,18 @@ func (e *Engine) automationNotice(x *store.Automation, err error) {
 func (e *Engine) trackRun(threadID string, runID int64) { e.runChats.Store(threadID, runID) }
 
 // runStatus is what a run's chat status means for the run, given the run's own status;
-// "" for no change.
-func runStatus(run, chat string, openInbox bool) string {
+// "" for no change. A helper's run finishes when it reports (done), not when a turn ends;
+// a chat's run finishes when its turn ends with none of its helpers still working (busy).
+func runStatus(run, chat string, openInbox, helper, busy bool) string {
 	switch chat {
 	case "running": // (a chat goes starting, then idle once its container is up, then running)
 		if run == "starting" {
 			return "running"
 		}
-	case "idle", "done": // its turn ended (a chat), or it reported (a helper)
+	case "idle", "done":
+		if chat == "idle" && (helper || busy) {
+			return ""
+		}
 		if run == "running" || run == "needs_you" || (run == "starting" && chat == "done") {
 			if openInbox {
 				return "needs_you"
@@ -616,13 +677,36 @@ func runStatus(run, chat string, openInbox bool) string {
 			return "done"
 		}
 	case "error":
-		if run == "starting" || run == "running" || run == "needs_you" {
+		if runActive(run) {
 			return "error"
 		}
 	case "stopped":
-		if run == "starting" || run == "running" || run == "needs_you" {
+		if runActive(run) {
 			return "stopped"
 		}
+	}
+	return ""
+}
+
+// busyHelpers: some helper under the chat (or under those) is starting or working.
+func (e *Engine) busyHelpers(threadID string, depth int) bool {
+	kids, _ := e.st.Children(threadID)
+	for _, k := range kids {
+		if k.Status == "starting" || k.Status == "running" || (depth < 10 && e.busyHelpers(k.ID, depth+1)) {
+			return true
+		}
+	}
+	return false
+}
+
+// runOver is the chat of a run above this one (one of whose helpers it is), "" for none.
+func (e *Engine) runOver(threadID string) string {
+	t, err := e.st.Thread(threadID)
+	for i := 0; err == nil && t.ParentID != "" && i < 10; i++ {
+		if _, ok := e.runChats.Load(t.ParentID); ok {
+			return t.ParentID
+		}
+		t, err = e.st.Thread(t.ParentID)
 	}
 	return ""
 }
@@ -634,6 +718,14 @@ func runStatus(run, chat string, openInbox bool) string {
 func (e *Engine) statusChanged(threadID, status string) {
 	v, ok := e.runChats.Load(threadID)
 	if !ok {
+		// one of a run's helpers finished: the run may be over now
+		if status == "idle" || status == "done" || status == "error" || status == "stopped" {
+			if over := e.runOver(threadID); over != "" {
+				if t, err := e.st.Thread(over); err == nil {
+					e.statusChanged(over, t.Status)
+				}
+			}
+		}
 		return
 	}
 	l := e.lock("run:" + threadID)
@@ -644,8 +736,12 @@ func (e *Engine) statusChanged(threadID, status string) {
 		e.runChats.Delete(threadID)
 		return
 	}
+	t, err := e.st.Thread(threadID)
+	if err != nil {
+		return
+	}
 	open := e.st.OpenInbox(threadID) > 0
-	next := runStatus(run.Status, status, open)
+	next := runStatus(run.Status, status, open, t.Kind == "sub", status == "idle" && e.busyHelpers(threadID, 0))
 	if next == "" || next == run.Status {
 		return
 	}
@@ -700,9 +796,13 @@ func (e *Engine) keepRunOpen(t *store.Thread) bool {
 }
 
 // automationGrant adds what the user allowed an automation's runs (pushing their own branch,
-// opening a pull request) to a run's permission. Read live: switching it off holds at once.
+// opening a pull request) to a run's permission, while the run is going (not for whatever
+// the chat does later). Read live: switching it off holds at once.
 func (e *Engine) automationGrant(t *store.Thread, g store.Grant) store.Grant {
 	if t.Automation == "" {
+		return g
+	}
+	if r, err := e.st.RunOf(t.ID); err != nil || !runActive(r.Status) {
 		return g
 	}
 	if x, err := e.st.Automation(t.Automation); err == nil {
@@ -712,28 +812,50 @@ func (e *Engine) automationGrant(t *store.Thread, g store.Grant) store.Grant {
 	return g
 }
 
+// startTimeout: a run whose chat hasn't begun working this long after it was made couldn't
+// start (a first project image build can take up to half an hour).
+const startTimeout = 35 * time.Minute
+
 // reconcileRuns catches up with runs whose chat changed while no one was listening (a
-// restart, a lagging subscription) or is gone.
-func (e *Engine) reconcileRuns() {
+// restart, a lagging subscription), is gone, or never began. Runs that need the user only
+// move on events (an answer, a status change), so they're looked at here only on the first
+// pass (all: after a restart).
+func (e *Engine) reconcileRuns(all bool) {
 	runs, err := e.st.ActiveRuns()
 	if err != nil {
 		return
 	}
+	now := time.Now()
 	for _, r := range runs {
-		if r.ThreadID == "" {
+		if r.ThreadID == "" || (r.Status == "needs_you" && !all) {
 			continue
 		}
 		e.trackRun(r.ThreadID, r.ID)
 		t, err := e.st.Thread(r.ThreadID)
 		if err != nil {
-			r.Status, r.Ended, r.Error = "stopped", time.Now().UnixMilli(), "its chat was deleted"
+			r.Status, r.Ended, r.Error = "stopped", now.UnixMilli(), "its chat was deleted"
 			_ = e.st.UpdateRun(&r)
 			e.runChats.Delete(r.ThreadID)
+			continue
+		}
+		if r.Status == "starting" && t.Status != "running" && now.Sub(time.UnixMilli(r.Started)) > startTimeout {
+			e.startTimedOut(&r)
 			continue
 		}
 		if t.Status != "idle" || r.Status != "starting" { // (idle and starting: not begun yet)
 			e.statusChanged(t.ID, t.Status)
 		}
+	}
+}
+
+// startTimedOut ends a run whose chat never began working.
+func (e *Engine) startTimedOut(r *store.AutomationRun) {
+	r.Status, r.Ended = "start_failed", time.Now().UnixMilli()
+	r.Error = fmt.Sprintf("its chat didn't start within %d minutes", int(startTimeout.Minutes()))
+	_ = e.st.UpdateRun(r)
+	e.runChats.Delete(r.ThreadID)
+	if x, err := e.st.Automation(r.AutomationID); err == nil {
+		e.emitAutomation("run", x, "user", "", r, x.Notify != "never")
 	}
 }
 
@@ -764,8 +886,8 @@ func (e *Engine) RunAutomations(ctx context.Context) {
 	}()
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
-	for {
-		e.reconcileRuns()
+	for first := true; ; first = false {
+		e.reconcileRuns(first)
 		e.dueAutomations(time.Now())
 		select {
 		case <-ctx.Done():

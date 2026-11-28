@@ -90,7 +90,8 @@ CREATE TABLE IF NOT EXISTS schedules(
 CREATE TABLE IF NOT EXISTS automation_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, automation_id TEXT NOT NULL, project_id TEXT NOT NULL,
   thread_id TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, answered INTEGER NOT NULL DEFAULT 0);
+  status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, answered INTEGER NOT NULL DEFAULT 0,
+  repeats INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS automation_runs_auto ON automation_runs(automation_id, id);
 CREATE INDEX IF NOT EXISTS automation_runs_thread ON automation_runs(thread_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -150,6 +151,8 @@ var migrations = []struct{ add, then string }{
 	// it checks out ("" all; a JSON list of names otherwise)
 	{`ALTER TABLE threads ADD COLUMN automation TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE threads ADD COLUMN repos TEXT NOT NULL DEFAULT ''`, ""},
+	// consecutive skipped runs share one row (so they don't push real runs out of the 50)
+	{`ALTER TABLE automation_runs ADD COLUMN repeats INTEGER NOT NULL DEFAULT 1`, ""},
 }
 
 type Store struct {
