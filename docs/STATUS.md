@@ -163,6 +163,11 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   than a tenth (256 bytes for a small one); only exact repeats of a rule may go. The user's
   answer to a rule question (Keep / Update / Remove) is applied by the server as a commit by
   the user, without waking any agent.
+- **Facts too (`checkTidyFacts`):** a tidy may not drop a fact. One goes only when a line
+  saying the same stays (exact or near-duplicate), when a new line in the same write updates
+  it (≥ 0.5 of its stemmed words; one new line for several only if those were
+  near-duplicates), or when it moved in full to a note the tidy wrote this run and
+  `MEMORY.md` points to that note. Force doesn't bypass it.
 - **Triggers:** weekly by default, or monthly, at a minute per project between 01:00 and 05:00
   (its own sweep, `RunMemoryTidies`; skipped when memory is unchanged since the last tidy);
   on its own past 8 KB (and past its size after the last tidy or revert) or after 20 agent
