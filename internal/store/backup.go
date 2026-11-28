@@ -21,6 +21,9 @@ type BackupConfig struct {
 	SecretKey string `json:"secret_key"`
 	PathStyle bool   `json:"path_style"`
 	Key       string `json:"key"` // the recovery key, as text (sbk1-…)
+	// KeySaved: the user said they saved the key (when turning backups on the first time).
+	// From then on, changing the destination or forgetting the settings needs the key.
+	KeySaved bool `json:"key_saved"`
 
 	// Enabled: the user finished the setup (destination tested, key saved) and backups are
 	// on. Off by default; nothing is ever uploaded while it's false.

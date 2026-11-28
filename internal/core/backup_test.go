@@ -141,7 +141,7 @@ func populate(t *testing.T, e *Engine, st *store.Store) populated {
 	_ = os.WriteFile(filepath.Join(m, "hooks", "post-update"), []byte("#!/bin/sh\ntouch /tmp/sb-pwned\n"), 0o755)
 	p.refs = hostGit(t, m, "for-each-ref", "--format=%(refname) %(objectname)")
 	// backups set up and on
-	if err := st.PutBackupConfig(&store.BackupConfig{Endpoint: "http://127.0.0.1:1", Bucket: "bkt", AccessKey: "a", SecretKey: "s3-secret", Key: backup.FormatKey(backup.NewKey()), Enabled: true, Daily: true, Keep: 14}); err != nil {
+	if err := st.PutBackupConfig(&store.BackupConfig{Endpoint: "http://127.0.0.1:1", Bucket: "bkt", AccessKey: "a", SecretKey: "s3-secret", Key: backup.FormatKey(backup.NewKey()), Enabled: true, KeySaved: true, Daily: true, Keep: 14}); err != nil {
 		t.Fatal(err)
 	}
 	return p
@@ -237,7 +237,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	}
 	// backups: same destination and key, paused
 	c, _ := st2.BackupConfig()
-	if c == nil || c.SecretKey != "s3-secret" || !c.Enabled || !c.Paused {
+	if c == nil || c.SecretKey != "s3-secret" || !c.Enabled || !c.Paused || !c.KeySaved {
 		t.Fatalf("backup config %+v", c)
 	}
 	// memory: files and history; the engine writes it again
@@ -461,6 +461,15 @@ func TestBackupDestinationNeedsKey(t *testing.T) {
 	dest := backup.S3Config{Endpoint: s3.URL, Bucket: "bkt", AccessKey: "a", SecretKey: "s", PathStyle: true}
 	key, err := e.SetBackupDestination(ctx, BackupRequest{S3Config: dest})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// until the key is saved the setup can start over (with a new key)
+	if k2, err := e.SetBackupDestination(ctx, BackupRequest{S3Config: dest}); err != nil || k2 == "" || k2 == key {
+		t.Fatalf("setup again: %v", err)
+	} else {
+		key = k2
+	}
+	if err := e.EnableBackups(true); err != nil {
 		t.Fatal(err)
 	}
 	other := dest

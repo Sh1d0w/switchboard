@@ -78,13 +78,6 @@ func runRestore(args []string) error {
 		}
 		return nil
 	}
-	if keyText == "" {
-		return errors.New("the backup key is needed: set SB_BACKUP_KEY, or use -key-file or -config")
-	}
-	key, err := backup.ParseKey(keyText)
-	if err != nil {
-		return err
-	}
 	dir, err := filepath.Abs(*data)
 	if err != nil {
 		return err
@@ -98,6 +91,14 @@ func runRestore(args []string) error {
 			return err
 		}
 		defer unlock()
+	}
+
+	if keyText == "" {
+		return errors.New("the backup key is needed: set SB_BACKUP_KEY, or use -key-file or -config")
+	}
+	key, err := backup.ParseKey(keyText)
+	if err != nil {
+		return err
 	}
 
 	var src io.Reader
