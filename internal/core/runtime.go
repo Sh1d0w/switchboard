@@ -52,6 +52,14 @@ func (rt *threadRT) wait() <-chan struct{} {
 	return rt.ch
 }
 
+// recentlyStarted: its container started (or was found) in the last two minutes, so its
+// machine may not have reported it yet.
+func (rt *threadRT) recentlyStarted() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return time.Since(rt.started) < 2*time.Minute
+}
+
 func (rt *threadRT) signal() {
 	rt.mu.Lock()
 	close(rt.ch)
@@ -214,16 +222,28 @@ func (e *Engine) ensureRunning(threadID string) {
 		e.fail(threadID, err)
 		return
 	}
-	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != machine { // left over from elsewhere
-		e.StopContainer(threadID)
+	if rt := e.liveRuntime(threadID); rt != nil {
+		if rt.machine == machine && e.containerRunning(rt) {
+			return // its machine came back with it
+		}
+		if rt.machine != machine { // left over from elsewhere
+			e.StopContainer(threadID)
+		}
 	}
 	if machine != t.MachineID {
 		if err := e.st.SetThreadMachine(t.ID, machine); err != nil {
 			e.fail(threadID, err)
 			return
 		}
-		if t.MachineID != "" && t.SessionID != "" { // the agent session stays with its old machine
-			_ = e.st.SetThreadField(t.ID, "session_id", "")
+		if home := e.homeMachine(t); home != machine {
+			// a move: the agent session stays behind (the hand-off brief carries on), and the
+			// old machine's copy of the chat goes
+			if t.SessionID != "" {
+				_ = e.st.SetThreadField(t.ID, "session_id", "")
+			}
+			if home != "" && home != store.LocalMachine {
+				_ = e.command(nil, home, "forget", map[string]string{"thread_id": t.ID})
+			}
 		}
 		if nt, err := e.st.Thread(t.ID); err == nil { // apps show where a chat runs
 			e.Emit(nt.ProjectID, nt.ID, "thread", nt, false)
@@ -245,7 +265,8 @@ func (e *Engine) ensureRunning(threadID string) {
 func (e *Engine) containerRunning(rt *threadRT) bool {
 	if rt.machine != store.LocalMachine {
 		// a machine reports its containers when it polls, which can lag a fresh start
-		return e.conn(rt.machine).isRunning(rt.id) || (e.machineOnline(rt.machine) && time.Since(rt.started) < 2*time.Minute)
+		c := e.conn(rt.machine)
+		return c.online() && (c.isRunning(rt.id) || rt.recentlyStarted())
 	}
 	state, _ := docker(context.Background(), "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
 	return state == "running"
@@ -471,7 +492,7 @@ func (e *Engine) startContainer(threadID string) error {
 // StopContainer removes a chat's container. Workspace, home and history are kept.
 func (e *Engine) StopContainer(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
-		_, _ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
+		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
 		_, _ = docker(context.Background(), "rm", "-f", containerName(threadID))
 	}
@@ -514,14 +535,25 @@ func (e *Engine) Restore() {
 	}
 	threads, _ := e.st.Threads("")
 	for _, t := range threads {
+		live := t.Status == "running" || t.Status == "starting" || t.Status == "idle"
 		if t.MachineID != "" && t.MachineID != store.LocalMachine {
-			continue // its machine reports it when it connects
+			// its machine reports it when it next polls (Reconcile gives it a while)
+			if _, err := e.st.Machine(t.MachineID); err == nil && live {
+				if _, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+					continue
+				}
+			}
+			if live {
+				_ = e.st.RequeueMail(t.ID)
+				e.setStatus(&t, "stopped")
+			}
+			continue
 		}
 		if running[t.ID] {
 			if _, err := e.runtime(t.ID); err != nil {
 				log.Printf("restore %s: %v", t.ID, err)
 			}
-		} else if t.Status == "running" || t.Status == "starting" || t.Status == "idle" {
+		} else if live {
 			_ = e.st.RequeueMail(t.ID)
 			e.setStatus(&t, "stopped")
 		}
@@ -548,18 +580,24 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			rts[id] = rt
 		}
 		e.mu.Unlock()
+		removing := map[string]bool{}
 		for id, rt := range rts {
-			up := running[id]
+			up, stopAfter := running[id], idleStop
 			if rt.machine != store.LocalMachine {
 				// a machine reports its containers when it polls; one that's gone quiet has
-				// lost them as far as its chats are concerned
-				c := e.conn(rt.machine)
-				up = c.online() && c.isRunning(id)
-				if !up && c.online() && time.Since(rt.started) < 2*time.Minute {
-					continue // still starting there
+				// lost them as far as its chats are concerned (they're taken back if it returns)
+				up = e.conn(rt.machine).isRunning(id)
+				if !up && rt.recentlyStarted() {
+					continue // starting there, or this control plane just restarted
+				}
+				if _, seen := removing[rt.machine]; !seen {
+					removing[rt.machine] = e.removing(rt.machine)
+				}
+				if removing[rt.machine] {
+					stopAfter = 0 // leaving the pool: idle chats stop now
 				}
 			}
-			e.reconcileOne(id, rt, up, idleStop)
+			e.reconcileOne(id, rt, up, stopAfter)
 		}
 		e.reapMachines()
 	}
@@ -730,25 +768,28 @@ func (e *Engine) ReloadAgents(match func(*store.Thread) bool) {
 		ids = append(ids, id)
 	}
 	e.mu.Unlock()
+	var wg sync.WaitGroup // chats on other machines answer at their pace: all at once
 	for _, id := range ids {
 		t, err := e.st.Thread(id)
 		if err != nil || !match(t) {
 			continue
 		}
 		p, err := e.st.Project(t.ProjectID)
-		if err != nil {
-			continue
-		}
 		rt := e.liveRuntime(id)
-		if rt == nil {
+		if err != nil || rt == nil {
 			continue
 		}
-		if err := e.writeChatConfig(rt, p, t); err != nil {
-			log.Printf("reload %s: %v", id, err)
-			continue
-		}
-		rt.pushOnce(Command{Type: "reload"})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.writeChatConfig(rt, p, t); err != nil {
+				log.Printf("reload %s: %v", t.ID, err)
+				return
+			}
+			rt.pushOnce(Command{Type: "reload"})
+		}()
 	}
+	wg.Wait()
 }
 
 // writeChatConfig rewrites a running chat's agent config where its container runs.
@@ -762,8 +803,7 @@ func (e *Engine) writeChatConfig(rt *threadRT, p *store.Project, t *store.Thread
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	_, err = e.command(ctx, rt.machine, "config", map[string]any{"thread_id": t.ID, "files": files})
-	return err
+	return e.command(ctx, rt.machine, "config", map[string]any{"thread_id": t.ID, "files": files})
 }
 
 // Exported for the machine agent, which starts chats the same way.

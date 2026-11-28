@@ -119,6 +119,12 @@ ColumnLayout {
                         text: row.m.state === "draining" ? qsTr("Resume") : qsTr("Drain")
                         onClicked: pane.patch(row.m.id, { state: row.m.state === "draining" ? "active" : "draining" })
                     }
+                    ConfirmButton { // its chats stop now; their committed work is safe here
+                        visible: pane.owner && row.m.removing
+                        text: qsTr("Remove now")
+                        confirmText: qsTr("Stop its chats?")
+                        onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
+                    }
                     PrimaryButton {
                         visible: pane.owner && row.m.removing
                         quiet: true

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"switchboard/images"
 	"switchboard/runner"
@@ -41,17 +42,28 @@ var Version = func() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }()
 
-// WriteAssets writes the runner and images/ under dir (replacing older copies) and returns
-// their paths.
+// WriteAssets makes sure this version's runner and images/ are under dir/<Version> and
+// returns their paths. A version's directory is written once and never changed, since
+// running containers mount the runner; other versions go once a week old.
 func WriteAssets(dir string) (runnerDir, imagesDir string, err error) {
-	runnerDir, imagesDir = filepath.Join(dir, "runner"), filepath.Join(dir, "images")
+	final := filepath.Join(dir, Version)
+	runnerDir, imagesDir = filepath.Join(final, "runner"), filepath.Join(final, "images")
+	if _, err := os.Stat(filepath.Join(final, ".complete")); err == nil {
+		pruneAssets(dir)
+		return runnerDir, imagesDir, nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	tmp, err := os.MkdirTemp(dir, ".new-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tmp)
 	for _, x := range []struct {
 		src fs.FS
 		dst string
-	}{{runner.Files, runnerDir}, {images.Files, imagesDir}} {
-		if err := os.RemoveAll(x.dst); err != nil {
-			return "", "", err
-		}
+	}{{runner.Files, filepath.Join(tmp, "runner")}, {images.Files, filepath.Join(tmp, "images")}} {
 		err := fs.WalkDir(x.src, ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -70,5 +82,28 @@ func WriteAssets(dir string) (runnerDir, imagesDir string, err error) {
 			return "", "", err
 		}
 	}
+	if err := os.WriteFile(filepath.Join(tmp, ".complete"), nil, 0o644); err != nil {
+		return "", "", err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return "", "", err
+	}
+	_ = os.RemoveAll(final) // an incomplete earlier attempt
+	if err := os.Rename(tmp, final); err != nil {
+		return "", "", err
+	}
+	pruneAssets(dir)
 	return runnerDir, imagesDir, nil
+}
+
+func pruneAssets(dir string) {
+	entries, _ := os.ReadDir(dir)
+	for _, d := range entries {
+		if d.Name() == Version {
+			continue
+		}
+		if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > 7*24*time.Hour {
+			_ = os.RemoveAll(filepath.Join(dir, d.Name()))
+		}
+	}
 }

@@ -146,19 +146,33 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
   downloads the control plane's binary and restarts itself.
 - Placement: a chat starts on the least busy (running ÷ capacity) active, online machine
-  that has all of its project's labels, and stays there (its home directory and agent session
-  live there). A chat whose machine is gone starts elsewhere from its branch.
+  that has all of its project's labels, and stays there (its workspace, uncommitted work and
+  agent session live there). If that machine is offline the chat waits for it (a minute,
+  then says so); it moves only when its machine is drained or removed, or loses the
+  project's labels, and then starts from its branch with a hand-off brief (uncommitted work
+  stays behind and the old machine deletes its copy).
+- Restarts: a machine labels its containers with its persisted id and reports them on every
+  poll; the control plane takes back chats placed there that it has no runtime for (either
+  side restarted) and stops anything else. Chats keep their containers through restarts of
+  the agent or the control plane (smoke-tested). Commands not picked up in time are
+  withdrawn, and waiters fail when a machine goes offline.
 - Keys never leave the control plane: a machine forwards each chat's model API to the
   control plane's gateway (streamed), and its control API as resumable calls (a call keeps
   running here while the machine asks for its result). Egress is enforced on the machine
   with the project's policy, which is pushed to it when it changes.
 - Repositories: the control plane's copies stay the source of truth. Before a prompt (and
-  after `wait_for_messages`) a machine fetches the branches it lacks as a bundle; before each
-  Switchboard tool call and when a turn ends it sends its chat's branch back (only if it
-  moved). Both sides apply bundles with git in a network-less container, and the control
-  plane only ever moves `sb/<chat>` for a machine's upload.
-- Drain stops new chats going to a machine; Remove drains it and deletes it (revoking its
-  token) once its chats are done. Resume or Keep undoes either.
+  after `wait_for_messages`) a machine fetches the branches it lacks as a bundle, except
+  those of its running chats; before each Switchboard tool call and when a turn ends it sends
+  its chat's branch back (only if it moved). Branch tips are read from ref files (never git
+  on an agent-writable repository), so an up-to-date sync runs nothing; bundles are applied
+  with git in a network-less container, tags are never fetched, and the control plane only
+  ever moves `sb/<chat>` for a machine's upload. Everything the control plane sends a machine
+  (ids, names, refs, paths) is checked before use, and saved chat state holds no secrets.
+- Drain stops new chats going to a machine; Remove drains it (its idle chats stop at once)
+  and deletes it, revoking its token, once its chats are done; Remove now doesn't wait. Resume
+  or Keep undoes either. A removed machine's agent exits and its service stays stopped.
+- Not yet: branch deletions don't propagate between copies, and a removed machine's project
+  copies stay on its disk (`~/.local/share/switchboard-machine`).
 
 ## Known gaps vs. the plan (deliberate, for later phases)
 
