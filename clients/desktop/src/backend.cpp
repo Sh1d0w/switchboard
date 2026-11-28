@@ -1415,6 +1415,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
 
+    if (type.startsWith(QLatin1String("review_")) || (type == "user_message" && (p.contains("review") || p.contains("reply_to"))))
+        emit reviewEvent(tid, type);
     if (type == "machines") {
         loadMachines();
         return;

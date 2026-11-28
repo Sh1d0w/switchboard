@@ -15,6 +15,7 @@ HEADERS += \
     src/hostsetup.h \
     src/iconprovider.h \
     src/chatmodel.h \
+    src/diffmodel.h \
     src/markdown.h \
     src/netguard.h \
     src/previewsandbox.h \
@@ -28,6 +29,7 @@ SOURCES += \
     src/hostsetup.cpp \
     src/iconprovider.cpp \
     src/chatmodel.cpp \
+    src/diffmodel.cpp \
     src/markdown.cpp \
     src/previewsandbox.cpp \
     src/threadmodel.cpp \

@@ -226,6 +226,8 @@ signals:
     void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);
+    // a chat's review comments changed (a review sent, a reply, re-anchored): the diff reloads them
+    void reviewEvent(const QString &threadId, const QString &type);
 
 private:
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
