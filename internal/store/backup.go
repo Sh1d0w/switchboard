@@ -1,0 +1,142 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+)
+
+// Backups: where they go and with which key (sealed with the vault key, like other
+// credentials), what happened last, a consistent copy of the database to put in one, and
+// what a restored database needs before it runs.
+
+// BackupConfig is the backup destination, key and schedule.
+type BackupConfig struct {
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
+	PathStyle bool   `json:"path_style"`
+	Key       string `json:"key"` // the recovery key, as text (sbk1-…)
+
+	// Enabled: the user finished the setup (destination tested, key saved) and backups are
+	// on. Off by default; nothing is ever uploaded while it's false.
+	Enabled bool  `json:"enabled"`
+	Daily   bool  `json:"daily"`  // back up every day at Hour (this server's local time)
+	Hour    int   `json:"hour"`   // 0–23
+	Keep    int   `json:"keep"`   // how many backups to keep
+	Paused  bool  `json:"paused"` // restored from a backup: no scheduled backups until the user resumes
+	Since   int64 `json:"since"`  // when the destination was last set (ms)
+}
+
+const backupKey = "backup"
+
+// BackupConfig returns the backup settings, or nil when backups aren't set up.
+func (s *Store) BackupConfig() (*BackupConfig, error) {
+	raw := s.Setting(backupKey)
+	if raw == "" {
+		return nil, nil
+	}
+	plain, err := s.unseal("settings."+backupKey, raw)
+	if err != nil {
+		return nil, err
+	}
+	var c BackupConfig
+	if err := json.Unmarshal([]byte(plain), &c); err != nil {
+		return nil, fmt.Errorf("backup settings: %w", err)
+	}
+	return &c, nil
+}
+
+// PutBackupConfig saves the backup settings (nil turns backups off).
+func (s *Store) PutBackupConfig(c *BackupConfig) error {
+	if c == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, backupKey)
+		return err
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	sealed := s.seal("settings."+backupKey, string(b))
+	s.mu.Unlock()
+	return s.SetSetting(backupKey, sealed)
+}
+
+// SnapshotTo writes a consistent copy of the database to path (which must not exist),
+// while the server runs on.
+func (s *Store) SnapshotTo(path string) error {
+	if _, err := os.Stat(path); err == nil {
+		return errors.New("snapshot: the file exists")
+	}
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
+// Counts are how many of each thing the database holds (a new, empty control plane has
+// none of them).
+type Counts struct {
+	Projects, Chats, Providers, Connections, Machines int
+}
+
+func (s *Store) Counts() (Counts, error) {
+	var c Counts
+	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM projects), (SELECT COUNT(*) FROM threads), (SELECT COUNT(*) FROM providers),
+		(SELECT COUNT(*) FROM connections), (SELECT COUNT(*) FROM machines WHERE id != ?)`, LocalMachine).
+		Scan(&c.Projects, &c.Chats, &c.Providers, &c.Connections, &c.Machines)
+	return c, err
+}
+
+// Empty: nothing set up yet (a control plane that may be restored into).
+func (c Counts) Empty() bool {
+	return c.Projects == 0 && c.Chats == 0 && c.Providers == 0 && c.Connections == 0 && c.Machines == 0
+}
+
+// PrepareRestored makes a restored database fit to start: nothing a chat was doing when
+// the backup was taken survives (its container, workspace, home and agent session aren't
+// in a backup), so chats come back stopped, their agent sessions forgotten, messages being
+// handed over queued again, push permissions ended, and approvals bound to commits staged
+// for pushing (not in a backup) denied. Scheduled backups wait until the user resumes them,
+// so a test restore never prunes the backups of the server it came from.
+func (s *Store) PrepareRestored() error {
+	if err := s.stopRestored(); err != nil {
+		return fmt.Errorf("preparing the restored database: %w", err)
+	}
+	c, err := s.BackupConfig()
+	if err != nil || c == nil {
+		return err
+	}
+	c.Paused = true
+	return s.PutBackupConfig(c)
+}
+
+func (s *Store) stopRestored() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE threads SET status='stopped' WHERE status IN ('running','starting')`, nil},
+		{`UPDATE threads SET session_id='' WHERE session_id != ''`, nil},
+		{`UPDATE mailbox SET delivered=0 WHERE delivered=?`, []any{mailInFlight}},
+		{`DELETE FROM grants`, nil},
+		{`UPDATE inbox SET answer='deny', answered=? WHERE answered=0 AND kind='approval'`, []any{now()}},
+	} {
+		if _, err := tx.Exec(q.sql, q.args...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

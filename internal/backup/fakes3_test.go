@@ -3,142 +3,17 @@ package backup
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/xml"
 	"fmt"
 	"io"
-	"net/http"
-	"net/http/httptest"
-	"slices"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"switchboard/internal/backup/s3test"
 )
 
-// fakeS3 is a path-style S3 for tests. It checks what it can without sharing the client's
-// signer: every request carries a SigV4 Authorization header for the right key and scope,
-// and x-amz-content-sha256 matches the body it got.
-type fakeS3 struct {
-	mu        sync.Mutex
-	bucket    string
-	objects   map[string][]byte
-	uploads   map[string]map[int][]byte
-	aborted   int
-	failParts int // fail this many part uploads with a 500 (retries must cope)
-	completes int
-	t         *testing.T
-}
-
-func newFakeS3(t *testing.T) (*fakeS3, *httptest.Server) {
-	f := &fakeS3{bucket: "bkt", objects: map[string][]byte{}, uploads: map[string]map[int][]byte{}, t: t}
-	srv := httptest.NewServer(f)
-	t.Cleanup(srv.Close)
-	return f, srv
-}
-
-func (f *fakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(r.Body)
-	auth := r.Header.Get("Authorization")
-	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AK/") || !strings.Contains(auth, "/us-east-1/s3/aws4_request") || !strings.Contains(auth, "x-amz-content-sha256") {
-		http.Error(w, "<Error><Code>AccessDenied</Code></Error>", 403)
-		return
-	}
-	sum := sha256.Sum256(body)
-	if got := r.Header.Get("X-Amz-Content-Sha256"); got != hex.EncodeToString(sum[:]) {
-		f.t.Errorf("%s %s: payload hash %s doesn't match the body", r.Method, r.URL, got)
-		http.Error(w, "<Error><Code>XAmzContentSHA256Mismatch</Code></Error>", 400)
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	path := strings.TrimPrefix(r.URL.Path, "/"+f.bucket)
-	key := strings.TrimPrefix(path, "/")
-	q := r.URL.Query()
-	switch {
-	case r.Method == "GET" && key == "" && q.Get("list-type") == "2":
-		var keys []string
-		for k := range f.objects {
-			if strings.HasPrefix(k, q.Get("prefix")) {
-				keys = append(keys, k)
-			}
-		}
-		slices.Sort(keys)
-		start := 0
-		if tok := q.Get("continuation-token"); tok != "" {
-			start, _ = strconv.Atoi(tok)
-		}
-		end := min(start+2, len(keys)) // tiny pages, so paging is exercised
-		var b strings.Builder
-		b.WriteString("<ListBucketResult>")
-		for _, k := range keys[start:end] {
-			fmt.Fprintf(&b, "<Contents><Key>%s</Key><Size>%d</Size><LastModified>2026-11-28T10:00:00.000Z</LastModified></Contents>", k, len(f.objects[k]))
-		}
-		if end < len(keys) {
-			fmt.Fprintf(&b, "<IsTruncated>true</IsTruncated><NextContinuationToken>%d</NextContinuationToken>", end)
-		}
-		b.WriteString("</ListBucketResult>")
-		_, _ = io.WriteString(w, b.String())
-	case r.Method == "POST" && q.Has("uploads"):
-		id := fmt.Sprintf("up%d", len(f.uploads)+1)
-		f.uploads[id] = map[int][]byte{}
-		fmt.Fprintf(w, "<InitiateMultipartUploadResult><UploadId>%s</UploadId></InitiateMultipartUploadResult>", id)
-	case r.Method == "PUT" && q.Get("uploadId") != "":
-		if f.failParts > 0 {
-			f.failParts--
-			http.Error(w, "<Error><Code>InternalError</Code></Error>", 500)
-			return
-		}
-		n, _ := strconv.Atoi(q.Get("partNumber"))
-		f.uploads[q.Get("uploadId")][n] = body
-		w.Header().Set("ETag", fmt.Sprintf(`"e%d"`, n))
-	case r.Method == "POST" && q.Get("uploadId") != "":
-		var req struct {
-			Parts []struct {
-				Number int    `xml:"PartNumber"`
-				ETag   string `xml:"ETag"`
-			} `xml:"Part"`
-		}
-		_ = xml.Unmarshal(body, &req)
-		parts := f.uploads[q.Get("uploadId")]
-		var all []byte
-		for i, p := range req.Parts {
-			if p.Number != i+1 || p.ETag != fmt.Sprintf(`"e%d"`, p.Number) {
-				http.Error(w, "<Error><Code>InvalidPart</Code></Error>", 400)
-				return
-			}
-			all = append(all, parts[p.Number]...)
-		}
-		f.objects[key] = all
-		f.completes++
-		delete(f.uploads, q.Get("uploadId"))
-		_, _ = io.WriteString(w, "<CompleteMultipartUploadResult/>")
-	case r.Method == "DELETE" && q.Get("uploadId") != "":
-		delete(f.uploads, q.Get("uploadId"))
-		f.aborted++
-		w.WriteHeader(204)
-	case r.Method == "PUT":
-		f.objects[key] = body
-	case r.Method == "GET":
-		b, ok := f.objects[key]
-		if !ok {
-			http.Error(w, "<Error><Code>NoSuchKey</Code></Error>", 404)
-			return
-		}
-		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
-		_, _ = w.Write(b)
-	case r.Method == "DELETE":
-		delete(f.objects, key)
-		w.WriteHeader(204)
-	default:
-		http.Error(w, "<Error><Code>NotImplemented</Code></Error>", 501)
-	}
-}
-
-func testClient(t *testing.T, srv *httptest.Server) *Client {
-	c, err := NewClient(S3Config{Endpoint: srv.URL, Bucket: "bkt", Prefix: "sb", AccessKey: "AK", SecretKey: "SK", PathStyle: true})
+func testClient(t *testing.T, f *s3test.Server) *Client {
+	c, err := NewClient(S3Config{Endpoint: f.URL, Bucket: "bkt", Prefix: "sb", AccessKey: "AK", SecretKey: "SK", PathStyle: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,21 +23,21 @@ func testClient(t *testing.T, srv *httptest.Server) *Client {
 }
 
 func TestS3Multipart(t *testing.T) {
-	f, srv := newFakeS3(t)
-	c := testClient(t, srv)
+	f := s3test.New(t)
+	c := testClient(t, f)
 	ctx := context.Background()
 	data := bytes.Repeat([]byte("0123456789abcdef"), 260) // 4160 bytes: 5 parts of 1000
-	f.failParts = 1                                       // the first part's first try fails
+	f.FailParts = 1                                       // the first part's first try fails
 	var seen int64
 	n, err := c.Put(ctx, "sb/big", bytes.NewReader(data), func(b int64) { seen = b })
 	if err != nil || n != int64(len(data)) || seen != n {
 		t.Fatalf("put: %d %v (progress %d)", n, err, seen)
 	}
-	if !bytes.Equal(f.objects["sb/big"], data) || f.completes != 1 {
+	if !bytes.Equal(f.Objects["sb/big"], data) || f.Completes != 1 {
 		t.Fatal("multipart object differs")
 	}
 	// small: a single PUT
-	if _, err := c.Put(ctx, "sb/small", strings.NewReader("hi"), nil); err != nil || string(f.objects["sb/small"]) != "hi" {
+	if _, err := c.Put(ctx, "sb/small", strings.NewReader("hi"), nil); err != nil || string(f.Objects["sb/small"]) != "hi" {
 		t.Fatalf("small put: %v", err)
 	}
 	rc, size, err := c.Get(ctx, "sb/big")
@@ -175,13 +50,13 @@ func TestS3Multipart(t *testing.T) {
 		t.Fatal("get differs")
 	}
 	for i := range 5 {
-		f.objects[fmt.Sprintf("sb/x%d", i)] = []byte("x")
+		f.Objects[fmt.Sprintf("sb/x%d", i)] = []byte("x")
 	}
 	objs, err := c.List(ctx, "sb/")
 	if err != nil || len(objs) != 7 {
 		t.Fatalf("list (paged): %d %v", len(objs), err)
 	}
-	if err := c.Delete(ctx, "sb/big"); err != nil || f.objects["sb/big"] != nil {
+	if err := c.Delete(ctx, "sb/big"); err != nil || f.Objects["sb/big"] != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if err := c.Test(ctx); err != nil {
@@ -191,21 +66,21 @@ func TestS3Multipart(t *testing.T) {
 
 // A failing upload is aborted, so no parts are left behind.
 func TestS3MultipartAbort(t *testing.T) {
-	f, srv := newFakeS3(t)
-	c := testClient(t, srv)
-	f.failParts = 100
+	f := s3test.New(t)
+	c := testClient(t, f)
+	f.FailParts = 100
 	_, err := c.Put(context.Background(), "sb/big", bytes.NewReader(make([]byte, 3500)), nil)
 	if err == nil || !strings.Contains(err.Error(), "InternalError") {
 		t.Fatalf("got %v", err)
 	}
-	if f.aborted != 1 || len(f.uploads) != 0 {
-		t.Fatalf("aborted %d, open uploads %d", f.aborted, len(f.uploads))
+	if f.Aborted != 1 || len(f.Uploads) != 0 {
+		t.Fatalf("aborted %d, open uploads %d", f.Aborted, len(f.Uploads))
 	}
 	// a reader failing midway aborts too
-	f.failParts = 0
+	f.FailParts = 0
 	_, err = c.Put(context.Background(), "sb/big", io.MultiReader(bytes.NewReader(make([]byte, 1500)), errReader{}), nil)
-	if err == nil || f.aborted != 2 {
-		t.Fatalf("reader failure: %v, aborted %d", err, f.aborted)
+	if err == nil || f.Aborted != 2 {
+		t.Fatalf("reader failure: %v, aborted %d", err, f.Aborted)
 	}
 }
 
@@ -214,8 +89,8 @@ type errReader struct{}
 func (errReader) Read([]byte) (int, error) { return 0, fmt.Errorf("source broke") }
 
 func TestS3Errors(t *testing.T) {
-	_, srv := newFakeS3(t)
-	c, _ := NewClient(S3Config{Endpoint: srv.URL, Bucket: "bkt", AccessKey: "WRONG", SecretKey: "SK", PathStyle: true})
+	f := s3test.New(t)
+	c, _ := NewClient(S3Config{Endpoint: f.URL, Bucket: "bkt", AccessKey: "WRONG", SecretKey: "SK", PathStyle: true})
 	c.retry = time.Millisecond
 	err := c.Test(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "AccessDenied") || strings.Contains(err.Error(), "SK") {
