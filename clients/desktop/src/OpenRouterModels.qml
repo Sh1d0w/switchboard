@@ -50,6 +50,16 @@ Sheet {
             initial = Object.assign({}, p)
         })
     }
+    function save() {
+        saving = true
+        err = ""
+        backend.request("PUT", "/providers/" + providerId + "/models", { enabled: Object.keys(picked) }, (e) => {
+            om.saving = false
+            if (e) { om.err = e; return }
+            backend.refresh()
+            om.close()
+        })
+    }
     function toggle(m) {
         if (!m.usable && !picked[m.id]) return
         const p = Object.assign({}, picked)
@@ -298,16 +308,7 @@ Sheet {
             icon: "check"
             busy: om.saving
             enabled: om.changed && !om.saving
-            onClicked: {
-                om.saving = true
-                om.err = ""
-                backend.request("PUT", "/providers/" + om.providerId + "/models", { enabled: Object.keys(om.picked) }, (e) => {
-                    om.saving = false
-                    if (e) { om.err = e; return }
-                    backend.refresh()
-                    om.close()
-                })
-            }
+            onClicked: om.save()
         }
     ]
 }
