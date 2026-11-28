@@ -978,6 +978,17 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 // SetModel switches a chat to another model. The workspace stays; the agent session
 // restarts with a handoff brief made from the recent transcript.
 func (e *Engine) SetModel(threadID, modelID string) error {
+	if _, err := e.st.Model(modelID); err != nil { // a name ("opus 5.5"), as helpers take it
+		t, err := e.st.Thread(threadID)
+		if err != nil {
+			return err
+		}
+		id, err := e.resolveForChat(t, modelID)
+		if err != nil {
+			return err
+		}
+		modelID = id
+	}
 	return e.setModel(threadID, modelID, "")
 }
 
