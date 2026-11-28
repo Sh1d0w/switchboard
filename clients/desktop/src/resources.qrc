@@ -12,12 +12,15 @@
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
-        <file>TodoBar.qml</file>
+        <file>TodoPanel.qml</file>
+        <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
         <file>MachinesPane.qml</file>
+        <file>MachineUsage.qml</file>
+        <file>UsageMeter.qml</file>
         <file>StepItem.qml</file>
         <file>ConfirmButton.qml</file>
         <file>RepoPicker.qml</file>
@@ -43,6 +46,7 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

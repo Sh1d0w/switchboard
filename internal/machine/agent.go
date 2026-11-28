@@ -250,8 +250,11 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	_ = json.Unmarshal(c.Payload, &p)
 	key := "chat:" + p.ThreadID
-	if c.Type == "memory" || c.Type == "policy" {
+	switch c.Type {
+	case "memory", "policy":
 		key = "project:" + p.ProjectID
+	case "usage", "gc": // their own queues: a gc can take a while, usage is asked for live
+		key = c.Type
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -266,6 +269,9 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	a.seen[c.ID] = now
 	q, busy := a.queues[key]
+	if c.Type == "usage" { // only the newest waiting one: whoever asked before has stopped waiting
+		q = q[:0]
+	}
 	a.queues[key] = append(q, c)
 	if busy {
 		return // its worker takes it in turn
@@ -390,6 +396,7 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		Policy    core.NetPolicy      `json:"policy"`
 		Tips      map[string][]string `json:"tips"`
 	}
+	var data any // what a query answers
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
@@ -399,7 +406,6 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			err = fmt.Errorf("bad project id")
 		}
 	}
-	var data any
 	if err == nil {
 		switch c.Type {
 		case "start":
@@ -460,6 +466,8 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			if err = json.Unmarshal(c.Payload, &keep); err == nil {
 				a.gc(keep.Threads, keep.Projects)
 			}
+		case "usage": // read-only, of fixed paths: nothing in the payload is used
+			data, err = core.CollectHostUsage(ctx, a.DataDir, a.hostLabel())
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}

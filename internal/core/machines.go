@@ -34,7 +34,7 @@ const (
 // MachineCommand is work for a machine.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | forget | config | memory | policy
+	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
 	seq     int64           // order of sending
@@ -45,7 +45,7 @@ var commandSeq atomic.Int64
 type commandResult struct {
 	OK    bool            `json:"ok"`
 	Error string          `json:"error,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"` // what the command answers, if anything
+	Data  json.RawMessage `json:"data,omitempty"` // what the command answers, if anything (usage, a workspace check)
 }
 
 // machineConn is what the control plane knows of a connected machine.

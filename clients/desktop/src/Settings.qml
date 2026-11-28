@@ -55,7 +55,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -100,8 +100,8 @@ Sheet {
                     Chip { text: (dlg.kinds.find(k => k.id === card.modelData.kind) || dlg.kinds[0]).name }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: card.modelData.base_url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                     Chip { text: card.modelData.has_key ? qsTr("key set") : qsTr("no key") }
-                    IconButton { glyph: "↻"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
-                    IconButton { glyph: "✕"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
+                    IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
+                    IconButton { icon: "trash-2"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
                 }
                 Repeater {
                     model: backend.models.filter(m => m.provider_id === card.modelData.id)
@@ -110,9 +110,9 @@ Sheet {
                         Layout.fillWidth: true
                         spacing: 6
                         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
-                        Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools ✓") : qsTr("tools ✕"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
-                        Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision ✓") : qsTr("vision ✕"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
-                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning ✓"); tint: Ui.ok }
+                        Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
+                        Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision") : qsTr("no vision"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
+                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.ok }
                         Chip { // context size: what agents work within before compacting
                             readonly property int ctx: modelData.caps.context_user || modelData.caps.context || 0
                             text: ctx ? qsTr("%1 ctx").arg(ctx >= 1e6 ? (ctx / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(ctx / 1000) + "k") : qsTr("ctx ?")
@@ -121,7 +121,7 @@ Sheet {
                             onClicked: dlg.editPrices(modelData)
                         }
                         IconButton {
-                            glyph: "$"
+                            icon: "tag"
                             active: dlg.priceFor === modelData.id || (modelData.caps.price_in || 0) + (modelData.caps.price_out || 0) > 0
                             tip: (modelData.caps.price_in || modelData.caps.price_out)
                                  ? qsTr("Prices: $%1 in / $%2 out per million tokens").arg(modelData.caps.price_in || 0).arg(modelData.caps.price_out || 0)
@@ -250,7 +250,8 @@ Sheet {
         PrimaryButton {
             visible: dlg.kindInfo.url !== ""
             quiet: true
-            text: qsTr("Get a key ↗")
+            text: qsTr("Get a key")
+            trailingIcon: "external-link"
             onClicked: backend.openLink(dlg.kindInfo.url)
         }
     }
@@ -451,6 +452,39 @@ Sheet {
         onSettingUpChanged: if (settingUp) Qt.callLater(dlg.scrollToEnd)
         visible: dlg.tab === 4
         Layout.fillWidth: true
+    }
+
+    // ===== Chat =====
+    Rectangle {
+        visible: dlg.tab === 5
+        Layout.fillWidth: true
+        implicitHeight: dbg.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        RowLayout {
+            id: dbg
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 12
+            Column {
+                Layout.fillWidth: true
+                spacing: 3
+                Text { textFormat: Text.PlainText; text: qsTr("Show every tool call and thought"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text {
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("For debugging agents. Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; helpers appear as cards with their progress.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+            Switch {
+                checked: backend.showDetails
+                onToggled: backend.showDetails = checked
+            }
+        }
     }
 
     // ===== Git connections =====
