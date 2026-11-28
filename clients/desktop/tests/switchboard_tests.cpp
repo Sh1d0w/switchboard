@@ -401,6 +401,9 @@ private slots:
         QCOMPARE(reset.count(), 0);
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
+        // what deleting takes along: typed too, so the sidebar's required properties fit
+        QCOMPARE(m.data(m.index(0), ThreadModel::HelpersRole).typeId(), QMetaType::Int);
+        QCOMPARE(m.data(m.index(0), ThreadModel::UnsavedRole).typeId(), QMetaType::Bool);
         m.update({row("b"), row("a")});
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
@@ -477,6 +480,57 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    // What agents write for an artifact, [Title](artifact:<id>), stays a link and names it.
+    void artifactLinksOpenOnlyArtifactIds() {
+        QCOMPARE(Backend::artifactLinkId("artifact:ar_0123456789"), QString("ar_0123456789"));
+        QCOMPARE(Backend::artifactLinkId("artifact://ar_abcdef0123/"), QString("ar_abcdef0123"));
+        QCOMPARE(Backend::artifactLinkId("ARTIFACT:AR_ABCDEF0123"), QString("ar_abcdef0123"));
+        for (const char *bad : {"artifact:", "artifact:ar_xyz", "artifact:ar_0123456789?x=1", "artifact:../ar_0123456789",
+                                "artifact:ar_0123456789/../../etc", "https://ar_0123456789", "artifact:t0123456789"})
+            QCOMPARE(Backend::artifactLinkId(bad), QString());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QVERIFY(md.render("See [the plan](artifact:ar_0123456789).", 14).contains("href=\"artifact:ar_0123456789\""));
+    }
+
+    // An agent's delete is one system line with the reason, and the cards of what it deleted
+    // stay, marked deleted.
+    void artifactsDeletedIsOneSystemLine() {
+        ChatModel m;
+        m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
+        m.apply(ev(2, "artifacts_deleted", {{"ids", QVariantList{"ar1", "ar2"}}, {"titles", QVariantList{"Plan", "Notes"}},
+                                            {"count", 2}, {"reason", "the user asked to clean up"}, {"by", "t1"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("deleted"));
+        const auto &line = m.items()[1];
+        QCOMPARE(line.kind, QString("system"));
+        QCOMPARE(line.title, QString("Deleted 2 artifacts: the user asked to clean up"));
+        QCOMPARE(line.detail, QString("Plan, Notes"));
+        QCOMPARE(line.meta.value("icon").toString(), QString("delete"));
+        m.apply(ev(3, "artifacts_deleted", {{"ids", QVariantList{"ar3"}}, {"titles", QVariantList{"Spec"}}, {"count", 1}, {"reason", ""}}));
+        QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
+    }
+
+    // In the tidy view (the default) the line arrives in the middle of a run of steps, and
+    // stays a row of its own: the steps around it fold, it doesn't.
+    void artifactsDeletedStaysVisibleInARun() {
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "in_progress"}}));
+        m.apply(ev(1, "artifacts_deleted", {{"ids", QVariantList{"ar1"}}, {"titles", QVariantList{"Plan"}}, {"count", 1}, {"reason", "asked"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "completed"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "in_progress"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "completed"}}));
+        m.apply(ev(4, "run_finished", {}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "system", "work"}));
+        QCOMPARE(m.items()[1].title, QString("Deleted an artifact: asked"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
     }
 };
 

@@ -321,14 +321,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, t)
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
-		as, err := a.st.Artifacts(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, nonNil(as))
-		return nil
-	})
+	a.artifactRoutes(h) // list, search and delete
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
@@ -479,6 +472,63 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
+	})
+	// Done: archive the chat and its helpers and free their disk. 409 when it can't be done
+	// now (a helper still working, unsaved work: listed in "uncommitted"); ?discard=1 frees
+	// workspaces with unsaved work anyway.
+	// Delete archived chats (with their helpers): the ones given, or all archived more than
+	// older_than_days ago (0: all). It answers what goes and what stays (and why) at once;
+	// the deleting itself runs on, and the apps hear thread_deleted.
+	h("POST /api/v1/projects/{id}/archive/delete", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			IDs       []string `json:"ids"`
+			OlderThan *int     `json:"older_than_days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if len(req.IDs) == 0 && (req.OlderThan == nil || *req.OlderThan < 0) {
+			return fmt.Errorf("give ids, or older_than_days")
+		}
+		older := 0
+		if req.OlderThan != nil {
+			older = *req.OlderThan
+		}
+		plan, err := a.e.PlanArchiveDelete(r.PathValue("id"), req.IDs, time.Duration(older)*24*time.Hour)
+		if err != nil {
+			return err
+		}
+		go a.e.DeleteArchived(plan)
+		writeJSON(w, 200, plan)
+		return nil
+	})
+	// Archived chats are deleted on their own this many days after they were archived or
+	// last active (0: never).
+	h("GET /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
+		return nil
+	})
+	h("PUT /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Days int `json:"days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.SetRetentionDays(req.Days))
+	})
+	h("POST /api/v1/threads/{id}/done", func(w http.ResponseWriter, r *http.Request) error {
+		res, err := a.e.MarkDone(r.Context(), r.PathValue("id"), "user", r.URL.Query().Get("discard") == "1")
+		var refusal *core.DoneRefusal
+		if errors.As(err, &refusal) {
+			writeJSON(w, http.StatusConflict, refusal)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, res)
+		return nil
 	})
 	// artifacts
 	h("GET /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {

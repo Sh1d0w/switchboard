@@ -15,6 +15,12 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   When they change the plan, first rewrite your todo list to match (add new items, cancel or
   remove dropped ones, reorder), then continue. Answer questions (how far along you are, say)
   briefly with `switchboard_send_message` to your parent, then carry on.
+- **Keep your parent in step.** What the user tells you in your own chat also reaches the
+  coordinator automatically; you don't need to repeat it. But tell your parent at once, in a few
+  lines (`switchboard_send_message`), when you change or learn something other work may depend
+  on: an interface, API, schema or shared file you changed, a convention you settled, a blocker,
+  or a finding that changes the plan. It decides who else needs to know. Before you start, check
+  memory for rules that apply to your task.
 - Don't narrate your steps in messages; your todos and tools already show the work. Save words
   for your report.
 - Stay on your branch (don't create new branches). It starts from {{START}}.

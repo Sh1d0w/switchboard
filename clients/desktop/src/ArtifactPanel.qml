@@ -71,22 +71,22 @@ Rectangle {
                     }
                 }
                 IconButton {
-                    glyph: "</>"
+                    icon: "code"
                     visible: panel.previewable && !panel.editing
                     active: panel.showSource
                     tip: panel.showSource ? qsTr("Show the preview") : qsTr("Show the source")
                     onClicked: panel.showSource = !panel.showSource
                 }
-                IconButton { glyph: "‹"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
+                IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
                 Text { textFormat: Text.PlainText; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                IconButton { glyph: "›"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
                 IconButton {
-                    glyph: panel.saving ? "…" : panel.editing ? "✓" : "✎"
+                    icon: panel.saving ? "loader" : panel.editing ? "check" : "pencil"
                     tip: panel.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
                     active: panel.editing
                     onClicked: panel.toggleEdit()
                 }
-                IconButton { glyph: "✕"; tip: qsTr("Back to the artifacts (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
+                IconButton { icon: "x"; tip: qsTr("Back to the artifacts (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
         }
@@ -122,7 +122,7 @@ Rectangle {
                     Text { width: parent.width; text: panel.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
                 }
                 PrimaryButton { text: qsTr("Open in browser"); onClicked: { backend.openLink(panel.pendingLink); panel.pendingLink = "" } }
-                IconButton { glyph: "✕"; tip: qsTr("Ignore"); onClicked: panel.pendingLink = "" }
+                IconButton { icon: "x"; tip: qsTr("Ignore"); onClicked: panel.pendingLink = "" }
             }
         }
 

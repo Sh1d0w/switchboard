@@ -1,0 +1,160 @@
+package core
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func baseImage(t *testing.T, e *Engine) string {
+	t.Helper()
+	needDocker(t)
+	image, _, err := e.EnsureBaseImage(context.Background(), func(string) {})
+	if err != nil {
+		t.Skip("no base image: ", err)
+	}
+	return image
+}
+
+func commit(t *testing.T, dir, msg string) string {
+	t.Helper()
+	mustGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+	return mustGit(t, dir, "rev-parse", "HEAD")
+}
+
+// The real check, in a container, on a real workspace (mounted at /work as in a chat).
+func TestWorkspaceStatus(t *testing.T) {
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	mirror := filepath.Join(t.TempDir(), "app.git")
+	mustGit(t, "", "init", "-q", "--bare", mirror)
+	work := filepath.Join(t.TempDir(), "work")
+	repo := filepath.Join(work, "app")
+	mustGit(t, "", "clone", "-q", mirror, repo)
+	mustGit(t, repo, "checkout", "-q", "-b", "sb/x")
+	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules/\n"), 0o644)
+	mustGit(t, repo, "add", "-A")
+	published := commit(t, repo, "one")
+	tips := map[string][]string{"app": {published}}
+	check := func() []RepoStatus {
+		t.Helper()
+		got, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), work, tips)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	_ = os.MkdirAll(filepath.Join(repo, "node_modules"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, "node_modules", "x.js"), []byte("x"), 0o644) // ignored: fine
+	if got := check(); len(got) != 1 || got[0].Commits != 0 || got[0].Stashes != 0 || len(got[0].Files) != 0 {
+		t.Fatalf("clean: %+v", got)
+	}
+	// Unpublished commits: on HEAD, on another branch, only on a tag.
+	commit(t, repo, "two")
+	mustGit(t, repo, "branch", "side")
+	mustGit(t, repo, "checkout", "-q", "side")
+	commit(t, repo, "three")
+	mustGit(t, repo, "checkout", "-q", "--detach")
+	commit(t, repo, "four")
+	mustGit(t, repo, "tag", "only-a-tag")
+	mustGit(t, repo, "checkout", "-q", "sb/x")
+	if got := check(); got[0].Commits != 3 {
+		t.Errorf("commits: %+v", got)
+	}
+	tips["app"] = append(tips["app"], mustGit(t, repo, "rev-parse", "only-a-tag"))
+	if got := check(); got[0].Commits != 0 {
+		t.Errorf("all on known tips: %+v", got)
+	}
+	// Files, a filter the repository's config names (it must not run), a worktree, an entry
+	// outside any repository.
+	_ = os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.txt filter=evil\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644)
+	mustGit(t, repo, "add", "notes.txt", ".gitattributes")
+	commit(t, repo, "five")
+	tips["app"] = append(tips["app"], mustGit(t, repo, "rev-parse", "HEAD"))
+	wt := filepath.Join(work, "wt")
+	mustGit(t, repo, "worktree", "add", "-q", "--detach", wt)
+	mustGit(t, repo, "config", "filter.evil.clean", "false")
+	mustGit(t, repo, "config", "filter.evil.required", "true")
+	time.Sleep(10 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644)                                       // same content, new stat: status reads it
+	_ = os.WriteFile(filepath.Join(repo, ".git", "worktrees", "wt", "gitdir"), []byte("/work/wt/.git\n"), 0o644) // as in the chat
+	_ = os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /work/app/.git/worktrees/wt\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(wt, "draft.md"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(work, "scratch.log"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "new.go"), []byte("x"), 0o644)
+	got := check()
+	byName := map[string]RepoStatus{}
+	for _, r := range got {
+		byName[r.Repo] = r
+	}
+	app := byName["app"]
+	if strings.Join(app.Files, "|") != "?? new.go|worktree /work/wt: ?? draft.md" {
+		t.Errorf("files (the filter must not run; the worktree's files count): %q", app.Files)
+	}
+	if !byName["scratch.log"].NotRepo {
+		t.Errorf("an entry outside the repositories wasn't listed: %+v", got)
+	}
+	if _, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), filepath.Join(work, "missing"), nil); err != nil {
+		t.Errorf("no workspace: %v", err)
+	}
+}
+
+// A check cut short leaves no container behind.
+func TestWorkspaceStatusCleansUp(t *testing.T) {
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	work := t.TempDir()
+	mustGit(t, "", "init", "-q", filepath.Join(work, "app"))
+	head := filepath.Join(work, "app", ".git", "HEAD")
+	_ = os.Remove(head)
+	if err := syscall.Mkfifo(head, 0o644); err != nil { // git hangs reading it
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := WorkspaceStatus(ctx, image, os.Getuid(), os.Getgid(), work, nil); err == nil {
+		t.Fatal("a hung check succeeded")
+	}
+	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "name=sb-check-"); out != "" {
+		t.Errorf("check containers left: %s", out)
+	}
+}
+
+// A chat reopened after its workspace was freed continues from its own published branch
+// (the runner's prepareWorkspace, run in the base image), not from its parent's.
+func TestReopenedChatStartsFromItsBranch(t *testing.T) {
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	runner, _ := filepath.Abs("../../runner")
+	repos := t.TempDir()
+	if err := seedRepo(t.TempDir(), filepath.Join(repos, "app.git"), "app"); err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(t.TempDir(), "seed")
+	mustGit(t, "", "clone", "-q", filepath.Join(repos, "app.git"), seed)
+	tips := map[string]string{}
+	for _, b := range []string{"sb/parent", "sb/x"} {
+		mustGit(t, seed, "checkout", "-q", "-B", b, "origin/main")
+		tips[b] = commit(t, seed, "on "+b)
+		mustGit(t, seed, "push", "-q", "origin", b)
+	}
+	for branch, want := range map[string]string{"sb/x": tips["sb/x"], "sb/new": tips["sb/parent"]} {
+		work := t.TempDir()
+		_, err := docker(context.Background(), "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+			"-e", "HOME=/tmp", "-e", "SB_THREAD=x", "-e", "SB_BRANCH="+branch, "-e", `SB_REPOS=[{"name":"app","base":"sb/parent"}]`,
+			"-v", repos+":/sb/repos", "-v", work+":/work", "-v", runner+":/sb/runner:ro", "-w", "/work", image,
+			"node", "-e", `import("/sb/runner/git.ts").then(m => m.prepareWorkspace()).then(p => { if (p.length) { console.error(p); process.exit(1) } })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mustGit(t, filepath.Join(work, "app"), "rev-parse", "HEAD"); got != want {
+			t.Errorf("%s starts at %s, want %s", branch, got, want)
+		}
+	}
+}
