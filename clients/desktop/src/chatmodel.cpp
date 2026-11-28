@@ -404,6 +404,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "user_message") {
         it.kind = "user";
         it.text = text("text");
+        if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
+            it.meta = {{"skill", text("skill")}};
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");
@@ -442,6 +444,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
         it.meta = {{"icon", "memory"}};
+    } else if (type == "skill_saved") {
+        it.kind = "system";
+        it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
+        it.detail = text("description");
+        it.meta = {{"icon", "skill"}};
     } else if (type == "artifact") {
         it.kind = "artifact";
         it.key = text("id");

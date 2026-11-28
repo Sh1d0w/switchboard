@@ -186,6 +186,7 @@ signals:
     void projectChanged();
     void threadsChanged();
     void memoryChanged(); // the open project's memory was written
+    void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();
     void threadSelected(); // a different chat was opened
     void threadChanged();  // the open chat's data changed (status, model)

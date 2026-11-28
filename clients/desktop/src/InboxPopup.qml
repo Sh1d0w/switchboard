@@ -51,6 +51,7 @@ Sheet {
                     font.family: req && req.action === "tool" ? Ui.mono : Qt.application.font.family
                     text: !req ? modelData.body
                         : req.action === "tool" ? (req.detail || req.title)
+                        : req.action === "skill_save" ? qsTr("Save the skill /%1: %2 (read it in the chat first)").arg(req.name).arg(req.description)
                         : req.action === "open_pull_request" ? qsTr("Open a pull request “%1” from %2 in %3").arg(req.title).arg(req.chat_branch).arg(req.repo)
                         : qsTr("Push %1 of %2%3").arg(req.chat_branch).arg(req.repo).arg(req.branch ? qsTr(" as %1").arg(req.branch) : "")
                 }
