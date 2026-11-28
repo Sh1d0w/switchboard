@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A machine's live usage (Settings → Machines → ⓘ): CPU, memory, its disks and Docker, with
+// A machine's live usage (Settings → Machines, the activity button): CPU, memory, its disks and Docker, with
 // facts about the host. It asks again a couple of seconds after each answer while open.
 Sheet {
     id: dlg
