@@ -124,7 +124,7 @@ Rectangle {
             rightPadding: 14
             textFormat: TextEdit.RichText // escaped spans from the highlighter; no links, no images
             // re-highlighted when the theme changes; a folded block lays out only what shows
-            text: (theme.accent, markdown.highlight(block.code, block.lang,
+            text: (markdown.revision, markdown.highlight(block.code, block.lang,
                                                     block.folded ? block.fold : block.growing ? -block.fold : 0))
             color: Ui.text
             font.family: Ui.mono

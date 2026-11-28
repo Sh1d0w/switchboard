@@ -19,8 +19,13 @@ class Theme;
 // shows as their own CodeBlock items with highlight()ed code.
 class Markdown : public QObject {
     Q_OBJECT
+    // Bumped after a theme change has refreshed the colours and dropped the caches. QML that
+    // shows segments() or highlight() binds to this, not to the theme: bindings on the theme
+    // are notified before this object hears of the change, and would get the old colours.
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
 public:
     explicit Markdown(Theme *theme, QObject *parent = nullptr);
+    int revision() const { return m_revision; }
     Q_INVOKABLE QString render(const QString &markdown, int fontPixelSize) const;
 
     struct Segment {
@@ -46,5 +51,9 @@ private:
     mutable QHash<QString, QString> m_prose, m_code; // rendered segments, cleared with the theme
     mutable qsizetype m_cacheChars = 0;
     QString cached(QHash<QString, QString> &cache, const QString &key, const std::function<QString()> &make) const;
+    int m_revision = 0;
     void themeChanged();
+
+signals:
+    void changed();
 };

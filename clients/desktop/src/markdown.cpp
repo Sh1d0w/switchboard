@@ -24,6 +24,8 @@ void Markdown::themeChanged() {
     m_prose.clear();
     m_code.clear();
     m_cacheChars = 0;
+    ++m_revision;
+    emit changed();
 }
 
 namespace {
