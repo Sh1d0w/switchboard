@@ -252,6 +252,28 @@ an answered card keeps your choice highlighted.
 3. Project settings → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
    and `docker images switchboard/p-<id>` are gone.
 
+## 8e. Backups and restore
+
+Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine.
+[`disaster-recovery.md`](disaster-recovery.md) has the details.
+
+1. Settings → **Backups** says "Backups are off". Nothing is uploaded yet.
+2. **Set up backups** → fill in the storage → **Test connection** (expect "Connected") →
+   **Continue**. A key `sbk1-…` appears once: copy it, tick **I've saved the key**, then
+   **Turn on backups**. Within a minute, "Last backup just now" appears, and the backup is
+   listed under Stored backups. Press **Verify** on it: expect "all N files check out".
+3. **Change** the destination without the key: refused. With the key: saved, and every
+   connected app shows "Backups now go to …".
+4. Restore on a fresh data directory, as if the server were lost: stop the daemon, then run
+   `switchboardd restore -data /tmp/sb-restored` with the `SB_BACKUP_*` variables set. Start
+   a daemon on it with its own runtime directory, so it never shares chat sockets with
+   another server: `switchboardd -data /tmp/sb-restored -addr 127.0.0.1:7790 -run /tmp/sbr`. The
+   projects, chats, memory and artifacts are there, and chats are stopped. A message starts
+   a chat again from its branch.
+5. App restore: with an empty config (`XDG_CONFIG_HOME=$(mktemp -d)`), the first screen →
+   **Restore from a backup** → this computer or a new server → storage and key → pick →
+   watch it download, check and restart. The app then opens on the restored server.
+
 ## 9. Things that should never happen
 
 - Agents can't see your Git tokens or API keys (`docker exec` into a chat container and

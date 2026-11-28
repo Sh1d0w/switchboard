@@ -48,9 +48,10 @@ var allTools = []ToolDef{
 		obj(map[string]any{"chat": str("Optional: the id of one of your helpers (or one of theirs). Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
-		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message")}, "path", "content", "reason")},
-	{"memory_edit", "Change project memory in place, safely alongside other agents: replace `old` (exact text that occurs once) with `new`, or leave `old` empty to append `new` as a line (the file is created if missing). Prefer this to memory_write for MEMORY.md.",
-		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md"), "old": str("Exact text to replace; empty to append"), "new": str("Replacement text, or the line to append"), "reason": str("One-line reason, used as the commit message")}, "path", "new", "reason")},
+		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message"), "force": forceArg}, "path", "content", "reason")},
+	{"memory_edit", "Change project memory in place, safely alongside other agents: replace `old` (exact text that occurs once) with `new`, or leave `old` empty to append `new` as a line (the file is created if missing). Prefer this to memory_write for MEMORY.md. A line very like an existing entry is refused: update that entry instead.",
+		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md"), "old": str("Exact text to replace; empty to append"), "new": str("Replacement text, or the line to append"), "reason": str("One-line reason, used as the commit message"), "force": forceArg}, "path", "new", "reason")},
+	memoryDeleteTool, // the memory tidy only
 	{"memory_search", "Search project memory by words and meaning; returns the best matching passages with their file and line.", obj(map[string]any{"query": str("What you want to know, in words or a question")}, "query")},
 	{"memory_list", "List project memory files.", obj(map[string]any{})},
 	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page.",
@@ -94,6 +95,9 @@ func (e *Engine) depth(t *store.Thread) int {
 }
 
 func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
+	if e.isTidy(t) { // a memory tidy: memory, questions about rules, report (memtidy.go)
+		return tidyTools(allTools)
+	}
 	var out []ToolDef
 	for _, d := range allTools {
 		switch d.Name {
@@ -117,6 +121,8 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !automationToolsFor(t) { // the coordinator and the user's own chats only
 				continue
 			}
+		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)
+			continue
 		}
 		out = append(out, d)
 	}
@@ -141,6 +147,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	if !allowed {
 		return "", fmt.Errorf("tool %q is not available to this agent", name)
 	}
+	if name == "ask_user" && e.isTidy(t) {
+		return e.askAboutRule(t, raw)
+	}
 	switch name {
 	case "spawn_agent":
 		child, err := e.spawn(t, s("role"), s("task"), s("model"), e.passOn(t))
@@ -153,6 +162,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		to, err := e.st.Thread(s("to"))
 		if err != nil || to.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no agent %q in this project", s("to"))
+		}
+		if e.isTidy(to) { // it takes no instructions from agents
+			return "", fmt.Errorf("%s tidies the project's memory on its own and takes no messages", to.ID)
 		}
 		if to.ID == t.ID {
 			return "", fmt.Errorf("cannot message yourself")
@@ -217,6 +229,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", fmt.Errorf("no parent to report to")
 		}
+		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
+			return "Report delivered. Your task is complete; end your turn now.", nil
+		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
 		if err := e.deliver(t, parent, "report", s("result")); err != nil {
 			return "", err
@@ -242,15 +257,20 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if !ok {
 			return "", fmt.Errorf("content is required")
 		}
-		if err := e.MemoryWrite(t.ProjectID, t.ID, s("path"), content, s("reason")); err != nil {
+		if err := e.AgentMemoryWrite(t.ProjectID, t.ID, s("path"), content, s("reason"), forced(a)); err != nil {
 			return "", err
 		}
 		return "Saved to project memory: " + s("path"), nil
 	case "memory_edit":
-		if err := e.MemoryEdit(t.ProjectID, t.ID, s("path"), s("old"), s("new"), s("reason")); err != nil {
+		if err := e.AgentMemoryEdit(t.ProjectID, t.ID, s("path"), s("old"), s("new"), s("reason"), forced(a)); err != nil {
 			return "", err
 		}
 		return "Saved to project memory: " + s("path"), nil
+	case memoryDeleteTool.Name:
+		if err := e.memoryDelete(t.ProjectID, t.ID, s("path"), s("reason")); err != nil {
+			return "", err
+		}
+		return "Deleted from project memory: " + s("path"), nil
 	case "memory_search":
 		hits, err := e.MemorySearch(ctx, t.ProjectID, s("query"), 8)
 		if err != nil {
@@ -502,9 +522,16 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 	return e.spawnWith(parent, role, task, modelID, grant, nil)
 }
 
-// spawnWith is spawn; prep, when given, completes the helper before it's stored and started
-// (an automation's run: its title, automation and repositories).
-func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, prep func(*store.Thread)) (*store.Thread, error) {
+// spawnWith is spawn; made, when given, runs once the helper exists and before anything
+// can start it (a memory tidy records itself there).
+func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, made func(*store.Thread)) (*store.Thread, error) {
+	return e.spawnPrepared(parent, role, task, modelID, grant, nil, made)
+}
+
+// spawnPrepared is spawnWith; prep, when given, completes the helper before it's stored
+// (an automation's run: its title, automation and repositories are written with it, so
+// nothing can start it without them).
+func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
 	if task == "" {
 		return nil, fmt.Errorf("task is required")
 	}
@@ -538,6 +565,9 @@ func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, gra
 	}
 	if err := e.st.CreateThread(child); err != nil {
 		return nil, err
+	}
+	if made != nil {
+		made(child)
 	}
 	if child.Automation == "" { // (an automation's run is titled after it)
 		e.autoTitle(child, task)
@@ -600,6 +630,9 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 	}
 	if it.Kind == "approval" {
 		return e.resolveApproval(it, answer)
+	}
+	if rule, err := e.ruleAnswered(it); rule { // a memory tidy's question: applied here (memtidy.go)
+		return err
 	}
 
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
