@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -413,5 +414,55 @@ func TestReservationsFollowTheStart(t *testing.T) {
 	e.place.mu.Unlock()
 	if n != 1 { // the failed one is fresh: kept, but not pending
 		t.Fatalf("%d reservations left", n)
+	}
+}
+
+func TestWarmMarksGoWithTheirMachineAndProject(t *testing.T) {
+	f, ids := newPool(t, map[string]*HostUsage{"a": hostUsage(0.05, 8, 28, 300), "b": hostUsage(0.05, 8, 28, 300)}, nil)
+	e := f.e
+	p1, p2 := f.project(t), f.project(t)
+	for _, m := range []string{ids["a"], ids["b"]} {
+		e.markWarm(m, p1)
+		e.markWarm(m, p2)
+	}
+	e.sampleMachines(context.Background())
+	e.reserve("t1", ids["a"])
+	warm := func(m string, p *store.Project) bool { return e.st.Setting("warm:"+m+":"+p.ID) != "" }
+
+	e.coldExcept(ids["b"], map[string]bool{p2.ID: true}) // a gc drops p1 there
+	if warm(ids["b"], p1) || !warm(ids["b"], p2) || !warm(ids["a"], p1) {
+		t.Fatal("a gc's cold marks are wrong")
+	}
+	e.forgetProject(p2.ID)
+	if warm(ids["a"], p2) || warm(ids["b"], p2) || !warm(ids["a"], p1) {
+		t.Fatal("a deleted project's marks stayed")
+	}
+	e.forgetMachine(ids["a"])
+	if warm(ids["a"], p1) {
+		t.Fatal("a removed machine's marks stayed")
+	}
+	e.place.mu.Lock()
+	_, sampled := e.place.samples[ids["a"]]
+	_, reserved := e.place.reserved["t1"]
+	_, other := e.place.samples[ids["b"]]
+	e.place.mu.Unlock()
+	if sampled || reserved || !other {
+		t.Fatalf("after removal: sampled %v reserved %v, other machine sampled %v", sampled, reserved, other)
+	}
+}
+
+func TestCollectHostLoadIsLight(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux only")
+	}
+	u, err := CollectHostLoad(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Docker != nil || u.CPU.Cores == 0 || u.Memory.Total == 0 || len(u.Disks) == 0 {
+		t.Fatalf("reading %+v", u)
+	}
+	if _, ok := placementDisk(u.Disks); !ok {
+		t.Fatal("no disk for placement")
 	}
 }
