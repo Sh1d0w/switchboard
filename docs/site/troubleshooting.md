@@ -125,13 +125,23 @@ make status                                # running? which chat containers are 
 
 - **`the GitLab address must start with https://`**: GitLab connections need HTTPS.
 
+- **`This repository is outside the allowed folders / hosts: add it in Settings or change it`**: The repository is a local path outside every local repository folder, or an address on a host that isn't public (a private, loopback or tailnet address, or a name such as `git.local`). If it's yours, add its folder or host in **Settings → Git connections → Repositories**; otherwise change the address in project settings. A project saved before the policy shows this on the repository's row, and its chats don't start until it passes. See [Repository addresses](how-to/secrets-and-network.md#repository-addresses).
+
+- **`http:// isn't allowed`, `git:// isn't allowed` or `a relative path`**: Use the `https://` address, or the full path starting with `/` (not `~`).
+
+- **`could not clone …: SSH addresses are reached without this computer's SSH keys or agent`**: The server never lends your SSH keys to a typed-in address. Use the repository's `https://` address if it's public, or connect GitHub or GitLab and pick the repository from the connection.
+
+- **A repository that clones in a terminal fails in Switchboard**: Switchboard's git has no credential helpers, `.netrc`, `url.insteadOf` rewrites or SSH config of yours, and doesn't follow redirects: give the address the host serves the repository at now, or use a connection.
+
+- **`couldn't look up <host>`**: The server couldn't resolve the repository's host when it tried to clone or fetch. Check the address and the server's network.
+
 - **Accept was refused: "doesn't contain the current base"**: The helper started before other work was accepted. Have an integrator helper merge its
   branch on top of `sb/main`, verify, and accept the integrator.
 
 - **A warning says a branch "was changed outside Switchboard"**: An agent rewound `sb/main` or a published branch inside its container. Switchboard put it
   back; the warning names the chat that ran last.
 
-<!-- source: internal/core/tools.go:353-356; internal/core/env.go:250-259; internal/core/connections.go:356-358; internal/core/base.go:194-214,320-322 -->
+<!-- source: internal/core/repopolicy.go; internal/core/upstream.go:39-70; internal/core/tools.go:353-356; internal/core/env.go:250-259; internal/core/connections.go:356-358; internal/core/base.go:194-214,320-322 -->
 
 ## Machines
 

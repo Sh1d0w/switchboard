@@ -792,6 +792,7 @@ void Backend::loadProject() {
         const QVariantMap r = data.toMap();
         m_project = r.value("project").toMap();
         m_project.insert("secrets", r.value("secrets"));
+        m_project.insert("repo_problems", r.value("repo_problems")); // (the repository policy's flags)
         m_buildLog = m_project.value("build_log").toString();
         emit projectChanged();
         emit buildLogChanged();
@@ -1807,9 +1808,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
             scheduleTree();
         }
         if (p.value("id") == m_projectId) {
-            const QVariant secrets = m_project.value("secrets");
+            const QVariant secrets = m_project.value("secrets"), problems = m_project.value("repo_problems");
             m_project = p;
             m_project.insert("secrets", secrets);
+            m_project.insert("repo_problems", problems); // (until loadProject brings the new ones)
             emit projectChanged();
             if (!m_mainError.isEmpty())
                 findMain(false); // e.g. a default model was just chosen

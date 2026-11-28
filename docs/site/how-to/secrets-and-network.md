@@ -118,3 +118,66 @@ Changes apply to running chats: the policy is pushed to machines when it changes
   marked when they're outside the list. **No network** projects don't get web search.
 
 <!-- source: internal/core/kinds.go:64-91; docs/STATUS.md "Providers" -->
+
+## Repository addresses
+
+The network policy above is for agents. The server has a policy of its own for the
+repositories it clones: it clones and fetches them as its own user, before any agent runs,
+and a chat then sees what came back. So a project's repository address may name only:
+
+- **A local path**, written in full (`/home/you/code/app`) or as `file:///home/you/code/app`,
+  inside one of the **Local repository folders**. The path is resolved first (symlinks
+  followed, no `..`), and what it resolves to must be inside a folder. Switchboard's own data
+  directory never counts.
+- **An `https://` or `ssh://` address** (or the scp form `git@host:owner/repo.git`) on a
+  **public host**: not a loopback, private, link-local or tailnet (CGNAT) address, not a
+  `.local`, `.internal`, `.lan`, `.home.arpa` (and similar), single-label or numeric name
+  (such as `127.1`). The name is resolved again when the server reaches it (answers are kept
+  for 30 seconds), and git and ssh are held to the addresses that were checked, so a name
+  can't switch to an internal address in between. When the server itself uses an HTTPS proxy
+  (`https_proxy`), the proxy resolves the name instead.
+- **A host in Private git hosts**: your own git servers on your network or tailnet. An entry
+  is a host name, an IP address, or `*.example.lan` for every name under it.
+
+Nothing else is accepted: no `http://`, `git://` or `transport::address` forms, no `#`,
+`?`, `%` or `\` in an address (git and other parsers read the host differently there), and
+no relative paths or `~`.
+
+Set both lists in **Settings → Git connections → Repositories**, or with
+`PUT /api/v1/settings/repositories` (see the [REST API](../reference/rest-api.md#repository-policy)).
+They are server settings like any other: everyone who can use the server can change them.
+They decide what a project may name, so a mistyped or pasted address can't make the server
+read a folder or an internal host you didn't choose.
+
+```bash
+curl -X PUT http://127.0.0.1:7777/api/v1/settings/repositories \
+  -H 'Content-Type: application/json' \
+  -d '{"local_folders": ["/home/you/code"], "private_hosts": ["git.example.lan"]}'
+```
+
+Both start empty. On the first start of a server with this policy, if existing projects
+already use local repositories under your home folder, the local folders start as your home
+folder instead, so those projects keep working.
+
+### No credentials of yours
+
+A repository you type in is cloned, fetched and pushed **without** the server user's SSH
+agent, SSH keys, `~/.ssh/config`, Kerberos tickets, git credential helpers, `.netrc` or git
+config. Git runs
+with an empty home, only the `https` and `ssh` protocols (and `file` for an allowed local
+path), no redirects (a host that moved the repository must be given its new address) and no
+submodules. Private repositories come through a [GitHub or GitLab connection](connect-git-hosts.md),
+whose token is only ever sent to its own host. An `ssh://` or `git@` address therefore works
+only for repositories readable without a key; use the `https://` address, or pick the
+repository from a connection. A self-hosted GitLab on your own network also needs its host
+in Private git hosts.
+
+### Existing projects
+
+Nothing is changed or deleted when a repository no longer passes (after an upgrade, or after
+you remove a folder or host). Project settings shows on that repository: *This repository is
+outside the allowed folders / hosts: add it in Settings or change it*, and the project's chats
+refuse to start with the same message. Saving the project's other settings still works; a
+new or changed repository address is checked when you save.
+
+<!-- source: internal/core/repopolicy.go, internal/core/upstream.go:39-90, internal/core/runtime.go:611-630, internal/api/api.go -->

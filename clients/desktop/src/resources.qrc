@@ -46,6 +46,7 @@
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
+        <file>RepoPolicy.qml</file>
         <file>OpenRouterConnect.qml</file>
         <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>

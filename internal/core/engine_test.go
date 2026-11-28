@@ -30,7 +30,16 @@ func newTestEngine(t *testing.T) *Engine {
 	// Cleanups run last-registered first: the engine's background work (chat starts after a
 	// wake, sweeps, titles…) ends before the store closes and the directory goes.
 	t.Cleanup(e.Close)
+	allowTestRepos(t, e)
 	return e
+}
+
+// allowTestRepos lets tests use repositories in temporary directories as remotes.
+func allowTestRepos(t *testing.T, e *Engine) {
+	t.Helper()
+	if _, err := e.SetRepoPolicy(RepoPolicy{LocalFolders: []string{os.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMaskOnlyStringValues(t *testing.T) {

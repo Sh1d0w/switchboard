@@ -18,6 +18,7 @@
 #include "diffmodel.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "prefs.h"
 #include "previewsandbox.h"
 #include "schedule.h"
 #include "theme.h"
@@ -27,7 +28,9 @@ int main(int argc, char *argv[]) {
     PreviewSandbox::registerScheme(); // for sandboxed HTML and diagram previews; both must precede the app
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
-    app.setApplicationName("switchboard");
+    // ~/.config/switchboard/switchboard.conf; before anything reads QSettings (Backend does)
+    Prefs::setNames();
+    Prefs::migrateLegacy();
     app.setApplicationVersion("0.1.0");
 
     // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)

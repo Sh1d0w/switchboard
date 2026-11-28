@@ -7,7 +7,7 @@ tags: [reference, settings]
 
 This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
-In the app, **Settings** has six tabs: Models, Git connections, Usage, Server, Machines and Chat. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
+In the app, **Settings** has eight tabs: Models, Git connections, Usage, Server, Machines, Chat, Backups and Web search. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
 
 <!-- source: clients/desktop/src/Settings.qml:83, clients/desktop/src/ChatPane.qml:155 -->
 
@@ -21,6 +21,8 @@ These apply to every project on the server. They are stored in the server's data
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
 | Git connections (GitHub, GitLab) | none | Settings → Git connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
+| Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
+| Private git hosts | none | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
 
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
@@ -72,6 +74,32 @@ curl -X PUT http://127.0.0.1:7777/api/v1/settings/retention \
 
 <!-- source: internal/core/retention.go:141-345, internal/core/cleanup.go:133, clients/desktop/src/Settings.qml:44-68, clients/desktop/src/Settings.qml:537-565 -->
 
+### Repository policy
+
+What a project's repository address may name (see [Repository addresses](../how-to/secrets-and-network.md#repository-addresses)):
+
+- **Local repository folders**: where local repositories may live. A local path (`/path` or
+  `file:///path`) must resolve, symlinks followed and without `..`, to somewhere inside one of
+  them. Each entry is a full path to an existing folder, not `/` and not Switchboard's data
+  directory. Empty: no local repositories.
+- **Private git hosts**: your own git servers, reachable without a connection. Each entry is
+  a host name, an IP address or `*.suffix`, with no scheme, port or path. A listed host may
+  have any address, and isn't pinned. An `https://` or `ssh://` repository on any other
+  host must be on a public host.
+
+Both lists start empty. On the first start of a server with the policy, the local folders
+start as the server user's home folder instead when existing projects already used local
+repositories there. Removing an entry never changes a project: its repositories that no longer
+pass are flagged, and its chats don't start until they pass again. A `PUT` with only one of
+the two lists leaves the other as it is.
+
+```bash
+curl -X PUT http://127.0.0.1:7777/api/v1/settings/repositories \
+  -H 'Content-Type: application/json' -d '{"local_folders": ["/home/you/code"], "private_hosts": ["git.example.lan", "*.corp.example"]}'
+```
+
+<!-- source: internal/core/repopolicy.go, internal/api/api.go, clients/desktop/src/RepoPolicy.qml -->
+
 ### Web search
 
 | Field | Values | Notes |
@@ -97,7 +125,7 @@ curl -X PUT http://127.0.0.1:7777/api/v1/websearch \
 
 ## Desktop app settings
 
-These live on your computer, not on the server, so each app keeps its own. They're saved with Qt's settings file. The app sets an application name (`switchboard`) but no organization name, so on Linux Qt writes the file to `~/.config/Unknown Organization/switchboard.conf` (under `$XDG_CONFIG_HOME` if set).
+These live on your computer, not on the server, so each app keeps its own. They're saved with Qt's settings file, `~/.config/switchboard/switchboard.conf` on Linux (under `$XDG_CONFIG_HOME` if set), next to the app's choice of server. Builds before this one wrote `~/.config/Unknown Organization/switchboard.conf`: on the first start with an empty settings file, the app copies every key from there, once (see [data directory](./data-directory.md#desktop-app-files)).
 
 | Setting | Default | Where in the app | Settings key |
 |---|---|---|---|
@@ -110,7 +138,7 @@ The debug view is for debugging agents. When it's off, a chat shows what the age
 
 The app has no theme or language setting of its own. It follows Omarchy: colours come from `~/.local/state/omarchy/current/theme/colors.toml`, the language from the first line of `~/.config/omarchy/language` (English when there is none), and window corners from Hyprland's rounding.
 
-<!-- source: clients/desktop/src/main.cpp:27, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/Settings.qml:484-511, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
+<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/Settings.qml:484-511, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
 
 ## Project settings
 
@@ -139,6 +167,8 @@ Open **Project settings** from the gear in the project chat's header. With `sbct
 ### Repositories
 
 Each chat gets its own copy of every repository under `/work/<name>`, on its own branch `sb/<chat id>`. A repository can come from a URL or from a GitHub or GitLab connection. Leave the list empty to start from a fresh repository Switchboard creates.
+
+A URL must pass the server's [repository policy](#repository-policy): `https://` or `ssh://` on a public host or a private git host, or a local path inside a local repository folder. It's cloned without your SSH keys or saved passwords. A repository that doesn't pass (saved before the policy, or since a folder or host was removed) shows *This repository is outside the allowed folders / hosts: add it in Settings or change it* on its row, and the project's chats don't start until it passes.
 
 A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters, and can't start with a dot (names like `.opencode` or `.claude` would be read as agent configuration). `.attachments` is reserved.
 

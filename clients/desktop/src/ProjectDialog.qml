@@ -103,8 +103,10 @@ Sheet {
             required property string url
             required property string conn
             readonly property var connection: backend.connections.find(c => c.id === conn)
+            // the server's repository policy refuses it (saved before the policy, or since)
+            readonly property string problem: dlg.editing ? ((dlg.p.repo_problems || {})[rname] || "") : ""
             Layout.fillWidth: true
-            implicitHeight: 48
+            implicitHeight: Math.max(48, repoCol.implicitHeight + 16)
             radius: Math.max(Ui.radius, 10)
             color: Ui.surface
             border.color: Ui.line
@@ -123,9 +125,18 @@ Sheet {
                     HoverHandler { id: badgeHover }
                 }
                 Column {
+                    id: repoCol
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text { textFormat: Text.PlainText; width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
+                    Row {
+                        visible: problem !== ""
+                        width: parent.width
+                        spacing: 6
+                        topPadding: 3
+                        Icon { name: "triangle-alert"; size: 12; color: Ui.warn; y: 5 }
+                        Text { textFormat: Text.PlainText; width: parent.width - 18; text: problem; color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+                    }
                 }
                 IconButton { icon: "x"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
             }

@@ -3,8 +3,9 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings: model providers, Git connections (GitHub App, GitLab token), usage, the server
-// this app uses (its version, and changing it), and the machines chats run on.
+// Settings: model providers, Git connections (GitHub App, GitLab token) and the repository
+// policy, usage, the server this app uses (its version, and changing it), and the machines
+// chats run on.
 Sheet {
     id: dlg
     title: qsTr("Settings")
@@ -41,7 +42,7 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); if (i === 7) webSearchPane.load(); open() }
+    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 1) repoPolicy.load(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); if (i === 7) webSearchPane.load(); open() }
     // archived chats are deleted on their own after this many days (0: never)
     property int retention: 0
     readonly property var retentionDays: [0, 7, 14, 30, 90]
@@ -93,7 +94,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention(); if (index === 7) webSearchPane.load() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 1) repoPolicy.load(); if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention(); if (index === 7) webSearchPane.load() } }
             }
         }
     }
@@ -616,6 +617,11 @@ Sheet {
 
     // ===== Git connections =====
     GitConnections {
+        visible: dlg.tab === 1
+        Layout.fillWidth: true
+    }
+    RepoPolicy { // what repository addresses may name
+        id: repoPolicy
         visible: dlg.tab === 1
         Layout.fillWidth: true
     }
