@@ -171,7 +171,10 @@ func runMachine() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	a := &machine.Agent{Server: os.Getenv("SB_SERVER"), Token: os.Getenv("SB_TOKEN"), DataDir: *data, RunDir: *run}
-	if err := a.Run(ctx); err != nil {
+	if err := a.Run(ctx); errors.Is(err, machine.ErrRemoved) {
+		log.Print(err)
+		os.Exit(3) // the service doesn't restart on 3
+	} else if err != nil {
 		log.Fatal(err)
 	}
 }

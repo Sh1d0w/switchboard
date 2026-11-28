@@ -88,7 +88,8 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		if !isOwner(r) {
 			return errOwnerOnly
 		}
-		if err := a.e.RemoveMachine(r.PathValue("id")); err != nil {
+		// ?force=1: now, without waiting for its chats (its token stops working at once)
+		if err := a.e.RemoveMachine(r.PathValue("id"), r.URL.Query().Get("force") == "1"); err != nil {
 			return err
 		}
 		a.e.Emit("", "", "machines", nil, true)

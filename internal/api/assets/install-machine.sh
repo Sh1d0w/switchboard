@@ -40,6 +40,8 @@ EnvironmentFile=$CONF/env
 ExecStart=$BIN/switchboardd machine
 Restart=always
 RestartSec=5
+# 3: removed from the pool
+RestartPreventExitStatus=3
 
 [Install]
 WantedBy=default.target

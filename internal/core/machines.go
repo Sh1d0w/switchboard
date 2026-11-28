@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -32,14 +33,14 @@ const (
 // MachineCommand is work for a machine.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | config | memory | policy
+	Type    string          `json:"type"` // start | stop | forget | config | memory | policy
 	Payload json.RawMessage `json:"payload"`
+	expires time.Time       // not delivered by then: dropped
 }
 
 type commandResult struct {
-	OK     bool            `json:"ok"`
-	Error  string          `json:"error,omitempty"`
-	Result json.RawMessage `json:"result,omitempty"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
 }
 
 // machineConn is what the control plane knows of a connected machine.
@@ -63,27 +64,49 @@ func (c *machineConn) online() bool {
 	return time.Since(c.lastPoll) < machineOffline
 }
 
+// isRunning: the machine is online and reported the chat's container running.
 func (c *machineConn) isRunning(threadID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.running[threadID]
+	return time.Since(c.lastPoll) < machineOffline && c.running[threadID]
 }
 
-// command sends work to a machine and, unless ctx is nil, waits for its result.
-func (e *Engine) command(ctx context.Context, machineID, typ string, payload any) (json.RawMessage, error) {
+// take hands the queued, unexpired commands to a poll.
+func (c *machineConn) take() []MachineCommand {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []MachineCommand
+	for _, cmd := range c.queue {
+		if time.Now().Before(cmd.expires) {
+			out = append(out, cmd)
+		}
+	}
+	c.queue = nil
+	return out
+}
+
+// command sends work to a machine and, unless ctx is nil, waits for its result. A command
+// not picked up in time (by ctx's end, or two minutes without one) is withdrawn, and a
+// machine that goes offline fails its waiters. A command lost on the way heals with the
+// machine's next poll (reconcileMachine).
+func (e *Engine) command(ctx context.Context, machineID, typ string, payload any) error {
 	b, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
-	cmd := MachineCommand{ID: hex.EncodeToString(id), Type: typ, Payload: b}
+	cmd := MachineCommand{ID: hex.EncodeToString(id), Type: typ, Payload: b, expires: time.Now().Add(2 * time.Minute)}
+	if ctx != nil {
+		if d, ok := ctx.Deadline(); ok {
+			cmd.expires = d
+		}
+	}
 	c := e.conn(machineID)
-	var wait chan commandResult
+	wait := make(chan commandResult, 1)
 	c.mu.Lock()
 	c.queue = append(c.queue, cmd)
 	if ctx != nil {
-		wait = make(chan commandResult, 1)
 		c.waiters[cmd.ID] = wait
 	}
 	c.mu.Unlock()
@@ -92,22 +115,68 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 	default:
 	}
 	if ctx == nil {
-		return nil, nil
+		return nil
 	}
 	defer func() {
 		c.mu.Lock()
 		delete(c.waiters, cmd.ID)
+		c.queue = slices.DeleteFunc(c.queue, func(q MachineCommand) bool { return q.ID == cmd.ID })
 		c.mu.Unlock()
 	}()
-	select {
-	case r := <-wait:
-		if !r.OK {
-			return nil, errors.New(r.Error)
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case r := <-wait:
+			if !r.OK {
+				return errors.New(r.Error)
+			}
+			return nil
+		case <-tick.C:
+			if !c.online() {
+				return fmt.Errorf("the machine went offline")
+			}
+		case <-ctx.Done():
+			return fmt.Errorf("the machine didn't answer: %w", ctx.Err())
 		}
-		return r.Result, nil
-	case <-ctx.Done():
-		return nil, fmt.Errorf("the machine didn't answer: %w", ctx.Err())
 	}
+}
+
+// reconcileMachine squares what a machine says it runs with what this control plane knows:
+// a chat placed there that has no runtime here (either side restarted) is taken back, and
+// anything else is stopped (a late start, a chat that moved on).
+func (e *Engine) reconcileMachine(m *store.Machine, running []string) {
+	for _, id := range running {
+		if rt := e.liveRuntime(id); rt != nil {
+			if rt.machine != m.ID {
+				_ = e.command(nil, m.ID, "stop", map[string]string{"thread_id": id})
+			}
+			continue
+		}
+		t, err := e.st.Thread(id)
+		if err != nil || t.MachineID != m.ID {
+			_ = e.command(nil, m.ID, "stop", map[string]string{"thread_id": id})
+			continue
+		}
+		rt, err := e.runtimeOn(id, m.ID)
+		if err != nil {
+			continue
+		}
+		rt.mu.Lock()
+		rt.started = time.Now()
+		rt.mu.Unlock()
+		if t.Status == "stopped" {
+			e.setStatus(t, "idle")
+		}
+		if p, err := e.st.Project(t.ProjectID); err == nil { // its policy may have changed meanwhile
+			_ = e.command(nil, m.ID, "policy", policyPayload(p))
+		}
+		log.Printf("machine %s: chat %s carries on", m.Name, id)
+	}
+}
+
+func policyPayload(p *store.Project) map[string]any {
+	return map[string]any{"project_id": p.ID, "policy": NetPolicy{Network: p.Network, Allow: p.Allow}}
 }
 
 // ---------- the pool ----------
@@ -159,16 +228,27 @@ func (e *Engine) machineLoad(id string) int {
 	return n
 }
 
-// placeChat picks the machine a chat's container starts on: where it ran before if that
-// machine can still take it, otherwise the least loaded (relative to its capacity) of the
-// active, online machines that have the project's labels.
+// homeMachine is where a chat's workspace and agent session are: where it last ran (chats
+// from before machines existed ran here).
+func (e *Engine) homeMachine(t *store.Thread) string {
+	if t.MachineID == "" && exists(filepath.Join(e.threadDir(t.ID), "work")) {
+		return store.LocalMachine
+	}
+	return t.MachineID
+}
+
+// placeChat picks the machine a chat's container starts on. A chat stays on its home
+// machine (its uncommitted work and agent session are there) unless that machine is
+// draining or gone, or no longer has the project's labels; it waits for an offline home
+// machine rather than leave its work behind. Otherwise: the least loaded (relative to
+// capacity) active, online machine with the project's labels.
 func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 	ms, err := e.st.Machines()
 	if err != nil {
 		return "", err
 	}
-	eligible := func(m store.Machine) bool {
-		if m.State != "active" || !e.machineOnline(m.ID) {
+	fits := func(m store.Machine) bool {
+		if m.State != "active" {
 			return false
 		}
 		for _, l := range p.MachineLabels {
@@ -178,13 +258,20 @@ func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 		}
 		return true
 	}
+	home := e.homeMachine(t)
 	best, bestScore := "", 0.0
 	for _, m := range ms {
-		if !eligible(m) {
+		if !fits(m) {
 			continue
 		}
-		if m.ID == t.MachineID { // stay where its home directory (agent session) is
+		if m.ID == home {
+			if !e.machineOnline(m.ID) && !e.awaitMachine(m.ID, time.Minute) {
+				return "", fmt.Errorf("its machine (%s) is offline: the chat continues when it's back, or drain that machine in Settings → Machines to move the chat (its uncommitted work stays behind)", m.Name)
+			}
 			return m.ID, nil
+		}
+		if !e.machineOnline(m.ID) {
+			continue
 		}
 		score := float64(e.machineLoad(m.ID)) / float64(max(1, m.Capacity))
 		if best == "" || score < bestScore || (score == bestScore && m.ID == store.LocalMachine) {
@@ -198,6 +285,17 @@ func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 		return "", fmt.Errorf("no machine is available to run this chat")
 	}
 	return best, nil
+}
+
+// awaitMachine waits a while for a machine to come online (it reconnects within seconds
+// after either side restarts).
+func (e *Engine) awaitMachine(id string, d time.Duration) bool {
+	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(time.Second) {
+		if e.machineOnline(id) {
+			return true
+		}
+	}
+	return false
 }
 
 // CreateMachine adds a machine to the pool and returns the token it connects with.
@@ -239,10 +337,11 @@ func (e *Engine) UpdateMachine(m *store.Machine) error {
 	return nil
 }
 
-// RemoveMachine drains a machine: it takes no new chats, its running turns finish, and it
-// leaves the pool once nothing runs there (reapMachines). Its chats continue elsewhere
-// with their next message; their work is already here.
-func (e *Engine) RemoveMachine(id string) error {
+// RemoveMachine drains a machine: it takes no new chats, its running turns finish (its idle
+// chats stop at once), and it leaves the pool once nothing runs there (reapMachines). Its
+// chats continue elsewhere with their next message, from their branches. force removes it
+// now: its token stops working and its chats stop here at once.
+func (e *Engine) RemoveMachine(id string, force bool) error {
 	if id == store.LocalMachine {
 		return fmt.Errorf("this machine can be drained but not removed")
 	}
@@ -254,8 +353,32 @@ func (e *Engine) RemoveMachine(id string) error {
 	if err := e.st.UpdateMachine(m); err != nil {
 		return err
 	}
-	return e.st.SetSetting("remove_machine:"+id, "1")
+	if err := e.st.SetSetting("remove_machine:"+id, "1"); err != nil {
+		return err
+	}
+	if force {
+		e.mu.Lock()
+		var ids []string
+		for tid, rt := range e.rts {
+			if rt.machine == id {
+				ids = append(ids, tid)
+			}
+		}
+		e.mu.Unlock()
+		for _, tid := range ids {
+			e.StopContainer(tid)
+			if t, err := e.st.Thread(tid); err == nil && t.Status != "done" {
+				e.setStatus(t, "stopped")
+			}
+			_ = e.st.RequeueMail(tid)
+		}
+	}
+	e.reapMachines()
+	return nil
 }
+
+// removing: the machine leaves the pool once its chats are done.
+func (e *Engine) removing(id string) bool { return e.st.Setting("remove_machine:"+id) == "1" }
 
 // reapMachines removes drained machines marked for removal once nothing runs on them.
 func (e *Engine) reapMachines() {
@@ -264,7 +387,7 @@ func (e *Engine) reapMachines() {
 		return
 	}
 	for _, m := range ms {
-		if m.State == "draining" && e.st.Setting("remove_machine:"+m.ID) == "1" && e.machineLoad(m.ID) == 0 {
+		if m.State == "draining" && e.removing(m.ID) && e.machineLoad(m.ID) == 0 {
 			_ = e.st.DeleteMachine(m.ID)
 			_ = e.st.SetSetting("remove_machine:"+m.ID, "")
 			e.machineConns.Delete(m.ID)
@@ -282,7 +405,8 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if !e.machineOnline(t.MachineID) {
 		return fmt.Errorf("its machine is offline")
 	}
-	if _, err := e.runtimeOn(t.ID, t.MachineID); err != nil {
+	rt, err := e.runtimeOn(t.ID, t.MachineID)
+	if err != nil {
 		return err
 	}
 	if err := e.ensureMirrors(p); err != nil { // the source of truth the machine syncs from
@@ -293,43 +417,47 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID)
-	if _, err := e.command(ctx, t.MachineID, "start", spec); err != nil {
+	if err := e.command(ctx, t.MachineID, "start", spec); err != nil {
 		e.dropRuntime(t.ID)
 		return err
 	}
+	rt.mu.Lock()
+	rt.started = time.Now() // the machine reports it with its next poll
+	rt.mu.Unlock()
 	c := e.conn(t.MachineID)
 	c.mu.Lock()
-	c.running[t.ID] = true // until its next poll says otherwise
+	c.running[t.ID] = true
 	c.mu.Unlock()
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "machine": t.MachineID}, false)
 	return nil
 }
 
-// pushToMachines sends a command to every machine running a chat of the project.
-func (e *Engine) pushToMachines(projectID, typ string, payload func(threadID string) any) {
+// pushToMachines sends a project's command once to each machine running its chats.
+func (e *Engine) pushToMachines(projectID, typ string, payload any) {
 	e.mu.Lock()
-	var targets [][2]string
+	targets := map[string][]string{} // machine -> its chats
 	for id, rt := range e.rts {
 		if rt.machine != store.LocalMachine {
-			targets = append(targets, [2]string{id, rt.machine})
+			targets[rt.machine] = append(targets[rt.machine], id)
 		}
 	}
 	e.mu.Unlock()
-	for _, x := range targets {
-		if t, err := e.st.Thread(x[0]); err == nil && t.ProjectID == projectID {
-			_, _ = e.command(nil, x[1], typ, payload(x[0]))
+	for machine, ids := range targets {
+		for _, id := range ids {
+			if t, err := e.st.Thread(id); err == nil && t.ProjectID == projectID {
+				_ = e.command(nil, machine, typ, payload)
+				break
+			}
 		}
 	}
 }
 
 // memoryChanged refreshes the memory copy of machines running the project's chats.
 func (e *Engine) memoryChanged(projectID string) {
-	e.pushToMachines(projectID, "memory", func(string) any { return map[string]string{"project_id": projectID} })
+	e.pushToMachines(projectID, "memory", map[string]string{"project_id": projectID})
 }
 
 // ProjectUpdated passes a project's new network policy to machines running its chats.
 func (e *Engine) ProjectUpdated(p *store.Project) {
-	e.pushToMachines(p.ID, "policy", func(string) any {
-		return map[string]any{"project_id": p.ID, "policy": NetPolicy{Network: p.Network, Allow: p.Allow}}
-	})
+	e.pushToMachines(p.ID, "policy", policyPayload(p))
 }

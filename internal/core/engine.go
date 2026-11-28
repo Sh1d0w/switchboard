@@ -52,7 +52,8 @@ type Engine struct {
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
-	for _, d := range []string{cfg.DataDir, cfg.RunDir, filepath.Join(cfg.DataDir, "blobs"), filepath.Join(cfg.DataDir, "projects"), filepath.Join(cfg.DataDir, "threads")} {
+	_ = os.RemoveAll(filepath.Join(cfg.DataDir, "tmp")) // bundles left by a crash
+	for _, d := range []string{cfg.DataDir, cfg.RunDir, filepath.Join(cfg.DataDir, "blobs"), filepath.Join(cfg.DataDir, "projects"), filepath.Join(cfg.DataDir, "threads"), filepath.Join(cfg.DataDir, "tmp")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}

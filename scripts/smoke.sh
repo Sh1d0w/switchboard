@@ -48,17 +48,24 @@ inspect() {
 log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'); grep -qiE "$2" <<<"$out"; }
 
 ( cd "$ROOT" && go build -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
-"$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" -repo "$ROOT" >"$WORK/daemon.log" 2>&1 &
-DPID=$!
-for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
+# the daemon runs its built-in runner and base image (as an installed one does)
+start_daemon() {
+  "$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
+  DPID=$!
+  for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
+}
+start_machine() {
+  SB_SERVER="$SB_ADDR" SB_TOKEN="$MTOK" "$ROOT/bin/switchboardd" machine -data "$WORK/machine" -run "$RUN-m" >>"$WORK/machine.log" 2>&1 &
+  MPID=$!
+}
+start_daemon
 
 if [ "${SMOKE_MACHINE:-}" = 1 ]; then
   step "0. Machines: a second machine joins and this one drains"
   TOK=$(cat "$XDG_DATA_HOME/switchboard/token")
   MTOK=$(curl -s -X POST -H "Authorization: Bearer $TOK" -d '{"name":"smoke-machine","capacity":4}' "$SB_ADDR/api/v1/machines" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])')
   curl -s -X PATCH -H "Authorization: Bearer $TOK" -d '{"state":"draining"}' "$SB_ADDR/api/v1/machines/local" >/dev/null
-  SB_SERVER="$SB_ADDR" SB_TOKEN="$MTOK" "$ROOT/bin/switchboardd" machine -data "$WORK/machine" -run "$RUN-m" >"$WORK/machine.log" 2>&1 &
-  MPID=$!
+  start_machine
   for _ in $(seq 50); do grep -q "connected to" "$WORK/machine.log" && break; sleep 0.2; done
   grep -q "connected to" "$WORK/machine.log" && ok "machine connected" || bad "machine connected" "$(tail -2 "$WORK/machine.log")"
 fi
@@ -77,6 +84,10 @@ go version
 EOF
 PROJ=$("$SB" project create smoke-calc --bootstrap-file "$WORK/bootstrap.sh" --env SMOKE_VAR=hello-from-env)
 "$SB" project secret "$PROJ" SMOKE_SECRET s3cr3t-smoke-value-91 --scope chat
+# a start hook proves it saw its start-only secret (a hash, not the value)
+echo 'printf "%s" "$SMOKE_START" | sha256sum | cut -c1-16 > "$HOME/start-proof"' >"$WORK/hook.sh"
+"$SB" project set "$PROJ" --start-hook-file "$WORK/hook.sh" >/dev/null
+"$SB" project secret "$PROJ" SMOKE_START st4rt-only-value-42 --scope start
 "$SB" project build "$PROJ" >"$WORK/build1.log" 2>&1 && grep -q "ready" "$WORK/build1.log" && ok "image built" || bad "image built" "$(tail -3 "$WORK/build1.log")"
 T0=$(date +%s%N); "$SB" project build "$PROJ" >"$WORK/build2.log" 2>&1; T1=$(date +%s%N)
 MS=$(( (T1 - T0) / 1000000 ))
@@ -92,11 +103,28 @@ grep -rqi "table" "$XDG_DATA_HOME/switchboard/projects/$PROJ/memory" --include='
 docker exec "sb-$C1" printenv SMOKE_VAR 2>/dev/null | grep -q "hello-from-env" && ok "project variable reached the container" || bad "env var in container"
 docker exec "sb-$C1" printenv SMOKE_SECRET 2>/dev/null | grep -q "s3cr3t-smoke-value-91" && ok "chat-scope secret reached the container" || bad "secret in container"
 if log_has "$C1" "s3cr3t-smoke-value-91"; then bad "secret never appears raw in the transcript"; else ok "secret never appears raw in the transcript"; fi
+WANT=$(printf '%s' st4rt-only-value-42 | sha256sum | cut -c1-16)
+[ "$(docker exec "sb-$C1" cat /home/sb/start-proof 2>/dev/null)" = "$WANT" ] && ok "start hook saw its start-only secret" || bad "start secret in the hook"
+LEFT=$(docker exec "sb-$C1" sh -c 'ls -A /sb/secrets; printenv SMOKE_START' 2>/dev/null)
+[ -z "$LEFT" ] && ok "start secret gone before the agent ran" || bad "start secret outlived the hook" "$LEFT"
 
 step "4. Memory persists into a brand-new chat"
 timeout 300 "$SB" chat new "$PROJ" --wait "Without looking at code: what testing convention does this project use? One sentence." >"$WORK/chat2.log" 2>&1
 C2=$(head -1 "$WORK/chat2.log")
 log_has "$C2" "table" && ok "new chat knows the convention from memory" || bad "memory in new chat"
+
+if [ "${SMOKE_MACHINE:-}" = 1 ]; then
+  step "4b. Restarts: the machine agent, then the control plane; the chat's container carries on"
+  CID=$(docker inspect -f '{{.Id}}' "sb-$C2" 2>/dev/null)
+  kill "$MPID"; wait "$MPID" 2>/dev/null; start_machine
+  timeout 300 "$SB" send "$C2" --wait "Reply with exactly: AFTER-AGENT-RESTART" >"$WORK/r1.log" 2>&1
+  log_has "$C2" "AFTER-AGENT-RESTART" && [ "$(docker inspect -f '{{.Id}}' "sb-$C2" 2>/dev/null)" = "$CID" ] \
+    && ok "same container answers after the agent restarted" || bad "after agent restart" "$(tail -3 "$WORK/r1.log")"
+  kill "$DPID"; wait "$DPID" 2>/dev/null; start_daemon
+  timeout 300 "$SB" send "$C2" --wait "Reply with exactly: AFTER-PLANE-RESTART" >"$WORK/r2.log" 2>&1
+  log_has "$C2" "AFTER-PLANE-RESTART" && [ "$(docker inspect -f '{{.Id}}' "sb-$C2" 2>/dev/null)" = "$CID" ] \
+    && ok "same container answers after the control plane restarted" || bad "after control plane restart" "$(tail -3 "$WORK/r2.log")"
+fi
 
 step "5. Orchestrator: two helpers in parallel, reports, merge, artifact, todos"
 timeout 1200 "$SB" chat new "$PROJ" --orchestrator --wait "The calc module is on branch sb/$C1. Fetch and merge origin/sb/$C1 into your branch first. Then use two helpers in parallel: one adds Mul, one adds Div (returns an error on divide by zero), each with table-driven tests. Wait for both reports, merge their branches, run go test, commit, and write a short plan artifact describing the work." >"$WORK/orch.log" 2>&1

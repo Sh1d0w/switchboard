@@ -33,7 +33,7 @@ const usage = `sbctl — Switchboard from the terminal
 
   sbctl device add <name> | list | rm <id>           other desktops and phones (on the server)
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
-  sbctl machine list | drain <id> | resume <id> | rm <id>  (rm: drains first, then removes)
+  sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
   sbctl schedule list <project> | run <id> | rm <id>
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
@@ -946,7 +946,7 @@ func printJSON(v any) {
 	fmt.Println(string(b))
 }
 
-const machineUsage = "usage: sbctl machine add <name> [--label L]... [--capacity N] | list | drain <id> | resume <id> | rm <id>"
+const machineUsage = "usage: sbctl machine add <name> [--label L]... [--capacity N] | list | drain <id> | resume <id> | rm <id> [--now]"
 
 func machineCmd(args []string) error {
 	if len(args) == 0 {
@@ -1001,13 +1001,22 @@ func machineCmd(args []string) error {
 		state := map[string]string{"drain": "draining", "resume": "active"}[args[0]]
 		return call("PATCH", "/machines/"+args[1], map[string]string{"state": state}, nil)
 	case "rm":
-		if err := need(args[1:], 1, "machine rm <id>"); err != nil {
+		if err := need(args[1:], 1, "machine rm <id> [--now]"); err != nil {
 			return err
 		}
-		if err := call("DELETE", "/machines/"+args[1], nil, nil); err != nil {
+		now := len(args) > 2 && args[2] == "--now"
+		path := "/machines/" + args[1]
+		if now {
+			path += "?force=1"
+		}
+		if err := call("DELETE", path, nil, nil); err != nil {
 			return err
 		}
-		fmt.Println("draining: it takes no new chats and is removed once its running ones finish")
+		if now {
+			fmt.Println("removed: its chats stopped and its token no longer works")
+		} else {
+			fmt.Println("draining: it takes no new chats and is removed once its running ones finish")
+		}
 		return nil
 	}
 	return fmt.Errorf(machineUsage)

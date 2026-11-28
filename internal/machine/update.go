@@ -1,7 +1,9 @@
 package machine
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
@@ -36,9 +38,14 @@ func (a *Agent) update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("can't update %s: %v", exe, err)
 	}
-	_, err = io.Copy(f, resp.Body)
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && bytes.Equal(h.Sum(nil), fileHash(exe)) {
+		// the control plane serves this very binary, yet says the versions differ
+		err = fmt.Errorf("the control plane's binary is this one; restart the control plane")
 	}
 	if err == nil {
 		err = os.Rename(tmp, exe)
@@ -49,4 +56,17 @@ func (a *Agent) update(ctx context.Context) error {
 	}
 	log.Printf("updated to the control plane's version; restarting")
 	return syscall.Exec(exe, os.Args, os.Environ())
+}
+
+func fileHash(path string) []byte {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil
+	}
+	return h.Sum(nil)
 }
