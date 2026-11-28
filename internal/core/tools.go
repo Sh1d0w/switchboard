@@ -357,6 +357,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "web_search":
 		return e.webSearchTool(ctx, t, a)
 
+	case "review_reply": // (review.go)
+		return e.reviewReply(t, raw)
+
 	case "ask_user":
 		q, ask, err := parseAsk(raw)
 		if err != nil {

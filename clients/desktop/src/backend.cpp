@@ -799,32 +799,48 @@ void Backend::rebuildTree() {
         const QString pid = p.value("id").toString();
         const QString mainId = mainOf(pid);
         const QVariantMap main = m_threads.value(mainId).toMap();
-        QList<QVariantMap> active, archived;
-        std::function<void(const QString &, int, bool)> walk = [&](const QString &id, int depth, bool underArchived) {
-            for (QVariantMap c : kids.value(id)) {
-                const QString st = stateOf(c, attention.value(c.value("id").toString()));
-                const bool busy = st == "working" || st == "needs";
-                const bool inArchive = (underArchived || c.value("archived").toBool()) && !busy;
-                c.insert("depth", depth);
-                (inArchive ? archived : active).append(c);
-                walk(c.value("id").toString(), depth + 1, inArchive);
-            }
+        // active: the main chat's helpers; others: the project's other top-level chats (made
+        // through the API or sbctl, shown muted after the helpers), each with its helpers
+        QList<QVariantMap> active, others, archived;
+        auto place = [&](QVariantMap c, int depth, bool underArchived, QList<QVariantMap> &into) {
+            const QString st = stateOf(c, attention.value(c.value("id").toString()));
+            const bool busy = st == "working" || st == "needs";
+            const bool inArchive = (underArchived || c.value("archived").toBool()) && !busy;
+            c.insert("depth", depth);
+            (inArchive ? archived : into).append(c);
+            return inArchive;
+        };
+        std::function<void(const QString &, int, bool, QList<QVariantMap> &)> walk = [&](const QString &id, int depth, bool underArchived, QList<QVariantMap> &into) {
+            for (const QVariantMap &c : kids.value(id))
+                walk(c.value("id").toString(), depth + 1, place(c, depth, underArchived, into), into);
         };
         if (!mainId.isEmpty())
-            walk(mainId, 1, false);
+            walk(mainId, 1, false, active);
+        QList<QVariantMap> tops;
+        for (const auto &v : std::as_const(m_threads)) {
+            const QVariantMap t = v.toMap();
+            if (t.value("project_id") == pid && t.value("parent_id").toString().isEmpty() && t.value("id") != mainId)
+                tops.append(t);
+        }
+        std::sort(tops.begin(), tops.end(), [](const QVariantMap &a, const QVariantMap &b) {
+            return a.value("created").toLongLong() < b.value("created").toLongLong();
+        });
+        for (const auto &t : std::as_const(tops))
+            walk(t.value("id").toString(), 2, place(t, 1, false, others), others);
         int working = 0, needs = attention.value(mainId);
         const QString mainState = stateOf(main, attention.value(mainId));
         if (mainState == "working")
             working++;
-        for (const auto &c : active) {
-            const QString st = stateOf(c, attention.value(c.value("id").toString()));
-            working += st == "working";
-            needs += attention.value(c.value("id").toString());
-        }
+        for (const auto *list : {&active, &others})
+            for (const auto &c : *list) {
+                const QString st = stateOf(c, attention.value(c.value("id").toString()));
+                working += st == "working";
+                needs += attention.value(c.value("id").toString());
+            }
         const bool expanded = !m_collapsed.contains(pid);
         rows.append(QVariantMap{{"key", "p:" + pid}, {"rowType", "project"}, {"projectId", pid}, {"threadId", mainId},
                                 {"title", p.value("name")}, {"agentState", mainState}, {"working", working}, {"attention", needs},
-                                {"count", active.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
+                                {"count", active.size() + others.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
         if (!expanded)
             continue;
         // what deleting a chat takes with it: its helpers (theirs too), and a workspace that
@@ -848,8 +864,9 @@ void Backend::rebuildTree() {
                                {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
                                {"helpers", helpers(id)}, {"unsaved", unsaved}};
         };
-        for (const auto &c : active)
-            rows.append(agentRow(c, "agent"));
+        for (const auto *list : {&active, &others})
+            for (const auto &c : *list)
+                rows.append(agentRow(c, "agent"));
         if (archived.isEmpty())
             continue;
         const bool open = m_archiveOpen.contains(pid);
@@ -1589,6 +1606,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
 
+    if (type.startsWith(QLatin1String("review_")) || (type == "user_message" && (p.contains("review") || p.contains("reply_to"))))
+        emit reviewEvent(tid, type);
     if (type == "machines") {
         loadMachines();
         return;

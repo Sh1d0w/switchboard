@@ -48,7 +48,7 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
-            approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC
+            approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
     }
 
@@ -72,10 +72,18 @@ Item {
                     maxWidth: msg.colW * 0.82
                     onOpenImage: (url) => msg.openImage(url)
                 }
+                ReviewCard { // a code review (it shows its own message), or the comment a reply is on
+                    anchors.right: parent.right
+                    visible: review !== null || replyTo !== null
+                    review: (msg.meta && msg.meta.review) || null
+                    replyTo: (msg.meta && msg.meta.reply_to) || null
+                    text: msg.text
+                    maxWidth: msg.colW * 0.82
+                }
                 Rectangle {
                     id: bubble
                     anchors.right: parent.right
-                    visible: msg.text !== ""
+                    visible: msg.text !== "" && !(msg.meta && msg.meta.review)
                     width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, msg.colW * 0.82)
                     height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
                     radius: Math.max(Ui.radius, 16)
@@ -95,6 +103,13 @@ Item {
                         selectionColor: Ui.selection
                     }
                 }
+                Row { // it reached the busy agent with a tool result (live only: not stored)
+                    anchors.right: parent.right
+                    visible: msg.meta.delivered === true
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 11; color: Ui.muted }
+                    Text { textFormat: Text.PlainText; text: qsTr("Reached the agent mid-task"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                }
             }
             // copy the message: shown on hover, beside the bubble
             HoverHandler { id: userHover }
@@ -108,6 +123,12 @@ Item {
                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
             }
         }
+    }
+
+    // ---- the agent answered a review comment ----
+    Component {
+        id: reviewReplyC
+        ReviewReplyCard { meta: msg.meta; text: msg.text }
     }
 
     // ---- assistant (markdown with code blocks, streams with a caret) ----

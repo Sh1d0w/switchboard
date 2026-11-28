@@ -2,7 +2,8 @@
 
 A walk through everything the app does, in the order you'd use it. Each step says what you
 should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
-`scripts/smoke.sh` (26 checks against a real model, including real pushes).
+`scripts/smoke.sh` (32 checks against a real model, including real pushes; 36 with
+`SMOKE_MACHINE=1`, which adds a second machine).
 
 ## 0. Start
 
@@ -109,6 +110,28 @@ from the GitLab list.
   editable copy that replaces the built-in one (marked on both); create, edit, delete your own.
 - **An agent saving a skill:** ask "save this as a skill called lint": an approval card shows the
   whole skill; nothing is saved until you press **Save skill**.
+
+## 4d. Code review on the diff
+
+Open a chat that committed something (a helper is the usual case) and open **Changes**.
+
+1. Hover a line: a blue comment button appears next to its number. Click it, or press on a
+   line number and drag over several, to open a comment box under the last line. With the
+   diff focused, the keys work too: Up/Down move a line cursor, Shift+Up/Down select lines,
+   Enter or C comments, N/P jump between comments, Esc clears.
+2. Write (Markdown; the eye icon previews it). **Ctrl+Enter** adds it to your review,
+   **Ctrl+Shift+Enter** sends just this comment now, **Esc** cancels (twice when it has text).
+3. Drafts show as amber threads and gather in a bar at the bottom: "2 comments in your review",
+   an optional overall message, **Send review** (Ctrl+Enter in the message) and **Discard**.
+   They're kept on the server: close the panel or switch chats and they're still there.
+4. After sending, the chat shows a **Code review** card; its file:line chips open Changes at
+   that line. The agent amends, commits and answers each comment: the reply shows in the
+   thread and as a "Replied on" row in the chat. Resolved threads fold to one line.
+5. On a thread: **Reply** (goes to the agent, which answers there), **Resolve** / **Reopen**.
+   When the agent changes the commented lines, the comment moves with its code, or lands in
+   **Outdated comments** at the end of the file, with the code it was about.
+6. In a helper's chat, the coordinator hears one line ("the user sent 2 review comments to your
+   helper … on greet.py"), not the code.
 
 ## 5. Helpers in parallel
 

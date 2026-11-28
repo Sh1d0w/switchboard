@@ -10,6 +10,7 @@
 #include "chatmodel.h"
 #include "clipboard.h"
 #include "highlighter.h"
+#include "diffmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
 #include "loopbackauth.h"
@@ -25,6 +26,10 @@
 #include <QSignalSpy>
 #include <QJSValue>
 #include <QQmlContext>
+#include <QQmlExpression>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -261,6 +266,293 @@ private slots:
         QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
     }
 
+    // A file's diff as rows with both line numbers, and the anchors review comments use.
+    void diffModelNumbersLinesAndAnchors() {
+        DiffModel m;
+        QSignalSpy reset(&m, &DiffModel::aboutToReset);
+        m.setPatch("@@ -1,4 +1,4 @@ func main\n ctx1\n-old2\n-old3\n+new2\n+new3\n ctx4\n@@ -20,2 +20,3 @@\n c20\n+n21\n c21\n\\ No newline at end of file");
+        QCOMPARE(reset.count(), 1);
+        const auto &r = m.items();
+        QCOMPARE(r.size(), 12);
+        QCOMPARE(r[0].kind, QString("hunk"));
+        QCOMPARE(r[1].kind, QString("ctx"));
+        QCOMPARE(r[1].oldLine, 1);
+        QCOMPARE(r[1].newLine, 1);
+        QCOMPARE(r[2].kind, QString("del"));
+        QCOMPARE(r[2].oldLine, 2);
+        QCOMPARE(r[2].newLine, 0);
+        QCOMPARE(r[4].kind, QString("add"));
+        QCOMPARE(r[4].newLine, 2);
+        QCOMPARE(r[6].oldLine, 4);
+        QCOMPARE(r[6].newLine, 4);
+        QCOMPARE(r[9].newLine, 21);
+        QCOMPARE(r[10].oldLine, 21);
+        QCOMPARE(r[10].newLine, 22);
+        QCOMPARE(r[11].kind, QString("meta"));
+        QVERIFY(!m.commentable(0) && m.commentable(1) && !m.commentable(11));
+        // each side as one piece of code (for syntax colours), and where each row is in it
+        QCOMPARE(m.sideHunks("old"), QStringList({"ctx1\nold2\nold3\nctx4", "c20\nc21"}));
+        QCOMPARE(m.sideHunks("new"), QStringList({"ctx1\nnew2\nnew3\nctx4", "c20\nn21\nc21"}));
+        QCOMPARE(r[2].hunk, 0);
+        QCOMPARE(r[2].oldIndex, 1);
+        QCOMPARE(r[2].newIndex, -1);
+        QCOMPARE(r[9].hunk, 1);
+        QCOMPARE(r[9].newIndex, 1);
+        QCOMPARE(r[10].oldIndex, 1);
+        QCOMPARE(r[10].newIndex, 2);
+
+        // a range ending on added lines: the new side, deleted lines left out
+        QVariantMap a = m.anchor(1, 5);
+        QCOMPARE(a.value("side").toString(), QString("new"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nnew2\nnew3"));
+        QCOMPARE(a.value("row").toInt(), 5);
+        // dragged upwards, ending on a deleted line: the old side
+        a = m.anchor(3, 1);
+        QCOMPARE(a.value("side").toString(), QString("old"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nold2\nold3"));
+        // across two hunks: the lines that follow on from the last one
+        a = m.anchor(5, 9);
+        QCOMPARE(a.value("line_start").toInt(), 20);
+        QCOMPARE(a.value("line_end").toInt(), 21);
+        QCOMPARE(a.value("snippet").toString(), QString("c20\nn21"));
+        // a hunk header alone takes no comment; one ending on it uses the line before
+        QVERIFY(m.anchor(0, 0).isEmpty());
+        QCOMPARE(m.anchor(6, 7).value("line_end").toInt(), 4);
+        QCOMPARE(m.rowFor("new", 21), 9);
+        QCOMPARE(m.rowFor("old", 3), 3);
+        QCOMPARE(m.rowFor("new", 99), -1);
+        QCOMPARE(m.nextHunk(1, 1), 7);
+        QCOMPARE(m.nextHunk(7, -1), 0);
+        m.setPatch(""); // a binary file
+        QCOMPARE(m.rows().size(), 0);
+        QVERIFY(m.anchor(0, 3).isEmpty());
+    }
+
+    // The server follows review comments by the same line numbers (internal/core patchSides):
+    // one fixture, read by both.
+    void diffModelMatchesTheServersFixture() {
+        QFile f(QStringLiteral(REPO_ROOT "/internal/core/testdata/diff-lines.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject fx = QJsonDocument::fromJson(f.readAll()).object();
+        const QVector<DiffModel::Row> rows = DiffModel::parse(fx.value("patch").toString());
+        QList<QJsonArray> code;
+        for (const auto &r : rows)
+            if (r.kind == "ctx" || r.kind == "add" || r.kind == "del")
+                code.append(QJsonArray{r.oldLine, r.newLine, r.text});
+        const QJsonArray want = fx.value("rows").toArray();
+        QCOMPARE(code.size(), want.size());
+        for (int i = 0; i < want.size(); ++i)
+            QCOMPARE(code[i], want[i].toArray());
+    }
+
+    // A review is a user row that carries its comments; the agent's answers are their own rows.
+    void reviewRowsInTheTranscript() {
+        ChatModel m;
+        const QVariantMap review{{"id", "rv_1"}, {"comments", QVariantList{QVariantMap{{"id", "rc_1"}, {"path", "a.go"}, {"line_start", 3}}}}};
+        m.apply(ev(1, "user_message", {{"text", "Overall fine"}, {"review", review}}));
+        m.apply(ev(2, "user_message", {{"text", "And?"}, {"reply_to", QVariantMap{{"comment", "rc_1"}, {"path", "a.go"}}}}));
+        m.apply(ev(3, "review_reply", {{"comment", "rc_1"}, {"reply", "rr_1"}, {"path", "a.go"}, {"text", "Done in abc"}, {"resolved", true}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+        QCOMPARE(m.items()[0].meta.value("review").toMap().value("id").toString(), QString("rv_1"));
+        QCOMPARE(m.items()[1].meta.value("reply_to").toMap().value("comment").toString(), QString("rc_1"));
+        QCOMPARE(m.items()[2].kind, QString("reviewreply"));
+        QCOMPARE(m.items()[2].text, QString("Done in abc"));
+        QVERIFY(m.items()[2].meta.value("resolved").toBool());
+    }
+
+    // The diff view: a drag across the gutter opens the comment box on that range; the
+    // keyboard does the same (Down, Shift+Down, Enter); Esc closes it.
+    void diffViewGutterDragAndKeys() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 500);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        dv->setProperty("repo", "app");
+        dv->setProperty("commit", QString(40, 'a'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 6);
+        auto composer = [&] { return dv->property("composer").value<QJSValue>().toVariant().toMap(); };
+        const int lineH = dv->property("lineH").toInt(), gutter = dv->property("gutterW").toInt();
+        // rows: hunk (taller), one, -two, +TWO, +2.5, three
+        const int hunkH = lineH + 10;
+        auto rowY = [&](int row) { return hunkH + (row - 1) * lineH + lineH / 2; };
+        // hovering a line (its code, then its "+" in the gutter) marks it
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(1)), 50); // the line numbers
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 120, rowY(1)), 50); // its code: still that line
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 8, rowY(1)), 50); // its "+"
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(2)));
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 2);
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(3)));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(3) + 3));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(4)));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(4)));
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("new"));
+        QCOMPARE(composer().value("line_start").toInt(), 2);
+        QCOMPARE(composer().value("line_end").toInt(), 3);
+        QCOMPARE(composer().value("snippet").toString(), QString("TWO\n2.5"));
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'a'));
+        QTest::keyClick(&view, Qt::Key_Escape); // (empty: closes at once)
+        QTRY_VERIFY(composer().isEmpty());
+
+        // the keyboard: cursor to "one", select down to "-two", comment
+        dv->setProperty("cursor", -1);
+        QTRY_VERIFY(dv->property("keysHere").toBool()); // the keys are the diff's again
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(dv->property("cursor").toInt(), 1);
+        QTest::keyClick(&view, Qt::Key_Down, Qt::ShiftModifier);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("old"));
+        QCOMPARE(composer().value("line_start").toInt(), 1);
+        QCOMPARE(composer().value("line_end").toInt(), 2);
+        QCOMPARE(composer().value("snippet").toString(), QString("one\ntwo"));
+
+        // typing in the box: the diff's letter keys (J, N, C…) stay out of it
+        const int cursorBefore = dv->property("cursor").toInt();
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        for (char k : QByteArray("jnpc"))
+            QTest::keyClick(&view, k);
+        QCOMPARE(dv->property("cursor").toInt(), cursorBefore);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+
+        // each file keeps its own box: away and back, the text is still there
+        dv->setProperty("file", QVariantMap{{"path", "b.go"}, {"patch", "@@ -1 +1 @@\n-x\n+y"}});
+        QTRY_VERIFY(composer().isEmpty());
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(composer().value("text").toString(), QString("jnpc"));
+        QVERIFY(dv->property("composerRow").toInt() >= 0);
+
+        // the branch moves and the box's lines changed: it waits at the end, text kept
+        dv->setProperty("commit", QString(40, 'b'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,3 @@\n uno\n-dos\n+DOS\n three"}});
+        QTRY_COMPARE(dv->property("composerRow").toInt(), -1);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+        // ... but a box whose code is still there follows the branch to the new tip
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_VERIFY(dv->property("composerRow").toInt() >= 0);
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'b'));
+    }
+
+    // A thread's reply box: clicked open, typed into, and it keeps focus and text while the
+    // comments reload (the agent replies elsewhere, a comment is resolved).
+    void reviewThreadReplyKeepsFocusAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) {
+            QQmlExpression e(qmlContext(dv), dv, code);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << e.error().toString();
+            return v;
+        };
+        const QString comments = R"([
+            {"id":"rc_1","repo":"app","path":"a.go","side":"new","line_start":1,"line_end":1,"state":"open","outdated":false,"body":"Why?","snippet":"one","commit":"c","created":1,"replies":[]},
+            {"id":"rc_2","repo":"app","path":"a.go","side":"new","line_start":2,"line_end":2,"state":"open","outdated":false,"body":"And this?","snippet":"two","commit":"c","created":1,"replies":[]}])";
+        js("Review.comments = " + comments);
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -0,0 +1,3 @@\n+one\n+two\n+three"}});
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *it) -> QQuickItem * {
+            if (it->isVisible() && it->property("text").toString() == "Reply… (goes to the agent)")
+                return it;
+            for (auto *k : it->childItems())
+                if (auto *f = find(k))
+                    return f;
+            return nullptr;
+        };
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = find(view.contentItem())) != nullptr);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, field->mapToScene(QPointF(field->width() / 2, field->height() / 2)).toPoint());
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        auto type = [&](const char *s) { for (; *s; ++s) QTest::keyClick(&view, *s); };
+        type("first ");
+        // the comments reload: the agent answered the other one, and this one's state changed
+        js(QString(comments).replace(R"("replies":[]}])", R"("replies":[{"id":"rr_1","author":"agent","body":"ok","created":2}]}])")
+               .replace(R"("state":"open")", R"("state":"replied")").prepend("Review.comments = "));
+        QTest::qWait(50);
+        type("second");
+        QCOMPARE(js("Review.note('reply:rc_1') || Review.note('reply:rc_2')").toString(), QString("first second"));
+        QVERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+    }
+
+    // A reload (the branch moved) keeps the diff at the same line of code, not the same pixels.
+    void diffViewKeepsItsLineAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) { return QQmlExpression(qmlContext(dv), dv, code).evaluate(); };
+        auto patch = [](int extra) {
+            QString p = QString("@@ -0,0 +1,%1 @@\n").arg(200 + extra);
+            for (int i = 0; i < extra; ++i)
+                p += QString("+inserted %1\n").arg(i);
+            for (int i = 1; i <= 200; ++i)
+                p += QString("+line %1\n").arg(i);
+            return p;
+        };
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(0)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 201);
+        QTest::qWait(50); // (the load's own positioning first)
+        js("list.positionViewAtIndex(120, ListView.Beginning)"); // "line 120" at the top
+        QTest::qWait(100);
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(5)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 206);
+        QTest::qWait(100);
+        QCOMPARE(js("rows[list.indexAt(10, list.contentY + 1)].text").toString(), QString("line 120"));
+    }
+
     void toolProgressUpdatesInPlace() {
         ChatModel m;
         m.setTidy(false); // the debug view: one row per call
@@ -298,6 +590,41 @@ private slots:
         m.endStreaming();
         QCOMPARE(m.items()[2].status, QString("done"));
         QVERIFY(!m.tailWorking());
+    }
+
+    // A warning is a system line; your message reaching a busy agent marks its bubble (in both
+    // views, whatever came after it); container and permission records have no row.
+    void warningsAndInterjections() {
+        ChatModel m;
+        m.apply(ev(1, "warning", {{"message", "Couldn't update app from https://example.com/app.git: timeout"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("warning"));
+        QVERIFY(m.items()[0].title.startsWith("Couldn't update app"));
+        m.apply(ev(2, "container", {{"state", "started"}}));
+        m.apply(ev(3, "permission", {{"decision", "allow"}, {"mode", "auto"}}));
+        QCOMPARE(m.rowCount(), 1);
+
+        for (const bool tidy : {true, false}) {
+            ChatModel c;
+            c.setTidy(tidy);
+            c.apply(ev(4, "user_message", {{"text", "start"}})); // started the turn
+            c.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "in_progress"}}));
+            c.apply(ev(5, "user_message", {{"text", "also this"}})); // sent while it works
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{7}}, {"kinds", QVariantList{"report"}}}));
+            QVERIFY(!c.items()[2].meta.value("delivered").toBool()); // another agent's message
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
+            c.apply(ev(6, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "completed"}}));
+            QCOMPARE(c.rowCount(), 3); // no row of its own
+            QVERIFY(c.items()[2].meta.value("delivered").toBool());
+            QVERIFY(!c.items()[0].meta.value("delivered").toBool());
+            // a step started after the message: the bubble is marked all the same
+            c.apply(ev(7, "user_message", {{"text", "and that"}}));
+            c.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "a.go"}, {"status", "in_progress"}}));
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{9}}, {"kinds", QVariantList{"user"}}}));
+            QVERIFY(c.items()[3].meta.value("delivered").toBool());
+            QCOMPARE(c.items().last().kind, QString(tidy ? "work" : "tool"));
+        }
     }
 
     // A turn's end closes its run, even when the next turn's steps come straight after.
@@ -508,6 +835,127 @@ private slots:
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
+    }
+
+    // The header pill says what the sidebar says: needs you over working over queued, and what
+    // a working chat is doing.
+    void statusPillFollowsTheAgentState() {
+        Theme theme;
+        QQmlEngine engine;
+        engine.addImageProvider("icon", new IconProvider);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        QQmlComponent c(&engine, QUrl("qrc:/StatusPill.qml"));
+        std::unique_ptr<QObject> pill(c.create());
+        QVERIFY2(pill, qPrintable(c.errorString()));
+        auto label = [&] {
+            for (QObject *o : pill->findChildren<QObject *>())
+                if (o->inherits("QQuickText"))
+                    return o->property("text").toString();
+            return QString();
+        };
+        pill->setProperty("status", "running");
+        QCOMPARE(label(), QString("Working"));
+        pill->setProperty("activity", "Running go test");
+        QCOMPARE(label(), QString("Running go test"));
+        pill->setProperty("agentState", "needs");
+        QCOMPARE(label(), QString("Needs you"));
+        pill->setProperty("status", "idle");
+        pill->setProperty("agentState", "queued");
+        QCOMPARE(label(), QString("Queued"));
+        pill->setProperty("agentState", "idle");
+        QCOMPARE(label(), QString("Idle"));
+        pill->setProperty("agentState", "done");
+        QCOMPARE(label(), QString("Done"));
+        pill->setProperty("agentState", "error");
+        QCOMPARE(label(), QString("Error"));
+    }
+
+    // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
+    // helper and another top-level chat; the pane tells the main chat from the others.
+    void sidebarAndChatPaneLoad() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_load_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "tester"},
+                                                     {"title", QString(id) + " title"}, {"status", "idle"}, {"created", created}, {"branch", ""}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_projectId = pid;
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
+        backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
+        backend.m_chat.apply(ev(2, "warning", {{"message", "Couldn't update app"}}));
+        QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
+        QStringList warnings;
+        for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
+            QQuickView view;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            view.rootContext()->setContextProperty("theme", &theme);
+            view.rootContext()->setContextProperty("backend", &backend);
+            view.rootContext()->setContextProperty("markdown", &md);
+            view.rootContext()->setContextProperty("preview", &preview);
+            view.rootContext()->setContextProperty("clipboard", &clipboard);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl(file));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 700);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            if (QString(file).contains("ChatPane")) {
+                for (const char *id : {"solo", "main", "h1"}) {
+                    backend.m_threadId = id;
+                    emit backend.threadSelected();
+                    emit backend.threadChanged();
+                    QTest::qWait(20);
+                    const QObject *pane = view.rootObject();
+                    QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
+                }
+            }
+            QTest::qWait(50);
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The sidebar: under a project, its main chat's helpers, then its other top-level chats
+    // (made through the API or sbctl) with their helpers; archived ones go to the archive.
+    void sidebarListsOtherTopLevelChats() {
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_sidebar_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created, bool archived = false) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind},
+                                                     {"title", id}, {"status", "idle"}, {"created", created}, {"archived", archived}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        chat("soloh", "solo", "sub", 4);
+        chat("old", "", "chat", 5, true);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        const ThreadModel *m = backend.threadModel();
+        QStringList ids;
+        for (int i = 0; i < m->rowCount(); ++i)
+            ids << m->data(m->index(i), ThreadModel::RowTypeRole).toString() + ":" + m->data(m->index(i), ThreadModel::IdRole).toString();
+        QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh", "archive:"}));
+        QCOMPARE(m->data(m->index(2), ThreadModel::KindRole).toString(), QString("chat")); // shown muted
+        QCOMPARE(m->data(m->index(3), ThreadModel::DepthRole).toInt(), 2);
+        QCOMPARE(m->data(m->index(0), ThreadModel::CountRole).toInt(), 3);
     }
 
     void compactionSummaryFoldsIntoItsRow() {

@@ -20,7 +20,7 @@ public:
     enum Role { KindRole = Qt::UserRole + 1, TextRole, TitleRole, StatusRole, DetailRole, StreamingRole, TimeRole, MetaRole, FreshRole };
 
     struct Item {
-        QString kind;   // user | assistant | reasoning | tool | work | helper | agent | system | media | artifact | question | error
+        QString kind;   // user | reviewreply | assistant | reasoning | tool | work | helper | agent | system | media | artifact | question | error
         QString key;    // message id or tool call id, for in-place updates
         QString text;
         QString title;

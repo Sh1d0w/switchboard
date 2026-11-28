@@ -150,8 +150,11 @@ func GitHubManifest(base string) map[string]any {
 		"redirect_url": base + "/connect/github/callback",
 		"setup_url":    base + "/connect/github/installed",
 		"public":       false,
+		// No webhooks: Switchboard needs no events from GitHub, and serves no webhook route.
+		// The block stays to switch them off (GitHub defaults to active, and its docs don't say
+		// what leaving the block out does); its url is required, but never called.
 		"hook_attributes": map[string]any{
-			"url": base + "/connect/github/hook", "active": false,
+			"url": base, "active": false,
 		},
 		// Contents: clone and push agent branches. Pull requests: open them. Nothing else.
 		"default_permissions": map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
