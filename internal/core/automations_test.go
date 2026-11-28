@@ -286,6 +286,16 @@ func TestRepoSubset(t *testing.T) {
 	if strings.Contains(args, "/R:/sb/repos ") || strings.Contains(args, "api.git") || !strings.Contains(args, "/R/web.git:/sb/repos/web.git") || !strings.Contains(args, "/R/docs.git:/sb/repos/docs.git") {
 		t.Errorf("mounts: %s", args)
 	}
+	// a helper the run starts is limited the same way (but isn't the automation's run)
+	sub, err := e.spawn(cur, "checker", "check the docs", "", store.Grant{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, _ = e.st.Thread(sub.ID)
+	subSpec, err := e.chatSpec(sub, p)
+	if err != nil || !subSpec.Only || !slices.Equal(subSpec.Repos, []string{"web", "docs"}) || sub.Automation != "" {
+		t.Errorf("run's helper: %v %v only=%v automation=%q", err, subSpec.Repos, subSpec.Only, sub.Automation)
+	}
 	// every repository (none chosen): the whole directory, as for any chat
 	all := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "All"})
 	c2, _, _ := e.RunAutomation(all.ID)

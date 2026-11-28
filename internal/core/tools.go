@@ -532,7 +532,9 @@ func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, gra
 	if role == "" {
 		role = "helper"
 	}
-	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID}
+	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
+	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,
+		Repos: parent.Repos}
 	if prep != nil {
 		prep(child)
 	}
