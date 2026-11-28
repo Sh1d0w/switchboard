@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.28)
+project(viewer CXX)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick Svg)
+find_package(OpenSSL REQUIRED)
+find_package(ZLIB)
+target_link_libraries(viewer PRIVATE Qt6::Quick Qt6::Svg OpenSSL::SSL)
