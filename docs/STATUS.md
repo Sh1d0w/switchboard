@@ -281,7 +281,17 @@ Instructions for a kind of task, used by any agent of a project and run by the u
   own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
   in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
   model gets no `skill` tool and no planted description; without it, it gets both.
-- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill.
+- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill;
+  Save stays off until a long one was read in full; skills can't hold control or invisible
+  characters; an approval saves nothing if the skill changed after the agent asked.
+- **OpenCode's own configuration** (`internal/core/shadow.go`): OpenCode reads config,
+  commands, plugins, skills and instructions from the workspace and the agent's home (a
+  planted `/work/opencode.json` turned ask mode into allow). `~/.config/opencode` is now the
+  chat's cfg dir, read-only, and read-only stand-ins cover `/work/opencode.json(c)`,
+  `/work/.opencode`, `/work/AGENTS.md|CLAUDE.md|CONTEXT.md`, `~/.opencode`, `~/.claude/skills`,
+  `~/.claude/CLAUDE.md` and `~/.agents/skills`; repository names can't start with a dot.
+  Verified with `opencode debug config`/`debug skill` and a live chat. The repositories' own
+  `AGENTS.md` files still reach the agent when it reads files there (the project's convention).
 - **App:** `/` in the composer lists the skills; Inspector → Skills (Ctrl+Shift+K) to view,
   create, edit, delete, and copy a built-in one to the project; Project settings → Bootstrap
   script → **Ask the agent** starts `/bootstrap`.
