@@ -300,6 +300,17 @@ private slots:
         // rows: hunk (taller), one, -two, +TWO, +2.5, three
         const int hunkH = lineH + 10;
         auto rowY = [&](int row) { return hunkH + (row - 1) * lineH + lineH / 2; };
+        // hovering a line (its code, then its "+" in the gutter) marks it
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(1)), 50); // the line numbers
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 120, rowY(1)), 50); // its code: still that line
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 8, rowY(1)), 50); // its "+"
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(2)));
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 2);
         QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(3)));
         QTest::mouseMove(&view, QPoint(gutter / 2, rowY(3) + 3));
         QTest::mouseMove(&view, QPoint(gutter / 2, rowY(4)));
