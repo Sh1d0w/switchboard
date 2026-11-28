@@ -132,19 +132,19 @@ Rectangle {
                     onClicked: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                 }
                 IconButton {
-                    glyph: "■"
+                    icon: "square"
                     tint: Ui.bad
                     tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
                 IconButton {
-                    glyph: "◫"
+                    icon: "panel-right"
                     active: pane.inspectorOpen
                     tip: qsTr("Changes, artifacts and memory (Ctrl+B)")
                     onClicked: pane.toggleInspector()
                 }
-                IconButton { glyph: "⚙"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
+                IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
