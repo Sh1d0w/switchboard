@@ -91,7 +91,7 @@ error or the image build failed. Check the printed lines, or `project show` for 
 
 ## Built-in help
 
-<!-- source: cmd/sbctl/main.go:31-70 -->
+<!-- source: cmd/sbctl/main.go:31-73 -->
 
 `sbctl`, `sbctl help`, `sbctl -h` and `sbctl --help` print this text, exactly:
 
@@ -464,7 +464,7 @@ A chat runs in its own container on its own branch, `sb/` followed by the chat i
 
 ### sbctl chat new
 
-<!-- source: cmd/sbctl/main.go:171-204, internal/api/api.go:965-1008 -->
+<!-- source: cmd/sbctl/main.go:173-206, internal/api/api.go:965-1008 -->
 
 ```text
 sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [--wait] [message]
@@ -490,7 +490,7 @@ CHAT=$(sbctl chat new "$PROJ" "Write a README for calc")
 
 ### sbctl send
 
-<!-- source: cmd/sbctl/main.go:205-230, cmd/sbctl/main.go:865-945, cmd/sbctl/main.go:985-992, internal/api/api.go:445-455, internal/core/tools.go:365-375 -->
+<!-- source: cmd/sbctl/main.go:207-232, cmd/sbctl/main.go:879-959, cmd/sbctl/main.go:999-1006, internal/api/api.go:445-455, internal/core/tools.go:365-375 -->
 
 ```text
 sbctl send <chat-id> <message> [--wait] [--allow push,pr]
@@ -508,7 +508,7 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
   lets the chat push its own branch. `pr` lets it open a pull request, and push too. Only
   these two words count (any case, comma-separated, or `--allow` given twice); anything else is an error and nothing is
   sent, so a typo can't send your message without the permission you meant.
-  <!-- source: cmd/sbctl/main.go:104-118 -->
+  <!-- source: cmd/sbctl/main.go:106-120 -->
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
 permission with your message, and it lasts only for the turn that message starts, on the chat's
@@ -526,7 +526,7 @@ sbctl send "$CHAT" --allow push,pr "Looks good. Push it and open a PR."
 
 ### sbctl chats
 
-<!-- source: cmd/sbctl/main.go:231-240, cmd/sbctl/main.go:993-1007, internal/api/api.go:203-213 -->
+<!-- source: cmd/sbctl/main.go:233-242, cmd/sbctl/main.go:1007-1021, internal/api/api.go:203-213 -->
 
 ```text
 sbctl chats <project-id>
@@ -744,7 +744,7 @@ script. Every agent in the project can use it, whatever its model.
 
 ### sbctl skills
 
-<!-- source: cmd/sbctl/main.go:296-323, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
+<!-- source: cmd/sbctl/main.go:303-330, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
 
 ```text
 sbctl skills <project-id> [name]
@@ -759,7 +759,7 @@ With a name, it shows the skill in effect under that name, using
 `GET /api/v1/projects/{id}/skills/{name}`. It prints a heading line, then an `arguments:` line
 if the skill has one, then the instructions. The name works with or without the `/`, here and
 in `skill save` and `skill rm`, so you can paste it as the list shows it.
-<!-- source: cmd/sbctl/main.go:120-121 -->
+<!-- source: cmd/sbctl/main.go:122-123 -->
 
 ```sh
 sbctl skills "$PROJ"
@@ -768,7 +768,7 @@ sbctl skills "$PROJ" bootstrap
 
 ### sbctl skill save
 
-<!-- source: cmd/sbctl/main.go:324-336, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
+<!-- source: cmd/sbctl/main.go:331-343, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
 
 ```text
 sbctl skill save <project-id> <name> <file.md>
@@ -812,7 +812,7 @@ sbctl skill save "$PROJ" release release.md
 
 ### sbctl skill rm
 
-<!-- source: cmd/sbctl/main.go:324-327, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
+<!-- source: cmd/sbctl/main.go:331-334, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
 
 ```text
 sbctl skill rm <project-id> <name>
@@ -987,7 +987,7 @@ it takes no new chats. `resume` sets it back to `active`, which also cancels a p
 
 ### sbctl machine rm
 
-<!-- source: cmd/sbctl/main.go:1104-1132, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
+<!-- source: cmd/sbctl/main.go:1120-1148, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
 
 ```text
 sbctl machine rm <id> [--now]

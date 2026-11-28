@@ -252,7 +252,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-009 · Suggestions in an empty chat
 
-- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: the main chat plans and delegates (helpers work on their own branches from the project base `sb/main`; it has no branch of its own), a helper or another top-level chat names its branch. (ChatPane.qml:323-365)
+- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: a coordinator (the main chat, or another one made through the API) plans and delegates (helpers work on their own branches from the project base `sb/main`; it has no branch of its own); a helper or a plain chat names its branch. (ChatPane.qml:323-365)
 - **Acceptance:** tapping a suggestion fills the composer without sending.
 - **Desktop:** empty project chat.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
