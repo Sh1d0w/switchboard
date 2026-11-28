@@ -21,6 +21,7 @@ type Machine struct {
 	Labels   []string    `json:"labels"`
 	Capacity int         `json:"capacity"` // chats it runs at once before others are preferred
 	State    string      `json:"state"`    // active | draining
+	Price    float64     `json:"price"`    // what it costs per hour, in the user's currency (0: nothing extra)
 	Info     MachineInfo `json:"info"`     // what it reported when it connected
 	Created  int64       `json:"created"`
 	LastSeen int64       `json:"last_seen"`
@@ -36,12 +37,12 @@ type MachineInfo struct {
 	Build    string `json:"build,omitempty"`   // the binary's version (core.Build)
 }
 
-const machineCols = `id,name,labels,capacity,state,info,created,last_seen`
+const machineCols = `id,name,labels,capacity,state,info,created,last_seen,price`
 
 func scanMachine(sc interface{ Scan(...any) error }) (*Machine, error) {
 	var m Machine
 	var labels, info string
-	if err := sc.Scan(&m.ID, &m.Name, &labels, &m.Capacity, &m.State, &info, &m.Created, &m.LastSeen); err != nil {
+	if err := sc.Scan(&m.ID, &m.Name, &labels, &m.Capacity, &m.State, &info, &m.Created, &m.LastSeen, &m.Price); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &m.Labels)
@@ -104,12 +105,12 @@ func (s *Store) Machines() ([]Machine, error) {
 	return out, rows.Err()
 }
 
-// UpdateMachine sets a machine's name, labels, capacity and state.
+// UpdateMachine sets a machine's name, labels, capacity, state and price.
 func (s *Store) UpdateMachine(m *Machine) error {
 	lj, _ := json.Marshal(m.Labels)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec(`UPDATE machines SET name=?, labels=?, capacity=?, state=? WHERE id=?`, m.Name, string(lj), m.Capacity, m.State, m.ID)
+	res, err := s.db.Exec(`UPDATE machines SET name=?, labels=?, capacity=?, state=?, price=? WHERE id=?`, m.Name, string(lj), m.Capacity, m.State, m.Price, m.ID)
 	if err != nil {
 		return err
 	}

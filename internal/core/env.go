@@ -185,6 +185,7 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
 		return "", err
 	}
+	e.markWarm(store.LocalMachine, p)
 	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
 		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
 		_ = e.st.UpdateProject(p)
