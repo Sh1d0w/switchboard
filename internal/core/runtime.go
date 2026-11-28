@@ -452,12 +452,12 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"--env-file", paths.EnvFile,
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
-		"-v", filepath.Join(paths.Cfg, "opencode.json") + ":/home/sb/.config/opencode/opencode.json:ro",
-		"-v", filepath.Join(paths.Cfg, "AGENTS.md") + ":/home/sb/.config/opencode/AGENTS.md:ro",
 		"-v", paths.Cfg + ":/sb/cfg:ro",
 		"-v", paths.Sock + ":/sb/sock",
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
+	// OpenCode's config: Switchboard's, read-only (shadow.go)
+	args = append(args, shadowArgs(paths)...)
 	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
 		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
 	}
@@ -509,12 +509,10 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 			return fmt.Errorf("the chat's home: %v", err)
 		}
 	}
-	for _, f := range []string{"opencode.json", "AGENTS.md"} {
-		if fh, err := home.OpenFile(".config/opencode/"+f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			fh.Close()
-		}
-	}
 	if err := writeConfigFiles(paths.Cfg, spec.Config); err != nil {
+		return err
+	}
+	if err := prepareShadows(paths); err != nil {
 		return err
 	}
 	if aside == "" { // the runner tells the user, on this start only
