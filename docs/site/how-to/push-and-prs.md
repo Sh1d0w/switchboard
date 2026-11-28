@@ -56,6 +56,8 @@ If your message didn't allow it, or the agent wants to push to a branch other th
 you get an **approval card** in the chat and under **Needs you** (Ctrl+I):
 
 - it names the repository, branch and the **exact commit** Switchboard staged;
+- **Show changes** unfolds that commit's diff, read from Switchboard's staged copy: what
+  approving publishes, file by file;
 - **Approve** publishes exactly that commit, even if the agent committed more since;
 - **Deny** refuses, and the agent is told.
 

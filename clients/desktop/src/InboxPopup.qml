@@ -57,6 +57,22 @@ Sheet {
                         : req.action === "open_pull_request" ? qsTr("Open a pull request “%1” from %2 in %3").arg(req.title).arg(req.chat_branch).arg(req.repo)
                         : qsTr("Push %1 of %2%3").arg(req.chat_branch).arg(req.repo).arg(req.branch ? qsTr(" as %1").arg(req.branch) : "")
                 }
+                Text { // the exact commit, and what it changes (from the server's staged copy)
+                    visible: stagedDiff.visible
+                    textFormat: Text.PlainText
+                    text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.family: Ui.mono
+                }
+                StagedDiff {
+                    id: stagedDiff
+                    objectName: "inboxStagedDiff"
+                    Layout.fillWidth: true
+                    visible: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
+                    itemId: visible ? modelData.id : ""
+                    commit: col.req && col.req.commit || ""
+                }
                 SkillApproval { // the whole skill, to read before saving it
                     Layout.fillWidth: true
                     visible: !!col.req && col.req.action === "skill_save"

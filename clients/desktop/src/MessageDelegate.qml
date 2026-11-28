@@ -1080,6 +1080,13 @@ Item {
                     font.pixelSize: Ui.fontSmall
                     font.family: Ui.mono
                 }
+                StagedDiff { // what approving publishes, from the server's staged copy (only while it waits)
+                    objectName: "cardStagedDiff"
+                    Layout.fillWidth: true
+                    visible: pending && !isTool && !!msg.meta.commit
+                    itemId: visible ? msg.meta.id : ""
+                    commit: msg.meta.commit || ""
+                }
                 RowLayout {
                     visible: pending
                     spacing: 8
