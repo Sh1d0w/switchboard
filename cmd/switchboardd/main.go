@@ -108,6 +108,8 @@ func main() {
 	eng.Restore()
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunSchedules(ctx)
+	// usage samples for placing new chats, while there's a choice of machines
+	go eng.SampleMachines(ctx)
 	go func() { // build the base image early so the first chat starts fast
 		bctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()

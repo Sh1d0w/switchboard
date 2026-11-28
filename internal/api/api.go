@@ -401,6 +401,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if s, ok := a.e.Stats(t.ID); ok {
 			resp["stats"] = s
 		}
+		if pl := a.e.Placement(t.ID); pl != nil { // why it runs where it does
+			resp["placement"] = pl
+		}
 		writeJSON(w, 200, resp)
 		return nil
 	})
