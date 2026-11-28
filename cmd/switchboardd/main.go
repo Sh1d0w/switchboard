@@ -76,6 +76,14 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	// Keys and secrets are encrypted with a key kept outside the database file.
+	vaultKey, err := store.LoadVaultKey(filepath.Join(*data, "vault.key"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := st.UseVaultKey(vaultKey); err != nil {
+		log.Fatal(err)
+	}
 	eng, err := core.New(core.Config{
 		DataDir: *data, RunDir: *run,
 		RunnerDir: filepath.Join(*repo, "runner"), ImagesDir: filepath.Join(*repo, "images"),

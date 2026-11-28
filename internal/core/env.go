@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -119,7 +120,31 @@ func (e *Engine) EnsureBaseImage(ctx context.Context, logf func(string)) (tag, i
 	if err != nil {
 		return "", "", fmt.Errorf("base image build failed: %v", err)
 	}
+	go pruneImages("switchboard/base", tag)
 	return tag, imageID(ctx, tag), nil
+}
+
+var generatedTag = regexp.MustCompile(`^[0-9a-f]{12}$`)
+
+// pruneImages removes the older images Switchboard built for one repository (a project's
+// previous bootstraps, previous base images), keeping keep. Only tags Switchboard generates
+// are touched, and an image a container still uses stays (docker refuses to remove it).
+func pruneImages(repo, keep string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := docker(ctx, "images", "--filter", "reference="+repo+":*", "--format", "{{.Repository}}:{{.Tag}}")
+	if err != nil {
+		return
+	}
+	for _, ref := range strings.Fields(out) {
+		r, tag, ok := strings.Cut(ref, ":")
+		if !ok || r != repo || ref == keep || !generatedTag.MatchString(tag) {
+			continue
+		}
+		if _, err := docker(ctx, "rmi", ref); err == nil {
+			log.Printf("removed old image %s", ref)
+		}
+	}
 }
 
 // projectImageHash is the cache key: base image id + bootstrap text + build secret names.
@@ -259,6 +284,7 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 		return "", fmt.Errorf("bootstrap build failed (see build log): %v", err)
 	}
 	e.Emit(projectID, "", "build", map[string]any{"status": "ready", "hash": hash, "image": tag, "seconds": int(time.Since(start).Seconds())}, false)
+	go pruneImages("switchboard/p-"+projectID, tag)
 	return tag, nil
 }
 

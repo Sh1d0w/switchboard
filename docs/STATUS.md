@@ -100,8 +100,10 @@ were not re-reviewed.
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
-- Vault encryption at rest: provider keys and secrets are plain in SQLite (data dir is 0700).
 - Approvals exist for pushes and PRs; inside the container everything is allowed (no "ask" mode).
 - Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
   Android, vector memory search, scheduled runs.
-- No pruning of old project images or of the events table yet.
+- Old project and base images are removed after a newer build; chat history (events) is kept.
+- Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
+  key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
+  key with your backups).
