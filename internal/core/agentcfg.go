@@ -87,6 +87,12 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		if x.Caps.Reason != nil && *x.Caps.Reason {
 			entry["reasoning"] = true
 		}
+		// OpenCode passes images (the user's attachments, files it reads) only to models
+		// whose input says so.
+		if x.Caps.Vision != nil && *x.Caps.Vision {
+			entry["attachment"] = true
+			entry["modalities"] = map[string][]string{"input": {"text", "image"}, "output": {"text"}}
+		}
 		// Always a limit: OpenCode compacts the conversation only when it knows one (it
 		// starts when context + the reply's room would pass it).
 		ctx, _ := x.Caps.ContextLimit()
