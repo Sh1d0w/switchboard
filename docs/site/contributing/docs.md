@@ -37,6 +37,14 @@ same branch:**
 A reviewer should be able to say "this PR has no docs change" only for changes nobody can
 observe (refactors, tests).
 
+## Open-by-design decisions
+
+When a feature leaves something open to any caller (there are no accounts yet), or the owner
+decides to keep something open, add a row to
+[Open-by-design decisions and future permissions](../concepts/access-decisions.md), with the
+routes, today's safeguard and the proposed permission, plus a dated entry in its decision log.
+That page is the checklist for adding user accounts.
+
 ## Write from the code
 
 - Check every claim against the code, not against older docs or memory. Where an older doc
