@@ -19,7 +19,7 @@ is built and connects to the same daemon.
 | Vision | **No.** Endpoint drops images silently; model hallucinates a description |
 | Container → host TCP `:8000` | **Blocked** by the host firewall. Hence unix sockets |
 | `opencode run` / `opencode acp` in a container | Works; fixes a failing Go test end to end |
-| ACP wire format (OpenCode 1.19.6) | `agent_thought_chunk`, `agent_message_chunk` (with `messageId`), `tool_call` / `tool_call_update` (`rawInput`, `rawOutput`, status), todos via the `todowrite` tool's `rawInput.todos`; MCP tools appear as `switchboard_<name>`; `session/prompt` returns `stopReason` + usage |
+| ACP wire format (OpenCode 1.19.6) | `agent_thought_chunk`, `agent_message_chunk` (with `messageId`), `tool_call` / `tool_call_update` (`rawInput`, `rawOutput`, status), todos via the `todowrite` tool's `rawInput.todos` (the runner takes any tool call whose title contains "todo" and whose `rawInput` has a `todos` list); MCP tools appear as `switchboard_<name>`; `session/prompt` returns `stopReason` + usage |
 | `--network none` | OpenCode works fully offline against the socket gateway |
 | Global `~/.config/opencode/AGENTS.md` | Read by OpenCode → memory/role preamble injection works |
 | OpenCode hosted models | Listed by default (privacy) → disabled with `"disabled_providers": ["opencode"]` |
@@ -163,6 +163,11 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   than a tenth (256 bytes for a small one); only exact repeats of a rule may go. The user's
   answer to a rule question (Keep / Update / Remove) is applied by the server as a commit by
   the user, without waking any agent.
+- **Facts too (`checkTidyFacts`):** a tidy may not drop a fact. One goes only when a line
+  saying the same stays (exact or near-duplicate), when a new line in the same write updates
+  it (≥ 0.5 of its stemmed words; one new line for several only if those were
+  near-duplicates), or when it moved in full to a note the tidy wrote this run and
+  `MEMORY.md` points to that note. Force doesn't bypass it.
 - **Triggers:** weekly by default, or monthly, at a minute per project between 01:00 and 05:00
   (its own sweep, `RunMemoryTidies`; skipped when memory is unchanged since the last tidy);
   on its own past 8 KB (and past its size after the last tidy or revert) or after 20 agent
@@ -415,7 +420,8 @@ repo name) before the agent reads the message, which lists the quoted paths. Cha
 machines get the files streamed (`GET /machine/v1/t/{id}/attachments/{sha}`), not through the
 call relay. A fresh workspace (after a move, or a cleanup) gets the files sent before. On a
 model with vision the agent config declares image input and images that start a turn
-(png/jpeg/gif/webp sniffed from the bytes, up to 3.5 MB and 8000 px a side, 4 a message) also
+(png/jpeg/gif/webp sniffed from the bytes, up to 3.5 MB and 8000 px a side, at most 4 in each batch of messages
+that starts a turn) also
 go as ACP image blocks, from the bytes the runner fetched. `store.UnreferencedBlobs` is the
 one check before a blob goes (no upload, event payload or artifact refers to it); deleting
 chats and projects takes their uploads. Verified live with a non-vision model on all three
@@ -483,7 +489,8 @@ What can reach what:
 - **No accounts or tokens:** the server is reached on the tailnet (or this computer) only, and
   everything that reaches it may use and manage it: the user's own apps, from any device.
 - **Web pages in your browser:** no cookies, no CORS; the daemon answers only requests
-  addressed to its own names (loopback, the public URL, `*.ts.net`, tailnet IPs), so DNS
+  addressed to its own names (loopback, the public URL, `*.ts.net`, or any IP address, which
+  can't be rebound), so DNS
   rebinding gets nothing, and refuses requests that change something when a web page sent
   them (Origin or Sec-Fetch-Site from another site).
 - **Agents (prompt injection):** each chat runs in `--network none` with all capabilities
@@ -501,7 +508,7 @@ What can reach what:
 - **The desktop app:** agent text is shown as plain text; previews run in a sandbox with no
   network; QML fetches only the daemon's blobs; agent attachments open directly only when
   inert (images, PDF, text), anything else is saved and its folder shown; videos load on
-  click; links lose credentials; redirects aren't followed.
+  click; links that carry credentials (`user:pass@`) are refused; redirects aren't followed.
 - **Pool machines:** an `sbm_` token works only on `/machine/v1/`, for the chats placed on
   that machine; machines need https (or loopback/tailnet), and everything they receive is
   validated on both sides.
