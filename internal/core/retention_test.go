@@ -3,7 +3,6 @@ package core
 import (
 	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,23 +79,10 @@ func (c *chats) event(th *store.Thread, typ string, payload any) {
 	}
 }
 
-func blobFiles(t *testing.T, e *Engine) int {
-	t.Helper()
-	ents, err := os.ReadDir(filepath.Join(e.cfg.DataDir, "blobs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return len(ents)
-}
-
 // Deleting a chat removes the attachments and images only it used, wherever it referred to
 // them: a message's attachments, media it showed, its artifacts, its uploads.
 func TestDeleteChatRemovesItsAttachments(t *testing.T) {
 	c := newChats(t)
-	// the uploads table another part of Switchboard adds
-	if _, err := c.db.Exec(`CREATE TABLE IF NOT EXISTS uploads(thread_id TEXT NOT NULL, sha TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
 	chat := c.add(nil, "chat", true, 0, "")
 	helper := c.add(chat, "sub", true, 0, "")
 	other := c.add(nil, "chat", false, 0, "")
@@ -145,7 +131,6 @@ func TestDeleteChatRemovesItsAttachments(t *testing.T) {
 	}
 }
 
-// Without the uploads table (not made yet), deleting works the same.
 func TestDeleteProjectRemovesItsAttachments(t *testing.T) {
 	c := newChats(t)
 	chat := c.add(nil, "chat", false, 0, "")

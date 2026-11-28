@@ -1,7 +1,12 @@
 #include "backend.h"
 #include "hostsetup.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QCoreApplication>
 #include <QProcess>
 #include <QDir>
@@ -957,14 +962,112 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
 
 // ---------- actions ----------
 
-void Backend::sendMessage(const QString &text, bool push, bool pr) {
-    if (m_threadId.isEmpty() || text.trimmed().isEmpty())
+void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments) {
+    if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
         return;
-    const QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
-    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text](const QString &err, const QVariant &) {
+    QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
+    if (!attachments.isEmpty())
+        body.insert("attachments", attachments);
+    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text, attachments](const QString &err, const QVariant &) {
         if (!err.isEmpty())
-            emit messageFailed(text, err);
+            emit messageFailed(text, err, attachments);
     });
+}
+
+// ---------- attachments ----------
+
+int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
+    const int handle = ++m_uploadSeq;
+    QJSValue onDone = done, onProgress = progress;
+    auto finish = [this, onDone](const QString &err, const QVariant &ref) mutable {
+        if (onDone.isCallable() && m_engine)
+            onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
+    };
+    auto *f = new QFile(QUrl(fileUrl).toLocalFile());
+    if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
+        delete f;
+        QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
+        return handle;
+    }
+    QUrl url(m_base + "/api/v1/threads/" + threadId + "/attachments");
+    url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    req.setTransferTimeout(600000);
+    QNetworkReply *reply = m_net.post(req, f);
+    f->setParent(reply);
+    m_uploads.insert(handle, reply);
+    connect(reply, &QNetworkReply::uploadProgress, this, [onProgress](qint64 sent, qint64 total) mutable {
+        if (onProgress.isCallable() && total > 0)
+            onProgress.call({double(sent) / double(total)});
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish]() mutable {
+        reply->deleteLater();
+        m_uploads.remove(handle);
+        if (reply->property("sbCancelled").toBool())
+            return; // removed before it finished
+        if (reply->error() == QNetworkReply::OperationCanceledError) // the transfer timed out
+            return finish(tr("The upload timed out."), {});
+        const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status < 200 || status >= 300) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+        }
+        finish(err, err.isEmpty() ? json : QVariant());
+    });
+    return handle;
+}
+
+void Backend::cancelUpload(int handle) {
+    if (QNetworkReply *r = m_uploads.take(handle)) {
+        r->setProperty("sbCancelled", true);
+        r->abort();
+    }
+}
+
+void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!threadId.isEmpty() && hex.match(sha).hasMatch())
+        call("DELETE", "/threads/" + threadId + "/attachments/" + sha, {});
+}
+
+QVariantMap Backend::localFile(const QString &fileUrl) const {
+    const QUrl url(fileUrl);
+    const QFileInfo fi(url.isLocalFile() ? url.toLocalFile() : fileUrl);
+    static const QMimeDatabase db;
+    return {{"url", QUrl::fromLocalFile(fi.absoluteFilePath()).toString()}, {"name", fi.fileName()}, {"size", fi.size()},
+            {"mime", fi.isFile() ? db.mimeTypeForFile(fi).name() : QString()}, {"dir", fi.isDir()}, {"exists", fi.exists()}};
+}
+
+QVariantList Backend::pasteFiles() {
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md)
+        return {};
+    QVariantList out;
+    if (md->hasUrls()) { // files copied in a file manager
+        for (const QUrl &u : md->urls())
+            if (u.isLocalFile())
+                out << localFile(u.toString());
+        if (!out.isEmpty())
+            return out;
+    }
+    if (!md->hasImage() || md->hasText()) // text with a picture of it (an office app) pastes as text
+        return {};
+    const QImage img = qvariant_cast<QImage>(md->imageData());
+    if (img.isNull())
+        return {};
+    // into the attachment cache, which forgets it in two weeks
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    QDir().mkpath(dir);
+    const QString path = dir + "/pasted-" + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".png";
+    if (!img.save(path, "PNG"))
+        return {};
+    QVariantMap f = localFile(QUrl::fromLocalFile(path).toString());
+    f.insert("name", tr("Pasted image %1.png").arg(QDateTime::currentDateTime().toString("HH.mm.ss")));
+    return {f};
 }
 
 void Backend::openMain() { findMain(true); }
