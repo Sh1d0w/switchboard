@@ -28,15 +28,20 @@ Rectangle {
         const i = name.lastIndexOf(".")
         return i > 0 && name.length - i <= 5 ? name.slice(i + 1).toUpperCase() : ""
     }
-    readonly property color tint: {
+    // the badge's icon, by kind of file
+    readonly property string kind: {
         const m = mime.toLowerCase(), e = ext.toLowerCase()
-        if (failed) return Ui.bad
-        if (m === "application/pdf") return Ui.bad
-        if (m.startsWith("image/")) return Ui.ok
-        if (m.startsWith("video/") || m.startsWith("audio/")) return Ui.agent
-        if (/zip|tar|gzip|compressed|x-7z|rar|xz|bzip/.test(m) || ["zip", "gz", "tgz", "tar", "7z", "rar", "xz"].indexOf(e) >= 0) return Ui.warn
-        if (m.startsWith("text/") || /json|xml|yaml|javascript|x-sh|sql|toml/.test(m)) return Ui.link
-        return Ui.accent
+        if (failed) return "circle-alert"
+        if (m.startsWith("image/")) return "image"
+        if (m.startsWith("video/") || m.startsWith("audio/")) return "play"
+        if (/zip|tar|gzip|compressed|x-7z|rar|xz|bzip/.test(m) || ["zip", "gz", "tgz", "tar", "7z", "rar", "xz"].indexOf(e) >= 0) return "package"
+        if (/json|xml|yaml|javascript|typescript|x-sh|x-python|x-csrc|x-go|x-rust|sql|toml|x-java/.test(m)) return "file-code"
+        if (m === "application/pdf" || m.startsWith("text/")) return "file-text"
+        return "file"
+    }
+    readonly property color tint: {
+        if (failed || mime === "application/pdf") return Ui.bad
+        return ({ "image": Ui.ok, "play": Ui.agent, "package": Ui.warn, "file-code": Ui.link, "file-text": Ui.link })[kind] || Ui.accent
     }
 
     Rectangle { // the type badge
@@ -47,17 +52,7 @@ Rectangle {
         radius: 9
         color: Qt.rgba(chip.tint.r, chip.tint.g, chip.tint.b, 0.16)
         Behavior on color { ColorAnimation { duration: Ui.normal } }
-        Text {
-            textFormat: Text.PlainText
-            anchors.centerIn: parent
-            visible: !chip.failed
-            text: chip.ext !== "" ? chip.ext : "▤"
-            color: chip.tint
-            font.pixelSize: chip.ext.length > 3 ? 9 : chip.ext !== "" ? 10 : 15
-            font.weight: Font.Bold
-            font.letterSpacing: 0.3
-        }
-        Text { textFormat: Text.PlainText; anchors.centerIn: parent; visible: chip.failed; text: "!"; color: Ui.bad; font.pixelSize: 17; font.bold: true }
+        Icon { anchors.centerIn: parent; name: chip.kind; size: 18; color: chip.tint }
     }
     Column {
         anchors.left: badge.right
@@ -80,7 +75,7 @@ Rectangle {
             id: subText
             textFormat: Text.PlainText
             width: parent.width
-            text: chip.note !== "" ? chip.note : Ui.fileSize(chip.size)
+            text: chip.note !== "" ? chip.note : (chip.ext !== "" ? chip.ext + " · " : "") + Ui.fileSize(chip.size)
             elide: Text.ElideRight
             color: chip.failed ? Ui.bad : Ui.muted
             font.pixelSize: Ui.fontSmall

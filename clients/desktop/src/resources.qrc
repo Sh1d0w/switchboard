@@ -46,7 +46,6 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
-        <file>ClipIcon.qml</file>
         <file>RoundedImage.qml</file>
         <file>FileChip.qml</file>
         <file>AttachButton.qml</file>
