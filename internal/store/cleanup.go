@@ -57,7 +57,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, "fresh:"+id); err != nil {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?)`, "fresh:"+id, "lean:"+id); err != nil {
 			return nil, err
 		}
 	}

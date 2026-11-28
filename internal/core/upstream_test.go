@@ -56,7 +56,12 @@ func newRepoProject(t *testing.T) (*Engine, *store.Project, *store.Thread, strin
 	if err := e.ensureMirrors(p); err != nil {
 		t.Fatal(err)
 	}
-	th := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Branch: "sb/t1"}
+	// a helper of the orchestrator: it does the pushes and PRs (the orchestrator has no branch)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Branch: "sb/t1"}
 	if err := e.st.CreateThread(th); err != nil {
 		t.Fatal(err)
 	}
