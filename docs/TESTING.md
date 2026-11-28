@@ -29,7 +29,18 @@ make app        # the desktop app
    the real vendor APIs yet (no keys were available while building): tested against stub
    servers that check the key header, that container credentials are dropped and that only
    inference and model-list paths are forwarded.*
-4. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
+4. **OpenRouter**: pick the card, **Connect with OpenRouter**. The browser opens
+   openrouter.ai; sign in and approve (set a credit limit there if you like). The card shows
+   “Waiting for you in the browser…” with **Cancel**, then “Connected · key …, $… used”, and
+   the model chooser opens: search (“claude 5”), filter (Agent-ready, Vision, Reasoning,
+   Free, Chosen), sort (Name, Price, Context, Newest), tick models, **Save**. Models without
+   tool calling, batch-only and image-only ones are greyed out with the reason and can't be
+   ticked. **Paste a key instead** takes a key from openrouter.ai/settings/keys (a wrong one
+   is refused). The provider card's **Choose models** reopens the chooser. Usage shows the
+   cost OpenRouter charged for each request. *Not verified against a real OpenRouter account
+   (the flow was run against a stand-in: `SB_OPENROUTER_API=http://127.0.0.1:<port>/api/v1`
+   on the daemon).*
+5. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
    project and model for today / 7 / 30 days, with costs for priced models.
 
 ## 2. Git connections (Settings → Git connections)
@@ -117,6 +128,12 @@ merge their branches, run the tests.”*
   Once you're happy with the result, it accepts it: the project's base (`sb/main`) moves
   to it, and the next helpers build on it.
 - **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
+- **A helper on another model**: with two or more models set up, ask *“Have a reviewer on
+  Opus 5.5 check it”* (any name from Settings works: “fable 5.2”, “inkling mini”). The helper
+  card reads “Helper · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
+  helpers run on the model of the chat that started them. A name that fits several models
+  (“opus” with two Opus models) or none makes the agent pick from the list it gets back.
+  `sbctl models --resolve "opus 5.5"` shows what a name resolves to.
 
 ## 6. Push and pull requests
 
