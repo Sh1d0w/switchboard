@@ -232,8 +232,10 @@ Creates or replaces a whole memory file.
 | `path` | string | yes | Path ending in `.md`, for example `MEMORY.md` or `notes/testing.md`. |
 | `content` | string | yes | Full new file content. |
 | `reason` | string | yes | One-line reason, used as the commit message. |
+| `force` | boolean | no | Save even though it looks like an existing entry. |
 
-**Returns** `Saved to project memory: <path>`.
+**Returns** `Saved to project memory: <path>`. Like `memory_edit`, it refuses near-duplicates
+and an empty `MEMORY.md`.
 
 ### `switchboard_memory_edit`
 
@@ -245,8 +247,30 @@ Changes memory in place, safely alongside other agents. It replaces `old` (exact
 | `old` | string | no | Exact text to replace; empty to append. |
 | `new` | string | yes | Replacement text, or the line to append. |
 | `reason` | string | yes | One-line reason, used as the commit message. |
+| `force` | boolean | no | Save even though it looks like an existing entry (`true` or `"true"`). |
 
-**Returns** `Saved to project memory: <path>`. It fails if `old` isn't found, or occurs more than once.
+**Returns** `Saved to project memory: <path>`. It fails if `old` isn't found, or occurs more
+than once. A line it adds to `MEMORY.md` that is very like an existing entry is refused, with
+that entry quoted and its line number: update it instead, or pass `force`. For one of the
+user's rules the refusal says to ask the user. Removing a whole line (`new` empty) takes its
+line break with it. See [Memory hygiene](../concepts/memory-hygiene.md).
+
+<!-- source: internal/core/memdedup.go:23-60, internal/core/memdedup.go:356-385, internal/core/env.go:547-576, internal/core/env.go:578-598 -->
+
+### The memory tidy's tools
+
+A memory tidy (role `memory`) has only `report`, the memory tools above, and two of its own;
+other tools, and messages from agents, are refused. Whatever it asks, the server refuses a
+write that drops, changes or adds a line under `## Rules` in `MEMORY.md`, removes that
+heading, or grows the file by more than a tenth (256 bytes for a small one).
+
+- **`switchboard_memory_delete`** (`path`, `reason`): deletes a notes file (not `MEMORY.md`).
+- **`switchboard_ask_user`** (`rule`, `found`, optional `update_to`): asks the user about one
+  rule. `rule` must be a line under `## Rules`, copied exactly. The user picks Keep, Update
+  (to `update_to`) or Remove, and the server applies it as the user; the tidy doesn't hear
+  back.
+
+<!-- source: internal/core/memtidy.go:145-250, internal/core/memdedup.go:387-415, internal/core/tools.go:97-101, internal/core/tools.go:142-144 -->
 
 ### `switchboard_memory_search`
 

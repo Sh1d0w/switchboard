@@ -119,6 +119,10 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 	root.HandleFunc("GET /machine/v1/binary", func(w http.ResponseWriter, r *http.Request) {
 		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if _, err := a.st.MachineByToken(tok); tok == "" || err != nil {
+			if err != nil && strings.HasPrefix(tok, "sbm_") && a.e.Empty() { // a new server, perhaps about to be restored
+				http.Error(w, "this control plane is new and doesn't know any machines yet", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "unknown machine", http.StatusUnauthorized)
 			return
 		}

@@ -81,7 +81,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -598,6 +598,12 @@ Sheet {
                 }
             }
         }
+    }
+
+    // ===== Backups =====
+    BackupsPane {
+        visible: dlg.tab === 6
+        Layout.fillWidth: true
     }
 
     // ===== Git connections =====
