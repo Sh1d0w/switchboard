@@ -38,7 +38,9 @@ import (
 // A machine without a recent sample (an older agent, not Linux, just connected) counts as
 // half free on cpu, memory and disk, and is never filtered out. Chats placed on a machine
 // since its sample was taken count as one busy core and 1 GiB each, so a burst of helpers
-// spreads out instead of piling onto the machine that looked idle a moment ago.
+// spreads out instead of piling onto the machine that looked idle a moment ago. A placement
+// is pending for 90 s, and for as long as its chat is still starting (an image build can
+// take minutes), until its runtime is live (then it counts as running) or it fails.
 //
 // Then, in order: machines with room and above the floors (5 GiB disk, 1 GiB memory), then
 // full ones (capacity is a preference, not a limit), then ones low on memory, then ones low
@@ -49,7 +51,8 @@ import (
 const (
 	sampleEvery  = 30 * time.Second
 	sampleStale  = 2 * time.Minute  // an older sample isn't used
-	reserveFor   = 90 * time.Second // a placement counts as pending this long
+	reserveFor   = 90 * time.Second // a placement counts as pending at least this long,
+	reserveMax   = 15 * time.Minute // and while its chat is starting (an image build), at most this
 	diskFloor    = 5 << 30          // bytes free on Docker's data root
 	memFloor     = 1 << 30          // bytes available
 	pendingCores = 1.0              // what a just-placed chat is taken to use until sampled
@@ -123,9 +126,9 @@ func scoreCandidates(cs []placeCandidate) []placeScore {
 			util = min(1, util+float64(c.Unsampled)*pendingCores/cores)
 			s.CPU, s.busyPct = 1-util, util*100
 			if u.memTotal > 0 {
-				avail := float64(u.memAvail) - float64(c.Unsampled)*pendingMem
-				avail = max(0, avail)
-				s.Mem, s.memFree, s.lowMem = avail/float64(u.memTotal), avail/1e9, avail < memFloor
+				// the floor is what the sample saw; chats on their way only lower the score
+				avail := max(0, float64(u.memAvail)-float64(c.Unsampled)*pendingMem)
+				s.Mem, s.memFree, s.lowMem = avail/float64(u.memTotal), float64(u.memAvail)/1e9, u.memAvail < memFloor
 			}
 			if u.hasDisk && u.diskTotal > 0 {
 				s.Disk, s.free, s.lowDisk = float64(u.diskFree)/float64(u.diskTotal), float64(u.diskFree)/1e9, u.diskFree < diskFloor
@@ -190,7 +193,8 @@ func placementReason(ranked []placeScore) string {
 	var tied []string
 	next := ranked[len(ranked)-1]
 	for _, s := range ranked[1:] {
-		if s.tier() != best.tier() || best.Score-s.Score > 1e-9 {
+		// (below a floor, the order is by what's short, not the score: no ties there)
+		if s.tier() != best.tier() || best.tier() >= 2 || best.Score-s.Score > 1e-9 {
 			next = s
 			break
 		}
@@ -252,7 +256,7 @@ func placementWarning(best placeScore) string {
 	case best.lowDisk:
 		return fmt.Sprintf("Every machine that can run this chat is low on disk; it starts on %s, which has %.1f GB free.", best.c.Name, best.free)
 	case best.lowMem:
-		return fmt.Sprintf("Every machine that can run this chat is low on memory; it starts on %s, which has %.1f GB available.", best.c.Name, best.memFree)
+		return fmt.Sprintf("Every machine that can run this chat is low on disk or memory; it starts on %s, which has %.1f GB of memory available.", best.c.Name, best.memFree)
 	}
 	return ""
 }
@@ -363,15 +367,7 @@ func placementDisk(ds []DiskUsage) (DiskUsage, bool) {
 // tag, the bootstrap script and the build secrets' names. (The tag a machine builds also
 // hashes its base image's id, which differs between machines.)
 func (e *Engine) imageKey(p *store.Project) string {
-	var names []string
-	if secs, err := e.st.Secrets(p.ID); err == nil {
-		for _, s := range secs {
-			if s.Scope == "build" {
-				names = append(names, s.Name)
-			}
-		}
-	}
-	slices.Sort(names)
+	names, _ := e.st.SecretNames(p.ID, "build")
 	h := sha256.Sum256([]byte(e.images.BaseTag() + "\x00" + p.Bootstrap + "\x00" + strings.Join(names, ",")))
 	return hex.EncodeToString(h[:])[:16]
 }
@@ -379,7 +375,10 @@ func (e *Engine) imageKey(p *store.Project) string {
 // markWarm records that a machine has the project's current image and repositories (a chat
 // of it started there, or the image was built here).
 func (e *Engine) markWarm(machineID string, p *store.Project) {
-	_ = e.st.SetSetting("warm:"+machineID+":"+p.ID, e.imageKey(p))
+	key, k := "warm:"+machineID+":"+p.ID, e.imageKey(p)
+	if e.st.Setting(key) != k {
+		_ = e.st.SetSetting(key, k)
+	}
 }
 
 // placeNew picks one of the candidates for a chat and reserves it, so placements under way
@@ -391,15 +390,15 @@ func (e *Engine) placeNew(t *store.Thread, p *store.Project, ms []store.Machine)
 		return ms[0].ID
 	}
 	key := e.imageKey(p)
+	warm := make([]string, len(ms))
+	for i, m := range ms {
+		warm[i] = e.st.Setting("warm:" + m.ID + ":" + p.ID)
+	}
 	e.place.mu.Lock()
 	now := time.Now()
-	for id, r := range e.place.reserved {
-		if now.Sub(r.at) >= reserveFor {
-			delete(e.place.reserved, id)
-		}
-	}
+	e.pruneReservations(now)
 	cs := make([]placeCandidate, 0, len(ms))
-	for _, m := range ms {
+	for i, m := range ms {
 		c := placeCandidate{ID: m.ID, Name: m.Name, Capacity: m.Capacity, Running: e.machineLoad(m.ID), Price: m.Price}
 		if s := e.place.samples[m.ID]; s != nil && now.Sub(s.at) < sampleStale {
 			c.Usage = s
@@ -408,16 +407,16 @@ func (e *Engine) placeNew(t *store.Thread, p *store.Project, ms []store.Machine)
 			if r.machine != m.ID || tid == t.ID {
 				continue
 			}
-			if rt := e.liveRuntime(tid); rt == nil || rt.machine != m.ID {
+			pending := r.pending(e, tid, now)
+			if pending {
 				c.Pending++ // (once live, machineLoad counts it)
 			}
-			if c.Usage != nil && r.at.After(c.Usage.at) {
+			if c.Usage != nil && (pending || r.at.After(c.Usage.at)) { // not in its sample yet
 				c.Unsampled++
 			}
 		}
-		warm := e.st.Setting("warm:" + m.ID + ":" + p.ID)
-		c.Image = warm == key
-		c.Repos = warm != "" || m.ID == store.LocalMachine // (the control plane holds them)
+		c.Image = warm[i] == key
+		c.Repos = warm[i] != "" || m.ID == store.LocalMachine // (the control plane holds them)
 		cs = append(cs, c)
 	}
 	ranked := scoreCandidates(cs)
@@ -453,7 +452,36 @@ func (e *Engine) reserveLocked(threadID, machineID string, now time.Time) {
 	if e.place.reserved == nil {
 		e.place.reserved = map[string]reservation{}
 	}
+	e.pruneReservations(now)
 	e.place.reserved[threadID] = reservation{machine: machineID, at: now}
+}
+
+// pending: the chat placed there is on its way (not live there yet, not failed): for
+// reserveFor, and after that while it's still starting.
+func (r reservation) pending(e *Engine, threadID string, now time.Time) bool {
+	if rt := e.liveRuntime(threadID); rt != nil && rt.machine == r.machine {
+		return false
+	}
+	t, err := e.st.Thread(threadID)
+	if err != nil {
+		return false
+	}
+	switch t.Status {
+	case "starting":
+		return now.Sub(r.at) < reserveMax
+	case "error", "stopped", "done":
+		return false // it didn't start
+	}
+	return now.Sub(r.at) < reserveFor
+}
+
+// pruneReservations drops the ones that can no longer count (place.mu held).
+func (e *Engine) pruneReservations(now time.Time) {
+	for id, r := range e.place.reserved {
+		if now.Sub(r.at) >= reserveMax || (now.Sub(r.at) >= reserveFor && !r.pending(e, id, now)) {
+			delete(e.place.reserved, id)
+		}
+	}
 }
 
 // Placement is why a chat was placed where it was (its latest "placed" event).

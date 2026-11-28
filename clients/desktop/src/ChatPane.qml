@@ -118,6 +118,7 @@ Rectangle {
                                     const why = qsTr("Started here: %1").arg(p.reason || "")
                                     return p.warning ? why + "\n" + p.warning : why
                                 }
+                                width: Math.min(implicitWidth, 440) // long reasons wrap
                                 contentItem: Text { text: placeTip.text; textFormat: Text.PlainText; font: placeTip.font; wrapMode: Text.Wrap; color: placeTip.Material.foreground }
                             }
                         }

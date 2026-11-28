@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, thread_id TEXT NOT NULL,
   type TEXT NOT NULL, payload TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_thread ON events(thread_id, id);
+CREATE INDEX IF NOT EXISTS events_thread_type ON events(thread_id, type, id);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
 CREATE TABLE IF NOT EXISTS mailbox(
   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, from_thread TEXT NOT NULL,
@@ -563,6 +564,24 @@ func (s *Store) DeleteSecret(projectID, name string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`DELETE FROM secrets WHERE project_id=? AND name=?`, projectID, name)
 	return err
+}
+
+// SecretNames lists the names of a project's secrets of one scope, sorted (values stay sealed).
+func (s *Store) SecretNames(projectID, scope string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM secrets WHERE project_id=? AND scope=? ORDER BY name`, projectID, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) Secrets(projectID string) ([]Secret, error) {
