@@ -49,6 +49,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_helperTimer.setInterval(200);
     connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
     connect(this, &Backend::threadsChanged, this, &Backend::helpersTouched); // statuses
+    // backups' state, for the sidebar's warning (events and Settings → Backups refresh it too)
+    m_backupTimer.setInterval(10 * 60 * 1000);
+    connect(&m_backupTimer, &QTimer::timeout, this, &Backend::loadBackup);
+    m_backupTimer.start();
 }
 
 void Backend::setShowDetails(bool on) {
@@ -158,6 +162,69 @@ void Backend::runHere(const QJSValue &callback) {
         if (fn.isCallable() && m_engine)
             fn.call({QJSValue(QString())});
     };
+    startLocalThen(done);
+}
+
+void Backend::startLocal(const QJSValue &callback) {
+    QJSValue fn = callback;
+    startLocalThen([this, fn](const QString &err) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    });
+}
+
+QString Backend::serverAddress(const QString &rawUrl) const {
+    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
+    if (url.isEmpty())
+        return {};
+    if (!url.contains("://"))
+        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
+    const QUrl u(url);
+    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty() || !u.path().isEmpty())
+        return {};
+    return url;
+}
+
+void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto reply = [this, fn](const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    if (base.isEmpty())
+        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"), {});
+    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(120000);
+    QByteArray data;
+    if (body.isValid() && !body.isNull())
+        data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
+    QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
+    connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
+        r->deleteLater();
+        const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300 || r->error() != QNetworkReply::NoError) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = r->errorString();
+        }
+        reply(err, json);
+    });
+}
+
+void Backend::loadBackup() {
+    call("GET", "/backup", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_backup = data.toMap();
+        emit backupChanged();
+    });
+}
+
+void Backend::startLocalThen(std::function<void(const QString &)> done) {
     // Already running here (make start, or set up before)?
     QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
     probe.setTransferTimeout(2000);
@@ -487,6 +554,7 @@ void Backend::refresh() {
     loadInbox();
     loadConnections();
     loadServer();
+    loadBackup();
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -1244,6 +1312,18 @@ void Backend::handleEvent(const QVariantMap &ev) {
 
     if (type == "machines") {
         loadMachines();
+        return;
+    }
+    if (type == "backup" || type == "backup_config") {
+        loadBackup();
+        // whoever reaches the server can change backups: every app hears where they go now
+        const QString change = p.value("change").toString(), where = p.value("where").toString();
+        if (change == "destination")
+            emit toast(tr("Backups now go to %1").arg(where));
+        else if (change == "on")
+            emit toast(tr("Backups are on: %1").arg(where));
+        else if (change == "off")
+            emit toast(tr("Backups were turned off"));
         return;
     }
     if (type == "thread_deleted") {
