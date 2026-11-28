@@ -61,13 +61,14 @@ const baseScript = `set -e
 repo="$1"; mode="$2"; shift 2
 cd "/sb/repos/$repo.git"
 G="` + gitSafe + `"
+` + gitFetch + `
 at() { $G rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
 main=$(at refs/heads/sb/main)
 case "$mode" in
 ensure)
   [ -n "$main" ] && { echo "BASE $main"; exit 0; }
-  if [ -n "$1" ] && [ -d "/up/$repo.git" ] && $G fetch -q --no-tags "/up/$repo.git" "refs/heads/$1" 2>/dev/null; then
-    start=$(at FETCH_HEAD)
+  if [ -n "$1" ] && [ -d "/up/$repo.git" ] && fetch "/up/$repo.git" "refs/heads/$1:refs/up" 2>/dev/null; then
+    start=$(fetched refs/up)
   else # (no upstream, or it has no such branch yet)
     start=$(at HEAD)
   fi

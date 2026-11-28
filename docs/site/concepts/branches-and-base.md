@@ -31,8 +31,11 @@ from GitHub or GitLab.
 the host inside an agent-writable repository could run hooks or config an agent planted.
 So the host never runs git there: cloning, checking out and publishing happen inside the
 chat's container, and the few changes the host makes to a mirror run in a throwaway
-container with no network. The upstream copy is the host's alone, so your credentials are
-only ever used there.
+container with no network. Even there, git ignores what the mirror's own config could
+switch on: every protocol is off (so no "promisor" remote can be fetched from), as are
+signatures, diff drivers, replace refs and grafts, and fetches go through a clean
+repository that only borrows the mirror's objects. The upstream copy is the host's alone,
+so your credentials are only ever used there.
 
 <!-- source: internal/core/env.go:232-237,342-346; internal/core/base.go:16-26; docs/STATUS.md "The host never runs git inside agent-writable repos" -->
 
@@ -136,6 +139,14 @@ remote. Whether that happens without asking depends on your
 
 The **Changes** panel (Ctrl+Shift+D) shows what the open chat committed on its branch, per
 repository and file, compared with the default branch. It updates after each turn.
+
+The diff is read in a throwaway container that sees only that one repository's mirror,
+read-only, and never runs git in it: a fresh repository borrows the mirror's objects, and
+the branch is read from the mirror's ref files. Nothing an agent put in the mirror's config
+or attributes applies (a signature program, `-diff` to hide a change, a replace ref showing
+other commits), and the output's section markers are a secret the container gets on stdin.
+
+<!-- source: internal/core/changes.go (changesScript) -->
 
 <!-- source: internal/core/changes.go; internal/api/api.go:383 (GET /threads/{id}/changes) -->
 <!-- screenshot needed: Changes panel showing a helper's committed files with a diff -->

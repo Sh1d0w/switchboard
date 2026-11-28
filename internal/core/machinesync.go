@@ -174,10 +174,29 @@ func (e *Engine) serveBundle(w http.ResponseWriter, r *http.Request, p *store.Pr
 }
 
 // The container scripts. A hostile repository config can't make git run anything or reach
-// anywhere: no network, hooks and fsmonitor off, protocols off except reading the bundle
-// file, objects checked, and tags never followed.
+// anywhere: no network; no system or user config; hooks, fsmonitor, signatures, diff
+// drivers, alternate-ref commands and automatic gc off; every protocol off (so a promisor
+// remote can't fetch, and run its upload-pack, for an object an agent made a branch point
+// at); replace refs and grafts ignored, as is the commit-graph; objects checked, and tags
+// never followed. Fetches (which need the file protocol) go through gitFetch.
 const (
-	gitSafe = `git -c protocol.allow=never -c protocol.file.allow=always -c core.fsmonitor= -c core.hooksPath=/dev/null -c transfer.fsckObjects=true`
+	gitSafe = `env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/nonexistent GIT_TERMINAL_PROMPT=0 ` +
+		`git -c protocol.allow=never -c core.fsmonitor=false -c core.hooksPath=/dev/null -c transfer.fsckObjects=true ` +
+		`-c core.commitGraph=false -c log.showSignature=false -c gpg.program=false -c core.alternateRefsCommand= ` +
+		`-c diff.external= -c core.attributesFile=/dev/null -c gc.auto=0 -c maintenance.auto=false`
+
+	// gitFetch defines fetch, run in a mirror: fetch <source> <refspec>... brings the objects
+	// into the mirror's object store through a clean repository in /tmp, whose refs the
+	// refspecs update, so none of the mirror's config (its remotes, promisors, url
+	// rewrites) applies while the file protocol is on; fetched <ref> is the commit a ref
+	// there points at. The mirror's refs are then moved with update-ref, the commit there.
+	gitFetch = `fetch() {
+  fr=/tmp/fetch.git; rm -rf "$fr"
+  ` + gitSafe + ` init -q --bare --object-format="$(` + gitSafe + ` rev-parse --show-object-format)" "$fr" >/dev/null
+  GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` -c protocol.file.allow=always fetch -q --no-tags --no-write-fetch-head "$@"
+}
+fetched() { GIT_DIR=/tmp/fetch.git GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
+`
 
 	// exportBranchesScript bundles a mirror's branches, minus what the machine has (/out/not).
 	exportBranchesScript = `set -e
@@ -189,9 +208,10 @@ cd "/sb/repos/$1.git" 2>/dev/null || exit 0
 repo="$1"; ref="$2"; tip="$3"
 cd "/sb/repos/$repo.git"
 G="` + gitSafe + `"
+` + gitFetch + `
 if [ -s /in/x.bundle ]; then
   $G bundle verify -q /in/x.bundle >/dev/null 2>&1 || { echo "BAD_BUNDLE" >&2; exit 3; }
-  $G fetch -q --no-tags --no-write-fetch-head /in/x.bundle "+$ref:$ref"
+  fetch /in/x.bundle "+$ref:$ref"
 fi
 $G cat-file -e "$tip^{commit}" 2>/dev/null || { echo "NO_COMMIT" >&2; exit 4; }
 $G update-ref "$ref" "$tip"`
@@ -202,12 +222,13 @@ $G update-ref "$ref" "$tip"`
 	MachineImportScript = `set -e
 repo="$1"
 mkdir -p /sb/repos && cd /sb/repos
-[ -d "$repo.git" ] || git init -q --bare "$repo.git"
+[ -d "$repo.git" ] || ` + gitSafe + ` init -q --bare "$repo.git"
 cd "$repo.git"
 G="` + gitSafe + `"
+` + gitFetch + `
 if [ -s /in/x.bundle ]; then
   $G bundle verify -q /in/x.bundle >/dev/null 2>&1 || { echo "BAD_BUNDLE" >&2; exit 3; }
-  $G fetch -q --no-tags --no-write-fetch-head /in/x.bundle '+refs/heads/*:refs/sb-sync/*'
+  fetch /in/x.bundle '+refs/heads/*:refs/sb-sync/*'
 fi
 while read -r sha ref; do
   grep -qxF "$ref" /in/skip && continue
