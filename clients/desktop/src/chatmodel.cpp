@@ -235,6 +235,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "egress_blocked") {
         it.kind = "error";
         it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+    } else if (type == "schedule_ran") {
+        it.kind = "system";
+        it.title = tr("Scheduled run started: %1").arg(text("schedule"));
+        it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
     } else if (type == "rate_limited") {
         it.kind = "system";
         const int secs = p.value("retry_after").toInt();

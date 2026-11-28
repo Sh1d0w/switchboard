@@ -113,6 +113,13 @@ next answer continues with the conversation's context.
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
 
+## 8a. Scheduled runs
+
+Project settings (Ctrl+,) → **Scheduled runs**: a name, when (every day / weekdays / every
+Monday at a time, every hour, or a cron line) and a task. **Run now** starts it at once. Each
+run is a helper under the project's chat, titled with the schedule and time; it reports
+back and is archived like any helper. `sbctl schedule add|list|run|rm` does the same.
+
 ## 8b. Another desktop (or, later, the phone)
 
 Everything lives on the server; apps are clients. To use this machine's server from another

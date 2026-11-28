@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS usage(
   id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, model_id TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS schedules(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, cron TEXT NOT NULL,
+  task TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run INTEGER NOT NULL DEFAULT 0,
+  last_thread TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS devices(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
@@ -598,6 +602,97 @@ func (s *Store) SetThreadField(id, field, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE threads SET `+field+`=?, updated=? WHERE id=?`, value, now(), id)
+	return err
+}
+
+// ---------- schedules ----------
+
+// A Schedule starts a helper with a task on a cron timetable.
+type Schedule struct {
+	ID         string `json:"id"`
+	ProjectID  string `json:"project_id"`
+	Name       string `json:"name"`
+	Cron       string `json:"cron"`
+	Task       string `json:"task"`
+	Enabled    bool   `json:"enabled"`
+	LastRun    int64  `json:"last_run"`
+	LastThread string `json:"last_thread"`
+	LastError  string `json:"last_error"`
+	Created    int64  `json:"created"`
+	Next       int64  `json:"next,omitempty"` // filled by the engine
+}
+
+const scheduleCols = `id,project_id,name,cron,task,enabled,last_run,last_thread,last_error,created`
+
+func scanSchedule(sc interface{ Scan(...any) error }) (*Schedule, error) {
+	var x Schedule
+	var en int
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Cron, &x.Task, &en, &x.LastRun, &x.LastThread, &x.LastError, &x.Created)
+	x.Enabled = en == 1
+	return &x, err
+}
+
+// PutSchedule creates (no ID) or updates a schedule's name, timetable, task and switch.
+func (s *Store) PutSchedule(x *Schedule) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if x.ID == "" {
+		x.ID, x.Created = NewID("sc_"), now()
+		_, err := s.db.Exec(`INSERT INTO schedules(`+scheduleCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			x.ID, x.ProjectID, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.LastRun, x.LastThread, x.LastError, x.Created)
+		return err
+	}
+	res, err := s.db.Exec(`UPDATE schedules SET name=?, cron=?, task=?, enabled=? WHERE id=?`, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) Schedule(id string) (*Schedule, error) {
+	x, err := scanSchedule(s.db.QueryRow(`SELECT `+scheduleCols+` FROM schedules WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return x, err
+}
+
+// Schedules lists a project's schedules, or every project's for "".
+func (s *Store) Schedules(projectID string) ([]Schedule, error) {
+	q, args := `SELECT `+scheduleCols+` FROM schedules ORDER BY created`, []any{}
+	if projectID != "" {
+		q, args = `SELECT `+scheduleCols+` FROM schedules WHERE project_id=? ORDER BY created`, []any{projectID}
+	}
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Schedule{}
+	for rows.Next() {
+		x, err := scanSchedule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ScheduleRan(id string, at int64, threadID, errText string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE schedules SET last_run=?, last_thread=?, last_error=? WHERE id=?`, at, threadID, errText, id)
+	return err
+}
+
+func (s *Store) DeleteSchedule(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM schedules WHERE id=?`, id)
 	return err
 }
 
