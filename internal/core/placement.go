@@ -26,8 +26,8 @@ import (
 // 30 s in the background, never per placement):
 //
 //	score = 0.35·cpu + 0.25·memory + 0.10·disk + 0.30·slots   (headroom, each 0..1)
-//	      + 0.15 if the project's image (its current bootstrap) is built there
-//	      + 0.05 if its repositories are there already
+//	      + 0.10 if the project's image (its current bootstrap) is built there
+//	      + 0.03 if its repositories are there already
 //	      + 0.03·(1 − price / the dearest candidate's price)   (a tie-breaker)
 //
 //	cpu    1 − the mean of busy (smoothed over samples) and the 1-minute load per core (≤ 1)
@@ -57,7 +57,7 @@ const (
 	maxPrice     = 100000 // per hour, for validation
 
 	wCPU, wMem, wDisk, wSlots = 0.35, 0.25, 0.10, 0.30
-	wImage, wRepos, wPrice    = 0.15, 0.05, 0.03
+	wImage, wRepos, wPrice    = 0.10, 0.03, 0.03
 )
 
 // usageSample is what placement keeps of a machine's usage.
@@ -180,13 +180,22 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// placementReason says why the first was picked: its strongest leads over the runner-up.
+// placementReason says why the first was picked: its strongest leads over the runner-up
+// (the first that scores lower: ones it ties with are named).
 func placementReason(ranked []placeScore) string {
 	best := ranked[0]
 	if len(ranked) == 1 {
 		return "the only machine available"
 	}
-	next := ranked[1]
+	var tied []string
+	next := ranked[len(ranked)-1]
+	for _, s := range ranked[1:] {
+		if s.tier() != best.tier() || best.Score-s.Score > 1e-9 {
+			next = s
+			break
+		}
+		tied = append(tied, s.c.Name)
+	}
 	type factor struct {
 		lead float64
 		text string
@@ -228,8 +237,11 @@ func placementReason(ranked []placeScore) string {
 		parts = append(parts, f.text)
 	}
 	head := fmt.Sprintf("best of %d machines", len(ranked))
-	if len(parts) == 0 {
-		return head + " (a tie)"
+	if len(tied) > 0 {
+		head += " (tied with " + strings.Join(tied, ", ") + ")"
+	}
+	if len(parts) == 0 || len(tied) == len(ranked)-1 {
+		return head
 	}
 	return head + ": " + strings.Join(parts, ", ")
 }
