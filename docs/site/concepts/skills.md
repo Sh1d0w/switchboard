@@ -103,8 +103,8 @@ sbctl skill rm <project-id> lint
 
 `sbctl watch` shows a skill an agent wants to save, with the command to approve it.
 
-Over the API: `GET /api/v1/projects/{id}/skills`, `GET`/`PUT`/`DELETE
-/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
+Over the API: `GET /api/v1/projects/{id}/skills`, and `GET`, `PUT` or `DELETE` on
+`/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
 
 <!-- source: internal/api/skills.go:17-75; cmd/sbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/sbctl/main.go:61-63,258-298,697-752 -->
 
