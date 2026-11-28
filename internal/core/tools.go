@@ -47,6 +47,8 @@ var allTools = []ToolDef{
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
 		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message")}, "path", "content", "reason")},
+	{"memory_edit", "Change project memory in place, safely alongside other agents: replace `old` (exact text that occurs once) with `new`, or leave `old` empty to append `new` as a line (the file is created if missing). Prefer this to memory_write for MEMORY.md.",
+		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md"), "old": str("Exact text to replace; empty to append"), "new": str("Replacement text, or the line to append"), "reason": str("One-line reason, used as the commit message")}, "path", "new", "reason")},
 	{"memory_search", "Search project memory by words and meaning; returns the best matching passages with their file and line.", obj(map[string]any{"query": str("What you want to know, in words or a question")}, "query")},
 	{"memory_list", "List project memory files.", obj(map[string]any{})},
 	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page.",
@@ -209,6 +211,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", fmt.Errorf("content is required")
 		}
 		if err := e.MemoryWrite(t.ProjectID, t.ID, s("path"), content, s("reason")); err != nil {
+			return "", err
+		}
+		return "Saved to project memory: " + s("path"), nil
+	case "memory_edit":
+		if err := e.MemoryEdit(t.ProjectID, t.ID, s("path"), s("old"), s("new"), s("reason")); err != nil {
 			return "", err
 		}
 		return "Saved to project memory: " + s("path"), nil

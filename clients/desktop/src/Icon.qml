@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Window
 
 // One icon from the bundled set (Lucide outline icons, src/icons): drawn crisp at its
 // size and tinted with any colour, so it follows the theme. Use these, never text
@@ -18,7 +17,9 @@ Image {
         return s.length === 8 ? s.slice(2) + s.slice(0, 2) : s
     }
     source: name !== "" ? "image://icon/" + name + "/" + hex : ""
-    sourceSize: Qt.size(Math.ceil(size * Screen.devicePixelRatio), Math.ceil(size * Screen.devicePixelRatio))
+    // in logical pixels: Image renders it at the screen's device pixel ratio itself, and
+    // its implicit size (what layouts use) stays the icon's size
+    sourceSize: Qt.size(size, size)
     fillMode: Image.PreserveAspectFit
     smooth: true
     cache: true

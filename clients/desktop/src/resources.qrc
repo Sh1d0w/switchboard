@@ -52,6 +52,7 @@
         <file>AttachmentStrip.qml</file>
         <file>AttachmentGrid.qml</file>
         <file>DropOverlay.qml</file>
+        <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

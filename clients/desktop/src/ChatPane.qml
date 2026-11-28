@@ -59,13 +59,19 @@ Rectangle {
                     spacing: 3
                     Row {
                         spacing: 6
-                        Text {
-                            textFormat: Text.PlainText
+                        Row {
                             visible: pane.isHelper
-                            text: (backend.project.name || "") + "  ›"
-                            color: crumbHover.hovered ? Ui.accent : Ui.muted
-                            font.pixelSize: Ui.fontLarge
-                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Text {
+                                textFormat: Text.PlainText
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: backend.project.name || ""
+                                color: crumbHover.hovered ? Ui.accent : Ui.muted
+                                font.pixelSize: Ui.fontLarge
+                                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            }
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
                             HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.openMain() }
                         }
@@ -113,8 +119,8 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
-                        Text { textFormat: Text.PlainText; text: "⌄"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
@@ -123,8 +129,9 @@ Rectangle {
                     ToolTip.delay: 500
                 }
                 PrimaryButton {
-                    visible: pane.isHelper && !pane.working && !pane.t.done
-                    text: qsTr("✓ Mark done")
+                    visible: pane.isHelper && !pane.working && !pane.t.done_by
+                    text: qsTr("Mark done")
+                    icon: "check"
                     quiet: true
                     ToolTip.visible: hovered
                     ToolTip.delay: 500
@@ -183,7 +190,9 @@ Rectangle {
                         wrapMode: Text.WrapAnywhere
                         maximumLineCount: 4
                         elide: Text.ElideRight
-                        text: modelData.repo + ":  " + (modelData.files || []).join("  ")
+                        // (a helper's own helpers are marked done with it: say whose work it is)
+                        text: (modelData.chat && modelData.chat !== pane.doneBlock.id ? (backend.helper(modelData.chat).title || modelData.chat) + " · " : "")
+                              + modelData.repo + ":  " + (modelData.files || []).join("  ")
                         color: Ui.text
                         font.pixelSize: Ui.fontSmall
                         font.family: Ui.mono
@@ -255,13 +264,19 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: list.atEnd ? -40 : 14
                 opacity: list.atEnd ? 0 : 1
-                width: jl.implicitWidth + 28; height: 30
+                width: jl.implicitWidth + 26; height: 30
                 radius: 15
                 color: Ui.raised
                 border.color: Ui.line
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Text { textFormat: Text.PlainText; id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                Row {
+                    id: jl
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-down"; size: 14; color: Ui.strong }
+                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                }
                 TapHandler { onTapped: { list.atEnd = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
@@ -281,7 +296,7 @@ Rectangle {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
                     }
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: pane.isHelper ? "◇" : "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : "arrow-left-right"; size: 26; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText
