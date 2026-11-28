@@ -4,6 +4,8 @@
 # runtime dirs), so it never touches your normal Switchboard state.
 #
 #   scripts/smoke.sh [endpoint]      default endpoint: http://localhost:8000/v1
+#   SMOKE_MACHINE=1 scripts/smoke.sh  the same, with every chat on a second machine (a
+#                                     machine agent on this computer, own data and runtime)
 #
 # Results are checked inside throwaway containers (never with host git/go in
 # agent-written directories).
@@ -24,12 +26,13 @@ bad()  { FAIL=$((FAIL+1)); RESULTS+=("FAIL  $1${2:+ â€” $2}"); printf '\033[31mâ
 step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
 cleanup() {
+  [ -n "${MPID:-}" ] && kill "$MPID" 2>/dev/null
   [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null
   for p in ${PROJ:-} ${PP:-}; do # every project this run created
     docker ps -aq --filter label=switchboard=1 --filter "label=switchboard.project=$p" | xargs -r docker rm -f >/dev/null 2>&1
     docker images -q "switchboard/p-$p" | xargs -r docker rmi -f >/dev/null 2>&1
   done
-  rm -rf "$RUN"
+  rm -rf "$RUN" "$RUN-m"
   echo "logs and data kept in $WORK"
 }
 trap cleanup EXIT
@@ -48,6 +51,17 @@ log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m/
 "$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" -repo "$ROOT" >"$WORK/daemon.log" 2>&1 &
 DPID=$!
 for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
+
+if [ "${SMOKE_MACHINE:-}" = 1 ]; then
+  step "0. Machines: a second machine joins and this one drains"
+  TOK=$(cat "$XDG_DATA_HOME/switchboard/token")
+  MTOK=$(curl -s -X POST -H "Authorization: Bearer $TOK" -d '{"name":"smoke-machine","capacity":4}' "$SB_ADDR/api/v1/machines" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  curl -s -X PATCH -H "Authorization: Bearer $TOK" -d '{"state":"draining"}' "$SB_ADDR/api/v1/machines/local" >/dev/null
+  SB_SERVER="$SB_ADDR" SB_TOKEN="$MTOK" "$ROOT/bin/switchboardd" machine -data "$WORK/machine" -run "$RUN-m" >"$WORK/machine.log" 2>&1 &
+  MPID=$!
+  for _ in $(seq 50); do grep -q "connected to" "$WORK/machine.log" && break; sleep 0.2; done
+  grep -q "connected to" "$WORK/machine.log" && ok "machine connected" || bad "machine connected" "$(tail -2 "$WORK/machine.log")"
+fi
 
 step "1. Provider: register the endpoint and test the model"
 PROV_OUT=$("$SB" provider add smoke "$ENDPOINT" 2>&1) && ok "provider registered" || bad "provider registered" "$PROV_OUT"
@@ -153,6 +167,12 @@ if [ -n "$APPROVAL" ] && ! git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb
   git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$C3" >/dev/null && ok "approved push reached the remote" || bad "approved push"
 else
   bad "push waited for approval" "approval=$APPROVAL"
+fi
+
+if [ "${SMOKE_MACHINE:-}" = 1 ]; then
+  step "10. Every chat ran on the machine"
+  WHERE=$(curl -s -H "Authorization: Bearer $TOK" "$SB_ADDR/api/v1/threads" | python3 -I -c 'import json,sys; print(" ".join(sorted({t["machine_id"] for t in json.load(sys.stdin) if t.get("machine_id")})))')
+  [[ "$WHERE" == mc_* && "$WHERE" != *" "* ]] && ok "all chats placed on the machine ($WHERE)" || bad "placement" "machines used: $WHERE"
 fi
 
 printf '\n\033[1mResult: %d passed, %d failed\033[0m\n' "$PASS" "$FAIL"

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Adds this computer to a Switchboard control plane's pool of machines: installs the
+# machine agent (a user service) that runs chats in Docker for it.
+#   curl -fsSL <server>/machine/install.sh | sh -s -- <server>
+set -eu
+SERVER="${1:?usage: sh install.sh <server-url>}"
+SERVER="${SERVER%/}"
+case "$(uname -s)/$(uname -m)" in
+  Linux/x86_64) ;;
+  *) echo "Switchboard machines are Linux x86-64 for now (this is $(uname -s)/$(uname -m))." >&2; exit 1 ;;
+esac
+command -v docker >/dev/null 2>&1 || { echo "Docker is required: https://docs.docker.com/engine/install/" >&2; exit 1; }
+docker info >/dev/null 2>&1 || { echo "$(id -un) can't use Docker: add it to the docker group (then log in again)." >&2; exit 1; }
+command -v systemctl >/dev/null 2>&1 || { echo "systemd is required to run the agent as a service." >&2; exit 1; }
+
+TOKEN="${SB_TOKEN:-}"
+if [ -z "$TOKEN" ]; then
+  printf "Machine token (from Switchboard: Settings > Machines > Add machine): " >/dev/tty
+  stty -echo </dev/tty; read -r TOKEN </dev/tty; stty echo </dev/tty; echo >/dev/tty
+fi
+case "$TOKEN" in sbm_*) ;; *) echo "That isn't a machine token (they start with sbm_)." >&2; exit 1 ;; esac
+
+BIN="$HOME/.local/bin"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/switchboard-machine"
+UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboard-machine.service"
+mkdir -p "$BIN" "$CONF" "$(dirname "$UNIT")"
+chmod 700 "$CONF"
+echo "Downloading the agent from $SERVER …"
+curl -fsSL -H "Authorization: Bearer $TOKEN" "$SERVER/machine/v1/binary" -o "$BIN/switchboardd.new"
+chmod 755 "$BIN/switchboardd.new"
+mv "$BIN/switchboardd.new" "$BIN/switchboardd"
+( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env" )
+cat > "$UNIT" <<UNITEOF
+[Unit]
+Description=Switchboard machine (runs chats for $SERVER)
+After=network-online.target
+
+[Service]
+EnvironmentFile=$CONF/env
+ExecStart=$BIN/switchboardd machine
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNITEOF
+systemctl --user daemon-reload
+systemctl --user enable --now switchboard-machine
+loginctl enable-linger "$(id -un)" 2>/dev/null || echo "Tip: 'sudo loginctl enable-linger $(id -un)' keeps it running while you're logged out."
+echo "Done: this machine shows up in Switchboard's Settings > Machines within a few seconds."
+echo "Remove it there (it finishes its running work first), then: systemctl --user disable --now switchboard-machine"

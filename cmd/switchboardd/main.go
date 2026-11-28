@@ -1,5 +1,5 @@
-// switchboardd is the Switchboard control plane. With --local (the only mode so far)
-// it is also the machine daemon for this computer and binds to 127.0.0.1.
+// switchboardd is the Switchboard control plane, which also runs chats on this computer.
+// `switchboardd machine` instead makes this computer one of a control plane's machines.
 package main
 
 import (
@@ -22,10 +22,15 @@ import (
 
 	"switchboard/internal/api"
 	"switchboard/internal/core"
+	"switchboard/internal/machine"
 	"switchboard/internal/store"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "machine" {
+		runMachine()
+		return
+	}
 	home, _ := os.UserHomeDir()
 	dataDefault := filepath.Join(home, ".local", "share", "switchboard")
 	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
@@ -35,14 +40,12 @@ func main() {
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
 		runDefault = filepath.Join(x, "switchboard")
 	}
-	exe, _ := os.Executable()
-	repoDefault := guessRepoRoot(exe)
 
 	addr := flag.String("addr", "127.0.0.1:7777", "listen address (loopback only; use tailscale serve for other devices)")
 	public := flag.String("public-url", "", "the address other devices and browsers use, e.g. https://box.tailnet.ts.net (default http://<addr>)")
 	data := flag.String("data", dataDefault, "data directory")
 	run := flag.String("run", runDefault, "runtime directory for sockets (tmpfs, short path)")
-	repo := flag.String("repo", repoDefault, "Switchboard source checkout (runner/ and images/)")
+	repo := flag.String("repo", "", "use runner/ and images/ from this Switchboard checkout instead of the built-in ones (development)")
 	idle := flag.Duration("idle-stop", 30*time.Minute, "stop chat containers idle this long")
 	flag.Parse()
 
@@ -58,11 +61,18 @@ func main() {
 		}
 		base = strings.TrimRight(*public, "/")
 	}
-	if _, err := os.Stat(filepath.Join(*repo, "runner", "main.ts")); err != nil {
-		log.Fatalf("runner not found under %s (set --repo to the Switchboard checkout)", *repo)
-	}
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		log.Fatal(err)
+	}
+	runnerDir, imagesDir, err := core.WriteAssets(filepath.Join(*data, "assets"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *repo != "" {
+		if _, err := os.Stat(filepath.Join(*repo, "runner", "main.ts")); err != nil {
+			log.Fatalf("runner not found under %s", *repo)
+		}
+		runnerDir, imagesDir = filepath.Join(*repo, "runner"), filepath.Join(*repo, "images")
 	}
 	if len(filepath.Join(*run, "t", "t0123456789", "egress.sock")) > 100 {
 		log.Fatalf("runtime dir %q is too long for unix sockets; pass a shorter --run", *run)
@@ -86,7 +96,7 @@ func main() {
 	}
 	eng, err := core.New(core.Config{
 		DataDir: *data, RunDir: *run,
-		RunnerDir: filepath.Join(*repo, "runner"), ImagesDir: filepath.Join(*repo, "images"),
+		RunnerDir: runnerDir, ImagesDir: imagesDir,
 		UID: os.Getuid(), GID: os.Getgid(),
 	}, st)
 	if err != nil {
@@ -131,28 +141,37 @@ func loadToken(path string) (string, error) {
 	return tok, os.WriteFile(path, []byte(tok+"\n"), 0o600)
 }
 
-// guessRepoRoot finds the checkout containing runner/main.ts near the binary or cwd.
-func guessRepoRoot(exe string) string {
-	cands := []string{}
-	if wd, err := os.Getwd(); err == nil {
-		cands = append(cands, wd)
-	}
-	if exe != "" {
-		d := filepath.Dir(exe)
-		cands = append(cands, d, filepath.Dir(d))
-	}
-	for _, c := range cands {
-		if _, err := os.Stat(filepath.Join(c, "runner", "main.ts")); err == nil {
-			return c
-		}
-	}
-	return "."
-}
-
 func tailLines(s string, n int) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// runMachine runs the machine agent: SB_SERVER (the control plane's address) and SB_TOKEN
+// (this machine's token) come from the environment, as the installer writes them.
+func runMachine() {
+	fs := flag.NewFlagSet("machine", flag.ExitOnError)
+	home, _ := os.UserHomeDir()
+	dataDefault := filepath.Join(home, ".local", "share", "switchboard-machine")
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		dataDefault = filepath.Join(x, "switchboard-machine")
+	}
+	runDefault := filepath.Join(os.TempDir(), "sbm-"+strconv.Itoa(os.Getuid()))
+	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+		runDefault = filepath.Join(x, "sbm")
+	}
+	data := fs.String("data", dataDefault, "data directory (repositories, chat workspaces)")
+	run := fs.String("run", runDefault, "runtime directory for sockets and secrets (tmpfs, short path)")
+	_ = fs.Parse(os.Args[2:])
+	if len(filepath.Join(*run, "t", "t0123456789", "egress.sock")) > 100 {
+		log.Fatalf("runtime dir %q is too long for unix sockets; pass a shorter --run", *run)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	a := &machine.Agent{Server: os.Getenv("SB_SERVER"), Token: os.Getenv("SB_TOKEN"), DataDir: *data, RunDir: *run}
+	if err := a.Run(ctx); err != nil {
+		log.Fatal(err)
+	}
 }

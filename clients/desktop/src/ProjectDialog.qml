@@ -51,11 +51,14 @@ Sheet {
         permission = src.permission || "auto"
         allow = (src.allow || []).slice()
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
+        labelsField.text = (src.machine_labels || []).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
         loadSchedules()
         open()
     }
+
+    function wanted() { return labelsField.text.split(",").map(s => s.trim().toLowerCase()).filter(s => s) }
 
     function body() {
         const envMap = {}
@@ -76,6 +79,7 @@ Sheet {
         return {
             name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
+            machine_labels: wanted(),
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -252,6 +256,22 @@ Sheet {
         text: dlg.permission === "auto" ? qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
             : qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+
+    FieldLabel { text: qsTr("RUNS ON") }
+    TextField {
+        id: labelsField
+        Layout.fillWidth: true
+        placeholderText: qsTr("Any machine, or only those with these labels, e.g. gpu")
+        Material.roundedScale: theme.radius
+    }
+    Text {
+        readonly property var fits: (labelsField.text, backend.machines.filter(m => dlg.wanted().every(l => (m.labels || []).includes(l))))
+        Layout.fillWidth: true
+        text: fits.length === 0 ? qsTr("No machine has these labels yet: chats won't start until one does (Settings → Machines).")
+            : qsTr("Chats go to the least busy of: %1.").arg(fits.map(m => m.name).join(", "))
+        color: fits.length === 0 ? Ui.warn : Ui.muted
+        font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap; textFormat: Text.PlainText
     }
 
     FieldLabel { text: qsTr("NETWORK") }

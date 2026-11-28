@@ -88,6 +88,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
   project_id UNINDEXED, path UNINDEXED, line UNINDEXED, hash UNINDEXED, heading, body, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS memory_vectors(
   hash TEXT NOT NULL, model TEXT NOT NULL, vec BLOB NOT NULL, PRIMARY KEY(hash, model));
+CREATE TABLE IF NOT EXISTS machines(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, labels TEXT NOT NULL DEFAULT '[]',
+  capacity INTEGER NOT NULL DEFAULT 4, state TEXT NOT NULL DEFAULT 'active', info TEXT NOT NULL DEFAULT '{}',
+  created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS devices(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
@@ -100,6 +104,8 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
 	{`ALTER TABLE projects ADD COLUMN permission TEXT NOT NULL DEFAULT 'auto'`, ""},
 	{`ALTER TABLE schedules ADD COLUMN since INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE threads ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE projects ADD COLUMN machine_labels TEXT NOT NULL DEFAULT '[]'`, ""},
 	{`ALTER TABLE usage ADD COLUMN cache_write INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
@@ -398,21 +404,27 @@ type Project struct {
 	DefaultModel string            `json:"default_model"`
 	Network      string            `json:"network"`    // open | restricted | none
 	Permission   string            `json:"permission"` // auto (the container is the sandbox) | ask (commands and edits wait for the user)
-	Allow        []string          `json:"allow"`      // restricted: domains, *.wildcards, or @presets
-	Image        string            `json:"image"`
-	ImageHash    string            `json:"image_hash"`
-	BuildStatus  string            `json:"build_status"`
-	BuildLog     string            `json:"build_log,omitempty"`
-	Created      int64             `json:"created"`
+	// MachineLabels: chats run only on machines that have all of these labels (none: any).
+	MachineLabels []string `json:"machine_labels"`
+	Allow         []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
+	Image         string   `json:"image"`
+	ImageHash     string   `json:"image_hash"`
+	BuildStatus   string   `json:"build_status"`
+	BuildLog      string   `json:"build_log,omitempty"`
+	Created       int64    `json:"created"`
 }
 
-const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission`
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
-	var env, repos, allow string
-	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission); err != nil {
+	var env, repos, allow, labels string
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels); err != nil {
 		return nil, err
+	}
+	_ = json.Unmarshal([]byte(labels), &p.MachineLabels)
+	if p.MachineLabels == nil {
+		p.MachineLabels = []string{}
 	}
 	p.Env = map[string]string{}
 	_ = json.Unmarshal([]byte(env), &p.Env)
@@ -447,8 +459,9 @@ func (s *Store) CreateProject(p *Project) error {
 	env, _ := json.Marshal(p.Env)
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
-	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission)
+	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels))
 	return err
 }
 
@@ -458,8 +471,9 @@ func (s *Store) UpdateProject(p *Project) error {
 	env, _ := json.Marshal(p.Env)
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
-	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=? WHERE id=?`,
-		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, p.ID)
+	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.ID)
 	return err
 }
 
@@ -560,15 +574,16 @@ type Thread struct {
 	Created   int64  `json:"created"`
 	Updated   int64  `json:"updated"`
 	Archived  bool   `json:"archived"`
-	Pending   int    `json:"pending"` // undelivered mailbox messages (filled by the API, not stored)
+	MachineID string `json:"machine_id"` // where its container runs (or last ran)
+	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID)
 	t.Archived = archived == 1
 	return &t, err
 }
@@ -583,8 +598,8 @@ func (s *Store) CreateThread(t *Thread) error {
 	if t.Status == "" {
 		t.Status = "idle"
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived))
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID)
 	return err
 }
 

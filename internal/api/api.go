@@ -596,6 +596,7 @@ func New(e *core.Engine, token, base string) http.Handler {
 	})
 	root := http.NewServeMux()
 	a.connectRoutes(root)
+	a.machineRoutes(h, root)
 	root.Handle("/", a.auth(mux))
 	return root
 }
@@ -725,6 +726,8 @@ type projectReq struct {
 	Network      *string            `json:"network"`
 	Allow        *[]string          `json:"allow"`
 	Permission   *string            `json:"permission"`
+	// chats run only on machines with all of these labels
+	MachineLabels *[]string `json:"machine_labels"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -775,6 +778,9 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 	}
 	if req.Allow != nil {
 		p.Allow = *req.Allow
+	}
+	if req.MachineLabels != nil {
+		p.MachineLabels = core.CleanLabels(*req.MachineLabels)
 	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")
@@ -856,6 +862,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
+	a.e.ProjectUpdated(p)
 	if p.Permission != permission { // running chats switch modes after their current turn
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
 	}

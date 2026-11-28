@@ -37,13 +37,13 @@ func TestHostAllowed(t *testing.T) {
 func TestPolicyDialRefusals(t *testing.T) {
 	ctx := context.Background()
 	var pe policyError
-	if _, err := policyDial(ctx, &store.Project{Network: "none"}, "example.com:443"); !errors.As(err, &pe) {
+	if _, err := policyDial(ctx, NetPolicy{Network: "none"}, "example.com:443"); !errors.As(err, &pe) {
 		t.Errorf("network none: want policy error, got %v", err)
 	}
-	if _, err := policyDial(ctx, &store.Project{Network: "restricted", Allow: []string{"@npm"}}, "example.com:443"); !errors.As(err, &pe) {
+	if _, err := policyDial(ctx, NetPolicy{Network: "restricted", Allow: []string{"@npm"}}, "example.com:443"); !errors.As(err, &pe) {
 		t.Errorf("restricted: want policy error, got %v", err)
 	}
-	if _, err := policyDial(ctx, &store.Project{Network: "open"}, "192.168.1.1:80"); !errors.As(err, &pe) {
+	if _, err := policyDial(ctx, NetPolicy{Network: "open"}, "192.168.1.1:80"); !errors.As(err, &pe) {
 		t.Errorf("open to LAN: want policy error, got %v", err)
 	}
 }

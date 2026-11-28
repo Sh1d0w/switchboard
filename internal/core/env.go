@@ -3,8 +3,6 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"log"
 	"net/url"
@@ -12,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,34 +91,9 @@ func imageID(ctx context.Context, ref string) string {
 	return id
 }
 
-// EnsureBaseImage builds the base image from images/base if needed. Its tag is a hash
-// of the Dockerfile, so editing the Dockerfile produces a new base (and new project images).
+// EnsureBaseImage builds the base image from images/base if needed.
 func (e *Engine) EnsureBaseImage(ctx context.Context, logf func(string)) (tag, id string, err error) {
-	df, err := os.ReadFile(filepath.Join(e.cfg.ImagesDir, "base", "Dockerfile"))
-	if err != nil {
-		return "", "", err
-	}
-	sum := sha256.Sum256(df)
-	tag = "switchboard/base:" + hex.EncodeToString(sum[:])[:12]
-	if id := imageID(ctx, tag); id != "" {
-		return tag, id, nil
-	}
-	l := e.lock("build:base")
-	l.Lock()
-	defer l.Unlock()
-	if id := imageID(ctx, tag); id != "" {
-		return tag, id, nil
-	}
-	logf("building base image " + tag + " (first run, or images/base changed)…")
-	cmd := exec.CommandContext(ctx, "docker", "build", "--label", "switchboard=1", "-t", tag, filepath.Join(e.cfg.ImagesDir, "base"))
-	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
-	out, err := cmd.CombinedOutput()
-	logf(tail(string(out), 4000))
-	if err != nil {
-		return "", "", fmt.Errorf("base image build failed: %v", err)
-	}
-	go pruneImages("switchboard/base", tag)
-	return tag, imageID(ctx, tag), nil
+	return e.images.Base(ctx, logf)
 }
 
 var generatedTag = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -147,13 +119,6 @@ func pruneImages(repo, keep string) {
 	}
 }
 
-// projectImageHash is the cache key: base image id + bootstrap text + build secret names.
-func projectImageHash(baseID, bootstrap string, buildSecrets []string) string {
-	sort.Strings(buildSecrets)
-	h := sha256.Sum256([]byte(baseID + "\x00" + bootstrap + "\x00" + strings.Join(buildSecrets, ",")))
-	return hex.EncodeToString(h[:])[:12]
-}
-
 // ImageUpToDate reports whether the project's image for its current bootstrap exists.
 func (e *Engine) ImageUpToDate(ctx context.Context, projectID string) bool {
 	p, err := e.st.Project(projectID)
@@ -177,115 +142,54 @@ func (e *Engine) ImageUpToDate(ctx context.Context, projectID string) bool {
 	return p.ImageHash == projectImageHash(baseID, p.Bootstrap, names) && imageID(ctx, p.Image) != ""
 }
 
-// EnsureProjectImage returns the image for a project, building it if the bootstrap
-// text (or base image) changed. A cache hit takes no lock; builds lock per project.
+// EnsureProjectImage returns the image for a project on this machine, building it if
+// the bootstrap text (or base image) changed, and records it on the project.
 func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force bool) (string, error) {
-	logf := func(s string) {
-		if s != "" {
-			e.Emit(projectID, "", "build_log", map[string]string{"text": s}, true)
-		}
-	}
-	baseTag, baseID, err := e.EnsureBaseImage(ctx, logf)
-	if err != nil {
-		return "", err
-	}
 	p, err := e.st.Project(projectID)
 	if err != nil {
 		return "", err
 	}
-	setReady := func(tag, hash string) {
-		if p.Image != tag || p.BuildStatus != "ready" {
-			p.Image, p.ImageHash, p.BuildStatus = tag, hash, "ready"
-			_ = e.st.UpdateProject(p)
-		}
-	}
-	if strings.TrimSpace(p.Bootstrap) == "" {
-		setReady(baseTag, "")
-		return baseTag, nil
-	}
 	secs, _ := e.st.Secrets(p.ID)
-	var buildSecs []store.Secret
-	var names []string
+	build := map[string]string{}
 	for _, s := range secs {
 		if s.Scope == "build" {
-			buildSecs = append(buildSecs, s)
-			names = append(names, s.Name)
+			build[s.Name] = s.Value
 		}
 	}
-	hash := projectImageHash(baseID, p.Bootstrap, names)
-	tag := fmt.Sprintf("switchboard/p-%s:%s", p.ID, hash)
-	if !force && imageID(ctx, tag) != "" {
-		setReady(tag, hash)
-		return tag, nil
-	}
-	l := e.lock("build:" + p.ID)
-	l.Lock()
-	defer l.Unlock()
-	if !force && imageID(ctx, tag) != "" { // built while we waited
-		p, _ = e.st.Project(projectID)
-		setReady(tag, hash)
-		return tag, nil
-	}
-	p.BuildStatus = "building"
-	_ = e.st.UpdateProject(p)
-	e.Emit(p.ID, "", "build", map[string]string{"status": "building", "hash": hash}, false)
-	dir := filepath.Join(e.projectDir(p.ID), "build")
-	_ = os.RemoveAll(dir)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	script := "#!/usr/bin/env bash\nset -euo pipefail\n" + p.Bootstrap + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(script), 0o600); err != nil {
-		return "", err
-	}
-	var mounts []string
-	args := []string{"build", "--progress=plain", "--label", "switchboard=1", "--label", "switchboard.project=" + p.ID, "-t", tag}
-	secDir := filepath.Join(e.cfg.RunDir, "b", p.ID)
-	_ = os.RemoveAll(secDir)
-	if err := os.MkdirAll(secDir, 0o700); err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(secDir)
-	for _, s := range buildSecs {
-		f := filepath.Join(secDir, s.Name)
-		if err := os.WriteFile(f, []byte(s.Value), 0o600); err != nil {
-			return "", err
-		}
-		args = append(args, "--secret", "id="+s.Name+",src="+f)
-		mounts = append(mounts, "--mount=type=secret,id="+s.Name)
-	}
-	dockerfile := fmt.Sprintf("# generated by Switchboard from the project's Bootstrap field\nFROM %s\nUSER root\nCOPY bootstrap.sh /sb/bootstrap.sh\nRUN %s bash /sb/bootstrap.sh\n", baseTag, strings.Join(mounts, " "))
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
-		return "", err
-	}
-	args = append(args, dir)
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
 	var logBuf bytes.Buffer
-	lw := &lineWriter{fn: func(line string) {
-		logBuf.WriteString(line + "\n")
-		logf(line)
-	}}
-	cmd.Stdout, cmd.Stderr = lw, lw
-	start := time.Now()
-	err = cmd.Run()
-	lw.Flush()
-	if p, err2 := e.st.Project(projectID); err2 == nil {
+	building := false
+	res, err := e.images.Project(ctx, ImageRequest{ProjectID: p.ID, Bootstrap: p.Bootstrap, BuildSecrets: build, Force: force},
+		func(line string) {
+			if !building {
+				building = true
+				p.BuildStatus = "building"
+				_ = e.st.UpdateProject(p)
+				e.Emit(p.ID, "", "build", map[string]string{"status": "building"}, false)
+			}
+			logBuf.WriteString(line + "\n")
+			e.Emit(projectID, "", "build_log", map[string]string{"text": line}, true)
+		})
+	p, perr := e.st.Project(projectID)
+	if perr != nil {
+		return "", perr
+	}
+	if building {
 		p.BuildLog = e.maskText(p.ID, tail(logBuf.String(), 20000))
-		if err != nil {
-			p.BuildStatus = "failed"
-		} else {
-			p.Image, p.ImageHash, p.BuildStatus = tag, hash, "ready"
-		}
-		_ = e.st.UpdateProject(p)
 	}
 	if err != nil {
-		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "hash": hash, "error": err.Error()}, false)
-		return "", fmt.Errorf("bootstrap build failed (see build log): %v", err)
+		p.BuildStatus = "failed"
+		_ = e.st.UpdateProject(p)
+		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
+		return "", err
 	}
-	e.Emit(projectID, "", "build", map[string]any{"status": "ready", "hash": hash, "image": tag, "seconds": int(time.Since(start).Seconds())}, false)
-	go pruneImages("switchboard/p-"+projectID, tag)
-	return tag, nil
+	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
+		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
+		_ = e.st.UpdateProject(p)
+	}
+	if building {
+		e.Emit(projectID, "", "build", map[string]any{"status": "ready", "hash": res.Hash, "image": res.Tag, "seconds": int(res.Took.Seconds())}, false)
+	}
+	return res.Tag, nil
 }
 
 type lineWriter struct {
@@ -522,6 +426,7 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 		return err
 	}
 	e.indexMemoryFile(projectID, memRel(rel)) // searchable even if the git commit below fails
+	e.memoryChanged(projectID)
 	d := e.memoryDir(projectID)
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
@@ -562,6 +467,7 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 		return err
 	}
 	e.indexMemoryFile(projectID, memRel(rel))
+	e.memoryChanged(projectID)
 	d := e.memoryDir(projectID)
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err

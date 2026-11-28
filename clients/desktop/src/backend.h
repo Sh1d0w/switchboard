@@ -33,6 +33,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
+    Q_PROPERTY(QVariantList machines READ machines NOTIFY machinesChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
@@ -60,6 +61,7 @@ public:
     QVariantMap stats() const { return m_stats; }
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
+    QVariantList machines() const { return m_machines; }
     QVariantList providers() const { return m_providers; }
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
@@ -116,6 +118,9 @@ public:
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
     Q_INVOKABLE bool openLink(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
+    // the name of the machine a chat runs on ("" for this server's own)
+    Q_INVOKABLE QString machineName(const QString &machineId) const;
+    Q_INVOKABLE void loadMachines();
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
     // Generic call for dialogs: callback(error, data).
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
@@ -132,6 +137,7 @@ signals:
     void threadChanged();  // the open chat's data changed (status, model)
     void todosChanged();
     void modelsChanged();
+    void machinesChanged();
     void inboxChanged();
     void artifactsChanged();
     void artifactChanged();
@@ -180,7 +186,8 @@ private:
     ThreadModel m_threadModel;
     QTimer m_treeTimer;
     QString m_threadId;
-    QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts;
+    QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
+    bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_connections;

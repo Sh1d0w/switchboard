@@ -159,6 +159,21 @@ computer on your tailnet:
 4. **Revoke** a device from the server's Settings → Devices (or `sbctl device rm <id>`).
    Devices can use everything except adding or revoking devices.
 
+## 8c. Machines
+
+1. On the server, make sure other machines can reach it: `tailscale serve --bg 7777` and the
+   daemon started with `PUBLIC_URL=https://<server>.<tailnet>.ts.net`.
+2. Settings → Machines → name it, optionally a label (`big`) → **Add machine**. Copy the
+   command and the token.
+3. On the other computer (Linux, Docker, on the tailnet): paste the command, then the token.
+   Within seconds it shows up online in Settings → Machines with its CPUs and memory.
+4. Drain **This machine** and start a chat: the header says **on <machine>**, and the
+   machine's load reads 1 of N. Commit something in that chat: Changes shows it.
+5. Give a project **Runs on** = `big`: its chats only start on machines labelled `big`;
+   with none online the chat says so.
+6. **Remove** the machine while a chat runs there: it shows "removing when idle", takes no
+   new chats, and disappears once its chats stop (its token stops working).
+
 ## 9. Things that should never happen
 
 - Agents can't see your Git tokens or API keys (`docker exec` into a chat container and

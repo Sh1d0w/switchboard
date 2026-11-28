@@ -209,6 +209,7 @@ void Backend::refresh() {
             selectProject(m_projects.last().toMap().value("id").toString());
     });
     loadModels();
+    loadMachines();
     loadInbox();
     loadConnections();
     if (!m_stream && !m_streamStarting)
@@ -241,6 +242,35 @@ void Backend::startStream() {
             openStream();
         });
     });
+}
+
+// The pool changes often (every machine's sign of life); one load at a time, one more after.
+void Backend::loadMachines() {
+    if (m_machinesLoading) {
+        m_machinesAgain = true;
+        return;
+    }
+    m_machinesLoading = true;
+    call("GET", "/machines", {}, [this](const QString &err, const QVariant &data) {
+        m_machinesLoading = false;
+        if (err.isEmpty() && data.toList() != m_machines) {
+            m_machines = data.toList();
+            emit machinesChanged();
+        }
+        if (m_machinesAgain) {
+            m_machinesAgain = false;
+            loadMachines();
+        }
+    });
+}
+
+QString Backend::machineName(const QString &machineId) const {
+    if (machineId.isEmpty() || machineId == "local")
+        return {};
+    for (const auto &m : m_machines)
+        if (m.toMap().value("id").toString() == machineId)
+            return m.toMap().value("name").toString();
+    return machineId;
 }
 
 void Backend::loadModels() {
@@ -873,6 +903,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
     const QString tid = ev.value("thread_id").toString();
     const QVariantMap p = ev.value("payload").toMap();
 
+    if (type == "machines") {
+        loadMachines();
+        return;
+    }
     if (type == "thread") {
         QVariantMap t = p;
         const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();

@@ -44,7 +44,7 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) loadDevices(); open() }
+    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3 || i === 4) loadDevices(); open() }
     function loadDevices() {
         backend.request("GET", "/whoami", null, (e, r) => {
             dlg.owner = !e && r.owner
@@ -63,7 +63,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Devices")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Devices"), qsTr("Machines")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -74,7 +74,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) dlg.loadDevices() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3 || index === 4) dlg.loadDevices() } }
             }
         }
     }
@@ -481,6 +481,13 @@ Sheet {
                 backend.connectTo(curl.text, ctok.text, (e) => { dlg.connecting = false; dlg.err = e })
             }
         }
+    }
+
+    // ===== Machines =====
+    MachinesPane {
+        visible: dlg.tab === 4
+        Layout.fillWidth: true
+        owner: dlg.owner
     }
 
     // ===== Git connections =====
