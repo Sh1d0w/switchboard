@@ -772,7 +772,7 @@ No token, key or client secret is ever returned.
 - With `auth: "header"`, `header.scheme` is `bearer`, `basic` (the value as `user:token`) or `raw`, and `header.name` defaults to `Authorization` (letters, digits and `-`, at most 64; not `Host`, `Cookie`, `Accept`, `Content-*`, `Mcp-*`, `Connection`, `Transfer-Encoding` or `User-Agent`). The key is tested at once by listing the server's tools; a refused key means nothing is saved (`the server refused the key: check it and try again`).
 - With `auth: "oauth"`, `client` is a client id (and secret, if the service gave one) you registered with the service: needed when it offers no automatic registration, such as GitHub.
 
-**Change.** `PATCH /mcp/servers/{id}` takes any of `{name, url, header, client, timeout_s}`. `timeout_s` is 10 to 300. Changing `url` drops the sign-in, the client registration and the tool list: the server goes back to `new`, or for a key to `needs_auth` with "Enter the key again for the new address".
+**Change.** `PATCH /mcp/servers/{id}` takes any of `{name, url, header, client, timeout_s}`. `timeout_s` is 10 to 300. Changing `url` drops the sign-in, the client registration, the tool list and every project's tool choices for it (they were made for the old server's tools): the server goes back to `new`, or for a key to `needs_auth` with "Enter the key again for the new address". `client` can be set only on a server that signs in in the browser; a new client id means signing in again.
 
 **Sign in.**
 
