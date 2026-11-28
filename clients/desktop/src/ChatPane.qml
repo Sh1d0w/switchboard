@@ -388,6 +388,7 @@ Rectangle {
                 Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 AttachmentStrip {
                     id: strip
+                    chatId: backend.threadId // each chat keeps its own files
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -425,6 +426,7 @@ Rectangle {
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody + 1
                         wrapMode: TextEdit.Wrap
+                        readOnly: pane.sendQueued // what goes is what was there when Enter was pressed
                         background: null
                         selectionColor: Ui.selection
                         leftPadding: 0
@@ -463,7 +465,8 @@ Rectangle {
                             delegate: Chip {
                                 required property var modelData
                                 readonly property bool on: modelData.k === "push" ? pane.grantPush : pane.grantPR
-                                text: (on ? "✓ " : "") + modelData.t
+                                text: modelData.t
+                                icon: on ? "check" : ""
                                 filled: on
                                 tint: on ? Ui.ok : Ui.muted
                                 clickable: true
@@ -475,16 +478,40 @@ Rectangle {
                             }
                         }
                     }
-                    Text {
-                        textFormat: Text.PlainText
+                    Item { // the keys, or what holds the message back
                         Layout.fillWidth: true
-                        text: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
-                            : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
-                            : qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
-                        elide: Text.ElideRight
-                        color: strip.failed > 0 ? Ui.bad : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus || pane.sendQueued ? 0.9 : 0.5)
-                        font.pixelSize: Ui.fontSmall - 1
-                        Behavior on color { ColorAnimation { duration: Ui.normal } }
+                        implicitHeight: keys.implicitHeight
+                        clip: true
+                        readonly property string note: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
+                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send") : ""
+                        Row {
+                            id: keys
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 5
+                            visible: parent.note === ""
+                            opacity: input.activeFocus ? 0.9 : 0.55
+                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                            Repeater {
+                                model: [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }, { k: "Ctrl+K", t: qsTr("model") }]
+                                delegate: Row {
+                                    required property var modelData
+                                    spacing: 4
+                                    rightPadding: 6
+                                    KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                                }
+                            }
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            visible: parent.note !== ""
+                            text: parent.note
+                            elide: Text.ElideRight
+                            color: strip.failed > 0 ? Ui.bad : Ui.muted
+                            font.pixelSize: Ui.fontSmall - 1
+                        }
                     }
                     SendButton {
                         hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0

@@ -139,10 +139,12 @@ public:
     // push/pr: permission given by this message ("push it", "open a PR").
     // attachments: refs from uploadAttachment ({sha, name, mime, size})
     Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
-    // Files for the next message: uploads a local file to the open chat. progress(fraction),
+    // Files for the next message: uploads a local file to a chat. progress(fraction),
     // done(error, ref). The handle cancels it.
-    Q_INVOKABLE int uploadAttachment(const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
     Q_INVOKABLE void cancelUpload(int handle);
+    // A file removed before sending: the server forgets it at once.
+    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
     // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
     Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
     // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.

@@ -171,6 +171,10 @@ private slots:
                                 QVariantMap{{"sha", QString(64, 'b')}, {"name", "b.txt"}, {"mime", "text/plain"}, {"size", 5}}};
         QMetaObject::invokeMethod(strip, "restore", Q_ARG(QVariant, QVariant(refs)));
         QTRY_COMPARE(strip->property("count").toInt(), 2);
+        strip->setProperty("chatId", "another"); // each chat keeps its own files
+        QCOMPARE(strip->property("count").toInt(), 0);
+        strip->setProperty("chatId", "");
+        QCOMPARE(strip->property("count").toInt(), 2);
         QTest::qWait(400); // the add transition
 
         QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(30, 44)); // the thumbnail
