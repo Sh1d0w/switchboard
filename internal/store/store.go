@@ -964,13 +964,16 @@ type Mail struct {
 	Body       string `json:"body"`
 	Created    int64  `json:"created"`
 	Grant      Grant  `json:"-"` // permission the user's message carries (user mail only)
+	// PassedOn: Grant is the user's, passed on by the coordinator to a helper it starts or
+	// messages during the turn the user's message gave it (the engine checks that)
+	PassedOn bool `json:"-"`
 }
 
 func (s *Store) PutMail(m *Mail) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m.Created = now()
-	if m.Kind != "user" {
+	if m.Kind != "user" && !m.PassedOn {
 		m.Grant = Grant{} // only the user's own words grant anything
 	}
 	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr) VALUES(?,?,?,?,?,?,?)`,

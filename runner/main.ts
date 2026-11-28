@@ -366,7 +366,8 @@ async function runPrompt(text: string, mailIds: number[]) {
   ac.abort();
   await controlLoop;
   closeBuf();
-  await publishBranches();
+  const unpublished = await publishBranches();
+  if (unpublished.length) emit("error", { message: `branch not published: ${unpublished.join("; ")}` });
   emit("run_finished", { stop_reason: stopReason, usage });
   await flush();
   if (restartWith !== null) await restartAgent(restartWith);
@@ -387,6 +388,10 @@ async function main() {
   }
   const problems = await prepareWorkspace();
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
+  try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed
+    const aside = fs.readFileSync("/sb/cfg/set-aside", "utf8").trim();
+    if (aside) emit("error", { message: `This chat no longer has a checkout. Earlier checkouts with uncommitted changes were kept, not deleted: ${aside}` });
+  } catch {}
   await runStartHook();
   await startAgent(hello.session_id ?? "", hello.brief ?? "");
   for (;;) {

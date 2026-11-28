@@ -341,7 +341,19 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 // and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
 // repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
-	l := e.lock("mirrors:" + p.ID) // a new project's first helpers start together
+	whole := func(m string) bool {
+		fi, err := os.Lstat(m)
+		hd, herr := os.Lstat(filepath.Join(m, "HEAD"))
+		return err == nil && herr == nil && fi.IsDir() && hd.Mode().IsRegular()
+	}
+	missing := false
+	for _, r := range ProjectRepos(p) {
+		missing = missing || !whole(e.mirrorPath(p.ID, r.Name))
+	}
+	if !missing {
+		return nil
+	}
+	l := e.lock("make-mirrors:" + p.ID) // a new project's first helpers start together
 	l.Lock()
 	defer l.Unlock()
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
@@ -349,8 +361,8 @@ func (e *Engine) ensureMirrors(p *store.Project) error {
 	}
 	for _, r := range ProjectRepos(p) {
 		m := e.mirrorPath(p.ID, r.Name)
-		if fi, err := os.Lstat(m); err == nil {
-			if hd, err := os.Lstat(filepath.Join(m, "HEAD")); err == nil && fi.IsDir() && hd.Mode().IsRegular() {
+		if _, err := os.Lstat(m); err == nil {
+			if whole(m) {
 				continue
 			}
 			aside := fmt.Sprintf("%s.damaged-%d", m, time.Now().Unix())
@@ -426,15 +438,17 @@ func seedRepo(stage, dst, name string) error {
 }
 
 // parentBranch is the branch a helper starts from: its parent's latest committed work. A
-// lean parent has none, so ("") its helpers start from the default branch's latest commit
-// (upstream's when the repository has one, else the mirror's).
+// lean parent has none: its helpers start from the project's base, sb/main (base.go).
 func (e *Engine) parentBranch(t *store.Thread) string {
 	if t.ParentID == "" {
 		return ""
 	}
 	p, err := e.st.Thread(t.ParentID)
-	if err != nil || leanChat(p) {
+	if err != nil {
 		return ""
+	}
+	if e.leanNow(p) {
+		return mainBranch
 	}
 	return p.Branch
 }

@@ -276,7 +276,7 @@ func (e *Engine) lockStarts(chats []*store.Thread) func() {
 func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
 	var refs []string
 	for _, c := range chats {
-		if c.Branch != "" && ValidRef("refs/heads/"+c.Branch) {
+		if c.Branch != "" && c.Branch != mainBranch && ValidRef("refs/heads/"+c.Branch) { // (the base is never a chat's)
 			refs = append(refs, "refs/heads/"+c.Branch)
 		}
 	}

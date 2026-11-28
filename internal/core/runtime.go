@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,7 +211,15 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 // ensureRunning makes sure the chat's container is up, placing it on a machine first if it
 // isn't running anywhere. Safe to call concurrently: while one start is under way, others
 // return (its runner takes every waiting message once it's up).
-func (e *Engine) ensureRunning(threadID string) {
+func (e *Engine) ensureRunning(threadID string) { e.startChat(threadID, false) }
+
+// startChat is ensureRunning; warm: ahead of any message (WarmUp), so a failure is only logged
+// and the chat's status doesn't change.
+func (e *Engine) startChat(threadID string, warm bool) {
+	fail := e.fail
+	if warm {
+		fail = func(id string, err error) { log.Printf("warming chat %s: %v", id, err) }
+	}
 	l := e.lock("start:" + threadID)
 	if !l.TryLock() {
 		return
@@ -225,12 +234,12 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	machine, err := e.placeChat(t, p)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	if rt := e.liveRuntime(threadID); rt != nil {
@@ -243,7 +252,7 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	if machine != t.MachineID {
 		if err := e.st.SetThreadMachine(t.ID, machine); err != nil {
-			e.fail(threadID, err)
+			fail(threadID, err)
 			return
 		}
 		if home := e.homeMachine(t); home != machine {
@@ -271,13 +280,13 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	rt, err := e.runtimeOn(threadID, machine)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	rt.startMu.Lock()
 	defer rt.startMu.Unlock()
-	if err := e.startContainer(threadID); err != nil {
-		e.fail(threadID, err)
+	if err := e.startContainer(threadID, warm); err != nil {
+		fail(threadID, err)
 	}
 }
 
@@ -322,6 +331,8 @@ type ChatSpec struct {
 	Policy       NetPolicy         `json:"policy"`
 	// Fresh: the chat moved here; any workspace and home left from an earlier stay are stale
 	Fresh bool `json:"fresh,omitempty"`
+	// Lean: a project's orchestrator: no repositories, no checkout (leanChat)
+	Lean bool `json:"lean,omitempty"`
 }
 
 // chatSpec prepares what a chat's container needs: its branch, agent config, environment
@@ -342,7 +353,7 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 		Policy: NetPolicy{Network: p.Network, Allow: p.Allow}}
 	lean := leanChat(t) // the base image, no repositories, no start hook (nor its secrets)
 	if lean {
-		spec.Image.Bootstrap = ""
+		spec.Image.Bootstrap, spec.Lean = "", true
 	}
 	secs, _ := e.st.Secrets(p.ID)
 	for k, v := range p.Env {
@@ -440,7 +451,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Sock + ":/sb/sock",
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
-	if len(spec.Repos) > 0 { // (a lean chat has no checkout and sees no repositories)
+	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
 		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
 	}
 	return append(args, "-v", paths.Secrets+":/sb/secrets",
@@ -462,9 +473,14 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 			return err
 		}
 	}
-	if len(spec.Repos) == 0 {
-		if err := setAsideCheckouts(paths.Work); err != nil {
+	aside := "" // checkouts from before the chat was lean, with work not committed
+	if spec.Lean {
+		dirty, err := setAsideCheckouts(paths.Work, paths.Cleaner)
+		if err != nil {
 			return err
+		}
+		if len(dirty) > 0 {
+			aside = strings.Join(dirty, ", ") + " (in " + paths.Work + "-before-lean)"
 		}
 	}
 	// The config files are mounted over these. Made here (as this user), or Docker makes them
@@ -494,6 +510,11 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	if err := writeConfigFiles(paths.Cfg, spec.Config); err != nil {
 		return err
 	}
+	if aside == "" { // the runner tells the user, on this start only
+		_ = os.Remove(filepath.Join(paths.Cfg, "set-aside"))
+	} else if err := os.WriteFile(filepath.Join(paths.Cfg, "set-aside"), []byte(aside), 0o644); err != nil {
+		return err
+	}
 	_ = os.RemoveAll(paths.Secrets)
 	if err := os.MkdirAll(paths.Secrets, 0o700); err != nil {
 		return err
@@ -511,33 +532,61 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 
 // setAsideCheckouts moves the checkouts a lean chat's workspace still holds from before it
 // was lean to a sibling directory its container doesn't see, so it doesn't work from stale
-// copies. Once, and nothing is deleted; the chat's session lives in its home and carries on.
-func setAsideCheckouts(work string) error {
-	aside := work + "-before-lean"
-	if _, err := os.Lstat(aside); err == nil {
-		return nil
+// copies. Once (a marker next to the workspace says it's done), and nothing is deleted; the
+// chat's session lives in its home and carries on. It returns the checkouts that had work not
+// committed, looked at with image (none without one).
+func setAsideCheckouts(work, image string) ([]string, error) {
+	aside, done := work+"-before-lean", work+".lean"
+	if _, err := os.Lstat(done); err == nil {
+		return nil, nil
 	}
 	entries, err := os.ReadDir(work)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var moved []string
 	for _, de := range entries {
 		dir := filepath.Join(work, de.Name())
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !de.IsDir() { // (not a link)
+		if !de.IsDir() { // (a link the agent left isn't followed)
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.IsDir() {
 			continue
 		}
 		if err := os.MkdirAll(aside, 0o700); err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.Rename(dir, filepath.Join(aside, de.Name())); err != nil {
-			return err
+			return nil, err
 		}
+		moved = append(moved, de.Name())
 	}
-	return nil
+	dirty := uncommittedCheckouts(aside, moved, image)
+	return dirty, os.WriteFile(done, nil, 0o600)
+}
+
+// uncommittedCheckouts lists the checkouts under dir with changes not committed. Git runs in a
+// throwaway container with no network that sees them read-only: they're agent-written.
+func uncommittedCheckouts(dir string, names []string, image string) []string {
+	if image == "" || len(names) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := docker(ctx, append([]string{"run", "--rm", "--pull=never", "--network", "none",
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", dir + ":/x:ro", image, "sh", "-c",
+		`for n in "$@"; do out=$(git -c safe.directory='*' -c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks -C "/x/$n" status --porcelain 2>/dev/null) || continue; [ -n "$out" ] && echo "$n"; done; true`,
+		"sh"}, names...)...)
+	if err != nil {
+		log.Printf("looking at checkouts set aside in %s: %v", dir, err)
+		return names // (can't tell: say so for all of them)
+	}
+	return strings.Fields(out)
 }
 
 // startContainer starts a chat's container on the machine it was placed on.
-func (e *Engine) startContainer(threadID string) error {
+func (e *Engine) startContainer(threadID string, warm bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	t, err := e.st.Thread(threadID)
@@ -548,7 +597,9 @@ func (e *Engine) startContainer(threadID string) error {
 	if err != nil {
 		return err
 	}
-	e.setStatus(t, "starting")
+	if !warm {
+		e.setStatus(t, "starting")
+	}
 	spec, err := e.chatSpec(t, p)
 	if err != nil {
 		return err
@@ -588,7 +639,6 @@ func (e *Engine) startContainer(threadID string) error {
 		return err
 	}
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
-	e.startedLean(t)
 	return e.st.SetSetting("fresh:"+t.ID, "")
 }
 
@@ -603,24 +653,23 @@ func (e *Engine) chatImage(ctx context.Context, t *store.Thread, p *store.Projec
 }
 
 // prepareProject readies what a chat's container mounts from its project: the repositories
-// (mirrors, and upstream copies fetched fresh, so new chats start from the latest commits)
-// and memory. A lean chat mounts memory only.
+// (mirrors, upstream copies fetched fresh so new chats start from the latest commits, and the
+// project's base for the orchestrator's helpers) and memory. A lean chat mounts memory only.
 func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.Project) error {
-	if !leanChat(t) {
+	if leanChat(t) {
+		e.goLean(ctx, t, p) // (once: an orchestrator from before hands over its branch)
+	} else {
 		if err := e.ensureMirrors(p); err != nil {
 			return err
 		}
 		e.refreshUpstream(ctx, p)
+		if e.parentBranch(t) == mainBranch {
+			if err := e.ensureBase(ctx, p); err != nil { // (without it, the default branch's head)
+				log.Printf("chat %s: %v", t.ID, err)
+			}
+		}
 	}
 	return e.ensureMemory(p.ID)
-}
-
-// startedLean records that a lean chat's container was started lean (one from before
-// orchestrators were lean isn't, and is stopped when idle like any other, to come back lean).
-func (e *Engine) startedLean(t *store.Thread) {
-	if leanChat(t) {
-		_ = e.st.SetSetting("lean:"+t.ID, "1")
-	}
 }
 
 // StopContainer removes a chat's container. Workspace, home and history are kept.
@@ -680,7 +729,8 @@ func (e *Engine) Restore() {
 		if t.MachineID != "" && t.MachineID != store.LocalMachine {
 			// its machine reports it when it next polls (Reconcile gives it a while)
 			if _, err := e.st.Machine(t.MachineID); err == nil && live {
-				if _, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+				if rt, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+					rt.lastWork = time.UnixMilli(t.Updated) // its last activity, near enough (warmChats)
 					// A message its runner was being handed went with this process's calls. (If
 					// the runner got it just before, it runs twice: better than never.)
 					_ = e.st.RequeueMail(t.ID)
@@ -694,8 +744,10 @@ func (e *Engine) Restore() {
 			continue
 		}
 		if running[t.ID] {
-			if _, err := e.runtime(t.ID); err != nil {
+			if rt, err := e.runtime(t.ID); err != nil {
 				log.Printf("restore %s: %v", t.ID, err)
+			} else {
+				rt.lastWork = time.UnixMilli(t.Updated) // its last activity, near enough (warmChats)
 			}
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)
@@ -733,9 +785,12 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			rts[id] = rt
 		}
 		e.mu.Unlock()
-		removing := map[string]bool{}
+		removing, warm := map[string]bool{}, e.warmChats(rts)
 		for id, rt := range rts {
 			up, stopAfter := running[id], idleStop
+			if warm[id] {
+				stopAfter = max(idleStop, warmIdleStop)
+			}
 			if rt.machine != store.LocalMachine {
 				// a machine reports its containers when it polls; one that's gone quiet has
 				// lost them as far as its chats are concerned (they're taken back if it returns)
@@ -768,9 +823,43 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 	}
 }
 
-// warmIdleStop is how long a lean chat (a project's orchestrator) stays up unused, so the
-// user's next message doesn't wait for its agent to start (an idle one holds about 600 MB).
-const warmIdleStop = 24 * time.Hour
+// A lean chat (a project's orchestrator) stays up unused for warmIdleStop, so the user's
+// next message doesn't wait for its agent to start; an idle one holds about 600 MB, so only
+// the warmKeep most recently used stay warm.
+const (
+	warmIdleStop = 2 * time.Hour
+	warmKeep     = 3
+)
+
+// warmChats are the chats kept up past the idle stop: lean ones started lean (one from before
+// stops as usual, to come back lean), on a machine that takes chats, the warmKeep most
+// recently used.
+func (e *Engine) warmChats(rts map[string]*threadRT) map[string]bool {
+	ms, _ := e.st.Machines()
+	active := map[string]bool{}
+	for _, m := range ms {
+		active[m.ID] = m.State == "active" && !e.removing(m.ID)
+	}
+	type chat struct {
+		id   string
+		last time.Time
+	}
+	var lean []chat
+	for id, rt := range rts {
+		if !active[rt.machine] || e.st.Setting("lean:"+id) != "1" {
+			continue
+		}
+		rt.mu.Lock()
+		lean = append(lean, chat{id, rt.lastWork})
+		rt.mu.Unlock()
+	}
+	slices.SortFunc(lean, func(a, b chat) int { return b.last.Compare(a.last) })
+	warm := map[string]bool{}
+	for _, c := range lean[:min(len(lean), warmKeep)] {
+		warm[c.id] = true
+	}
+	return warm
+}
 
 func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop time.Duration) {
 	if !rt.startMu.TryLock() { // a start is in progress; look again next tick
@@ -796,9 +885,6 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 	pending, _ := e.st.PendingMail(id)
 	if busy || pending > 0 {
 		return
-	}
-	if idleStop > 0 && e.st.Setting("lean:"+id) == "1" { // started lean: it stays ready for the user
-		idleStop = max(idleStop, warmIdleStop)
 	}
 	if (t.Status == "done" && idleFor > 2*time.Minute) || idleFor > idleStop {
 		e.StopContainer(id)
