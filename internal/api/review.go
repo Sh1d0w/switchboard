@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"strconv"
 
 	"switchboard/internal/core"
 	"switchboard/internal/store"
@@ -10,13 +12,21 @@ import (
 // Code review on a chat's diff (the Changes panel): comments on lines, saved as drafts or
 // sent at once; a review sends the drafts to the chat's agent as one message.
 func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
-	// Every comment on the chat's diff (drafts too), oldest first, each with its replies.
+	// The comments on the chat's diff (drafts too), oldest first, each with its replies:
+	// ?limit= (default and max 1000) and ?offset= page them; total is how many there are.
 	h("GET /api/v1/threads/{id}/review", func(w http.ResponseWriter, r *http.Request) error {
 		cs, err := a.e.ReviewComments(r.PathValue("id"))
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]any{"comments": cs})
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+		if limit <= 0 || limit > 1000 {
+			limit = 1000
+		}
+		total := len(cs)
+		offset = min(max(offset, 0), total)
+		writeJSON(w, 200, map[string]any{"comments": cs[offset:min(total, offset+limit)], "total": total})
 		return nil
 	})
 	// A comment for the review being written (a draft).
@@ -42,6 +52,9 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 			return err
 		}
 		id, cid := r.PathValue("id"), r.PathValue("cid")
+		if (req.Body == nil) == (req.State == nil) {
+			return fmt.Errorf("send either body (a draft's text) or state (resolved or open), not both")
+		}
 		if req.Body != nil {
 			if err := a.e.EditReviewDraft(id, cid, *req.Body); err != nil {
 				return err

@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"path"
@@ -27,7 +28,8 @@ const (
 	maxReviewSnippet  = 8 << 10
 	maxReviewSpan     = 500 // lines one comment covers
 	maxReviewLine     = 10_000_000
-	reviewNearby      = 80 // how far (lines) a comment's code may move and still be followed
+	maxAgentReplies   = 20 // the agent's replies on one comment
+	maxUserReplies    = 50
 )
 
 // ReviewInput is a new comment, as the app sends it.
@@ -83,6 +85,10 @@ func (e *Engine) checkReviewInput(p *store.Project, in ReviewInput) error {
 	if len(in.Snippet) > maxReviewSnippet || !utf8.ValidString(in.Snippet) {
 		return fmt.Errorf("the code excerpt is too long (max %d KB)", maxReviewSnippet>>10)
 	}
+	// (the code is what follows the comment when the branch moves; only one blank line has none)
+	if in.Snippet == "" && in.LineEnd != in.LineStart {
+		return fmt.Errorf("the code the comment is on is missing")
+	}
 	return checkReviewText("comment", in.Body, true)
 }
 
@@ -93,17 +99,27 @@ func (in ReviewInput) comment(threadID, state string) *store.ReviewComment {
 		LineEnd: in.LineEnd, Commit: in.Commit, Snippet: in.Snippet, Body: in.Body, State: state}
 }
 
-// reviewThread is the chat, its project, and a check that it can be reviewed.
+// reviewThread is the chat, its project, and a check that it can be reviewed: it has a
+// branch of its own (a coordinator without a checkout has nothing to review).
 func (e *Engine) reviewThread(threadID string) (*store.Thread, *store.Project, error) {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return nil, nil, err
+	}
+	if t.Branch == "" || leanChat(t) {
+		return nil, nil, fmt.Errorf("this chat has no branch to review")
 	}
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
 		return nil, nil, err
 	}
 	return t, p, nil
+}
+
+func (e *Engine) reviewChanged(threadID string, what map[string]string) {
+	if t, err := e.st.Thread(threadID); err == nil {
+		e.Emit(t.ProjectID, t.ID, "review_changed", what, true)
+	}
 }
 
 // ReviewComments lists a chat's review comments (drafts too), each with its replies.
@@ -136,7 +152,7 @@ func (e *Engine) AddReviewDraft(threadID string, in ReviewInput) (*store.ReviewC
 	if err := e.st.PutReviewComments([]*store.ReviewComment{c}); err != nil {
 		return nil, err
 	}
-	e.Emit(t.ProjectID, t.ID, "review_changed", map[string]string{"comment": c.ID}, true)
+	e.reviewChanged(t.ID, map[string]string{"comment": c.ID})
 	return c, nil
 }
 
@@ -160,7 +176,11 @@ func (e *Engine) EditReviewDraft(threadID, id, body string) error {
 	if err := checkReviewText("comment", body, true); err != nil {
 		return err
 	}
-	return e.st.SetReviewDraftBody(id, body)
+	if err := e.st.SetReviewDraftBody(id, body); err != nil {
+		return err
+	}
+	e.reviewChanged(threadID, map[string]string{"comment": id})
+	return nil
 }
 
 // DeleteReviewDraft deletes an unsent comment; DiscardReview all of them.
@@ -172,14 +192,22 @@ func (e *Engine) DeleteReviewDraft(threadID, id string) error {
 	if c.State != store.ReviewDraft {
 		return fmt.Errorf("only a comment not sent yet can be deleted")
 	}
-	return e.st.DeleteReviewDraft(id)
+	if err := e.st.DeleteReviewDraft(id); err != nil {
+		return err
+	}
+	e.reviewChanged(threadID, map[string]string{"comment": id, "deleted": "1"})
+	return nil
 }
 
 func (e *Engine) DiscardReview(threadID string) (int, error) {
 	if _, err := e.st.Thread(threadID); err != nil {
 		return 0, err
 	}
-	return e.st.DeleteReviewDrafts(threadID)
+	n, err := e.st.DeleteReviewDrafts(threadID)
+	if err == nil && n > 0 {
+		e.reviewChanged(threadID, map[string]string{"discarded": strconv.Itoa(n)})
+	}
+	return n, err
 }
 
 // SetReviewState resolves or reopens a sent comment (the agent isn't told).
@@ -197,8 +225,7 @@ func (e *Engine) SetReviewState(threadID, id, state string) error {
 	if err := e.st.SetReviewState(id, state); err != nil {
 		return err
 	}
-	t, _ := e.st.Thread(threadID)
-	e.Emit(t.ProjectID, t.ID, "review_changed", map[string]string{"comment": id, "state": state}, true)
+	e.reviewChanged(threadID, map[string]string{"comment": id, "state": state})
 	return nil
 }
 
@@ -291,7 +318,7 @@ func (e *Engine) ReplyToReviewComment(threadID, id, body string, grant store.Gra
 		return nil, err
 	}
 	r := &store.ReviewReply{CommentID: c.ID, Author: "user", Body: body}
-	if err := e.st.AddReviewReply(r, store.ReviewOpen); err != nil {
+	if err := e.st.AddReviewReply(r, store.ReviewOpen, maxUserReplies); err != nil {
 		return nil, err
 	}
 	payload := map[string]any{"text": body, "grant": grant, "reply_to": map[string]any{"comment": c.ID, "repo": c.Repo, "path": c.Path,
@@ -312,40 +339,13 @@ func (e *Engine) deliverUser(t *store.Thread, text string, grant store.Grant, pa
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
 		return err
 	}
-	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
-		e.setStatus(t, "idle")
-	}
-	_ = e.SetArchived(t.ID, false)
-	e.wake(t.ID)
+	e.wakeForUser(t)
 	return nil
 }
 
 // relaySummary tells the project's coordinator, in one line, what the user did in a
-// helper's chat (relayToCoordinator for things whose detail is the helper's: a review).
-func (e *Engine) relaySummary(t *store.Thread, summary string) {
-	if t.ParentID == "" {
-		return
-	}
-	threads, err := e.st.Threads(t.ProjectID)
-	if err != nil {
-		return
-	}
-	for _, c := range threads {
-		if c.Kind != "orchestrator" || c.ParentID != "" || c.ID == t.ID {
-			continue
-		}
-		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: "system", Body: summary}); err != nil {
-			log.Printf("relay to coordinator %s: %v", c.ID, err)
-			return
-		}
-		e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
-		if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
-			e.setStatus(&c, "idle")
-		}
-		e.wake(c.ID)
-		return
-	}
-}
+// helper's chat (for things whose detail is the helper's: a review).
+func (e *Engine) relaySummary(t *store.Thread, summary string) { e.relayMail(t, "system", summary) }
 
 func reviewSummary(helper string, n int, files []string) string {
 	what, them := "1 review comment", "it"
@@ -437,7 +437,7 @@ var fenceLangs = map[string]string{".go": "go", ".ts": "ts", ".tsx": "tsx", ".js
 	".swift": "swift", ".sh": "sh", ".qml": "qml", ".md": "markdown", ".json": "json", ".yaml": "yaml", ".yml": "yaml", ".toml": "toml",
 	".sql": "sql", ".html": "html", ".css": "css", ".scss": "scss", ".vue": "vue", ".svelte": "svelte", ".dart": "dart"}
 
-const reviewInstructions = "Address each comment, amend and commit, and reply per comment with what you did; ask if something is unclear.\n" +
+const reviewInstructions = "Address each comment and commit, and reply per comment with what you did; ask if something is unclear.\n" +
 	"Commit the changes as new commits on your branch (don't rewrite commits already published: no `--amend` or rebase of them). " +
 	"Then reply with `switchboard_review_reply(comment_id, text, resolved)` once per comment: what you changed and in which commit (or your answer or question), " +
 	"with resolved true once the comment is fully addressed. The user sees each reply on the comment, in the diff."
@@ -455,6 +455,9 @@ func formatReview(t *store.Thread, body string, cs []store.ReviewComment) string
 	}
 	for i, c := range cs {
 		fmt.Fprintf(&b, "\n### %d. %s, %s (comment %s)\n", i+1, cleanPath(c.Path), lineRef(&c), c.ID)
+		if c.Outdated {
+			b.WriteString("(Written on an earlier version: this code has changed since. Check whether it still applies.)\n")
+		}
 		if strings.TrimSpace(c.Snippet) != "" {
 			b.WriteString(fence(excerpt(c.Snippet, 12), fenceLangs[strings.ToLower(path.Ext(c.Path))]) + "\n")
 		}
@@ -512,7 +515,10 @@ func (e *Engine) reviewReply(t *store.Thread, raw json.RawMessage) (string, erro
 		state = store.ReviewResolved
 	}
 	r := &store.ReviewReply{CommentID: c.ID, Author: "agent", Body: a.Text}
-	if err := e.st.AddReviewReply(r, state); err != nil {
+	if err := e.st.AddReviewReply(r, state, maxAgentReplies); err != nil {
+		if errors.Is(err, store.ErrTooManyReplies) {
+			return "", fmt.Errorf("you already replied %d times on comment %s; say anything more in the chat", maxAgentReplies, c.ID)
+		}
 		return "", err
 	}
 	e.Emit(t.ProjectID, t.ID, "review_reply", map[string]any{"comment": c.ID, "reply": r.ID, "repo": c.Repo, "path": c.Path, "side": c.Side,
@@ -568,83 +574,196 @@ func hunkStart(h string) (int, int) {
 	return max(o, 1), max(n, 1)
 }
 
-// reanchor finds a comment's code in a file's current diff: where it is now (start, end),
-// or ok false when it's gone. The code stays where it was if it's still there; otherwise the
-// nearest place within reviewNearby lines where all its lines appear in a row. A comment on
-// blank lines only is followed only in place.
-func reanchor(c *store.ReviewComment, patch string) (start, end int, ok bool) {
-	old, new := patchSides(patch)
-	lines := new
-	if c.Side == "old" {
-		lines = old
-	}
-	want := strings.Split(c.Snippet, "\n")
-	span := c.LineEnd - c.LineStart + 1
-	if len(want) != span { // (an excerpt that doesn't match its range: compare what there is)
-		want = want[:min(len(want), span)]
-	}
-	at := func(s int) bool {
-		for i, w := range want {
-			got, ok := lines[s+i]
-			if !ok || strings.TrimRight(got, " \t\r") != strings.TrimRight(w, " \t\r") {
-				return false
+// lineHunk is one changed range of git diff -U0 from a comment's commit to the tip: old
+// lines [Old, Old+OldN) became new lines [New, New+NewN). OldN 0: lines inserted after Old.
+type lineHunk struct{ Old, OldN, New, NewN int }
+
+
+// parseLineMap reads the file and hunk headers of git diff -U0 into path -> hunks. A file
+// is named by its old path (the one a comment made at the old commit uses).
+func parseLineMap(lines []string) map[string][]lineHunk {
+	out := map[string][]lineHunk{}
+	path := ""
+	unquote := func(s string) string {
+		if strings.HasPrefix(s, `"`) {
+			if u, err := strconv.Unquote(s); err == nil {
+				return u
 			}
 		}
-		return true
+		return s
 	}
-	if at(c.LineStart) {
-		return c.LineStart, c.LineEnd, true
+	for _, l := range lines {
+		switch {
+		case strings.HasPrefix(l, "--- "):
+			p := unquote(strings.TrimPrefix(l, "--- "))
+			path = ""
+			if p != "/dev/null" {
+				path = strings.TrimPrefix(p, "a/")
+			}
+		case strings.HasPrefix(l, "+++ "):
+			if path == "" { // (a file new at the tip: no comment at the old commit is on it)
+				path = strings.TrimPrefix(unquote(strings.TrimPrefix(l, "+++ ")), "b/")
+			}
+		case strings.HasPrefix(l, "@@"):
+			m := hunkRe.FindStringSubmatch(l)
+			if m == nil || path == "" {
+				continue
+			}
+			n := func(i int, def int) int {
+				if m[i] == "" {
+					return def
+				}
+				v, _ := strconv.Atoi(m[i])
+				return v
+			}
+			out[path] = append(out[path], lineHunk{Old: n(1, 0), OldN: n(2, 1), New: n(3, 0), NewN: n(4, 1)})
+		}
 	}
-	if strings.TrimSpace(strings.Join(want, "")) == "" {
+	return out
+}
+
+// mapLines follows lines [start, end] at a comment's commit to the tip through the changed
+// ranges between them: shifted by what was inserted or removed above them, or ok false when
+// a change touches them (or lands between them).
+func mapLines(hunks []lineHunk, start, end int) (int, int, bool) {
+	delta := 0
+	for _, h := range hunks {
+		if h.OldN == 0 { // inserted after old line h.Old
+			if h.Old < start {
+				delta += h.NewN
+				continue
+			}
+			if h.Old >= end {
+				break
+			}
+			return 0, 0, false
+		}
+		last := h.Old + h.OldN - 1
+		if last < start {
+			delta += h.NewN - h.OldN
+			continue
+		}
+		if h.Old > end {
+			break
+		}
 		return 0, 0, false
 	}
-	for d := 1; d <= reviewNearby; d++ {
-		for _, s := range []int{c.LineStart - d, c.LineStart + d} {
-			if s >= 1 && at(s) {
-				return s, s + span - 1, true
-			}
+	return start + delta, end + delta, true
+}
+
+// snippetAt says whether a comment's code is at lines start.. of a side of the current diff.
+func snippetAt(lines map[int]string, snippet string, start, end int) bool {
+	want := strings.Split(snippet, "\n")
+	want = want[:min(len(want), end-start+1)] // (an excerpt may be cut short)
+	for i, w := range want {
+		got, ok := lines[start+i]
+		if !ok || strings.TrimRight(got, " \t\r") != strings.TrimRight(w, " \t\r") {
+			return false
 		}
 	}
-	return 0, 0, false
+	return true
+}
+
+// reanchorResult is what became of one comment: moved (to Start-End at the tip), outdated, or
+// undecided (kept as it is: the diff was cut short before its file).
+type reanchorResult int
+
+const (
+	reanchorKeep reanchorResult = iota
+	reanchorMove
+	reanchorOutdated
+)
+
+// reanchor follows a comment to the tip. New-side lines are mapped through how the file
+// changed since the comment's commit (git, not a text search, so a "}" never lands on another
+// "}"), then the snippet must be there to confirm. Old-side lines (the base) stay put and are
+// confirmed in place. Anything unconfirmed is outdated, unless the diff was cut short.
+func reanchor(c *store.ReviewComment, sides *[2]map[int]string, maps map[string]map[string][]lineHunk, head string, truncated bool) (int, int, reanchorResult) {
+	start, end := c.LineStart, c.LineEnd
+	lines := sides[1]
+	if c.Side == "old" {
+		lines = sides[0]
+	} else if c.Commit != head {
+		m, ok := maps[c.Commit]
+		if !ok {
+			if truncated {
+				return 0, 0, reanchorKeep
+			}
+			return 0, 0, reanchorOutdated
+		}
+		s, e, moved := mapLines(m[c.Path], start, end)
+		if !moved {
+			return 0, 0, reanchorOutdated
+		}
+		start, end = s, e
+	}
+	if snippetAt(lines, c.Snippet, start, end) {
+		return start, end, reanchorMove
+	}
+	if truncated {
+		return 0, 0, reanchorKeep
+	}
+	return 0, 0, reanchorOutdated
+}
+
+// reviewCommits are the commits a repo's live comments were made at (for their line maps).
+func reviewCommits(cs []store.ReviewComment, repo string) []string {
+	var out []string
+	for _, c := range cs {
+		if c.Repo == repo && !c.Outdated && c.Side == "new" && shaRe.MatchString(c.Commit) && !slices.Contains(out, c.Commit) && len(out) < 50 {
+			out = append(out, c.Commit)
+		}
+	}
+	return out
 }
 
 // reanchorReviews moves each comment on a chat's diff to where its code is now, and marks
-// the ones whose code is gone outdated. Nothing is decided from a diff that couldn't be
-// read, nor from one cut short (the file may be past the cut).
+// the ones whose code changed or went outdated, all in one go. Nothing is decided from a
+// repo whose diff couldn't be read.
 func (e *Engine) reanchorReviews(threadID string, repos []RepoChanges) {
 	cs, err := e.st.ReviewComments(threadID)
 	if err != nil || len(cs) == 0 {
 		return
 	}
-	changed := false
+	var moves []store.ReviewMove
+	var outdated []string
 	for _, rc := range repos {
 		if rc.Error != "" || rc.Head == "" {
 			continue
 		}
-		files := map[string]string{}
+		patches := map[string]string{}
 		for _, f := range rc.Files {
-			files[f.Path] = f.Patch
+			patches[f.Path] = f.Patch
 		}
+		sides := map[string]*[2]map[int]string{} // each file's patch, parsed once
 		for i := range cs {
 			c := &cs[i]
 			if c.Repo != rc.Repo || c.Outdated {
 				continue
 			}
-			patch := files[c.Path] // ("" when the file isn't changed any more)
-			if s, en, found := reanchor(c, patch); found {
-				if s != c.LineStart || en != c.LineEnd || c.Commit != rc.Head {
-					_ = e.st.MoveReviewComment(c.ID, s, en, rc.Head)
-					changed = true
-				}
-			} else if !rc.Truncated {
-				_ = e.st.MarkReviewOutdated(c.ID)
-				changed = true
+			sd := sides[c.Path]
+			if sd == nil {
+				o, n := patchSides(patches[c.Path]) // ("" when the file isn't changed any more)
+				sd = &[2]map[int]string{o, n}
+				sides[c.Path] = sd
+			}
+			s, en, res := reanchor(c, sd, rc.lineMaps, rc.Head, rc.Truncated)
+			switch {
+			case res == reanchorMove && (s != c.LineStart || en != c.LineEnd || c.Commit != rc.Head):
+				moves = append(moves, store.ReviewMove{ID: c.ID, Start: s, End: en, Commit: rc.Head})
+			case res == reanchorOutdated:
+				outdated = append(outdated, c.ID)
 			}
 		}
 	}
-	if changed {
-		if t, err := e.st.Thread(threadID); err == nil {
-			e.Emit(t.ProjectID, t.ID, "review_changed", map[string]string{"reanchored": "1"}, true)
-		}
+	if len(moves) == 0 && len(outdated) == 0 {
+		return
+	}
+	if err := e.st.ReanchorReviews(moves, outdated); err != nil {
+		log.Printf("reanchor reviews %s: %v", threadID, err)
+		return
+	}
+	if t, err := e.st.Thread(threadID); err == nil {
+		e.Emit(t.ProjectID, t.ID, "review_changed", map[string]string{"reanchored": "1"}, true)
 	}
 }

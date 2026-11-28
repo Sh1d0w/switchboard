@@ -266,8 +266,43 @@ func (s *Store) reviewUpdate(q string, args ...any) error {
 	return nil
 }
 
-// AddReviewReply adds to a sent comment's thread and sets the comment's state with it.
-func (s *Store) AddReviewReply(r *ReviewReply, state string) error {
+// ReviewMove is a comment followed to the branch's new tip.
+type ReviewMove struct {
+	ID         string
+	Start, End int
+	Commit     string
+}
+
+// ReanchorReviews applies what following the branch decided, in one transaction: comments
+// moved to the new tip, and comments whose code changed or went, outdated (for good).
+func (s *Store) ReanchorReviews(moves []ReviewMove, outdated []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, m := range moves {
+		if _, err := tx.Exec(`UPDATE review_comments SET line_start=?, line_end=?, "commit"=? WHERE id=? AND outdated=0`, m.Start, m.End, m.Commit, m.ID); err != nil {
+			return err
+		}
+	}
+	t := now()
+	for _, id := range outdated {
+		if _, err := tx.Exec(`UPDATE review_comments SET outdated=1, updated=? WHERE id=?`, t, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ErrTooManyReplies: an author reached the replies one comment takes from them.
+var ErrTooManyReplies = errors.New("too many replies on this comment")
+
+// AddReviewReply adds to a sent comment's thread and sets the comment's state with it. An
+// author has at most limit replies on one comment (0: no limit).
+func (s *Store) AddReviewReply(r *ReviewReply, state string, limit int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -284,6 +319,15 @@ func (s *Store) AddReviewReply(r *ReviewReply, state string) error {
 	}
 	if cur == ReviewDraft {
 		return fmt.Errorf("that comment hasn't been sent yet")
+	}
+	if limit > 0 {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM review_replies WHERE comment_id=? AND author=?`, r.CommentID, r.Author).Scan(&n); err != nil {
+			return err
+		}
+		if n >= limit {
+			return ErrTooManyReplies
+		}
 	}
 	r.ID, r.Created = NewID("rr_"), now()
 	if _, err := tx.Exec(`INSERT INTO review_replies(id,comment_id,thread_id,author,body,created) VALUES(?,?,?,?,?,?)`,

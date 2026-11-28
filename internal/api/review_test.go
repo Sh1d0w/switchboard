@@ -15,6 +15,12 @@ func TestReviewAPI(t *testing.T) {
 	if err := a.st.CreateThread(other); err != nil {
 		t.Fatal(err)
 	}
+	// a chat without a branch has nothing to review
+	if code, out := do(t, h, "POST", "/api/v1/threads/"+th.ID+"/review/comments", "", "{}"); code != 400 || !strings.Contains(fmt.Sprint(out["error"]), "no branch") {
+		t.Fatalf("no branch: %d %v", code, out)
+	}
+	_ = a.st.SetThreadField(th.ID, "branch", "sb/"+th.ID)
+	_ = a.st.SetThreadField(other.ID, "branch", "sb/"+other.ID)
 	base := "/api/v1/threads/" + th.ID + "/review"
 	sha := strings.Repeat("a", 40)
 	comment := func(path string, line int, body string) string {
@@ -84,6 +90,12 @@ func TestReviewAPI(t *testing.T) {
 	}
 	if code, _ := do(t, h, "PATCH", base+"/comments/"+id1, "", `{"state":"resolved"}`); code != 200 {
 		t.Fatalf("resolve: %d", code)
+	}
+	if code, _ := do(t, h, "PATCH", base+"/comments/"+id1, "", `{"state":"open","body":"x"}`); code != 400 {
+		t.Fatalf("a PATCH both editing and resolving: %d", code)
+	}
+	if code, out := do(t, h, "GET", base+"?limit=1&offset=1", "", ""); code != 200 || out["total"] != float64(2) || len(out["comments"].([]any)) != 1 {
+		t.Fatalf("paging: %d %v", code, out)
 	}
 	if code, _ := do(t, h, "PATCH", base+"/comments/"+id1, "", `{"state":"open"}`); code != 200 {
 		t.Fatalf("reopen: %d", code)
