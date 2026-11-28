@@ -249,7 +249,8 @@ Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine
    connected app shows "Backups now go to …".
 4. Restore on a fresh data directory, as if the server were lost: stop the daemon, then run
    `switchboardd restore -data /tmp/sb-restored` with the `SB_BACKUP_*` variables set. Start
-   a daemon on it (`switchboardd -data /tmp/sb-restored -addr 127.0.0.1:7790`). The
+   a daemon on it with its own runtime directory, so it never shares chat sockets with
+   another server: `switchboardd -data /tmp/sb-restored -addr 127.0.0.1:7790 -run /tmp/sbr`. The
    projects, chats, memory and artifacts are there, and chats are stopped. A message starts
    a chat again from its branch.
 5. App restore: with an empty config (`XDG_CONFIG_HOME=$(mktemp -d)`), the first screen →
