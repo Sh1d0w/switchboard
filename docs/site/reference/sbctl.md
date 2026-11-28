@@ -462,7 +462,7 @@ A chat runs in its own container on its own branch, `sb/` followed by the chat i
 
 ### sbctl chat new
 
-<!-- source: cmd/sbctl/main.go:139-168, internal/api/api.go:965-1008 -->
+<!-- source: cmd/sbctl/main.go:171-204, internal/api/api.go:965-1008 -->
 
 ```text
 sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [--wait] [message]
@@ -488,7 +488,7 @@ CHAT=$(sbctl chat new "$PROJ" "Write a README for calc")
 
 ### sbctl send
 
-<!-- source: cmd/sbctl/main.go:169-190, cmd/sbctl/main.go:810-890, cmd/sbctl/main.go:932-938, internal/api/api.go:445-455, internal/core/tools.go:365-375 -->
+<!-- source: cmd/sbctl/main.go:205-230, cmd/sbctl/main.go:865-945, cmd/sbctl/main.go:985-992, internal/api/api.go:445-455, internal/core/tools.go:365-375 -->
 
 ```text
 sbctl send <chat-id> <message> [--wait] [--allow push,pr]
@@ -504,7 +504,7 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
   same way.
 - `--allow push`, `--allow pr` or `--allow push,pr` attaches a grant to this message. `push`
   lets the chat push its own branch. `pr` lets it open a pull request, and push too. Only
-  these two words count (any case, comma-separated); anything else is an error and nothing is
+  these two words count (any case, comma-separated, or `--allow` given twice); anything else is an error and nothing is
   sent, so a typo can't send your message without the permission you meant.
   <!-- source: cmd/sbctl/main.go:104-118 -->
 
@@ -524,7 +524,7 @@ sbctl send "$CHAT" --allow push,pr "Looks good. Push it and open a PR."
 
 ### sbctl chats
 
-<!-- source: cmd/sbctl/main.go:191-200, cmd/sbctl/main.go:940-953, internal/api/api.go:203-213 -->
+<!-- source: cmd/sbctl/main.go:231-240, cmd/sbctl/main.go:993-1007, internal/api/api.go:203-213 -->
 
 ```text
 sbctl chats <project-id>
