@@ -30,7 +30,7 @@ func (a *API) backupRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "key": key})
+		writeJSON(w, 200, map[string]any{"ok": true, "key": key, "key_id": core.KeyIDOf(key)})
 		return nil
 	})
 	h("PUT /api/v1/backup/schedule", func(w http.ResponseWriter, r *http.Request) error {
@@ -43,12 +43,13 @@ func (a *API) backupRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 	// on: the user saved the key (or resumes after a restore); off keeps the destination
 	h("POST /api/v1/backup/enable", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			On bool `json:"on"`
+			On    bool   `json:"on"`
+			KeyID string `json:"key_id"` // finishing the setup: the key the user saw
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.EnableBackups(req.On))
+		return ok(w, a.e.EnableBackups(req.On, req.KeyID))
 	})
 	h("POST /api/v1/backup/forget", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {

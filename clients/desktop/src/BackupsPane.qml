@@ -17,6 +17,7 @@ ColumnLayout {
     readonly property bool running: !!job && !job.finished
     property string mode: ""        // "" | setup | key | change | restore
     property string newKey: ""      // shown once, right after setup
+    property string newKeyID: ""    // its fingerprint: turning backups on names the key shown
     property bool keySaved: false
     property string err: ""
     property bool busy: false
@@ -49,14 +50,14 @@ ColumnLayout {
             busy = false
             if (e) { err = e; return }
             currentKey.text = ""
-            if (r.key) { newKey = r.key; keySaved = false; mode = "key" } else mode = ""
+            if (r.key) { newKey = r.key; newKeyID = r.key_id; keySaved = false; mode = "key" } else mode = ""
             reload()
         })
     }
     function enable(on) {
-        backend.request("POST", "/backup/enable", { on: on }, (e) => {
+        backend.request("POST", "/backup/enable", { on: on, key_id: newKeyID }, (e) => {
             err = e || ""
-            if (!e && on) { newKey = ""; mode = "" }
+            if (!e && on) { newKey = ""; newKeyID = ""; mode = "" }
             reload()
         })
     }

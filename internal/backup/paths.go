@@ -181,7 +181,7 @@ func Extract(r io.Reader, key []byte, dir string, check func(Meta) error) (Meta,
 		if p == placeGitDir {
 			gitDirs[strings.TrimSuffix(strings.TrimSuffix(f.Rel, inner), "/")] = true
 		}
-		bare := strings.Contains(f.Rel, "/repos/")
+		bare := strings.HasPrefix(f.Rel, "projects/") && strings.Split(f.Rel, "/")[2] == "repos"
 		if p == placeGitDir {
 			if SkipInGitDir(inner) {
 				return nil

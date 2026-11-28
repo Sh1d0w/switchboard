@@ -24,6 +24,8 @@
 #include <QUrlQuery>
 #include <algorithm>
 
+static bool localAddress(const QUrl &u);
+
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
     m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
@@ -207,6 +209,9 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
     };
     if (base.isEmpty())
         return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"), {});
+    // (this carries storage credentials and the backup key: never in the clear off the network)
+    if (QUrl(base).scheme() == "http" && !localAddress(QUrl(base)))
+        return reply(tr("Use https for a server outside your network (tailscale serve provides it)."), {});
     QNetworkRequest req(QUrl(base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(120000);

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -31,10 +32,24 @@ var errChanged = errors.New("changed while copying")
 // SnapshotRepo copies the bare repository src into dst (which must not exist), linking
 // object files (they never change) rather than copying them where it can.
 func SnapshotRepo(src, dst string) error {
+	parent, err := os.OpenRoot(filepath.Dir(src))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return SnapshotRepoIn(parent, filepath.Base(src), dst)
+}
+
+// SnapshotRepoIn is SnapshotRepo of the repository name in parent: a repository directory
+// swapped for a link meanwhile can't lead outside parent.
+func SnapshotRepoIn(parent *os.Root, name, dst string) error {
 	var err error
-	for range 8 {
+	for attempt := range 8 {
+		if attempt > 0 { // a busy repository: give its gc or push a moment
+			time.Sleep(time.Duration(attempt*attempt) * 100 * time.Millisecond)
+		}
 		_ = os.RemoveAll(dst)
-		if err = snapshotRepoOnce(src, dst); err == nil {
+		if err = snapshotRepoOnce(parent, name, dst); err == nil {
 			return nil
 		}
 		if !errors.Is(err, errChanged) && !errors.Is(err, fs.ErrNotExist) {
@@ -42,11 +57,16 @@ func SnapshotRepo(src, dst string) error {
 		}
 	}
 	_ = os.RemoveAll(dst)
-	return fmt.Errorf("snapshot of %s: %w", filepath.Base(src), err)
+	return fmt.Errorf("snapshot of %s: %w", name, err)
 }
 
-func snapshotRepoOnce(src, dst string) error {
-	root, err := os.OpenRoot(src)
+func snapshotRepoOnce(parent *os.Root, name, dst string) error {
+	if fi, err := parent.Lstat(name); err != nil {
+		return err
+	} else if !fi.IsDir() {
+		return fmt.Errorf("not a directory")
+	}
+	root, err := parent.OpenRoot(name)
 	if err != nil {
 		return err
 	}
@@ -132,9 +152,15 @@ type copier struct {
 	memory bool // a work tree with .git inside (else a bare repository)
 }
 
+// open opens a file for reading without following a final link and without waiting (an
+// agent can leave a FIFO in a repository: a plain open would block forever).
+func (c *copier) open(rel string) (*os.File, error) {
+	return c.root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+}
+
 // small reads a small regular file.
 func (c *copier) small(rel string) ([]byte, error) {
-	f, err := c.root.Open(rel)
+	f, err := c.open(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +215,9 @@ func (c *copier) tree(rel string, objects bool) error {
 		})
 	}
 	for _, e := range ents {
+		if !storableName(e.Name()) || len(rel)+len(e.Name()) > 3500 {
+			continue // can't be in an archive (and git never makes such names)
+		}
 		p := path.Join(rel, e.Name())
 		if rel == "." {
 			p = e.Name()
@@ -225,7 +254,10 @@ func (c *copier) skip(rel string) bool {
 // file copies one file: object files are linked (from the open file, so a link swapped in
 // meanwhile can't redirect it), anything else is copied.
 func (c *copier) file(rel string, link bool) error {
-	f, err := c.root.Open(rel)
+	f, err := c.open(rel)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil // swapped for a link meanwhile: left out
+	}
 	if err != nil {
 		return err
 	}
@@ -289,6 +321,11 @@ func GitSkeleton(gitDir string) error {
 		}
 	}
 	return nil
+}
+
+// storableName: a directory entry an archive can hold.
+func storableName(n string) bool {
+	return n != "" && n != "." && n != ".." && !strings.ContainsAny(n, "\\\x00/")
 }
 
 func boolInt(b bool) int {

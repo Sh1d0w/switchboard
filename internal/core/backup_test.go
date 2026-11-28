@@ -165,12 +165,12 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	}
 	key := backup.NewKey()
 	var buf bytes.Buffer
-	files, err := e.WriteBackup(context.Background(), &buf, key, time.Now(), nil)
+	res, err := e.WriteBackup(context.Background(), &buf, key, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files < 10 {
-		t.Fatalf("only %d files", files)
+	if res.Files < 10 || len(res.Skipped) != 0 {
+		t.Fatalf("%+v", res)
 	}
 	if bytes.Contains(buf.Bytes(), []byte("hunter2")) || bytes.Contains(buf.Bytes(), []byte("table-driven")) {
 		t.Fatal("the backup isn't encrypted")
@@ -428,7 +428,10 @@ func TestFreshServerNeverBacksUp(t *testing.T) {
 		t.Fatalf("uploaded before backups were on: %v", s3.Keys())
 	}
 	// on: the schedule makes the first backup at once (its slot passed), and only one
-	if err := e.EnableBackups(true); err != nil {
+	if err := e.EnableBackups(true, "wrong"); err == nil {
+		t.Fatal("turned on with a key the user didn't see")
+	}
+	if err := e.EnableBackups(true, keyIDOf(key)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { _, w := s3.Count(); return w == 1 })
@@ -441,7 +444,7 @@ func TestFreshServerNeverBacksUp(t *testing.T) {
 		t.Fatalf("after: %+v", v)
 	}
 	// off: nothing more, the backup stays
-	if err := e.EnableBackups(false); err != nil {
+	if err := e.EnableBackups(false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.BackupNow(); err == nil {
@@ -469,7 +472,7 @@ func TestBackupDestinationNeedsKey(t *testing.T) {
 	} else {
 		key = k2
 	}
-	if err := e.EnableBackups(true); err != nil {
+	if err := e.EnableBackups(true, keyIDOf(key)); err != nil {
 		t.Fatal(err)
 	}
 	other := dest
@@ -523,7 +526,7 @@ func TestBackupThroughStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = e.EnableBackups(true)
+	_ = e.EnableBackups(true, keyIDOf(keyText))
 	if err := e.BackupNow(); err != nil {
 		t.Fatal(err)
 	}
@@ -566,6 +569,32 @@ func TestBackupThroughStorage(t *testing.T) {
 	_, st3 := plane(t, fresh.DataDir())
 	if th, err := st3.Thread(p.chat); err != nil || th.Title != "Main" {
 		t.Fatal("chat not restored")
+	}
+}
+
+// A shared repository an agent left unreadable is left out of the backup, named, and the
+// rest is backed up; the warning says so.
+func TestBackupSkipsBrokenRepository(t *testing.T) {
+	e, st := plane(t, t.TempDir())
+	pr := &store.Project{Name: "demo"}
+	if err := st.CreateProject(pr); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.reposDir(pr.ID), "broken.git", "objects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	res, err := e.WriteBackup(context.Background(), &buf, backup.NewKey(), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "broken") {
+		t.Fatalf("%+v", res)
+	}
+	c := &store.BackupConfig{Enabled: true, Daily: true, Since: time.Now().UnixMilli()}
+	w := backupWarning(c, BackupStatus{LastSuccess: &BackupRun{At: time.Now().UnixMilli(), Skipped: res.Skipped}}, time.Now())
+	if !strings.Contains(w, "left out 1") {
+		t.Fatalf("warning %q", w)
 	}
 }
 

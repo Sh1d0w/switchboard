@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func git(t testing.TB, dir string, args ...string) string {
@@ -138,5 +140,46 @@ func TestSnapshotTreeMemory(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(snap, "notes", "a.md")); string(b) != "a\n" {
 		t.Fatal("notes missing")
+	}
+}
+
+// What an agent can leave in a repository never hangs or misleads a snapshot: a FIFO (an
+// open would block forever), names an archive can't hold, a repository swapped for a link.
+func TestSnapshotRepoHostile(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	dir := t.TempDir()
+	bare := filepath.Join(dir, "app.git")
+	git(t, dir, "init", "--bare", "-q", "-b", "main", bare)
+	if err := syscall.Mkfifo(filepath.Join(bare, "packed-refs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(bare, "refs", "heads", `a\b`), []byte("x\n"), 0o600)
+	done := make(chan error, 1)
+	go func() { done <- SnapshotRepo(bare, filepath.Join(dir, "snap.git")) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a FIFO for packed-refs was accepted")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a FIFO hung the snapshot")
+	}
+	_ = os.Remove(filepath.Join(bare, "packed-refs"))
+	if err := SnapshotRepo(bare, filepath.Join(dir, "snap2.git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "snap2.git", "refs", "heads", `a\b`)); err == nil {
+		t.Fatal("a name an archive can't hold was copied")
+	}
+	// a repository that is a link to one outside its directory
+	repos := filepath.Join(dir, "repos")
+	_ = os.MkdirAll(repos, 0o700)
+	_ = os.Symlink(bare, filepath.Join(repos, "evil.git"))
+	parent, _ := os.OpenRoot(repos)
+	defer parent.Close()
+	if err := SnapshotRepoIn(parent, "evil.git", filepath.Join(dir, "snap3.git")); err == nil {
+		t.Fatal("followed a linked repository out of its directory")
 	}
 }

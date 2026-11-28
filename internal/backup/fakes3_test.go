@@ -142,3 +142,18 @@ func TestNames(t *testing.T) {
 		t.Fatalf("%+v", ex)
 	}
 }
+
+// A completed upload whose answer was lost is retried, gets NoSuchUpload, and is then found
+// stored: a success, not a failed backup.
+func TestS3LostCompleteAnswer(t *testing.T) {
+	f := s3test.New(t)
+	c := testClient(t, f)
+	f.LoseComplete = true
+	data := bytes.Repeat([]byte("x"), 2500)
+	if n, err := c.Put(context.Background(), "sb/big", bytes.NewReader(data), nil); err != nil || n != 2500 {
+		t.Fatalf("%d %v", n, err)
+	}
+	if got, _ := f.Get("sb/big"); !bytes.Equal(got, data) {
+		t.Fatal("object differs")
+	}
+}

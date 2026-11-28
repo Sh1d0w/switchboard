@@ -331,6 +331,10 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader, progress func
 		Parts   []part   `xml:"Part"`
 	}{Parts: parts})
 	resp, err = c.do(ctx, http.MethodPost, key, url.Values{"uploadId": {init.UploadID}}, body, http.Header{"Content-Type": {"application/xml"}})
+	var se *S3Error
+	if errors.As(err, &se) && se.Code == "NoSuchUpload" && c.stored(ctx, key, total) {
+		return total, nil // a retry after a completion whose answer was lost
+	}
 	if err != nil {
 		abort()
 		return total, err
@@ -348,6 +352,12 @@ func (c *Client) Put(ctx context.Context, key string, r io.Reader, progress func
 		return total, &S3Error{Status: resp.StatusCode, Code: root.Code, Message: root.Message}
 	}
 	return total, nil
+}
+
+// stored: the object is there with this size.
+func (c *Client) stored(ctx context.Context, key string, size int64) bool {
+	objs, err := c.List(ctx, key)
+	return err == nil && len(objs) > 0 && objs[0].Key == key && objs[0].Size == size
 }
 
 // Get streams an object; size is its length.

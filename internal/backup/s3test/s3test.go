@@ -27,11 +27,13 @@ type Server struct {
 	Uploads   map[string]map[int][]byte
 	Aborted   int
 	FailParts int // fail this many part uploads with a 500 (retries must cope)
-	Completes int
-	Requests  int // every request, test connections included
-	Writes    int // objects written (puts and completed uploads), test objects excluded
-	t         testing.TB
-	URL       string
+	// LoseComplete: the next completed upload answers 500 (as if its answer were lost)
+	LoseComplete bool
+	Completes    int
+	Requests     int // every request, test connections included
+	Writes       int // objects written (puts and completed uploads), test objects excluded
+	t            testing.TB
+	URL          string
 }
 
 // New starts a fake S3 for the bucket "bkt" (path-style), closed when the test ends.
@@ -134,7 +136,11 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			} `xml:"Part"`
 		}
 		_ = xml.Unmarshal(body, &req)
-		parts := f.Uploads[q.Get("uploadId")]
+		parts, ok := f.Uploads[q.Get("uploadId")]
+		if !ok {
+			http.Error(w, "<Error><Code>NoSuchUpload</Code></Error>", 404)
+			return
+		}
 		var all []byte
 		for i, p := range req.Parts {
 			if p.Number != i+1 || p.ETag != fmt.Sprintf(`"e%d"`, p.Number) {
@@ -147,6 +153,11 @@ func (f *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.Completes++
 		f.Writes++
 		delete(f.Uploads, q.Get("uploadId"))
+		if f.LoseComplete { // done, but the answer is lost (the client tries again)
+			f.LoseComplete = false
+			http.Error(w, "<Error><Code>InternalError</Code></Error>", 500)
+			return
+		}
 		_, _ = io.WriteString(w, "<CompleteMultipartUploadResult/>")
 	case r.Method == "DELETE" && q.Get("uploadId") != "":
 		delete(f.Uploads, q.Get("uploadId"))
