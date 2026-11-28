@@ -47,7 +47,8 @@ step.
 
 ### How many helpers can run at once?
 
-Four working helpers per project, two levels deep. Idle and finished helpers don't count.
+Four working helpers per project. Idle and finished helpers don't count. Only the coordinator
+(or a plain chat) starts helpers; helpers can't start helpers of their own.
 
 ### Where is my work if I close the app?
 
