@@ -527,7 +527,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = {{"icon", "done"}};
     } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
         it.kind = "system";
-        it.title = tr("Shared with the coordinator, so it can keep the other helpers in step");
+        it.title = tr("Shared with the chat that started this helper, so it can keep the other helpers in step");
         it.meta = {{"icon", "relay"}};
     } else if (type == "memory_write") {
         it.kind = "system";
