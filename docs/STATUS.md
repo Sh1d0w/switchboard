@@ -63,13 +63,31 @@ Implemented but not yet exercised end to end: recovery after an agent crash mid-
 redelivery after a runner dies, and the desktop's artifact-conflict notice. The Fable review fixes
 were not re-reviewed.
 
+## Git hosts, pushing and pull requests
+
+- **Connections** (Settings → Git): GitHub via a private GitHub App created from the user's
+  account (manifest flow; Contents + Pull requests write, Metadata read); installations are read
+  live with the app's key. GitLab via a personal access token (`api`, `read_repository`,
+  `write_repository`; https only). Tokens are pinned to their own host and reach git only through
+  `GIT_CONFIG_*` env of one command; they never enter containers.
+- **Upstream copy**: each repo with a URL has a host-only bare copy (`projects/<id>/upstream`),
+  refreshed before every turn (at most once a minute) and mounted read-only as the `upstream`
+  remote. New chats start from upstream's latest default branch.
+- **Pushing**: host git never touches the agent-writable mirror. A throwaway `--network none`
+  container that sees only the project's repos exports the chat branch as a bundle; the host
+  imports it with `transfer.fsckObjects` into a host-only staging repo and pushes from there. Only
+  the chat's own branch is force-updated.
+- **Permission**: the user's message carries it (composer chips, `sbctl send --allow push,pr`) and
+  it lasts exactly for the turn that message starts. Without it — or for any branch other than
+  the chat's own — the user gets an approval card bound to the exact staged commit.
+- **PR/MR**: GitHub pull requests and GitLab merge requests via their APIs, including the
+  "already open" case.
+
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
 - Vault encryption at rest: provider keys and secrets are plain in SQLite (data dir is 0700).
-- Upstream git: pushing branches / opening PRs on GitHub or GitLab, and fetching new upstream
-  commits into mirrors (phase 3).
-- Approvals: Auto mode only (everything allowed inside the container); no "ask" mode or grants yet.
+- Approvals exist for pushes and PRs; inside the container everything is allowed (no "ask" mode).
 - Commercial provider adapters (claude, codex), Android, HTML artifacts in a sandboxed web view,
   vector memory search, scheduled runs.
 - No pruning of old project images or of the events table yet.
