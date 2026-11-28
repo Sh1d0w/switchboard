@@ -152,6 +152,13 @@ ApplicationWindow {
                 Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: !backend.connected; size: 18 }
                 PrimaryButton {
                     anchors.horizontalCenter: parent.horizontalCenter
+                    visible: !backend.connected
+                    quiet: true
+                    text: qsTr("Connect to a server…")
+                    onClicked: settings.openTab(3)
+                }
+                PrimaryButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
                     visible: backend.connected
                     text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
                     onClicked: win.needsProvider ? settings.openTab(0) : projectDlg.openFor(false)

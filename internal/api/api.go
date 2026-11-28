@@ -46,6 +46,50 @@ func New(e *core.Engine, token, base string) http.Handler {
 			}
 		})
 	}
+	// devices: other desktops and phones, each with its own token
+	h("GET /api/v1/devices", func(w http.ResponseWriter, r *http.Request) error {
+		if !isOwner(r) {
+			return errOwnerOnly
+		}
+		ds, err := a.st.Devices()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, ds)
+		return nil
+	})
+	h("POST /api/v1/devices", func(w http.ResponseWriter, r *http.Request) error {
+		if !isOwner(r) {
+			return errOwnerOnly
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		req.Name = strings.TrimSpace(req.Name)
+		if req.Name == "" || len(req.Name) > 60 {
+			return fmt.Errorf("give the device a name (up to 60 characters)")
+		}
+		d, token, err := a.st.CreateDevice(req.Name)
+		if err != nil {
+			return err
+		}
+		// The token is shown once; only its hash is kept.
+		writeJSON(w, 201, map[string]any{"device": d, "token": token, "url": a.base})
+		return nil
+	})
+	h("DELETE /api/v1/devices/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		if !isOwner(r) {
+			return errOwnerOnly
+		}
+		return ok(w, a.st.DeleteDevice(r.PathValue("id")))
+	})
+	h("GET /api/v1/whoami", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]any{"owner": isOwner(r), "url": a.base})
+		return nil
+	})
 	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "time": time.Now().UTC()})
 		return nil
@@ -489,17 +533,37 @@ func (a *API) connectRoutes(mux *http.ServeMux) {
 	})
 }
 
+type ownerKey struct{}
+
+// auth accepts this machine's own token (the owner) or a paired device's token. Devices can
+// do everything except manage devices, so a lost phone can't mint more access.
 func (a *API) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Header only: tokens in URLs end up in logs, history and other apps.
-		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong token"})
-			return
+		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		owner := tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) == 1
+		if !owner {
+			d, err := a.st.DeviceByToken(tok)
+			if tok == "" || err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong token"})
+				return
+			}
+			a.seen(d)
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownerKey{}, owner)))
 	})
 }
+
+// seen records when a device was last used, at most once a minute.
+func (a *API) seen(d *store.Device) {
+	if time.Now().UnixMilli()-d.LastSeen > 60_000 {
+		_ = a.st.TouchDevice(d.ID)
+	}
+}
+
+func isOwner(r *http.Request) bool { v, _ := r.Context().Value(ownerKey{}).(bool); return v }
+
+var errOwnerOnly = errors.New("only the server's own token can manage devices (use sbctl on the server)")
 
 // ---------- handlers ----------
 

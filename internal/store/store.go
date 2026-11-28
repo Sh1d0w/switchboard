@@ -5,6 +5,7 @@ package store
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -77,6 +78,9 @@ CREATE TABLE IF NOT EXISTS usage(
   id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, model_id TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE TABLE IF NOT EXISTS devices(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+  created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
 `
 
 // Each migration adds a column; its optional follow-up runs once, when the column is new.
@@ -583,6 +587,82 @@ func (s *Store) SetThreadField(id, field, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE threads SET `+field+`=?, updated=? WHERE id=?`, value, now(), id)
+	return err
+}
+
+// ---------- devices ----------
+
+// A device is a desktop or phone allowed to use this server with its own token. Only the
+// token's hash is stored; the token is shown once, when the device is added.
+type Device struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Created  int64  `json:"created"`
+	LastSeen int64  `json:"last_seen"`
+}
+
+func tokenHash(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+func (s *Store) CreateDevice(name string) (*Device, string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return nil, "", err
+	}
+	token := "sbd_" + hex.EncodeToString(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := &Device{ID: NewID("dv_"), Name: name, Created: now()}
+	_, err := s.db.Exec(`INSERT INTO devices(id,name,token_hash,created) VALUES(?,?,?,?)`, d.ID, d.Name, tokenHash(token), d.Created)
+	return d, token, err
+}
+
+// DeviceByToken finds the device a token belongs to (ErrNotFound for none).
+func (s *Store) DeviceByToken(token string) (*Device, error) {
+	var d Device
+	err := s.db.QueryRow(`SELECT id,name,created,last_seen FROM devices WHERE token_hash=?`, tokenHash(token)).Scan(&d.ID, &d.Name, &d.Created, &d.LastSeen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &d, err
+}
+
+func (s *Store) Devices() ([]Device, error) {
+	rows, err := s.db.Query(`SELECT id,name,created,last_seen FROM devices ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Device{}
+	for rows.Next() {
+		var d Device
+		if err := rows.Scan(&d.ID, &d.Name, &d.Created, &d.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`DELETE FROM devices WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) TouchDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE devices SET last_seen=? WHERE id=?`, now(), id)
 	return err
 }
 

@@ -1,0 +1,77 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"switchboard/internal/core"
+	"switchboard/internal/store"
+)
+
+func newTestAPI(t *testing.T) http.Handler {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := core.New(core.Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(e, "owner-token", "https://box.example.ts.net")
+}
+
+func do(t *testing.T, h http.Handler, method, path, token, body string) (int, map[string]any) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func TestDevices(t *testing.T) {
+	h := newTestAPI(t)
+	if code, _ := do(t, h, "GET", "/api/v1/projects", "", ""); code != 401 {
+		t.Fatalf("no token: %d", code)
+	}
+	code, r := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"phone"}`)
+	if code != 201 || r["url"] != "https://box.example.ts.net" {
+		t.Fatalf("add device: %d %v", code, r)
+	}
+	tok := r["token"].(string)
+	id := r["device"].(map[string]any)["id"].(string)
+
+	if code, _ := do(t, h, "GET", "/api/v1/projects", tok, ""); code != 200 {
+		t.Errorf("device token can't use the API: %d", code)
+	}
+	if code, r := do(t, h, "GET", "/api/v1/whoami", tok, ""); code != 200 || r["owner"] != false {
+		t.Errorf("whoami: %d %v", code, r)
+	}
+	if code, _ := do(t, h, "POST", "/api/v1/devices", tok, `{"name":"more"}`); code == 201 {
+		t.Error("a device minted another device")
+	}
+	if code, _ := do(t, h, "DELETE", "/api/v1/devices/"+id, tok, ""); code == 200 {
+		t.Error("a device revoked a device")
+	}
+	if code, _ := do(t, h, "GET", "/api/v1/projects", tok+"x", ""); code != 401 {
+		t.Errorf("wrong token accepted: %d", code)
+	}
+	if code, _ := do(t, h, "DELETE", "/api/v1/devices/"+id, "owner-token", ""); code != 200 {
+		t.Errorf("revoke: %d", code)
+	}
+	if code, _ := do(t, h, "GET", "/api/v1/projects", tok, ""); code != 401 {
+		t.Errorf("revoked token still works: %d", code)
+	}
+}

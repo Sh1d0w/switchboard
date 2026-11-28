@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings: model providers, Git connections (GitHub App, GitLab token) and usage.
+// Settings: model providers, Git connections (GitHub App, GitLab token), usage, and the
+// server this app uses with the other devices allowed to use it.
 Sheet {
     id: dlg
     title: qsTr("Settings")
@@ -21,7 +22,17 @@ Sheet {
         { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" }
     ]
     readonly property var kindInfo: kinds.find(k => k.id === kind)
-    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 2) loadUsage(); open() }
+    property bool owner: false     // this app holds the server's own token
+    property var devices: []
+    property var added: null       // the device just added: its token is shown once
+    property bool connecting: false
+    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 2) loadUsage(); if (i === 3) loadDevices(); open() }
+    function loadDevices() {
+        backend.request("GET", "/whoami", null, (e, r) => {
+            dlg.owner = !e && r.owner
+            if (dlg.owner) backend.request("GET", "/devices", null, (e2, ds) => dlg.devices = e2 ? [] : ds)
+        })
+    }
     function loadUsage() {
         backend.request("GET", "/usage?days=" + usageDays, null, (e, r) => { dlg.usage = e ? [] : r; if (e) dlg.err = e })
     }
@@ -33,7 +44,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Devices")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -44,7 +55,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 2) dlg.loadUsage() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 2) dlg.loadUsage(); if (index === 3) dlg.loadDevices() } }
             }
         }
     }
@@ -277,6 +288,118 @@ Sheet {
         horizontalAlignment: Text.AlignHCenter
         text: qsTr("No usage in this period yet.")
         color: Ui.muted; font.pixelSize: Ui.fontBody
+    }
+
+    // ===== Devices =====
+    Rectangle {
+        visible: dlg.tab === 3
+        Layout.fillWidth: true
+        implicitHeight: srv.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        RowLayout {
+            id: srv
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 10
+            Rectangle { width: 8; height: 8; radius: 4; color: backend.connected ? Ui.ok : Ui.bad }
+            Column {
+                Layout.fillWidth: true
+                Text { text: backend.remoteServer ? qsTr("Connected to a server") : qsTr("Connected to this machine's server"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text { text: backend.serverUrl; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+            }
+            PrimaryButton { visible: backend.remoteServer; quiet: true; text: qsTr("Use this machine instead"); onClicked: backend.useThisMachine() }
+        }
+    }
+    Text {
+        visible: dlg.tab === 3
+        Layout.fillWidth: true
+        text: qsTr("Everything (projects, chats, memory, settings) lives on the server, so every app connected to it shows the same and you continue where you left off. Other devices reach this server over your tailnet: run %1 once on the server, then add each device here.").arg("<tt>tailscale serve --bg 7777</tt>")
+        textFormat: Text.StyledText
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    }
+    FieldLabel { visible: dlg.tab === 3 && dlg.owner; text: qsTr("DEVICES THAT CAN USE THIS SERVER") }
+    Repeater {
+        model: dlg.tab === 3 && dlg.owner ? dlg.devices : []
+        RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            spacing: 10
+            Text { text: "▢"; color: Ui.muted; font.pixelSize: 13 }
+            Text { Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
+            Text {
+                text: modelData.last_seen ? qsTr("last used %1").arg(new Date(modelData.last_seen).toLocaleString(Qt.locale(), Locale.ShortFormat)) : qsTr("not used yet")
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
+            }
+            ConfirmButton { text: qsTr("Revoke"); confirmText: qsTr("Revoke?"); onConfirmed: backend.request("DELETE", "/devices/" + modelData.id, null, (e) => { dlg.err = e || ""; dlg.loadDevices() }) }
+        }
+    }
+    RowLayout {
+        visible: dlg.tab === 3 && dlg.owner && !dlg.added
+        Layout.fillWidth: true
+        spacing: 8
+        TextField { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name, e.g. Laptop or Phone"); Material.roundedScale: theme.radius }
+        PrimaryButton {
+            text: qsTr("Add device")
+            enabled: dname.text.trim() !== ""
+            onClicked: backend.request("POST", "/devices", { name: dname.text.trim() }, (e, r) => {
+                dlg.err = e || ""
+                if (!e) { dlg.added = r; dname.text = ""; dlg.loadDevices() }
+            })
+        }
+    }
+    Rectangle { // the new device's details, shown once
+        visible: dlg.tab === 3 && dlg.added !== null
+        Layout.fillWidth: true
+        implicitHeight: addedCol.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.accentSoft
+        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
+        ColumnLayout {
+            id: addedCol
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 8
+            Text { Layout.fillWidth: true; text: qsTr("In the Switchboard app on “%1”, open Settings → Devices → Connect to a server, and enter:").arg(dlg.added ? dlg.added.device.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+            Repeater {
+                model: dlg.added ? [[qsTr("Server"), dlg.added.url], [qsTr("Token"), dlg.added.token]] : []
+                RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Text { Layout.preferredWidth: 60; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    TextField { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall; Material.roundedScale: theme.radius }
+                    IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
+                }
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: dlg.added && dlg.added.url.indexOf("127.0.0.1") >= 0
+                text: qsTr("This server only knows its local address. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) so devices get the tailnet address.")
+                color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+            }
+            Text { Layout.fillWidth: true; text: qsTr("The token is shown only now."); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+            PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: dlg.added = null }
+        }
+    }
+    TextEdit { id: clip; visible: false }
+    FieldLabel { visible: dlg.tab === 3; text: qsTr("CONNECT THIS APP TO ANOTHER SERVER") }
+    RowLayout {
+        visible: dlg.tab === 3
+        Layout.fillWidth: true
+        spacing: 8
+        TextField { id: curl; Layout.fillWidth: true; placeholderText: "https://box.your-tailnet.ts.net"; Material.roundedScale: theme.radius }
+        TextField { id: ctok; Layout.preferredWidth: 200; placeholderText: qsTr("Device token"); echoMode: TextInput.Password; Material.roundedScale: theme.radius }
+        PrimaryButton {
+            text: qsTr("Connect")
+            busy: dlg.connecting
+            enabled: curl.text.trim() !== "" && ctok.text.trim() !== ""
+            onClicked: {
+                dlg.connecting = true
+                // on success the app restarts on the new server
+                backend.connectTo(curl.text, ctok.text, (e) => { dlg.connecting = false; dlg.err = e })
+            }
+        }
     }
 
     // ===== Git connections =====
