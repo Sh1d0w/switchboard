@@ -65,6 +65,19 @@ var McpCatalog = []McpPreset{
 		Header: "Authorization", Scheme: "bearer", KeyHelp: "GitHub → Settings → Developer settings → Personal access tokens"},
 }
 
+// serves: the address is the preset's own (or one of its alternatives).
+func (p *McpPreset) serves(u string) bool {
+	if sameResource(p.URL, u) {
+		return true
+	}
+	for _, a := range p.Alternatives {
+		if sameResource(a.URL, u) {
+			return true
+		}
+	}
+	return false
+}
+
 func presetByID(id string) *McpPreset {
 	for i := range McpCatalog {
 		if McpCatalog[i].ID == id {
@@ -409,7 +422,7 @@ func (e *Engine) AddMcpServer(ctx context.Context, req McpServerReq) (*McpServer
 	}
 	name := cleanLabel(strings.TrimSpace(req.Name), 40)
 	preset := ""
-	if p := presetByID(req.Preset); p != nil {
+	if p := presetByID(req.Preset); p != nil && p.serves(u) { // (catalog trust only for the catalog's own address)
 		preset = p.ID
 		if name == "" {
 			name = p.Name
@@ -517,6 +530,9 @@ func (e *Engine) PatchMcpServer(ctx context.Context, id string, p McpServerPatch
 		}
 		if urlChanged { // a new address: nothing from the old one carries over
 			x.URL, x.Credential, x.Client, x.Tools, x.ToolsFetched = newURL, "", "", json.RawMessage("[]"), 0
+			if p := presetByID(x.Preset); p == nil || !p.serves(newURL) {
+				x.Preset = "" // a custom server now: hints aren't trusted
+			}
 			x.Issuer, x.Scope, x.Account, x.Era, x.Status, x.StatusDetail = "", "", "", "", "new", ""
 			if x.Auth == "header" && cred == nil {
 				x.Status, x.StatusDetail = "needs_auth", "Enter the key again for the new address"
@@ -890,10 +906,14 @@ func (e *Engine) SetProjectMcp(projectID, serverID string, enabled bool, tools m
 		}
 		set[name] = store.McpPolicy{Policy: p, DefHash: t.Hash}
 	}
+	_, err = e.st.McpAttachment(projectID, serverID)
+	attaching := errors.Is(err, store.ErrNotFound)
 	if err := e.st.AttachMcp(projectID, serverID, enabled); err != nil {
 		return err
 	}
-	e.applyMcpDefaults(projectID, s)
+	if attaching { // the starting choices, once: tools that appear later stay Ask and "new"
+		e.applyMcpDefaults(projectID, s)
+	}
 	if err := e.st.SetMcpPolicies(projectID, serverID, set); err != nil {
 		return err
 	}

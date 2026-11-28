@@ -138,6 +138,7 @@ Sheet {
                             options: [{ key: "allow", label: qsTr("Allow") }, { key: "ask", label: qsTr("Ask") }, { key: "off", label: qsTr("Off") }]
                             tints: ({ allow: Ui.ok, ask: Ui.warn, off: Ui.muted })
                             current: trow.modelData.policy
+                            repick: !!trow.modelData.changed || !!trow.modelData.new // (choosing Ask again acknowledges it)
                             onPicked: (k) => { const m = {}; m[trow.modelData.name] = k; dlg.setPolicy(m) }
                         }
                     }

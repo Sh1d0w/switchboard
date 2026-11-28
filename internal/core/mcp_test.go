@@ -1,14 +1,17 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -80,6 +83,17 @@ func (m *mcpEnv) addKeyServer(t *testing.T, f *fakeMCP, preset string) *McpServe
 		t.Fatal(err)
 	}
 	return v
+}
+
+// testPreset puts the fake server's address in the catalog for one test (catalog trust is
+// only for the catalog's own addresses).
+func testPreset(t *testing.T, url string) string {
+	t.Helper()
+	old := McpCatalog
+	id := fmt.Sprintf("fake-%d", len(old))
+	McpCatalog = append(append([]McpPreset(nil), old...), McpPreset{ID: id, Name: "Fake", URL: url, Auth: []string{"oauth", "header"}})
+	t.Cleanup(func() { McpCatalog = old })
+	return id
 }
 
 func toolNames(ds []ToolDef) []string {
@@ -349,7 +363,7 @@ const cb = "http://127.0.0.1:33418/callback"
 
 func (m *mcpEnv) addOAuth(t *testing.T, f *fakeMCP, client *McpClientAuth) *McpServerView {
 	t.Helper()
-	v, err := m.e.AddMcpServer(context.Background(), McpServerReq{Name: "Tracker", URL: f.url(), Auth: "oauth", Preset: "linear", Client: client})
+	v, err := m.e.AddMcpServer(context.Background(), McpServerReq{Name: "Tracker", URL: f.url(), Auth: "oauth", Preset: testPreset(t, f.url()), Client: client})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1256,6 +1270,91 @@ func TestMcpReviewRegressions(t *testing.T) {
 	}
 	if len(f3.Calls()) != 0 {
 		t.Error("the new address was called")
+	}
+}
+
+// Catalog trust: a preset counts only at its own address, and is dropped when the address
+// changes; tools that appear later stay Ask and "new" whatever else the user changes.
+func TestMcpPresetTrustAndLaterTools(t *testing.T) {
+	m := newMcpEnv(t)
+	f := newFakeMCP(t)
+	v := m.addKeyServer(t, f, "linear") // the fake isn't Linear's address
+	if v.Preset != "" {
+		t.Errorf("a catalog preset was kept for another address: %q", v.Preset)
+	}
+	if pol, _ := m.e.st.McpPolicies(m.p.ID, v.ID); pol["get_issue"].Policy != "ask" {
+		t.Errorf("custom server's read tool: %v", pol["get_issue"])
+	}
+	f2 := newFakeMCP(t)
+	v2 := m.addKeyServer(t, f2, testPreset(t, f2.url()))
+	if v2.Preset == "" {
+		t.Fatal("the preset's own address lost its preset")
+	}
+	if pol, _ := m.e.st.McpPolicies(m.p.ID, v2.ID); pol["get_issue"].Policy != "allow" {
+		t.Errorf("catalog default: %v", pol["get_issue"])
+	}
+	f2.tools = append(f2.tools, map[string]any{"name": "list_more", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}})
+	if _, err := m.e.RefreshMcpTools(context.Background(), v2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.e.SetProjectMcp(m.p.ID, v2.ID, true, map[string]string{"create_issue": "allow"}); err != nil {
+		t.Fatal(err)
+	}
+	pm, _ := m.e.ProjectMcp(m.p.ID)
+	for _, s := range pm {
+		for _, tv := range s.Tools {
+			if s.ID == v2.ID && tv.Name == "list_more" && (tv.Policy != "ask" || !tv.New) {
+				t.Errorf("a later tool was defaulted silently: %+v", tv)
+			}
+		}
+	}
+	f3 := newFakeMCP(t)
+	nv, err := m.e.PatchMcpServer(context.Background(), v2.ID, McpServerPatch{URL: strPtr(f3.url())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nv.Preset != "" {
+		t.Errorf("the preset survived a new address: %q", nv.Preset)
+	}
+}
+
+// A chat on a pool machine calls connected tools through the machine's call relay: it works,
+// and no token reaches the machine or the log.
+func TestMcpPoolMachineNeverSeesTheToken(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+	m, _, _, s := oauthReady(t)
+	rt := &threadRT{id: m.th.ID, ch: make(chan struct{}), machine: "mc_test", started: time.Now()}
+	rt.ctl = m.e.ctlHandler(rt)
+	mach := &store.Machine{ID: "mc_test", Name: "pool"}
+	call := func(id, body string) string {
+		for i := 0; i < 50; i++ {
+			req, _ := json.Marshal(map[string]any{"id": id, "method": "POST", "path": "/tool", "content_type": "application/json", "body": []byte(body)})
+			rec := httptest.NewRecorder()
+			m.e.machineCall(rec, httptest.NewRequest("POST", "/machine/v1/t/x/call", bytes.NewReader(req)), mach, rt)
+			if rec.Code == http.StatusAccepted {
+				continue
+			}
+			return rec.Body.String()
+		}
+		t.Fatal("the call never finished")
+		return ""
+	}
+	out := call("c1", `{"name":"mcp_call","args":{"server":"tracker","tool":"get_issue","arguments":{"id":"7"}}}`)
+	var res struct {
+		Body []byte `json:"body"`
+	}
+	_ = json.Unmarshal([]byte(out), &res)
+	if !strings.Contains(string(res.Body), "called get_issue") {
+		t.Errorf("the relayed call didn't run: %s", res.Body)
+	}
+	out2 := call("c2", `{"name":"mcp_tools","args":{"server":"tracker","names":["get_issue"]}}`)
+	cred := readCred(s)
+	for _, x := range []string{out, out2, string(res.Body), logs.String()} {
+		if strings.Contains(x, cred.Access) || strings.Contains(x, cred.Refresh) || strings.Contains(x, "canary") {
+			t.Errorf("a token reached the machine or the log: %.200s", x)
+		}
 	}
 }
 

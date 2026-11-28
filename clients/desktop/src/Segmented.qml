@@ -10,6 +10,7 @@ Rectangle {
     // the picked one's tint, by key (default the accent)
     property var tints: ({})
     signal picked(string key)
+    property bool repick: false // picking the current one counts too (to confirm it)
     readonly property int index: Math.max(0, options.findIndex(o => o.key === current))
     readonly property real cellW: options.length ? (width - 4) / options.length : 0
     property real cellMin: small ? 50 : 66 // each choice's width when nothing sets the row's
@@ -53,7 +54,7 @@ Rectangle {
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                 }
                 HoverHandler { id: hover; cursorShape: seg.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler { enabled: seg.enabled; onTapped: if (seg.current !== modelData.key) seg.picked(modelData.key) }
+                TapHandler { enabled: seg.enabled; onTapped: if (seg.repick || seg.current !== modelData.key) seg.picked(modelData.key) }
             }
         }
     }

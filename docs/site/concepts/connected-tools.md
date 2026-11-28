@@ -86,12 +86,14 @@ Each tool has a policy per project:
 
 When you attach a server to a project, the policies start safe:
 
-- **A built-in server** (Jira and Confluence, Linear, GitHub): tools that say they only read
-  are **Allow**; everything else is **Ask**. A tool that doesn't say counts as one that
-  changes things.
+- **A built-in server** (Jira and Confluence, Linear, GitHub, at the catalog's own address):
+  tools that say they only read are **Allow**; everything else is **Ask**. A tool that doesn't
+  say counts as one that changes things. A preset with another address, or a built-in server
+  whose address you change, counts as one you added yourself.
 - **A server you added yourself**: every tool is **Ask**, because a server could claim a
   write only reads. Look through the list and allow what you're happy with.
-- **A tool that appears later** is **Ask**, marked **new**.
+- **A tool that appears later** is **Ask**, marked **new**, until you choose for it (choosing
+  Ask again counts). Changing other tools never sets it for you.
 - **A tool whose definition changes** (its description or arguments) goes from Allow back to
   Ask, marked **changed**, until you choose again. So a server can't quietly change what an
   allowed tool does.
