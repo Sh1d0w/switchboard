@@ -429,6 +429,7 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant) error
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
 		e.setStatus(t, "idle")
 	}
+	_ = e.SetArchived(t.ID, false)
 	e.wake(t.ID)
 	return nil
 }

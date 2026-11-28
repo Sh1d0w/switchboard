@@ -99,3 +99,18 @@ func TestSafeMemPath(t *testing.T) {
 		}
 	}
 }
+
+func TestTitles(t *testing.T) {
+	if got := fallbackTitle("tester", "Write table-driven tests for Add and Sub in calc.go please"); got != "tester: Write table-driven tests for Add and Sub" {
+		t.Errorf("fallback: %q", got)
+	}
+	for in, want := range map[string]string{
+		"\"Add rate limiting tests\"\n": "Add rate limiting tests",
+		"Title: Map repository docs.":   "Map repository docs",
+		"**Fix login bug**":             "Fix login bug",
+	} {
+		if got := cleanTitle(in); got != want {
+			t.Errorf("cleanTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

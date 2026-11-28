@@ -175,6 +175,26 @@ func New(e *core.Engine, token, base string) http.Handler {
 		writeJSON(w, 200, nonNil(as))
 		return nil
 	})
+	// All chats of all projects (the sidebar), with their undelivered-message counts.
+	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
+		ts, err := a.st.Threads("")
+		if err != nil {
+			return err
+		}
+		for i := range ts {
+			ts[i].Pending, _ = a.st.PendingMail(ts[i].ID)
+		}
+		writeJSON(w, 200, nonNil(ts))
+		return nil
+	})
+	h("GET /api/v1/last_event", func(w http.ResponseWriter, r *http.Request) error {
+		id, err := a.st.LastEventID("")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]int64{"id": id})
+		return nil
+	})
 	h("GET /api/v1/projects/{id}/last_event", func(w http.ResponseWriter, r *http.Request) error {
 		id, err := a.st.LastEventID(r.PathValue("id"))
 		if err != nil {
@@ -204,8 +224,9 @@ func New(e *core.Engine, token, base string) http.Handler {
 	})
 	h("PATCH /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			ModelID *string `json:"model_id"`
-			Title   *string `json:"title"`
+			ModelID  *string `json:"model_id"`
+			Title    *string `json:"title"`
+			Archived *bool   `json:"archived"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -218,6 +239,11 @@ func New(e *core.Engine, token, base string) http.Handler {
 		}
 		if req.ModelID != nil {
 			if err := a.e.SetModel(id, *req.ModelID); err != nil {
+				return err
+			}
+		}
+		if req.Archived != nil {
+			if err := a.e.SetArchived(id, *req.Archived); err != nil {
 				return err
 			}
 		}
