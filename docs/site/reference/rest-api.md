@@ -532,6 +532,7 @@ The routes from before, `GET`/`POST /api/v1/projects/{id}/schedules`, `PUT`/`DEL
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/api/v1/inbox` | Unanswered questions and approvals (`?all=1`: answered ones too) |
+| `GET` | `/api/v1/inbox/{id}/diff` | A push or pull request approval's staged commit as approving publishes it: one `changes` entry (`repo`, `branch`, `head`, `base`, `commits`, `files`, `truncated`, `error`), read on the server from its stage copy; `error` once the approval was answered; 400 for any other item |
 | `POST` | `/api/v1/inbox/{id}/answer` | Answer one |
 
 An **inbox item** is `{id, project_id, thread_id, kind, body, ask, answer, created, answered}`. `kind` is `question`, `approval`, `automation` (a notice about an automation) or `mcp_auth` (a connected tool server needs you to sign in again; `thread_id` is empty). The list is newest first, at most 200.

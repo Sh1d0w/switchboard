@@ -679,6 +679,15 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(items))
 		return nil
 	})
+	// a push or PR approval's staged commit, as approving publishes it (read on the host)
+	h("GET /api/v1/inbox/{id}/diff", func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.e.ApprovalDiff(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, d)
+		return nil
+	})
 	h("POST /api/v1/inbox/{id}/answer", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Text   string `json:"text"`
