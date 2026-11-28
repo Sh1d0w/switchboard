@@ -1,0 +1,385 @@
+// sb-runner: runs inside each chat container. It hosts one agent harness (OpenCode over
+// ACP), turns its updates into Switchboard events, and takes work from switchboardd
+// over the chat's control socket. The container has no network; the runner exposes the
+// gateway and egress sockets on 127.0.0.1 so ordinary tools can use them.
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import readline from "node:readline";
+import { ctl, sleep, SOCK_DIR } from "./ctl.ts";
+import { prepareWorkspace, publishBranches } from "./git.ts";
+
+// ---------- local forwarders ----------
+
+function forward(port: number, sock: string) {
+  net
+    .createServer((c) => {
+      const u = net.connect(sock);
+      c.pipe(u);
+      u.pipe(c);
+      u.on("error", () => c.destroy());
+      c.on("error", () => u.destroy());
+    })
+    .listen(port, "127.0.0.1");
+}
+forward(4000, `${SOCK_DIR}/gw.sock`); // LLM gateway
+forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network policy
+
+// ---------- event batching ----------
+
+type Ev = { type: string; payload: unknown; ephemeral?: boolean };
+let outbox: Ev[] = [];
+let flushTimer: NodeJS.Timeout | null = null;
+let flushing: Promise<void> = Promise.resolve();
+
+function emit(type: string, payload: unknown, ephemeral = false) {
+  outbox.push({ type, payload, ephemeral });
+  if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
+}
+
+function flush(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  flushing = flushing.then(async () => {
+    while (outbox.length) {
+      const batch = outbox;
+      outbox = [];
+      try {
+        await ctl("POST", "/events", batch);
+      } catch {
+        outbox = batch.filter((e) => !e.ephemeral).concat(outbox); // keep durable events
+        await sleep(1000);
+      }
+    }
+  });
+  return flushing;
+}
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n…(${s.length - n} more chars)` : s);
+
+// ---------- ACP client ----------
+
+class Acp {
+  proc!: ChildProcess;
+  dead = false;
+  exited!: Promise<void>;
+  private nextId = 0;
+  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  onUpdate: (u: any) => void = () => {};
+
+  start() {
+    this.proc = spawn("opencode", ["acp", "--cwd", "/work"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
+    const rl = readline.createInterface({ input: this.proc.stdout! });
+    rl.on("line", (line) => this.onLine(line));
+    let errTail = "";
+    this.proc.stderr!.on("data", (d: Buffer) => (errTail = (errTail + d.toString()).slice(-4000)));
+    this.proc.stdin!.on("error", () => {}); // writes after exit; handled via `dead`
+    this.exited = new Promise((resolve) =>
+      this.proc.on("exit", (code) => {
+        this.dead = true;
+        for (const p of this.pending.values()) p.reject(new Error(`agent exited (${code}): ${errTail.slice(-500)}`));
+        this.pending.clear();
+        resolve();
+      }),
+    );
+  }
+
+  private write(msg: unknown) {
+    if (!this.dead) this.proc.stdin!.write(JSON.stringify(msg) + "\n");
+  }
+
+  request(method: string, params: unknown): Promise<any> {
+    if (this.dead) return Promise.reject(new Error("agent is not running"));
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.write({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  notify(method: string, params: unknown) {
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+
+  private onLine(line: string) {
+    if (!line.trim()) return;
+    let m: any;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (m.method === undefined && m.id !== undefined) {
+      const p = this.pending.get(m.id);
+      if (!p) return;
+      this.pending.delete(m.id);
+      m.error ? p.reject(new Error(m.error.message ?? "ACP error")) : p.resolve(m.result);
+      return;
+    }
+    if (m.method === "session/update") return this.onUpdate(m.params?.update);
+    if (m.id !== undefined) void this.answer(m); // request from the agent
+  }
+
+  private async answer(m: any) {
+    if (m.method === "session/request_permission") {
+      let allow = true;
+      try {
+        const r = await ctl("POST", "/permission", { tool: m.params?.toolCall, options: m.params?.options });
+        allow = !!r.json?.allow;
+      } catch {}
+      const opts: any[] = m.params?.options ?? [];
+      const pick =
+        opts.find((o) => o.kind === (allow ? "allow_once" : "reject_once")) ??
+        opts.find((o) => String(o.kind).startsWith(allow ? "allow" : "reject"));
+      return this.write({
+        jsonrpc: "2.0",
+        id: m.id,
+        result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } },
+      });
+    }
+    this.write({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `unsupported: ${m.method}` } });
+  }
+
+  async stop() {
+    if (this.dead) return;
+    this.proc.kill("SIGTERM");
+    const timer = setTimeout(() => this.proc.kill("SIGKILL"), 5000);
+    await this.exited;
+    clearTimeout(timer);
+  }
+}
+
+// ---------- update → event mapping ----------
+
+type Buf = { id: string; kind: "assistant" | "reasoning"; text: string };
+let buf: Buf | null = null;
+const tools = new Map<string, any>();
+let replaying = false; // ignore history replayed by session/load
+
+function closeBuf() {
+  if (!buf) return;
+  if (buf.text.trim()) emit(buf.kind === "assistant" ? "assistant_text" : "reasoning", { message_id: buf.id, text: buf.text });
+  buf = null;
+}
+
+function chunk(kind: Buf["kind"], id: string, text: string) {
+  if (buf && (buf.kind !== kind || buf.id !== id)) closeBuf();
+  if (!buf) buf = { id, kind, text: "" };
+  buf.text += text;
+  emit(kind === "assistant" ? "assistant_delta" : "reasoning_delta", { message_id: id, text }, true);
+}
+
+function toolText(content: any[] | undefined): string {
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((c) => (c?.content?.type === "text" ? c.content.text : c?.type === "diff" ? `diff ${c.path}` : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function onUpdate(u: any) {
+  if (!u || replaying) return;
+  switch (u.sessionUpdate) {
+    case "agent_message_chunk":
+      if (u.content?.type === "text") chunk("assistant", u.messageId ?? "m", u.content.text);
+      return;
+    case "agent_thought_chunk":
+      if (u.content?.type === "text") chunk("reasoning", u.messageId ?? "r", u.content.text);
+      return;
+    case "tool_call":
+    case "tool_call_update": {
+      closeBuf();
+      const t = { ...(tools.get(u.toolCallId) ?? {}), ...u };
+      tools.set(u.toolCallId, t);
+      const todos = t.rawInput?.todos;
+      if (Array.isArray(todos) && /todo/i.test(String(t.title ?? ""))) {
+        emit("todo_update", { items: todos.map((x: any) => ({ content: x.content, status: x.status, priority: x.priority })) });
+      }
+      const done = t.status === "completed" || t.status === "failed";
+      const payload = {
+        id: u.toolCallId,
+        title: String(t.title ?? ""),
+        kind: t.kind ?? "other",
+        status: t.status,
+        input: clip(JSON.stringify(t.rawInput ?? {}), 2000),
+        output: done ? clip(toolText(t.content) || String(t.rawOutput?.output ?? ""), 4000) : undefined,
+      };
+      if (done) {
+        emit("tool_call", payload);
+        tools.delete(u.toolCallId);
+      } else emit("tool_progress", payload, true);
+      return;
+    }
+    case "plan":
+      emit("todo_update", { items: (u.entries ?? []).map((x: any) => ({ content: x.content, status: x.status, priority: x.priority })) });
+      return;
+  }
+}
+
+// ---------- start hook ----------
+
+async function runStartHook() {
+  const hook = "/sb/cfg/start.sh";
+  const secDir = "/sb/secrets";
+  const files = fs.existsSync(secDir) ? fs.readdirSync(secDir) : [];
+  try {
+    if (!fs.existsSync(hook)) return;
+    const env: Record<string, string> = { ...process.env } as any;
+    for (const f of files) env[f] = fs.readFileSync(path.join(secDir, f), "utf8");
+    let out = "";
+    const code: number = await new Promise((resolve) => {
+      const p = spawn("bash", [hook], { env, cwd: "/work" });
+      p.stdout.on("data", (d) => (out = (out + d).slice(-8000)));
+      p.stderr.on("data", (d) => (out = (out + d).slice(-8000)));
+      p.on("exit", (c) => resolve(c ?? 1));
+    });
+    emit("start_hook", { ok: code === 0, code, output: clip(out, 4000) });
+    await flush();
+  } finally {
+    // Start-only secrets never outlive the hook, whether or not there is one.
+    for (const f of files) fs.rmSync(path.join(secDir, f), { force: true });
+  }
+}
+
+// ---------- session lifecycle ----------
+
+const MCP = [{ name: "switchboard", command: "node", args: ["/sb/runner/mcp.ts"], env: [] }];
+let acp: Acp;
+let sessionId = "";
+let preface = "";
+
+async function startAgent(resumeId: string) {
+  const a = new Acp();
+  acp = a;
+  a.onUpdate = onUpdate;
+  a.start();
+  void a.exited.then(() => {
+    if (acp === a) emit("runner", { state: "agent_exited" });
+  });
+  await acp.request("initialize", {
+    protocolVersion: 1,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+  });
+  if (resumeId) {
+    try {
+      replaying = true;
+      await acp.request("session/load", { sessionId: resumeId, cwd: "/work", mcpServers: MCP });
+      sessionId = resumeId;
+    } catch {
+      sessionId = "";
+    } finally {
+      replaying = false;
+    }
+  }
+  if (!sessionId) {
+    const r = await acp.request("session/new", { cwd: "/work", mcpServers: MCP });
+    sessionId = r.sessionId;
+  }
+  emit("session", { id: sessionId });
+  await flush();
+}
+
+// A model switch starts a fresh session (with a handoff preface). A crash resumes
+// the same session so the conversation context survives.
+async function restartAgent(newPreface: string | null) {
+  const resume = newPreface === null ? sessionId : "";
+  await acp.stop();
+  sessionId = "";
+  if (newPreface) preface = newPreface;
+  await startAgent(resume);
+}
+
+async function runPrompt(text: string, mailIds: number[]) {
+  if (acp.dead) await restartAgent(null);
+  if (preface) {
+    text = preface + "\n\n" + text;
+    preface = "";
+  }
+  emit("run_started", { mail_ids: mailIds });
+  await flush();
+  // While the prompt runs, keep polling for control commands (cancel / restart).
+  const ac = new AbortController();
+  let restartWith: string | null = null;
+  const controlLoop = (async () => {
+    while (!ac.signal.aborted) {
+      try {
+        const r = await ctl("GET", "/next?idle=0", undefined, ac.signal);
+        if (r.status !== 200) continue;
+        const cmd = r.json;
+        if (cmd.type === "cancel" || cmd.type === "restart") {
+          acp.notify("session/cancel", { sessionId });
+          if (cmd.type === "restart") restartWith = cmd.preface ?? "";
+        }
+      } catch {
+        if (!ac.signal.aborted) await sleep(500);
+      }
+    }
+  })();
+  let stopReason = "error";
+  let usage: unknown;
+  try {
+    const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    stopReason = r?.stopReason ?? "end_turn";
+    usage = r?.usage;
+  } catch (e: any) {
+    emit("error", { message: `agent error: ${e?.message ?? e}` });
+  }
+  ac.abort();
+  await controlLoop;
+  closeBuf();
+  await publishBranches();
+  emit("run_finished", { stop_reason: stopReason, usage });
+  await flush();
+  if (restartWith !== null) await restartAgent(restartWith);
+  else if (acp.dead) await restartAgent(null);
+}
+
+async function main() {
+  let hello: any;
+  for (;;) {
+    try {
+      const r = await ctl("GET", "/hello");
+      if (r.status === 200) {
+        hello = r.json;
+        break;
+      }
+    } catch {}
+    await sleep(1000);
+  }
+  const problems = await prepareWorkspace();
+  if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
+  await runStartHook();
+  await startAgent(hello.session_id ?? "");
+  for (;;) {
+    let r;
+    try {
+      r = await ctl("GET", "/next?idle=1");
+    } catch {
+      await sleep(1000);
+      continue;
+    }
+    if (r.status !== 200) continue;
+    const cmd = r.json;
+    try {
+      if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? []);
+      else if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
+    } catch (e: any) {
+      emit("error", { message: `runner: ${e?.message ?? e}` });
+      await flush();
+      if (acp.dead) await restartAgent(null).catch(() => sleep(2000));
+    }
+  }
+}
+
+process.on("SIGTERM", () => {
+  void (acp?.stop() ?? Promise.resolve()).finally(() => process.exit(0));
+});
+
+main().catch(async (e) => {
+  emit("error", { message: `runner crashed: ${e?.message ?? e}` });
+  await flush().catch(() => {});
+  process.exit(1);
+});
