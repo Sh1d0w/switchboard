@@ -153,6 +153,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if !runnerEventTypes[ev.Type] {
 				continue
 			}
+			if cur, err := thread(); err == nil { // (an earlier event in the batch may have changed it)
+				t = cur
+			}
 			switch ev.Type {
 			case "run_started":
 				var p struct {
@@ -165,6 +168,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				e.setStatus(t, "running")
+				// new work: unsaved work found before, or the user's choice to discard what
+				// was there, says nothing about it
+				if ok, _ := e.st.ForgetDiskOnTurn(t.ID); ok {
+					if cur, err := thread(); err == nil {
+						e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
+					}
+				}
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
 				rt.mu.Lock()

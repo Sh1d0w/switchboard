@@ -30,6 +30,32 @@ func (s *Store) Setting(key string) string {
 	return v
 }
 
+// SettingKeys lists the settings whose keys match a GLOB pattern ("warm:local:*").
+func (s *Store) SettingKeys(glob string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT key FROM settings WHERE key GLOB ? ORDER BY key`, glob)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSettings removes the settings whose keys match a GLOB pattern.
+func (s *Store) DeleteSettings(glob string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM settings WHERE key GLOB ?`, glob)
+	return err
+}
+
 func (s *Store) SetSetting(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

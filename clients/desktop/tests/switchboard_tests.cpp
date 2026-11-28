@@ -3,9 +3,13 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFrame>
+#include <QRandomGenerator>
 #include <QtTest>
 
 #include "chatmodel.h"
+#include "clipboard.h"
+#include "highlighter.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
 #include "backend.h"
@@ -25,6 +29,22 @@
 
 static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload) {
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
+}
+
+// token text → kind name, for checking what the highlighter makes of a sample
+static QHash<QString, QString> kindsOf(const QString &code, const QString &lang) {
+    QHash<QString, QString> out;
+    for (const Highlight::Token &t : Highlight::tokenize(code, lang))
+        out.insert(code.mid(t.start, t.length), Highlight::kindName(t.kind));
+    return out;
+}
+
+static QString segmentSummary(const QList<Markdown::Segment> &segments) {
+    QStringList out;
+    for (const auto &s : segments)
+        out << (s.kind == Markdown::Segment::Code ? QString("code[%1%2]:%3").arg(s.lang, s.closed ? "" : ",open", s.text)
+                                                  : QString("md:%1").arg(s.text));
+    return out.join(" | ");
 }
 
 class SwitchboardTests : public QObject {
@@ -96,6 +116,15 @@ private slots:
         QVERIFY(!html.contains("background=\"http", Qt::CaseInsensitive)); // shown as text, not markup
         QVERIFY(html.contains("href=\"https://evil.example/t.png\""));
         QVERIFY(html.contains("![kept](as-code)")); // code is left alone
+        // the same through segments(): prose is guarded, code is escaped text
+        for (const QVariant &s : md.segments("![x](https://evil.example/t.png) <img src=\"https://evil.example/u.png\">\n\n"
+                                             "```html\n<img src=\"https://evil.example/c.png\">\n```\n",
+                                             14)) {
+            const QVariantMap m = s.toMap();
+            const QString out = m["kind"] == "code" ? md.highlight(m["code"].toString(), m["lang"].toString())
+                                                    : m["html"].toString();
+            QVERIFY(!out.contains("<img", Qt::CaseInsensitive));
+        }
     }
 
     void markdownHeadingsUsePixelSizes() {
@@ -149,6 +178,36 @@ private slots:
             QCOMPARE(m.data(m.index(row), m.roleNames().key("meta")).toMap().value("attachments").toList().size(), 2);
         }
         QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
+    }
+
+    // A destructive button that asks again: a double click only arms it; a second click
+    // after a moment does it.
+    void confirmButtonIgnoresADoubleClick() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ConfirmButton.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(220, 40);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *button = view.rootObject();
+        QSignalSpy confirmed(button, SIGNAL(confirmed()));
+        const QPoint at(110, 20);
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QTest::qWait(120);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at); // the second click of a double click
+        QCOMPARE(confirmed.count(), 0);
+        QVERIFY(button->property("armed").toBool());
+        QTest::qWait(600);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QCOMPARE(confirmed.count(), 1);
     }
 
     // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
@@ -484,6 +543,507 @@ private slots:
         QCOMPARE(m.items()[0].status, QString("answered"));
         QCOMPARE(m.items()[0].meta.value("answer").toString(), QString("SQLite"));
         QCOMPARE(m.items()[0].meta.value("ask").toMap().value("kind").toString(), QString("choice"));
+    }
+
+    // ---- code blocks: splitting an answer, highlighting, copying ----
+
+    void segmentsSplitClosedFences() {
+        QCOMPARE(segmentSummary(Markdown::split("Intro\n\n```go\nfunc main() {}\n```\n\nAfter")),
+                 QString("md:Intro\n | code[go]:func main() {} | md:\nAfter"));
+        // no fence: one prose segment; blank prose between two blocks is dropped
+        QCOMPARE(segmentSummary(Markdown::split("Just *text*")), QString("md:Just *text*"));
+        QCOMPARE(segmentSummary(Markdown::split("```sh\na\n```\n\n```\nb\n```\n")), QString("code[bash]:a | code[]:b"));
+        // the code is exact: inner blank lines and indentation kept, no final newline
+        QCOMPARE(Markdown::split("```py\nif x:\n\n    y()\n```").first().text, QString("if x:\n\n    y()"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\r\nx\r\n```\r\n")), QString("code[go]:x"));
+        // info strings: aliases and decorations
+        QCOMPARE(Markdown::split("``` {.python}\nx\n```").first().lang, QString("python"));
+        QCOMPARE(Markdown::split("```ts:src/app.ts\nx\n```").first().lang, QString("typescript"));
+    }
+
+    void segmentsHandleUnterminatedFences() {
+        // finished message: an unclosed fence runs to the end
+        auto s = Markdown::split("Text\n```bash\necho hi\n");
+        QCOMPARE(segmentSummary(s), QString("md:Text | code[bash,open]:echo hi"));
+        // streaming: the open block shows as code at once, the partial line included
+        QCOMPARE(segmentSummary(Markdown::split("Text\n```bash\necho h", true)), QString("md:Text | code[bash,open]:echo h"));
+        // a fence line still arriving is held back (no flip from prose to code, no label flicker)
+        QCOMPARE(segmentSummary(Markdown::split("Text\n```py", true)), QString("md:Text"));
+        QCOMPARE(segmentSummary(Markdown::split("Text\n``", true)), QString("md:Text"));
+        QCOMPARE(segmentSummary(Markdown::split("Text\n`code` here", true)), QString("md:Text\n`code` here"));
+        // a closing fence still arriving is held back too: the block stays open, without it
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n``", true)), QString("code[go,open]:x := 1"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```", true)), QString("code[go,open]:x := 1"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```\n", true)), QString("code[go]:x := 1"));
+        // not streaming, the same text is final
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```")), QString("code[go]:x := 1"));
+    }
+
+    void segmentsHandleNestedBackticksAndTildes() {
+        // a longer fence holds shorter ones
+        QCOMPARE(segmentSummary(Markdown::split("````markdown\n```js\nx\n```\n````\nend")),
+                 QString("code[markdown]:```js\nx\n``` | md:end"));
+        // ```inline``` is inline code, not a fence
+        QCOMPARE(segmentSummary(Markdown::split("```inline``` text")), QString("md:```inline``` text"));
+        // tildes, and backticks inside a tilde fence
+        QCOMPARE(segmentSummary(Markdown::split("~~~python\nprint(1)\n~~~")), QString("code[python]:print(1)"));
+        QCOMPARE(segmentSummary(Markdown::split("~~~\n```\nstill code\n~~~")), QString("code[]:```\nstill code"));
+        // a shorter closing run is content
+        QCOMPARE(segmentSummary(Markdown::split("````\na\n```\n````")), QString("code[]:a\n```"));
+        // fences in a blockquote stay in the prose
+        QCOMPARE(Markdown::split("> ```\n> x\n> ```").size(), 1);
+    }
+
+    void segmentsHandleIndentedCode() {
+        QCOMPARE(segmentSummary(Markdown::split("Para\n\n    $ make\n\n    $ run\n\nAfter")),
+                 QString("md:Para\n | code[]:$ make\n\n$ run | md:\nAfter"));
+        // indentation inside a paragraph or a list is not code
+        QCOMPARE(Markdown::split("Para\n    still para").size(), 1);
+        QCOMPARE(Markdown::split("1. Step\n\n    more of the step").size(), 1);
+        // a fence in a list item (indented up to three spaces) is lifted out and dedented
+        QCOMPARE(segmentSummary(Markdown::split("1. Run:\n   ```bash\n   make\n     -j4\n   ```\n2. Done")),
+                 QString("md:1. Run: | code[bash]:make\n  -j4 | md:2. Done"));
+        // four spaces is not a fence (here: indented code containing backticks)
+        QCOMPARE(segmentSummary(Markdown::split("x\n\n    ```\n    y")), QString("md:x\n | code[]:```\ny"));
+    }
+
+    void segmentsCarryEveryRole() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QVariantList list = md.segments("Hi **there**\n\n```json\n{\"a\": 1}\n```\n", 14);
+        QCOMPARE(list.size(), 2);
+        for (const QVariant &v : list)
+            for (const char *role : {"kind", "html", "lang", "label", "code", "closed", "lines"})
+                QVERIFY2(v.toMap().contains(role), role);
+        QCOMPARE(list[0].toMap()["kind"].toString(), QString("md"));
+        QVERIFY(list[0].toMap()["html"].toString().contains("there"));
+        QCOMPARE(list[1].toMap()["kind"].toString(), QString("code"));
+        QCOMPARE(list[1].toMap()["code"].toString(), QString("{\"a\": 1}"));
+        QCOMPARE(list[1].toMap()["lines"].toInt(), 1);
+    }
+
+    void highlighterEscapesHostileCode() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString code = "<script>alert(\"x\")</script> & 'q' <img src=https://evil.example/t.png>\n"
+                             "<a href=\"javascript:alert(1)\">x</a> &amp; </p><p style=\"color:red\">";
+        for (const QString lang : {"html", "", "bash", "python", "markdown", "diff", "<b>bold</b>"}) {
+            const QString html = md.highlight(code, lang);
+            QVERIFY2(!html.contains("<script", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(!html.contains("<img", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(!html.contains("<a ", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(html.contains("&lt;script&gt;"), qPrintable(lang + ": " + html));
+            // every & starts one of the four escapes
+            QVERIFY2(!html.contains(QRegularExpression("&(?!(lt|gt|amp|quot);)")), qPrintable(lang + ": " + html));
+            QTextDocument doc;
+            doc.setHtml(html);
+            QCOMPARE(doc.toPlainText(), code); // exactly the code, nothing interpreted
+            QVERIFY(doc.allFormats().size() > 0);
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    QVERIFY(!it.fragment().charFormat().isAnchor() && !it.fragment().charFormat().isImageFormat());
+        }
+        // a hostile language name is cleaned up (and QML shows it as plain text)
+        QCOMPARE(Highlight::languageId("<img src=x onerror=alert(1)>"), QString("img"));
+        // empty lines survive, so line numbers and copying line up
+        QTextDocument doc;
+        doc.setHtml(md.highlight("a\n\n\nb\n", "go"));
+        QCOMPARE(doc.toPlainText(), QString("a\n\n\nb\n"));
+    }
+
+    void highlighterKnowsLanguages() {
+        auto go = kindsOf("package main\n\nfunc main() {\n\tfmt.Println(\"hi\", 42, nil) // say hi\n}\ntype Server struct{}", "go");
+        QCOMPARE(go["package"], QString("keyword"));
+        QCOMPARE(go["main"], QString("function"));
+        QCOMPARE(go["Println"], QString("function"));
+        QCOMPARE(go["\"hi\""], QString("string"));
+        QCOMPARE(go["42"], QString("number"));
+        QCOMPARE(go["nil"], QString("constant"));
+        QCOMPARE(go["// say hi"], QString("comment"));
+        QCOMPARE(go["Server"], QString("type"));
+
+        auto py = kindsOf("@dataclass\nclass Foo:\n    def bar(self, x=1):\n        return f\"{x}\"  # done\n"
+                          "\"\"\"doc\nstring\"\"\"\nNone",
+                          "py");
+        QCOMPARE(py["@dataclass"], QString("meta"));
+        QCOMPARE(py["class"], QString("keyword"));
+        QCOMPARE(py["Foo"], QString("type"));
+        QCOMPARE(py["bar"], QString("function"));
+        QCOMPARE(py["f\"{x}\""], QString("string"));
+        QCOMPARE(py["# done"], QString("comment"));
+        QCOMPARE(py["\"\"\"doc\nstring\"\"\""], QString("string"));
+        QCOMPARE(py["None"], QString("constant"));
+
+        auto sh = kindsOf("export PATH=$HOME/bin  # set\nsudo apt install -y git | grep \"ok\"\nFOO=1 make ${TARGET}",
+                          "bash");
+        QCOMPARE(sh["export"], QString("keyword"));
+        QCOMPARE(sh["PATH"], QString("variable"));
+        QCOMPARE(sh["$HOME"], QString("variable"));
+        QCOMPARE(sh["# set"], QString("comment"));
+        QCOMPARE(sh["sudo"], QString("function"));
+        QCOMPARE(sh["apt"], QString("function"));
+        QVERIFY(!sh.contains("install"));
+        QCOMPARE(sh["-y"], QString("attribute"));
+        QCOMPARE(sh["grep"], QString("function"));
+        QCOMPARE(sh["\"ok\""], QString("string"));
+        QCOMPARE(sh["FOO"], QString("variable"));
+        QCOMPARE(sh["make"], QString("function"));
+        QCOMPARE(sh["${TARGET}"], QString("variable"));
+
+        auto console = kindsOf("$ ls -la\nfile.txt\nuser@box:~/src$ go test ./...", "console");
+        QCOMPARE(console["$"], QString("prompt"));
+        QCOMPARE(console["ls"], QString("function"));
+        QCOMPARE(console["-la"], QString("attribute"));
+        QVERIFY(!console.contains("file.txt")); // output stays plain
+        QCOMPARE(console["user@box:~/src$"], QString("prompt"));
+
+        auto json = kindsOf("{\"name\": \"x\", \"n\": -1.5e3, \"ok\": true, \"z\": null}", "json");
+        QCOMPARE(json["\"name\""], QString("property"));
+        QCOMPARE(json["\"x\""], QString("string"));
+        QCOMPARE(json["1.5e3"], QString("number"));
+        QCOMPARE(json["true"], QString("constant"));
+        QCOMPARE(json["null"], QString("constant"));
+
+        auto diff = kindsOf("--- a/f.go\n+++ b/f.go\n@@ -1,2 +1,2 @@ func x()\n-old\n+new\n ctx", "diff");
+        QCOMPARE(diff["--- a/f.go"], QString("meta"));
+        QCOMPARE(diff["@@ -1,2 +1,2 @@"], QString("hunk"));
+        QCOMPARE(diff["-old"], QString("deleted"));
+        QCOMPARE(diff["+new"], QString("inserted"));
+        QVERIFY(!diff.contains(" ctx"));
+
+        auto yaml = kindsOf("name: app\nport: 8080\non: [push]\n# c\nrun: |\n  echo hi: there\nenabled: yes\n- &x item", "yaml");
+        QCOMPARE(yaml["name"], QString("property"));
+        QCOMPARE(yaml["8080"], QString("number"));
+        QCOMPARE(yaml["# c"], QString("comment"));
+        QCOMPARE(yaml["|"], QString("meta"));
+        QCOMPARE(yaml["echo hi: there"], QString("string")); // a block scalar is not keys
+        QCOMPARE(yaml["yes"], QString("constant"));
+        QCOMPARE(yaml["&x"], QString("variable"));
+
+        auto toml = kindsOf("[server]\nport = 8080\nname = \"x\" # c\non = true", "toml");
+        QCOMPARE(toml["[server]"], QString("type"));
+        QCOMPARE(toml["port"], QString("property"));
+        QCOMPARE(toml["\"x\""], QString("string"));
+        QCOMPARE(toml["# c"], QString("comment"));
+        QCOMPARE(toml["true"], QString("constant"));
+
+        auto env = kindsOf("# env\nexport DB_URL=\"postgres://x\"\nPORT=8080\n[core]\nname = ${USER}", "env");
+        QCOMPARE(env["# env"], QString("comment"));
+        QCOMPARE(env["DB_URL"], QString("property"));
+        QCOMPARE(env["8080"], QString("number"));
+        QCOMPARE(env["[core]"], QString("type"));
+        QCOMPARE(env["${USER}"], QString("variable"));
+
+        auto docker = kindsOf("FROM golang:1.22 AS build\n# c\nRUN go build -o /app ./...\nENV X=1", "Dockerfile");
+        QCOMPARE(docker["FROM"], QString("keyword"));
+        QCOMPARE(docker["AS"], QString("keyword"));
+        QCOMPARE(docker["RUN"], QString("keyword"));
+        QCOMPARE(docker["go"], QString("function"));
+        QCOMPARE(docker["# c"], QString("comment"));
+
+        auto sql = kindsOf("SELECT id, count(*) FROM users WHERE name = 'o''neil' -- c\n/* b */ LIMIT 10", "sql");
+        QCOMPARE(sql["SELECT"], QString("keyword"));
+        QCOMPARE(sql["FROM"], QString("keyword"));
+        QCOMPARE(sql["count"], QString("function"));
+        QCOMPARE(sql["'o''neil'"], QString("string"));
+        QCOMPARE(sql["-- c"], QString("comment"));
+        QCOMPARE(sql["/* b */"], QString("comment"));
+        QCOMPARE(sql["10"], QString("number"));
+
+        auto cpp = kindsOf("#include <QString>\nclass Foo : public QObject {\n  int n = 0x1F; // c\n  MAX_SIZE;\n};", "c++");
+        QCOMPARE(cpp["#include"], QString("meta"));
+        QCOMPARE(cpp["<QString>"], QString("string"));
+        QCOMPARE(cpp["Foo"], QString("type"));
+        QCOMPARE(cpp["QObject"], QString("type"));
+        QCOMPARE(cpp["int"], QString("type"));
+        QCOMPARE(cpp["0x1F"], QString("number"));
+        QCOMPARE(cpp["MAX_SIZE"], QString("constant"));
+
+        auto qml = kindsOf("import QtQuick\nRectangle {\n    id: root\n    color: Ui.bg\n    function f() {}\n}", "qml");
+        QCOMPARE(qml["import"], QString("keyword"));
+        QCOMPARE(qml["Rectangle"], QString("type"));
+        QCOMPARE(qml["id"], QString("property"));
+        QCOMPARE(qml["color"], QString("property"));
+        QCOMPARE(qml["f"], QString("function"));
+
+        auto ts = kindsOf("const x: number = await fetch(`/api/${id}`)\ninterface User { name: string }", "ts");
+        QCOMPARE(ts["const"], QString("keyword"));
+        QCOMPARE(ts["number"], QString("type"));
+        QCOMPARE(ts["fetch"], QString("function"));
+        QCOMPARE(ts["`/api/${id}`"], QString("string"));
+        QCOMPARE(ts["User"], QString("type"));
+
+        auto rust = kindsOf("#[derive(Debug)]\nfn main() { let s: &'static str = \"x\"; println!(\"{}\", s); }", "rs");
+        QCOMPARE(rust["#[derive(Debug)]"], QString("meta"));
+        QCOMPARE(rust["fn"], QString("keyword"));
+        QCOMPARE(rust["main"], QString("function"));
+        QCOMPARE(rust["'static"], QString("type"));
+        QCOMPARE(rust["str"], QString("type"));
+        QCOMPARE(rust["println"], QString("function"));
+
+        auto java = kindsOf("@Override\npublic String name() { return \"x\"; }", "java");
+        QCOMPARE(java["@Override"], QString("meta"));
+        QCOMPARE(java["String"], QString("type"));
+        QCOMPARE(java["name"], QString("function"));
+        auto kotlin = kindsOf("data class User(val name: String)\nfun main() = println(\"\"\"hi\"\"\")", "kotlin");
+        QCOMPARE(kotlin["data"], QString("keyword"));
+        QCOMPARE(kotlin["User"], QString("type"));
+        QCOMPARE(kotlin["main"], QString("function"));
+        QCOMPARE(kotlin["\"\"\"hi\"\"\""], QString("string"));
+
+        auto html = kindsOf("<!DOCTYPE html>\n<a href=\"x\" hidden>t &amp; u</a><!-- c -->", "html");
+        QCOMPARE(html["<!DOCTYPE html>"], QString("meta"));
+        QCOMPARE(html["<a"], QString("tag"));
+        QCOMPARE(html["href"], QString("attribute"));
+        QCOMPARE(html["\"x\""], QString("string"));
+        QCOMPARE(html["&amp;"], QString("constant"));
+        QCOMPARE(html["</a>"], QString("tag"));
+        QCOMPARE(html["<!-- c -->"], QString("comment"));
+
+        auto mdk = kindsOf("# Title\n- item with `code` and [a link](http://x)\n> quote", "md");
+        QCOMPARE(mdk["# Title"], QString("heading"));
+        QCOMPARE(mdk["-"], QString("keyword"));
+        QCOMPARE(mdk["`code`"], QString("string"));
+        QCOMPARE(mdk["(http://x)"], QString("property"));
+        QCOMPARE(mdk["> quote"], QString("comment"));
+
+        // unknown languages get the generic rules only
+        auto zig = kindsOf("const x = \"s\"; // c\nfoo(1) # hash\nwhile true", "zig");
+        QCOMPARE(zig["\"s\""], QString("string"));
+        QCOMPARE(zig["// c"], QString("comment"));
+        QCOMPARE(zig["foo"], QString("function"));
+        QCOMPARE(zig["1"], QString("number"));
+        QVERIFY(!zig.contains("# hash")); // # is too often not a comment
+        QCOMPARE(zig["true"], QString("constant"));
+        QVERIFY(!zig.contains("while")); // no keyword guessing
+        QVERIFY(!Highlight::isKnown("zig"));
+        QVERIFY(Highlight::isKnown(Highlight::languageId("Dockerfile")));
+    }
+
+    void highlighterPaintsDiffLines() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QTextDocument doc;
+        doc.setHtml(md.highlight("@@ -1 +1 @@\n-old\n+new\n same", "diff"));
+        QCOMPARE(doc.blockCount(), 4);
+        const QColor none = doc.begin().blockFormat().background().color();
+        const QColor removed = doc.begin().next().blockFormat().background().color();
+        const QColor added = doc.begin().next().next().blockFormat().background().color();
+        QVERIFY(removed != added && removed != none && added != none);
+        QVERIFY(added.green() > added.red());
+        QCOMPARE(doc.lastBlock().blockFormat().hasProperty(QTextFormat::BackgroundBrush), false);
+        // a collapsed block renders only its first lines; a streaming one its last
+        doc.setHtml(md.highlight("1\n2\n3\n4\n5", "", 2));
+        QCOMPARE(doc.toPlainText(), QString("1\n2"));
+        doc.setHtml(md.highlight("1\n2\n3\n4\n5", "", -2));
+        QCOMPARE(doc.toPlainText(), QString("4\n5"));
+    }
+
+    void highlighterKeepsColoursReadable() {
+        // the "white" theme: greys only, and a muted colour that barely shows on the surface
+        const auto p = Highlight::Palette::make(QColor("#f5f5f5"), QColor("#000000"), QColor("#c0c0c0"), QColor("#2a2a2a"),
+                                                QColor("#3a3a3a"), QColor("#4a4a4a"), QColor("#4a4a4a"),
+                                                QColor("#1a1a1a"), QColor("#2e2e2e"), QColor("#3e3e3e"));
+        auto ratio = [](const QColor &a, const QColor &b) {
+            auto lum = [](const QColor &c) {
+                auto l = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+                return .2126 * l(c.redF()) + .7152 * l(c.greenF()) + .0722 * l(c.blueF());
+            };
+            double x = lum(a), y = lum(b);
+            return (qMax(x, y) + .05) / (qMin(x, y) + .05);
+        };
+        QVERIFY(ratio(p.color[Highlight::Comment], QColor("#f5f5f5")) >= 3.2);
+        // catppuccin latte's yellow on its own surface
+        const auto latte = Highlight::Palette::make(QColor("#e3e4e8"), QColor("#4c4f69"), QColor("#9ca0b0"),
+                                                    QColor("#d20f39"), QColor("#40a02b"), QColor("#df8e1d"),
+                                                    QColor("#d84e2b"), QColor("#1e66f5"), QColor("#ea76cb"),
+                                                    QColor("#179299"));
+        for (int k = Highlight::Keyword; k < Highlight::KindCount; ++k)
+            QVERIFY2(ratio(latte.color[k], QColor("#e3e4e8")) >= (k == Highlight::Comment || k == Highlight::Prompt ? 3.2 : 4.0),
+                     Highlight::kindName(Highlight::Kind(k)));
+    }
+
+    void highlighterCapsItsWork() {
+        // one enormous line: shown plain, no tokens, quickly
+        QString line;
+        for (int i = 0; i < 100000; ++i)
+            line += "f(\"a\") ";
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(Highlight::tokenize(line, "js").isEmpty());
+        // shown cut short (layout would stall), escaped, with a note of what's left
+        const QString html = Highlight::toHtml("<script>" + line, "js", Highlight::Palette{});
+        QVERIFY(html.contains("&lt;script&gt;"));
+        QVERIFY(html.size() < Highlight::MaxLine * 8);
+        QVERIFY(html.contains("more characters"));
+        // a lot of code: only the first MaxChars are tokenized; the rest is plain but escaped
+        QString many;
+        while (many.size() < 3 * Highlight::MaxChars)
+            many += "let x = foo(\"bar\") /* c */ // d\n";
+        many += "<script>alert(1)</script>";
+        const auto tokens = Highlight::tokenize(many, "js");
+        QVERIFY(!tokens.isEmpty());
+        for (const auto &t : tokens)
+            QVERIFY(t.start + t.length <= Highlight::MaxChars);
+        const QString big = Highlight::toHtml(many, "js", Highlight::Palette{});
+        QVERIFY(big.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        // unterminated constructs and nasty inline markdown stay linear
+        Highlight::tokenize(QString("/*") + QString(Highlight::MaxChars, u'x'), "c");
+        Highlight::tokenize(QString(1999, u'`').replace(0, 1, "a") + "\n" + QString("](").repeated(999), "md");
+        Highlight::tokenize(QString("\"").repeated(Highlight::MaxChars), "python");
+        Highlight::tokenize(QString("<a b=").repeated(20000), "html");
+        Highlight::tokenize(QString("key: ").repeated(400) + "\n", "yaml");
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed()) + " ms"));
+    }
+
+    // Review fixes: linear scanning, plain text, labels, caching, nested lists, structure chars.
+
+    void highlighterStaysLinear() {
+        auto timed = [](const QString &code, const QString &lang) {
+            QElapsedTimer t;
+            t.start();
+            const auto tokens = Highlight::tokenize(code, lang);
+            return QPair<qint64, QList<Highlight::Token>>(t.elapsed(), tokens);
+        };
+        // a string that ends on a very long line: the rest of that line stays plain
+        const QString bash = "echo \"a\n\"" + QString("${x}").repeated(25000);
+        auto [bashMs, bashTokens] = timed(bash, "bash");
+        QVERIFY2(bashMs < 50, qPrintable(QString::number(bashMs) + " ms"));
+        QVERIFY(bashTokens.last().start < 12);
+        // a comment that ends on a very long line of attributes
+        const QString rust = "/*\n*/" + QString("#[]").repeated(33000);
+        auto [rustMs, rustTokens] = timed(rust, "rust");
+        QVERIFY2(rustMs < 50, qPrintable(QString::number(rustMs) + " ms"));
+        QCOMPARE(rustTokens.size(), 1);
+        // the same within the line limit, over many lines: every token is still found, quickly
+        QString manyBash, manyRust;
+        for (int k = 0; k < 50; ++k) {
+            manyBash += QString("${x}").repeated(490) + "\n";
+            manyRust += QString("#[]").repeated(660) + "\n";
+        }
+        auto [mbMs, mbTokens] = timed(manyBash, "bash");
+        auto [mrMs, mrTokens] = timed(manyRust, "rust");
+        QVERIFY2(mbMs < 50 && mrMs < 50, qPrintable(QString("%1 / %2 ms").arg(mbMs).arg(mrMs)));
+        QCOMPARE(mbTokens.size(), 50); // one merged variable run per line
+        QCOMPARE(mrTokens.size(), 50);
+    }
+
+    void highlighterLeavesTextPlain() {
+        const QString sample = "\"x\" // y 42 true foo(1) # z";
+        for (const QString lang : {"", "text", "txt", "plain", "output", "log"})
+            QVERIFY2(Highlight::tokenize(sample, lang).isEmpty(), qPrintable(lang));
+        // a console transcript: the prompt and command, never the output
+        auto console = kindsOf("$ make\nerror: \"x\" 42 // not code", "console");
+        QCOMPARE(console["$"], QString("prompt"));
+        QCOMPARE(console["make"], QString("function"));
+        QCOMPARE(console.size(), 2);
+        // unknown languages: a quote needs its closing one on the same line
+        auto prose = kindsOf("it's done\nfoo(\"ok\") and 'also'", "zig");
+        QVERIFY(!prose.contains("'s done"));
+        QCOMPARE(prose["\"ok\""], QString("string"));
+        QCOMPARE(prose["'also'"], QString("string"));
+        QCOMPARE(prose["foo"], QString("function"));
+    }
+
+    void codeLabelsAreExplicit() {
+        QCOMPARE(Highlight::label(""), QString("text"));
+        QCOMPARE(Highlight::label("cpp"), QString("c++"));
+        QCOMPARE(Highlight::label("go"), QString("go"));
+        // names that are special to a JS object lookup are just names
+        for (const QString name : {"constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"})
+            QCOMPARE(Highlight::label(Highlight::languageId(name)), name.toLower());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const auto rows = md.segments("```constructor\nx\n```\n\n```__proto__\ny\n```\n\n```\nz\n```", 14);
+        QCOMPARE(rows[0].toMap()["label"].toString(), QString("constructor"));
+        QCOMPARE(rows[1].toMap()["label"].toString(), QString("__proto__"));
+        QCOMPARE(rows[2].toMap()["label"].toString(), QString("text"));
+    }
+
+    void openSegmentsAreNotCached() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QString code;
+        for (int k = 0; k < 5000; ++k)
+            code += QString("line_%1 := compute(%1) // step\n").arg(k);
+        // a streaming block, highlighted on every update, is not kept
+        md.highlight(code, "go", 20, false);
+        md.highlight(code + "more", "go", 20, false);
+        QCOMPARE(md.cachedChars(), 0);
+        // a finished one is, and only what it renders is held: 20 lines, not 5000
+        const QString folded = md.highlight(code, "go", 20);
+        QVERIFY(md.cachedChars() > 0);
+        QVERIFY2(md.cachedChars() < code.size() + 20 * 600,
+                 qPrintable(QString::number(md.cachedChars()) + " for " + QString::number(folded.size())));
+        QCOMPARE(folded.capacity(), folded.size());
+        // while an answer streams, its last (unfinished) prose segment is not kept
+        const qsizetype before = md.cachedChars();
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being wri", 14, true);
+        const qsizetype withIntro = md.cachedChars();
+        QVERIFY(withIntro > before); // "Intro" is finished
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written", 14, true);
+        QCOMPARE(md.cachedChars(), withIntro);
+        // once it's done, it is
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written.", 14, false);
+        QVERIFY(md.cachedChars() > withIntro);
+    }
+
+    void fencesInNestedListsAreLifted() {
+        QCOMPARE(segmentSummary(Markdown::split("1. Step\n   - sub:\n     ```sh\n     make\n       -j4\n     ```\n   - next")),
+                 QString("md:1. Step\n   - sub: | code[bash]:make\n  -j4 | md:   - next"));
+        // an item whose content starts at column 4
+        QCOMPARE(segmentSummary(Markdown::split("-   Step\n\n    ```go\n    x\n    ```")), QString("md:-   Step\n | code[go]:x"));
+        // deeper than the item's content + 3 is not a fence
+        QCOMPARE(Markdown::split("- a\n\n        ```\n        x\n        ```").size(), 1);
+        // outside lists, four spaces is still indented code
+        QCOMPARE(segmentSummary(Markdown::split("x\n\n    ```\n    y")), QString("md:x\n | code[]:```\ny"));
+    }
+
+    void structureCharactersStayOnTheirLine() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString code = QString("a") + QChar(0xFDD1) + "b" + QChar(0xFDD0) + "c" + QChar(0x2029) + "d" + QChar(0x2028)
+                           + "e" + QChar(0xFFFC) + "f\x0b" "g\x0c" "h";
+        for (const QString lang : {"", "go", "html"}) {
+            QTextDocument doc;
+            doc.setHtml(md.highlight(code, lang));
+            QCOMPARE(doc.blockCount(), 1);
+            QCOMPARE(doc.rootFrame()->childFrames().size(), 0);
+        }
+    }
+
+    // Tokens come out in order and never overlap, whatever the input.
+    void tokensNeverOverlap() {
+        const QString alphabet = "\"'`#=[]{}:;\n \t$/*-+.,<>&|\\x1_a()!@%~";
+        QRandomGenerator rng(7);
+        const QStringList langs{"bash", "console", "go", "js", "ts", "json", "python", "yaml", "toml", "dockerfile",
+                                "sql", "c", "cpp", "qml", "markdown", "diff", "ini", "html", "rust", "java",
+                                "kotlin", "zig", ""};
+        // and the pieces that start and end constructs
+        const QStringList pieces{"\"\"\"", "'''", "[[", "]]", " = ", "key", "\n", "# c", "${", "}", "- ", ": ", "| ",
+                                 "&a ", "*b ", "!t ", "/*", "*/", "//", "<!--", "-->", "<a ", "/>", "\\\n", "```",
+                                 "@@ ", "+", "$ ", "r#\"", "\"#", "'a", "f\"", "export ", "[x]\n", "\t"};
+        for (int round = 0; round < 1500; ++round) {
+            QString code;
+            const int n = 1 + rng.bounded(120);
+            for (int k = 0; k < n; ++k)
+                code += rng.bounded(2) ? QString(alphabet[rng.bounded(alphabet.size())]) : pieces[rng.bounded(pieces.size())];
+            for (const QString &lang : langs) {
+                int last = 0;
+                for (const auto &t : Highlight::tokenize(code, lang)) {
+                    QVERIFY2(t.start >= last && t.length > 0 && t.start + t.length <= code.size(),
+                             qPrintable(lang + ": " + QString::number(t.start) + "/" + QString::number(t.length)
+                                        + " after " + QString::number(last) + " in " + code.toUtf8().toPercentEncoding()));
+                    last = t.start + t.length;
+                }
+            }
+        }
+    }
+
+    void clipboardCopiesExactly() {
+        Clipboard clipboard;
+        clipboard.copy("echo \"hi\"\n\tdone");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
     }
 
     void themeFallsBack() {

@@ -1,7 +1,9 @@
 ---
 title: Set up an automation
 description: Put recurring work on a timetable, from the app, from a chat, or from the terminal, and follow its runs.
-order: 12
+order: 9
+sidebar_position: 9
+tags: [how-to, automations]
 ---
 
 # Set up an automation

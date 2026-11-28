@@ -725,6 +725,8 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong())
                     continue;
                 t.insert("unread", local.value("unread", false));
+                if (local.contains("placement"))
+                    t.insert("placement", local.value("placement")); // (not in the list)
                 m_threads.insert(id, t);
             }
             scheduleTree();
@@ -1002,6 +1004,13 @@ void Backend::selectThread(const QString &id) {
             emit todosChanged();
             m_stats = data.toMap().value("stats").toMap();
             emit statsChanged();
+            const QVariant placement = data.toMap().value("placement");
+            if (placement.isValid() && m_threads.contains(id)) { // why it runs where it does
+                QVariantMap t = m_threads.value(id).toMap();
+                t.insert("placement", placement);
+                m_threads.insert(id, t);
+                emit threadChanged();
+            }
         }
     });
     m_historyLoading = true;
@@ -1492,6 +1501,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
+        const QVariantList left = p.value("skipped").toList();
+        if (left.size() == 1)
+            emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
+        else if (left.size() > 1)
+            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+        return;
+    }
     if (type == "automation") // (also in an agent's chat, whose transcript shows it)
         applyAutomation(p);
     if (type == "thread_deleted") {
@@ -1530,6 +1547,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         const QVariantMap local = m_threads.value(t.value("id").toString()).toMap();
         t.insert("unread", local.value("unread", false));
         t.insert("pending", local.value("pending", 0)); // kept by the client from message events
+        if (local.contains("placement"))
+            t.insert("placement", local.value("placement")); // why it runs where it does
         if (local.value("updated").toLongLong() > t.value("updated").toLongLong()) {
             t.insert("status", local.value("status")); // a status event newer than this snapshot
             t.insert("updated", local.value("updated"));
@@ -1551,6 +1570,12 @@ void Backend::handleEvent(const QVariantMap &ev) {
             if (p.value("status") != "running" && p.value("status") != "starting")
                 m_chat.endStreaming();
         }
+    } else if (type == "placed" && m_threads.contains(tid)) { // the chat header says why it starts there
+        QVariantMap t = m_threads.value(tid).toMap();
+        t.insert("placement", QVariantMap{{"machine", p.value("machine")}, {"reason", p.value("reason")}, {"warning", p.value("warning").toString()}});
+        m_threads.insert(tid, t);
+        if (tid == m_threadId)
+            emit threadChanged();
     } else if ((type == "user_message" || (type == "agent_message" && p.value("to") == tid)) && m_threads.contains(tid)) {
         QVariantMap t = m_threads.value(tid).toMap();
         if (t.value("status") != "running" && t.value("status") != "starting") { // waits for the agent

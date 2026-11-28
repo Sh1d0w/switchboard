@@ -104,7 +104,7 @@ func (e *Engine) quiet(t *store.Thread) bool {
 		return false
 	}
 	n, err := e.st.PendingMail(t.ID)
-	return err == nil && n == 0
+	return err == nil && n == 0 && !e.busy(t.ID) // (a runner takes mail itself: busy again after)
 }
 
 // turnMark changes whenever the chat's status does: its container starting, a turn.
@@ -551,7 +551,7 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", work+":/work:ro",
+		"--label", "switchboard=1", "--label", "switchboard.check="+checkTag, "-e", "HOME=/tmp", "-v", work+":/work:ro",
 		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
 	cmd.Stdin = strings.NewReader(in.String())
 	out := &capped{max: 8 << 20}
@@ -565,6 +565,9 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 	}
 	return parseWorkspace(out.b.String(), sep)
 }
+
+// checkTag labels check containers (tests find their own by it).
+var checkTag = "1"
 
 // capped keeps at most max bytes of output and notes whether there was more.
 type capped struct {
@@ -586,60 +589,79 @@ func (c *capped) Write(p []byte) (int, error) {
 // "stashes N" and "file LINE" (git status lines, other worktrees' prefixed with their
 // path); "other NAME" is an entry in /work outside any repository; "end" closes the output.
 // Any failure fails the whole check.
+//
+// What runs here reads agent-written repositories, so nothing a repository names may decide
+// the answer: results go only to descriptor 3 (the container's output), which no program
+// git starts inherits, and their own output goes to /dev/null or a file that is read back
+// as "file" lines; filters the repository's or a worktree's config names are switched off
+// for each worktree before git looks at it; signatures, hooks and the fsmonitor are off;
+// stashes are counted from the reflog; a detached worktree HEAD must be a commit id.
 const workspaceScript = `set -e
 IFS= read -r sep
 cat > /tmp/tips
-out() { printf '%s %s\n' "$sep" "$*"; }
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0
-G="git --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c safe.directory=*"
-files() {
-  n=0
-  while IFS= read -r x; do n=$((n+1)); if [ $n -le 200 ]; then out file "$1$x"; fi; done
-  if [ $n -gt 200 ]; then out file "$1and $((n-200)) more"; fi
+exec 3>&1 >/dev/null
+out() { printf '%s %s\n' "$sep" "$*" >&3; }
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+G() {
+  git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+    -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c safe.directory=* \
+    -c log.showSignature=false -c gpg.program=false "$@" 3>&-
 }
-status() { $G status --porcelain --untracked-files=all > /tmp/s || return 1; files "$1" < /tmp/s; }
-{
-for d in /work/* /work/.[!.]* /work/..?*; do
-  [ -e "$d" ] || [ -L "$d" ] || continue
-  name=${d#/work/}
-  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$name"; continue; fi
-  cd "$d"
+hex() { v=$1; case "$v" in *[!0-9a-f]*) return 1 ;; esac; [ ${#v} -eq 40 ] || [ ${#v} -eq 64 ]; }
+shown() { printf %s "$1" | tr '\n\r' '??'; }
+# switch off the filters this worktree's config names (they'd run during status)
+neutralize() {
   export GIT_CONFIG_COUNT=0
   n=0
-  $G config --name-only --get-regexp '^filter\.' > /tmp/f 2>/dev/null || :
+  G config --name-only --get-regexp '^filter\.' > /tmp/f 2>/dev/null || :
   while IFS= read -r k; do
     f=${k#filter.}; f=${f%.*}
     for v in clean smudge process; do export "GIT_CONFIG_KEY_$n=filter.$f.$v" "GIT_CONFIG_VALUE_$n="; n=$((n+1)); done
     export "GIT_CONFIG_KEY_$n=filter.$f.required" "GIT_CONFIG_VALUE_$n=false"; n=$((n+1))
   done < /tmp/f
   export GIT_CONFIG_COUNT=$n
+}
+files() {
+  nf=0
+  while IFS= read -r x; do nf=$((nf+1)); if [ $nf -le 200 ]; then out file "$1$x"; fi; done
+  if [ $nf -gt 200 ]; then out file "$1and $((nf-200)) more"; fi
+}
+status() { G status --porcelain --untracked-files=all > /tmp/s || return 1; files "$1" < /tmp/s; }
+for d in /work/* /work/.[!.]* /work/..?*; do
+  [ -e "$d" ] || [ -L "$d" ] || continue
+  name=${d#/work/}
+  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$(shown "$name")"; continue; fi
+  cd "$d"
+  neutralize
   out repo "$name"
   : > /tmp/revs
   while read -r r s; do if [ "$r" = "$name" ]; then echo "^$s" >> /tmp/revs; fi; done < /tmp/tips
-  $G worktree list --porcelain > /tmp/w
-  : > /tmp/wts
-  wt=; pr=; first=1
-  while IFS= read -r l; do
-    case "$l" in
-      "worktree "*) wt=${l#worktree }; pr= ;;
-      "HEAD "*) echo "${l#HEAD }" >> /tmp/revs ;;
-      prunable*) pr=1 ;;
-      "") if [ -n "$wt" ]; then if [ $first = 1 ]; then first=0; elif [ -z "$pr" ]; then printf '%s\n' "$wt" >> /tmp/wts; fi; fi; wt= ;;
+  if h=$(G rev-parse -q --verify 'HEAD^{commit}'); then hex "$h"; echo "$h" >> /tmp/revs; fi
+  common=$(G rev-parse --git-common-dir)
+  case "$common" in /*) ;; *) common="$d/$common" ;; esac
+  for w in "$common"/worktrees/*/; do
+    [ -d "$w" ] || continue
+    raw=$(cat "$w/HEAD")
+    case "$raw" in
+      "ref: "*) wh=$(G --git-dir="$w" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || wh= ;;
+      *) wh=$raw ;;
     esac
-  done < /tmp/w
-  c=$($G rev-list --count --ignore-missing --branches --tags --stdin < /tmp/revs)
+    if [ -n "$wh" ]; then hex "$wh"; echo "$wh" >> /tmp/revs; fi
+    gd=$(cat "$w/gitdir")
+    p=${gd%/.git}
+    case "$p" in
+      /work/*) # (one that's gone has nothing left to lose but its commits, counted above)
+        if [ -d "$p" ]; then (cd "$p" && neutralize && status "worktree $(shown "$p"): ") || out file "worktree $(shown "$p"): can't be read"; fi ;;
+      *) out file "worktree $(shown "$p"): outside /work, not checked" ;;
+    esac
+  done
+  c=$(G rev-list --count --ignore-missing --branches --tags --stdin < /tmp/revs)
   out commits "$c"
-  $G stash list > /tmp/st
-  out stashes "$(wc -l < /tmp/st)"
+  st=0
+  if G rev-parse -q --verify refs/stash > /dev/null; then st=$(G rev-list --walk-reflogs --count refs/stash); fi
+  out stashes "$st"
   status ""
-  while IFS= read -r p; do
-    if [ -d "$p" ]; then (cd "$p" && status "worktree $p: ") || out file "worktree $p: can't be read"
-    else out file "worktree $p: outside /work, not checked"; fi
-  done < /tmp/wts
 done
-} > /tmp/out
-[ "$(wc -c < /tmp/out)" -le 4000000 ]
-cat /tmp/out
 out end`
 
 func parseWorkspace(out, sep string) ([]RepoStatus, error) {

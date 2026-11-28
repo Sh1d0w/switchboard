@@ -1,0 +1,141 @@
+---
+title: Install the server and app
+description: Install the desktop app, then run the control plane on a server, on this computer, or by hand.
+sidebar_position: 2
+tags: [getting-started, install, operations]
+---
+
+# Install the server and app
+
+You install two things: the **desktop app** on your computer, and the **control plane**
+(`switchboardd`) wherever your projects should live. The app can set the control plane up
+for you, on a server over SSH or on this computer.
+
+## What you need
+
+- **For the app:** Omarchy or another Arch Linux. The package needs Qt 6 (`qt6-base`,
+  `qt6-declarative`, `qt6-multimedia`, `qt6-wayland`, `qt6-webengine`); building it needs
+  `gcc`, `make` and `go`.
+- **For the control plane:** Linux with systemd, on x86-64 (amd64) or arm64. The setup
+  installs what's missing: git, Docker, Docker access for your user, Tailscale, and
+  "lingering" so the service keeps running after you log out.
+- **For pool machines** (optional, later): Linux x86-64 with Docker.
+- **A model.** Your own OpenAI-compatible endpoint, or an API key from Anthropic, OpenAI or
+  Google. The server must be able to reach it.
+
+<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh:70-118; Makefile server-bundle -->
+
+## 1. Install the app
+
+From a Switchboard checkout:
+
+```sh
+make install     # builds the Arch package (the app, plus switchboardd and sbctl) and installs it with pacman
+```
+
+Switchboard now shows up in your app launcher. The package also carries the server, so the
+app can run it on this computer or upload it to a server.
+
+<!-- source: Makefile install; clients/desktop/bin/install -->
+
+## 2. Choose where the control plane runs
+
+On first launch the app asks **Where should Switchboard run?**
+
+![The first-run screen: On a server, or On this computer](../assets/first-run.png)
+
+You can change this later in **Settings → Server → Change server**.
+
+<!-- source: clients/desktop/src/Welcome.qml -->
+
+### On a server (recommended)
+
+Pick this for an always-on box, so agents keep working while your laptop sleeps.
+
+1. Choose **On a server**, enter the server's SSH address (`user@host`, or a name from your
+   SSH config) and press **Set it up**.
+2. Over SSH, with your own keys, the app installs what's missing, installs `switchboardd`
+   and `sbctl` into `~/.local/bin`, writes a systemd **user** service `switchboardd`,
+   starts it, and publishes it on your tailnet with `tailscale serve --bg 7777`.
+3. It asks you only for what it can't do itself:
+   - your **sudo password**, if the server needs one (used for this setup only, not kept);
+   - an **approval in the browser** tab it opens, if the server isn't on your tailnet yet.
+4. When it says **All set**, the app connects to `https://<server>.<tailnet>.ts.net`.
+
+The setup refuses to continue if **Tailscale Funnel** is on for that host: Funnel would put
+Switchboard on the public internet. Turn it off first with `tailscale funnel reset`.
+
+<!-- source: scripts/setup-host.sh:120-176; clients/desktop/src/SetupProgress.qml; clients/desktop/src/hostsetup.cpp -->
+
+> **Why the tailnet?** The control plane has no accounts or passwords. It listens on
+> `127.0.0.1:7777` only, and `tailscale serve` makes it reachable over HTTPS from your
+> tailnet. Reaching it is what authorises you, so never expose it any other way. See
+> [Security model](../concepts/security-model.md).
+
+If you already run a server, choose **On a server → I already have one running**, enter its
+address (for example `box.your-tailnet.ts.net`) and press **Connect**.
+
+### On this computer
+
+Choose **On this computer → Start it here**. The app starts `switchboardd` as a systemd user
+service (it starts with every login). It needs Docker. Your work then lives in
+`~/.local/share/switchboard` on this computer.
+
+To let other devices use it later, publish it on your tailnet and tell it its public
+address:
+
+```sh
+tailscale serve --bg 7777
+systemctl --user edit switchboardd    # add a new ExecStart line with:
+#   -public-url https://<this machine>.<tailnet>.ts.net
+```
+
+<!-- source: clients/desktop/pkgbuild/switchboardd.service; clients/desktop/src/Welcome.qml -->
+
+### By hand
+
+Build a server bundle and run the same setup script yourself:
+
+```sh
+make server-bundle ARCH=amd64          # or ARCH=arm64
+scp dist/switchboard-server-linux-amd64.tar.gz box:
+ssh box 'tar xzf switchboard-server-linux-amd64.tar.gz && cd linux-amd64 && ./setup-host.sh server'
+```
+
+Then in the app choose **On a server → I already have one running**.
+
+<!-- source: Makefile server-bundle; scripts/setup-host.sh:1-13 -->
+
+## 3. For development: run it from the checkout
+
+Requirements: Go (the version in `go.mod`, currently 1.26), Docker with buildx, and a model
+endpoint.
+
+```sh
+make start      # build and start switchboardd in the background on 127.0.0.1:7777
+make app        # build and run the desktop app
+make status     # is it running, and which chat containers are up
+make logs       # follow the daemon log
+make stop       # stop it (chat containers keep running and reconnect on next start)
+make help       # everything else
+```
+
+The first start builds the base image, which takes about a minute. To let other devices
+reach a development server: `tailscale serve --bg 7777`, then
+`make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net`.
+
+<!-- source: Makefile; go.mod:3; cmd/switchboardd/main.go:104-111 -->
+
+## Check that it works
+
+```sh
+curl -s http://127.0.0.1:7777/api/v1/health                      # on the server
+SB_ADDR=https://box.your-tailnet.ts.net sbctl project list        # from another tailnet device
+```
+
+The app's sidebar header shows a green dot when it's connected, and **Settings → Server**
+shows the server's and the app's versions.
+
+![Settings → Server shows where the app is connected and both versions](../assets/settings-server.png)
+
+Next: [create your first project](first-project.md).
