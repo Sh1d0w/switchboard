@@ -300,8 +300,8 @@ private slots:
         QVERIFY(!m.tailWorking());
     }
 
-    // A warning is a system line; your message reaching a busy agent is a small line (details)
-    // or the work row's stage (tidy); container and permission records have no row.
+    // A warning is a system line; your message reaching a busy agent marks its bubble (in both
+    // views, whatever came after it); container and permission records have no row.
     void warningsAndInterjections() {
         ChatModel m;
         m.apply(ev(1, "warning", {{"message", "Couldn't update app from https://example.com/app.git: timeout"}}));
@@ -313,19 +313,26 @@ private slots:
         m.apply(ev(3, "permission", {{"decision", "allow"}, {"mode", "auto"}}));
         QCOMPARE(m.rowCount(), 1);
 
-        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "in_progress"}}));
-        m.apply(ev(0, "interjected", {{"mail_ids", QVariantList{7}}, {"kinds", QVariantList{"report"}}}));
-        QCOMPARE(m.items()[1].meta.value("stage").toString(), ChatModel::stage("execute", "go test")); // another agent's
-        m.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
-        QCOMPARE(m.rowCount(), 2);
-        QCOMPARE(m.items()[1].meta.value("stage").toString(), QString("Read your message"));
-
-        ChatModel d;
-        d.setTidy(false);
-        d.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
-        QCOMPARE(d.rowCount(), 1);
-        QCOMPARE(d.items()[0].kind, QString("system"));
-        QCOMPARE(d.items()[0].title, QString("Your message reached the agent mid-task"));
+        for (const bool tidy : {true, false}) {
+            ChatModel c;
+            c.setTidy(tidy);
+            c.apply(ev(4, "user_message", {{"text", "start"}})); // started the turn
+            c.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "in_progress"}}));
+            c.apply(ev(5, "user_message", {{"text", "also this"}})); // sent while it works
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{7}}, {"kinds", QVariantList{"report"}}}));
+            QVERIFY(!c.items()[2].meta.value("delivered").toBool()); // another agent's message
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
+            c.apply(ev(6, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "completed"}}));
+            QCOMPARE(c.rowCount(), 3); // no row of its own
+            QVERIFY(c.items()[2].meta.value("delivered").toBool());
+            QVERIFY(!c.items()[0].meta.value("delivered").toBool());
+            // a step started after the message: the bubble is marked all the same
+            c.apply(ev(7, "user_message", {{"text", "and that"}}));
+            c.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "a.go"}, {"status", "in_progress"}}));
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{9}}, {"kinds", QVariantList{"user"}}}));
+            QVERIFY(c.items()[3].meta.value("delivered").toBool());
+            QCOMPARE(c.items().last().kind, QString(tidy ? "work" : "tool"));
+        }
     }
 
     // A turn's end closes its run, even when the next turn's steps come straight after.

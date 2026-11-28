@@ -191,6 +191,8 @@ public:
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
+    Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
     // A chat's live progress: {state, title, done, total, current, stage, subject}.
     Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
     // The open chat's helpers for the current request as plan items ({content, status}),

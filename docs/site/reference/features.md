@@ -199,22 +199,22 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-002 · Tidy folding of steps
 
-- **Behaviour:** Each run of tool calls and thinking folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 7s" or "Thought for 4s". When your message reaches the busy agent mid-task, the live line says "Read your message" until its next step.
-- **Acceptance:** the summary counts match the steps and categories of the [client contract](client-contract.md); an `interjected` event with your message (`kinds` has `user`) changes the open line and adds no row.
-- **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `run_started`, `run_finished`, `interjected`.
+- **Behaviour:** Each run of tool calls and thinking folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 7s" or "Thought for 4s".
+- **Acceptance:** the summary counts match the steps and categories of the [client contract](client-contract.md).
+- **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `run_started`, `run_finished`.
 - **Desktop:** default transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
 ### TRANS-003 · Debug view
 
-- **Behaviour:** A local preference shows every tool call (kind icon, ✓/✕, expandable input and output) and every thought, and a small line "Your message reached the agent mid-task" when a message you sent to a busy agent reaches it.
+- **Behaviour:** A local preference shows every tool call (kind icon, ✓/✕, expandable input and output) and every thought.
 - **Acceptance:** toggling it re-renders the open chat both ways.
 - **Desktop:** Settings → Chat → Show every tool call and thought.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log` shows all)
 
 ### TRANS-004 · System lines
 
-- **Behaviour:** One-line notices: saved to memory, context compacted (expandable summary), switched model, rate limited, start hook result, blocked network host, warnings (a yellow triangle: a repository couldn't be updated from upstream when the chat started or began a turn) and errors. Container and auto-allowed permission records have no line.
+- **Behaviour:** One-line notices: saved to memory, context compacted (expandable summary), switched model, rate limited, start hook result, blocked network host, warnings (a yellow triangle: for example a repository that couldn't be updated from upstream when the chat started or began a turn, or OpenRouter out of credits) and errors. Container and auto-allowed permission records have no line.
 - **Acceptance:** each event type renders as its own one-line notice with the right icon, and the compaction line expands to the summary.
 - **API / events / tools:** events: `memory_write`, `context_compacted`, `handoff`, `rate_limited`, `start_hook`, `egress_blocked`, `warning`, `error`.
 - **Desktop:** transcript.
@@ -255,6 +255,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: the main chat plans and delegates (helpers work on their own branches from the project base `sb/main`; it has no branch of its own), a helper or another top-level chat names its branch. (ChatPane.qml:323-365)
 - **Acceptance:** tapping a suggestion fills the composer without sending.
 - **Desktop:** empty project chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-010 · Your message reached the busy agent
+
+- **Behaviour:** A message you send while the agent works reaches it after its current step, with a tool result; your bubble then gets a small muted "Reached the agent mid-task" mark (check icon). Live only: the mark isn't kept after a reload.
+- **Acceptance:** an `interjected` event whose `kinds` has `user` marks your newest unmarked bubble (one per `user`), in both transcript views, and adds no row; other agents' messages mark nothing.
+- **API / events / tools:** events: `interjected` (`mail_ids`, `kinds`).
+- **Desktop:** under the message bubble.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
 

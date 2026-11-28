@@ -17,7 +17,9 @@ Rectangle {
     readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
-    readonly property bool isMain: !isHelper && t.kind === "orchestrator" // the lean coordinator: no checkout, no branch
+    // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
+    // chat, made through the API, is neither main nor a helper
+    readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
     readonly property bool working: t.status === "running" || t.status === "starting"
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
@@ -61,8 +63,8 @@ Rectangle {
                     spacing: 3
                     Row {
                         spacing: 6
-                        Row {
-                            visible: pane.isHelper
+                        Row { // the way back to the project's main chat
+                            visible: !pane.isMain
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
                             Text {
@@ -79,7 +81,7 @@ Rectangle {
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.isHelper ? pane.t.role : (backend.project.name || "")
+                            text: pane.isHelper ? pane.t.role : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
                             font.weight: Font.DemiBold
@@ -173,7 +175,7 @@ Rectangle {
                 IconButton {
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
+                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+>)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
