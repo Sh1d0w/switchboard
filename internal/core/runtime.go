@@ -178,8 +178,9 @@ func (e *Engine) fail(threadID string, err error) {
 
 // repoSpec is what the runner needs to prepare /work inside the container.
 type repoSpec struct {
-	Name string `json:"name"`
-	Base string `json:"base,omitempty"` // parent's branch to start from (helpers)
+	Name     string `json:"name"`
+	Base     string `json:"base,omitempty"`     // parent's branch to start from (helpers)
+	Upstream bool   `json:"upstream,omitempty"` // a read-only upstream copy is mounted
 }
 
 func (e *Engine) startContainer(threadID string) error {
@@ -201,6 +202,7 @@ func (e *Engine) startContainer(threadID string) error {
 	if err := e.ensureMirrors(p); err != nil {
 		return err
 	}
+	e.refreshUpstream(ctx, p) // new chats start from the latest upstream commits
 	if t.Branch == "" {
 		t.Branch = "sb/" + t.ID
 		if err := e.st.SetThreadField(t.ID, "branch", t.Branch); err != nil {
@@ -252,7 +254,10 @@ func (e *Engine) startContainer(threadID string) error {
 	var repos []repoSpec
 	base := e.parentBranch(t)
 	for _, r := range ProjectRepos(p) {
-		repos = append(repos, repoSpec{Name: r.Name, Base: base})
+		repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != "" && exists(e.upstreamPath(p.ID, r.Name))})
+	}
+	if err := os.MkdirAll(e.upstreamDir(p.ID), 0o700); err != nil {
+		return err
 	}
 	reposJSON, _ := json.Marshal(repos)
 	envLines = append(envLines, "HOME=/home/sb", "SB_THREAD="+t.ID, "SB_KIND="+t.Kind,
@@ -294,6 +299,7 @@ func (e *Engine) startContainer(threadID string) error {
 		"-v", e.cfg.RunnerDir + ":/sb/runner:ro",
 		"-v", e.memoryDir(p.ID) + ":/sb/memory:ro",
 		"-v", e.reposDir(p.ID) + ":/sb/repos",
+		"-v", e.upstreamDir(p.ID) + ":/sb/upstream:ro",
 		"-v", secDir + ":/sb/secrets",
 		"-w", "/work", image, "node", "/sb/runner/main.ts"}
 	if _, err := docker(ctx, args...); err != nil {
@@ -308,6 +314,7 @@ func (e *Engine) StopContainer(threadID string) {
 	_, _ = docker(context.Background(), "rm", "-f", containerName(threadID))
 	e.dropRuntime(threadID)
 	_ = e.st.RequeueMail(threadID)
+	e.st.EndGrant(threadID)
 	_ = os.RemoveAll(filepath.Join(e.cfg.RunDir, "s", threadID))
 }
 
@@ -405,8 +412,9 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 
 // ---------- user-facing operations ----------
 
-// PostUserMessage appends the user's message and wakes (or starts) the chat.
-func (e *Engine) PostUserMessage(threadID, text string) error {
+// PostUserMessage appends the user's message and wakes (or starts) the chat. grant is the
+// permission the message itself gives (e.g. "push it and open a PR").
+func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
@@ -414,8 +422,8 @@ func (e *Engine) PostUserMessage(threadID, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("empty message")
 	}
-	e.Emit(t.ProjectID, t.ID, "user_message", map[string]string{"text": text}, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text}); err != nil {
+	e.Emit(t.ProjectID, t.ID, "user_message", map[string]any{"text": text, "grant": grant}, false)
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
 		return err
 	}
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
@@ -440,6 +448,7 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 		return err
 	}
 	_ = e.st.DropMail(t.ID)
+	e.st.EndGrant(t.ID)
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		rt.push(Command{Type: "cancel"})
 	}

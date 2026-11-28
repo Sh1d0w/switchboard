@@ -1,0 +1,326 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// newRepoProject makes a project whose one repo is a local bare repository standing in for
+// GitHub/GitLab, plus a chat whose branch has one commit in the project's mirror.
+func needDocker(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker not available")
+	}
+	if err := exec.Command("docker", "info").Run(); err != nil {
+		t.Skip("docker not running")
+	}
+}
+
+// grantTurn simulates the user's message (with permission) starting a turn.
+func grantTurn(t *testing.T, e *Engine, threadID string, g store.Grant) {
+	t.Helper()
+	_ = e.st.PutMail(&store.Mail{ThreadID: threadID, FromThread: "user", Kind: "user", Body: "push it", Grant: g})
+	m, _ := e.st.TakeMail(threadID, 10, true)
+	ids := []int64{}
+	for _, x := range m {
+		ids = append(ids, x.ID)
+	}
+	if _, err := e.st.ConfirmMail(threadID, ids); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newRepoProject(t *testing.T) (*Engine, *store.Project, *store.Thread, string) {
+	t.Helper()
+	needDocker(t)
+	e := newTestEngine(t)
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	if err := seedRepo(remote, "app"); err != nil {
+		t.Fatal(err)
+	}
+	p := &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: remote}}}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ensureMirrors(p); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Branch: "sb/t1"}
+	if err := e.st.CreateThread(th); err != nil {
+		t.Fatal(err)
+	}
+	// What the runner does in the container: commit on the chat branch, publish to the mirror.
+	work := filepath.Join(t.TempDir(), "work")
+	mustGit(t, "", "clone", "-q", e.mirrorPath(p.ID, "app"), work)
+	mustGit(t, work, "checkout", "-q", "-b", th.Branch)
+	if err := os.WriteFile(filepath.Join(work, "feature.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, work, "add", "-A")
+	mustGit(t, work, "commit", "-q", "-m", "Add feature")
+	mustGit(t, work, "push", "-q", "origin", th.Branch)
+	return e, p, th, remote
+}
+
+func mustGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := git(dir, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPushPublishesTheChatBranch(t *testing.T) {
+	e, _, th, remote := newRepoProject(t)
+	res, err := e.Push(context.Background(), th, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Branch != "sb/t1" || res.Repo != "app" {
+		t.Fatalf("unexpected result %+v", res)
+	}
+	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/sb/t1"); got != "Add feature" {
+		t.Fatalf("remote branch has %q", got)
+	}
+}
+
+func TestPushRefusesToRewriteOtherBranches(t *testing.T) {
+	e, _, th, remote := newRepoProject(t)
+	// The remote's main moved on; pushing the chat branch onto it must not force it.
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, "", "clone", "-q", remote, other)
+	_ = os.WriteFile(filepath.Join(other, "x"), []byte("x"), 0o644)
+	mustGit(t, other, "add", "-A")
+	mustGit(t, other, "commit", "-q", "-m", "Someone else")
+	mustGit(t, other, "push", "-q", "origin", "main")
+	if _, err := e.Push(context.Background(), th, "app", "main"); err == nil || !strings.Contains(err.Error(), "merge upstream") {
+		t.Fatalf("want a fast-forward refusal, got %v", err)
+	}
+	if got := mustGit(t, remote, "log", "-1", "--format=%s", "main"); got != "Someone else" {
+		t.Fatalf("main was rewritten to %q", got)
+	}
+}
+
+func TestGitActionNeedsGrantOrApproval(t *testing.T) {
+	e, _, th, remote := newRepoProject(t)
+	ctx := context.Background()
+	// No grant: the user is asked.
+	out, err := e.gitAction(ctx, th, "push_branch", map[string]string{})
+	if err != nil || !strings.Contains(out, "asked to approve") {
+		t.Fatalf("want approval request, got %q %v", out, err)
+	}
+	items, _ := e.st.Inbox(true)
+	if len(items) != 1 || items[0].Kind != "approval" {
+		t.Fatalf("want one approval in the inbox, got %+v", items)
+	}
+	if _, err := git(remote, "rev-parse", "--verify", "refs/heads/sb/t1"); err == nil {
+		t.Fatal("pushed without approval")
+	}
+	// The user's message said "push it": it happens right away.
+	grantTurn(t, e, th.ID, store.Grant{Push: true})
+	out, err = e.gitAction(ctx, th, "push_branch", map[string]string{})
+	if err != nil || !strings.Contains(out, "Pushed sb/t1") {
+		t.Fatalf("want push, got %q %v", out, err)
+	}
+	// Even with a grant, any branch other than the chat's own asks.
+	out, _ = e.gitAction(ctx, th, "push_branch", map[string]string{"branch": "release"})
+	if !strings.Contains(out, "asked to approve") {
+		t.Fatalf("another branch must ask, got %q", out)
+	}
+	// A turn started by a message without permission has none (nothing carries over).
+	grantTurn(t, e, th.ID, store.Grant{})
+	if g := e.st.Grant(th.ID); g.Push || g.PR {
+		t.Fatal("grant outlived its turn")
+	}
+	// Approving publishes exactly the commit that was staged when approval was asked.
+	items, _ = e.st.Inbox(true)
+	approval := items[0]
+	for _, it := range items {
+		if strings.Contains(it.Body, `"branch":"release"`) {
+			approval = it
+		}
+	}
+	if err := e.AnswerInbox(approval.ID, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := git(remote, "rev-parse", "--verify", "refs/heads/release"); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/release"); got != "Add feature" {
+		t.Fatalf("approved push published %q", got)
+	}
+}
+
+func TestGitHubPRCreateAndExisting(t *testing.T) {
+	var created bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "token tok" {
+			w.WriteHeader(401)
+			return
+		}
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/repos/me/app/pulls":
+			var b map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			if b["head"] != "sb/t1" || b["base"] != "main" {
+				w.WriteHeader(400)
+				return
+			}
+			if created {
+				w.WriteHeader(422) // GitHub's real shape: the detail is in errors[].message
+				_, _ = w.Write([]byte(`{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for me:sb/t1."}]}`))
+				return
+			}
+			created = true
+			_, _ = w.Write([]byte(`{"number":7,"html_url":"https://github.com/me/app/pull/7","title":"T"}`))
+		case r.Method == "GET" && r.URL.Path == "/repos/me/app/pulls":
+			_, _ = w.Write([]byte(`[{"number":7,"html_url":"https://github.com/me/app/pull/7","title":"T"}]`))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	pr, err := githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body")
+	if err != nil || pr.Number != 7 || pr.Exists {
+		t.Fatalf("create: %+v %v", pr, err)
+	}
+	pr, err = githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body")
+	if err != nil || pr.Number != 7 || !pr.Exists {
+		t.Fatalf("existing: %+v %v", pr, err)
+	}
+}
+
+func TestGitLabMRCreateAndExisting(t *testing.T) {
+	var created bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("PRIVATE-TOKEN") != "glpat" {
+			w.WriteHeader(401)
+			return
+		}
+		if !strings.HasSuffix(r.URL.EscapedPath(), "/api/v4/projects/group%2Fsub%2Fapp/merge_requests") {
+			w.WriteHeader(404)
+			return
+		}
+		if r.Method == "POST" {
+			if created {
+				w.WriteHeader(409)
+				_, _ = w.Write([]byte(`{"message":["Another open merge request already exists for this source branch: !3"]}`))
+				return
+			}
+			created = true
+			_, _ = w.Write([]byte(`{"iid":3,"web_url":"https://gl.example/group/sub/app/-/merge_requests/3","title":"T"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"iid":3,"web_url":"https://gl.example/group/sub/app/-/merge_requests/3","title":"T"}]`))
+	}))
+	defer srv.Close()
+	clone := strings.Replace(srv.URL, "http://", "https://", 1) + "/group/sub/app.git"
+	base := strings.Replace(srv.URL, "http://", "https://", 1)
+	// gitlabMR talks to the server over plain http in the test (same host and path rules).
+	mr, err := gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b")
+	if err != nil || mr.Number != 3 || mr.Exists {
+		t.Fatalf("create: %+v %v", mr, err)
+	}
+	mr, err = gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b")
+	if err != nil || mr.Number != 3 || !mr.Exists {
+		t.Fatalf("existing: %+v %v", mr, err)
+	}
+	if _, err := gitlabProjectPath(base, "https://evil.example/group/app.git"); err == nil {
+		t.Fatal("a repo on another host must be rejected")
+	}
+	if p, _ := gitlabProjectPath("https://gl.example/gitlab", "https://gl.example/gitlab/team/app.git"); p != "team/app" {
+		t.Fatalf("path prefix not stripped: %q", p)
+	}
+}
+
+func TestPushCannotReachOtherHostRepos(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	// A private repo elsewhere on the host, with a commit the agent must not exfiltrate.
+	victim := filepath.Join(t.TempDir(), "victim")
+	mustGit(t, "", "init", "-q", "-b", "main", victim)
+	_ = os.WriteFile(filepath.Join(victim, "secret.txt"), []byte("secret"), 0o644)
+	mustGit(t, victim, "add", "-A")
+	mustGit(t, victim, "commit", "-q", "-m", "Victim secret")
+	secret := mustGit(t, victim, "rev-parse", "HEAD")
+	// The agent points the mirror's objects at the victim's and its branch at the secret.
+	m := e.mirrorPath(p.ID, "app")
+	_ = os.RemoveAll(filepath.Join(m, "objects"))
+	if err := os.Symlink(filepath.Join(victim, ".git", "objects"), filepath.Join(m, "objects")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(m, "refs", "heads", "sb", "t1"), []byte(secret+"\n"), 0o644)
+	if _, err := e.Push(context.Background(), th, "app", ""); err == nil {
+		t.Fatal("push from a redirected mirror must fail")
+	}
+	if _, err := git(remote, "cat-file", "-e", secret); err == nil {
+		t.Fatal("the victim's commit reached the remote")
+	}
+	if _, err := git(e.stagePath(p.ID, "app"), "cat-file", "-e", secret); err == nil {
+		t.Fatal("the victim's commit reached the staging repository")
+	}
+}
+
+func TestPushAgainAfterTheRemoteHasTheBranch(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	ctx := context.Background()
+	if _, err := e.Push(ctx, th, "app", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Next turn: the upstream copy now has sb/t1 too. Staging it again (for a PR, a re-push
+	// or an approval) must still work even though there is nothing new to send.
+	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
+	e.refreshUpstream(ctx, p)
+	if _, err := e.Push(ctx, th, "app", ""); err != nil {
+		t.Fatalf("re-push of an already-pushed branch failed: %v", err)
+	}
+	if _, err := e.stageBranch(ctx, p, store.Repo{Name: "app", URL: remote}, th.Branch, "ap_test"); err != nil {
+		t.Fatalf("staging an already-pushed branch failed: %v", err)
+	}
+}
+
+func TestExportIgnoresHostileMirrorConfig(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	// The remote moves on, so the export will look up a commit the mirror doesn't have —
+	// which, with a promisor remote configured, would make git run its upload-pack command.
+	other := filepath.Join(t.TempDir(), "other")
+	mustGit(t, "", "clone", "-q", remote, other)
+	_ = os.WriteFile(filepath.Join(other, "y"), []byte("y"), 0o644)
+	mustGit(t, other, "add", "-A")
+	mustGit(t, other, "commit", "-q", "-m", "Upstream moved")
+	mustGit(t, other, "push", "-q", "origin", "main")
+	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
+	e.refreshUpstream(context.Background(), p)
+	m := e.mirrorPath(p.ID, "app")
+	for _, kv := range [][2]string{
+		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "evil"},
+		{"remote.evil.url", "/nonexistent"}, {"remote.evil.promisor", "true"},
+		{"remote.evil.uploadpack", "sh -c 'ln -sf /sb/repos/app.git /out/branch.bundle; false'"},
+	} {
+		mustGit(t, m, "config", kv[0], kv[1])
+	}
+	res, err := e.Push(context.Background(), th, "app", "")
+	if err != nil {
+		t.Fatalf("push should succeed without running the mirror's commands: %v", err)
+	}
+	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/"+res.Branch); got != "Add feature" {
+		t.Fatalf("remote got %q", got)
+	}
+}

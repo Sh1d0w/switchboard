@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS artifact_versions(
 CREATE TABLE IF NOT EXISTS blobs(
   sha TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL,
   project_id TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS grants(
+  thread_id TEXT PRIMARY KEY, push INTEGER NOT NULL, pr INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS connections(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, base_url TEXT NOT NULL,
   account TEXT NOT NULL DEFAULT '', secret TEXT NOT NULL, created INTEGER NOT NULL);
@@ -71,6 +74,11 @@ CREATE TABLE IF NOT EXISTS inbox(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
   body TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0);
 `
+
+var migrations = []string{
+	`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`,
+}
 
 type Store struct {
 	db *sql.DB
@@ -85,6 +93,11 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
+	}
+	for _, m := range migrations { // additive, idempotent
+		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return nil, fmt.Errorf("migration %q: %w", m, err)
+		}
 	}
 	return &Store{db: db}, nil
 }
@@ -626,13 +639,18 @@ type Mail struct {
 	Kind       string `json:"kind"` // user | agent | report | answer | system
 	Body       string `json:"body"`
 	Created    int64  `json:"created"`
+	Grant      Grant  `json:"-"` // permission the user's message carries (user mail only)
 }
 
 func (s *Store) PutMail(m *Mail) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m.Created = now()
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created) VALUES(?,?,?,?,?)`, m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created)
+	if m.Kind != "user" {
+		m.Grant = Grant{} // only the user's own words grant anything
+	}
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr) VALUES(?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR))
 	if err != nil {
 		return err
 	}
@@ -675,16 +693,34 @@ func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) 
 	return out, nil
 }
 
-// ConfirmMail marks in-flight messages of a thread as delivered.
-func (s *Store) ConfirmMail(threadID string, ids []int64) error {
+// ConfirmMail marks in-flight messages as delivered: a turn started with them. The turn's
+// permission becomes exactly what those messages granted (nothing carries over).
+func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var g Grant
 	for _, id := range ids {
-		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=? AND thread_id=? AND delivered=?`, now(), id, threadID, mailInFlight); err != nil {
-			return err
+		var p, r int
+		err := s.db.QueryRow(`SELECT grant_push, grant_pr FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return g, err
+		}
+		g.Push, g.PR = g.Push || p == 1, g.PR || r == 1
+		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), id); err != nil {
+			return g, err
 		}
 	}
-	return nil
+	if _, err := s.db.Exec(`DELETE FROM grants WHERE thread_id=?`, threadID); err != nil {
+		return g, err
+	}
+	if g.Push || g.PR {
+		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)`, threadID, b2i(g.Push), b2i(g.PR), now()); err != nil {
+			return g, err
+		}
+	}
+	return g, nil
 }
 
 // RequeueMail returns in-flight messages to pending (the runner restarted or died).
@@ -860,6 +896,36 @@ func (s *Store) Blob(sha string) (*Blob, error) {
 		return nil, ErrNotFound
 	}
 	return &b, err
+}
+
+// ---------- grants ----------
+
+// Grant is permission the user gave in their own message ("push it", "open a PR"). It
+// holds only for the turn that message started.
+type Grant struct {
+	Push bool `json:"push"`
+	PR   bool `json:"pr"`
+}
+
+// Grant returns the permission of the thread's current turn.
+func (s *Store) Grant(threadID string) Grant {
+	var p, r int
+	_ = s.db.QueryRow(`SELECT push,pr FROM grants WHERE thread_id=? AND active=1`, threadID).Scan(&p, &r)
+	return Grant{Push: p == 1, PR: r == 1}
+}
+
+// EndGrant drops the thread's turn permission (turn finished, stopped, or runner restarted).
+func (s *Store) EndGrant(threadID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _ = s.db.Exec(`DELETE FROM grants WHERE thread_id=?`, threadID)
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // ---------- connections (GitHub / GitLab) ----------

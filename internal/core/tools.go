@@ -55,6 +55,10 @@ var allTools = []ToolDef{
 	{"artifact_list", "List this project's artifacts.", obj(map[string]any{})},
 	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
+	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
+		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
+	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it. Use when the user asks for a PR/MR. Write a clear title and a description of what changed and how it was verified.",
+		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
 	{"ask_user", "Ask the user a question that only they can answer. The answer arrives later as a message; continue with other work meanwhile.",
 		obj(map[string]any{"question": str("The question, with options if relevant")}, "question")},
 }
@@ -277,6 +281,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
 		return "Shown to the user: " + blob.Name, nil
 
+	case "push_branch", "open_pull_request":
+		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
+
 	case "ask_user":
 		it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "question", Body: s("question")}
 		if err := e.st.PutInbox(it); err != nil {
@@ -286,6 +293,85 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return "Question sent to the user (" + it.ID + "). Their answer will arrive as a message; continue with anything that doesn't depend on it.", nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+// gitAction pushes the chat's own branch (or opens a PR for it) right away when the user's
+// message for this turn allowed it. Anything else — no permission, or a different target
+// branch — asks the user, with the exact commit staged now so approval publishes what
+// the user saw.
+func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
+	p, r, err := e.gitRepo(t, a["repo"])
+	if err != nil {
+		return "", err
+	}
+	a["repo"] = r.Name
+	if a["branch"] != "" && (!branchNameRe.MatchString(a["branch"]) || strings.Contains(a["branch"], "..")) {
+		return "", fmt.Errorf("invalid branch name %q", a["branch"])
+	}
+	if action == "open_pull_request" && strings.TrimSpace(a["title"]) == "" {
+		return "", fmt.Errorf("a title is required")
+	}
+	if a["base"] != "" && (!branchNameRe.MatchString(a["base"]) || strings.Contains(a["base"], "..")) {
+		return "", fmt.Errorf("invalid base branch %q", a["base"])
+	}
+	ownBranch := a["branch"] == "" || a["branch"] == t.Branch
+	g := e.st.Grant(t.ID)
+	if ownBranch && ((action == "push_branch" && (g.Push || g.PR)) || (action == "open_pull_request" && g.PR)) {
+		return e.runGitAction(ctx, t, action, a)
+	}
+	key := store.NewID("ap_")
+	l := e.lock("stage:" + p.ID + "/" + r.Name)
+	l.Lock()
+	sha, err := e.stageBranch(ctx, p, r, t.Branch, key)
+	l.Unlock()
+	if err != nil {
+		return "", err
+	}
+	a["key"], a["commit"], a["action"], a["chat_branch"] = key, sha, action, t.Branch
+	body, _ := json.Marshal(a)
+	it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "approval", Body: string(body)}
+	if err := e.st.PutInbox(it); err != nil {
+		return "", err
+	}
+	e.Emit(t.ProjectID, t.ID, "approval", map[string]string{"id": it.ID, "action": action, "repo": r.Name, "branch": a["branch"],
+		"title": a["title"], "chat_branch": t.Branch, "commit": sha}, false)
+	return "The user was asked to approve this (" + it.ID + "), for commit " + sha[:12] + ". You'll get a message with the result; continue with other work or end your turn.", nil
+}
+
+func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
+	if action == "open_pull_request" {
+		pr, err := e.OpenPR(ctx, t, a["repo"], a["title"], a["body"], a["base"], a["key"])
+		if err != nil {
+			return "", err
+		}
+		word := map[string]string{"pull_request": "Pull request", "merge_request": "Merge request"}[pr.Kind]
+		if pr.Exists {
+			return fmt.Sprintf("%s #%d was already open and now has your latest commits: %s", word, pr.Number, pr.URL), nil
+		}
+		return fmt.Sprintf("Opened %s #%d: %s", strings.ToLower(word), pr.Number, pr.URL), nil
+	}
+	var res *PushResult
+	var err error
+	if a["key"] != "" { // approved: publish exactly the staged commit
+		p, r, err2 := e.gitRepo(t, a["repo"])
+		if err2 != nil {
+			return "", err2
+		}
+		target := a["branch"]
+		if target == "" {
+			target = t.Branch
+		}
+		l := e.lock("stage:" + p.ID + "/" + r.Name)
+		l.Lock()
+		res, err = e.pushStaged(ctx, t, p, r, a["key"], target)
+		l.Unlock()
+	} else {
+		res, err = e.Push(ctx, t, a["repo"], a["branch"])
+	}
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Pushed %s to %s (commit %s): %s", res.Branch, res.Repo, res.Commit[:12], res.URL), nil
 }
 
 func (e *Engine) waitSummary(t *store.Thread) string {
@@ -391,17 +477,60 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	return nil
 }
 
-// AnswerInbox records the user's answer and delivers it to the asking agent.
+// AnswerInbox records the user's answer and delivers it to the asking agent. For approvals
+// the answer is "approve" or "deny"; an approved action runs now and the agent is told.
 func (e *Engine) AnswerInbox(id, answer string) error {
 	it, err := e.st.AnswerInbox(id, answer)
 	if err != nil {
 		return err
+	}
+	if it.Kind == "approval" {
+		return e.resolveApproval(it, answer)
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "answer", Body: "Q: " + it.Body + "\nA: " + answer}); err != nil {
 		return err
 	}
 	e.wake(it.ThreadID)
+	return nil
+}
+
+func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
+	var a map[string]string
+	if err := json.Unmarshal([]byte(it.Body), &a); err != nil {
+		return err
+	}
+	t, err := e.st.Thread(it.ThreadID)
+	if err != nil {
+		return err
+	}
+	approved := answer == "approve"
+	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)
+	defer func() {
+		if !approved {
+			e.dropStage(it.ProjectID, a["repo"], a["key"])
+		}
+	}()
+	deliver := func(text string) {
+		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
+		e.wake(t.ID)
+	}
+	if !approved {
+		deliver(fmt.Sprintf("[The user declined: %s for %s]", strings.ReplaceAll(a["action"], "_", " "), a["repo"]))
+		return nil
+	}
+	go func() { // network work; the answer returns immediately
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		out, err := e.runGitAction(ctx, t, a["action"], a)
+		e.dropStage(it.ProjectID, a["repo"], a["key"])
+		if err != nil {
+			e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": err.Error()}, false)
+			deliver("[Approved by the user, but it failed] " + err.Error())
+			return
+		}
+		deliver("[Approved by the user] " + out)
+	}()
 	return nil
 }
 
