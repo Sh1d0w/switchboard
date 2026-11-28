@@ -29,6 +29,13 @@ type providerKind struct {
 	auth   func(h http.Header, key string)
 	// whether the vendor's input token count includes the cached part
 	inputIncludesCached bool
+	// headers Switchboard adds to every call to the vendor (app attribution), or nil
+	headers func(h http.Header)
+	// the vendor reports each request's cost in its usage (OpenRouter's usage.cost, USD)
+	reportsCost bool
+	// curated: the vendor lists hundreds of models; only the ones the user enables are
+	// kept as models (the rest stay in the catalog, see Catalog)
+	curated bool
 }
 
 const (
@@ -36,6 +43,7 @@ const (
 	KindAnthropic  = "anthropic"
 	KindOpenAI     = "openai"
 	KindGoogle     = "google"
+	KindOpenRouter = "openrouter"
 )
 
 var kinds = map[string]providerKind{
@@ -53,6 +61,14 @@ var kinds = map[string]providerKind{
 		npm: "@ai-sdk/anthropic", baseURL: "https://api.anthropic.com/v1", prefix: "/v1",
 		routes: regexp.MustCompile(`^(POST /messages(/count_tokens)?|GET /models(/[^/]+)?)$`),
 		auth:   func(h http.Header, key string) { h.Set("x-api-key", key) },
+	},
+	// OpenRouter: an OpenAI-style API in front of many vendors' models. OpenCode's own
+	// OpenRouter package (bundled) passes reasoning settings the way OpenRouter reads them
+	// (reasoning: {effort}), sends reasoning back with tool results, and asks for usage.
+	KindOpenRouter: {
+		npm: "@openrouter/ai-sdk-provider", baseURL: "https://openrouter.ai/api/v1", prefix: "/v1",
+		routes: regexp.MustCompile(`^(POST /chat/completions|GET /models(/[^/]+)?)$`),
+		auth:   bearer, inputIncludesCached: true, headers: openRouterHeaders, reportsCost: true, curated: true,
 	},
 	KindGoogle: {
 		npm: "@ai-sdk/google", baseURL: "https://generativelanguage.googleapis.com/v1beta", prefix: "/v1beta",
@@ -91,6 +107,14 @@ func forwardableHeaders(in http.Header, openNetwork bool) http.Header {
 }
 
 func bearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
+
+// openRouterHeaders name the app to OpenRouter: a generic title only, never anything about
+// the user or their machine. No HTTP-Referer: Switchboard has no public site, and a
+// referer would create a public app page in OpenRouter's rankings.
+func openRouterHeaders(h http.Header) {
+	h.Set("X-OpenRouter-Title", "Switchboard")
+	h.Set("X-Title", "Switchboard") // the older spelling
+}
 
 func kindOf(pv *store.Provider) providerKind {
 	if k, ok := kinds[pv.Kind]; ok {
@@ -142,10 +166,19 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 			}
 			vision, thinking := m.Capabilities.ImageInput.Supported, m.Capabilities.Thinking.Supported
 			names = append(names, m.ID)
-			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens)}
+			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: m.DisplayName}
 		}
 		if err := iter.Err(); err != nil {
 			return nil, nil, err
+		}
+	case KindOpenRouter: // the whole catalog (RefreshModels keeps the enabled ones)
+		cat, err := openRouterCatalog(ctx, pv, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range cat {
+			names = append(names, m.ID)
+			caps[m.ID] = m.caps()
 		}
 	case KindGoogle:
 		b, err := providerRequest(ctx, pv, "GET", "/models?pageSize=1000", nil)
@@ -297,7 +330,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			}
 		}
 		return out.String(), bodyUsage(b), nil
-	default: // self-hosted OpenAI-compatible servers
+	default: // self-hosted OpenAI-compatible servers, OpenRouter
 		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
 			"model":      model,
 			"max_tokens": 600, // local reasoning models think first

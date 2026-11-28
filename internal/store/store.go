@@ -226,6 +226,11 @@ type Caps struct {
 	PriceCached float64 `json:"price_cached,omitempty"`
 	// The user's context size for the model, over what the endpoint reports (Context).
 	ContextUser int `json:"context_user,omitempty"`
+	// The vendor's name for the model ("Claude Opus 5.5"), when it gives one.
+	Label string `json:"label,omitempty"`
+	// Priced: the prices come from the vendor's catalog (OpenRouter) and follow it on every
+	// refresh, rather than being set by the user.
+	Priced bool `json:"priced,omitempty"`
 }
 
 // DefaultContext is assumed when neither the endpoint nor the user gives a model's context
@@ -295,6 +300,20 @@ func (s *Store) Provider(id string) (*Provider, error) {
 	return &p, err
 }
 
+// SetProviderKey replaces a provider's API key (reconnecting an account).
+func (s *Store) SetProviderKey(id, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, s.seal("providers.api_key", key), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteProvider(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -335,6 +354,12 @@ func (s *Store) SyncModels(providerID string, names []string, initial map[string
 			if *f.src != nil {
 				*f.dst = *f.src
 			}
+		}
+		if in.Label != "" {
+			c.Label = in.Label
+		}
+		if in.Priced { // the vendor's catalog prices follow the vendor
+			c.PriceIn, c.PriceOut, c.PriceCached, c.Priced = in.PriceIn, in.PriceOut, in.PriceCached, true
 		}
 		b, _ := json.Marshal(c)
 		if _, err := s.db.Exec(`UPDATE models SET caps=? WHERE id=?`, string(b), id); err != nil {

@@ -198,8 +198,18 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 	if r.Model != "" && r.Model != model {
 		return fmt.Errorf("this chat uses %s, not %s", model, r.Model)
 	}
+	if kind == KindOpenRouter {
+		for _, k := range r.Keys {
+			if strings.EqualFold(k, "models") { // OpenRouter's fallbacks: other models than the chat's
+				return fmt.Errorf("this chat uses %s only; fallback models aren't forwarded", model)
+			}
+		}
+	}
 	if openNetwork {
 		return nil
+	}
+	if kind == KindOpenRouter && strings.HasSuffix(model, ":online") {
+		return fmt.Errorf("%s searches the web on OpenRouter's side: that needs a project with full internet access", model)
 	}
 	if len(r.MCPServers) > 0 {
 		return fmt.Errorf("remote MCP servers need a project with full internet access")

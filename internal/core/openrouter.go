@@ -1,0 +1,508 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// OpenRouter: one account, hundreds of models from many vendors, behind an OpenAI-style
+// API. The user connects their account in the browser (OAuth with PKCE: the app catches
+// the browser's return on a one-shot loopback listener, and this control plane exchanges
+// the code for an API key, which is stored like any provider key) or pastes a key. The
+// catalog is read from GET /models (public); only the models the user enables become
+// models, so pickers, agent configs and the helpers' list stay short.
+
+var (
+	openRouterAuthURL = "https://openrouter.ai/auth"
+	openRouterAPI     = "https://openrouter.ai/api/v1" // the key exchange (tests point it elsewhere)
+)
+
+// CatalogModel is one model in a vendor's catalog, with what it can do, its price, and
+// whether it can drive an agent (Usable; Reason says why not).
+type CatalogModel struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Description string  `json:"description,omitempty"`
+	Context     int     `json:"context"`
+	PriceIn     float64 `json:"price_in"` // USD per million tokens
+	PriceOut    float64 `json:"price_out"`
+	PriceCached float64 `json:"price_cached,omitempty"`
+	Variable    bool    `json:"variable_price,omitempty"` // a router whose price depends on the model it picks
+	Tools       bool    `json:"tools"`
+	Vision      bool    `json:"vision"`
+	Reasoning   bool    `json:"reasoning"`
+	Created     int64   `json:"created,omitempty"`
+	Usable      bool    `json:"usable"`
+	Reason      string  `json:"reason,omitempty"`
+	Enabled     bool    `json:"enabled"`
+}
+
+func (m CatalogModel) caps() store.Caps {
+	tools, vision, reason := m.Tools, m.Vision, m.Reasoning
+	return store.Caps{Tools: &tools, Vision: &vision, Reason: &reason, Context: m.Context, Label: m.Name,
+		PriceIn: m.PriceIn, PriceOut: m.PriceOut, PriceCached: m.PriceCached, Priced: true}
+}
+
+type cachedCatalog struct {
+	list    []CatalogModel
+	fetched time.Time
+}
+
+var catalogs = struct {
+	sync.Mutex
+	m map[string]cachedCatalog // base URL -> catalog
+}{m: map[string]cachedCatalog{}}
+
+const catalogTTL = 10 * time.Minute
+
+// openRouterCatalog reads (or reuses, for ten minutes) the provider's model catalog.
+func openRouterCatalog(ctx context.Context, pv *store.Provider, fresh bool) ([]CatalogModel, error) {
+	catalogs.Lock()
+	c, ok := catalogs.m[pv.BaseURL]
+	catalogs.Unlock()
+	if ok && !fresh && time.Since(c.fetched) < catalogTTL {
+		return c.list, nil
+	}
+	b, err := providerRequest(ctx, pv, "GET", "/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	list, err := parseOpenRouterModels(b)
+	if err != nil {
+		return nil, err
+	}
+	catalogs.Lock()
+	catalogs.m[pv.BaseURL] = cachedCatalog{list: list, fetched: time.Now()}
+	catalogs.Unlock()
+	return list, nil
+}
+
+// parseOpenRouterModels reads OpenRouter's GET /models: prices are USD per token (as
+// strings; -1 for routers whose price varies), capabilities come from supported_parameters
+// and the input modalities, and models only served through the batch API, or that don't
+// write text, can't drive an agent.
+func parseOpenRouterModels(b []byte) ([]CatalogModel, error) {
+	var r struct {
+		Data []struct {
+			ID            string                     `json:"id"`
+			Name          string                     `json:"name"`
+			Description   string                     `json:"description"`
+			Created       int64                      `json:"created"`
+			ContextLength int                        `json:"context_length"`
+			Pricing       map[string]json.RawMessage `json:"pricing"`
+			Supported     []string                   `json:"supported_parameters"`
+			Architecture  struct {
+				Input  []string `json:"input_modalities"`
+				Output []string `json:"output_modalities"`
+			} `json:"architecture"`
+			TopProvider struct {
+				ContextLength int `json:"context_length"`
+			} `json:"top_provider"`
+			Endpoints []string `json:"endpoints"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("OpenRouter's model list wasn't readable: %v", err)
+	}
+	out := make([]CatalogModel, 0, len(r.Data))
+	for _, d := range r.Data {
+		if d.ID == "" || len(d.ID) > 200 {
+			continue
+		}
+		m := CatalogModel{ID: d.ID, Name: strings.TrimSpace(d.Name), Created: d.Created, Context: d.ContextLength}
+		if m.Name == "" {
+			m.Name = d.ID
+		}
+		if m.Context == 0 {
+			m.Context = d.TopProvider.ContextLength
+		}
+		m.Description = oneLineText(d.Description, 240)
+		var variable bool
+		m.PriceIn, variable = perMillion(d.Pricing["prompt"])
+		m.Variable = variable
+		m.PriceOut, variable = perMillion(d.Pricing["completion"])
+		m.Variable = m.Variable || variable
+		m.PriceCached, _ = perMillion(d.Pricing["input_cache_read"])
+		m.Tools = contains(d.Supported, "tools")
+		m.Reasoning = contains(d.Supported, "reasoning") || contains(d.Supported, "include_reasoning")
+		m.Vision = contains(d.Architecture.Input, "image")
+		switch {
+		case len(d.Endpoints) > 0 && !contains(d.Endpoints, "/api/v1/chat/completions"):
+			m.Reason = "Batch only: it can't answer a live chat"
+		case len(d.Architecture.Output) > 0 && !contains(d.Architecture.Output, "text"):
+			m.Reason = "It doesn't write text"
+		case !m.Tools:
+			m.Reason = "No tool calling: agents work through tools"
+		}
+		m.Usable = m.Reason == ""
+		out = append(out, m)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out, nil
+}
+
+// perMillion turns a per-token USD price string into USD per million tokens. A negative
+// price means it varies (a router); it reads as 0, unknown.
+func perMillion(raw json.RawMessage) (float64, bool) {
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		var f float64
+		if json.Unmarshal(raw, &f) != nil {
+			return 0, false
+		}
+		s = strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	if f < 0 {
+		return 0, true
+	}
+	return math.Round(f*1e6*1e6) / 1e6, false // to a millionth of a dollar
+}
+
+func oneLineText(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// Catalog lists a curated provider's whole catalog, marking the models the user enabled.
+func (e *Engine) Catalog(ctx context.Context, providerID string, fresh bool) ([]CatalogModel, error) {
+	pv, err := e.st.Provider(providerID)
+	if err != nil {
+		return nil, err
+	}
+	if !kindOf(pv).curated {
+		return nil, fmt.Errorf("%s lists its models itself; there is no catalog to pick from", pv.Name)
+	}
+	cat, err := openRouterCatalog(ctx, pv, fresh)
+	if err != nil {
+		return nil, err
+	}
+	enabled := map[string]bool{}
+	if ms, err := e.st.Models(); err == nil {
+		for _, m := range ms {
+			if m.ProviderID == pv.ID {
+				enabled[m.Name] = true
+			}
+		}
+	}
+	out := make([]CatalogModel, len(cat))
+	for i, m := range cat {
+		m.Enabled = enabled[m.ID]
+		out[i] = m
+	}
+	return out, nil
+}
+
+// SetEnabledModels makes exactly these catalog models the provider's models. Each must be
+// in the catalog and able to drive an agent; a model still in use (a chat's, or a project's
+// default or fallback) can't be turned off.
+func (e *Engine) SetEnabledModels(ctx context.Context, providerID string, ids []string) ([]store.Model, error) {
+	pv, err := e.st.Provider(providerID)
+	if err != nil {
+		return nil, err
+	}
+	if !kindOf(pv).curated {
+		return nil, fmt.Errorf("%s lists its models itself", pv.Name)
+	}
+	if len(ids) > 200 {
+		return nil, fmt.Errorf("enable at most 200 models")
+	}
+	cat, err := openRouterCatalog(ctx, pv, false)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]CatalogModel{}
+	for _, m := range cat {
+		byID[m.ID] = m
+	}
+	caps := map[string]store.Caps{}
+	var names []string
+	for _, id := range ids {
+		m, ok := byID[id]
+		if _, twice := caps[id]; twice {
+			continue
+		}
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("%s isn't in %s's catalog (any more)", id, pv.Name)
+		case !m.Usable:
+			return nil, fmt.Errorf("%s can't drive an agent: %s", m.Name, m.Reason)
+		}
+		caps[id] = m.caps()
+		names = append(names, id)
+	}
+	keep := map[string]bool{}
+	for _, n := range names {
+		keep[n] = true
+	}
+	all, err := e.st.Models()
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range all {
+		if m.ProviderID == pv.ID && !keep[m.Name] {
+			if use := e.modelInUse(m.ID); use != "" {
+				return nil, fmt.Errorf("%s is still used by %s; switch it to another model first", m.Name, use)
+			}
+		}
+	}
+	if err := e.st.SyncModels(pv.ID, names, caps); err != nil {
+		return nil, err
+	}
+	return e.providerModels(pv.ID)
+}
+
+// modelInUse says what uses a model ("" when nothing does): a project's default or fallback,
+// or a chat that isn't archived.
+func (e *Engine) modelInUse(modelID string) string {
+	ps, _ := e.st.Projects()
+	for _, p := range ps {
+		if p.DefaultModel == modelID {
+			return "project " + p.Name + " (its default model)"
+		}
+		if p.FallbackModel == modelID {
+			return "project " + p.Name + " (its fallback model)"
+		}
+		ts, _ := e.st.Threads(p.ID)
+		for _, t := range ts {
+			if t.ModelID == modelID && !t.Archived {
+				return "the chat “" + t.Title + "” in " + p.Name
+			}
+		}
+	}
+	return ""
+}
+
+func (e *Engine) providerModels(providerID string) ([]store.Model, error) {
+	all, err := e.st.Models()
+	if err != nil {
+		return nil, err
+	}
+	out := []store.Model{}
+	for _, m := range all {
+		if m.ProviderID == providerID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// ---------- connecting an account (OAuth with PKCE) ----------
+
+type openRouterAuth struct {
+	verifier string
+	callback string
+	started  time.Time
+}
+
+var orAuths = struct {
+	sync.Mutex
+	m map[string]openRouterAuth // state -> pending sign-in
+}{m: map[string]openRouterAuth{}}
+
+// OpenRouter's codes live ten minutes; a sign-in left open longer is dropped.
+const openRouterAuthTTL = 10 * time.Minute
+
+// validLoopbackCallback: the app's one-shot listener on this computer, http (a loopback
+// address can't have a certificate) on a port of its own, at /callback.
+func validLoopbackCallback(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/callback" {
+		return errors.New("the callback must be http://localhost:<port>/callback")
+	}
+	if h := u.Hostname(); h != "localhost" && h != "127.0.0.1" {
+		return errors.New("the callback must be on this computer (localhost)")
+	}
+	if p, err := strconv.Atoi(u.Port()); err != nil || p < 1024 || p > 65535 {
+		return errors.New("the callback needs a port of its own")
+	}
+	return nil
+}
+
+// StartOpenRouterAuth begins connecting an OpenRouter account: it keeps a PKCE verifier and
+// a one-time state for this sign-in, and returns the page the user's browser opens. The
+// verifier never leaves the control plane except to OpenRouter's key exchange.
+func (e *Engine) StartOpenRouterAuth(callback string) (authURL, state string, err error) {
+	if err := validLoopbackCallback(callback); err != nil {
+		return "", "", err
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(raw) // 43 characters, as RFC 7636 asks
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	state = randomState()
+	orAuths.Lock()
+	for s, a := range orAuths.m {
+		if time.Since(a.started) > openRouterAuthTTL {
+			delete(orAuths.m, s)
+		}
+	}
+	if len(orAuths.m) >= 16 {
+		orAuths.Unlock()
+		return "", "", errors.New("too many sign-ins are open; finish or cancel one first")
+	}
+	orAuths.m[state] = openRouterAuth{verifier: verifier, callback: callback, started: time.Now()}
+	orAuths.Unlock()
+	q := url.Values{
+		"callback_url":          {callback},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"state":                 {state},
+		"key_label":             {"Switchboard"},
+	}
+	return openRouterAuthURL + "?" + q.Encode(), state, nil
+}
+
+// CancelOpenRouterAuth forgets a sign-in the user gave up on.
+func (e *Engine) CancelOpenRouterAuth(state string) {
+	orAuths.Lock()
+	delete(orAuths.m, state)
+	orAuths.Unlock()
+}
+
+// validCode: an authorisation code is short printable ASCII (it goes into a JSON body).
+func validCode(s string) bool {
+	if s == "" || len(s) > 512 {
+		return false
+	}
+	for _, c := range s {
+		if c <= ' ' || c > '~' {
+			return false
+		}
+	}
+	return true
+}
+
+// CompleteOpenRouterAuth exchanges the code the browser brought back for the user's API
+// key, with the sign-in's verifier (its state is used up either way), and stores it: on
+// providerID (reconnecting), or as a new provider. The code is never logged or echoed.
+func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, state, code, providerID, name string) (*store.Provider, error) {
+	orAuths.Lock()
+	a, ok := orAuths.m[state]
+	delete(orAuths.m, state)
+	orAuths.Unlock()
+	if !ok || time.Since(a.started) > openRouterAuthTTL {
+		return nil, errors.New("this sign-in expired or was already used; connect again")
+	}
+	if !validCode(code) {
+		return nil, errors.New("OpenRouter didn't send back a usable code; connect again")
+	}
+	var pv *store.Provider
+	if providerID != "" {
+		p, err := e.st.Provider(providerID)
+		if err != nil {
+			return nil, err
+		}
+		if p.Kind != KindOpenRouter {
+			return nil, fmt.Errorf("%s isn't an OpenRouter provider", p.Name)
+		}
+		pv = p
+	}
+	key, err := exchangeOpenRouterCode(ctx, code, a.verifier)
+	if err != nil {
+		return nil, err
+	}
+	if pv != nil {
+		if err := e.st.SetProviderKey(pv.ID, key); err != nil {
+			return nil, err
+		}
+		return e.st.Provider(pv.ID)
+	}
+	if strings.TrimSpace(name) == "" {
+		name = "OpenRouter"
+	}
+	return e.st.CreateProvider(strings.TrimSpace(name), KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
+}
+
+// exchangeOpenRouterCode is POST /auth/keys: the code and its verifier for a user key.
+func exchangeOpenRouterCode(ctx context.Context, code, verifier string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"code": code, "code_verifier": verifier, "code_challenge_method": "S256"})
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "POST", openRouterAPI+"/auth/keys", bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	openRouterHeaders(req.Header)
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("couldn't reach OpenRouter: %v", redactURL(err.Error()))
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var r struct {
+		Key   string `json:"key"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(b, &r)
+	if resp.StatusCode >= 300 || r.Key == "" {
+		msg := oneLineText(r.Error.Message, 200)
+		if msg == "" {
+			msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		return "", fmt.Errorf("OpenRouter didn't hand over a key (%s); connect again", msg)
+	}
+	return r.Key, nil
+}
+
+// OpenRouterAccount is what OpenRouter says about the provider's key: its label, what it
+// has spent and its credit limit (USD; nil when unlimited).
+func (e *Engine) OpenRouterAccount(ctx context.Context, providerID string) (map[string]any, error) {
+	pv, err := e.st.Provider(providerID)
+	if err != nil {
+		return nil, err
+	}
+	if pv.Kind != KindOpenRouter {
+		return nil, fmt.Errorf("%s isn't an OpenRouter provider", pv.Name)
+	}
+	if !pv.HasKey {
+		return nil, errors.New("no key set")
+	}
+	b, err := providerRequest(ctx, pv, "GET", "/key", nil)
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data struct {
+			Label          string   `json:"label"`
+			Usage          float64  `json:"usage"`
+			Limit          *float64 `json:"limit"`
+			LimitRemaining *float64 `json:"limit_remaining"`
+			FreeTier       bool     `json:"is_free_tier"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("unexpected answer from OpenRouter")
+	}
+	return map[string]any{"label": r.Data.Label, "usage": r.Data.Usage, "limit": r.Data.Limit,
+		"limit_remaining": r.Data.LimitRemaining, "free_tier": r.Data.FreeTier}, nil
+}

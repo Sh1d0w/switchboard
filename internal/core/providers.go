@@ -31,8 +31,12 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	k := kindOf(pv)
+	if k.headers != nil {
+		k.headers(req.Header)
+	}
 	if pv.APIKey != "" {
-		kindOf(pv).auth(req.Header, pv.APIKey)
+		k.auth(req.Header, pv.APIKey)
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -58,6 +62,22 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	names, caps, err := listModels(ctx, pv)
 	if err != nil {
 		return nil, err
+	}
+	if kindOf(pv).curated { // only the models the user enabled (and the vendor still has)
+		listed := map[string]bool{}
+		for _, n := range names {
+			listed[n] = true
+		}
+		names = names[:0]
+		cur, err := e.providerModels(pv.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range cur {
+			if listed[m.Name] {
+				names = append(names, m.Name)
+			}
+		}
 	}
 	if err := e.st.SyncModels(pv.ID, names, caps); err != nil {
 		return nil, err
