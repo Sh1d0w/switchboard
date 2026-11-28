@@ -409,30 +409,41 @@ curl -s "$SB/api/v1/projects/<project id>/artifacts?q=release&kind=plan,markdown
 
 <!-- source: internal/api/artifacts.go:12-104, internal/api/api.go:540-566, internal/store/store.go:1275-1292, internal/store/store.go:1318-1376, internal/store/artifacts.go:15-35, internal/core/artifacts.go:17-53 -->
 
-## Schedules
+## Automations
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/v1/projects/{id}/schedules` | A project's schedules, with their next run |
-| `POST` | `/api/v1/projects/{id}/schedules` | Create one |
-| `PUT` | `/api/v1/schedules/{id}` | Change one |
-| `DELETE` | `/api/v1/schedules/{id}` | Delete one |
-| `POST` | `/api/v1/schedules/{id}/run` | Run one now |
+| `GET` | `/api/v1/automations?project=<id>` | Automations of one project (or all, without `project`): `{automations, server_tz}` |
+| `GET` | `/api/v1/automations/{id}` | One automation |
+| `POST` | `/api/v1/automations` | Create one (`201`) |
+| `PATCH` | `/api/v1/automations/{id}` | Change the fields given; optional `if_rev` (`409` when it changed since) |
+| `DELETE` | `/api/v1/automations/{id}` | Delete it and its run history |
+| `POST` | `/api/v1/automations/{id}/run` | Start a run now: `{thread, run}` |
+| `GET` | `/api/v1/automations/{id}/runs?limit=50` | Its runs, newest first (50 kept) |
+| `POST` | `/api/v1/automations/preview` | `{cron` or `once_at, tz}` → `{next: [ms…], describe}` or `{error}` (always `200`) |
+| `POST` | `/api/v1/automations/restore` | `{definition}` → the automation again, paused, without history (`201`) |
 
-A **schedule** is `{id, project_id, name, cron, task, enabled, last_run, last_thread, last_error, created, next}`. `next` is filled in only for enabled schedules.
+An **automation** is `{id, project_id, name, task, cron, once_at, tz, repos, model, mode, notify, after, allow_push, allow_pr, enabled, created_by, approved_at, rev, created, updated, legacy, describe, next, running_thread, last, failing}`:
 
-`POST` takes `{"name", "cron", "task", "enabled"}` and answers `201` with the schedule. `name` and `task` are required. `cron` has five fields (minute hour day month weekday) in the server's local time, with `*`, numbers, ranges, `/n` steps and comma lists; Sunday is 0 or 7.
+- `cron` (five fields, read in `tz`) or `once_at` (ms) says when; `tz` is an IANA zone, `""` the server's time (rows from before).
+- `repos`: the only repositories its runs check out; empty for all (including ones added later).
+- `model` (`""` the project's default), `mode` (`helper` or `chat`), `notify` (`never`, `attention`, `always`), `after` (`archive`, `keep`).
+- `allow_push`, `allow_pr`: its runs may push their own branch / open a PR.
+- `created_by`: `user`, or the agent's chat whose proposal you approved (`approved_at`). `rev` goes up with every change to what it does or when (not with switching it). `legacy`: made as a schedule.
+- Filled in by the server: `describe` (in words), `next` (up to three, when on), `running_thread`, `last` (its newest run) and `failing` (that run failed, couldn't start or was stopped).
 
-`PUT /api/v1/schedules/{id}` replaces `name`, `cron`, `task` and `enabled` together. Send all four: if you leave out `enabled`, the schedule is switched off.
+A **run** is `{id, automation_id, project_id, thread_id, trigger, started, ended, status, error, attempts, answered, thread_gone}`: `trigger` is `schedule` or `manual`; `status` is `starting`, `running`, `done`, `needs_you`, `error`, `stopped`, `skipped` or `start_failed`; `attempts` counts tries to start; `answered` marks a run that needed you and then finished.
 
-`POST /api/v1/schedules/{id}/run` starts the task now as a helper of the project's main chat, and answers that helper's thread.
+`POST` and `PATCH` also take `resolves`: the inbox id of an agent's `automation_save` proposal this replaces (it's answered as declined and the agent told). The server refuses timetables more often than every 15 minutes, unknown zones, a one-off in the past, and repositories or models the project doesn't have.
 
 ```sh
-curl -s -X POST $SB/api/v1/projects/<project id>/schedules \
-  -d '{"name": "Nightly deps", "cron": "0 3 * * *", "task": "Update dependencies and run the tests.", "enabled": true}'
+curl -s -X POST $SB/api/v1/automations -d '{"project_id": "<project id>", "name": "Nightly deps",
+  "task": "Update dependencies and run the tests.", "cron": "0 3 * * *", "tz": "Europe/Berlin", "enabled": true}'
 ```
 
-<!-- source: internal/api/api.go:284-327, internal/store/store.go:763-776, internal/core/schedules.go:17-77, internal/core/cron.go:10-23 -->
+The routes from before, `GET`/`POST /api/v1/projects/{id}/schedules`, `PUT`/`DELETE /api/v1/schedules/{id}` and `POST /api/v1/schedules/{id}/run`, still work on the same automations, in the old shape (`{id, project_id, name, cron, task, enabled, last_run, last_thread, last_error, created, next}`).
+
+<!-- source: internal/api/automations.go, internal/core/automations.go, internal/core/timetable.go, internal/store/automations.go -->
 
 ## Inbox: questions and approvals
 

@@ -62,7 +62,7 @@ Fill in what you need; only the name is required.
 | **Network** | **Full internet**, an **Allowlist** with presets, or **No network**. Your LAN and tailnet are always blocked. |
 | **Default model** | The model new chats use. |
 | **When its provider keeps limiting requests** | Wait and retry, or switch to another model. |
-| **Scheduled runs** | Tasks a helper runs at set times. |
+| **Automations** | How many automations the project has and the next run, with **Open Automations** (see [Automations](../concepts/automations.md)). |
 
 Press **Create project**. The project's main chat, its **coordinator**, opens.
 

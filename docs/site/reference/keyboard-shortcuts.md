@@ -34,6 +34,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Shift+M** | Side panel: Project memory |
 | **Ctrl+Shift+K** | Side panel: Project skills |
 | **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
+| **Ctrl+Shift+T** | Automations (pressed again: the same as Esc) |
 | **Esc** | Close the help, the image viewer or the open artifact (when no dialog is open); dialogs close with Esc too |
 | **Ctrl+Q** | Quit |
 
@@ -91,7 +92,19 @@ them, including the ones that work only in a panel or dialog.
 
 <!-- source: clients/desktop/src/AskCard.qml:82-83,169-170 -->
 
-## Coming soon
+## In Automations (Ctrl+Shift+T)
 
-- **Ctrl+Shift+T**: Automations (replacing project schedules). See
-  Automations (`how-to/automations.md`) <!-- link when it lands --> once it lands.
+| Keys | Action |
+|---|---|
+| **Ctrl+N** | New automation |
+| **Ctrl+S** | Save |
+| **Ctrl+Enter** | Run now (when saved) |
+| **Ctrl+D** | Duplicate (an unsaved, paused copy) |
+| **Ctrl+F** | Search |
+| **↑** / **↓** | Move through the list (from the search box, into the list) |
+| **Space** | Switch the focused automation on or off |
+| **Delete** | Arm delete; **Delete** again confirms |
+| **Esc** | Close the ⋯ menu; else close (with unsaved changes, the first Esc asks to discard) |
+| **↑** / **↓**, mouse wheel | In the time field: minutes by 1 / by 5 |
+
+<!-- source: clients/desktop/src/AutomationsBrowser.qml, clients/desktop/src/TimeField.qml -->
