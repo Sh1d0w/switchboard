@@ -51,6 +51,10 @@ Backend::Server Backend::chosenServer() {
         if (url.startsWith("http://") || url.startsWith("https://"))
             return {url, configDir() + "/server-token", true};
     }
+    return localServer();
+}
+
+Backend::Server Backend::localServer() {
     const QString data = qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share") + "/switchboard";
     return {"http://127.0.0.1:7777", data + "/token", false};
 }

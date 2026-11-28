@@ -99,6 +99,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
 	{`ALTER TABLE projects ADD COLUMN permission TEXT NOT NULL DEFAULT 'auto'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN since INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE usage ADD COLUMN cache_write INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
@@ -112,7 +113,9 @@ type Store struct {
 }
 
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	// secure_delete: replaced and deleted values (secrets) are overwritten on disk, on every
+	// pooled connection.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=secure_delete(on)")
 	if err != nil {
 		return nil, err
 	}
@@ -674,15 +677,16 @@ type Schedule struct {
 	LastThread string `json:"last_thread"`
 	LastError  string `json:"last_error"`
 	Created    int64  `json:"created"`
+	Since      int64  `json:"-"`              // when its timetable last changed or it was switched on: runs count from here
 	Next       int64  `json:"next,omitempty"` // filled by the engine
 }
 
-const scheduleCols = `id,project_id,name,cron,task,enabled,last_run,last_thread,last_error,created`
+const scheduleCols = `id,project_id,name,cron,task,enabled,last_run,last_thread,last_error,created,since`
 
 func scanSchedule(sc interface{ Scan(...any) error }) (*Schedule, error) {
 	var x Schedule
 	var en int
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Cron, &x.Task, &en, &x.LastRun, &x.LastThread, &x.LastError, &x.Created)
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Cron, &x.Task, &en, &x.LastRun, &x.LastThread, &x.LastError, &x.Created, &x.Since)
 	x.Enabled = en == 1
 	return &x, err
 }
@@ -693,11 +697,15 @@ func (s *Store) PutSchedule(x *Schedule) error {
 	defer s.mu.Unlock()
 	if x.ID == "" {
 		x.ID, x.Created = NewID("sc_"), now()
-		_, err := s.db.Exec(`INSERT INTO schedules(`+scheduleCols+`) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			x.ID, x.ProjectID, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.LastRun, x.LastThread, x.LastError, x.Created)
+		x.Since = x.Created
+		_, err := s.db.Exec(`INSERT INTO schedules(`+scheduleCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			x.ID, x.ProjectID, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.LastRun, x.LastThread, x.LastError, x.Created, x.Since)
 		return err
 	}
-	res, err := s.db.Exec(`UPDATE schedules SET name=?, cron=?, task=?, enabled=? WHERE id=?`, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.ID)
+	// A new timetable, or switching it on, counts from now: no catch-up run for times that
+	// passed under the old timetable or while it was off.
+	res, err := s.db.Exec(`UPDATE schedules SET since = CASE WHEN cron != ? OR (enabled = 0 AND ? = 1) THEN ? ELSE since END,
+		name=?, cron=?, task=?, enabled=? WHERE id=?`, x.Cron, b2i(x.Enabled), now(), x.Name, x.Cron, x.Task, b2i(x.Enabled), x.ID)
 	if err != nil {
 		return err
 	}
@@ -737,10 +745,18 @@ func (s *Store) Schedules(projectID string) ([]Schedule, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) ScheduleRan(id string, at int64, threadID, errText string) error {
+func (s *Store) ScheduleRan(id string, at int64, threadID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE schedules SET last_run=?, last_thread=?, last_error=? WHERE id=?`, at, threadID, errText, id)
+	_, err := s.db.Exec(`UPDATE schedules SET last_run=?, last_thread=?, last_error='' WHERE id=?`, at, threadID, id)
+	return err
+}
+
+// ScheduleFailed records why a run couldn't start; it is tried again (last_run stays).
+func (s *Store) ScheduleFailed(id, errText string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE schedules SET last_error=? WHERE id=?`, errText, id)
 	return err
 }
 

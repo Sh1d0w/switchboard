@@ -77,6 +77,7 @@ public:
         bool remote = false;
     };
     static Server chosenServer();
+    static Server localServer();
     Q_PROPERTY(QString serverUrl READ serverUrl CONSTANT)
     Q_PROPERTY(bool remoteServer READ remoteServer CONSTANT)
     QString serverUrl() const { return m_base; }

@@ -36,6 +36,10 @@ type Engine struct {
 	secMu   sync.Mutex
 	secrets map[string][]string // project -> secret values to mask (cache)
 	locks   sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+
+	memIndexed sync.Map      // project id -> true once its memory index was built in this process
+	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
+	embedOnce  sync.Once
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {

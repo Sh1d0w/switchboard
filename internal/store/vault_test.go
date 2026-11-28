@@ -81,3 +81,25 @@ func TestVaultLeavesNoClearCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestVaultRefusesWrongKey(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key, _ := LoadVaultKey(filepath.Join(dir, "vault.key"))
+	if err := st.UseVaultKey(key); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.PutSecret("pj", "TOKEN", "s3cret", "chat")
+	// vault.key lost: a new one is made, and must be refused
+	other, _ := LoadVaultKey(filepath.Join(dir, "other.key"))
+	if err := st.UseVaultKey(other); err == nil || !strings.Contains(err.Error(), "doesn't open") {
+		t.Errorf("wrong key accepted: %v", err)
+	}
+	if err := st.UseVaultKey(key); err != nil {
+		t.Errorf("right key refused: %v", err)
+	}
+}

@@ -1,10 +1,12 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/binary"
 	"errors"
 	"math"
+	"strings"
 )
 
 // The memory search index: every memory file as heading-sized chunks in an FTS5 table
@@ -83,8 +85,8 @@ func scanChunks(rows *sql.Rows, withRank bool) ([]MemoryChunk, error) {
 }
 
 // SearchMemoryText runs an FTS5 query over a project's memory, best (BM25) first.
-func (s *Store) SearchMemoryText(projectID, match string, limit int) ([]MemoryChunk, error) {
-	rows, err := s.db.Query(`SELECT rowid, path, line, heading, body, hash, bm25(memory_fts, 0, 0, 0, 0, 2.0, 1.0) AS r
+func (s *Store) SearchMemoryText(ctx context.Context, projectID, match string, limit int) ([]MemoryChunk, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT rowid, path, line, heading, body, hash, bm25(memory_fts, 0, 0, 0, 0, 2.0, 1.0) AS r
 		FROM memory_fts WHERE memory_fts MATCH ? AND project_id=? ORDER BY r LIMIT ?`, match, projectID, limit)
 	if err != nil {
 		return nil, err
@@ -92,12 +94,40 @@ func (s *Store) SearchMemoryText(projectID, match string, limit int) ([]MemoryCh
 	return scanChunks(rows, true)
 }
 
-func (s *Store) MemoryChunks(projectID string) ([]MemoryChunk, error) {
-	rows, err := s.db.Query(`SELECT rowid, path, line, heading, body, hash FROM memory_fts WHERE project_id=?`, projectID)
+// MemoryChunksByID loads the given chunks of a project.
+func (s *Store) MemoryChunksByID(projectID string, ids []int64) (map[int64]MemoryChunk, error) {
+	out := map[int64]MemoryChunk{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := []any{projectID}
+	marks := make([]string, len(ids))
+	for i, id := range ids {
+		marks[i] = "?"
+		args = append(args, id)
+	}
+	rows, err := s.db.Query(`SELECT rowid, path, line, heading, body, hash FROM memory_fts WHERE project_id=? AND rowid IN (`+strings.Join(marks, ",")+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
-	return scanChunks(rows, false)
+	cs, err := scanChunks(rows, false)
+	for _, c := range cs {
+		out[c.ID] = c
+	}
+	return out, err
+}
+
+// DropMemoryVectors deletes vectors: of one model, or of every model but keep.
+func (s *Store) DropMemoryVectors(model, keep string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var err error
+	if model != "" {
+		_, err = s.db.Exec(`DELETE FROM memory_vectors WHERE model=?`, model)
+	} else {
+		_, err = s.db.Exec(`DELETE FROM memory_vectors WHERE model!=?`, keep)
+	}
+	return err
 }
 
 // MemoryVectors returns the vectors a model has for a project's chunks, by chunk id.

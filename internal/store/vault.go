@@ -4,10 +4,12 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -18,7 +20,8 @@ import (
 
 const sealedPrefix = "enc1:"
 
-// LoadVaultKey reads the key file, creating it (owner-only) on first use.
+// LoadVaultKey reads the key file, creating it (owner-only, written atomically) when there
+// is none yet.
 func LoadVaultKey(path string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
@@ -34,18 +37,36 @@ func LoadVaultKey(path string) ([]byte, error) {
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".vault-key-*")
 	if err != nil {
 		return nil, err
 	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
 		return nil, err
 	}
-	return b, f.Close()
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	// Link, not rename: never replaces a key file that appeared meanwhile.
+	if err := os.Link(tmp.Name(), path); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
-// UseVaultKey turns on encryption and encrypts any values still stored in the clear.
+// UseVaultKey turns on encryption and encrypts any values still stored in the clear. It
+// refuses a key that can't open what is already encrypted (a lost or swapped vault.key),
+// rather than run with credentials nobody can read.
 func (s *Store) UseVaultKey(key []byte) error {
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -58,28 +79,47 @@ func (s *Store) UseVaultKey(key []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.aead = gcm
-	// Deleted and replaced values are overwritten on disk from now on.
-	if _, err := s.db.Exec(`PRAGMA secure_delete=ON`); err != nil {
-		return err
+	for _, c := range sealedColumns {
+		var v string
+		err := s.db.QueryRow(`SELECT ` + c.col + ` FROM ` + c.table + ` WHERE ` + c.col + ` LIKE '` + sealedPrefix + `%' LIMIT 1`).Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := s.unseal(c.table+"."+c.col, v); err != nil {
+			s.aead = nil
+			return fmt.Errorf("vault.key doesn't open the stored credentials (was it replaced or lost? restore it from a backup): %v", err)
+		}
 	}
 	sealed := 0
-	for _, c := range []struct{ table, col string }{{"providers", "api_key"}, {"secrets", "value"}, {"connections", "secret"}} {
+	for _, c := range sealedColumns {
 		n, err := s.sealColumn(c.table, c.col)
 		if err != nil {
 			return fmt.Errorf("encrypting %s.%s: %w", c.table, c.col, err)
 		}
 		sealed += n
 	}
-	if sealed > 0 { // rewrite the file, so the old clear values are gone from it and its log
+	// Rewrite the file once values were encrypted, so the old clear ones are gone from it
+	// and its log; a crash before that finished is caught on the next start.
+	var scrubbed string
+	_ = s.db.QueryRow(`SELECT value FROM settings WHERE key='vault_scrubbed'`).Scan(&scrubbed)
+	if sealed > 0 || scrubbed != "1" {
 		if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
 			return err
 		}
 		if _, err := s.db.Exec(`VACUUM`); err != nil {
 			return err
 		}
+		if _, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES('vault_scrubbed','1') ON CONFLICT(key) DO UPDATE SET value='1'`); err != nil {
+			return err
+		}
 	}
 	return nil
 }
+
+var sealedColumns = []struct{ table, col string }{{"providers", "api_key"}, {"secrets", "value"}, {"connections", "secret"}}
 
 func (s *Store) sealColumn(table, col string) (int, error) {
 	rows, err := s.db.Query(`SELECT rowid, ` + col + ` FROM ` + table + ` WHERE ` + col + ` != '' AND ` + col + ` NOT LIKE '` + sealedPrefix + `%'`)

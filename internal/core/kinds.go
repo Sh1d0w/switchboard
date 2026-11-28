@@ -323,3 +323,46 @@ func anthropicClient(pv *store.Provider) anthropic.Client {
 	return anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithAPIKey(pv.APIKey),
 		option.WithBaseURL(strings.TrimSuffix(pv.BaseURL, "/v1")+"/"), option.WithHTTPClient(httpClient), option.WithMaxRetries(1))
 }
+
+// checkRequest looks inside a model request from a container. It must name the chat's own
+// model (so usage and costs are the chat's), and in projects without full internet it may
+// not ask the vendor to run tools on its side (web search or fetch, code execution, remote
+// MCP servers): those would reach the internet around the project's network policy.
+func checkRequest(kind, suffix string, body []byte, model string, openNetwork bool) error {
+	var req struct {
+		Model      string           `json:"model"`
+		Tools      []map[string]any `json:"tools"`
+		MCPServers []any            `json:"mcp_servers"`
+	}
+	if len(body) > 0 && json.Unmarshal(body, &req) != nil {
+		return fmt.Errorf("the request isn't JSON")
+	}
+	if kind == KindGoogle { // the model is in the path: /models/<name>:<method>
+		if name, _, ok := strings.Cut(strings.TrimPrefix(suffix, "/models/"), ":"); ok {
+			req.Model = name
+		}
+	}
+	if req.Model != "" && req.Model != model {
+		return fmt.Errorf("this chat uses %s, not %s", model, req.Model)
+	}
+	if openNetwork {
+		return nil
+	}
+	if len(req.MCPServers) > 0 {
+		return fmt.Errorf("remote MCP servers need a project with full internet access")
+	}
+	for _, t := range req.Tools {
+		if kind == KindGoogle {
+			for k := range t {
+				if k != "functionDeclarations" && k != "function_declarations" {
+					return fmt.Errorf("the vendor's %s tool needs a project with full internet access", k)
+				}
+			}
+			continue
+		}
+		if typ, _ := t["type"].(string); typ != "" && typ != "function" && typ != "custom" {
+			return fmt.Errorf("the vendor's %s tool needs a project with full internet access", typ)
+		}
+	}
+	return nil
+}

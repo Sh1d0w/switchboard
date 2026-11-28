@@ -38,6 +38,12 @@ Sheet {
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => dlg.memSearch = e ? {} : r) }
+    Timer { // follow the background embedding while it runs
+        interval: 3000
+        repeat: true
+        running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
+        onTriggered: dlg.loadMemSearch()
+    }
     function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) loadDevices(); open() }
     function loadDevices() {
         backend.request("GET", "/whoami", null, (e, r) => {

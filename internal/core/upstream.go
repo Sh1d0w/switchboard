@@ -215,7 +215,7 @@ if ! $G bundle create /out/branch.bundle --stdin < /tmp/revs 2>/tmp/err; then
   grep -q "empty bundle" /tmp/err && { echo "UPTODATE $tip"; exit 0; }
   cat /tmp/err >&2; exit 1
 fi`
-	args := []string{"run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
+	args := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
 		"--label", "switchboard=1", "-e", "HOME=/tmp",
 		"-v", e.reposDir(p.ID) + ":/sb/repos:ro", "-v", out + ":/out",

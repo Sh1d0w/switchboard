@@ -17,6 +17,7 @@ Item {
     property int listGen: 0
     property var hits: []
     property int searchGen: 0
+    property bool searched: false // a result for the current text has arrived
     property int fileGen: 0
 
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
@@ -71,12 +72,32 @@ Item {
         })
     }
 
+    function search() {
+        const q = msearch.text.trim()
+        const g = ++searchGen
+        if (!q) { hits = []; return }
+        backend.request("GET", "/projects/" + backend.projectId + "/memory-search?q=" + encodeURIComponent(q), null, (e, r) => {
+            if (g !== searchGen) return
+            hits = e ? [] : r
+            searched = true
+        })
+    }
+
     readonly property string pid: backend.projectId
-    onPidChanged: { ++listGen; ++fileGen; path = ""; content = ""; editing = false; saving = false; files = []; if (visible) load() }
+    onPidChanged: {
+        ++listGen; ++fileGen; ++searchGen
+        path = ""; content = ""; editing = false; saving = false; files = []; hits = []; searched = false
+        msearch.text = ""
+        if (visible) load()
+    }
     onVisibleChanged: if (visible) load()
     Connections {
         target: backend
-        function onMemoryChanged() { if (mv.visible && !mv.editing) mv.load() }
+        function onMemoryChanged() {
+            if (!mv.visible || mv.editing) return
+            mv.load()
+            if (msearch.text.trim()) mv.search()
+        }
     }
 
     ColumnLayout {
@@ -96,18 +117,11 @@ Item {
                 Layout.bottomMargin: 0
                 placeholderText: qsTr("Search memory")
                 Material.roundedScale: theme.radius
-                onTextEdited: searchTimer.restart()
+                onTextEdited: { mv.searched = false; searchTimer.restart() }
                 Timer {
                     id: searchTimer
                     interval: 250
-                    onTriggered: {
-                        const q = msearch.text.trim()
-                        if (!q) { mv.hits = []; return }
-                        const g = ++mv.searchGen
-                        backend.request("GET", "/projects/" + backend.projectId + "/memory-search?q=" + encodeURIComponent(q), null, (e, r) => {
-                            if (g === mv.searchGen) mv.hits = e ? [] : r
-                        })
-                    }
+                    onTriggered: mv.search()
                 }
             }
             ListView {
@@ -136,7 +150,7 @@ Item {
                 }
                 Text {
                     anchors.centerIn: parent
-                    visible: hitList.count === 0
+                    visible: hitList.count === 0 && mv.searched
                     text: qsTr("Nothing found")
                     color: Ui.muted; font.pixelSize: Ui.fontBody
                 }

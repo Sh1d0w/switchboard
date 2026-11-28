@@ -21,6 +21,7 @@ type tokenUsage struct {
 type meter struct {
 	io.ReadCloser
 	sse        bool
+	overflow   bool // a body too large to read the usage from
 	line, body bytes.Buffer
 	raw        tokenUsage // as the vendor counts
 	done       func(tokenUsage, timing)
@@ -52,9 +53,12 @@ func (m *meter) Close() error {
 
 func (m *meter) feed(b []byte) {
 	if !m.sse {
-		if m.body.Len()+len(b) <= meterBodyCap {
-			m.body.Write(b)
+		if m.overflow || m.body.Len()+len(b) > meterBodyCap {
+			m.overflow = true
+			m.body.Reset()
+			return
 		}
+		m.body.Write(b)
 		return
 	}
 	for len(b) > 0 {
@@ -73,7 +77,8 @@ func (m *meter) feed(b []byte) {
 }
 
 func (m *meter) event(line []byte) {
-	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
+	// most events are text deltas: only parse the ones that can carry usage
+	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && bytes.Contains(data, []byte("sage")) {
 		m.parse(data)
 	}
 }
@@ -85,20 +90,24 @@ func (m *meter) parse(b []byte) {
 	}
 }
 
-// walk finds usage objects ("usage" or Google's "usageMetadata") anywhere in an event.
+// walk reads the usage objects where vendors put them: at the top ("usage", Google's
+// "usageMetadata"), or in "message" (Anthropic's message_start) or "response" (OpenAI
+// Responses events). Not deeper: a model's own output could contain a "usage" key.
 func (m *meter) walk(v any) {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, c := range x {
-			if u, ok := c.(map[string]any); ok && (k == "usage" || k == "usageMetadata") {
-				m.take(u)
-			} else {
-				m.walk(c)
-			}
+	x, ok := v.(map[string]any)
+	if !ok {
+		return
+	}
+	for _, k := range []string{"usage", "usageMetadata"} {
+		if u, ok := x[k].(map[string]any); ok {
+			m.take(u)
 		}
-	case []any:
-		for _, c := range x {
-			m.walk(c)
+	}
+	for _, k := range []string{"message", "response"} {
+		if inner, ok := x[k].(map[string]any); ok {
+			if u, ok := inner["usage"].(map[string]any); ok {
+				m.take(u)
+			}
 		}
 	}
 }
@@ -134,7 +143,7 @@ func (m *meter) finish() {
 	m.once.Do(func() {
 		if m.sse {
 			m.event(m.line.Bytes())
-		} else {
+		} else if !m.overflow {
 			m.parse(m.body.Bytes())
 		}
 		m.t.end = time.Now()

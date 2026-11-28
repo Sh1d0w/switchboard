@@ -521,6 +521,7 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
 		return err
 	}
+	e.indexMemoryFile(projectID, memRel(rel)) // searchable even if the git commit below fails
 	d := e.memoryDir(projectID)
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
@@ -535,7 +536,6 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author+" <"+strings.ReplaceAll(author, " ", "-")+"@switchboard.local>"); err != nil && !strings.Contains(out, "nothing to commit") {
 		return err
 	}
-	e.indexMemoryFile(projectID, memRel(rel))
 	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": author}, false)
 	return nil
 }
@@ -561,6 +561,7 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 		}
 		return err
 	}
+	e.indexMemoryFile(projectID, memRel(rel))
 	d := e.memoryDir(projectID)
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
@@ -568,7 +569,6 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 	if _, err := git(d, "commit", "-q", "-m", "delete "+rel, "--author", "user <user@switchboard.local>"); err != nil {
 		return err
 	}
-	e.indexMemoryFile(projectID, memRel(rel))
 	e.Emit(projectID, "", "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": "user"}, false)
 	return nil
 }

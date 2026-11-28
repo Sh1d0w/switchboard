@@ -94,16 +94,23 @@ func (c *cronSpec) dayMatches(t time.Time) bool {
 func (c *cronSpec) next(t time.Time) time.Time {
 	t = t.Truncate(time.Minute).Add(time.Minute)
 	for end := t.AddDate(5, 0, 0); t.Before(end); {
+		var n time.Time
 		switch {
 		case c.month&(1<<int(t.Month())) == 0 || !c.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
+			n = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
 		case c.hour&(1<<t.Hour()) == 0:
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+			n = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
 		case c.min&(1<<t.Minute()) == 0:
-			t = t.Add(time.Minute)
+			n = t.Add(time.Minute)
 		default:
 			return t
 		}
+		// Where a daylight saving change skips midnight (or an hour), time.Date can land
+		// at or before t: always move forward.
+		if !n.After(t) {
+			n = t.Truncate(time.Hour).Add(time.Hour)
+		}
+		t = n
 	}
 	return time.Time{}
 }

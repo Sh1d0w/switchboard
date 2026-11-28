@@ -32,6 +32,14 @@ func TestCron(t *testing.T) {
 			t.Errorf("%s from %s: %s, want %s", c.spec, c.from, got.Format("2006-01-02 15:04"), c.want)
 		}
 	}
+	// Santiago skips midnight when daylight saving starts: this used to loop forever
+	if santiago, err := time.LoadLocation("America/Santiago"); err == nil {
+		s, _ := parseCron("0 3 * * *")
+		from := time.Date(2026, 9, 5, 12, 0, 0, 0, santiago)
+		if got := s.next(from); got.IsZero() || got.Day() != 6 || got.Hour() != 3 {
+			t.Errorf("Santiago DST: %v", got)
+		}
+	}
 	for _, bad := range []string{"", "* * * *", "60 * * * *", "* 24 * * *", "*/0 * * * *", "a * * * *", "5-1 * * * *", "* * 0 * *"} {
 		if _, err := parseCron(bad); err == nil {
 			t.Errorf("%q accepted", bad)

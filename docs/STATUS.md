@@ -98,8 +98,11 @@ after their turn, resuming the same session.
 ## Memory search
 
 Hybrid: BM25 over heading-sized chunks of the memory files (SQLite FTS5, Porter stemming,
-always on), plus cosine similarity over embeddings when an embedding model is chosen
-(OpenAI-compatible `/embeddings` or Google; recommended: Qwen3-Embedding-0.6B, Apache-2.0).
+always on; queries capped at 32 distinct words), plus cosine similarity (floor 0.3) over
+embeddings when an embedding model is chosen (an OpenAI-compatible `/embeddings` endpoint;
+e.g. Qwen3-Embedding-0.6B, Apache-2.0). The default is keywords only: no GPU needed. One
+background worker embeds new chunks, retries refused ones singly and later, and starts
+over when the model or its vector size changes.
 Rankings are merged with Reciprocal Rank Fusion; without the model, or when it is down,
 search is BM25 alone. Vectors are keyed by chunk content and model (nothing is embedded
 twice) and searched exactly in Go (memory is small; no vector index needed).
