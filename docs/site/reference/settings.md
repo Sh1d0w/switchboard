@@ -24,6 +24,7 @@ These apply to every project on the server. They are stored in the server's data
 | Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
 | Private git hosts | none | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
+| Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Git connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
 
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
 
@@ -123,6 +124,23 @@ curl -X PUT http://127.0.0.1:7777/api/v1/websearch \
 
 <!-- source: internal/core/websearch.go (WebSearchSettings, SetWebSearch); clients/desktop/src/WebSearchPane.qml -->
 
+### Connected tools
+
+Each server is one entry, with one account; a second account on the same service is a second entry.
+
+| Field | Values | Notes |
+|---|---|---|
+| `name` | up to 40 characters | Shown in the app; agents use its slug (`jira`). |
+| `url` | an `https://` address on the public internet, no user name or password | A change drops the sign-in, the client registration and the tool list. |
+| `auth` | `oauth` (in the browser), `header` (a key or token), `none` | Set when the server is added. |
+| `header` | `{name, scheme, value}`: `scheme` is `bearer` (default), `basic` (`user:token`) or `raw`; `name` defaults to `Authorization` | Write-only, encrypted. Sent only to the server's address. |
+| `client` | `{id, secret?}` | A client id you registered with a service that has no automatic registration (GitHub). Its callback must be `http://127.0.0.1:33418/callback`. The secret is write-only. |
+| `timeout_s` | 10 to 300, default 60 | How long one tool call may take. |
+
+See [Connected tools](../concepts/connected-tools.md) and [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
+
+<!-- source: internal/core/mcp.go (McpServerReq, McpServerPatch, AddMcpServer, PatchMcpServer); clients/desktop/src/McpConnect.qml -->
+
 ## Desktop app settings
 
 These live on your computer, not on the server, so each app keeps its own. They're saved with Qt's settings file, `~/.config/switchboard/switchboard.conf` on Linux (under `$XDG_CONFIG_HOME` if set), next to the app's choice of server. Builds before this one wrote `~/.config/Unknown Organization/switchboard.conf`: on the first start with an empty settings file, the app copies every key from there, once (see [data directory](./data-directory.md#desktop-app-files)).
@@ -159,6 +177,7 @@ Open **Project settings** from the gear in the project chat's header. With `sbct
 | Default model | `default_model` | the first model that can use tools | Default model | `--model ID` |
 | Fallback model | `fallback_model` | empty (wait and retry) | When its provider keeps limiting requests | `--fallback-model ID` |
 | Automations | separate routes | none | Automations (Ctrl+Shift+T; a link row in project settings) | `sbctl automation add` |
+| Connected tools: which servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`) | none attached | Connected tools (applies at once) | `sbctl project mcp attach`, `policy` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
@@ -256,6 +275,8 @@ Presets you can put in the allowlist:
 sbctl project set pj_abc --network restricted --allow @npm,@github,api.example.com
 ```
 
+[Connected tools](../concepts/connected-tools.md) don't go through this policy: the control plane calls them. With **No network** a project has none; with **Allowlist** or **Full internet**, attaching a server is its allowance. The Network section lists them: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
+
 <!-- source: internal/core/net.go:21-38, internal/core/net.go:40-80, internal/api/api.go:816-823, clients/desktop/src/ProjectDialog.qml:15, clients/desktop/src/ProjectDialog.qml:325-348 -->
 
 ### Default model and fallback model
@@ -275,6 +296,22 @@ sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin
 ```
 
 Schedules made before keep running as they did (helper, server time, every repository).
+
+Each automation also has a user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, `sbctl automation set <id> --allow-mcp-ask`), off by default: while a run is going, its connected tools set to Ask run without waiting for approval. See [Connected tools in a run](../concepts/automations.md#connected-tools-in-a-run).
+
+### Connected tools
+
+Project settings → **Connected tools** lists every server added in Settings, each with a switch: on attaches it to the project (every chat, helper and automation run then acts with its sign-in). **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
+
+| Default policy | When |
+|---|---|
+| Allow | A catalog server's tool that says it only reads (`readOnlyHint`). |
+| Ask | Every other tool of a catalog server; every tool of a server you added yourself; a tool that appears later (marked **new**); an allowed tool whose definition changed (marked **changed**). |
+| Off | A tool whose definition is over 16 KB (marked **schema too large**). |
+
+A project with **No network** shows "Turned off: this project has no network access." See [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
+
+<!-- source: internal/core/mcp.go (applyMcpDefaults, toolPolicy, SetProjectMcp); clients/desktop/src/McpProjectSection.qml, McpTools.qml -->
 
 <!-- source: internal/core/automations.go, internal/store/automations.go, internal/api/automations.go, cmd/sbctl/automation.go -->
 
@@ -456,6 +493,25 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | "Unavailable" notice in a chat | at most every 5 minutes | `internal/core/websearch.go` (`webUnavailable`) |
 | Built-in instance | SearXNG 2026.11.20-cd6d28091 (by digest), 512 MB, 1 CPU, 256 processes | `internal/core/searxng.go` |
 | Built-in restart after an outage | once for all waiting searches, only when it can't be reached or fails its health check; a failed start is retried after a minute | `internal/core/searxng.go` (`kickSearxng`) |
+
+<!-- source: see the Source column -->
+
+### Connected tools
+
+| What | Value | Source |
+|---|---|---|
+| Calls per chat | 30 a minute, 1,500 a day | `internal/core/mcp.go` (`mcpLimits`) |
+| Calls per project | 90 a minute, 6,000 a day | `internal/core/mcp.go` (`mcpLimits`) |
+| Calls at once per server | 4 | `internal/core/mcpclient.go` (`mcpConcurrency`) |
+| One call | 60 seconds by default (10 to 300 per server) | `internal/core/mcp.go` |
+| Arguments / response | 64 KB / 4 MB | `internal/core/mcpclient.go` (`mcpMaxArgs`, `mcpMaxResponse`) |
+| Result an agent reads | 60,000 characters, then "(truncated)" | `internal/core/mcp.go` (`maxMcpResult`) |
+| Approvals waiting per chat | 3 | `internal/core/mcp.go` (`maxMcpPending`) |
+| A tool's definition | 16 KB, else Off | `internal/core/mcp.go` (`maxMcpSchema`) |
+| The agent's index of tools | 40 names per server, 2 KB in all | `internal/core/mcp.go` (`mcpPreamble`) |
+| A browser sign-in | 10 minutes, single use; 16 waiting at most | `internal/core/mcpoauth.go` (`mcpAuthTTL`, `maxMcpAuths`) |
+| Preferred callback port | 33418 | `internal/core/mcpoauth.go` (`McpPreferredCallbackPort`) |
+| A sign-in renews | 60 seconds before it expires, and once after a refusal; weekly for attached servers | `internal/core/mcpoauth.go` |
 
 <!-- source: see the Source column -->
 

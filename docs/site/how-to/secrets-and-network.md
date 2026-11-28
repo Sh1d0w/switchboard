@@ -104,20 +104,47 @@ Changes apply to running chats: the policy is pushed to machines when it changes
 
 <!-- source: docs/STATUS.md "Machines" (Egress is enforced on the machine with the project's policy, which is pushed to it when it changes) -->
 
+### Connected tools and the network policy
+
+[Connected tools](../concepts/connected-tools.md) (Jira, Linear, GitHub and other MCP
+servers) are called by the control plane, not from the chat's container, so they don't go
+through the egress proxy:
+
+| Policy | Connected tools |
+|---|---|
+| **Full internet** | The servers attached to the project. |
+| **Allowlist** | The servers attached to the project, even when their host isn't in the list: **attaching a server is the allowance**. |
+| **No network** | None. Agents aren't offered the tools, and a call fails as unavailable. The project's Connected tools section says "Turned off: this project has no network access." |
+
+So you can see everything a project reaches, the Network section lists each attached
+server's host under the policy: "Also reachable through Switchboard: mcp.atlassian.com
+(Jira)".
+
+![Project settings → Connected tools: Jira switched on, Linear waiting for a new sign-in](../assets/connected-tools-project.png)
+
+<!-- screenshot needed: Project settings → Network with an Allowlist and the line "Also reachable through Switchboard: mcp.atlassian.com (Jira)" -->
+
+<!-- source: internal/core/mcp.go (mcpAllowed, network check); internal/api/api.go (mcp_reach on GET /projects/{id}); clients/desktop/src/ProjectDialog.qml ("Also reachable through Switchboard") -->
+
 ### What a policy doesn't cover
 
 - **It limits destinations, not what's sent.** Preset hosts such as GitHub and npm accept
   uploads.
-- **Vendor-side tools.** What Anthropic or OpenAI do on their side (web fetch, remote MCP,
-  URL inputs) doesn't go through the proxy. For projects without full internet, Switchboard
-  drops the vendor beta headers that switch such features on, but it doesn't inspect request
-  bodies.
+- **Vendor-side tools.** What Anthropic or OpenAI do on their side (web fetch, URL inputs)
+  doesn't go through the proxy. For projects without full internet, Switchboard drops the
+  vendor beta headers that switch such features on. A request that names vendor-side remote
+  MCP servers (`mcp_servers`, or a tool of type `mcp`) is refused in **every** mode: "remote
+  MCP servers are added in Switchboard's settings, not by the agent". Other vendor-side
+  features in a request body aren't inspected.
 - **The bootstrap build** uses Docker's network, not the policy.
 - **Web search queries.** [Web search](web-search.md) runs on the control plane, so an
   **Allowlist** project's search words reach the search engines; only its results are
   marked when they're outside the list. **No network** projects don't get web search.
+- **Connected tool arguments.** What an agent sends to a connected tool (a search query, an
+  issue's text) leaves through the control plane, for **Allowlist** projects too. See
+  [above](#connected-tools-and-the-network-policy).
 
-<!-- source: internal/core/kinds.go:64-91; docs/STATUS.md "Providers" -->
+<!-- source: internal/core/kinds.go:64-91; internal/core/request.go (HasMCPServers, mcpTool); docs/STATUS.md "Providers" -->
 
 ## Repository addresses
 

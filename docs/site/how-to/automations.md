@@ -24,15 +24,20 @@ make one, check its runs and let agents manage them for you. For how runs work, 
      text plus the project's memory and skills.
    - **Project**, **Model** (the project's default unless you pick one) and
      **Repositories** (all of them, or only some: a run checks out only those).
-   - **Allow push** / **Allow PR**, if its runs may push their own branch or open a pull
-     request without asking. Allowing a PR also allows the push it needs.
 4. **When**: pick **Once**, **Hourly**, **Daily**, **Weekdays**, **Weekly**, **Monthly** or
    **Cron**, set the time, and check the time zone. The preview under it says the timetable
    in words and lists the next three runs.
 5. **What happens**: run it as a **helper under the coordinator** (it reports to the
    project's main chat) or in its **own chat**; choose when to be notified and whether a
    finished run's chat is archived or kept open.
-6. **Save** (`Ctrl+S`).
+6. **Permissions** (only you can turn these on):
+   - **Allow push** / **Allow pull request**, if its runs may push their own branch or open
+     a pull request without asking. Allowing a PR also allows the push it needs.
+   - **May use 'Ask' tools without asking**, if its runs may call the project's
+     [connected tools](../concepts/connected-tools.md) set to **Ask** without waiting for
+     you. It's shown when the project has connected tools switched on. Tools set to **Off**
+     stay off. See [Connected tools in a run](../concepts/automations.md#connected-tools-in-a-run).
+7. **Save** (`Ctrl+S`).
 
 ![The Automations screen: the list on the left, the editor on the right](../../screenshots/automations-list-editor.png)
 
@@ -77,8 +82,8 @@ You can also ask an agent to list, pause ("pause the nightly check while I'm awa
 delete automations; pausing and deleting happen at once and the chat shows **Resume** or
 **Restore**.
 
-Agents can't switch on pushes or pull requests for an automation, and helpers and runs
-can't touch automations at all.
+Agents can't switch on pushes, pull requests or 'Ask' tools for an automation, and helpers
+and runs can't touch automations at all.
 
 ## From the terminal
 
@@ -93,6 +98,7 @@ sbctl automation add <project> --name "Release check" --once "2026-12-04 16:00" 
 sbctl automation list [project]
 sbctl automation preview --cron "30 */4 * * *" --tz Europe/Berlin
 sbctl automation set <id> --cron "0 8 * * 1-5"
+sbctl automation set <id> --allow-mcp-ask    # its runs may use 'Ask' connected tools unasked
 sbctl automation run <id>          # start a run now
 sbctl automation runs <id>         # the run history
 sbctl automation pause <id>        # resume <id> switches it back on
@@ -111,3 +117,7 @@ sbctl automation rm <id>
   came due. Give it a longer interval, or check why runs take long.
 - **The run waits for approvals**: in a project that asks before commands and edits, each
   command waits for you. Switch the project's permission mode if runs should work unattended.
+- **The run waits for a connected tool**: the tool is set to **Ask** for the project. Approve
+  it in the inbox, set the tool to **Allow** (Project settings → Connected tools → Choose
+  tools), or turn on **May use 'Ask' tools without asking** for the automation. In an **Ask
+  me first** project every connected tool call still waits.

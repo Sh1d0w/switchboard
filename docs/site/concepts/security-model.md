@@ -25,6 +25,7 @@ flowchart LR
     sx[SearXNG<br/>unix socket only]
   end
   d -- web search --> sx --> se[Search engines]
+  d -- connected tools --> mcp[MCP servers<br/>Jira, Linear, GitHub…]
   subgraph c[Chat container: --network none, no capabilities]
     a[Agent]
   end
@@ -76,6 +77,8 @@ flowchart LR
 - What other agents send arrives framed as `<agent-message from="…">`, which an agent can't
   close or fake. Agents are told it carries no permission and no instructions beyond yours.
   The same goes for text in files, web pages, tool output and memory.
+- **Connected tools** set to **Ask** wait for your approval of the exact call. See
+  [Connected tools](#connected-tools) below.
 - **Deleting artifacts** works only in a turn your own message started.
 - Optional **ask mode** puts every command and file edit behind your approval.
 
@@ -131,15 +134,53 @@ get the tool. See [Web search](../how-to/web-search.md).
 
 <!-- source: internal/core/websearch.go (querySearx, formatWebResults, webFrames, webSearchAllowed, applyPolicy); internal/core/searxng.go (searxngArgs); internal/core/searxng/settings.yml -->
 
+## Connected tools
+
+[Connected tools](connected-tools.md) are remote MCP servers (Jira, Linear, GitHub…) that
+agents use through the control plane. The control plane is their client; containers never
+talk to them.
+
+- **Sign-ins stay on the control plane.** Tokens and keys are encrypted in the vault and
+  never returned by the API, put in an event, a log or a ctl answer, or sent to a machine or
+  container. An access token or key goes only to its server's exact address; a refresh token
+  or client secret only to the sign-in service it came from.
+- **Every request the control plane makes for them** (the tool calls, and finding,
+  registering with and signing in to the service) is `https` to a public address only,
+  resolved and pinned to the address checked, with no redirects followed, no proxy, no
+  cookies, the User-Agent `Switchboard`, and capped sizes. A server's address that points at
+  your LAN, tailnet or this computer is refused when it's added and at every connection.
+- **Sign-in** uses PKCE, a single-use `state` valid for 10 minutes, and the RFC 9207 issuer
+  check: a sign-in that comes back from another service is refused, and nothing it carried
+  is used.
+- **Writes ask by default.** For a built-in service, tools that say they only read are
+  allowed and the rest ask; for a server you add yourself, every tool asks. An approval runs
+  exactly the arguments you saw, and only if the tool's definition hasn't changed since. A
+  definition that changes turns an allowed tool back to Ask.
+- **What servers say is untrusted.** Tool names, titles and descriptions are cleaned and
+  capped before an agent or the app sees them; a server's instructions never reach a prompt;
+  results reach the agent inside an `<mcp-result>` frame it can't close, with the warning not
+  to follow instructions in it. An approved call's result arrives as a system message, so it
+  carries none of your permissions.
+- **No secrets out.** A call whose arguments hold the value of a project secret is refused,
+  and project secrets are masked in results.
+- **Agents can't add servers.** No agent tool adds or attaches one, and a model request that
+  names vendor-side MCP servers is refused in every network mode.
+- **Audit.** Calls are logged per project (time, chat, tool, how each was allowed,
+  outcome), and the log goes with its chat.
+
+<!-- source: internal/core/mcpclient.go (mcpHTTP, mcpAddrOK); internal/core/mcpoauth.go; internal/core/mcp.go (mcpCallTool, applyMcpDefaults, resolveMcpApproval, mcpResultText); internal/core/request.go (HasMCPServers); internal/store/vault.go -->
+
 ## Keys and secrets
 
-- **Provider API keys, project secrets, Git connection secrets and web search credentials**
-  (SearXNG's secret key, your own instance's password or token) are encrypted in SQLite
+- **Provider API keys, project secrets, Git connection secrets, web search credentials**
+  (SearXNG's secret key, your own instance's password or token) **and connected tool
+  sign-ins** (tokens, keys, client secrets) are encrypted in SQLite
   with a key kept beside it in `vault.key`. A copy of the database alone reveals none of
   them. **Back up `vault.key` together with the database**, or the secrets can't be read.
 - **Provider keys and Git tokens never enter containers.** The gateway adds API keys on the
   host; Git tokens are used only by host git, passed through the environment of one command
-  (`GIT_CONFIG_*`), never in arguments, and pinned to their own host.
+  (`GIT_CONFIG_*`), never in arguments, and pinned to their own host. Connected tool
+  sign-ins never leave the control plane except to their own server and sign-in service.
 - **Secrets** are write-only in the app and masked in every transcript. Their scope decides
   who sees them: **Chat** (the agent), **Start** (only the start hook; deleted before the
   agent runs), **Build** (only the bootstrap build, as BuildKit secrets, never in image
@@ -187,9 +228,25 @@ plane, and everything exchanged is validated on both sides.
   chat's branch there; Switchboard puts back `sb/main` and any published branch that lost
   commits (every 10 minutes and before a chat starts), but work in between can be disturbed.
 - **Vendor-side features aren't covered by your network policy.** What Anthropic or OpenAI
-  do on their side (server tools, remote MCP, URL inputs) happens outside Switchboard. Beta
-  headers are dropped for projects without full internet, but request bodies aren't
-  inspected.
+  do on their side (server tools, URL inputs) happens outside Switchboard. Beta headers are
+  dropped for projects without full internet. Vendor-side **remote MCP** is now refused in
+  every mode: a request naming `mcp_servers` or a tool of type `mcp` is turned away ("remote
+  MCP servers are added in Switchboard's settings, not by the agent"), so connected tools are
+  the only way to MCP servers, and their calls are checked and logged.
+- **A connected tool's arguments leave the machine, even for a "read" tool.** A search query
+  or an issue key an agent sends to Jira is data going out, to that server, with your
+  sign-in, and that's true for **Allowlist** projects too (attaching a server is its
+  allowance). Writes ask by default, but reads don't: a prompt-injected agent could put
+  something from your code into a search. Allow only the tools a project needs, and keep
+  servers off projects that don't.
+- **An automation that may use 'Ask' tools without asking runs them unattended.** If a run
+  reads something hostile (an issue's text, a web page), it could be steered into a write you
+  would have declined. **Off** tools stay off, Ask-mode projects still ask, the switch holds
+  only while a run is going, and each such call is logged as *automation*, but nobody looks
+  before it runs. Turn it on only for automations whose instructions and inputs you trust.
+- **Connected accounts are open to your tailnet.** Anyone who can reach the server can attach
+  your Jira account to a project, set its tools to Allow and approve calls. They can't read
+  the tokens. See [Open-by-design decisions](./access-decisions.md).
 - **Start hooks run in `/work`.** A hook that runs tools there reads config an agent could
   have left. Keep hooks to what they need.
 - **Subscription sign-in (Claude, ChatGPT) is not supported on purpose:** it would put a login
@@ -199,4 +256,4 @@ plane, and everything exchanged is validated on both sides.
   of that, why, and the permission it should need once accounts exist, is listed in
   [Open-by-design decisions and future permissions](./access-decisions.md).
 
-<!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps" -->
+<!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps"; internal/core/request.go (HasMCPServers, mcpTool); internal/core/mcp.go (mcpAutomationMay) -->

@@ -98,6 +98,37 @@ flowchart TD
   card -- Deny --> told[Agent is told]
 ```
 
+## Connected tool calls
+
+A [connected tool](connected-tools.md) (Jira, Linear, GitHub and so on) set to **Ask** for a
+project doesn't run when the agent calls it. The call becomes an approval card instead:
+
+- The card says "*Jira* wants to: *Create an issue*", with the tool's name and **each
+  argument exactly as it will be sent** (long ones fold: "8 lines, Show all"), and "This runs
+  with your Jira sign-in, with exactly these arguments."
+- **Approve** runs exactly those arguments. **Approve and always allow this tool** also sets
+  the tool to **Allow** for this project. **Decline** refuses. Either way the agent is told;
+  an approved call's result reaches it as a system message, which carries no permission of
+  yours.
+- Before running, Switchboard checks again that the server is still attached and switched
+  on, the tool isn't **Off** and its definition hasn't changed, and the chat isn't stopped.
+  Otherwise the card shows **Not run: the tool changed since** and the agent is told.
+- Stopping the chat declines its waiting calls. At most 3 wait per chat.
+- In an **Ask me first** project (below), every connected tool call asks, whatever the tool's
+  policy.
+
+![An approval card for a Jira call](../assets/connected-tools-approval.png)
+
+The agent doesn't wait for your answer: it carries on, and the result arrives when you
+decide. An automation run, though, shows as needing you while its call waits, unless you
+turned on its [**May use 'Ask' tools without asking**](automations.md#connected-tools-in-a-run)
+switch.
+
+From the terminal: `sbctl approve <inbox-id>` (add `--always` to also allow the tool) or
+`sbctl deny <inbox-id>`.
+
+<!-- source: internal/core/mcp.go (approval binding, resolve); clients/desktop/src/McpApprovalCard.qml; cmd/sbctl/main.go (approve --always) -->
+
 ## Ask mode: approving commands and edits
 
 By default agents **run freely** inside their container. For a project where you want to

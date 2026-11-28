@@ -141,7 +141,11 @@ sbctl — Switchboard from the terminal
   sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
   sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
-  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
+  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
+                                                     --always: a connected tool's call, and allow that tool from now on
+  sbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
+  sbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
+  sbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
 ```
 
 ### What the help text leaves out
@@ -153,6 +157,11 @@ sbctl — Switchboard from the terminal
   (`anthropic`, `openai` or `google`) can take a base URL too; `openrouter` can't.
   <!-- source: cmd/sbctl/main.go:473, internal/core/kinds.go:103-125 -->
 - The help text doesn't mention `SB_ADDR` or `help` itself.
+- **`automation add` and `automation set` also take `--allow-mcp-ask`** (its runs may use
+  connected tools set to Ask without asking). See [Automations](#automations).
+- **`mcp add` has more flags** than the help line shows: `--preset`, `--client-id`,
+  `--client-secret`, `--header`, `--scheme`, and `mcp connect` takes `--port`. See
+  [Connected tools](#connected-tools).
 - The "usage:" error of `project build` doesn't list `--force`.
 
 ## Providers and models
@@ -633,7 +642,8 @@ sbctl has no `done` command. To archive a finished chat and free its disk, use t
 
 ## Inbox and approvals
 
-Agents ask you questions, and ask permission to push or run a command, through the inbox.
+Agents ask you questions, and ask permission to push, run a command or call a connected
+tool, through the inbox.
 
 ### sbctl inbox
 
@@ -647,6 +657,11 @@ This calls `GET /api/v1/inbox` and lists open items, one line each: the id, the 
 brackets, the chat id and the body. Under a question with options it lists each option's label,
 with `(recommended)` and a description when there is one. For a yes/no question it prints
 `- Yes / No`.
+
+A connected tool call (`[approval]` with `"action":"mcp_call"`) shows its body as stored:
+the server, the tool, its title and the exact arguments as JSON. A sign-in item
+(`[mcp_auth]`, no chat id) says which server needs you to sign in again and why; sign in with
+[`sbctl mcp connect`](#sbctl-mcp-connect), or dismiss it with `sbctl answer <inbox-id> dismiss`.
 
 ### sbctl answer
 
@@ -676,16 +691,20 @@ sbctl answer "$ITEM" "$(printf 'Linux\nmacOS')"
 <!-- source: cmd/sbctl/main.go:364-368, internal/core/tools.go:563-610, internal/core/skills.go:658-712 -->
 
 ```text
-sbctl approve <inbox-id>
+sbctl approve <inbox-id> [--always]
 sbctl deny <inbox-id>
 ```
 
 These answer an approval with `POST /api/v1/inbox/{id}/answer`, sending the text `approve` or
-`deny`. An approval is one of three things:
+`deny`. An approval is one of these:
 
 - a push or pull request the chat had no grant for;
 - a command waiting in a project that asks before running tools;
-- a skill an agent wants to save. See [Skills](#skills).
+- a skill an agent wants to save. See [Skills](#skills);
+- an automation an agent proposes;
+- a call to a [connected tool](../concepts/connected-tools.md) set to Ask. `--always` also
+  sets that tool to Allow for the project (it sends `"always": true`), so its next calls run
+  without asking.
 
 Denying a push throws away the staged commit. A skill is saved only if you approve it. In
 `log` and `watch`, the request shows the skill's full text, so you can read it before you decide.
@@ -890,7 +909,7 @@ An automation starts an agent with instructions on a timetable; see [Automations
 sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") [options] "instructions"
 ```
 
-Options: `--tz Europe/Berlin` (default this computer's zone), `--repo NAME` (repeat; default all), `--model ID`, `--mode helper|chat`, `--notify never|attention|always`, `--after archive|keep`, `--allow-push`, `--allow-pr`, `--paused`. `--cron` is read in the time zone; `--once` is a local date and time there. Prints `automation ID added: <timetable in words>`.
+Options: `--tz Europe/Berlin` (default this computer's zone), `--repo NAME` (repeat; default all), `--model ID`, `--mode helper|chat`, `--notify never|attention|always`, `--after archive|keep`, `--allow-push`, `--allow-pr`, `--allow-mcp-ask` (its runs may use connected tools set to Ask without asking, only while running), `--paused`. `--cron` is read in the time zone; `--once` is a local date and time there. Prints `automation ID added: <timetable in words>`.
 
 ### sbctl automation set
 
@@ -898,7 +917,8 @@ Options: `--tz Europe/Berlin` (default this computer's zone), `--repo NAME` (rep
 sbctl automation set <id> [--name N] [--cron C | --once T] [--task "instructions"] [options]
 ```
 
-Changes only the flags given, and prints the timetable and the new revision.
+Changes only the flags given, and prints the timetable and the new revision. Switch a flag
+such as `--allow-mcp-ask` off with `--allow-mcp-ask=false`.
 
 ### sbctl automation list, runs, preview
 
@@ -966,6 +986,98 @@ sbctl schedule rm <id>
 
 This deletes a schedule with `DELETE /api/v1/schedules/{id}`. sbctl can't turn a schedule off
 without deleting it. The API's `PUT /api/v1/schedules/{id}` takes `enabled`.
+
+## Connected tools
+
+<!-- source: cmd/sbctl/mcp.go, cmd/sbctl/main.go (approve --always) -->
+
+[Connected tools](../concepts/connected-tools.md) are remote MCP servers (Jira, Linear,
+GitHub…) that agents use through the control plane. Add and sign in to a server once, then
+attach it to each project that should use it. See
+[Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
+
+### sbctl mcp list, catalog
+
+```text
+sbctl mcp list
+sbctl mcp catalog
+```
+
+`list` prints one line per server: its id, slug (the name agents use), host, status (`new`,
+`connected`, `needs_auth`, `error`), tool count, how many projects use it, and the status
+detail. `catalog` prints the built-in presets (`atlassian`, `linear`, `github`) with their
+address and notes.
+
+### sbctl mcp add
+
+```text
+sbctl mcp add <name> <url> [--preset ID] --oauth [--client-id ID [--client-secret S]]
+sbctl mcp add <name> <url> [--preset ID] --key KEY [--header H] [--scheme bearer|basic|raw]
+sbctl mcp add <name> <url> [--preset ID] --none
+```
+
+Adds a server with `POST /api/v1/mcp/servers` and prints its id, slug and status. Choose one
+way to sign in:
+
+- `--oauth`: in the browser, afterwards with `sbctl mcp connect`. `--client-id` (and
+  `--client-secret`) give a client you registered with the service, for one without automatic
+  registration such as GitHub; register the callback `http://127.0.0.1:33418/callback` there.
+- `--key KEY`: a key or token, sent in `--header` (default `Authorization`) as a Bearer
+  token (default), `basic` (write the key as `user:token`) or `raw`. It's tested at once: a
+  refused key isn't saved.
+- `--none`: the server needs no sign-in.
+
+```sh
+sbctl mcp add Linear https://mcp.linear.app/mcp --preset linear --key "$LINEAR_API_KEY"
+sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth
+```
+
+A key given on the command line can end up in your shell history: read it from a variable
+or a file, as above.
+
+### sbctl mcp connect
+
+```text
+sbctl mcp connect <id> [--port 33418]
+```
+
+Signs in to a server in the browser, from any computer. It prints the scopes the service
+will ask for and an address: open it in a browser and sign in. The browser then goes to
+`http://127.0.0.1:33418/callback?…`, which may not load (nothing listens there, and that's
+fine). Copy the whole address from the browser's address bar and paste it at the prompt.
+`sbctl` sends it with `POST /api/v1/mcp/auth/complete` and prints the server's status and
+tool count. An empty answer cancels the sign-in. The sign-in is good for 10 minutes.
+
+`--port` changes the port in the callback address; a server with a client id you registered
+needs the default, 33418.
+
+### sbctl mcp disconnect, rm, tools
+
+`disconnect <id>` signs out (the service is asked to revoke the sign-in) and keeps the
+server. `rm <id>` removes it, with its attachments and tool choices in every project (the
+call log stays). `tools <id>` reads its tool list again and prints what was added, removed
+and changed.
+
+### sbctl project mcp
+
+```text
+sbctl project mcp list <project>
+sbctl project mcp attach <project> <server-id> [--off]
+sbctl project mcp detach <project> <server-id>
+sbctl project mcp policy <project> <server-id> <tool>=allow|ask|off...
+sbctl project mcp calls <project> [--limit N]
+```
+
+- `list` prints each attached server (on or off, status, how many tools are allowed, ask or
+  off) and under it each tool: its policy, name, title and the marks `new`, `changed`,
+  `destructive` and `too_large`. A project with no network says so first.
+- `attach` attaches a server with the default policies (for a catalog server, read-only
+  tools Allow and the rest Ask; for others, every tool Ask). `--off` attaches it switched off.
+- `detach` removes it from the project, with the tool choices.
+- `policy` sets tools' policies (and switches the server on):
+  `sbctl project mcp policy pj_… ms_… getJiraIssue=allow createJiraIssue=ask`.
+- `calls` prints the call log, newest first (50 by default): time, chat, server, tool, how it
+  was let through, outcome and duration.
 
 ## Machines
 
@@ -1082,7 +1194,7 @@ prefix. Events not listed here aren't printed.
 | `memory_write` | `✎ memory` with the path and reason |
 | `artifact`, `artifacts_deleted` | `▤ artifact ...`, `▤ deleted N artifact(s) ...` |
 | `media` | `▣ attached` with name, type and size |
-| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. |
+| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. A connected tool call isn't described yet: it prints `? wants to  — sbctl approve ID (or deny)`; read it with `sbctl inbox`. |
 | `approval_resolved` | `✓ approved` or `✗ declined` |
 | `pushed`, `pull_request` | `⇡ pushed BRANCH to REPO URL`, `⇡ pull request #N: URL` (or `merge request` on GitLab) |
 | `question` | `? asks you (ID):` and the question |
@@ -1141,6 +1253,17 @@ Every command the program dispatches, with the REST call it makes:
 | `schedule list` | `GET /api/v1/projects/{id}/schedules` |
 | `schedule run` | `POST /api/v1/schedules/{id}/run` |
 | `schedule rm` | `DELETE /api/v1/schedules/{id}` |
+| `mcp list` | `GET /api/v1/mcp/servers` |
+| `mcp catalog` | `GET /api/v1/mcp/catalog` |
+| `mcp add` | `POST /api/v1/mcp/servers` |
+| `mcp connect` | `POST /api/v1/mcp/servers/{id}/auth`, then `POST /api/v1/mcp/auth/complete` (or `DELETE /api/v1/mcp/auth/{state}` when cancelled) |
+| `mcp disconnect` | `POST /api/v1/mcp/servers/{id}/disconnect` |
+| `mcp rm` | `DELETE /api/v1/mcp/servers/{id}` |
+| `mcp tools` | `POST /api/v1/mcp/servers/{id}/refresh-tools` |
+| `project mcp list` | `GET /api/v1/projects/{id}/mcp` |
+| `project mcp attach`, `project mcp policy` | `PUT /api/v1/projects/{id}/mcp/{server}` |
+| `project mcp detach` | `DELETE /api/v1/projects/{id}/mcp/{server}` |
+| `project mcp calls` | `GET /api/v1/projects/{id}/mcp/calls` |
 | `machine add` | `POST /api/v1/machines` |
 | `machine list` | `GET /api/v1/machines` |
 | `machine drain`, `machine resume` | `PATCH /api/v1/machines/{id}` |

@@ -47,6 +47,10 @@ Each entry is an explicit owner decision. Accounts work should revisit every one
 | 2026-11-28 | **Repository rules are editable by anyone.** The "Local repository folders" and "Private git hosts" lists (which decide what a project may clone) can be changed by any caller. | Consistent with the no-tokens model; the rules still stop accidents and prompt-injected agents, which can't reach the API. |
 | 2026-11-28 | **Deletes are immediate and permanent** (artifacts, chats, archived chats in bulk): no trash, only a click-again confirm in the app. | "No no trash, immediate action." |
 | 2026-11-28 | **Subscription sign-ins (Claude Code / ChatGPT plans) are not supported**; only API keys and self-hosted models. | The token would be within agents' reach, and consumer terms may forbid it. |
+| 2026-11-28 | **Connected tool accounts are usable by any caller.** Whoever reaches the server may add MCP servers, sign an account in, attach it to any project, set tool policy and approve its calls. | Consistent with the no-tokens model. |
+| 2026-11-28 | **Attaching a server to a project is its network allowance**, including for Allowlist projects; calls leave from the control plane, not the chat's egress proxy. "No network" still means no connected tools. | Tokens stay on the control plane; the attachment is an explicit act per project. |
+| 2026-11-28 | **An automation may be allowed to use "Ask" tools without asking**, by a user-only switch any caller can set. | Unattended runs need it; same shape as Allow push. |
+| 2026-11-28 | **Agents can't add MCP servers by any route**: vendor-side `mcp_servers` is refused in every network mode. | One audited path only. |
 
 ## What any caller can do today, and the permission it should need
 
@@ -76,7 +80,7 @@ never returned** (they're write-only), but their *names* are.
 |---|---|
 | A project's chats, events, artifacts, memory, skills, changes, reviews, automations | Viewer of that project |
 | Usage and costs | Viewer (own projects); Admin (all) |
-| Server settings, providers (no keys), machines, connections (no tokens), backup status | Admin |
+| Server settings, providers (no keys), machines, connections and connected tool servers (no tokens or keys), backup status | Admin |
 | The event stream (`GET /api/v1/stream`) | Filtered per user to the projects they can view |
 
 ### Acting as "the user"
@@ -87,7 +91,7 @@ These are the most important to attribute to a person later, because Switchboard
 | Capability | Routes | Today | Proposed |
 |---|---|---|---|
 | Send a message to a chat (trusted as the user's words; may carry **push/PR grant** chips) | `POST /threads/{id}/messages`, `POST /projects/{id}/threads` | Any caller | Member to send; **Maintainer** to attach a push/PR grant |
-| Answer a question or **approve** a push, PR, skill save or automation | `POST /inbox/{id}/answer` | Any caller | Member for questions; **Maintainer** for approvals |
+| Answer a question or **approve** a push, PR, skill save, automation or **connected tool call** (and "always allow this tool") | `POST /inbox/{id}/answer` | Any caller | Member for questions; **Maintainer** for approvals |
 | Send a code review or reply (delivered as the user's words, with grants) | `POST /threads/{id}/review`, `…/review/comments…`, `…/replies` | Any caller | Member; grants as above |
 | Messages relayed from a helper's chat to the coordinator | (server-side relay) | Carry no grant | Attribute to the sender |
 
@@ -108,6 +112,10 @@ When accounts exist, every event and memory commit authored "user" should record
 | Chats: stop, mark done, delete, bulk-delete archived, rename or change model | `POST /threads/{id}/stop`, `…/done`, `DELETE /threads/{id}`, `POST /projects/{id}/archive/delete`, `PATCH /threads/{id}` | Member for their own chats; Maintainer for any |
 | Attachments upload and delete | `POST`/`DELETE /threads/{id}/attachments…` | Member |
 | Warm up the coordinator | `POST /projects/{id}/main` | Member |
+| Attach or detach a connected server (binds that account's identity to every chat, helper and automation of the project) | `PUT`/`DELETE /projects/{id}/mcp/{server}` | Maintainer, and only servers shared with the project |
+| Connected tools policy: Allow / Ask / Off per tool; "always allow" from an approval card | `PUT /projects/{id}/mcp/{server}`, `POST /inbox/{id}/answer` (`always`) | Maintainer |
+| Automations: **May use 'Ask' tools without asking** | `allow_mcp_ask` on `POST`/`PATCH /automations…` | **Maintainer only** (as with the push/PR toggles) |
+| Read the connected-tools call log | `GET /projects/{id}/mcp/calls` | Viewer of that project |
 
 ### Server-level
 
@@ -121,6 +129,9 @@ When accounts exist, every event and memory commit authored "user" should record
 | Retention (auto-delete archived chats) | `PUT /settings/retention` | Never deletes unsaved or unaccepted work | Admin |
 | Web search (mode, own instance, proxy) | `PUT /websearch`, `POST /websearch/test`, `/websearch/restart` | Instance never exposed beyond the server | Admin |
 | Memory search model | `PUT /memory-search` | — | Admin |
+| Add, change or remove an MCP server (decides where the control plane sends sign-ins and agents' data) | `POST`/`PATCH`/`DELETE /mcp/servers…` | https and public addresses only, no redirects; a URL change drops the credential | Admin; a URL change **needs re-auth** |
+| Connect or disconnect an account (browser sign-in, or a pasted key) | `POST /mcp/servers/{id}/auth`, `/mcp/auth/complete`, `DELETE /mcp/auth/{state}`, `…/disconnect` | PKCE, single-use state, issuer check; tokens encrypted, never returned, sent only to their server | Admin today; with accounts, **the account's owner** (a connection belongs to a user and is shared to projects explicitly) |
+| List MCP servers and their status; read a tool list again | `GET /mcp/servers`, `GET /mcp/catalog`, `POST …/refresh-tools` | No secrets returned | Admin |
 | Backups: test, run now, verify, schedule, keep N | `POST /backup/test`, `/run`, `/verify`, `PUT /backup/schedule` | Encrypted; lowering keep needs no key (see log) | Admin; lowering keep **Owner** |
 | Backups: **destination, first-time setup, enable, forget** | `PUT /backup/destination`, `POST /backup/enable`, `/forget` | Needs the recovery key after the first setup; first setup open (see log) | **Owner, needs re-auth** (a backup holds every secret) |
 | Restore (empty server only) | `POST /restore`, `/restore/list` | Only on an empty server | **Owner** (bootstrap: allow only from the server's own machine) |
@@ -138,3 +149,7 @@ When accounts exist, every event and memory commit authored "user" should record
 5. Revisit every row of the decision log with the owner.
 6. Update the Android client contract (`reference/client-contract.md`) with sign-in and the
    per-user event filtering, and the feature inventory with the new items.
+7. Make connected tool sign-ins (MCP servers) per-user: a connection belongs to the user who
+   signed in and is shared with projects explicitly.
+8. Record in the connected-tools call log who approved each call (today it records only that
+   it was approved).
