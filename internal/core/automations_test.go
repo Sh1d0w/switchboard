@@ -201,7 +201,7 @@ func TestAutomationSaveChecks(t *testing.T) {
 		t.Errorf("stale rev: %v", err)
 	}
 	off := false
-	if got, _ := e.UpdateAutomation(x.ID, AutomationPatch{Enabled: &off}, -1, ""); got.Rev != 1 || got.Enabled {
+	if got, _ := e.UpdateAutomation(x.ID, AutomationPatch{Enabled: &off}, -1, ""); got.Rev != 2 || got.Enabled { // (switching is a change too)
 		t.Errorf("switch: %+v", got)
 	}
 	// once instead of cron, and back
@@ -331,6 +331,10 @@ func TestGrantFromToggles(t *testing.T) {
 	if g := e.automationGrant(run, store.Grant{}); g.Push || g.PR {
 		t.Errorf("off: %+v", g)
 	}
+	r := &store.AutomationRun{AutomationID: x.ID, ProjectID: p.ID, ThreadID: run.ID, Trigger: "schedule", Status: "running"}
+	if err := e.st.AddRun(r); err != nil {
+		t.Fatal(err)
+	}
 	push := true
 	if _, err := e.UpdateAutomation(x.ID, AutomationPatch{AllowPush: &push}, -1, ""); err != nil {
 		t.Fatal(err)
@@ -347,6 +351,12 @@ func TestGrantFromToggles(t *testing.T) {
 	}
 	if g := e.automationGrant(main, store.Grant{}); g.Push || g.PR {
 		t.Errorf("another chat: %+v", g)
+	}
+	// only while the run is going: what the chat does later has no such permission
+	r.Status = "done"
+	_ = e.st.UpdateRun(r)
+	if g := e.automationGrant(run, store.Grant{}); g.Push || g.PR {
+		t.Errorf("after the run: %+v", g)
 	}
 }
 
@@ -478,27 +488,57 @@ func TestDueOverlapAndOnce(t *testing.T) {
 	if err := e.SetAutomationEnabled(o.ID, true, "user", ""); err == nil {
 		t.Error("a one-off whose time passed switched back on")
 	}
-	// a start that fails is retried later (the same run), and the user is told once
-	p.DefaultModel = ""
-	_ = e.st.UpdateProject(p)
-	f := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Fails", Mode: "chat", Model: ""})
+	// a start that fails for now (the helper limit) is retried later, as the same run, and
+	// the user is told once; a run by hand meanwhile doesn't reset the count
+	busy := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Busy", Cron: "0 * * * *"})
+	main, _ := e.MainThread(p.ID)
+	for i := 0; i < 4; i++ {
+		_ = e.st.CreateThread(&store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub", Status: "running"})
+	}
 	e.dueAutomations(now.Add(61 * time.Minute))
 	e.dueAutomations(now.Add(62 * time.Minute)) // too soon to try again
-	e.retries.Delete(f.ID)
+	_, _, _ = e.RunAutomation(busy.ID)          // by hand: fails too, its own row
+	e.retries.Delete(busy.ID)
 	e.dueAutomations(now.Add(70 * time.Minute))
-	runs, _ = e.st.Runs(f.ID, 0)
-	if len(runs) != 1 || runs[0].Status != "start_failed" || runs[0].Attempts != 2 {
+	runs, _ = e.st.Runs(busy.ID, 0)
+	if len(runs) != 2 || runs[1].Status != "start_failed" || runs[1].Attempts != 2 || runs[1].Trigger != "schedule" || runs[0].Trigger != "manual" {
 		t.Errorf("failed start: %+v", runs)
 	}
-	notices := 0
-	its, _ := e.st.Inbox(true)
-	for _, it := range its {
-		if it.Kind == "automation" && strings.Contains(it.Body, f.ID) {
-			notices++
+	notices := func(id string) int {
+		n := 0
+		its, _ := e.st.Inbox(true)
+		for _, it := range its {
+			if it.Kind == "automation" && strings.Contains(it.Body, id) {
+				n++
+			}
 		}
+		return n
 	}
-	if notices != 1 {
-		t.Errorf("%d notices", notices)
+	if n := notices(busy.ID); n != 1 {
+		t.Errorf("%d notices", n)
+	}
+	// a start that can't work until the user changes something isn't retried, and is told
+	// once even when it comes due again
+	p.DefaultModel = ""
+	_ = e.st.UpdateProject(p)
+	f := newAuto(t, e, store.Automation{ProjectID: p.ID, Name: "Fails", Mode: "chat", Cron: "0 * * * *"})
+	e.dueAutomations(now.Add(61 * time.Minute))
+	if _, waiting := e.retries.Load(f.ID); waiting {
+		t.Error("a broken start is retried")
+	}
+	e.dueAutomations(now.Add(66 * time.Minute)) // not again before its next time
+	e.dueAutomations(now.Add(121 * time.Minute))
+	runs, _ = e.st.Runs(f.ID, 0)
+	if len(runs) != 2 || runs[0].Status != "start_failed" || runs[0].Ended == 0 || runs[0].Attempts != 1 {
+		t.Errorf("broken start: %+v", runs)
+	}
+	if n := notices(f.ID); n != 1 {
+		t.Errorf("broken: %d notices", n)
+	}
+	// it can always be paused
+	off := false
+	if _, err := e.UpdateAutomation(f.ID, AutomationPatch{Enabled: &off}, -1, ""); err != nil {
+		t.Errorf("pausing a broken automation: %v", err)
 	}
 }
 

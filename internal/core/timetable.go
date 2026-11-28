@@ -2,10 +2,11 @@ package core
 
 import (
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"switchboard/internal/tzname"
 )
 
 // An automation's timetable: a five-field cron expression read in its time zone, or one
@@ -29,32 +30,29 @@ func zone(tz string) (*time.Location, error) {
 }
 
 // ServerTZ is the IANA name of the server's local time zone ("" when it can't tell).
-func ServerTZ() string {
-	if tz := strings.TrimPrefix(os.Getenv("TZ"), ":"); tz != "" {
-		if _, err := time.LoadLocation(tz); err == nil {
-			return tz
+func ServerTZ() string { return tzname.Local() }
+
+// errTooOften: a timetable that comes due more often than MinAutomationInterval. Rows from
+// before automations may keep one until their timing is changed.
+type errTooOften struct{ cron, gap string }
+
+func (e errTooOften) Error() string {
+	return fmt.Sprintf("automations can run at most every %d minutes; %q would run every %s", int(MinAutomationInterval.Minutes()), e.cron, e.gap)
+}
+
+// nextFire is the first time after t a cron timetable comes due in loc, once per wall-clock
+// time: when clocks go back, the repeated hour doesn't run a second time.
+func nextFire(c *cronSpec, t time.Time, loc *time.Location) time.Time {
+	t = t.In(loc)
+	wall := t.Format("2006-01-02 15:04")
+	for i := 0; i < 2; i++ {
+		n := c.next(t)
+		if n.IsZero() || n.Format("2006-01-02 15:04") != wall || n.Sub(t) > 2*time.Hour {
+			return n
 		}
+		t = n // the same wall-clock minute again, an hour later: the next one
 	}
-	if l, err := os.Readlink("/etc/localtime"); err == nil {
-		if i := strings.Index(l, "zoneinfo/"); i >= 0 {
-			if tz := l[i+len("zoneinfo/"):]; tz != "" {
-				if _, err := time.LoadLocation(tz); err == nil {
-					return tz
-				}
-			}
-		}
-	}
-	if b, err := os.ReadFile("/etc/timezone"); err == nil {
-		if tz := strings.TrimSpace(string(b)); tz != "" {
-			if _, err := time.LoadLocation(tz); err == nil {
-				return tz
-			}
-		}
-	}
-	if time.Local.String() == "UTC" {
-		return "UTC"
-	}
-	return ""
+	return c.next(t)
 }
 
 // nextRuns is up to n times a timetable comes due after from. A one-off has one (or none,
@@ -78,7 +76,7 @@ func nextRuns(cron string, onceAt int64, tz string, from time.Time, n int) ([]ti
 	var out []time.Time
 	t := from.In(loc)
 	for len(out) < n {
-		t = c.next(t)
+		t = nextFire(c, t, loc)
 		if t.IsZero() {
 			break
 		}
@@ -115,13 +113,13 @@ func checkTimetable(cron string, onceAt int64, tz string) error {
 	end := t.AddDate(2, 0, 0)
 	var prev time.Time
 	for i := 0; i < 500 && t.Before(end); i++ {
-		t = c.next(t)
+		t = nextFire(c, t, loc)
 		if t.IsZero() {
 			break
 		}
 		if !prev.IsZero() {
 			if gap := t.Sub(prev); gap < MinAutomationInterval {
-				return fmt.Errorf("automations can run at most every %d minutes; %q would run every %s", int(MinAutomationInterval.Minutes()), cron, gapWords(gap))
+				return errTooOften{cron, gapWords(gap)}
 			}
 		}
 		prev = t

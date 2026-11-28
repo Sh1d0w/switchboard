@@ -266,19 +266,19 @@ func (e *Engine) toolAutomationSave(t *store.Thread, a map[string]any, reason st
 	}
 	// flat: approvals are read as a map of strings (resolveApproval)
 	body, _ := json.Marshal(map[string]string{"action": "automation_save", "op": op, "name": x.Name, "project": projName, "project_id": t.ProjectID,
-		"automation_id": id, "rev": strconv.Itoa(rev), "payload": string(payload), "reason": reason})
+		"automation_id": id, "rev": strconv.Itoa(rev), "payload": string(payload), "changed": strings.Join(changed, ","), "reason": reason})
 	it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "approval", Body: string(body)}
 	if err := e.st.PutInbox(it); err != nil {
 		return "", err
 	}
 	proposal := x
-	e.view(&proposal, nil)
+	e.view(&proposal, nil, nil)
 	ev := map[string]any{"id": it.ID, "action": "automation_save", "op": op, "automation_id": id, "rev": rev, "project_id": t.ProjectID,
 		"project_name": projName, "proposal": proposal, "before": nil, "changed": changed, "describe": proposal.Describe, "next": proposal.Next,
 		"tz": x.TZ, "reason": reason}
 	if cur != nil {
 		before := *cur
-		e.view(&before, nil)
+		e.view(&before, nil, nil)
 		ev["before"] = before
 	}
 	e.Emit(t.ProjectID, t.ID, "approval", ev, false)
@@ -370,7 +370,42 @@ func (e *Engine) applyProposal(it *store.InboxItem, a map[string]string) (outcom
 		if cur.Rev != rev {
 			return stale()
 		}
-		x.ID, x.AllowPush, x.AllowPR = cur.ID, cur.AllowPush, cur.AllowPR // (the user's to set)
+		// only what the card listed as changed: everything else (and the switch, unless the
+		// agent proposed switching it) stays as it is now
+		prop := x
+		x = *cur
+		x.Repos = slices.Clone(cur.Repos)
+		for _, f := range strings.Split(a["changed"], ",") {
+			switch f {
+			case "name":
+				x.Name = prop.Name
+			case "task":
+				x.Task = prop.Task
+			case "cron":
+				x.Cron = prop.Cron
+			case "once_at":
+				x.OnceAt = prop.OnceAt
+			case "tz":
+				x.TZ = prop.TZ
+			case "repos":
+				x.Repos = prop.Repos
+			case "model":
+				x.Model = prop.Model
+			case "mode":
+				x.Mode = prop.Mode
+			case "notify":
+				x.Notify = prop.Notify
+			case "after":
+				x.After = prop.After
+			case "enabled":
+				x.Enabled = prop.Enabled
+			}
+		}
+		if x.OnceAt > 0 && slices.Contains(strings.Split(a["changed"], ","), "once_at") {
+			x.Cron = ""
+		} else if x.Cron != "" {
+			x.OnceAt = 0
+		}
 		whenChanged := x.Cron != cur.Cron || x.OnceAt != cur.OnceAt || x.TZ != cur.TZ || (x.Enabled && !cur.Enabled)
 		if err := e.normalizeAutomation(&x, whenChanged); err != nil {
 			return failed(err)
