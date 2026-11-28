@@ -425,7 +425,7 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | A search waits for SearXNG | 14 seconds (engines get 3, at most 6) | `internal/core/websearch.go` (`querySearx`), `internal/core/searxng/settings.yml` |
 | "Unavailable" notice in a chat | at most every 5 minutes | `internal/core/websearch.go` (`webUnavailable`) |
 | Built-in instance | SearXNG 2026.11.20-cd6d28091 (by digest), 512 MB, 1 CPU, 256 processes | `internal/core/searxng.go` |
-| Built-in restart after an outage | once for all waiting searches; a failed start is retried after a minute, a recreate at most every 2 minutes | `internal/core/searxng.go` (`kickSearxng`) |
+| Built-in restart after an outage | once for all waiting searches, only when it can't be reached or fails its health check; a failed start is retried after a minute | `internal/core/searxng.go` (`kickSearxng`) |
 
 <!-- source: see the Source column -->
 
