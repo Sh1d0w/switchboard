@@ -39,18 +39,21 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
   sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
-  sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
-                       [--network open|restricted|none] [--allow host,*.host,@npm]
+  sbctl project create <name> [project flags]
+  sbctl project set <id> [project flags]             change only the settings you name
+      project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
+                     [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
+                     [--machine-label L]... [--fallback-model ID]
+                     (--fallback-model: switch to it when the provider keeps rate limiting)
   sbctl project list | show <id>
-  sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
-                         [--network M] [--allow LIST] [--repo name=url]... [--machine-label L]...
-                         [--fallback-model ID]   (switch to it when the provider keeps rate limiting)
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
-  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
+  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr]
                                                      --wait: follow until it and its helpers finish
-                                                     --allow: your message permits pushing / opening a PR
+                                                       (chat new: only with a message)
+                                                     --allow: your message permits pushing (push),
+                                                       opening a PR (pr), or both (push,pr)
   sbctl chats <project-id>                           tree of chats and helpers
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -61,9 +64,9 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl memory <project-id> [path]
   sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
   sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
-  sbctl skills <project-id> [name]                   list a project's skills, or show one
+  sbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
   sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
-  sbctl skill rm <project-id> <name>
+  sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
   sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
   sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
@@ -99,6 +102,25 @@ func parse(fs *flag.FlagSet, args []string) []string {
 	}
 	return pos
 }
+
+// grantOf reads --allow: a comma-separated list of exactly "push" and "pr".
+func grantOf(allow string) (map[string]bool, error) {
+	g := map[string]bool{"push": false, "pr": false}
+	for _, a := range strings.Split(allow, ",") {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "" {
+			continue
+		}
+		if _, ok := g[a]; !ok {
+			return nil, fmt.Errorf("--allow takes push, pr or push,pr, not %q", a)
+		}
+		g[a] = true
+	}
+	return g, nil
+}
+
+// skillName is a skill's name as the API takes it: the "/" it's run with is optional.
+func skillName(s string) string { return url.PathEscape(strings.TrimPrefix(s, "/")) }
 
 func need(pos []string, n int, what string) error {
 	if len(pos) < n {
@@ -150,16 +172,21 @@ func run(cmd string, args []string) error {
 		return projectCmd(args)
 	case "chat":
 		if len(args) == 0 || args[0] != "new" {
-			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [message]")
+			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]")
 		}
 		fs := flag.NewFlagSet("chat", flag.ExitOnError)
 		orch := fs.Bool("orchestrator", false, "")
 		model := fs.String("model", "", "")
 		title := fs.String("title", "", "")
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi // (repeatable: --allow push --allow pr)
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "chat new <project-id> [message]"); err != nil {
+		if err := need(pos, 1, "chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]"); err != nil {
+			return err
+		}
+		grant, err := grantOf(allow.String())
+		if err != nil {
 			return err
 		}
 		kind := "chat"
@@ -168,8 +195,7 @@ func run(cmd string, args []string) error {
 		}
 		var t map[string]any
 		since := lastEventID(pos[0])
-		body := map[string]any{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " "),
-			"grant": map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}}
+		body := map[string]any{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " "), "grant": grant}
 		if err := call("POST", "/projects/"+pos[0]+"/threads", body, &t); err != nil {
 			return err
 		}
@@ -181,9 +207,14 @@ func run(cmd string, args []string) error {
 	case "send":
 		fs := flag.NewFlagSet("send", flag.ExitOnError)
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args)
-		if err := need(pos, 2, "send <chat-id> <message> [--wait]"); err != nil {
+		if err := need(pos, 2, "send <chat-id> <message> [--wait] [--allow push,pr]"); err != nil {
+			return err
+		}
+		grant, err := grantOf(allow.String())
+		if err != nil {
 			return err
 		}
 		t, err := getThread(pos[0])
@@ -192,7 +223,6 @@ func run(cmd string, args []string) error {
 		}
 		pid := t["project_id"].(string)
 		since := lastEventID(pid)
-		grant := map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}
 		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]any{"text": strings.Join(pos[1:], " "), "grant": grant}, nil); err != nil {
 			return err
 		}
@@ -289,7 +319,7 @@ func run(cmd string, args []string) error {
 			return nil
 		}
 		var x map[string]any
-		if err := call("GET", "/projects/"+args[0]+"/skills/"+url.PathEscape(args[1]), nil, &x); err != nil {
+		if err := call("GET", "/projects/"+args[0]+"/skills/"+skillName(args[1]), nil, &x); err != nil {
 			return err
 		}
 		fmt.Printf("/%v (%v): %v\n", x["name"], x["source"], x["description"])
@@ -300,7 +330,7 @@ func run(cmd string, args []string) error {
 		return nil
 	case "skill":
 		if len(args) == 3 && args[0] == "rm" {
-			return call("DELETE", "/projects/"+args[1]+"/skills/"+url.PathEscape(args[2]), nil, nil)
+			return call("DELETE", "/projects/"+args[1]+"/skills/"+skillName(args[2]), nil, nil)
 		}
 		if len(args) != 4 || args[0] != "save" {
 			return fmt.Errorf("usage: sbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
@@ -310,7 +340,7 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		// the server reads the frontmatter (and checks it names this skill)
-		return call("PUT", "/projects/"+args[1]+"/skills/"+url.PathEscape(args[2]), map[string]string{"content": string(b)}, nil)
+		return call("PUT", "/projects/"+args[1]+"/skills/"+skillName(args[2]), map[string]string{"content": string(b)}, nil)
 	case "artifacts":
 		if err := need(args, 1, "artifacts <project-id> [words]"); err != nil {
 			return err
@@ -822,7 +852,10 @@ func render(e event, live bool) {
 	case "pull_request":
 		fmt.Printf("%s   %s⇡ %s #%v: %s%s\n", who, green, strings.ReplaceAll(s("kind"), "_", " "), p["number"], s("url"), reset)
 	case "warning":
-		fmt.Printf("%s   %swarning: %s%s\n", dim+"project"+reset, amber, s("message"), reset)
+		if e.ThreadID == "" {
+			who = dim + "project" + reset
+		}
+		fmt.Printf("%s   %swarning: %s%s\n", who, amber, s("message"), reset)
 	case "question":
 		fmt.Printf("%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
 	case "error":
@@ -1104,11 +1137,14 @@ func machineCmd(args []string) error {
 		state := map[string]string{"drain": "draining", "resume": "active"}[args[0]]
 		return call("PATCH", "/machines/"+args[1], map[string]string{"state": state}, nil)
 	case "rm":
-		if err := need(args[1:], 1, "machine rm <id> [--now]"); err != nil {
+		fs := flag.NewFlagSet("machine rm", flag.ExitOnError)
+		nowFlag := fs.Bool("now", false, "stop its chats instead of waiting for them")
+		pos := parse(fs, args[1:]) // (--now before or after the id)
+		if err := need(pos, 1, "machine rm <id> [--now]"); err != nil {
 			return err
 		}
-		now := len(args) > 2 && args[2] == "--now"
-		path := "/machines/" + args[1]
+		now := *nowFlag
+		path := "/machines/" + url.PathEscape(pos[0])
 		if now {
 			path += "?force=1"
 		}

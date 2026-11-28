@@ -60,11 +60,22 @@ func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.R
 	return nil
 }
 
-var upstreamFetched sync.Map // cache path -> time of last successful fetch
+var (
+	upstreamFetched sync.Map // cache path -> time of last successful fetch
+	upstreamFailed  sync.Map // cache path -> upstreamFailure: the last fetch failed
+	upstreamWarned  sync.Map // cache path + "\x00" + chat id -> true: that chat was told, until a fetch succeeds
+)
+
+type upstreamFailure struct {
+	at  time.Time
+	msg string
+}
 
 // refreshUpstream fetches the latest commits of every upstream repository (at most once a
-// minute each). Failures are reported but don't stop a chat from starting.
-func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
+// minute each, after a success or a failure). Failures don't stop a chat from starting:
+// they're a warning in the chat (threadID) that is starting or taking a turn, which may then
+// work from older commits; once per chat until the remote answers again.
+func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project, threadID string) {
 	for _, r := range ProjectRepos(p) {
 		if r.URL == "" {
 			continue
@@ -73,16 +84,52 @@ func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
 		if t, ok := upstreamFetched.Load(cache); ok && time.Since(t.(time.Time)) < time.Minute {
 			continue
 		}
+		if f, ok := upstreamFailed.Load(cache); ok && time.Since(f.(upstreamFailure).at) < time.Minute {
+			e.warnUpstream(p.ID, threadID, cache, f.(upstreamFailure).msg) // (no new attempt yet)
+			continue
+		}
 		l := e.lock("upstream:" + cache)
 		l.Lock()
 		err := e.fetchUpstream(ctx, p, r)
 		l.Unlock()
 		if err != nil {
-			e.Emit(p.ID, "", "warning", map[string]string{"message": "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + err.Error()}, false)
+			if ctx.Err() != nil { // the chat stopped or its request ended: not the remote's doing
+				return
+			}
+			msg := "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + redactURL(gitReason(err))
+			upstreamFailed.Store(cache, upstreamFailure{time.Now(), msg})
+			e.warnUpstream(p.ID, threadID, cache, msg)
 			continue
 		}
 		upstreamFetched.Store(cache, time.Now())
+		upstreamFailed.Delete(cache)
+		upstreamWarned.Range(func(k, _ any) bool {
+			if strings.HasPrefix(k.(string), cache+"\x00") {
+				upstreamWarned.Delete(k)
+			}
+			return true
+		})
 	}
+}
+
+func (e *Engine) warnUpstream(projectID, threadID, cache, msg string) {
+	if _, told := upstreamWarned.LoadOrStore(cache+"\x00"+threadID, true); !told {
+		e.Emit(projectID, threadID, "warning", map[string]string{"message": msg}, false)
+	}
+}
+
+// gitReason is what git said, without the command line gitEnvCtx puts first (which names
+// the server's own paths).
+func gitReason(err error) string {
+	s := err.Error()
+	if strings.HasPrefix(s, "git ") {
+		if i := strings.Index(s, ": exit status "); i >= 0 {
+			if j := strings.Index(s[i+2:], ": "); j >= 0 {
+				return s[i+2+j+2:]
+			}
+		}
+	}
+	return s
 }
 
 func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Repo) error {

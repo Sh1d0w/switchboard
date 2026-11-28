@@ -13,7 +13,7 @@ them, including the ones that work only in a panel or dialog.
 ![The keyboard help overlay (F1)](../assets/keyboard-help.png)
 
 <!-- The screenshot predates the Ctrl+Shift+F, "/" and Ctrl+Shift+K rows; the tables below follow the code. -->
-<!-- screenshot needed: the F1 help overlay as it is now, with the skills rows -->
+<!-- screenshot needed: the F1 help overlay as it is now, with the skills rows, F1 / Ctrl+/ and Ctrl+Shift+> -->
 
 ## Everywhere
 
@@ -25,7 +25,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+,** | Project settings (when a project is open) |
 | **Ctrl+Shift+S** | Settings (models, Git connections, usage, server, machines, chat) |
 | **Ctrl+.** | Stop this chat |
-| **Ctrl+Shift+.** | Stop this chat and all its helpers (bound as `Ctrl+Shift+>`: the same keys on a US layout) |
+| **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its helpers |
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |
 | **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
 | **Ctrl+B** | Show or hide the side panel |

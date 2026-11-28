@@ -1,3 +1,5 @@
+> **Historical planning document; the current behaviour is documented in [docs/site/](site/index.md).**
+
 # Switchboard: architecture and implementation plan
 
 Draft 1, 2026-11-28. Plan only; nothing is built. Vendor facts were checked on the web today and are cited inline. Anything I could not confirm from a primary source is marked **UNVERIFIED**.

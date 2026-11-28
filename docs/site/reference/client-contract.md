@@ -216,7 +216,7 @@ Switching **Show every tool call and thought** reloads the open chat's history i
 
 ### Project-level and server-wide events
 
-Some events have no chat: `project`, `build`, `build_log`, `warning`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact` and `artifacts_deleted` of a project that isn't open.
+Some events have no chat: `project`, `build`, `build_log`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact` and `artifacts_deleted` of a project that isn't open.
 
 The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `GET /projects/{id}/last_event`. The desktop doesn't use them.
 
@@ -265,16 +265,16 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `chat_done` | yes | `chat`, `by` (`user` or an agent's chat id) | Emitted to the chat and to its parent. In the parent: the helper card shows "Done · container and files freed". In the chat itself: "Marked done by you: the container and its files were freed" or "Marked done: …". |
 | `chat_stats` | no | `model`, `context`, `limit`, `known`, `output`, `tps`, `ttft_ms`, `compactions` | For the open chat: the context gauge. |
 | `connection` | no | `kind`, `id` (when known) | Reloads Git connections. |
-| `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop. |
+| `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop (deliberately: the status pill already says "Starting container"). |
 | `context_compacted` | yes | `from`, `limit`, `summary` | A compaction line (section 4). |
 | `egress_blocked` | yes | `host`, `reason` | An error row "Network blocked: host (reason)". |
 | `error` | yes | `message`, `kind` (`retention` for archive clean-up notices) | An error row. |
 | `handoff` | yes | `from`, `to`, `reason` (`rate_limited` or empty) | Reloads all chats. A system line "Switched model: a → b" or "Rate limited: switched model a → b" (the part after the last `/` of each model id). |
-| `interjected` | no | `mail_ids` | No rendering on desktop. |
+| `interjected` | no | `mail_ids`, `kinds` (each message's mail kind: `user`, `agent`, `report`, …) | For each `user` in `kinds`, the newest of your bubbles not marked yet gets a small muted "✓ Reached the agent mid-task" under it (a check icon), in both views; no row of its own, so a run of steps stays one line. Other agents' messages have rows of their own. Live only (not stored), so the mark is gone after a reload. |
 | `machines` | no | none | Reloads the machine list (one load at a time, one more after). |
 | `media` | yes | `sha`, `mime`, `name`, `size`, `caption` | A media row: picture, video or file chip, with the caption under it. |
 | `memory_write` | yes | `path`, `reason` (`deleted` for a user's delete), `by` | Refreshes the memory view if it's open and not being edited. In a chat: a system line "Saved to memory: path" with the reason. |
-| `permission` | yes | `request`, `decision: "allow"`, `mode: "auto"` | A record of a tool request allowed automatically. No rendering on desktop. |
+| `permission` | yes | `request`, `decision: "allow"`, `mode: "auto"` | A record of a tool request allowed automatically. No rendering on desktop (deliberately: nothing happened that needs you). |
 | `project` | yes | the project | Adds or renames it in the list. If it's the open project: refreshes its settings, retries opening its main chat if that had failed. |
 | `project_deleted` | no | `id` | Drops its chats; reloads everything (another project opens). |
 | `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists` | A Git card "Opened pull request #N" or "Updated merge request #N" with the title; **Open** goes to `url`. |
@@ -293,11 +293,11 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `review_changed` | no | any of `comment`, `state`, `deleted`, `discarded`, `reanchored` | If it's the open chat: reload `GET /threads/{id}/review`. |
 | `review_reply` | yes | `comment`, `reply`, `repo`, `path`, `side`, `line_start`, `line_end`, `text`, `resolved`, `about` | Transcript: a "Replied on [file:line chip]" row (agent side) with "Resolved" when `resolved`, the comment's first line quoted, and the reply as markdown. If it's the open chat: reload its review comments. |
 | `user_message` | yes | `text`, `grant`: `{push, pr}`, `attachments`: `[{sha, name, mime, size}]`, `skill` (the skill's name when the message started with `/name`), `review` (a code review), `reply_to` (a reply in a review thread) | State: if the chat isn't working, `pending` goes up. Transcript: the user's bubble, with its files above it and a skill chip when it ran a skill. With `review`: a "Code review · N comments" card instead of the bubble (section 4). With `reply_to`: "Reply on [chip]" above the bubble. With either, reload the open chat's review comments. |
-| `warning` | yes | `message` | Project-level (a repository couldn't be updated from upstream). No rendering on desktop. |
+| `warning` | yes | `message` | A notice on a chat, for example: a repository couldn't be updated from upstream when the chat started or began a turn (it may work from older commits; once per chat until the remote answers again), or OpenRouter refused a request for lack of credits (at most once a minute). A system line with the `warning` icon (yellow triangle) and the message. |
 
 <!-- source: internal/core/tools.go:222, 278, 291, 319, 342, 390, 483, 526-545, 579, 606, 632; internal/core/permissions.go:27, 45, 82, 88; internal/core/artifacts.go:49-51; internal/core/cleanup.go:295, 371; internal/core/net.go:241; internal/core/env.go:170-193, 580, 614; internal/core/retention.go:115-139, 342-345; internal/core/skills.go:520-521, 553, 685-686, 694; internal/core/titles.go:88, 115; internal/core/done.go:137, 153, 161, 306, 329-333; internal/core/runtime.go:215, 285, 317, 663, 900, 916, 950, 995, 1070; internal/core/stats.go:13-22, 96, 112; internal/core/upstream.go:81, 138-143, 312, 365-374, 429; internal/core/machineapi.go:220, 264; internal/core/machines.go:506; internal/core/usage.go:73; internal/core/schedules.go:63-66; internal/core/ctl.go:40, 238; internal/api/api.go:563, 697, 704, 886, 923, 999; internal/api/machines.go:82, 105; internal/store/store.go:602-620; clients/desktop/src/backend.cpp:1418-1600; clients/desktop/src/chatmodel.cpp:404-588 -->
 
-A thread's `status` can be `idle`, `starting`, `running`, `done`, `stopped` or `error`. The store's comment also lists `waiting`, but nothing sets it.
+A thread's `status` can be `idle`, `starting`, `running`, `done`, `stopped` or `error`.
 
 ## 3. REST calls
 
@@ -367,8 +367,8 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Create, edit, delete a project | `POST /projects`, `PATCH /projects/{id}`, `DELETE /projects/{id}` | Fields: `name`, `repos`, `bootstrap`, `start_hook`, `env`, `default_model`, `network` (`open`, `restricted`, `none`), `allow`, `permission` (`auto`, `ask`), `machine_labels`, `fallback_model` |
 | Project image | `POST /projects/{id}/build`, `?force=1` (Rebuild) → 200 `{status: "ready"}` or 202 `{status: "building"}` | Progress arrives as `build` and `build_log` |
 | Project secrets | `PUT /projects/{id}/secrets/{name}` `{value, scope}` (`chat`, `start`, `build`), `DELETE /projects/{id}/secrets/{name}` | Values never come back: `GET /projects/{id}` lists names |
-| Network presets | `GET /presets` | The desktop hard-codes the list (`@npm`, `@pypi`, …) instead |
-| A project's chats (unused by desktop) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop's sidebar lists only the main chat's descendants, so a top-level chat created here doesn't show on the desktop. |
+| Network presets | `GET /presets` → `{"@name": [hosts]}` | Project settings loads it each time it opens: a chip per preset, sorted by name, its hosts as the tooltip. If the call fails no chips show, and the project's saved `@` entries are kept on save. |
+| A project's chats (desktop: create unused) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop doesn't create top-level chats, but shows the ones made here (by `sbctl chat new`, say) in the sidebar, after the main chat's helpers. |
 | Scheduled runs | `GET`, `POST /projects/{id}/schedules` `{name, cron, task, enabled}`, `PUT /schedules/{id}`, `DELETE /schedules/{id}`, `POST /schedules/{id}/run` | |
 | Providers and models | `GET /providers`, `POST /providers` `{name, kind, base_url, api_key}`, `DELETE /providers/{id}`, `POST /providers/{id}/refresh`, `GET /models`, `PATCH /models/{id...}` `{price_in, price_out, price_cached, context}`, `POST /models/test` `{id}` | Model ids contain `/` (`provider/model`): the PATCH route takes the rest of the path as the id, and the desktop sends it unencoded. `/models/test` can take minutes. |
 | Usage | `GET /usage?days=` (1 to 366, default 30) | Settings → Usage |
@@ -562,15 +562,16 @@ Panel rules:
 | `stopped` | small square | muted | stopped |
 | `error` | circle with an x | red | error |
 
-**The header's status pill** uses the chat's raw status: "Starting container", "Working" (the pill can show the activity, but the chat header doesn't pass it), "Ready" (idle), "Finished" (done), "Stopped", "Error". Next to it: the branch in monospace, "on MACHINE" when the chat runs on a pool machine, and the context gauge.
+**The header's status pill** shows the open chat's agent state, as the sidebar does (so "needs you" wins over working): "Starting container" (status `starting`), what it's doing now (the activity line, or "Working"), "Needs you" (red, a circle with "!"), "Queued" (yellow), "Idle", "Done" (green), "Stopped", "Error" (red). It follows the chat, the chat list (for `pending`) and the inbox. Queued shows a clock, as in the sidebar. The header's title is the project name for the main chat, the role for a helper, and the chat's title for another top-level chat; every chat but the main one has the project name and a chevron before it, which opens the main chat. Next to the pill: the branch in monospace (none for the main chat, which has no checkout), "on MACHINE" when the chat runs on a pool machine, and the context gauge.
 
-<!-- source: clients/desktop/src/backend.cpp:687-698, 1474-1493; clients/desktop/src/AgentState.qml:1-50; clients/desktop/src/StatusPill.qml:1-32; clients/desktop/src/StatusLamp.qml:1-48; clients/desktop/src/ChatPane.qml:87-108 -->
+<!-- source: clients/desktop/src/backend.cpp:687-698, 1474-1493; clients/desktop/src/AgentState.qml:1-50; clients/desktop/src/StatusPill.qml; clients/desktop/src/StatusLamp.qml:1-48; clients/desktop/src/ChatPane.qml:88-100 -->
 
 **The sidebar** is one list built from all projects and chats (`Backend::rebuildTree`):
 
 - A **project row** for each project; it is also the project's **main chat**: the earliest-created top-level `orchestrator` of the project. It shows a monogram, the name (bold when current or unread), then a red "needs" badge with the count, or an accent "working" badge with the count, or, with neither, the main chat's glyph. Counts: working = the main chat (if working) plus the active rows working; needs = inbox items of the main chat and the active rows. Tap: the current project opens its main chat, another project opens (and finds its main chat).
 - A chevron collapses the project. Collapsed projects are remembered (`sidebar/collapsed`); the open project is always expanded.
 - Under it, **active agents**: the main chat's descendants, oldest first, indented 14 px per level below the first. A row shows its glyph, title (or role; bold when unread) and state word.
+- Then the project's **other top-level chats** (made through the API, such as `sbctl chat new`), oldest first, each followed by its own helpers one level in. Their own rows (not their helpers') have a muted title, unless selected: they're outside the main chat's team. They count towards the project row's badges and count, and archive like any other chat.
 - An agent is **archived** when it or an ancestor is archived, **unless it is working or needs you**: then it shows with the active ones.
 - Then **"Archived · N"** (collapsed by default, not remembered). Open, it shows a search field ("Search archived", matching title and role, case-insensitive) and up to 50 matches, newest first by creation.
 - **Unread**: `assistant_text`, `question` or `subagent_finished` in a chat that isn't open marks it unread (bold). Opening it clears that. Unread is kept only in memory.
@@ -640,7 +641,7 @@ Marking a helper done archives it with its helpers and frees their containers an
 On hover, an agent row shows its actions over its right end:
 
 - **Archive** / **Restore from archive** (hidden while it works or needs you): `PATCH /threads/{id}` `{archived}`. Errors are toasted.
-- **Delete chat**: the first click arms it (the row tints red, the trash becomes a red pill); a second click within 3 s deletes (`DELETE /threads/{id}`, toast "Chat deleted"). A second click within 500 ms of the first (a double click) is ignored. The main chat is the project row and has no delete. The pill says what goes: "Delete?", "Delete with 1 helper?", "Delete with N helpers?", or, when it may hold unsaved work, "Delete, unsaved work too?", "Delete both, unsaved work too?", "Delete all N, unsaved work too?" (N = helpers + 1). Its tooltip: "Deletes this chat (and its helpers): transcripts, branches, workspaces and the attachments only they used." plus a warning about unsaved work.
+- **Delete chat**: the first click arms it (the row tints red, the trash becomes a red pill); a second click within 3 s deletes (`DELETE /threads/{id}`, toast "Chat deleted"). A second click within 500 ms of the first (a double click) is ignored. The main chat is the project row and has no delete; another coordinator's row (`kind` `orchestrator`) has none either, since the server refuses to delete one (it goes with its project). The pill says what goes: "Delete?", "Delete with 1 helper?", "Delete with N helpers?", or, when it may hold unsaved work, "Delete, unsaved work too?", "Delete both, unsaved work too?", "Delete all N, unsaved work too?" (N = helpers + 1). Its tooltip: "Deletes this chat (and its helpers): transcripts, branches, workspaces and the attachments only they used." plus a warning about unsaved work.
 - **Helpers** counts all descendants. **Unsaved** is `disk == "kept"`, or a `machine_id` is set and `disk` isn't `freed`.
 
 **Delete archived…** (trash icon on the "Archived · N" row): a dialog with **All archived chats (N)**, **Archived more than 7 / 30 / 90 days ago** (90 days is preselected: the least it can take), the explanation (helpers, branches, transcripts, workspaces and their own attachments go; pushed branches, PRs and memory stay; working chats are left alone), and **Delete** that must be clicked twice. It sends `POST /projects/{id}/archive/delete` `{"older_than_days": 0 | 7 | 30 | 90}` and toasts "No archived chats to delete", "Deleting 1 archived chat" or "Deleting N archived chats", plus " · 1 kept: reason" or " · N kept (working, or not archived)" from `skipped`. Chats that change before their turn come are checked again; those not deleted after all arrive in `archive_deleted` (see the event table).
