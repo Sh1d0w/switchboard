@@ -319,10 +319,8 @@ func New(e *core.Engine, token string) http.Handler {
 
 func (a *API) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Header only: tokens in URLs end up in logs, history and other apps.
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if tok == "" && r.Method == http.MethodGet {
-			tok = r.URL.Query().Get("token") // for media elements that cannot set headers
-		}
 		if subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) != 1 {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong token"})
 			return
