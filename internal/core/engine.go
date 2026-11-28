@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -55,6 +56,11 @@ type Engine struct {
 	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
 	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
 	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
+
+	lineVecs     sync.Map     // embedding model + entry text -> vector (memdedup.go)
+	lineVecCount atomic.Int64 // entries in lineVecs
+	tidyRetry    sync.Map     // project id -> no automatic memory tidy before (memtidy.go)
+	clock        func() time.Time
 
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
 	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)

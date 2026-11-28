@@ -277,6 +277,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		return ok(w, a.e.MemoryDelete(r.PathValue("id"), r.PathValue("path")))
 	})
+	a.memoryTidyRoutes(h) // memtidy.go
 	// scheduled runs
 	h("GET /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
 		xs, err := a.e.Schedules(r.PathValue("id"))

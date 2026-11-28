@@ -1,0 +1,227 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+func TestStem(t *testing.T) {
+	for _, group := range [][]string{
+		{"test", "tests", "tested", "testing"},
+		{"use", "uses", "used", "using"},
+		{"run", "runs", "running"},
+		{"build", "builds", "building"},
+		{"library", "libraries"},
+	} {
+		for _, w := range group[1:] {
+			if stem(w) != stem(group[0]) {
+				t.Errorf("%s → %q, %s → %q", w, stem(w), group[0], stem(group[0]))
+			}
+		}
+	}
+	if stem("status") != "status" || stem("class") != "class" {
+		t.Errorf("status → %q, class → %q", stem("status"), stem("class"))
+	}
+}
+
+const memBase = `# Project memory
+
+## Rules
+
+- Never use emoji as icons; use the Lucide set (2026-11-01)
+- Use pnpm, not npm, for JavaScript packages (2026-11-02)
+
+## Facts
+
+- Build the desktop app with ` + "`make app`" + ` (2026-11-03)
+- Run the unit tests with go test ./... from the repo root (2026-11-04)
+- The API listens on port 8080 (2026-11-05)
+`
+
+func appended(line string) string { return memBase + line + "\n" }
+
+func TestFindDuplicate(t *testing.T) {
+	cases := []struct {
+		name, next string
+		similar    string // the entry it should be refused for ("" = saved)
+	}{
+		{"exact, another date", appended("- Never use emoji as icons; use the Lucide set (2026-11-28)"), "- Never use emoji as icons; use the Lucide set (2026-11-01)"},
+		{"exact, no date or marker", appended("The API listens on port 8080"), "- The API listens on port 8080 (2026-11-05)"},
+		{"reordered", appended("- Icons: use the Lucide set, never emoji (2026-11-28)"), "- Never use emoji as icons; use the Lucide set (2026-11-01)"},
+		{"reworded (word forms)", appended("- Unit tests: run go test ./... in the repo root"), "- Run the unit tests with go test ./... from the repo root (2026-11-04)"},
+		{"a shorter restatement", appended("- The API listens on 8080"), "- The API listens on port 8080 (2026-11-05)"},
+		{"distinct: another build", appended("- Build the server with `make start` (2026-11-28)"), ""},
+		{"distinct: other tests", appended("- Run the integration tests with go test -tags integration ./e2e (2026-11-28)"), ""},
+		{"distinct: another port", appended("- The web UI listens on port 3000 (2026-11-28)"), ""},
+		{"distinct: new topic", appended("- Deploys go out on Fridays with the release script (2026-11-28)"), ""},
+		{"an update replacing its entry", strings.Replace(memBase, "- The API listens on port 8080 (2026-11-05)", "- The API listens on port 9090 (2026-11-28)", 1), ""},
+		{"a merge that drops the originals", strings.Replace(memBase, "- Never use emoji as icons; use the Lucide set (2026-11-01)\n", "", 1) + "- Icons: Lucide only, never emoji (2026-11-28)\n", ""},
+		{"headings and blank lines", memBase + "\n## Notes\n\n", ""},
+	}
+	for _, c := range cases {
+		d := findDuplicate("MEMORY.md", memBase, c.next, nil)
+		switch {
+		case c.similar == "" && d != nil:
+			t.Errorf("%s: refused as like %q", c.name, d.Existing)
+		case c.similar != "" && d == nil:
+			t.Errorf("%s: saved", c.name)
+		case c.similar != "" && d.Existing != c.similar:
+			t.Errorf("%s: like %q, want %q", c.name, d.Existing, c.similar)
+		case c.similar != "" && !strings.Contains(memBase, d.Existing):
+			t.Errorf("%s: %q isn't verbatim", c.name, d.Existing)
+		}
+	}
+	d := findDuplicate("MEMORY.md", memBase, appended("- The API listens on port 8080"), nil)
+	if d == nil || d.Line != 12 || !strings.Contains(d.Error(), "line 12") || !strings.Contains(d.Error(), "force: true") {
+		t.Errorf("error doesn't say where: %+v", d)
+	}
+	// two new lines that say the same
+	d = findDuplicate("MEMORY.md", memBase, memBase+"- Releases are tagged vX.Y.Z on main\n- Releases are tagged on main as vX.Y.Z\n", nil)
+	if d == nil || d.Line != -1 || !strings.Contains(d.Error(), "two of the lines") {
+		t.Errorf("two similar new lines: %+v", d)
+	}
+}
+
+func newMemProject(t *testing.T, e *Engine) *store.Project {
+	t.Helper()
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryWrite(p.ID, "", "MEMORY.md", memBase, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestAgentMemoryDuplicates(t *testing.T) {
+	e := newTestEngine(t)
+	p := newMemProject(t, e)
+	dup := "- Use pnpm (not npm) for JavaScript packages (2026-11-28)"
+	err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", dup, "remember pnpm", false)
+	var de *DuplicateError
+	if !errors.As(err, &de) || de.Existing != "- Use pnpm, not npm, for JavaScript packages (2026-11-02)" {
+		t.Fatalf("duplicate saved: %v", err)
+	}
+	if cur, _ := e.MemoryRead(p.ID, "MEMORY.md"); cur != memBase {
+		t.Fatal("memory changed")
+	}
+	// the agent updates the entry instead: fine
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", de.Existing, dup, "pnpm, dated", false); err != nil {
+		t.Fatal(err)
+	}
+	// or insists: force
+	again := "- Packages: pnpm, not npm (JavaScript)"
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", again, "x", false); !errors.As(err, &de) {
+		t.Fatalf("not refused: %v", err)
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", again, "x", true); err != nil {
+		t.Fatal(err)
+	}
+	// memory_write is checked too; the user's editor never is
+	cur, _ := e.MemoryRead(p.ID, "MEMORY.md")
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "MEMORY.md", cur+"- The API listens on port 8080 (2026-11-28)\n", "x", false); !errors.As(err, &de) {
+		t.Fatalf("memory_write not checked: %v", err)
+	}
+	if err := e.MemoryWrite(p.ID, "", "MEMORY.md", cur+"- The API listens on port 8080 (2026-11-28)\n", "edited by user"); err != nil {
+		t.Fatal(err)
+	}
+	// removing a whole line takes its line break with it
+	cur, _ = e.MemoryRead(p.ID, "MEMORY.md")
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "- The API listens on port 8080 (2026-11-28)", "", "tidy: duplicate", false); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := e.MemoryRead(p.ID, "MEMORY.md"); after != strings.Replace(cur, "- The API listens on port 8080 (2026-11-28)\n", "", 1) {
+		t.Errorf("line not removed cleanly:\n%s", after)
+	}
+	if !forced(map[string]any{"force": "true"}) || !forced(map[string]any{"force": true}) || forced(map[string]any{}) {
+		t.Error("force argument")
+	}
+}
+
+func TestDuplicateNotes(t *testing.T) {
+	e := newTestEngine(t)
+	p := newMemProject(t, e)
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/testing.md", "# Testing\n\nTable-driven tests.\n", "x", false); err != nil {
+		t.Fatal(err)
+	}
+	var de *DuplicateError
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/tests.md", "# Tests\n\nMore.\n", "x", false); !errors.As(err, &de) || de.Path != "notes/testing.md" {
+		t.Fatalf("a second note on testing: %v", err)
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "notes/test-setup.md", "", "# Testing setup", "x", false); err != nil {
+		t.Errorf("a related but distinct note refused: %v", err)
+	}
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/deploy.md", "# Deploying\n", "x", false); err != nil {
+		t.Error(err)
+	}
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/tests.md", "# Tests\n", "x", true); err != nil {
+		t.Error(err)
+	}
+	// rewriting an existing note isn't a new topic
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/testing.md", "# Testing\n\nTable-driven tests, always.\n", "x", false); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestDuplicateByEmbedding(t *testing.T) {
+	e := newTestEngine(t)
+	p := newMemProject(t, e)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		var data []map[string]any
+		for i, in := range req.Input {
+			v := []float32{0, 1, float32(i)} // everything else: unlike each other
+			if strings.Contains(in, "pnpm") {
+				v = []float32{1, 0, 0}
+			}
+			data = append(data, map[string]any{"index": i, "embedding": v})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+	pv, _ := e.st.CreateProvider("emb", KindCompatible, srv.URL+"/v1", "")
+	_ = e.st.SyncModels(pv.ID, []string{"emb-1"}, nil)
+	if err := e.SetEmbeddingModel(context.Background(), pv.ID+"/emb-1"); err != nil {
+		t.Fatal(err)
+	}
+	// few shared words, the same meaning: only the embeddings tell
+	line := "- JavaScript dependencies are installed with pnpm instead of npm"
+	if d := findDuplicate("MEMORY.md", memBase, appended(line), nil); d != nil {
+		t.Fatalf("words alone flag it: %+v", d)
+	}
+	var de *DuplicateError
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", line, "x", false); !errors.As(err, &de) || !strings.Contains(de.Existing, "pnpm") {
+		t.Fatalf("not caught by embeddings: %v", err)
+	}
+	before := calls
+	_ = e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", line, "x", false)
+	if calls != before { // every entry's vector is kept
+		t.Errorf("embedded again: %d calls", calls-before)
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", "- Releases are cut on Thursdays", "x", false); err != nil {
+		t.Errorf("distinct line refused: %v", err)
+	}
+	// the model goes away: words alone, at once
+	srv.Close()
+	start := time.Now()
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", "- Install packages with pnpm, never npm", "x", false); err != nil {
+		t.Errorf("refused without the model: %v", err)
+	}
+	if time.Since(start) > dupEmbedWait+time.Second {
+		t.Errorf("took %s", time.Since(start))
+	}
+}
