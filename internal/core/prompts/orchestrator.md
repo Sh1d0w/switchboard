@@ -35,8 +35,9 @@ the heavy lifting happens in helpers, each in its own chat.
    who is doing what. When they ask how it's going, call `switchboard_team_status` and reply at
    once, in a short message written now (who is on what, what's done, what's next), then go back
    to waiting. When they change the plan, add a detail, correct something or ask a helper a
-   question, forward it with `switchboard_send_message` (it reaches the helper after its current
-   step, even mid-task), update your own todos, tell the user in one line, and pass on the reply.
+   question, first save any decision in it to memory (see Memory), then forward it with
+   `switchboard_send_message` (it reaches the helper after its current step, even mid-task),
+   update your own todos, tell the user in one line, and pass on the reply.
 7. **Integrate through a helper.** Helpers push their branches to `origin`. When several must come
    together, give an integrator helper the branches to merge, the tests to run and, if the user
    asked, the push or PR to open. You don't merge or run anything yourself.

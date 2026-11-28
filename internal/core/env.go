@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -438,7 +439,7 @@ func (e *Engine) ensureMemory(projectID string) error {
 	if err := os.MkdirAll(filepath.Join(d, "notes"), 0o700); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte("# Project memory\n\nStanding facts about this project. Agents keep this short and current.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte(memoryTemplate), 0o644)
 	if _, err := git(d, "init", "-q", "-b", "main"); err != nil {
 		return err
 	}
@@ -479,10 +480,47 @@ func (e *Engine) MemoryRead(projectID, rel string) (string, error) {
 	return string(b), err
 }
 
+// memoryTemplate starts a project's MEMORY.md: rules (the user's decisions, which every agent
+// follows) and facts, one line each; agents keep both current.
+const memoryTemplate = "# Project memory\n\nIn every agent's context. One line per entry, dated; detail in notes/<topic>.md.\n\n" +
+	"## Rules\n\nThe user's decisions about the project and how to work on it. Follow them.\n\n" +
+	"## Facts\n\nHow to build and test, gotchas, architectural decisions and why.\n"
+
 func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) error {
 	l := e.lock("memory:" + projectID) // parallel helpers would collide on git's index.lock
 	l.Lock()
 	defer l.Unlock()
+	return e.memoryWriteLocked(projectID, threadID, rel, content, reason)
+}
+
+// MemoryEdit changes one memory file in place under the memory lock, so agents saving at
+// the same time never overwrite each other's entries: old (which must occur exactly once)
+// becomes new, or with old empty, new is appended as a line (creating the file).
+func (e *Engine) MemoryEdit(projectID, threadID, rel, old, new, reason string) error {
+	l := e.lock("memory:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	cur, err := e.MemoryRead(projectID, rel)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	switch n := strings.Count(cur, old); {
+	case old == "":
+		if cur != "" && !strings.HasSuffix(cur, "\n") {
+			cur += "\n"
+		}
+		cur += strings.TrimRight(new, "\n") + "\n"
+	case n == 0:
+		return fmt.Errorf("the text to replace isn't in %s (read it again: it may have changed)", rel)
+	case n > 1:
+		return fmt.Errorf("the text to replace occurs %d times in %s: include more of the surrounding text", n, rel)
+	default:
+		cur = strings.Replace(cur, old, new, 1)
+	}
+	return e.memoryWriteLocked(projectID, threadID, rel, cur, reason)
+}
+
+func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason string) error {
 	if err := e.ensureMemory(projectID); err != nil {
 		return err
 	}
