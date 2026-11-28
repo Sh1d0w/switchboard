@@ -832,7 +832,7 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 | --- | --- | --- |
 | `GET` | `/machine/v1/binary` | Download the control plane's own binary |
 | `POST` | `/machine/v1/hello` | Register on connect: report host facts and build |
-| `POST` | `/machine/v1/poll` | Long poll: report running chats, receive commands |
+| `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`, and `old_runner`: those whose container runs an older runner), receive commands |
 | `POST` | `/machine/v1/results/{id}` | Return a command's result |
 | `POST` | `/machine/v1/t/{tid}/call` | Forward a chat runner's control call |
 | `GET` | `/machine/v1/t/{tid}/attachments/{sha}` | Stream a file the user sent the chat |
