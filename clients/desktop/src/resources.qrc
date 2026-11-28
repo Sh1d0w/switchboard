@@ -53,6 +53,10 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>RichMessage.qml</file>
+        <file>CodeBlock.qml</file>
+        <file>CopyButton.qml</file>
+        <file>CodeState.qml</file>
         <file>RoundedImage.qml</file>
         <file>FileChip.qml</file>
         <file>AttachButton.qml</file>
