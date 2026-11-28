@@ -269,7 +269,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### TRANS-011 · A helper's files in the main chat
 
 - **Behaviour:** Screenshots and other files a helper attaches also appear in the main chat (the top-level chat it belongs to), under the helper's name: "Screenshots from <helper>" over a grid of pictures (tap for full size) and file cards; the heading opens the helper's chat. The helper is told so and names them in its report; the coordinator points to them.
-- **Acceptance:** a helper's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one helper share a row, live and after a reload; the files stay while the main chat refers to them, even after the helper is deleted.
+- **Acceptance:** a helper's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one helper share a row (live, a step streamed between two files can split them, which a reload merges); the files stay while the main chat refers to them, even after the helper is deleted.
 - **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (with `from`); tools: `attach`.
 - **Desktop:** the main chat's transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`▣ attached … by <helper>`)
@@ -851,7 +851,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### BACK-002 · Restore
 
-- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused. The restored server has a new instance id: on a Docker it shares with the original (a test restore), it never stops, removes, reuses or prunes the original's containers and project images; its own container of a chat is named `sb-<chat>-<suffix>` when the original's has `sb-<chat>`.
+- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused. The restored server has a new instance id: on a Docker it shares with the original (a test restore), it never stops, removes or reuses the original's containers, and prunes only project images it built itself; its own container of a chat is named `sb-<chat>-<suffix>` when the original's has `sb-<chat>` (and the other way round when the original starts a chat second). The two may run on the same project image tag when their bootstrap is the same (same contents); if the original prunes it, the restored server builds it again when it next needs it.
 - **Acceptance:** a restored server shows the same projects, chats and secrets; started beside the original on one Docker, the original's containers keep running.
 - **Desktop:** first-run screen → Restore from a backup; Settings → Backups on an empty server.
 - **Parity:** Desktop ✅ · Android n/a · sbctl n/a (switchboardd restore)

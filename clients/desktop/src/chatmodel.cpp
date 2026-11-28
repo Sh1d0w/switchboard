@@ -591,7 +591,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
     } else if (type == "media" && !text("from").isEmpty()) {
         // a helper's file, shown in the main chat too: one row per run of files from the same
-        // helper, attributed to it (a replay groups them the same way: the events are stored)
+        // helper, attributed to it (adjacent rows only: a streamed step between two files splits
+        // them live, which a reload may merge)
         const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
                                {"size", p.value("size")}, {"caption", text("caption")}};
         if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {

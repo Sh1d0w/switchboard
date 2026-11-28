@@ -689,7 +689,9 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
 	// this server's container only, and a name another server's doesn't have (containers.go)
-	removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work)
+	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+		return err
+	}
 	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel())
 	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
 		return err
@@ -734,7 +736,7 @@ func (e *Engine) StopContainer(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
 		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
-		removeChatContainer(context.Background(), threadID, e.hostLabel(), filepath.Join(e.threadDir(threadID), "work"))
+		_ = removeChatContainer(context.Background(), threadID, e.hostLabel(), filepath.Join(e.threadDir(threadID), "work"))
 	}
 	e.dropRuntime(threadID)
 	_ = e.st.RequeueMail(threadID)
