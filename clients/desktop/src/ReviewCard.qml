@@ -55,9 +55,14 @@ Item {
         TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: chip.open() }
         Keys.onReturnPressed: chip.open()
         Keys.onSpacePressed: chip.open()
-        ToolTip.visible: ch.hovered
-        ToolTip.delay: 500
-        ToolTip.text: qsTr("Open %1 at %2 in Changes").arg(at.path).arg(Review.lineLabel(at))
+        // (a file name from the repository: shown as plain text, whatever it holds)
+        ToolTip {
+            id: tt
+            visible: ch.hovered
+            delay: 500
+            text: qsTr("Open %1 at %2 in Changes").arg(chip.at.path).arg(Review.lineLabel(chip.at))
+            contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: Ui.strong }
+        }
     }
 
     // ---- a review ----

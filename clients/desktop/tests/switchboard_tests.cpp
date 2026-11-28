@@ -27,6 +27,9 @@
 #include <QJSValue>
 #include <QQmlContext>
 #include <QQmlExpression>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -288,13 +291,15 @@ private slots:
         QCOMPARE(r[11].kind, QString("meta"));
         QVERIFY(!m.commentable(0) && m.commentable(1) && !m.commentable(11));
         // each side as one piece of code (for syntax colours), and where each row is in it
-        QCOMPARE(m.sideText("old"), QString("ctx1\nold2\nold3\nctx4\nc20\nc21"));
-        QCOMPARE(m.sideText("new"), QString("ctx1\nnew2\nnew3\nctx4\nc20\nn21\nc21"));
+        QCOMPARE(m.sideHunks("old"), QStringList({"ctx1\nold2\nold3\nctx4", "c20\nc21"}));
+        QCOMPARE(m.sideHunks("new"), QStringList({"ctx1\nnew2\nnew3\nctx4", "c20\nn21\nc21"}));
+        QCOMPARE(r[2].hunk, 0);
         QCOMPARE(r[2].oldIndex, 1);
         QCOMPARE(r[2].newIndex, -1);
-        QCOMPARE(r[9].newIndex, 5);
-        QCOMPARE(r[10].oldIndex, 5);
-        QCOMPARE(r[10].newIndex, 6);
+        QCOMPARE(r[9].hunk, 1);
+        QCOMPARE(r[9].newIndex, 1);
+        QCOMPARE(r[10].oldIndex, 1);
+        QCOMPARE(r[10].newIndex, 2);
 
         // a range ending on added lines: the new side, deleted lines left out
         QVariantMap a = m.anchor(1, 5);
@@ -325,6 +330,23 @@ private slots:
         m.setPatch(""); // a binary file
         QCOMPARE(m.rows().size(), 0);
         QVERIFY(m.anchor(0, 3).isEmpty());
+    }
+
+    // The server follows review comments by the same line numbers (internal/core patchSides):
+    // one fixture, read by both.
+    void diffModelMatchesTheServersFixture() {
+        QFile f(QStringLiteral(REPO_ROOT "/internal/core/testdata/diff-lines.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject fx = QJsonDocument::fromJson(f.readAll()).object();
+        const QVector<DiffModel::Row> rows = DiffModel::parse(fx.value("patch").toString());
+        QList<QJsonArray> code;
+        for (const auto &r : rows)
+            if (r.kind == "ctx" || r.kind == "add" || r.kind == "del")
+                code.append(QJsonArray{r.oldLine, r.newLine, r.text});
+        const QJsonArray want = fx.value("rows").toArray();
+        QCOMPARE(code.size(), want.size());
+        for (int i = 0; i < want.size(); ++i)
+            QCOMPARE(code[i], want[i].toArray());
     }
 
     // A review is a user row that carries its comments; the agent's answers are their own rows.
@@ -398,6 +420,7 @@ private slots:
 
         // the keyboard: cursor to "one", select down to "-two", comment
         dv->setProperty("cursor", -1);
+        QTRY_VERIFY(dv->property("keysHere").toBool()); // the keys are the diff's again
         QTest::keyClick(&view, Qt::Key_Down);
         QCOMPARE(dv->property("cursor").toInt(), 1);
         QTest::keyClick(&view, Qt::Key_Down, Qt::ShiftModifier);
@@ -407,6 +430,31 @@ private slots:
         QCOMPARE(composer().value("line_start").toInt(), 1);
         QCOMPARE(composer().value("line_end").toInt(), 2);
         QCOMPARE(composer().value("snippet").toString(), QString("one\ntwo"));
+
+        // typing in the box: the diff's letter keys (J, N, C…) stay out of it
+        const int cursorBefore = dv->property("cursor").toInt();
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        for (char k : QByteArray("jnpc"))
+            QTest::keyClick(&view, k);
+        QCOMPARE(dv->property("cursor").toInt(), cursorBefore);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+
+        // each file keeps its own box: away and back, the text is still there
+        dv->setProperty("file", QVariantMap{{"path", "b.go"}, {"patch", "@@ -1 +1 @@\n-x\n+y"}});
+        QTRY_VERIFY(composer().isEmpty());
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(composer().value("text").toString(), QString("jnpc"));
+        QVERIFY(dv->property("composerRow").toInt() >= 0);
+
+        // the branch moves and the box's lines changed: it waits at the end, text kept
+        dv->setProperty("commit", QString(40, 'b'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,3 @@\n uno\n-dos\n+DOS\n three"}});
+        QTRY_COMPARE(dv->property("composerRow").toInt(), -1);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+        // ... but a box whose code is still there follows the branch to the new tip
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_VERIFY(dv->property("composerRow").toInt() >= 0);
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'b'));
     }
 
     // A thread's reply box: clicked open, typed into, and it keeps focus and text while the

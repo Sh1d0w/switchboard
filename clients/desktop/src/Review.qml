@@ -3,8 +3,9 @@ import QtQuick
 
 // The open chat's code review: its comments on the diff (drafts too, kept on the server, so
 // they survive closing the panel or switching chats) and what the review UI remembers per
-// chat while the app runs: the open comment box and its text, which threads are open, the
-// overall message and where each file's diff was scrolled to.
+// chat while the app runs: each file's open comment box and its text, which threads are
+// open, the overall message, the permission chips of each box and where each file's diff was
+// scrolled to.
 //   Review.comments, Review.drafts, Review.addDraft(...), Review.reveal(...)
 Item {
     id: rv
@@ -15,15 +16,18 @@ Item {
     property int gen: 0
 
     // ---- remembered per chat (swapped when the open chat changes) ----
-    property var composer: null      // the open comment box: {repo, path, side, line_start, line_end, commit, snippet, text}
+    // each file's open comment box ("repo|path" -> {repo, path, side, line_start, line_end,
+    // commit, snippet, text, fresh}): one per file, so opening one elsewhere loses nothing
+    property var composers: ({})
     property var expanded: ({})      // comment id -> open (true) / folded (false), where the user chose
     property var outdatedOpen: ({})  // "repo|path" -> the file's "Outdated comments" section is open
     property var scroll: ({})        // "repo|path" -> {old, new, offset}: the diff's top line
     property string overall: ""      // the review's overall message
     property var notes: ({})         // "reply:<id>" / "edit:<id>" -> text being written in a thread
-    property bool grantPush: false
-    property bool grantPR: false
-    property int rev: 0              // bumped when expanded / outdatedOpen change (they're plain maps)
+    // the permission chips of each box ("review", "composer:repo|path", "reply:<id>" ->
+    // {push, pr}): what one box allows, another doesn't
+    property var grants: ({})
+    property int rev: 0              // bumped when the plain maps above change
     property var perChat: ({})
     property string shownTid: ""
 
@@ -39,17 +43,16 @@ Item {
 
     onTidChanged: {
         if (shownTid !== "")
-            perChat[shownTid] = { composer: composer, expanded: expanded, outdatedOpen: outdatedOpen, scroll: scroll,
-                                  overall: overall, notes: notes, grantPush: grantPush, grantPR: grantPR }
+            perChat[shownTid] = { composers: composers, expanded: expanded, outdatedOpen: outdatedOpen, scroll: scroll,
+                                  overall: overall, notes: notes, grants: grants }
         const s = perChat[tid] || {}
-        composer = s.composer || null
+        composers = s.composers || ({})
         expanded = s.expanded || ({})
         outdatedOpen = s.outdatedOpen || ({})
         scroll = s.scroll || ({})
         overall = s.overall || ""
         notes = s.notes || ({})
-        grantPush = !!s.grantPush
-        grantPR = !!s.grantPR
+        grants = s.grants || ({})
         shownTid = tid
         comments = []
         rev++
@@ -118,18 +121,55 @@ Item {
         return new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat)
     }
 
-    // ---- the comment box ----
+    // ---- permission chips, per box ----
+    function grantOf(key) { return grants[key] || { push: false, pr: false } }
+    function setGrant(key, push, pr) { grants[key] = { push: push, pr: pr }; rev++ }
+    function takeGrant(key) { const g = grantOf(key); delete grants[key]; rev++; return g }
+
+    // ---- the comment boxes (one per file) ----
+    function composerFor(repo, path) { return composers[repo + "|" + path] || null }
     function openComposer(repo, path, commit, anchor) {
         if (!anchor || !anchor.side) return
-        const keep = composer && composer.repo === repo && composer.path === path ? composer.text : ""
-        composer = { repo: repo, path: path, commit: commit, side: anchor.side, line_start: anchor.line_start,
-                     line_end: anchor.line_end, snippet: anchor.snippet, text: keep, fresh: true }
+        const key = repo + "|" + path, old = composers[key]
+        const next = Object.assign({}, composers)
+        next[key] = { repo: repo, path: path, commit: commit, side: anchor.side, line_start: anchor.line_start,
+                      line_end: anchor.line_end, snippet: anchor.snippet, text: old ? old.text : "", fresh: true }
+        composers = next
     }
-    function closeComposer() { composer = null }
-    function composerInput(text) {
-        const c = composer
+    function closeComposer(repo, path) {
+        const next = Object.assign({}, composers)
+        delete next[repo + "|" + path]
+        composers = next
+        delete grants["composer:" + repo + "|" + path]
+        rev++
+    }
+    // the code a comment keeps, under the server's 8 KB (whole lines; a few chars per byte)
+    function cutSnippet(s) {
+        if (s.length <= 2600) return s
+        const lines = s.split("\n"), out = []
+        let n = 0
+        for (const l of lines) {
+            if (n + l.length + 1 > 2600) break
+            out.push(l); n += l.length + 1
+        }
+        return out.length ? out.join("\n") : s.slice(0, 2600)
+    }
+    function composerInput(c, text) {
         return { repo: c.repo, path: c.path, side: c.side, line_start: c.line_start, line_end: c.line_end,
-                 commit: c.commit, snippet: c.snippet, body: text }
+                 commit: c.commit, snippet: cutSnippet(c.snippet || ""), body: text }
+    }
+    // What the user wrote and hasn't added yet: open boxes with text (any file) and draft
+    // edits not saved. Send review asks before leaving them behind.
+    function unfinished() {
+        const out = []
+        for (const k in composers)
+            if ((composers[k].text || "").trim() !== "") out.push(composers[k].path.split("/").pop() + ":" + composers[k].line_end)
+        for (const k in notes)
+            if (k.startsWith("edit:")) {
+                const c = comments.find(x => "edit:" + x.id === k)
+                if (c && (notes[k] || "").trim() !== (c.body || "").trim()) out.push(shortRef(c))
+            }
+        return out
     }
 
     // ---- actions (done(error) once the server answered) ----
@@ -141,21 +181,22 @@ Item {
             if (done) done(err || "", data)
         })
     }
-    function grant() { return { push: grantPush, pr: grantPR } }
-    function addDraft(text, done) {
-        call("POST", "/comments", composerInput(text), (err) => { if (!err) closeComposer(); if (done) done(err) })
+    function addDraft(c, text, done) {
+        call("POST", "/comments", composerInput(c, text), (err) => { if (!err) closeComposer(c.repo, c.path); if (done) done(err) })
     }
-    function sendNow(text, done) {
-        call("POST", "", { body: "", grant: grant(), drafts: false, comments: [composerInput(text)] }, (err) => {
-            if (!err) { closeComposer(); grantPush = false; grantPR = false; backend.toast(qsTr("Comment sent to the agent")) }
+    function sendNow(c, text, done) {
+        const key = "composer:" + c.repo + "|" + c.path
+        call("POST", "", { body: "", grant: grantOf(key), drafts: false, comments: [composerInput(c, text)] }, (err) => {
+            if (!err) { closeComposer(c.repo, c.path); backend.toast(qsTr("Comment sent to the agent")) }
             if (done) done(err)
         })
     }
     function sendReview(done) {
         const n = drafts.length
-        call("POST", "", { body: overall, grant: grant(), drafts: true, comments: [] }, (err) => {
+        call("POST", "", { body: overall, grant: grantOf("review"), drafts: true, comments: [] }, (err) => {
             if (!err) {
-                overall = ""; grantPush = false; grantPR = false
+                overall = ""
+                takeGrant("review")
                 backend.toast(n === 1 ? qsTr("Review sent: 1 comment") : qsTr("Review sent: %1 comments").arg(n))
             }
             if (done) done(err)
@@ -170,8 +211,8 @@ Item {
         call("PATCH", "/comments/" + id, { state: state }, done)
     }
     function reply(id, body, done) {
-        call("POST", "/comments/" + id + "/replies", { body: body, grant: grant() }, (err) => {
-            if (!err) { grantPush = false; grantPR = false }
+        call("POST", "/comments/" + id + "/replies", { body: body, grant: grantOf("reply:" + id) }, (err) => {
+            if (!err) takeGrant("reply:" + id)
             if (done) done(err)
         })
     }

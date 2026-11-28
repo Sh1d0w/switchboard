@@ -80,12 +80,21 @@ Item {
                     tip: qsTr("Edit")
                     onClicked: { Review.openNote("edit:" + th.comment.id, th.comment.body); editArea.forceActiveFocus() }
                 }
-                IconButton {
+                IconButton { // two clicks: the first arms it (a double click doesn't count)
+                    id: del
                     visible: th.draft
+                    property bool armed: false
+                    property double armedAt: 0
                     icon: "trash-2"; iconSize: 14
+                    tint: armed ? Ui.bad : Ui.text
                     hoverTint: Ui.bad
-                    tip: qsTr("Delete this draft")
-                    onClicked: Review.deleteDraft(th.comment.id)
+                    active: armed
+                    tip: armed ? qsTr("Click again to delete this draft") : qsTr("Delete this draft")
+                    onClicked: {
+                        if (!armed) { armed = true; armedAt = Date.now(); disarm.restart() }
+                        else if (Date.now() - armedAt >= 500) { armed = false; Review.deleteDraft(th.comment.id) }
+                    }
+                    Timer { id: disarm; interval: 3500; onTriggered: del.armed = false }
                 }
                 IconButton {
                     visible: !th.draft
@@ -295,7 +304,7 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    ReviewGrants { text: replyArea.text }
+                    ReviewGrants { text: replyArea.text; key: "reply:" + th.comment.id }
                     Item { Layout.fillWidth: true }
                     KeyCap { text: "Ctrl+Enter"; tint: Ui.muted; pixelSize: Ui.fontSmall - 1; opacity: 0.7 }
                     PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; implicitHeight: 28; onClicked: Review.closeNote("reply:" + th.comment.id) }

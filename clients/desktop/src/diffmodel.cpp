@@ -36,8 +36,13 @@ QVector<DiffModel::Row> DiffModel::parse(const QString &patch) {
         else if (c == '\\')
             out.append({QStringLiteral("meta"), l.mid(2), 0, 0});
     }
-    int oi = 0, ni = 0;
+    int h = -1, oi = 0, ni = 0;
     for (Row &r : out) {
+        if (r.kind == "hunk") {
+            ++h;
+            oi = ni = 0;
+        }
+        r.hunk = h;
         if (r.kind == "ctx" || r.kind == "del")
             r.oldIndex = oi++;
         if (r.kind == "ctx" || r.kind == "add")
@@ -46,12 +51,18 @@ QVector<DiffModel::Row> DiffModel::parse(const QString &patch) {
     return out;
 }
 
-QString DiffModel::sideText(const QString &side) const {
-    QStringList lines;
-    for (const Row &r : m_rows)
-        if (side == "old" ? r.oldIndex >= 0 : r.newIndex >= 0)
-            lines << r.text;
-    return lines.join('\n');
+QStringList DiffModel::sideHunks(const QString &side) const {
+    QList<QStringList> hunks;
+    for (const Row &r : m_rows) {
+        if (r.kind == "hunk")
+            hunks.append(QStringList());
+        else if (!hunks.isEmpty() && (side == "old" ? r.oldIndex >= 0 : r.newIndex >= 0))
+            hunks.last() << r.text;
+    }
+    QStringList out;
+    for (const QStringList &h : hunks)
+        out << h.join('\n');
+    return out;
 }
 
 void DiffModel::setPatch(const QString &patch) {
@@ -64,7 +75,7 @@ void DiffModel::setPatch(const QString &patch) {
     m_variant.reserve(m_rows.size());
     for (const Row &r : m_rows)
         m_variant.append(QVariantMap{{"kind", r.kind}, {"text", r.text}, {"old", r.oldLine}, {"new", r.newLine},
-                                    {"oi", r.oldIndex}, {"ni", r.newIndex}});
+                                    {"h", r.hunk}, {"oi", r.oldIndex}, {"ni", r.newIndex}});
     emit rowsChanged();
 }
 
