@@ -1,10 +1,13 @@
 import QtQuick
 import QtQuick.Controls
 
-// A quiet text-glyph button with a hover wash and tooltip.
+// A quiet icon button with a hover wash and tooltip.
+//   IconButton { icon: "settings"; tip: qsTr("Settings") }
 Item {
     id: btn
-    property string glyph: ""
+    property string icon: ""   // a name from the bundled set (see Icon.qml)
+    property int iconSize: 16
+    property string glyph: ""  // deprecated: being replaced by icon
     property string tip: ""
     property color tint: Ui.text
     property bool active: false
@@ -18,7 +21,15 @@ Item {
         color: btn.active ? Ui.accentSoft : hover.hovered ? Ui.selection : "transparent"
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
+    Icon {
+        anchors.centerIn: parent
+        visible: btn.icon !== ""
+        name: btn.icon
+        size: btn.iconSize
+        color: btn.active ? Ui.accent : hover.hovered ? Ui.strong : btn.tint
+    }
     Text {
+        visible: btn.icon === ""
         textFormat: Text.PlainText
         anchors.centerIn: parent
         text: btn.glyph

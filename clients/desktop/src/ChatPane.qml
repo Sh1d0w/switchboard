@@ -25,6 +25,20 @@ Rectangle {
     property bool grantPush: false
     property bool grantPR: false
     function resetGrants() { grantPush = false; grantPR = false }
+
+    // Marking a helper done archives it and frees its container and files. Uncommitted work
+    // would be lost, so the server refuses and lists it; the user can then discard it.
+    property var doneBlock: null // {id, title, uncommitted: [{repo, files}]}
+    property string doneErr: ""
+    function markDone(id, title, discard) {
+        doneErr = ""
+        backend.request("POST", "/threads/" + id + "/done" + (discard ? "?discard=1" : ""), null, (e, r) => {
+            if (!e) { pane.doneBlock = null; return }
+            if (r && r.uncommitted) pane.doneBlock = { id: id, title: title, uncommitted: r.uncommitted }
+            else pane.doneErr = e
+        })
+    }
+    Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
     Connections { target: backend; function onThreadSelected() { pane.resetGrants() } }
 
     ColumnLayout {
@@ -108,25 +122,94 @@ Rectangle {
                     ToolTip.text: qsTr("Switch model (Ctrl+K)")
                     ToolTip.delay: 500
                 }
+                PrimaryButton {
+                    visible: pane.isHelper && !pane.working && !pane.t.done
+                    text: qsTr("✓ Mark done")
+                    quiet: true
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Archive this helper and free its container and files. Its transcript, artifacts and committed branch stay.")
+                    onClicked: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
+                }
                 IconButton {
-                    glyph: "■"
+                    icon: "square"
                     tint: Ui.bad
                     tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
                 IconButton {
-                    glyph: "◫"
+                    icon: "panel-right"
                     active: pane.inspectorOpen
                     tip: qsTr("Changes, artifacts and memory (Ctrl+B)")
                     onClicked: pane.toggleInspector()
                 }
-                IconButton { glyph: "⚙"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
+                IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
-        TodoBar { Layout.fillWidth: true }
+        // ---- uncommitted work stops "done" ----
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 10
+            visible: pane.doneBlock !== null || pane.doneErr !== ""
+            implicitHeight: visible ? dcol.implicitHeight + 24 : 0
+            radius: 12
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5)
+            ColumnLayout {
+                id: dcol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: pane.doneBlock ? qsTr("%1 has work that isn't committed. Marking it done deletes its workspace, so this would be lost:").arg(pane.doneBlock.title)
+                                         : pane.doneErr
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                }
+                Repeater {
+                    model: pane.doneBlock ? pane.doneBlock.uncommitted : []
+                    delegate: Text {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        text: modelData.repo + ":  " + (modelData.files || []).join("  ")
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall
+                        font.family: Ui.mono
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    visible: pane.doneBlock !== null
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("Ask the helper to commit it, or discard it.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                    PrimaryButton { text: qsTr("Keep it"); quiet: true; onClicked: pane.doneBlock = null }
+                    ConfirmButton {
+                        text: qsTr("Discard and mark done")
+                        confirmText: qsTr("Discard for good?")
+                        onConfirmed: pane.markDone(pane.doneBlock.id, pane.doneBlock.title, true)
+                    }
+                }
+                PrimaryButton { visible: pane.doneBlock === null; text: qsTr("Dismiss"); quiet: true; onClicked: pane.doneErr = "" }
+            }
+        }
 
         // ---- transcript ----
         ListView {
@@ -155,13 +238,15 @@ Rectangle {
             }
             delegate: MessageDelegate {
                 columnWidth: 760
+                working: pane.working
                 onOpenThread: (id) => backend.selectThread(id)
+                onMarkDone: (id, title) => pane.markDone(id, title, false)
                 onOpenImage: (url) => pane.openImage(url)
             }
-            footer: WorkingIndicator {
+            footer: WorkingIndicator { // until the agent's first step shows in its own row
                 width: list.width
                 columnWidth: 760
-                active: pane.working
+                active: pane.working && !backend.chat.tailWorking
             }
 
             // jump-to-latest pill
@@ -372,6 +457,18 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // The plan floats at the transcript's top right: beside the text when there's room,
+    // a pill that opens over it when there isn't.
+    TodoPanel {
+        z: 2
+        anchors.top: parent.top
+        anchors.topMargin: 72
+        anchors.right: parent.right
+        anchors.rightMargin: 22 // clear of the scrollbar
+        roomy: (list.width - Math.min(760, list.width - 48)) / 2 >= 300 + 34
+        maxHeight: Math.max(160, list.height - 70)
     }
 
     Connections {

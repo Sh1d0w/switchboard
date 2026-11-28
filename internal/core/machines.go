@@ -34,7 +34,7 @@ const (
 // MachineCommand is work for a machine.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | forget | config | memory | policy
+	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
 	seq     int64           // order of sending
@@ -43,8 +43,9 @@ type MachineCommand struct {
 var commandSeq atomic.Int64
 
 type commandResult struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"` // a query's answer (usage)
 }
 
 // machineConn is what the control plane knows of a connected machine.
@@ -145,9 +146,15 @@ func (c *machineConn) take() []MachineCommand {
 // machine that goes offline fails its waiters. A command lost on the way heals with the
 // machine's next poll (reconcileMachine).
 func (e *Engine) command(ctx context.Context, machineID, typ string, payload any) error {
+	_, err := e.commandData(ctx, machineID, typ, payload)
+	return err
+}
+
+// commandData is command, returning what the machine answered.
+func (e *Engine) commandData(ctx context.Context, machineID, typ string, payload any) (json.RawMessage, error) {
 	b, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
@@ -170,7 +177,7 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 	default:
 	}
 	if ctx == nil {
-		return nil
+		return nil, nil
 	}
 	defer func() {
 		c.mu.Lock()
@@ -185,15 +192,15 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 		select {
 		case r := <-wait:
 			if !r.OK {
-				return errors.New(r.Error)
+				return nil, errors.New(r.Error)
 			}
-			return nil
+			return r.Data, nil
 		case <-tick.C:
 			if !c.online() {
-				return fmt.Errorf("the machine went offline")
+				return nil, fmt.Errorf("the machine went offline")
 			}
 		case <-ctx.Done():
-			return fmt.Errorf("the machine didn't answer: %w", ctx.Err())
+			return nil, fmt.Errorf("the machine didn't answer: %w", ctx.Err())
 		}
 	}
 }

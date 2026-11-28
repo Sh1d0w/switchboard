@@ -47,6 +47,7 @@ type Engine struct {
 	instance   string // this control plane (labels its containers; DataDir/instance)
 
 	machineConns sync.Map // machine id -> *machineConn
+	usageReads   sync.Map // machine id -> *usageRead (hostusage.go)
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
