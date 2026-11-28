@@ -26,6 +26,27 @@ func (s *Store) PutUpload(threadID, sha, name string) error {
 	return err
 }
 
+// PutBlobUpload records a blob and its upload to a chat in one transaction: something
+// deleting the same bytes elsewhere never sees the blob without the upload that keeps it.
+func (s *Store) PutBlobUpload(b *Blob, threadID, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO blobs(sha,mime,size,name,project_id,created) VALUES(?,?,?,?,?,?)`, b.SHA, b.Mime, b.Size, b.Name, b.ProjectID, now()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO uploads(thread_id,sha,name,created) VALUES(?,?,?,?)
+		ON CONFLICT(thread_id,sha) DO UPDATE SET created=excluded.created, name=excluded.name WHERE sent=0`,
+		threadID, b.SHA, name, now()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Uploaded tells whether the file was uploaded to this chat (sent or not).
 func (s *Store) Uploaded(threadID, sha string) bool {
 	var one int
