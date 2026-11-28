@@ -1,0 +1,241 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Restoring a backup into a new, empty server: where the backups are and the key, pick
+// one, then follow it while the server restores it and restarts with it. The server does
+// the work (it downloads, checks every file and swaps it in); this only asks and shows.
+ColumnLayout {
+    id: flow
+    spacing: 10
+    property string baseUrl: ""   // the server to restore into ("": the one this app uses)
+    property string step: "storage" // storage | pick | progress | done
+    property var backups: []
+    property string picked: ""
+    property string err: ""
+    property bool busy: false
+    property var job: null
+    property bool sawRestart: false
+    property int schema: 0        // the newest database version the server reads
+    signal restored(var result)
+
+    function call(method, path, body, cb) {
+        if (baseUrl) backend.requestAt(baseUrl, method, path, body, cb)
+        else backend.request(method, path, body, cb)
+    }
+    function reset() { step = "storage"; err = ""; busy = false; job = null; sawRestart = false; backups = []; picked = "" }
+    function find() {
+        if (!storage.complete || key.text.trim() === "") { err = qsTr("Fill in the storage and your backup key."); return }
+        busy = true; err = ""
+        call("GET", "/backup", null, (e, r) => {
+            if (e) { busy = false; err = e; return }
+            if (!r.empty) { busy = false; err = qsTr("That server is already in use: a backup is restored only into a new, empty Switchboard."); return }
+            flow.schema = r.schema || 0
+            call("POST", "/restore/list", storage.value(), (e2, list) => {
+                busy = false
+                if (e2) { err = e2; return }
+                backups = list || []
+                const ok = backups.filter(b => !flow.schema || b.schema <= flow.schema)
+                picked = ok.length ? ok[0].name : ""
+                if (!backups.length) err = qsTr("No backups there. Check the bucket and folder.")
+                else step = "pick"
+            })
+        })
+    }
+    function start() {
+        busy = true; err = ""
+        call("POST", "/restore", Object.assign(storage.value(), { key: key.text.trim(), name: picked }), (e) => {
+            busy = false
+            if (e) { err = e; return }
+            job = { phase: "downloading", done: 0, total: 0 }
+            step = "progress"
+            poll.start()
+        })
+    }
+    function fmtSize(n) {
+        return n >= 1e9 ? (n / 1e9).toLocaleString(Qt.locale(), 'f', 1) + " GB" : n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + " MB"
+             : Math.max(1, Math.round(n / 1e3)) + " KB"
+    }
+    Timer {
+        id: poll
+        interval: 600
+        repeat: true
+        onTriggered: flow.call("GET", "/restore", null, (e, r) => {
+            const j = r && r.job
+            if (!e && j && j.kind === "restore" && j.phase !== "done") {
+                flow.job = j
+                if (j.phase === "restarting") flow.sawRestart = true
+                if (j.phase === "failed") { poll.stop(); flow.err = j.error; flow.step = "pick" }
+                return
+            }
+            if (!flow.sawRestart) return
+            // restarted: it answers again, and holds the restored data
+            flow.call("GET", "/backup", null, (e2, b) => {
+                if (e2 || b.empty) return
+                poll.stop()
+                flow.step = "done"
+                flow.restored(flow.job ? flow.job.result : {})
+            })
+        })
+    }
+
+    // ---- where the backups are ----
+    ColumnLayout {
+        visible: flow.step === "storage"
+        Layout.fillWidth: true
+        spacing: 8
+        StorageFields { id: storage; objectName: flow.objectName + "Storage"; Layout.fillWidth: true; onSubmitted: flow.find() }
+        FieldLabel { text: qsTr("Backup key") }
+        Field {
+            id: key
+            objectName: flow.objectName + "Key"
+            Layout.fillWidth: true
+            placeholderText: "sbk1-…"
+            font.family: Ui.mono
+            echoMode: showKey.checked ? TextInput.Normal : TextInput.Password
+            onAccepted: flow.find()
+            IconButton {
+                id: showKey
+                property bool checked: false
+                anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter
+                icon: checked ? "eye-off" : "eye"; iconSize: 14
+                tip: checked ? qsTr("Hide") : qsTr("Show")
+                onClicked: checked = !checked
+            }
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            text: qsTr("The key you saved when you turned backups on. Without it the backups can't be opened.")
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+        }
+        PrimaryButton { Layout.topMargin: 4; text: qsTr("Find backups"); icon: "search"; busy: flow.busy; onClicked: flow.find() }
+    }
+
+    // ---- pick one ----
+    ColumnLayout {
+        visible: flow.step === "pick"
+        Layout.fillWidth: true
+        spacing: 6
+        Text {
+            textFormat: Text.PlainText
+            text: flow.backups.length === 1 ? qsTr("One backup") : qsTr("%1 backups, newest first").arg(flow.backups.length)
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        }
+        Repeater {
+            model: flow.step === "pick" ? flow.backups : []
+            Rectangle {
+                id: brow
+                required property var modelData
+                required property int index
+                readonly property bool newer: flow.schema > 0 && modelData.schema > flow.schema
+                readonly property bool chosen: flow.picked === modelData.name
+                Layout.fillWidth: true
+                implicitHeight: 48
+                radius: Math.max(Ui.radius, 8)
+                opacity: newer ? 0.55 : 1
+                color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : bh.hovered && !newer ? Ui.surface : "transparent"
+                border.color: chosen ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                HoverHandler { id: bh; cursorShape: brow.newer ? Qt.ArrowCursor : Qt.PointingHandCursor }
+                TapHandler { enabled: !brow.newer; onTapped: flow.picked = brow.modelData.name }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14; anchors.rightMargin: 14
+                    spacing: 12
+                    Rectangle {
+                        width: 16; height: 16; radius: 8
+                        color: brow.chosen ? Ui.accent : "transparent"
+                        border.color: brow.chosen ? Ui.accent : Ui.muted
+                        border.width: 1.5
+                        Rectangle { anchors.centerIn: parent; visible: brow.chosen; width: 6; height: 6; radius: 3; color: Ui.accentText }
+                    }
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            textFormat: Text.PlainText
+                            text: { const d = new Date(brow.modelData.created); return d.toLocaleDateString(Qt.locale(), "dddd d MMMM yyyy") + "  ·  " + d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat) }
+                            color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: brow.newer ? qsTr("Made by a newer Switchboard (%1): update this server to restore it").arg(brow.modelData.build)
+                                             : qsTr("%1 · Switchboard %2").arg(flow.fmtSize(brow.modelData.size)).arg(brow.modelData.build)
+                            color: brow.newer ? Ui.warn : Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                        }
+                    }
+                    Chip { visible: brow.index === 0 && !brow.newer; text: qsTr("latest"); tint: Ui.accent; filled: true }
+                }
+            }
+        }
+        RowLayout {
+            Layout.topMargin: 6
+            spacing: 10
+            PrimaryButton { text: qsTr("Restore this backup"); icon: "archive-restore"; enabled: flow.picked !== ""; busy: flow.busy; onClicked: flow.start() }
+            PrimaryButton { text: qsTr("Back"); quiet: true; onClicked: { flow.step = "storage"; flow.err = "" } }
+        }
+    }
+
+    // ---- restoring ----
+    ColumnLayout {
+        visible: flow.step === "progress" || flow.step === "done"
+        Layout.fillWidth: true
+        spacing: 10
+        readonly property var phases: [
+            { key: "downloading", text: qsTr("Downloading, decrypting and checking every file") },
+            { key: "restarting", text: qsTr("Starting the server with the restored data") }
+        ]
+        Repeater {
+            model: parent.phases
+            RowLayout {
+                id: ph
+                required property var modelData
+                required property int index
+                readonly property int at: !flow.job ? 0 : flow.step === "done" ? 2 : flow.job.phase === "restarting" ? 1 : 0
+                readonly property int state_: index < at ? 2 : index === at ? 1 : 0
+                spacing: 10
+                opacity: state_ === 0 ? 0.45 : 1
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                Item {
+                    width: 16; height: 16
+                    Spinner { anchors.centerIn: parent; running: ph.state_ === 1; size: 14 }
+                    CheckMark { anchors.centerIn: parent; shown: ph.state_ === 2; tint: Ui.ok }
+                    Rectangle { anchors.centerIn: parent; visible: ph.state_ === 0; width: 6; height: 6; radius: 3; color: Ui.muted }
+                }
+                // (one pass: each file is checked against the manifest as it arrives)
+                Text { textFormat: Text.PlainText; text: ph.modelData.text; color: Ui.text; font.pixelSize: Ui.fontBody }
+            }
+        }
+        Rectangle { // progress of the download
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            height: 6; radius: 3
+            color: Ui.selection
+            Rectangle {
+                height: parent.height; radius: 3
+                color: flow.step === "done" ? Ui.ok : Ui.accent
+                width: parent.width * (flow.step === "done" || (flow.job && flow.job.phase === "restarting") ? 1
+                                      : flow.job && flow.job.total > 0 ? Math.min(1, flow.job.done / flow.job.total) : 0.04)
+                Behavior on width { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: Ui.normal } }
+            }
+        }
+        Text {
+            textFormat: Text.PlainText
+            text: flow.step === "done" ? qsTr("Restored. Chats come back stopped and start again from their branches when you message them; project images rebuild on first use.")
+                : flow.job && flow.job.total > 0 ? qsTr("%1 of %2").arg(flow.fmtSize(flow.job.done)).arg(flow.fmtSize(flow.job.total)) : qsTr("Starting…")
+            Layout.fillWidth: true
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+        }
+    }
+
+    Text {
+        textFormat: Text.PlainText
+        visible: flow.err !== ""
+        Layout.fillWidth: true
+        text: flow.err
+        color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    }
+}

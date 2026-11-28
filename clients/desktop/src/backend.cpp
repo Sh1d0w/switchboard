@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "hostsetup.h"
+#include "loopbackauth.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -23,6 +24,9 @@
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
+#include <memory>
+
+static bool localAddress(const QUrl &u);
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
@@ -54,6 +58,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_helperTimer.setInterval(200);
     connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
     connect(this, &Backend::threadsChanged, this, &Backend::helpersTouched); // statuses
+    // backups' state, for the sidebar's warning (events and Settings → Backups refresh it too)
+    m_backupTimer.setInterval(10 * 60 * 1000);
+    connect(&m_backupTimer, &QTimer::timeout, this, &Backend::loadBackup);
+    m_backupTimer.start();
 }
 
 void Backend::setShowDetails(bool on) {
@@ -171,6 +179,72 @@ void Backend::runHere(const QJSValue &callback) {
         if (fn.isCallable() && m_engine)
             fn.call({QJSValue(QString())});
     };
+    startLocalThen(done);
+}
+
+void Backend::startLocal(const QJSValue &callback) {
+    QJSValue fn = callback;
+    startLocalThen([this, fn](const QString &err) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    });
+}
+
+QString Backend::serverAddress(const QString &rawUrl) const {
+    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
+    if (url.isEmpty())
+        return {};
+    if (!url.contains("://"))
+        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
+    const QUrl u(url);
+    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty() || !u.path().isEmpty())
+        return {};
+    return url;
+}
+
+void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto reply = [this, fn](const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    if (base.isEmpty())
+        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"), {});
+    // (this carries storage credentials and the backup key: never in the clear off the network)
+    if (QUrl(base).scheme() == "http" && !localAddress(QUrl(base)))
+        return reply(tr("Use https for a server outside your network (tailscale serve provides it)."), {});
+    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(120000);
+    QByteArray data;
+    if (body.isValid() && !body.isNull())
+        data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
+    QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
+    connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
+        r->deleteLater();
+        const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300 || r->error() != QNetworkReply::NoError) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = r->errorString();
+        }
+        reply(err, json);
+    });
+}
+
+void Backend::loadBackup() {
+    call("GET", "/backup", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_backup = data.toMap();
+        emit backupChanged();
+    });
+}
+
+void Backend::startLocalThen(std::function<void(const QString &)> done) {
     // Already running here (make start, or set up before)?
     QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
     probe.setTransferTimeout(2000);
@@ -507,6 +581,7 @@ void Backend::refresh() {
     loadInbox();
     loadConnections();
     loadServer();
+    loadBackup();
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -1136,6 +1211,89 @@ void Backend::connectGitHub() {
     });
 }
 
+namespace {
+// One OpenRouter sign-in: the server's nonce for it once known, whether it has ended, and
+// whom to tell.
+struct OpenRouterSignIn {
+    QString nonce;
+    bool ended = false;
+    QJSValue callback;
+};
+}
+
+void Backend::connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback) {
+    cancelOpenRouter(); // a sign-in already under way ends (its callback hears "cancelled")
+    auto *auth = new LoopbackAuth(this);
+    m_orAuth = auth;
+    auto si = std::make_shared<OpenRouterSignIn>();
+    si->callback = callback;
+    // The end of this sign-in, whichever way it ends, once: the server forgets its verifier
+    // (unless the code was handed over), the listener goes, and the caller hears.
+    auto finish = [this, auth, si](const QString &err, const QVariant &data) {
+        if (si->ended)
+            return;
+        si->ended = true;
+        if (!err.isEmpty() && !si->nonce.isEmpty())
+            call("DELETE", "/openrouter/auth/" + si->nonce, {});
+        if (m_orAuth == auth) {
+            m_orAuth = nullptr;
+            setOrStep("");
+        }
+        auth->deleteLater();
+        if (si->callback.isCallable() && m_engine)
+            si->callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    // connected before it listens: a timeout or cancel can't go unheard
+    connect(auth, &LoopbackAuth::failed, this, [finish](const QString &why) { finish(why, {}); });
+    connect(auth, &LoopbackAuth::received, this, [this, finish, si, providerId, name](const QString &code) {
+        if (si->ended)
+            return;
+        setOrStep("finishing");
+        call("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+             [this, finish](const QString &err, const QVariant &data) {
+            finish(err, data);
+            if (err.isEmpty())
+                refresh();
+        });
+    });
+    if (!auth->listen()) {
+        finish(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setOrStep("starting");
+    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}},
+         [this, auth, si, finish](const QString &err, const QVariant &data) {
+        const QVariantMap m = data.toMap();
+        const QString nonce = m.value("state").toString();
+        if (si->ended) { // cancelled or superseded meanwhile: the server forgets this one too
+            if (!nonce.isEmpty())
+                call("DELETE", "/openrouter/auth/" + nonce, {});
+            return;
+        }
+        if (!err.isEmpty()) {
+            finish(err, {});
+            return;
+        }
+        si->nonce = nonce;
+        const QUrl page(m.value("url").toString());
+        const QString back = m.value("callback_url").toString();
+        // only OpenRouter's own page, sending the browser back to this listener's path
+        if (page.scheme() != "https" || page.host() != "openrouter.ai" || nonce.isEmpty() || back != auth->callbackBase() + "/" + nonce) {
+            finish(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        auth->expectPath("/callback/" + nonce);
+        setOrStep("browser");
+        if (!QDesktopServices::openUrl(page))
+            emit toast(tr("Couldn't open the browser."));
+    });
+}
+
+void Backend::cancelOpenRouter() {
+    if (m_orAuth)
+        m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
+}
+
 void Backend::stop(bool tree) {
     if (m_threadId.isEmpty())
         return;
@@ -1343,11 +1501,17 @@ QString Backend::modelLabel(const QString &modelId) const {
     const QVariantMap m = modelInfo(modelId);
     if (m.isEmpty())
         return modelId.section('/', -1);
-    QString provider;
+    QString provider, name = m.value("name").toString();
     for (const auto &p : m_providers)
-        if (p.toMap().value("id") == m.value("provider_id"))
+        if (p.toMap().value("id") == m.value("provider_id")) {
             provider = p.toMap().value("name").toString();
-    return provider.isEmpty() ? m.value("name").toString() : provider + QStringLiteral(" · ") + m.value("name").toString();
+            // OpenRouter's ids say little ("anthropic/claude-opus-5.5"): its label, without
+            // the vendor ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+            const QString label = m.value("caps").toMap().value("label").toString();
+            if (p.toMap().value("kind") == "openrouter" && !label.isEmpty())
+                name = label.section(QStringLiteral(": "), -1);
+        }
+    return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
 // ---------- live events (SSE) ----------
@@ -1426,6 +1590,18 @@ void Backend::handleEvent(const QVariantMap &ev) {
 
     if (type == "machines") {
         loadMachines();
+        return;
+    }
+    if (type == "backup" || type == "backup_config") {
+        loadBackup();
+        // whoever reaches the server can change backups: every app hears where they go now
+        const QString change = p.value("change").toString(), where = p.value("where").toString();
+        if (change == "destination")
+            emit toast(tr("Backups now go to %1").arg(where));
+        else if (change == "on")
+            emit toast(tr("Backups are on: %1").arg(where));
+        else if (change == "off")
+            emit toast(tr("Backups were turned off"));
         return;
     }
     if (type == "archive_deleted") { // what a bulk delete couldn't delete after all

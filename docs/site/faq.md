@@ -32,8 +32,8 @@ an API key or your own model server.
 ### Which models work?
 
 Any model behind an OpenAI-compatible endpoint, and Anthropic, OpenAI and Google models with
-an API key, as long as the model **calls tools** reliably. Press **Test** to check. OpenRouter
-is [coming soon](how-to/openrouter.md).
+an API key, as long as the model **calls tools** reliably. Press **Test** to check. Through
+[OpenRouter](how-to/openrouter.md), hundreds more with one account.
 
 ### Why doesn't the coordinator just do small jobs itself?
 
@@ -86,8 +86,9 @@ The control plane runs on Linux amd64 or arm64. Pool machines are Linux x86-64 f
 
 ### How do I back up?
 
-Today: copy the data directory, **including `vault.key`**, with the server stopped. Encrypted
-backups to S3 are [coming soon](how-to/backup-restore.md).
+Turn on encrypted backups to S3-compatible storage in **Settings → Backups**: they're off
+until you set them up. A new server is restored from the app's first screen or with
+`switchboardd restore`. See [Back up and restore](how-to/backup-restore.md).
 
 ### Is there a phone app?
 

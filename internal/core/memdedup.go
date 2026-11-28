@@ -58,7 +58,7 @@ var (
 )
 
 // common words that say nothing about what an entry is about
-var stopWords = map[string]bool{}
+var memStopWords = map[string]bool{}
 
 // words that turn a line's meaning around: lines differing in one aren't duplicates
 var negations = map[string]bool{"not": true, "no": true, "never": true, "don't": true, "dont": true, "avoid": true,
@@ -69,7 +69,7 @@ func init() {
 		being it its this that these those there here we our us you your they their them i me my he she his her so then than
 		which who whom what when where while how all any each every both some such via per about over under also just only
 		can could should would will shall may might must do does did done has have had having up out more most very`) {
-		stopWords[w] = true
+		memStopWords[w] = true
 	}
 }
 
@@ -117,7 +117,7 @@ func entryText(line string) string {
 func entryWords(line string) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range splitWords(entryText(line)) {
-		if len(w) < 2 || stopWords[w] || len(w) > 64 {
+		if len(w) < 2 || memStopWords[w] || len(w) > 64 {
 			continue
 		}
 		out[stem(w)] = true

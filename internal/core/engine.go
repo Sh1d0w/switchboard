@@ -66,6 +66,7 @@ type Engine struct {
 	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
 	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
 	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
+	bk             backupState    // the backup, check or restore under way (backup.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {

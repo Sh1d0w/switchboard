@@ -28,8 +28,8 @@ embedding, audio, image or search models).
 
 <!-- source: internal/core/kinds.go:34-63,102-126,189-215 -->
 
-> **Coming soon:** [OpenRouter](openrouter.md), with sign-in in the browser and a searchable
-> model list with prices.
+**OpenRouter** has its own guided setup (sign in through the browser, then choose models
+from its catalog): see [Connect OpenRouter](openrouter.md).
 
 ## Add one in the app
 

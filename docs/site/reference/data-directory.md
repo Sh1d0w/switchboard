@@ -110,7 +110,15 @@ That also means **a database without its key is no use for those credentials**. 
 vault.key doesn't open the stored credentials (was it replaced or lost? restore it from a backup)
 ```
 
-So back up `vault.key` every time you back up `switchboard.db`, and store the two copies apart if you can: anyone who has both can read your keys. The simplest safe backup is to stop the server (`make stop`, or `systemctl --user stop switchboardd`) and copy the whole data directory.
+So back up `vault.key` every time you back up `switchboard.db`, and store the two copies apart if you can: anyone who has both can read your keys. Switchboard's own [backups](../how-to/backup-restore.md) include both, inside their own encryption. By hand, stop the server (`make stop`, or `systemctl --user stop switchboardd`) and copy the whole data directory.
+
+### Beside the data directory
+
+| Path | What |
+|---|---|
+| `<data>.lock` | Held while a server or `switchboardd restore` uses the directory: a restore never swaps out a running server's data. |
+| `<data>.restoring/` | A restore being prepared: it's checked, then swapped in. An unfinished one is removed when the server next starts. |
+| `<data>.before-restore-<time>/` | What was there before a restore. It's never deleted: remove it when you're sure. |
 
 <!-- source: internal/store/vault.go:16-60, internal/store/vault.go:62-91, cmd/switchboardd/main.go:90-97 -->
 
