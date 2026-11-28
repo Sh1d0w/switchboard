@@ -136,6 +136,26 @@ func (e *Engine) readUsage(id string) (*HostUsage, error) {
 		defer cancel()
 		return CollectHostUsage(ctx, e.cfg.DataDir, e.hostLabel())
 	}
+	return e.askUsage(id, "usage")
+}
+
+// readLoad reads a machine's CPU, load, memory and disks only (CollectHostLoad), for
+// placement. A machine that doesn't know the light reading gives its full one.
+func (e *Engine) readLoad(ctx context.Context, id string) (*HostUsage, error) {
+	if id == store.LocalMachine {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return CollectHostLoad(ctx, e.cfg.DataDir)
+	}
+	u, err := e.askUsage(id, "load")
+	if err != nil && strings.Contains(err.Error(), `unknown command "load"`) {
+		return e.MachineUsage(ctx, id)
+	}
+	return u, err
+}
+
+// askUsage asks another machine for its usage ("usage") or its load ("load").
+func (e *Engine) askUsage(id, typ string) (*HostUsage, error) {
 	if !e.machineOnline(id) {
 		return nil, unavailable("the machine is offline: it hasn't reported in for a while")
 	}
@@ -143,12 +163,12 @@ func (e *Engine) readUsage(id string) (*HostUsage, error) {
 	// offline for up to a minute
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	data, err := e.commandData(ctx, id, "usage", struct{}{})
+	data, err := e.commandData(ctx, id, typ, struct{}{})
 	switch {
 	case err == nil:
 	case ctx.Err() != nil:
 		return nil, unavailable("the machine is offline or busy: it didn't answer within 5 seconds")
-	case strings.Contains(err.Error(), `unknown command "usage"`):
+	case typ == "usage" && strings.Contains(err.Error(), `unknown command "usage"`):
 		return nil, unavailable("update this machine to see its usage: it runs an older Switchboard")
 	default: // it went offline or restarted meanwhile, or couldn't read its own usage
 		return nil, unavailable(err.Error())
@@ -192,6 +212,85 @@ func (u *HostUsage) tidy() {
 // CollectHostUsage reads this computer's usage. dataDir is Switchboard's state; hostLabel
 // marks the chat containers it runs.
 func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsage, error) {
+	u, err := collectCPUMem(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		u.UptimeS = parseUptime(string(b))
+	}
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		u.Kernel = strings.TrimSpace(string(b))
+	}
+	for _, f := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+		if b, err := os.ReadFile(f); err == nil {
+			u.OS = parseOSRelease(string(b))
+			break
+		}
+	}
+	u.Docker = dockerUsage(ctx, hostLabel)
+	root := ""
+	if u.Docker != nil {
+		root = u.Docker.Root
+		dockerRootCache.set(root)
+	}
+	u.Disks = hostDisks(dataDir, root)
+	return u, nil
+}
+
+// CollectHostLoad is the light reading placement samples every 30 s: CPU, load, memory and
+// the disks. No Docker counts or sizes; Docker's data root is asked at most every 10 minutes.
+func CollectHostLoad(ctx context.Context, dataDir string) (*HostUsage, error) {
+	u, err := collectCPUMem(ctx)
+	if err != nil {
+		return nil, err
+	}
+	u.Disks = hostDisks(dataDir, dockerRootCache.get(ctx))
+	return u, nil
+}
+
+// hostDisks measures the root, Docker's data root (when known) and Switchboard's data.
+func hostDisks(dataDir, dockerRoot string) []DiskUsage {
+	paths := []diskPath{{"/", "system"}}
+	if dockerRoot != "" {
+		paths = append(paths, diskPath{dockerRoot, "docker"})
+	}
+	paths = append(paths, diskPath{dataDir, "data"})
+	mounts, _ := os.ReadFile("/proc/self/mountinfo")
+	return disks(parseMountinfo(string(mounts)), paths, statfs)
+}
+
+// dockerRootCache is Docker's data root as last asked (it moves only with a daemon restart).
+type rootCache struct {
+	sync.Mutex
+	root string
+	at   time.Time
+}
+
+var dockerRootCache rootCache
+
+func (c *rootCache) get(ctx context.Context) string {
+	c.Lock()
+	defer c.Unlock()
+	if c.at.IsZero() || time.Since(c.at) > 10*time.Minute {
+		dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if out, err := docker(dctx, "info", "--format", "{{.DockerRootDir}}"); err == nil {
+			c.root = strings.TrimSpace(out)
+		}
+		c.at = time.Now() // (not answering: asked again later, the last root kept)
+	}
+	return c.root
+}
+
+func (c *rootCache) set(root string) {
+	c.Lock()
+	defer c.Unlock()
+	c.root, c.at = root, time.Now()
+}
+
+// collectCPUMem reads CPU (over a quarter of a second), load and memory.
+func collectCPUMem(ctx context.Context) (*HostUsage, error) {
 	if runtime.GOOS != "linux" {
 		return nil, unavailable("Usage can't be read on " + runtime.GOOS + " yet: only Linux machines report it")
 	}
@@ -221,26 +320,6 @@ func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsag
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
 		u.Memory = parseMeminfo(string(b))
 	}
-	if b, err := os.ReadFile("/proc/uptime"); err == nil {
-		u.UptimeS = parseUptime(string(b))
-	}
-	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
-		u.Kernel = strings.TrimSpace(string(b))
-	}
-	for _, f := range []string{"/etc/os-release", "/usr/lib/os-release"} {
-		if b, err := os.ReadFile(f); err == nil {
-			u.OS = parseOSRelease(string(b))
-			break
-		}
-	}
-	u.Docker = dockerUsage(ctx, hostLabel)
-	paths := []diskPath{{"/", "system"}}
-	if u.Docker != nil && u.Docker.Root != "" {
-		paths = append(paths, diskPath{u.Docker.Root, "docker"})
-	}
-	paths = append(paths, diskPath{dataDir, "data"})
-	mounts, _ := os.ReadFile("/proc/self/mountinfo")
-	u.Disks = disks(parseMountinfo(string(mounts)), paths, statfs)
 	return u, nil
 }
 
