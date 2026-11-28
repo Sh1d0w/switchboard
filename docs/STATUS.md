@@ -238,6 +238,18 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   keeps opened attachments two weeks. Usage records stay (they're what was spent).
 - Not removed: Docker's build cache (shared with your other builds; `docker builder prune`).
 
+## Backups and restore
+
+Off by default. Once set up in Settings → Backups, the server backs itself up to
+S3-compatible storage. The backup is encrypted on the server before upload (AES-256-GCM
+STREAM chunks under a random 256-bit recovery key shown once), runs daily with the newest N
+kept, and can be checked on demand. A new server is restored from the app's first screen or
+with `switchboardd restore`. Changing the destination needs the current key. The restore
+checks every file against the manifest and never runs anything from the archive. Chats come
+back stopped. Details, the inventory and the exact steps: [`disaster-recovery.md`](disaster-recovery.md).
+Verified end to end against an S3 server in Docker (Zenko CloudServer): back up, delete the
+data directory, restore with the CLI and through the app's API, and a new chat works.
+
 ## Security model (audited 2026-11-28)
 
 What can reach what:
@@ -295,5 +307,5 @@ Worth knowing:
   subscriptions may not be meant for third-party tools. Use API keys or your own model.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
-  key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
-  key with your backups).
+  key in `vault.key` beside it (a copy of the database alone reveals none of them). Backups
+  (disaster-recovery.md) include `vault.key`, inside their own encryption.

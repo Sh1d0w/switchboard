@@ -7,6 +7,7 @@ persistent memory, artifacts and todos that survive switching models.
 
 The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as an artifact).
 Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
+Backups and bringing a lost server back: [`docs/disaster-recovery.md`](docs/disaster-recovery.md).
 **How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).**
 
 ## Install
