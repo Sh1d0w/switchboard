@@ -217,6 +217,7 @@ pre.code{margin:0;font-family:var(--mono);font-size:.8rem;line-height:1.5;backgr
   <div class="eyebrow">Switchboard · draft 7</div>
   <ol id="toc">
     <li><a href="#summary">Summary</a></li>
+    <li><a href="#built">Built &amp; verified</a></li>
     <li><a href="#changes">What changed</a></li>
     <li><a href="#system">System</a></li>
     <li><a href="#subscriptions">Subscriptions</a></li>
@@ -244,7 +245,7 @@ pre.code{margin:0;font-family:var(--mono);font-size:.8rem;line-height:1.5;backgr
   <div class="eyebrow">Architecture &amp; plan · for review</div>
   <h1>Switchboard</h1>
   <p class="lede col">A self-hosted agentic coding platform inside your tailnet. You chat with one orchestrator per project, it spawns subagents you can open as sub-chats, and every chat runs in its own Docker container on a machine you enrolled. Each chat picks its own provider and model: Claude, OpenAI, Google, or a local model on the RTX 5090. Projects, memory, chats and requirements stay put when you switch.</p>
-  <div class="byline"><span>Drafted by <b>Fable 5.2</b></span><span>Spot-checked and laid out by <b>Claude Opus 5.5</b></span><span>Draft 7 · 28 Nov 2026 · media, todos, artifacts · nothing built yet</span></div>
+  <div class="byline"><span>Drafted by <b>Fable 5.2</b></span><span>Spot-checked and laid out by <b>Claude Opus 5.5</b></span><span>Draft 8 · 28 Nov 2026 · local mode built and verified</span></div>
   <div class="thesis">
     <div><strong>Own the state, rent the loop</strong><span>Switchboard keeps the transcript, memory, tasks, agent messages and approvals. Vendor agents are swappable engines, and their session files are only a cache.</span></div>
     <div><strong>One server, thin clients</strong><span>All logic lives in an always-on control plane. Desktop and phone are views over one event stream.</span></div>
@@ -255,6 +256,25 @@ pre.code{margin:0;font-family:var(--mono);font-size:.8rem;line-height:1.5;backgr
     <span class="who">Review note · Opus</span>
     <p>The one place this draft departs from your description: you described the machine agent talking to the desktop app. Here, machines talk only to the control plane, and the desktop app is a client of that plane. That way runs keep going when your laptop sleeps and the phone sees the same state. You confirmed a dedicated always-on box in round 1.</p>
   </div>
+</section>
+
+<!-- BUILT -->
+<section id="built">
+  <div class="eyebrow">Built · 28 Nov 2026</div>
+  <h2>Built and verified</h2>
+  <p class="col">Local mode is built in the repo: the Go control plane and daemon, the in-container runner, <code>sbctl</code>, and the Qt desktop app. The smoke test (<code>scripts/smoke.sh</code>) runs the checkpoint checklist against your <code>inkling-2-mini</code> endpoint and passes <strong>21 of 21</strong>: provider and model test, image built once then reused (25 ms), real code that passes <code>go test</code>, memory across chats, an orchestrator with two parallel helpers whose merged work passes the tests, artifact conflict protection, the network policy, and Stop tree. Fable reviewed both milestones; every critical, high and medium finding is fixed.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>Changed from the plan</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>SSE instead of WebSocket</td><td>The Qt WebSockets module isn't installed and needs root. SSE plus REST covers everything, and Qt reads it natively.</td></tr>
+      <tr><td>Containers have no network at all</td><td>Their only ways out are three unix sockets: model gateway, runner control, and an egress proxy enforcing the policy. This beats the planned firewall rules: it needs no root, and it blocks LAN and tailnet in every mode.</td></tr>
+      <tr><td>Git runs inside the container</td><td>Fable found that host git in agent-writable repos would run agent-planted hooks on your machine. Cloning, branching and publishing now happen in the sandbox.</td></tr>
+      <tr><td>Agent config mounted read-only from a host-only folder</td><td>Host writes into the agent's home could be redirected through symlinks.</td></tr>
+      <tr><td>Branches published after every turn</td><td>Helpers start from their parent's latest committed work, and the orchestrator can merge without the agents having to push.</td></tr>
+      <tr><td>Desktop app reaches only the daemon</td><td>Agent markdown could otherwise make the app fetch remote images, leaking data around the network policy.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="col muted">Not built yet, as planned for later phases: remote machines, encrypted vault, upstream push and PRs, approval modes and grants, commercial providers, Android, HTML artifacts in a sandboxed web view, vector memory search, scheduled runs.</p>
 </section>
 
 <!-- CHANGES -->
