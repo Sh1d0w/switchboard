@@ -271,7 +271,11 @@ func (e *Engine) formatMail(mails []store.Mail) string {
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
-	return strings.Join(parts, "\n\n---\n\n")
+	out := strings.Join(parts, "\n\n---\n\n")
+	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
+		out = "[Switchboard] The user's message:\n" + out
+	}
+	return out
 }
 
 type todoItem struct {

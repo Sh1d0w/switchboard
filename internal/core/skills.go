@@ -485,8 +485,10 @@ func (e *Engine) expandSlash(projectID, text string) (string, string) {
 	if args != "" {
 		note += " with: " + strconv.Quote(clip(args, 300))
 	}
-	note += "; its instructions follow. Follow them for this request."
-	return text + "\n\n" + note + "\n" + skillBlock(s), s.Name
+	// (the note comes first: the agent harness takes a prompt starting with "/" for one of its
+	// own commands)
+	note += " with the message below; the skill's instructions follow it. Follow them for this request."
+	return note + "\n\n" + text + "\n\n" + skillBlock(s), s.Name
 }
 
 // ---------- the agents' tools ----------
