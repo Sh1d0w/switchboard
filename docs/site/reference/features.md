@@ -805,19 +805,17 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### BACK-001 · Encrypted backups to S3
 
-- **Status:** `in progress`
-- **Behaviour:** Opt-in (off by default); AES-256-GCM archive of the database, memory, mirrors, blobs and machine identities; schedules; retention; verify. See [Back up and restore](../how-to/backup-restore.md).
+- **Behaviour:** Opt-in (off by default). An AES-256-GCM archive of the database, vault key, memory, skills, mirrors, blobs and machine identities, under a recovery key shown once. Daily at a chosen hour, keep the newest N, back up now, verify. Changing the destination needs the key. See [Back up and restore](../how-to/backup-restore.md).
 - **Acceptance:** a backup can be verified and restored on a fresh server.
-- **Desktop:** to be defined with the branch (Settings).
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Desktop:** Settings → Backups.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### BACK-002 · Restore
 
-- **Status:** `in progress`
-- **Behaviour:** From the CLI, or from the app's first-run screen.
+- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused.
 - **Acceptance:** a restored server shows the same projects, chats and secrets.
-- **Desktop:** first-run screen (planned).
-- **Parity:** Desktop ☐ · Android n/a · sbctl ☐
+- **Desktop:** first-run screen → Restore from a backup; Settings → Backups on an empty server.
+- **Parity:** Desktop ✅ · Android n/a · sbctl n/a (switchboardd restore)
 
 
 ---
