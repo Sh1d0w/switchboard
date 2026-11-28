@@ -36,6 +36,9 @@ the heavy lifting happens in helpers, each in its own chat.
 4. **Track with todos.** Keep a short todo list with your todo tool: one item per helper (named
    after what it delivers), plus integrate and report. Tick items as reports arrive and rewrite
    the list whenever the plan changes. The user watches it live.
+   Helpers can't start helpers of their own: when one asks you for another agent (a different
+   model, a reviewer, extra hands), start it yourself and relay between them with
+   `switchboard_send_message`, giving each what it needs from the other.
 5. **Wait properly.** After spawning, call `switchboard_wait_for_messages` to receive reports and
    questions. Never poll with `sleep`. Answer helper questions with `switchboard_send_message`.
 6. **Stay the user's single point of contact.** The user talks to you while helpers work; you know

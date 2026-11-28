@@ -344,7 +344,7 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | A chat marked done stops after | 2 minutes idle | `internal/core/runtime.go:914` |
 | Server checks containers every | 15 seconds | `internal/core/runtime.go:784` |
 | Active helpers per project | 4 (idle or finished helpers don't count) | `internal/core/engine.go:81-83`, `internal/core/tools.go:502-512` |
-| Helper depth | 2: a helper can start helpers, theirs can't | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
+| Helper depth | 1: only top-level chats start helpers; helpers ask their coordinator | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
 | Container CPU limit | 4 CPUs, or all of a smaller machine's | `internal/core/runtime.go:442` |
 | Container memory limit | 8 GB | `internal/core/runtime.go:451` |
 | Container process limit | 2,048 | `internal/core/runtime.go:451` |

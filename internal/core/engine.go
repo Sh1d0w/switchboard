@@ -83,7 +83,9 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		}
 	}
 	if cfg.MaxDepth == 0 {
-		cfg.MaxDepth = 2
+		// Two levels only: the coordinator (or a top-level chat) starts helpers; a helper that
+		// needs another agent asks its coordinator, which starts it and relays between them.
+		cfg.MaxDepth = 1
 	}
 	if cfg.MaxActive == 0 {
 		cfg.MaxActive = 4

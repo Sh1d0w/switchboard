@@ -333,3 +333,30 @@ func TestUserWordsToAHelperReachTheCoordinator(t *testing.T) {
 		t.Errorf("the coordinator's own message: %+v", mail)
 	}
 }
+
+// Two levels only: the coordinator starts helpers; a helper can't start its own (it asks the
+// coordinator), neither through its tool list nor by calling Spawn.
+func TestHelpersCannotStartHelpers(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "depth"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: "depth"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "dev", Title: "dev"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTool(e, lead, "spawn_agent") {
+		t.Error("the coordinator must be able to start helpers")
+	}
+	if hasTool(e, helper, "spawn_agent") {
+		t.Error("a helper was offered spawn_agent")
+	}
+	if _, err := e.Spawn(helper, "reviewer", "review it", ""); err == nil {
+		t.Error("a helper started a helper")
+	}
+}
