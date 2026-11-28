@@ -103,10 +103,12 @@ func (e *Engine) sweepFinished() {
 	if !e.sweeping.CompareAndSwap(false, true) {
 		return
 	}
-	go func() {
+	if !e.goBG(func() {
 		defer e.sweeping.Store(false)
 		e.sweep()
-	}()
+	}) {
+		e.sweeping.Store(false)
+	}
 }
 
 func (e *Engine) sweep() {
@@ -154,7 +156,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	if err != nil || !finished(t) || !e.quiet(t) || t.Disk == diskKept {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 	defer cancel()
 	if doneRequestOf(t) != nil { // marked done but never freed (its turn didn't end well)
 		reclaimed = e.completeDone(ctx, id, checkNow)
@@ -402,7 +404,7 @@ func (e *Engine) deleteBranches(p *store.Project, chats []*store.Thread) {
 	if len(refs) == 0 || !exists(e.reposDir(p.ID)) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(e.bgCtx, 5*time.Minute)
 	defer cancel()
 	image, _, err := e.EnsureBaseImage(ctx, func(string) {})
 	if err != nil {

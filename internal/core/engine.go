@@ -5,6 +5,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,15 @@ type Engine struct {
 	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
 	web            webSearch      // the SearXNG instance, rate limits and cache (websearch.go)
 	bk             backupState    // the backup, check or restore under way (backup.go)
+
+	// Background work (chat starts, sweeps, titles, tidies…) runs through goBG, so Close can
+	// stop it (bgCtx ends) and wait for it; srvWG: the chats' socket servers.
+	bgCtx    context.Context
+	bgStop   context.CancelFunc
+	bgMu     sync.Mutex
+	bgClosed bool
+	bgWG     sync.WaitGroup
+	srvWG    sync.WaitGroup
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
@@ -93,6 +103,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	}
 	images := &ImageBuilder{ImagesDir: cfg.ImagesDir, WorkDir: filepath.Join(cfg.DataDir, "build"), SecretDir: filepath.Join(cfg.RunDir, "b")}
 	e := &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, images: images, stats: map[string]ChatStats{}}
+	e.bgCtx, e.bgStop = context.WithCancel(context.Background())
 	if err := e.ensureLocalMachine(); err != nil {
 		return nil, err
 	}
@@ -101,6 +112,45 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		return nil, err
 	}
 	return e, nil
+}
+
+// goBG runs f in the background, tracked so Close can wait for it. After Close it doesn't run
+// (and goBG reports false): the engine is shutting down.
+func (e *Engine) goBG(f func()) bool {
+	e.bgMu.Lock()
+	defer e.bgMu.Unlock()
+	if e.bgClosed {
+		return false
+	}
+	e.bgWG.Add(1) // (under bgMu: never concurrently with Close's Wait starting)
+	go func() {
+		defer e.bgWG.Done()
+		f()
+	}()
+	return true
+}
+
+// Close stops the engine's background work and waits for it to end, then closes the chats'
+// socket servers here (no new ones start after). Containers and workspaces are left as they
+// are; the store stays open (it's the caller's). Safe to call more than once.
+func (e *Engine) Close() {
+	e.bgMu.Lock()
+	if e.bgClosed {
+		e.bgMu.Unlock()
+		return
+	}
+	e.bgClosed = true
+	e.bgMu.Unlock()
+	e.bgStop()
+	e.bgWG.Wait()
+	e.mu.Lock()
+	for _, rt := range e.rts {
+		for _, s := range rt.servers {
+			s.Close()
+		}
+	}
+	e.mu.Unlock()
+	e.srvWG.Wait()
 }
 
 // SecureDir makes sure a directory holding sockets, secrets or data is this user's alone:

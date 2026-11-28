@@ -185,12 +185,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
-				go e.finishDone(t.ID)
+				e.goBG(func() { e.finishDone(t.ID) })
 				var fin struct {
 					StopReason string `json:"stop_reason"`
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
-				go e.tidyTurnEnded(t.ID, fin.StopReason) // a memory tidy that ended without reporting
+				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
 			case "session":
 				var p struct {
 					ID string `json:"id"`

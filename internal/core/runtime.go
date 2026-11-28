@@ -138,11 +138,14 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		}
 		return nil, fmt.Errorf("chat %s is still running on another machine", threadID)
 	}
+	if e.bgCtx.Err() != nil { // closed: Close closed the servers it found (under e.mu)
+		return nil, errors.New("switchboard is shutting down")
+	}
 	rt := &threadRT{id: threadID, ch: make(chan struct{}), lastWork: time.Now(), machine: machine, started: time.Now()}
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
-		go e.machinesChanged() // its machine's load
+		e.goBG(e.machinesChanged) // its machine's load
 		return rt, nil
 	}
 	dir := e.sockDir(threadID)
@@ -167,14 +170,16 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		_ = os.Chmod(path, 0o600)
 		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 		rt.servers = append(rt.servers, srv)
+		e.srvWG.Add(1) // (under e.mu, which Close takes before it waits)
 		go func() {
+			defer e.srvWG.Done()
 			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("socket %s: %v", path, err)
 			}
 		}()
 	}
 	e.rts[threadID] = rt
-	go e.machinesChanged() // its machine's load
+	e.goBG(e.machinesChanged) // its machine's load
 	return rt, nil
 }
 
@@ -194,7 +199,7 @@ func (e *Engine) dropRuntime(threadID string) {
 			e.machinesChanged() // its machine's load
 		}
 		if rt != nil && rt.machine != store.LocalMachine { // a drained machine may now be empty
-			go e.reapMachines()
+			e.goBG(e.reapMachines)
 		}
 	}()
 	if rt != nil {
@@ -304,11 +309,14 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 		c := e.conn(rt.machine)
 		return c.online() && (c.isRunning(rt.id) || e.awaitingReport(rt))
 	}
-	state, _ := docker(context.Background(), "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
+	state, _ := docker(e.bgCtx, "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
 	return state == "running"
 }
 
 func (e *Engine) fail(threadID string, err error) {
+	if e.bgCtx.Err() != nil {
+		return // cut short by Close: the chat didn't fail
+	}
 	log.Printf("chat %s: %v", threadID, err)
 	t, terr := e.st.Thread(threadID)
 	if terr != nil {
@@ -629,7 +637,7 @@ done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.
 func (e *Engine) startContainer(threadID string, warm bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(e.bgCtx, 30*time.Minute)
 	defer cancel()
 	t, err := e.st.Thread(threadID)
 	if err != nil {
@@ -1039,7 +1047,7 @@ func (e *Engine) wake(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil {
 		rt.signal()
 	}
-	go e.ensureRunning(threadID)
+	e.goBG(func() { e.ensureRunning(threadID) })
 }
 
 // Stop interrupts a chat (and optionally all its descendants) and drops queued mail.

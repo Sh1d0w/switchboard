@@ -429,7 +429,11 @@ func (e *Engine) BackupNow() error {
 	if err != nil {
 		return err
 	}
-	go e.runBackup(context.Background(), c, job)
+	if !e.goBG(func() { e.runBackup(e.bgCtx, c, job) }) {
+		err := errors.New("switchboard is shutting down")
+		e.bk.finish(err, nil)
+		return err
+	}
 	return nil
 }
 
@@ -768,8 +772,8 @@ func (e *Engine) VerifyBackup(name string) error {
 	if _, err := e.bk.start("verify", name); err != nil {
 		return err
 	}
-	go func() {
-		meta, man, err := e.verify(context.Background(), s3Of(c), name, key)
+	if !e.goBG(func() {
+		meta, man, err := e.verify(e.bgCtx, s3Of(c), name, key)
 		var res map[string]any
 		if err == nil {
 			res = map[string]any{"files": len(man.Files), "bytes": man.Bytes, "build": meta.Build, "schema": meta.Schema, "created": meta.Created,
@@ -777,7 +781,11 @@ func (e *Engine) VerifyBackup(name string) error {
 			log.Printf("backup %s checked: %d files", name, len(man.Files))
 		}
 		e.bk.finish(err, res)
-	}()
+	}) {
+		err := errors.New("switchboard is shutting down")
+		e.bk.finish(err, nil)
+		return err
+	}
 	return nil
 }
 

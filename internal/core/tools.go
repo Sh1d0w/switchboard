@@ -490,7 +490,7 @@ func leanChat(t *store.Thread) bool { return t.Kind == "orchestrator" && t.Paren
 // its branch with a note (goLean), which should come with the user's next message.
 func (e *Engine) WarmUp(t *store.Thread) {
 	if e.leanNow(t) && !t.Archived && t.Status != "error" {
-		go e.startChat(t.ID, true)
+		e.goBG(func() { e.startChat(t.ID, true) })
 	}
 }
 
@@ -697,8 +697,8 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 		deliver(fmt.Sprintf("[The user declined: %s for %s]", action, a["repo"]), "declined by the user")
 		return nil
 	}
-	go func() { // network work; the answer returns immediately
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	e.goBG(func() { // network work; the answer returns immediately
+		ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 		defer cancel()
 		out, err := e.runGitAction(ctx, t, a["action"], a)
 		e.dropStage(it.ProjectID, a["repo"], a["key"])
@@ -708,7 +708,7 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 			return
 		}
 		deliver("[Approved by the user] "+out, "approved by the user and done")
-	}()
+	})
 	return nil
 }
 

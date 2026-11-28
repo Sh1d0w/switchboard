@@ -243,7 +243,7 @@ func (e *Engine) machinePolled(id string, running []string) *machineConn {
 	c.mu.Unlock()
 	if !wasOnline {
 		e.machinesChanged()
-		go e.wakeChatsOn(id)
+		e.goBG(func() { e.wakeChatsOn(id) })
 	}
 	return c
 }
@@ -259,7 +259,7 @@ func (e *Engine) wakeChatsOn(machineID string) {
 			continue
 		}
 		if n, _ := e.st.PendingMail(t.ID); n > 0 {
-			go e.ensureRunning(t.ID)
+			e.goBG(func() { e.ensureRunning(t.ID) })
 		}
 	}
 }

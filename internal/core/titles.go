@@ -57,8 +57,8 @@ func cleanTitle(s string) string {
 // autoTitle asks the chat's own model for a short title for a helper's task, in the
 // background. Failures keep the fallback title.
 func (e *Engine) autoTitle(t *store.Thread, task string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	e.goBG(func() {
+		ctx, cancel := context.WithTimeout(e.bgCtx, 90*time.Second)
 		defer cancel()
 		m, err := e.st.Model(t.ModelID)
 		if err != nil {
@@ -87,7 +87,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if cur, err := e.st.Thread(t.ID); err == nil {
 			e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
 		}
-	}()
+	})
 }
 
 // stripThinking drops a <think>…</think> block some models put before their answer.

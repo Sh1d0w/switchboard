@@ -110,13 +110,18 @@ func (e *Engine) MachineUsage(ctx context.Context, id string) (*HostUsage, error
 	}
 	if r.done == nil {
 		r.done = make(chan struct{})
-		go func(done chan struct{}) { // not tied to this caller: the others may still want it
+		done := r.done
+		if !e.goBG(func() { // not tied to this caller: the others may still want it
 			u, err := e.readUsage(id)
 			r.mu.Lock()
 			r.u, r.err, r.at, r.done = u, err, time.Now(), nil
 			r.mu.Unlock()
 			close(done)
-		}(r.done)
+		}) {
+			r.done = nil
+			r.mu.Unlock()
+			return nil, errors.New("switchboard is shutting down")
+		}
 	}
 	done := r.done
 	r.mu.Unlock()
