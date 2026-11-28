@@ -10,6 +10,7 @@ Item {
     property string glyph: ""  // deprecated: being replaced by icon
     property string tip: ""
     property color tint: Ui.text
+    property color hoverTint: Ui.strong // (Ui.bad for a destructive action)
     property bool active: false
     property string glyphFont: "Noto Sans Symbols" // ("Noto Sans Symbols 2" for some)
     signal clicked()
@@ -26,7 +27,7 @@ Item {
         visible: btn.icon !== ""
         name: btn.icon
         size: btn.iconSize
-        color: btn.active ? Ui.accent : hover.hovered ? Ui.strong : btn.tint
+        color: btn.active ? Ui.accent : hover.hovered ? btn.hoverTint : btn.tint
     }
     Text {
         visible: btn.icon === ""

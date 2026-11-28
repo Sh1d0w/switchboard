@@ -42,7 +42,7 @@ async function handle(msg: any) {
       case "tools/call": {
         const name: string = params?.name;
         const args: Record<string, unknown> = { ...(params?.arguments ?? {}) };
-        // Helpers start from, pushes/PRs carry, and a report points to our latest commits.
+        // Helpers start from, pushes/PRs carry, a report points to and marking done checks, our latest commits.
         const refuse = (text: string) => reply(id, { content: [{ type: "text", text: `Error: ${text}` }], isError: true });
         if (name === "report") {
           // what's merged is what's committed: work left uncommitted would be lost
@@ -52,7 +52,7 @@ async function handle(msg: any) {
               `uncommitted changes in ${dirty.join(", ")}. Commit them (your branch is what gets merged), or delete or ignore files that shouldn't be kept, then report.`,
             );
         }
-        if (["spawn_agent", "push_branch", "open_pull_request", "report"].includes(name)) {
+        if (["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
           const problems = await publishBranches();
           // (a helper started now just doesn't see the unpublished commits)
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
