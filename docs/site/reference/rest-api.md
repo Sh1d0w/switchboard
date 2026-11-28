@@ -464,10 +464,12 @@ An **automation** is `{id, project_id, name, task, cron, once_at, tz, repos, mod
 - `repos`: the only repositories its runs check out; empty for all (including ones added later).
 - `model` (`""` the project's default), `mode` (`helper` or `chat`), `notify` (`never`, `attention`, `always`), `after` (`archive`, `keep`).
 - `allow_push`, `allow_pr`: its runs may push their own branch / open a PR.
-- `created_by`: `user`, or the agent's chat whose proposal you approved (`approved_at`). `rev` goes up with every change to what it does or when (not with switching it). `legacy`: made as a schedule.
+- `created_by`: `user`, or the agent's chat whose proposal you approved (`approved_at`). `rev` goes up with every change: what it does, when, and switching it on or off. `legacy`: made as a schedule.
 - Filled in by the server: `describe` (in words), `next` (up to three, when on), `running_thread`, `last` (its newest run) and `failing` (that run failed, couldn't start or was stopped).
 
-A **run** is `{id, automation_id, project_id, thread_id, trigger, started, ended, status, error, attempts, answered, thread_gone}`: `trigger` is `schedule` or `manual`; `status` is `starting`, `running`, `done`, `needs_you`, `error`, `stopped`, `skipped` or `start_failed`; `attempts` counts tries to start; `answered` marks a run that needed you and then finished.
+A **run** is `{id, automation_id, project_id, thread_id, trigger, started, ended, status, error, attempts, answered, repeats, thread_gone}`: `trigger` is `schedule` or `manual`; `status` is `starting`, `running`, `done`, `needs_you`, `error`, `stopped`, `skipped` or `start_failed`; `attempts` counts tries to start; `repeats` is how many skips in a row a `skipped` row stands for; `answered` marks a run that needed you and then finished.
+
+A `PATCH` with only `enabled` is the switch: it's never refused because of the rest of the automation (a broken one can always be paused). Restoring gives the automation a newer `rev` and makes it the user's (`created_by` is `user`).
 
 `POST` and `PATCH` also take `resolves`: the inbox id of an agent's `automation_save` proposal this replaces (it's answered as declined and the agent told). The server refuses timetables more often than every 15 minutes, unknown zones, a one-off in the past, and repositories or models the project doesn't have.
 

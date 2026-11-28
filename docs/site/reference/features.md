@@ -1022,7 +1022,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-004 · Runs: start, modes, repositories, overlap
 
-- **Behaviour:** A due automation starts a run: a helper under the project's main chat (the coordinator shows "<Name> started" + Open chat) or a chat of its own. A run's chat carries `automation` and, with a subset, `repos`: only those repositories are mounted and checked out. A run due while the previous one is starting or running is recorded as skipped. A run that can't start is retried every 5 minutes and put in the inbox once (`kind: "automation"`). Run now starts one at once.
+- **Behaviour:** A due automation starts a run: a helper under the project's main chat (the coordinator shows "<Name> started" + Open chat) or a chat of its own. A run's chat carries `automation` and, with a subset, `repos`: only those repositories are mounted and checked out. A run due while one is starting or running is skipped (skips in a row share one row, `repeats`). A run that can't start for now is retried every 5 minutes; one that can't start until the user changes something (repositories or model gone, no default model) isn't retried; either is put in the inbox once (`kind: "automation"`). A chat that hasn't begun 35 minutes on is recorded as couldn't start. Run now starts one at once.
 - **Acceptance:** a Once automation two minutes ahead runs at its time and its run appears in the history; a subset run's `/work` holds only the chosen repositories; a run chat has a calendar-clock mark in the sidebar and a header chip with the automation's name that opens it; Run now is disabled while there are unsaved changes.
 - **API / events / tools:** API: `POST /automations/{id}/run` → `{thread, run}`; events: `automation_ran`, `automation` (`run`), `automation_notice`, `thread`, `user_message` (`automation`, `name`: a chat-mode run's instructions).
 - **Desktop:** editor header → Run now (Ctrl+Enter); a row's play button on hover.
@@ -1062,7 +1062,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-009 · Allow push and pull requests
 
-- **Behaviour:** Per automation, user-only toggles: *This automation may push its own branch* and *…and open a pull request*. A run with them on pushes its own branch (and opens a PR) without asking; they're read live. Without them it asks like any chat.
+- **Behaviour:** Per automation, user-only toggles: *This automation may push its own branch* and *…and open a pull request*. A run with them on pushes its own branch (and opens a PR) without asking, only while the run is going; they're read live. Without them it asks like any chat.
 - **Acceptance:** only the client sets them (an agent's proposal can't, and its card says they stay off); a run's push asks for approval when they're off.
 - **API / events / tools:** API: `allow_push`, `allow_pr` on `POST`/`PATCH /automations`; tools: `push_branch`, `open_pull_request`.
 - **Desktop:** Automations → editor → What runs.
@@ -1071,7 +1071,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 ### AUTO-010 · Scheduled runs from before
 
 - **Behaviour:** Schedules became automations unchanged (helper, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings show one Automations row ("3 active · next today 03:00" or "None yet") with Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
-- **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer.
+- **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer; after a backup restore every automation is paused and each affected project has an inbox notice (`action: "automations_paused"`) with Open Automations.
 - **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
 - **Desktop:** Project settings → Automations.
 - **Parity:** Desktop ✅ · Android ☐ (the project settings row and the one-time hint) · sbctl ✅ (`schedule …`)
