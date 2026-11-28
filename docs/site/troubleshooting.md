@@ -84,7 +84,7 @@ make status                                # running? which chat containers are 
 
 - **`N helpers are already active in this project (limit 4)`**: A project runs at most 4 working helpers. The agent waits for one to report.
 
-- **`helpers cannot start more helpers at this depth`**: Helpers can start helpers, but those can't go deeper.
+- **`helpers cannot start more helpers at this depth`**: Only the coordinator (or a plain chat) starts helpers. A helper that needs another agent asks its coordinator, which starts it and relays between them.
 
 - **The bootstrap build failed**: Open **Project settings** for the build log. The script runs with `set -euo pipefail` as
   root; a typo or a failed download stops it. Fix it and **Rebuild**.

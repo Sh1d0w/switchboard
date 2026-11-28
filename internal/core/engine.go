@@ -56,10 +56,11 @@ type Engine struct {
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
-	statsMu       sync.Mutex
-	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
-	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
-	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
+	statsMu     sync.Mutex
+	stats       map[string]ChatStats // thread id -> its context and speed (stats.go)
+	permissions sync.Map             // inbox item id -> *pendingPermission (permissions.go)
+	retries     sync.Map             // automation id -> no new start before (automations.go)
+	runChats    sync.Map             // chat id -> the automation run it is (automations.go)
 
 	tidyRetry sync.Map // project id -> no automatic memory tidy before (memtidy.go)
 	clock     func() time.Time
@@ -69,6 +70,7 @@ type Engine struct {
 	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
 	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
 	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
+	web            webSearch      // the SearXNG instance, rate limits and cache (websearch.go)
 	bk             backupState    // the backup, check or restore under way (backup.go)
 }
 
@@ -85,7 +87,9 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		}
 	}
 	if cfg.MaxDepth == 0 {
-		cfg.MaxDepth = 2
+		// Two levels only: the coordinator (or a top-level chat) starts helpers; a helper that
+		// needs another agent asks its coordinator, which starts it and relays between them.
+		cfg.MaxDepth = 1
 	}
 	if cfg.MaxActive == 0 {
 		cfg.MaxActive = 4

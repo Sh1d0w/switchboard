@@ -282,7 +282,10 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `question` | yes | `id`, `text`, `ask`: `{kind, options, allow_other}` | Reloads the inbox. A question card (section 4). In another chat: marks it unread. |
 | `rate_limited` | yes | `provider`, `retry_after` (seconds) | A warning line "provider is limiting requests; retrying in N s". |
 | `relayed` | yes | `to` | In a helper's chat: "Shared with the coordinator, so it can keep the other helpers in step". |
-| `schedule_ran` | yes | `schedule`, `child` | In the main chat: "Scheduled run started: name"; tap opens the new chat. |
+| `schedule_ran` | yes | `schedule`, `child` | (Older transcripts.) In the main chat: "Scheduled run started: name"; tap opens the new chat. |
+| `automation_ran` | yes | `automation`, `name`, `child`, `run` | In the main chat: a calendar-clock row "<name> started" + **Open chat**; the name opens the automation. |
+| `automation` | yes | `action`, `automation`, `by`, `reason`, `run`, `notify` | Updates the automations list. `notify: true`: a toast with the name and the run's outcome. In an agent's chat, `paused` shows "Paused <name>" + **Resume** and `deleted` "Deleted <name>" + **Restore** (`POST /automations/restore` with the event's `automation`). All text plain. |
+| `automation_notice` | yes | `id`, `automation`, `name`, `error` | Reloads the inbox ("Automation couldn't start: <name>", opening the automation). |
 | `skill_deleted` | yes | `name` | Project-level. Reloads the skill list (picker, Skills tab) if it's the open project. |
 | `skill_saved` | yes | `name`, `description`, `by`, `action` (`created`, `updated`), `overrides` | Reloads the skill list if it's the open project. In the chat that saved it (an agent's approved save): a system line "Skill added: /name" or "Skill updated: /name" with the description. A user's save has no chat. |
 | `status` | yes | `status`: `idle`, `starting`, `running`, `done`, `stopped`, `error` | Updates the chat's status and `updated` (from `ts`). `running` resets `pending` to 0. Any status other than `running`/`starting` ends streaming, closes the work row and clears the activity line. |
@@ -369,7 +372,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Project secrets | `PUT /projects/{id}/secrets/{name}` `{value, scope}` (`chat`, `start`, `build`), `DELETE /projects/{id}/secrets/{name}` | Values never come back: `GET /projects/{id}` lists names |
 | Network presets | `GET /presets` → `{"@name": [hosts]}` | Project settings loads it each time it opens: a chip per preset, sorted by name, its hosts as the tooltip. If the call fails no chips show, and the project's saved `@` entries are kept on save. |
 | A project's chats (desktop: create unused) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop doesn't create top-level chats, but shows the ones made here (by `sbctl chat new`, say) in the sidebar, after the main chat's helpers. |
-| Scheduled runs | `GET`, `POST /projects/{id}/schedules` `{name, cron, task, enabled}`, `PUT /schedules/{id}`, `DELETE /schedules/{id}`, `POST /schedules/{id}/run` | |
+| Automations | `GET /automations?project=`, `GET`/`POST /automations`, `PATCH /automations/{id}` (`if_rev`, `resolves`), `DELETE /automations/{id}`, `POST /automations/{id}/run`, `GET /automations/{id}/runs`, `POST /automations/preview`, `POST /automations/restore` | See [AUTO-001…010](features.md#auto-automations). The schedules routes remain as aliases. |
 | Providers and models | `GET /providers`, `POST /providers` `{name, kind, base_url, api_key}`, `DELETE /providers/{id}`, `POST /providers/{id}/refresh`, `GET /models`, `PATCH /models/{id...}` `{price_in, price_out, price_cached, context}`, `POST /models/test` `{id}` | Model ids contain `/` (`provider/model`): the PATCH route takes the rest of the path as the id, and the desktop sends it unencoded. `/models/test` can take minutes. |
 | Usage | `GET /usage?days=` (1 to 366, default 30) | Settings → Usage |
 | Archive retention | `GET /settings/retention` → `{days}`, `PUT /settings/retention` `{days}` | Section 4 |
@@ -446,6 +449,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 | `report` | Reporting back |
 | `ask_user` | Asking you |
 | `attach` | Attaching a file |
+| `web_search` | Searching the web |
 | `push_branch` | Pushing the branch |
 | `open_pull_request` | Opening a pull request |
 | `memory_…` | Using project memory |
@@ -456,7 +460,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 (The tool name is the lower-case letters and underscores after `switchboard_`.) Otherwise, with the same guard (the kind is none of the seven above), a title containing `todo` (any case) → "Updating the plan". Then by kind: `read` → Reading, `edit` → Editing, `delete` → Deleting, `move` → Moving files, `search` → Searching the code, `execute` → Running, `fetch` → Browsing the web, `think` → Thinking; anything else → Working.
 
-**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool or a todo tool. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
+**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool (except `web_search`) or a todo tool. A `switchboard_web_search` step's subject is the `query` from the event's `input` JSON (found in the text when the JSON was clipped), followed by " · " and the `site` when there is one. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
 
 <!-- source: clients/desktop/src/chatmodel.cpp:155-336; clients/desktop/src/backend.cpp:51-52, 59-71; clients/desktop/src/Settings.qml:483-512 -->
 

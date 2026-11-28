@@ -103,3 +103,36 @@ func TestVaultRefusesWrongKey(t *testing.T) {
 		t.Errorf("right key refused: %v", err)
 	}
 }
+
+func TestSealedSetting(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key, _ := LoadVaultKey(filepath.Join(dir, "vault.key"))
+	if err := st.UseVaultKey(key); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := st.SealedSetting("websearch_token"); v != "" || err != nil {
+		t.Fatalf("unset: %q %v", v, err)
+	}
+	if err := st.SetSealedSetting("websearch_token", "hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	if raw := st.Setting("websearch_token"); !strings.HasPrefix(raw, sealedPrefix) || strings.Contains(raw, "hunter2") {
+		t.Errorf("stored in the clear: %q", raw)
+	}
+	if v, err := st.SealedSetting("websearch_token"); v != "hunter2" || err != nil {
+		t.Errorf("read back %q %v", v, err)
+	}
+	// bound to its key: moved under another name it doesn't open
+	_ = st.SetSetting("other", st.Setting("websearch_token"))
+	if _, err := st.SealedSetting("other"); err == nil {
+		t.Error("a sealed setting opened under another key")
+	}
+	if err := st.SetSealedSetting("websearch_token", ""); err != nil || st.Setting("websearch_token") != "" {
+		t.Errorf("not removed: %v", err)
+	}
+}

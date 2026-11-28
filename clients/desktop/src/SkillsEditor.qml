@@ -424,5 +424,5 @@ Item {
             }
         }
     }
-    Shortcut { sequence: "Ctrl+S"; enabled: se.visible && se.mode === "edit"; onActivated: se.save() }
+    Shortcut { sequence: "Ctrl+S"; enabled: se.visible && se.mode === "edit" && !(se.Window.window && se.Window.window.automationsOpen); onActivated: se.save() }
 }

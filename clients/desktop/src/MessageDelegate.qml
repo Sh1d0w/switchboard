@@ -48,7 +48,8 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
-            approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC, reviewreply: reviewReplyC
+            approval: msg.meta.action === "skill_save" ? skillApprovalC : msg.meta.action === "automation_save" ? automationApprovalC : approvalC,
+            git: gitC, automation: automationC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
     }
 
@@ -1008,6 +1009,27 @@ Item {
             meta: msg.meta
             pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
             status: msg.status
+        }
+    }
+
+    // ---- automations: an agent's proposal (AutomationCard.qml), a run, a pause or delete ----
+    Component {
+        id: automationApprovalC
+        AutomationCard {
+            meta: msg.meta
+            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            status: msg.status
+        }
+    }
+    Component {
+        id: automationC
+        AutomationEvent {
+            kind: msg.status
+            name: msg.title
+            reason: msg.detail
+            meta: msg.meta
+            maxWidth: msg.colW
+            onOpenThread: (id) => msg.openThread(id)
         }
     }
 
