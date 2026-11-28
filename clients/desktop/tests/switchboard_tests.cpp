@@ -592,6 +592,41 @@ private slots:
         QVERIFY(!m.tailWorking());
     }
 
+    // A warning is a system line; your message reaching a busy agent marks its bubble (in both
+    // views, whatever came after it); container and permission records have no row.
+    void warningsAndInterjections() {
+        ChatModel m;
+        m.apply(ev(1, "warning", {{"message", "Couldn't update app from https://example.com/app.git: timeout"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("warning"));
+        QVERIFY(m.items()[0].title.startsWith("Couldn't update app"));
+        m.apply(ev(2, "container", {{"state", "started"}}));
+        m.apply(ev(3, "permission", {{"decision", "allow"}, {"mode", "auto"}}));
+        QCOMPARE(m.rowCount(), 1);
+
+        for (const bool tidy : {true, false}) {
+            ChatModel c;
+            c.setTidy(tidy);
+            c.apply(ev(4, "user_message", {{"text", "start"}})); // started the turn
+            c.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "in_progress"}}));
+            c.apply(ev(5, "user_message", {{"text", "also this"}})); // sent while it works
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{7}}, {"kinds", QVariantList{"report"}}}));
+            QVERIFY(!c.items()[2].meta.value("delivered").toBool()); // another agent's message
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
+            c.apply(ev(6, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "completed"}}));
+            QCOMPARE(c.rowCount(), 3); // no row of its own
+            QVERIFY(c.items()[2].meta.value("delivered").toBool());
+            QVERIFY(!c.items()[0].meta.value("delivered").toBool());
+            // a step started after the message: the bubble is marked all the same
+            c.apply(ev(7, "user_message", {{"text", "and that"}}));
+            c.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "a.go"}, {"status", "in_progress"}}));
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{9}}, {"kinds", QVariantList{"user"}}}));
+            QVERIFY(c.items()[3].meta.value("delivered").toBool());
+            QCOMPARE(c.items().last().kind, QString(tidy ? "work" : "tool"));
+        }
+    }
+
     // A turn's end closes its run, even when the next turn's steps come straight after.
     void turnEndClosesTheRun() {
         ChatModel m;
@@ -783,6 +818,127 @@ private slots:
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
+    }
+
+    // The header pill says what the sidebar says: needs you over working over queued, and what
+    // a working chat is doing.
+    void statusPillFollowsTheAgentState() {
+        Theme theme;
+        QQmlEngine engine;
+        engine.addImageProvider("icon", new IconProvider);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        QQmlComponent c(&engine, QUrl("qrc:/StatusPill.qml"));
+        std::unique_ptr<QObject> pill(c.create());
+        QVERIFY2(pill, qPrintable(c.errorString()));
+        auto label = [&] {
+            for (QObject *o : pill->findChildren<QObject *>())
+                if (o->inherits("QQuickText"))
+                    return o->property("text").toString();
+            return QString();
+        };
+        pill->setProperty("status", "running");
+        QCOMPARE(label(), QString("Working"));
+        pill->setProperty("activity", "Running go test");
+        QCOMPARE(label(), QString("Running go test"));
+        pill->setProperty("agentState", "needs");
+        QCOMPARE(label(), QString("Needs you"));
+        pill->setProperty("status", "idle");
+        pill->setProperty("agentState", "queued");
+        QCOMPARE(label(), QString("Queued"));
+        pill->setProperty("agentState", "idle");
+        QCOMPARE(label(), QString("Idle"));
+        pill->setProperty("agentState", "done");
+        QCOMPARE(label(), QString("Done"));
+        pill->setProperty("agentState", "error");
+        QCOMPARE(label(), QString("Error"));
+    }
+
+    // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
+    // helper and another top-level chat; the pane tells the main chat from the others.
+    void sidebarAndChatPaneLoad() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_load_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "tester"},
+                                                     {"title", QString(id) + " title"}, {"status", "idle"}, {"created", created}, {"branch", ""}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_projectId = pid;
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
+        backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
+        backend.m_chat.apply(ev(2, "warning", {{"message", "Couldn't update app"}}));
+        QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
+        QStringList warnings;
+        for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
+            QQuickView view;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            view.rootContext()->setContextProperty("theme", &theme);
+            view.rootContext()->setContextProperty("backend", &backend);
+            view.rootContext()->setContextProperty("markdown", &md);
+            view.rootContext()->setContextProperty("preview", &preview);
+            view.rootContext()->setContextProperty("clipboard", &clipboard);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl(file));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 700);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            if (QString(file).contains("ChatPane")) {
+                for (const char *id : {"solo", "main", "h1"}) {
+                    backend.m_threadId = id;
+                    emit backend.threadSelected();
+                    emit backend.threadChanged();
+                    QTest::qWait(20);
+                    const QObject *pane = view.rootObject();
+                    QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
+                }
+            }
+            QTest::qWait(50);
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The sidebar: under a project, its main chat's helpers, then its other top-level chats
+    // (made through the API or sbctl) with their helpers; archived ones go to the archive.
+    void sidebarListsOtherTopLevelChats() {
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_sidebar_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created, bool archived = false) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind},
+                                                     {"title", id}, {"status", "idle"}, {"created", created}, {"archived", archived}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        chat("soloh", "solo", "sub", 4);
+        chat("old", "", "chat", 5, true);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        const ThreadModel *m = backend.threadModel();
+        QStringList ids;
+        for (int i = 0; i < m->rowCount(); ++i)
+            ids << m->data(m->index(i), ThreadModel::RowTypeRole).toString() + ":" + m->data(m->index(i), ThreadModel::IdRole).toString();
+        QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh", "archive:"}));
+        QCOMPARE(m->data(m->index(2), ThreadModel::KindRole).toString(), QString("chat")); // shown muted
+        QCOMPARE(m->data(m->index(3), ThreadModel::DepthRole).toInt(), 2);
+        QCOMPARE(m->data(m->index(0), ThreadModel::CountRole).toInt(), 3);
     }
 
     void compactionSummaryFoldsIntoItsRow() {

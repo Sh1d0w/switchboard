@@ -145,7 +145,9 @@ Lists every agent in the project. No parameters.
 
 Shows what the caller's helpers (and their helpers, up to 50) are doing right now, without interrupting them. No parameters.
 
-**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its latest steps (tools it ran, things it said). If there are none: `You have no helpers.`
+**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the helper received aren't steps. If there are none: `You have no helpers.`
+
+<!-- source: internal/core/team.go (teamStatus, latestSteps) -->
 
 The main chat's prompt tells it to call this when you ask how things are going, and to answer at once.
 

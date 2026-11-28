@@ -107,8 +107,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-001 · Project and chat tree
 
-- **Behaviour:** The sidebar lists projects; under each, its main chat and its helpers (nested), each with its title and state glyph (working, needs you, queued, idle, done, stopped, error). The project row counts working agents and items needing you; projects collapse.
-- **Acceptance:** states update live from events; counts match; collapsing is remembered.
+- **Behaviour:** The sidebar lists projects; under each, its main chat and its helpers (nested), then the project's other top-level chats (made through the API or `sbctl chat new`; muted title) with their helpers, each with its title and state glyph (working, needs you, queued, idle, done, stopped, error). The project row counts working agents and items needing you; projects collapse.
+- **Acceptance:** states update live from events; counts match; collapsing is remembered; a top-level chat created through the API shows under its project, after the main chat's helpers.
 - **API / events / tools:** API: `GET /projects`, `GET /threads`, `GET /projects/{id}/threads`; events: `thread`, `status`, `thread_deleted`, `project`, `project_deleted`.
 - **Desktop:** sidebar.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`chats`)
@@ -127,7 +127,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** the new chat appears and opens.
 - **API / events / tools:** API: `POST /projects/{id}/threads` (`kind` chat or orchestrator).
 - **Desktop:** the project's chat opens on creation.
-- **Parity:** Desktop ◐ (the app opens the main chat; a top-level chat made through the API doesn't show in its sidebar) · Android ☐ · sbctl ✅ (`chat new`)
+- **Parity:** Desktop ◐ (can't create one itself; shows those made through the API in the sidebar) · Android ☐ · sbctl ✅ (`chat new`)
 
 ### CHAT-004 · Read a chat's history
 
@@ -162,9 +162,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-008 · Status pill, branch and context gauge
 
-- **Behaviour:** The chat header shows the state (Working, Ready, Stopped…), the branch, the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
-- **Acceptance:** values update during a turn.
-- **API / events / tools:** API: `GET /threads/{id}` (`stats`); events: `status`, `chat_stats`.
+- **Behaviour:** The chat header shows its state in the sidebar's words and order (Needs you, then Starting container or what it's doing now, Queued, Idle, Done, Stopped, Error), the branch (none for the main chat), the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
+- **Acceptance:** values update during a turn; the pill always matches the chat's sidebar state, and says Needs you while the chat has an inbox item.
+- **API / events / tools:** API: `GET /threads/{id}` (`stats`), `GET /inbox`; events: `status`, `chat_stats`, `tool_progress` (the activity).
 - **Desktop:** chat header.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
@@ -214,7 +214,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-004 · System lines
 
-- **Behaviour:** One-line notices: saved to memory, context compacted (expandable summary), switched model, rate limited, start hook result, blocked network host, warnings and errors.
+- **Behaviour:** One-line notices: saved to memory, context compacted (expandable summary), switched model, rate limited, start hook result, blocked network host, warnings (a yellow triangle: for example a repository that couldn't be updated from upstream when the chat started or began a turn, or OpenRouter out of credits) and errors. Container and auto-allowed permission records have no line.
 - **Acceptance:** each event type renders as its own one-line notice with the right icon, and the compaction line expands to the summary.
 - **API / events / tools:** events: `memory_write`, `context_compacted`, `handoff`, `rate_limited`, `start_hook`, `egress_blocked`, `warning`, `error`.
 - **Desktop:** transcript.
@@ -252,9 +252,17 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-009 · Suggestions in an empty chat
 
-- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. (ChatPane.qml:323-347)
+- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: a coordinator (the main chat, or another one made through the API) plans and delegates (helpers work on their own branches from the project base `sb/main`; it has no branch of its own); a helper or a plain chat names its branch. (ChatPane.qml:323-365)
 - **Acceptance:** tapping a suggestion fills the composer without sending.
 - **Desktop:** empty project chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-010 · Your message reached the busy agent
+
+- **Behaviour:** A message you send while the agent works reaches it after its current step, with a tool result; your bubble then gets a small muted "Reached the agent mid-task" mark (check icon). Live only: the mark isn't kept after a reload.
+- **Acceptance:** an `interjected` event whose `kinds` has `user` marks your newest unmarked bubble (one per `user`), in both transcript views, and adds no row; other agents' messages mark nothing.
+- **API / events / tools:** events: `interjected` (`mail_ids`, `kinds`).
+- **Desktop:** under the message bubble.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
 
@@ -264,7 +272,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-001 · The lean coordinator
 
-- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports.
+- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included.
 - **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete).
 - **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
 - **Desktop:** the project's row in the sidebar opens it.
@@ -348,7 +356,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** words alone never set a grant.
 - **API / events / tools:** API: `POST /threads/{id}/messages` (`grant`). See [Grants and approvals](../concepts/grants-and-approvals.md).
 - **Desktop:** chips in the composer's toolbar.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`--allow push,pr`)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`--allow push`, `pr` or `push,pr`; any other value is an error)
 
 ### COMP-003 · Attach files
 
@@ -522,7 +530,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### PROJ-001 · Create and edit a project
 
 - **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model.
-- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error.
+- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover.
 - **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}`, `GET /presets`, `GET /connections/{id}/repos`.
 - **Desktop:** Ctrl+N; Ctrl+, (project settings).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project create/set/show/list`)
@@ -786,8 +794,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SET-003 · Keyboard shortcuts and help
 
-- **Behaviour:** F1 shows the shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).
-- **Acceptance:** every shortcut on the help screen works.
+- **Behaviour:** F1 or Ctrl+/ shows the shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).
+- **Acceptance:** every shortcut on the help screen works, and shows the keys it is bound to (Ctrl+Shift+> for stopping with helpers).
 - **Desktop:** F1 or Ctrl+/.
 - **Parity:** Desktop ✅ · Android n/a · sbctl n/a
 

@@ -2,7 +2,8 @@
 
 A walk through everything the app does, in the order you'd use it. Each step says what you
 should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
-`scripts/smoke.sh` (26 checks against a real model, including real pushes).
+`scripts/smoke.sh` (32 checks against a real model, including real pushes; 36 with
+`SMOKE_MACHINE=1`, which adds a second machine).
 
 ## 0. Start
 

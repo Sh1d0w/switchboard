@@ -103,6 +103,13 @@ Item {
                         selectionColor: Ui.selection
                     }
                 }
+                Row { // it reached the busy agent with a tool result (live only: not stored)
+                    anchors.right: parent.right
+                    visible: msg.meta.delivered === true
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 11; color: Ui.muted }
+                    Text { textFormat: Text.PlainText; text: qsTr("Reached the agent mid-task"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                }
             }
             // copy the message: shown on hover, beside the bubble
             HoverHandler { id: userHover }

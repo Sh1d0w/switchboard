@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -38,5 +39,24 @@ func TestTeamStatus(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("team status lacks %q:\n%s", want, out)
 		}
+	}
+
+	// A message the helper received isn't one of its steps; its report is, through the
+	// report tool (which also archives it: archived helpers stay in the team).
+	if err := e.deliver(lead, h, "agent", "Also cover the empty input"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.callTool(context.Background(), nil, h, "report", json.RawMessage(`{"result":"All 12 tests pass on the branch"}`)); err != nil {
+		t.Fatal(err)
+	}
+	out, err = e.teamStatus(lead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "reported: All 12 tests pass on the branch") || !strings.Contains(out, "ran: go test ./...") {
+		t.Errorf("team status lacks the report:\n%s", out)
+	}
+	if strings.Contains(out, "empty input") {
+		t.Errorf("team status shows a message the helper received:\n%s", out)
 	}
 }

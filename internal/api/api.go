@@ -1,6 +1,8 @@
 // Package api is the client-facing HTTP API: REST for commands and one SSE stream for
-// events. Every request needs the bearer token from <data>/token (local mode binds to
-// 127.0.0.1; remote mode will add tailnet identity on top).
+// events. There are no accounts or client tokens: the server listens on 127.0.0.1 and is
+// reached from other devices through tailscale serve, and everything that reaches it may use
+// it. HostGuard refuses unknown host names (DNS rebinding) and guard refuses changes sent by
+// web pages. Pool machines are the exception: their /machine/ routes need the machine's token.
 package api
 
 import (
@@ -781,8 +783,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	return root
 }
 
-// connectRoutes serve the browser side of the GitHub App setup. They carry no bearer token
-// (the browser can't); each step is authorised by a single-use random state instead.
+// connectRoutes serve the browser side of the GitHub App setup. GitHub sends the browser
+// here, so they sit outside the web-page guard; each step is authorised by a single-use
+// random state instead.
 func (a *API) connectRoutes(mux *http.ServeMux) {
 	page := func(w http.ResponseWriter, title, body string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

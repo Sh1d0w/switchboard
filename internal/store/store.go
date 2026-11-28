@@ -662,7 +662,7 @@ type Thread struct {
 	Role      string `json:"role"`
 	Title     string `json:"title"`
 	ModelID   string `json:"model_id"`
-	Status    string `json:"status"` // idle | starting | running | waiting | done | stopped | error
+	Status    string `json:"status"` // idle | starting | running | done | stopped | error
 	Branch    string `json:"branch"`
 	SessionID string `json:"session_id"`
 	Created   int64  `json:"created"`
