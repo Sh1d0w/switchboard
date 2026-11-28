@@ -9,6 +9,7 @@
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
+        <file>MemoryTidyCard.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>

@@ -154,6 +154,27 @@ static QString oneLine(const QString &s, int n) {
 
 // ---- the agent's steps, folded into one row per run (tidy mode) ----
 
+// "Memory tidied: merged 3, removed 2 stale, 1 question for you" (counts the report didn't
+// give are -1; then the number of changes stands in)
+static QString tidyLine(const QVariantMap &p) {
+    const int merged = p.value("merged").toInt(), removed = p.value("removed").toInt(), moved = p.value("moved").toInt();
+    const int questions = p.value("questions").toInt(), changes = p.value("changes").toInt();
+    QStringList parts;
+    if (merged > 0)
+        parts << ChatModel::tr("merged %1").arg(merged);
+    if (removed > 0)
+        parts << ChatModel::tr("removed %1 stale").arg(removed);
+    if (moved > 0)
+        parts << ChatModel::tr("moved %1 to notes").arg(moved);
+    if (parts.isEmpty() && changes > 0)
+        parts << (changes == 1 ? ChatModel::tr("1 change") : ChatModel::tr("%1 changes").arg(changes));
+    if (questions > 0)
+        parts << (questions == 1 ? ChatModel::tr("1 question for you") : ChatModel::tr("%1 questions for you").arg(questions));
+    if (parts.isEmpty())
+        return ChatModel::tr("Memory tidied: nothing needed changing");
+    return ChatModel::tr("Memory tidied: %1").arg(parts.join(QStringLiteral(", ")));
+}
+
 static QString baseName(const QString &path) {
     const QString p = path.trimmed();
     return p.section('/', -1).isEmpty() ? p : p.section('/', -1);
@@ -449,6 +470,24 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
+        it.meta = {{"icon", "memory"}};
+    } else if (type == "memory_tidied") { // the memory tidy's result: links to its chat, can be undone
+        it.kind = "memoryTidy";
+        it.key = text("after");
+        it.title = tidyLine(p);
+        it.detail = text("summary");
+        it.status = p.value("commits").toList().isEmpty() ? "empty" : "done";
+        it.meta = p;
+    } else if (type == "memory_reverted") { // its line shows it was undone
+        const QVariant first = p.value("commits").toList().value(0);
+        for (int r = m_items.size() - 1; r >= 0; --r)
+            if (m_items[r].kind == "memoryTidy" && m_items[r].meta.value("commits").toList().value(0) == first) {
+                m_items[r].status = "reverted";
+                update(r, live);
+                return true;
+            }
+        it.kind = "system";
+        it.title = tr("Memory changes reverted");
         it.meta = {{"icon", "memory"}};
     } else if (type == "artifact") {
         it.kind = "artifact";

@@ -1530,7 +1530,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();
-    } else if (type == "memory_write") {
+    } else if (type == "memory_write" || type == "memory_tidied") {
         emit memoryChanged();
     } else if (type == "handoff") {
         loadThreads();
@@ -1548,6 +1548,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
     } else if (type == "subagent_started") {
         m_todosOf.insert(p.value("child").toString(), {}); // new: nothing to load
+        if (p.value("role") == "memory") // (the memory view shows a tidy at work)
+            emit memoryChanged();
     }
     if (!tid.isEmpty() && type == "tool_progress") {
         const QString kind = p.value("kind").toString(), title = p.value("title").toString();
