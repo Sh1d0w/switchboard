@@ -35,7 +35,7 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 
 var allTools = []ToolDef{
 	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the helper's id. Afterwards call wait_for_messages to receive its report.",
-		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional model id; defaults to yours")}, "role", "task")},
+		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give helpers\" (e.g. 'Opus 5.5'); leave out to give the helper your own model")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling). It reaches a busy agent after its current step, so you can steer helpers mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
@@ -143,7 +143,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Started helper %s (%s) on its own branch %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID), nil
+		return fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID)), nil
 
 	case "send_message":
 		to, err := e.st.Thread(s("to"))
@@ -513,10 +513,8 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 	if active >= e.cfg.MaxActive {
 		return nil, fmt.Errorf("%d helpers are already active in this project (limit %d); wait for one to report", active, e.cfg.MaxActive)
 	}
-	if modelID == "" {
-		modelID = parent.ModelID
-	} else if _, err := e.st.Model(modelID); err != nil {
-		return nil, fmt.Errorf("unknown model %q", modelID)
+	if modelID, err = e.spawnModel(parent, modelID); err != nil {
+		return nil, err
 	}
 	if role == "" {
 		role = "helper"
@@ -527,8 +525,12 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 	}
 	e.autoTitle(child, task)
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
+	price := ""
+	if m, err := e.st.Model(modelID); err == nil {
+		price = modelPrice(*m) // the helper card shows it
+	}
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
-		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}}, false)
+		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price}, false)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {

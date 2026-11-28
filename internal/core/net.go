@@ -419,6 +419,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}
+	outOfCredits := func() { // OpenRouter: 402, before or inside a response
+		if pv.Kind == KindOpenRouter {
+			g.e.creditsRefused(t, pv)
+		}
+	}
 	start := time.Now()
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -431,6 +436,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// no Accept-Encoding: the transport asks for gzip itself and hands back plain
 			// bytes, which the usage meter reads
 			pr.Out.Header = forwardableHeaders(r.Header, openNetwork)
+			if k.headers != nil { // Switchboard's own (generic) attribution, never the chat's
+				k.headers(pr.Out.Header)
+			}
 			if pv.APIKey != "" {
 				k.auth(pr.Out.Header, pv.APIKey)
 			}
@@ -439,12 +447,20 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529:
 				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
+			case resp.StatusCode == http.StatusPaymentRequired:
+				outOfCredits()
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.
 				mt := &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"), t: timing{start: start}, captureText: compaction}
 				mt.done = func(u tokenUsage, tm timing) {
-					u = u.normalise(k.inputIncludesCached)
+					switch mt.errCode { // a limit that arrived inside the stream counts like a 429
+					case http.StatusTooManyRequests, 529:
+						g.e.rateLimited(t, pv, "")
+					case http.StatusPaymentRequired:
+						outOfCredits()
+					}
+					u = u.normalise(k)
 					g.e.recordUsage(t, m, u)
 					if compaction {
 						g.e.compacted(t, mt.text.String())

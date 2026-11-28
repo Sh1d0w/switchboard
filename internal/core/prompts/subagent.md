@@ -24,6 +24,9 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
 - Don't narrate your steps in messages; your todos and tools already show the work. Save words
   for your report.
 - Stay on your branch (don't create new branches). It starts from {{START}}.
+- If you start helpers of your own, they run on your model unless you pass `model` to
+  `switchboard_spawn_agent` (an id or a name from "Models you can give helpers"). Pass one only
+  when your task, the user or a memory rule names a model for that work.
 - When done: commit in every repo you changed, mark your todos complete, then call
   `switchboard_report` with a concise summary: what you did, your branch, how you verified it,
   and anything the parent must know. `report` is your final action, unless the user tells you

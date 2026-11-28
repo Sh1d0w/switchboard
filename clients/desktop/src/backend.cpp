@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "hostsetup.h"
+#include "loopbackauth.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -23,6 +24,7 @@
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
+#include <memory>
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
@@ -1136,6 +1138,89 @@ void Backend::connectGitHub() {
     });
 }
 
+namespace {
+// One OpenRouter sign-in: the server's nonce for it once known, whether it has ended, and
+// whom to tell.
+struct OpenRouterSignIn {
+    QString nonce;
+    bool ended = false;
+    QJSValue callback;
+};
+}
+
+void Backend::connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback) {
+    cancelOpenRouter(); // a sign-in already under way ends (its callback hears "cancelled")
+    auto *auth = new LoopbackAuth(this);
+    m_orAuth = auth;
+    auto si = std::make_shared<OpenRouterSignIn>();
+    si->callback = callback;
+    // The end of this sign-in, whichever way it ends, once: the server forgets its verifier
+    // (unless the code was handed over), the listener goes, and the caller hears.
+    auto finish = [this, auth, si](const QString &err, const QVariant &data) {
+        if (si->ended)
+            return;
+        si->ended = true;
+        if (!err.isEmpty() && !si->nonce.isEmpty())
+            call("DELETE", "/openrouter/auth/" + si->nonce, {});
+        if (m_orAuth == auth) {
+            m_orAuth = nullptr;
+            setOrStep("");
+        }
+        auth->deleteLater();
+        if (si->callback.isCallable() && m_engine)
+            si->callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    // connected before it listens: a timeout or cancel can't go unheard
+    connect(auth, &LoopbackAuth::failed, this, [finish](const QString &why) { finish(why, {}); });
+    connect(auth, &LoopbackAuth::received, this, [this, finish, si, providerId, name](const QString &code) {
+        if (si->ended)
+            return;
+        setOrStep("finishing");
+        call("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+             [this, finish](const QString &err, const QVariant &data) {
+            finish(err, data);
+            if (err.isEmpty())
+                refresh();
+        });
+    });
+    if (!auth->listen()) {
+        finish(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setOrStep("starting");
+    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}},
+         [this, auth, si, finish](const QString &err, const QVariant &data) {
+        const QVariantMap m = data.toMap();
+        const QString nonce = m.value("state").toString();
+        if (si->ended) { // cancelled or superseded meanwhile: the server forgets this one too
+            if (!nonce.isEmpty())
+                call("DELETE", "/openrouter/auth/" + nonce, {});
+            return;
+        }
+        if (!err.isEmpty()) {
+            finish(err, {});
+            return;
+        }
+        si->nonce = nonce;
+        const QUrl page(m.value("url").toString());
+        const QString back = m.value("callback_url").toString();
+        // only OpenRouter's own page, sending the browser back to this listener's path
+        if (page.scheme() != "https" || page.host() != "openrouter.ai" || nonce.isEmpty() || back != auth->callbackBase() + "/" + nonce) {
+            finish(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        auth->expectPath("/callback/" + nonce);
+        setOrStep("browser");
+        if (!QDesktopServices::openUrl(page))
+            emit toast(tr("Couldn't open the browser."));
+    });
+}
+
+void Backend::cancelOpenRouter() {
+    if (m_orAuth)
+        m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
+}
+
 void Backend::stop(bool tree) {
     if (m_threadId.isEmpty())
         return;
@@ -1343,11 +1428,17 @@ QString Backend::modelLabel(const QString &modelId) const {
     const QVariantMap m = modelInfo(modelId);
     if (m.isEmpty())
         return modelId.section('/', -1);
-    QString provider;
+    QString provider, name = m.value("name").toString();
     for (const auto &p : m_providers)
-        if (p.toMap().value("id") == m.value("provider_id"))
+        if (p.toMap().value("id") == m.value("provider_id")) {
             provider = p.toMap().value("name").toString();
-    return provider.isEmpty() ? m.value("name").toString() : provider + QStringLiteral(" · ") + m.value("name").toString();
+            // OpenRouter's ids say little ("anthropic/claude-opus-5.5"): its label, without
+            // the vendor ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+            const QString label = m.value("caps").toMap().value("label").toString();
+            if (p.toMap().value("kind") == "openrouter" && !label.isEmpty())
+                name = label.section(QStringLiteral(": "), -1);
+        }
+    return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
 // ---------- live events (SSE) ----------
