@@ -250,6 +250,59 @@ own words. Answers are checked against the options on the server, reach the agen
 message, and the question's card keeps the choice. Agents talk to each other with
 `send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
 
+## Skills
+
+Instructions for a kind of task, used by any agent of a project and run by the user with
+`/name` (`internal/core/skills.go`):
+
+- **Format:** markdown with a frontmatter of `name` (a slug, `[a-z0-9-]`, at most 40),
+  `description` (one line, at most 200 characters) and optional `arguments` (a one-line hint);
+  the instructions follow, at most 32 KB.
+- **Where:** system skills are embedded in the binary (`internal/core/skills/*.md`, read-only;
+  `bootstrap` so far). Project skills are files on the control plane,
+  `projects/<id>/skills/<name>.md`, in their own git repository (history, authors), at most
+  100 a project; one with a system skill's name replaces it. They are never read from the
+  repositories, and the directory is never mounted into a container.
+- **Lazy:** agents' instructions carry only an index (name, arguments, description; 6 KB at
+  most, then "…and N more"). `switchboard_skill(name)` returns a skill's text, framed as
+  `<skill name source>`; with no name, the current list (the index is written when a chat
+  starts). The prompt says to load a skill when a task matches it.
+- **`/name`:** the server expands a user message starting with a known skill's name when it
+  arrives (any app, sbctl): the agent gets a `[Switchboard]` note, the message as typed and the
+  skill; the transcript keeps the message with a `skill` field (the app shows a chip). An
+  unknown `/word` stays plain text. No prompt handed to OpenCode starts with `/` (it would take
+  it for one of its own commands and skip the model).
+- **Agents saving skills** (`switchboard_skill_save`): only when the user asks (prompt), and
+  never without the user's approval: an approval card shows the whole skill, and it's saved
+  (git author: the agent's chat) only when approved.
+- **Security:** names can't be paths; files that aren't regular files are ignored; a skill
+  containing a project secret's value is refused; text from agents can't open or close a
+  `<skill>` frame; a skill never grants a push or PR (only the user's message does); OpenCode's
+  own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
+  in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
+  model gets no `skill` tool and no planted description; without it, it gets both.
+- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill;
+  Save stays off until a long one was read in full; skills can't hold control or invisible
+  characters; an approval saves nothing if the skill changed after the agent asked.
+- **OpenCode's own configuration** (`internal/core/shadow.go`): OpenCode reads config,
+  commands, plugins, skills and instructions from the workspace and the agent's home (a
+  planted `/work/opencode.json` turned ask mode into allow). `~/.config/opencode` is now the
+  chat's cfg dir, read-only, and read-only stand-ins cover `/work/opencode.json(c)`,
+  `/work/.opencode`, `/work/AGENTS.md|CLAUDE.md|CONTEXT.md`, `~/.opencode`, `~/.claude/skills`,
+  `~/.claude/CLAUDE.md` and `~/.agents/skills`; repository names can't start with a dot.
+  Verified with `opencode debug config`/`debug skill` and a live chat. The repositories' own
+  `AGENTS.md` files still reach the agent when it reads files there (the project's convention).
+- **App:** `/` in the composer lists the skills; Inspector → Skills (Ctrl+Shift+K) to view,
+  create, edit, delete, and copy a built-in one to the project; Project settings → Bootstrap
+  script → **Ask the agent** starts `/bootstrap`.
+- **`bootstrap`:** the agent reads the repositories broadly (docs, CI, containers, version pins,
+  build files, tests), writes a pinned, checksum-verified, idempotent script for the base image
+  (Debian 12, Node 24, Python 3.11 without pip or venv…), checks what it can without root (syntax,
+  each download and checksum into a scratch dir and the tool's version, Debian package names
+  with a user-level apt), and delivers one bash block plus an artifact. Live run against
+  `inkling-2-mini` on a small Go repository: the script built the image in 22 s and the tools
+  ran as the agent user. An orchestrator hands the work to a helper, which loads the skill.
+
 ## Files the user sends
 
 The app uploads each file to the chat (`POST /threads/{id}/attachments?name=`, raw bytes, at

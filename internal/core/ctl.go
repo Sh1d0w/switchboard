@@ -323,7 +323,11 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
-	return strings.Join(parts, "\n\n---\n\n")
+	out := strings.Join(parts, "\n\n---\n\n")
+	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
+		out = "[Switchboard] The user's message:\n" + out
+	}
+	return out
 }
 
 type todoItem struct {
@@ -359,9 +363,7 @@ const taskReminder = "[Switchboard] This is your task. Your first action: write 
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
-var agentFrames = strings.NewReplacer(
-	"<agent-message", "‹agent-message", "</agent-message", "‹/agent-message",
-	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work")
+var agentFrames = frames("agent-message", "messages-while-you-work", "skill") // nor pass its text off as a skill
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {

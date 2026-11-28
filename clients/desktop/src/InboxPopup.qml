@@ -42,7 +42,7 @@ Sheet {
                 readonly property var req: modelData.kind === "approval" ? JSON.parse(modelData.body) : null
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -54,9 +54,15 @@ Sheet {
                         : req.action === "open_pull_request" ? qsTr("Open a pull request “%1” from %2 in %3").arg(req.title).arg(req.chat_branch).arg(req.repo)
                         : qsTr("Push %1 of %2%3").arg(req.chat_branch).arg(req.repo).arg(req.branch ? qsTr(" as %1").arg(req.branch) : "")
                 }
+                SkillApproval { // the whole skill, to read before saving it
+                    Layout.fillWidth: true
+                    visible: !!col.req && col.req.action === "skill_save"
+                    meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
+                    pending: true
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval"
+                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save")
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
