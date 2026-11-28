@@ -24,6 +24,8 @@
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
+        <file>OpenRouterConnect.qml</file>
+        <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
         <file>MachineUsage.qml</file>
         <file>UsageMeter.qml</file>
@@ -40,6 +42,10 @@
         <file>Field.qml</file>
         <file>AskCard.qml</file>
         <file>Welcome.qml</file>
+        <file>BackupsPane.qml</file>
+        <file>RestoreFlow.qml</file>
+        <file>StorageFields.qml</file>
+        <file>WelcomeRestore.qml</file>
         <file>SetupProgress.qml</file>
         <file>CheckMark.qml</file>
         <file>Select.qml</file>

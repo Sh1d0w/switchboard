@@ -29,6 +29,10 @@ type providerKind struct {
 	auth   func(h http.Header, key string)
 	// whether the vendor's input token count includes the cached part
 	inputIncludesCached bool
+	// headers Switchboard adds to every call to the vendor (app attribution), or nil
+	headers func(h http.Header)
+	// the vendor reports each request's cost in its usage (OpenRouter's usage.cost, USD)
+	reportsCost bool
 }
 
 const (
@@ -36,6 +40,7 @@ const (
 	KindAnthropic  = "anthropic"
 	KindOpenAI     = "openai"
 	KindGoogle     = "google"
+	KindOpenRouter = "openrouter"
 )
 
 var kinds = map[string]providerKind{
@@ -53,6 +58,14 @@ var kinds = map[string]providerKind{
 		npm: "@ai-sdk/anthropic", baseURL: "https://api.anthropic.com/v1", prefix: "/v1",
 		routes: regexp.MustCompile(`^(POST /messages(/count_tokens)?|GET /models(/[^/]+)?)$`),
 		auth:   func(h http.Header, key string) { h.Set("x-api-key", key) },
+	},
+	// OpenRouter: an OpenAI-style API in front of many vendors' models. OpenCode's own
+	// OpenRouter package (bundled) passes reasoning settings the way OpenRouter reads them
+	// (reasoning: {effort}), sends reasoning back with tool results, and asks for usage.
+	KindOpenRouter: {
+		npm: "@openrouter/ai-sdk-provider", baseURL: "https://openrouter.ai/api/v1", prefix: "/v1",
+		routes: regexp.MustCompile(`^(POST /chat/completions|GET /models(/[^/]+)?)$`),
+		auth:   bearer, inputIncludesCached: true, headers: openRouterHeaders, reportsCost: true,
 	},
 	KindGoogle: {
 		npm: "@ai-sdk/google", baseURL: "https://generativelanguage.googleapis.com/v1beta", prefix: "/v1beta",
@@ -92,6 +105,14 @@ func forwardableHeaders(in http.Header, openNetwork bool) http.Header {
 
 func bearer(h http.Header, key string) { h.Set("Authorization", "Bearer "+key) }
 
+// openRouterHeaders name the app to OpenRouter: a generic title only, never anything about
+// the user or their machine. No HTTP-Referer: Switchboard has no public site, and a
+// referer would create a public app page in OpenRouter's rankings.
+func openRouterHeaders(h http.Header) {
+	h.Set("X-OpenRouter-Title", "Switchboard")
+	h.Set("X-Title", "Switchboard") // the older spelling
+}
+
 func kindOf(pv *store.Provider) providerKind {
 	if k, ok := kinds[pv.Kind]; ok {
 		return k
@@ -111,6 +132,10 @@ func NormalizeProvider(kind, baseURL, key string) (string, string, error) {
 	if baseURL == "" {
 		baseURL = k.baseURL
 	}
+	if kind == KindOpenRouter && strings.TrimRight(baseURL, "/") != k.baseURL {
+		// its key comes from a sign-in: it may only ever be sent to OpenRouter
+		return "", "", fmt.Errorf("OpenRouter's address is fixed (%s)", k.baseURL)
+	}
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", "", fmt.Errorf("an http(s) base URL is required, e.g. http://localhost:8000/v1")
@@ -122,6 +147,20 @@ func NormalizeProvider(kind, baseURL, key string) (string, string, error) {
 		return "", "", fmt.Errorf("a %s base URL ends in %s, like %s", kind, k.prefix, k.baseURL)
 	}
 	return kind, strings.TrimRight(baseURL, "/"), nil
+}
+
+// AtVendor is nil when a vendor provider is at its vendor's own address, the only place a
+// new key may be sent to (a replaced key, an account's key). Self-hosted providers are the
+// user's own servers: anything goes.
+func AtVendor(pv *store.Provider) error {
+	k, ok := kinds[pv.Kind]
+	if !ok || pv.Kind == KindCompatible {
+		return nil
+	}
+	if strings.TrimRight(pv.BaseURL, "/") != k.baseURL {
+		return fmt.Errorf("%s isn't at %s's own address (%s), so its key can't be replaced; add it again instead", pv.Name, pv.Kind, k.baseURL)
+	}
+	return nil
 }
 
 // ---------- Switchboard's own calls ----------
@@ -142,10 +181,19 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 			}
 			vision, thinking := m.Capabilities.ImageInput.Supported, m.Capabilities.Thinking.Supported
 			names = append(names, m.ID)
-			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens)}
+			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: cleanLabel(m.DisplayName, 80)}
 		}
 		if err := iter.Err(); err != nil {
 			return nil, nil, err
+		}
+	case KindOpenRouter: // the whole catalog (RefreshModels keeps the enabled ones)
+		cat, err := openRouterCatalog(ctx, pv, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range cat {
+			names = append(names, m.ID)
+			caps[m.ID] = m.caps()
 		}
 	case KindGoogle:
 		b, err := providerRequest(ctx, pv, "GET", "/models?pageSize=1000", nil)
@@ -297,7 +345,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 			}
 		}
 		return out.String(), bodyUsage(b), nil
-	default: // self-hosted OpenAI-compatible servers
+	default: // self-hosted OpenAI-compatible servers, OpenRouter
 		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
 			"model":      model,
 			"max_tokens": 600, // local reasoning models think first

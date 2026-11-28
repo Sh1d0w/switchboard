@@ -184,7 +184,7 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
 
 ## Providers
 
-- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's
+- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys), OpenRouter (account or key). OpenCode's
   bundled SDK for each kind talks to the gateway socket; the gateway forwards only inference
   and model-list paths, drops every credential the container sent and adds the real key.
   Verified against stub servers only; no real vendor keys were used while building.
@@ -198,6 +198,41 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   input, cache reads, cache writes and output, per project and model, with the cost fixed at
   the model's prices when used. A 429/529 shows a notice in the chat (OpenCode retries by
   itself); there is no automatic switch to another model yet.
+- OpenRouter (kind `openrouter`): connected in the browser with OAuth + PKCE (S256). The app
+  listens on `localhost` (127.0.0.1, and ::1 on the same port) on a random port; the control
+  plane keeps the verifier under a one-time nonce (10 minutes, oldest dropped past 16) and
+  gives the sign-in page `http://localhost:<port>/callback/<nonce>`, so the browser's return is
+  matched by its path (OpenRouter doesn't document echoing a `state`). Other paths get a 404;
+  the listener closes after one use or five minutes. The server exchanges the code at
+  `/api/v1/auth/keys`: the key and verifier stay on the server. A pasted key works too, and is
+  checked with `GET /key` first. OpenRouter's address is fixed (a provider can't name its
+  own), and a replaced key for any vendor provider goes only to the vendor's own address.
+  The catalog (`GET /models`, ~480 models) is parsed into context, $/M prices, tools,
+  reasoning and vision (names cleaned to one short line, ids of a strict shape); batch-only,
+  non-text and tool-less models are shown as unusable with the reason. Only the models the
+  user ticks become models; their prices follow OpenRouter, and the recorded cost is
+  OpenRouter's own `usage.cost`. Chats use OpenCode's bundled `@openrouter/ai-sdk-provider`
+  (`reasoning: {effort}`, `usage: {include: true}`). The gateway forwards only a chat
+  completion's own fields (model, messages, tools, sampling, reasoning, usage…): routing
+  (`provider`, `models`, `route`, `preset`, `transforms`) and `plugins` are refused on every
+  network; files or audio given by URL, and `:online` models, need full internet. It adds
+  only `X-OpenRouter-Title: Switchboard` (no referer). A 402 tells the chat it lacks credits
+  (once a minute); a limit OpenRouter reports inside a stream (an `error` event under HTTP
+  200) counts like a 429 for the rate-limit notice and the fallback model. Verified against
+  a stand-in in front of the local model (the real catalog; no real account or key).
+  `SB_OPENROUTER_API` points the daemon at such a stand-in (https, or http on loopback only;
+  logged loudly at start).
+- Helper models: `spawn_agent(model=…)` takes an id or a name ("Fable 5.2", "opus 5.5"),
+  resolved in tiers (exact id; exact name or label; the same words; all words with the fewest
+  left over; versions are whole words) among models that call tools and aren't embedding
+  models. The last tier only picks when the name says enough (a family and a version, or all
+  but one of the name's words): "pro", "o3" or "mini" alone are refused with candidates.
+  Ties between providers go to the spawning chat's; otherwise it refuses with the
+  candidates. Without a model a helper inherits its parent's. The result, the
+  `subagent_started` event (`price`) and the helper card give the model's price. Agents that
+  can spawn see a short "Models you can give helpers" list in their instructions.
+  `sbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
+  a chat's model (`PATCH /threads/{id}`) takes exact ids.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
@@ -426,6 +461,18 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   keeps opened attachments two weeks. Usage records stay (they're what was spent).
 - Not removed: Docker's build cache (shared with your other builds; `docker builder prune`).
 
+## Backups and restore
+
+Off by default. Once set up in Settings → Backups, the server backs itself up to
+S3-compatible storage. The backup is encrypted on the server before upload (AES-256-GCM
+STREAM chunks under a random 256-bit recovery key shown once), runs daily with the newest N
+kept, and can be checked on demand. A new server is restored from the app's first screen or
+with `switchboardd restore`. Changing the destination needs the current key. The restore
+checks every file against the manifest and never runs anything from the archive. Chats come
+back stopped. Details, the inventory and the exact steps: [`disaster-recovery.md`](disaster-recovery.md).
+Verified end to end against an S3 server in Docker (Zenko CloudServer): back up, delete the
+data directory, restore with the CLI and through the app's API, and a new chat works.
+
 ## Security model (audited 2026-11-28)
 
 What can reach what:
@@ -483,5 +530,5 @@ Worth knowing:
   subscriptions may not be meant for third-party tools. Use API keys or your own model.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
-  key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
-  key with your backups).
+  key in `vault.key` beside it (a copy of the database alone reveals none of them). Backups
+  (disaster-recovery.md) include `vault.key`, inside their own encryption.

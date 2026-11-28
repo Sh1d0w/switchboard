@@ -84,20 +84,20 @@ Starts a helper with its own container and git branch to do one self-contained t
 |---|---|---|---|
 | `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `helper` if empty. |
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
-| `model` | string | no | Model id. Defaults to the caller's model. |
+| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give helpers" list in the agent's instructions. Without it, the helper runs on the caller's model. |
 
-**Returns** `Started helper <id> (<role>) on its own branch sb/<id>. Call wait_for_messages to receive its report.`
+**Returns** `Started helper <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known)
 
 **Rules**
 
 - At most 4 helpers may be active (`running` or `starting`) in a project at once. Idle and finished helpers don't count. Past the limit you get `N helpers are already active in this project (limit 4); wait for one to report`.
-- An unknown `model` is refused. An empty `task` is refused.
+- `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for a helper](../how-to/helper-model.md). An empty `task` is refused.
 - The task reaches the helper as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
 - When the main chat starts a helper during a turn you started, the push or PR permission your message gave is passed on to that helper, for its own branch only. The parent's chat shows it on the helper's card (`subagent_started` carries a `grant`).
 
 The main chat's prompt tells it to delegate all research, planning, coding, testing and review to helpers, and to run at most 4 at once.
 
-<!-- source: internal/core/tools.go:37-38, internal/core/tools.go:141-146, internal/core/tools.go:492-536, internal/core/ctl.go:370-372, internal/core/base.go:37-46, internal/core/prompts/orchestrator.md:13-22 -->
+<!-- source: internal/core/tools.go:37-38, internal/core/tools.go:141-146, internal/core/tools.go:492-540, internal/core/modelres.go:128-345, internal/core/ctl.go:370-372, internal/core/base.go:37-46, internal/core/prompts/orchestrator.md:13-22 -->
 
 ### `switchboard_send_message`
 
