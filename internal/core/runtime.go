@@ -35,6 +35,7 @@ type threadRT struct {
 	servers   []*http.Server
 	busy      bool
 	lastWork  time.Time // last prompt start/finish
+	lastLimit time.Time // last rate-limit notice shown
 	startMu   sync.Mutex
 }
 
@@ -332,6 +333,7 @@ func runningContainers(ctx context.Context) (map[string]bool, error) {
 
 // Restore re-attaches sockets for containers that survived a daemon restart.
 func (e *Engine) Restore() {
+	e.expireOrphanedPermissions()
 	running, err := runningContainers(context.Background())
 	if err != nil {
 		log.Printf("restore: %v", err)
@@ -450,6 +452,7 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 	}
 	_ = e.st.DropMail(t.ID)
 	e.st.EndGrant(t.ID)
+	e.denyPermissions(t.ID)
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		rt.push(Command{Type: "cancel"})
 	}

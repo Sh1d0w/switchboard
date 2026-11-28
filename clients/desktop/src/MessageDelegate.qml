@@ -471,6 +471,7 @@ Item {
         Rectangle {
             readonly property bool pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
             readonly property bool isPR: msg.meta.action === "open_pull_request"
+            readonly property bool isTool: msg.meta.action === "tool" // ask mode: a command or edit
             implicitHeight: acol2.implicitHeight + 26
             radius: Math.max(Ui.radius, 12)
             color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.09 : 0.04)
@@ -483,9 +484,10 @@ Item {
                 spacing: 8
                 RowLayout {
                     spacing: 8
-                    Text { text: "⇡"; color: Ui.warn; font.pixelSize: Ui.fontLarge; font.bold: true }
+                    Text { text: isTool ? "›_" : "⇡"; color: Ui.warn; font.pixelSize: isTool ? Ui.fontBody : Ui.fontLarge; font.bold: true }
                     Text {
-                        text: isPR ? qsTr("The agent wants to open a pull request") : qsTr("The agent wants to push")
+                        text: isTool ? (msg.meta.kind === "edit" ? qsTr("The agent wants to edit a file") : msg.meta.kind === "execute" ? qsTr("The agent wants to run a command") : qsTr("The agent wants to use a tool"))
+                            : isPR ? qsTr("The agent wants to open a pull request") : qsTr("The agent wants to push")
                         color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                     }
                 }
@@ -495,7 +497,9 @@ Item {
                     color: Ui.text
                     font.pixelSize: Ui.fontSmall + 1
                     textFormat: Text.PlainText // agent-written
-                    text: isPR ? qsTr("“%1” from %2 in %3").arg(msg.meta.title || "").arg(msg.meta.chat_branch || "").arg(msg.meta.repo || "")
+                    font.family: isTool ? Ui.mono : Qt.application.font.family
+                    text: isTool ? (msg.meta.detail || msg.meta.title || "")
+                        : isPR ? qsTr("“%1” from %2 in %3").arg(msg.meta.title || "").arg(msg.meta.chat_branch || "").arg(msg.meta.repo || "")
                                : qsTr("Branch %1 of %2 to its remote%3").arg(msg.meta.chat_branch || "").arg(msg.meta.repo || "")
                                      .arg(msg.meta.branch ? qsTr(" as %1").arg(msg.meta.branch) : "")
                 }
@@ -509,13 +513,17 @@ Item {
                 RowLayout {
                     visible: pending
                     spacing: 8
-                    PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
+                    PrimaryButton { text: isTool ? qsTr("Allow") : qsTr("Approve"); onClicked: backend.answer(msg.meta.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(msg.meta.id, "deny") }
-                    Text { text: qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this."); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6 }
+                    Text {
+                        visible: !isTool
+                        text: qsTr("Tip: tick “Allow push / open PR/MR” in the composer when you ask, to skip this.")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6
+                    }
                 }
                 Text {
                     visible: !pending
-                    text: msg.status === "approved" ? qsTr("✓ Approved") : msg.status === "declined" ? qsTr("✕ Declined") : qsTr("Answered")
+                    text: msg.status === "approved" ? (isTool ? qsTr("✓ Allowed") : qsTr("✓ Approved")) : msg.status === "declined" ? qsTr("✕ Denied") : qsTr("Answered")
                     color: msg.status === "approved" ? Ui.ok : Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
                 }

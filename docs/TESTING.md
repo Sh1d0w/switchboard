@@ -113,6 +113,14 @@ next answer continues with the conversation's context.
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
 
+## 7b. Ask mode
+
+Project settings → **Commands and edits** → **Ask me first**. From the next chat start,
+every command and file edit the agent wants waits as a card in the chat (and the inbox) with
+the exact command or file: **Allow** or **Deny**. OpenCode sometimes asks twice for one
+command (for example once because it touches files outside the project). Unanswered
+requests are denied after 30 minutes, and when you stop the chat.
+
 ## 8a. Scheduled runs
 
 Project settings (Ctrl+,) → **Scheduled runs**: a name, when (every day / weekdays / every

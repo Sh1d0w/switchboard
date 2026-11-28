@@ -126,9 +126,6 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.setStatus(t, "running")
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
-				if cur, err := thread(); err == nil {
-					e.recordUsage(cur, ev.Payload) // the model the turn ran on
-				}
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				rt.mu.Unlock()
@@ -196,8 +193,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		var req map[string]any
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
-		e.Emit(t.ProjectID, t.ID, "permission", map[string]any{"request": req, "decision": "allow", "mode": "auto"}, false)
-		writeJSON(w, 200, map[string]bool{"allow": true})
+		writeJSON(w, 200, map[string]bool{"allow": e.askPermission(r.Context(), t, req)})
 	})
 	return mux
 }

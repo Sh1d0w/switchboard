@@ -34,6 +34,7 @@ Sheet {
         return cron
     }
     property string network: "open"
+    property string permission: "auto"
     property var allow: []
 
     function openFor(edit) {
@@ -47,6 +48,7 @@ Sheet {
         hook.text = src.start_hook || ""
         env.text = Object.entries(src.env || {}).map(([k, v]) => k + "=" + v).join("\n")
         network = src.network || "open"
+        permission = src.permission || "auto"
         allow = (src.allow || []).slice()
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
@@ -73,7 +75,7 @@ Sheet {
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
         return {
             name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
-            network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom),
+            network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -225,6 +227,31 @@ Sheet {
                 if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
             })
         }
+    }
+
+    FieldLabel { text: qsTr("COMMANDS AND EDITS") }
+    Row {
+        spacing: 0
+        Repeater {
+            model: [{ k: "auto", t: qsTr("Run freely") }, { k: "ask", t: qsTr("Ask me first") }]
+            delegate: Rectangle {
+                required property var modelData
+                width: plbl.implicitWidth + 28; height: 32
+                radius: Ui.smallRadius
+                color: dlg.permission === modelData.k ? Ui.accentSoft : pHover.hovered ? Ui.selection : "transparent"
+                border.color: dlg.permission === modelData.k ? Ui.accent : Ui.line
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Text { id: plbl; anchors.centerIn: parent; text: modelData.t; color: dlg.permission === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
+                HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: dlg.permission = modelData.k }
+            }
+        }
+    }
+    Text {
+        Layout.fillWidth: true
+        text: dlg.permission === "auto" ? qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
+            : qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes. Applies to chats as they next start.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
 
     FieldLabel { text: qsTr("NETWORK") }

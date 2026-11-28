@@ -286,16 +286,23 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad provider URL", http.StatusBadGateway)
 		return
 	}
-	// Only the kind's inference and model-list paths are forwarded with the key. The path
+	// Only the kind's inference and model-list routes are forwarded with the key. The path
 	// is cleaned so "../" can't reach anything else on the provider host.
 	k := kindOf(pv)
 	suffix, ok := strings.CutPrefix(path.Clean(r.URL.Path), k.prefix)
-	if !ok || !k.paths.MatchString(suffix) {
-		http.Error(w, "this API path is not forwarded", http.StatusNotFound)
+	if !ok || !k.routes.MatchString(r.Method+" "+suffix) {
+		http.Error(w, "this API call is not forwarded", http.StatusNotFound)
 		return
 	}
-	query := r.URL.Query()
-	query.Del("key") // Google also accepts a key in the URL; only ours is sent
+	in := r.URL.Query()
+	query := url.Values{}
+	for _, q := range forwardQuery {
+		if v, ok := in[q]; ok {
+			query[q] = v
+		}
+	}
+	p, _ := g.e.st.Project(t.ProjectID)
+	openNetwork := p != nil && p.Network == "open"
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = target.Scheme
@@ -304,14 +311,22 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.RawPath = ""
 			pr.Out.URL.RawQuery = query.Encode()
 			pr.Out.Host = target.Host
-			stripAuth(pr.Out.Header)
+			// no Accept-Encoding: the transport asks for gzip itself and hands back plain
+			// bytes, which the usage meter reads
+			pr.Out.Header = forwardableHeaders(r.Header, openNetwork)
 			if pv.APIKey != "" {
 				k.auth(pr.Out.Header, pv.APIKey)
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			if resp.StatusCode == http.StatusTooManyRequests {
+			switch {
+			case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529:
 				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
+			case resp.StatusCode < 300 && r.Method == http.MethodPost:
+				// Usage straight from the vendor's response, for every request and the
+				// model it actually went to.
+				resp.Body = &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"),
+					done: func(u tokenUsage) { g.e.recordUsage(t, m, u.normalise(k.inputIncludesCached)) }}
 			}
 			return nil
 		},

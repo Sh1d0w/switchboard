@@ -508,6 +508,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 		return err
 	}
 	approved := answer == "approve"
+	if a["action"] == "tool" { // ask mode: a command or edit waiting in the chat
+		e.resolvePermission(it, approved)
+		return nil
+	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)
 	defer func() {
 		if !approved {

@@ -89,9 +89,16 @@ were not re-reviewed.
   bundled SDK for each kind talks to the gateway socket; the gateway forwards only inference
   and model-list paths, drops every credential the container sent and adds the real key.
   Verified against stub servers only; no real vendor keys were used while building.
-- Usage: each turn's tokens (as OpenCode reports them) per project and model; costs from
-  prices the user sets per model. A 429 from a provider shows a notice in the chat (OpenCode
-  retries by itself); there is no automatic switch to another model yet.
+- The gateway forwards only `POST` inference and `GET` model-list routes per kind, a short
+  allowlist of headers (SDK content headers; Anthropic beta features only for projects with
+  full internet) and query parameters; everything else, credentials included, is dropped.
+- Known gap: what a vendor does on its side (Anthropic/OpenAI server tools such as web
+  fetch, remote MCP, URL inputs) isn't covered by a project's network policy. Beta headers
+  are dropped for restricted projects; request bodies aren't inspected.
+- Usage: the gateway reads the vendor's usage report from every response (streamed or not):
+  input, cache reads, cache writes and output, per project and model, with the cost fixed at
+  the model's prices when used. A 429/529 shows a notice in the chat (OpenCode retries by
+  itself); there is no automatic switch to another model yet.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
@@ -100,7 +107,8 @@ were not re-reviewed.
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
-- Approvals exist for pushes and PRs; inside the container everything is allowed (no "ask" mode).
+- Ask mode (per project): commands and edits wait for the user's approval; the default stays
+  auto (the container is the sandbox).
 - Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
   Android, vector memory search.
 - Old project and base images are removed after a newer build; chat history (events) is kept.

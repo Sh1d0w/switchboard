@@ -1,0 +1,142 @@
+package core
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"sync"
+)
+
+// tokenUsage is one model response's tokens: input not served from cache, cache reads,
+// cache writes, and output (reasoning included).
+type tokenUsage struct {
+	input, cached, cacheWrite, output int64
+}
+
+// meter passes a model response through unchanged while reading the vendor's usage report
+// from it: the JSON body, or the events of a stream (taking the largest value each field
+// reaches, since vendors repeat or grow it event by event). done gets the total when the
+// body ends.
+type meter struct {
+	io.ReadCloser
+	sse        bool
+	line, body bytes.Buffer
+	raw        tokenUsage // as the vendor counts
+	done       func(tokenUsage)
+	once       sync.Once
+}
+
+const meterBodyCap = 4 << 20
+
+func (m *meter) Read(p []byte) (int, error) {
+	n, err := m.ReadCloser.Read(p)
+	m.feed(p[:n])
+	if err == io.EOF {
+		m.finish()
+	}
+	return n, err
+}
+
+func (m *meter) Close() error {
+	m.finish()
+	return m.ReadCloser.Close()
+}
+
+func (m *meter) feed(b []byte) {
+	if !m.sse {
+		if m.body.Len()+len(b) <= meterBodyCap {
+			m.body.Write(b)
+		}
+		return
+	}
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			if m.line.Len()+len(b) <= meterBodyCap {
+				m.line.Write(b)
+			}
+			return
+		}
+		m.line.Write(b[:i])
+		m.event(m.line.Bytes())
+		m.line.Reset()
+		b = b[i+1:]
+	}
+}
+
+func (m *meter) event(line []byte) {
+	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
+		m.parse(data)
+	}
+}
+
+func (m *meter) parse(b []byte) {
+	var v any
+	if json.Unmarshal(b, &v) == nil {
+		m.walk(v)
+	}
+}
+
+// walk finds usage objects ("usage" or Google's "usageMetadata") anywhere in an event.
+func (m *meter) walk(v any) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			if u, ok := c.(map[string]any); ok && (k == "usage" || k == "usageMetadata") {
+				m.take(u)
+			} else {
+				m.walk(c)
+			}
+		}
+	case []any:
+		for _, c := range x {
+			m.walk(c)
+		}
+	}
+}
+
+func num(v any) int64 {
+	f, _ := v.(float64)
+	if f < 0 || f > 1e12 {
+		return 0
+	}
+	return int64(f)
+}
+
+func (m *meter) take(u map[string]any) {
+	up := func(dst *int64, v int64) { *dst = max(*dst, v) }
+	sub := func(k, f string) any { d, _ := u[k].(map[string]any); return d[f] }
+	// Anthropic, OpenAI Responses
+	up(&m.raw.input, num(u["input_tokens"]))
+	up(&m.raw.output, num(u["output_tokens"]))
+	up(&m.raw.cached, num(u["cache_read_input_tokens"]))
+	up(&m.raw.cacheWrite, num(u["cache_creation_input_tokens"]))
+	up(&m.raw.cached, num(sub("input_tokens_details", "cached_tokens")))
+	// OpenAI Chat Completions and compatible servers
+	up(&m.raw.input, num(u["prompt_tokens"]))
+	up(&m.raw.output, num(u["completion_tokens"]))
+	up(&m.raw.cached, num(sub("prompt_tokens_details", "cached_tokens")))
+	// Google
+	up(&m.raw.input, num(u["promptTokenCount"]))
+	up(&m.raw.output, num(u["candidatesTokenCount"])+num(u["thoughtsTokenCount"]))
+	up(&m.raw.cached, num(u["cachedContentTokenCount"]))
+}
+
+func (m *meter) finish() {
+	m.once.Do(func() {
+		if m.sse {
+			m.event(m.line.Bytes())
+		} else {
+			m.parse(m.body.Bytes())
+		}
+		m.done(m.raw)
+	})
+}
+
+// normalise makes a vendor's count of input exclude cache reads, as Anthropic counts.
+func (u tokenUsage) normalise(inputIncludesCached bool) tokenUsage {
+	if inputIncludesCached {
+		u.input = max(0, u.input-u.cached)
+	}
+	return u
+}

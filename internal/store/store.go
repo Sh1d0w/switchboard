@@ -93,6 +93,9 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
+	{`ALTER TABLE projects ADD COLUMN permission TEXT NOT NULL DEFAULT 'auto'`, ""},
+	{`ALTER TABLE usage ADD COLUMN cache_write INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
 }
@@ -169,9 +172,11 @@ type Caps struct {
 	Context int    `json:"context,omitempty"`
 	Reason  *bool  `json:"reasoning,omitempty"`
 	Note    string `json:"note,omitempty"`
-	// Prices in USD per million tokens, set by the user (0: free or unknown).
-	PriceIn  float64 `json:"price_in,omitempty"`
-	PriceOut float64 `json:"price_out,omitempty"`
+	// Prices in USD per million tokens, set by the user (0: free or unknown). Cache reads
+	// cost PriceCached (PriceIn when unset); cache writes are priced as input.
+	PriceIn     float64 `json:"price_in,omitempty"`
+	PriceOut    float64 `json:"price_out,omitempty"`
+	PriceCached float64 `json:"price_cached,omitempty"`
 }
 
 type Model struct {
@@ -235,9 +240,8 @@ func (s *Store) DeleteProvider(id string) error {
 	return err
 }
 
-// SyncModels makes the model table for a provider match names, keeping known caps.
-// SyncModels makes the provider's model list match names; new models start with the caps
-// given for them (what the endpoint reported).
+// SyncModels makes the provider's model list match names. What the endpoint reports about a
+// model (initial) is applied to new and known models alike; test results and prices stay.
 func (s *Store) SyncModels(providerID string, names []string, initial map[string]Caps) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -252,7 +256,23 @@ func (s *Store) SyncModels(providerID string, names []string, initial map[string
 			if _, err := s.db.Exec(`INSERT INTO models(id,provider_id,name,caps) VALUES(?,?,?,?)`, id, providerID, n, string(b)); err != nil {
 				return err
 			}
+			continue
 		} else if err != nil {
+			return err
+		}
+		var c Caps
+		_ = json.Unmarshal([]byte(caps), &c)
+		in := initial[n]
+		if in.Context > 0 {
+			c.Context = in.Context
+		}
+		for _, f := range []struct{ dst, src **bool }{{&c.Tools, &in.Tools}, {&c.Vision, &in.Vision}, {&c.Reason, &in.Reason}} {
+			if *f.src != nil {
+				*f.dst = *f.src
+			}
+		}
+		b, _ := json.Marshal(c)
+		if _, err := s.db.Exec(`UPDATE models SET caps=? WHERE id=?`, string(b), id); err != nil {
 			return err
 		}
 	}
@@ -286,10 +306,10 @@ func (s *Store) SetModelCaps(id string, c Caps) error {
 }
 
 // SetModelPrices records the user's prices without touching the test results.
-func (s *Store) SetModelPrices(id string, in, out float64) error {
+func (s *Store) SetModelPrices(id string, in, out, cached float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.price_in', ?, '$.price_out', ?) WHERE id=?`, in, out, id)
+	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.price_in', ?, '$.price_out', ?, '$.price_cached', ?) WHERE id=?`, in, out, cached, id)
 	return err
 }
 
@@ -342,8 +362,9 @@ type Project struct {
 	StartHook    string            `json:"start_hook"`
 	Env          map[string]string `json:"env"`
 	DefaultModel string            `json:"default_model"`
-	Network      string            `json:"network"` // open | restricted | none
-	Allow        []string          `json:"allow"`   // restricted: domains, *.wildcards, or @presets
+	Network      string            `json:"network"`    // open | restricted | none
+	Permission   string            `json:"permission"` // auto (the container is the sandbox) | ask (commands and edits wait for the user)
+	Allow        []string          `json:"allow"`      // restricted: domains, *.wildcards, or @presets
 	Image        string            `json:"image"`
 	ImageHash    string            `json:"image_hash"`
 	BuildStatus  string            `json:"build_status"`
@@ -351,12 +372,12 @@ type Project struct {
 	Created      int64             `json:"created"`
 }
 
-const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created`
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var env, repos, allow string
-	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission); err != nil {
 		return nil, err
 	}
 	p.Env = map[string]string{}
@@ -384,13 +405,16 @@ func (s *Store) CreateProject(p *Project) error {
 	if p.Network == "" {
 		p.Network = "open"
 	}
+	if p.Permission == "" {
+		p.Permission = "auto"
+	}
 	p.BuildStatus = "none"
 	p.Created = now()
 	env, _ := json.Marshal(p.Env)
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
-	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created)
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission)
 	return err
 }
 
@@ -400,8 +424,8 @@ func (s *Store) UpdateProject(p *Project) error {
 	env, _ := json.Marshal(p.Env)
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
-	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=? WHERE id=?`,
-		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.ID)
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, p.ID)
 	return err
 }
 
@@ -774,28 +798,33 @@ func (s *Store) TouchDevice(id string) error {
 
 // ---------- usage ----------
 
-// Usage is the tokens one agent turn used.
+// Usage is tokens and cost, per model request when stored and summed per project and model
+// when reported. Input excludes cache reads (Cached); CacheWrite is input written to cache.
+// Cost is fixed when recorded, from the model's prices then.
 type Usage struct {
-	ProjectID string `json:"project_id"`
-	ModelID   string `json:"model_id"`
-	Input     int64  `json:"input"`
-	Output    int64  `json:"output"`
-	Cached    int64  `json:"cached"`
-	Turns     int64  `json:"turns"`
+	ProjectID  string  `json:"project_id"`
+	ThreadID   string  `json:"-"`
+	ModelID    string  `json:"model_id"`
+	Input      int64   `json:"input"`
+	Output     int64   `json:"output"`
+	Cached     int64   `json:"cached"`
+	CacheWrite int64   `json:"cache_write"`
+	Cost       float64 `json:"cost"`
+	Requests   int64   `json:"requests"`
 }
 
-func (s *Store) AddUsage(projectID, threadID, modelID string, input, output, cached int64) error {
+func (s *Store) AddUsage(u Usage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO usage(project_id,thread_id,model_id,input,output,cached,ts) VALUES(?,?,?,?,?,?,?)`,
-		projectID, threadID, modelID, input, output, cached, now())
+	_, err := s.db.Exec(`INSERT INTO usage(project_id,thread_id,model_id,input,output,cached,cache_write,cost,ts) VALUES(?,?,?,?,?,?,?,?,?)`,
+		u.ProjectID, u.ThreadID, u.ModelID, u.Input, u.Output, u.Cached, u.CacheWrite, u.Cost, now())
 	return err
 }
 
 // UsageSince sums usage per project and model since a time (unix ms).
 func (s *Store) UsageSince(since int64) ([]Usage, error) {
-	rows, err := s.db.Query(`SELECT project_id, model_id, SUM(input), SUM(output), SUM(cached), COUNT(*) FROM usage
-		WHERE ts >= ? GROUP BY project_id, model_id ORDER BY SUM(input)+SUM(output) DESC`, since)
+	rows, err := s.db.Query(`SELECT project_id, model_id, SUM(input), SUM(output), SUM(cached), SUM(cache_write), SUM(cost), COUNT(*)
+		FROM usage WHERE ts >= ? GROUP BY project_id, model_id ORDER BY SUM(input)+SUM(output)+SUM(cached) DESC`, since)
 	if err != nil {
 		return nil, err
 	}
@@ -803,7 +832,7 @@ func (s *Store) UsageSince(since int64) ([]Usage, error) {
 	var out []Usage
 	for rows.Next() {
 		var u Usage
-		if err := rows.Scan(&u.ProjectID, &u.ModelID, &u.Input, &u.Output, &u.Cached, &u.Turns); err != nil {
+		if err := rows.Scan(&u.ProjectID, &u.ModelID, &u.Input, &u.Output, &u.Cached, &u.CacheWrite, &u.Cost, &u.Requests); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
