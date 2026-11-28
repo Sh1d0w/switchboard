@@ -128,6 +128,18 @@ func (e *Engine) freeIfUnchanged(id string, mark int64, ok func(*store.Thread) b
 	return t, true
 }
 
+// setDisk records an archived chat's disk state and tells the apps (they show whether a
+// chat may still hold unsaved work); false if it isn't archived (any more).
+func (e *Engine) setDisk(id, disk string) bool {
+	ok, _ := e.st.SetThreadDisk(id, disk)
+	if ok {
+		if t, err := e.st.Thread(id); err == nil {
+			e.Emit(t.ProjectID, t.ID, "thread", t, false)
+		}
+	}
+	return ok
+}
+
 // keepWork keeps a finished chat's workspace (unsaved work in it, found by a check that
 // began at mark) and says why, once: on the chat, its parent, and the agent that asked for
 // Done. Nothing happens if the chat changed since.
@@ -135,7 +147,7 @@ func (e *Engine) keepWork(t *store.Thread, mark int64, why string, also ...strin
 	if e.turnMark(t.ID) != mark {
 		return false
 	}
-	if ok, _ := e.st.SetThreadDisk(t.ID, diskKept); !ok {
+	if !e.setDisk(t.ID, diskKept) {
 		return false // brought back meanwhile
 	}
 	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
@@ -228,9 +240,7 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 		if err := e.SetArchived(c.ID, true); err != nil {
 			return nil, err
 		}
-		if _, err := e.st.SetThreadDisk(c.ID, req.disk()); err != nil {
-			return nil, err
-		}
+		e.setDisk(c.ID, req.disk())
 	}
 	for _, c := range later { // freed by finishDone when the turn ends (run_finished)
 		res.Later = append(res.Later, c.ID)
