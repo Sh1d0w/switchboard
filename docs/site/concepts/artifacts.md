@@ -45,7 +45,7 @@ Agents and you edit the same artifact safely:
 The same rule applies to your edits in the app (`PUT /api/v1/artifacts/{id}` with
 `base_version`).
 
-<!-- source: internal/core/tools.go:58-59; internal/api/api.go:543-557 -->
+<!-- source: internal/core/tools.go:58-59; internal/api/api.go:550-564 -->
 
 ## In the chat
 
@@ -118,7 +118,7 @@ lists them and asks. The chat shows a line with what was deleted and why.
 
 Attachments only a deleted artifact referred to are removed with it.
 
-<!-- source: internal/core/artifacts.go:31-53; internal/core/retention.go:14-18; internal/api/artifacts.go -->
+<!-- source: internal/core/artifacts.go:31-53; internal/core/retention.go:19-23; internal/api/artifacts.go -->
 
 ## From the terminal
 

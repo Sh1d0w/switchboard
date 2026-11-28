@@ -26,7 +26,7 @@ view** when you want to see everything.
 
 ![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
 
-<!-- source: clients/desktop/src/MessageDelegate.qml:273-300 (workC); clients/desktop/src/Settings.qml:491-496 -->
+<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/Settings.qml:498-503 -->
 
 ## The debug view
 
@@ -37,12 +37,16 @@ a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a 
 
 ![The debug view of the same chat: every tool call](../assets/transcript-debug.png)
 
+*Demo data from before the coordinator went lean: here the main chat reads a file and pushes
+its own branch; today a helper does both.*
+<!-- screenshot needed: tidy and debug views of a lean coordinator with helper cards (no own steps or branch) -->
+
 ![Settings → Chat: the debug view switch](../assets/settings-chat-debug.png)
 
 The setting is kept by the app on this computer, not on the server: another device can
 show the tidy view of the same chat.
 
-<!-- source: clients/desktop/src/Settings.qml:488-500; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
+<!-- source: clients/desktop/src/Settings.qml:495-507; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
 
 ## Other things in the chat
 

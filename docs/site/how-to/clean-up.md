@@ -27,7 +27,7 @@ curl -s -X POST http://127.0.0.1:7777/api/v1/threads/$CHAT/done
 curl -s -X POST "http://127.0.0.1:7777/api/v1/threads/$CHAT/done?discard=1"   # lose unsaved work
 ```
 
-<!-- source: internal/api/api.go:520-532; clients/desktop/src/ChatPane.qml:130-140,205-220 -->
+<!-- source: internal/api/api.go:527-539; clients/desktop/src/ChatPane.qml:131-141,206-221 -->
 
 ## Delete chats
 
@@ -56,7 +56,7 @@ Retention never deletes the main chat, a working chat, a chat with unsaved work,
 whose commits aren't yet in `sb/main`, its parent's branch or upstream. Such a chat says so
 once.
 
-<!-- source: internal/core/retention.go; clients/desktop/src/Settings.qml:520-560 -->
+<!-- source: internal/core/retention.go; clients/desktop/src/Settings.qml:525-580 -->
 
 ## Tidy artifacts
 

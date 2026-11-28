@@ -94,4 +94,4 @@ them, including the ones that work only in a panel or dialog.
 ## Coming soon
 
 - **Ctrl+Shift+T**: Automations (replacing project schedules). See
-  [Automations](../how-to/automations.md) once it lands.
+  Automations (`how-to/automations.md`) <!-- link when it lands --> once it lands.

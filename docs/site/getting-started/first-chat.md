@@ -13,7 +13,7 @@ and reports; the helpers do the code work.
 
 ![A new project's chat with suggestions](../assets/new-project-chat.png)
 
-<!-- source: internal/core/prompts/orchestrator.md; internal/core/prompts/workspace-lean.md; internal/api/api.go:643-651 (POST /projects/{id}/main warms the coordinator) -->
+<!-- source: internal/core/prompts/orchestrator.md; internal/core/prompts/workspace-lean.md; internal/api/api.go:650-658 (POST /projects/{id}/main warms the coordinator) -->
 
 ## 1. Ask for something
 
@@ -49,7 +49,7 @@ The side panel (Ctrl+B) shows:
 - **Artifacts** (Ctrl+Shift+A): documents agents wrote, such as plans and reports.
 - **Memory** (Ctrl+Shift+M): the project's memory files.
 
-<!-- source: clients/desktop/src/Main.qml:62-66; internal/core/prompts/orchestrator.md:46-58 -->
+<!-- source: clients/desktop/src/Main.qml:79-84; internal/core/prompts/orchestrator.md:46-58 -->
 
 ## 3. Teach it a rule
 
@@ -75,7 +75,7 @@ Without the chips, you get an **approval card** showing the exact commit, in the
 under **Needs you** (Ctrl+I). **Approve** publishes exactly that commit. See
 [Grants and approvals](../concepts/grants-and-approvals.md).
 
-<!-- source: clients/desktop/src/ChatPane.qml:21-27,459-476; internal/core/tools.go:347-388 -->
+<!-- source: clients/desktop/src/ChatPane.qml:22-28,461-478; internal/core/tools.go:352-393 -->
 
 ## 6. Finish
 
@@ -99,6 +99,6 @@ sbctl watch <project-id>        # live activity
 sbctl stop <chat-id> --tree
 ```
 
-<!-- source: cmd/sbctl/main.go:49-58 -->
+<!-- source: cmd/sbctl/main.go:50-59 -->
 
 Next, learn how it all fits: [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).

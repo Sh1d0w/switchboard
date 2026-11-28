@@ -25,7 +25,7 @@ Repositories with a URL get an upstream copy. It's refreshed before every turn (
 once a minute), so `git merge upstream/<default-branch>` always picks up the latest work
 from GitHub or GitLab.
 
-<!-- source: internal/core/env.go:230-240,333-345; internal/core/upstream.go:30; internal/core/runtime.go:458-462; workspace.md prompt -->
+<!-- source: internal/core/env.go:230-241,334-346; internal/core/upstream.go:30; internal/core/runtime.go:456-462; workspace.md prompt -->
 
 **Why three copies?** The mirror and the workspaces are writable by agents. Running git on
 the host inside an agent-writable repository could run hooks or config an agent planted.
@@ -34,7 +34,7 @@ chat's container, and the few changes the host makes to a mirror run in a throwa
 container with no network. The upstream copy is the host's alone, so your credentials are
 only ever used there.
 
-<!-- source: internal/core/env.go:232-237,341-345; internal/core/base.go:15-19; docs/STATUS.md "The host never runs git inside agent-writable repos" -->
+<!-- source: internal/core/env.go:232-237,342-346; internal/core/base.go:16-26; docs/STATUS.md "The host never runs git inside agent-writable repos" -->
 
 ## A chat's branch
 
@@ -48,7 +48,7 @@ workspace is first made, it starts from:
 3. otherwise upstream's default branch (or the mirror's `HEAD` for repositories without a
    URL).
 
-<!-- source: runner/git.ts:24-45 (prepareWorkspace); internal/core/env.go:445-457 (parentBranch); internal/core/runtime.go:350-356 -->
+<!-- source: runner/git.ts:25-46 (prepareWorkspace); internal/core/env.go:446-458 (parentBranch); internal/core/runtime.go:350-356 -->
 
 ## Publishing
 
@@ -57,9 +57,11 @@ After every turn, the runner pushes the chat's committed work to `origin` (the m
 private to the chat.
 
 A published branch **only moves forward**. A rewritten history is refused, never forced,
-and the agent is told to merge instead. That protects work others may have built on.
+and the agent is told to merge instead. That protects work others may have built on. After
+each publish the runner tells the server which commits it published, so a branch someone
+rewinds later can be put back (see [Guarded against tampering](#guarded-against-tampering)).
 
-<!-- source: runner/git.ts:88-120 (publishBranches); docs/STATUS.md "Multiple repositories per project" -->
+<!-- source: runner/git.ts:89-131 (publishBranches); docs/STATUS.md "Multiple repositories per project" -->
 
 ## The project base, `sb/main`
 
@@ -106,7 +108,7 @@ flowchart LR
   int -->|push_branch / open_pull_request<br/>with your permission| gh[(GitHub / GitLab)]
 ```
 
-<!-- source: internal/core/base.go; internal/core/tools.go:347-388 -->
+<!-- source: internal/core/base.go; internal/core/tools.go:352-393 -->
 
 ### Projects from before the lean coordinator
 
@@ -116,7 +118,7 @@ fast-forward (or there's no base yet); otherwise it stays on its branch and the 
 is told how to build on it. Its old checkouts move to `threads/<id>/work-before-lean`, so
 nothing is lost.
 
-<!-- source: internal/core/base.go:162-204 (goLean); internal/core/runtime.go:478-489 -->
+<!-- source: internal/core/base.go:350-396 (goLean); internal/core/runtime.go:478-489 -->
 
 ## Getting work out
 
@@ -135,5 +137,5 @@ remote. Whether that happens without asking depends on your
 The **Changes** panel (Ctrl+Shift+D) shows what the open chat committed on its branch, per
 repository and file, compared with the default branch. It updates after each turn.
 
-<!-- source: internal/core/changes.go; internal/api/api.go:379 (GET /threads/{id}/changes) -->
+<!-- source: internal/core/changes.go; internal/api/api.go:383 (GET /threads/{id}/changes) -->
 <!-- screenshot needed: Changes panel showing a helper's committed files with a diff -->

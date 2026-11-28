@@ -21,7 +21,7 @@ Chat containers see it read-only at `/sb/memory`. Agents change it only through
 Switchboard's memory tools, and each change is a git commit with the agent's chat as its
 author and a one-line reason.
 
-<!-- source: internal/core/engine.go:243 (memoryDir); internal/core/env.go:459-580; internal/core/runtime.go:461 -->
+<!-- source: internal/core/engine.go:246 (memoryDir); internal/core/env.go:460-581; internal/core/runtime.go:461 -->
 
 ```text
 projects/<id>/memory/
@@ -51,7 +51,7 @@ A new project's `MEMORY.md` starts with two sections and nothing else:
 - When the reason matters for applying a rule later, the agent adds `notes/<topic>.md` with
   **Why** (your words) and **How to apply**, and points to it from the line.
 
-<!-- source: internal/core/env.go:510-513 (memoryTemplate); internal/core/prompts/common.md "Memory" -->
+<!-- source: internal/core/env.go:511-514 (memoryTemplate); internal/core/prompts/common.md "Memory" -->
 
 ### Agents capture decisions without being asked
 
@@ -79,7 +79,7 @@ that apply to their tasks.
 The instructions are written when the chat's container starts, so a running chat sees later
 memory changes through the tools.
 
-<!-- source: internal/core/agentcfg.go:25,170-200 -->
+<!-- source: internal/core/agentcfg.go:25,172-202 -->
 
 ## The memory tools
 
@@ -93,7 +93,7 @@ memory changes through the tools.
 
 Agents are told never to store secrets in memory.
 
-<!-- source: internal/core/tools.go:47-55; internal/core/env.go:516-546 -->
+<!-- source: internal/core/tools.go:47-55; internal/core/env.go:517-547 -->
 
 ## Search
 
@@ -134,7 +134,7 @@ edits are commits too, authored by "user".
 From the terminal: `sbctl memory <project-id> [path]`. Over the API:
 `GET/PUT/DELETE /api/v1/projects/{id}/memory/{path}`.
 
-<!-- source: clients/desktop/src/MemoryView.qml; internal/core/env.go:582-610 (MemoryDelete); cmd/sbctl/main.go:236-253 -->
+<!-- source: clients/desktop/src/MemoryView.qml; internal/core/env.go:583-611 (MemoryDelete); cmd/sbctl/main.go:240-257 -->
 
 ## Keeping memory tidy
 

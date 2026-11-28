@@ -14,7 +14,7 @@ status: draft
 
 ## Today: by model id
 
-<!-- source: internal/core/tools.go:37-38,488-515 (spawn_agent, spawn) -->
+<!-- source: internal/core/tools.go:37-38,493-520 (spawn_agent, spawn) -->
 
 `switchboard_spawn_agent` takes an optional `model`: a model **id** as Switchboard lists it
 (`<provider id>/<model>`, see `sbctl models`).

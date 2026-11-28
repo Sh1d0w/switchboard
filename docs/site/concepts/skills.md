@@ -35,7 +35,7 @@ or suppress findings. Then run `make test` and report what you changed.
 | `arguments` | Optional one-line hint of what may follow `/name`, at most 100 characters. |
 | instructions | At most 32 KB. |
 
-<!-- source: internal/core/skills.go:34-72 -->
+<!-- source: internal/core/skills.go:39-75 -->
 
 ## System skills and project skills
 
@@ -122,4 +122,4 @@ Over the API: `GET /api/v1/projects/{id}/skills`, and `GET`, `PUT` or `DELETE` o
   covered by a read-only stand-in in every container. So a file an agent plants can't act as
   a skill, re-enable a tool or turn ask mode off. Repository names can't start with a dot.
 
-<!-- source: internal/core/skills.go:20-37; internal/core/shadow.go; docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go:23-41; internal/core/shadow.go; docs/STATUS.md "Skills" -->

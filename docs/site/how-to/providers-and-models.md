@@ -11,7 +11,7 @@ A **provider** is a model endpoint plus an optional API key. Switchboard reads i
 list, and every model becomes something a chat can use. Keys stay on the control plane:
 containers reach models only through the gateway, which adds the key.
 
-<!-- source: internal/core/providers.go; internal/core/kinds.go:18-63; clients/desktop/src/Settings.qml:97 -->
+<!-- source: internal/core/providers.go; internal/core/kinds.go:18-63; clients/desktop/src/Settings.qml:104 -->
 
 ## Kinds of provider
 
@@ -43,7 +43,7 @@ embedding, audio, image or search models).
 The provider appears as a card with its models. Use ↻ to re-read the model list, and the
 trash icon to remove it.
 
-<!-- source: clients/desktop/src/Settings.qml:97-305 -->
+<!-- source: clients/desktop/src/Settings.qml:104-312 -->
 
 ## Add one from the terminal
 
@@ -56,7 +56,7 @@ sbctl provider list
 sbctl models
 ```
 
-<!-- source: cmd/sbctl/main.go:36-39,385-425 -->
+<!-- source: cmd/sbctl/main.go:37-40,430-470 -->
 
 **The server makes the calls**, not your laptop. Give an address the control plane can reach,
 for example a model server on another tailnet machine served on its tailnet address, ideally
@@ -76,7 +76,7 @@ The results show as chips: **tools** / **no tools**, **vision** / **no vision**,
 **reasoning**. Agents need tool calling: the model picker shows models without it as
 **chat only**.
 
-<!-- source: internal/core/providers.go:78-186; clients/desktop/src/Settings.qml:131-133; clients/desktop/src/ModelPicker.qml -->
+<!-- source: internal/core/providers.go:78-186; clients/desktop/src/Settings.qml:138-140; clients/desktop/src/ModelPicker.qml -->
 
 ## Context size and compaction
 
@@ -89,7 +89,7 @@ conversation nears the limit, the agent summarises it and carries on; the chat s
 "Context compacted…" line you can expand. Changing a model's context size reloads running
 chats' agents after their current turn, keeping the conversation.
 
-<!-- source: internal/store/store.go:232-235; internal/core/agentcfg.go:33-34,96-99,131-132; internal/api/api.go:85-131 -->
+<!-- source: internal/store/store.go:235-238; internal/core/agentcfg.go:33-34,96-99,133-134; internal/api/api.go:85-131 -->
 
 ## Prices and usage
 
@@ -103,7 +103,7 @@ was used. The gateway reads usage from every response, streamed or not.
 API: `PATCH /api/v1/models/{id}` with `price_in`, `price_cached`, `price_out` and/or
 `context`; `GET /api/v1/usage`.
 
-<!-- source: internal/api/api.go:85-131,341-352; clients/desktop/src/Settings.qml:140-190,320-385; internal/core/meter.go -->
+<!-- source: internal/api/api.go:85-131,345-356; clients/desktop/src/Settings.qml:147-197,327-392; internal/core/meter.go -->
 
 ## Switch a chat's model
 
@@ -119,7 +119,7 @@ mid-task, a helper on the other model is often better.
 
 From the terminal: `sbctl model <chat-id> <model-id>`.
 
-<!-- source: internal/core/runtime.go:1010-1082 (setModel, handoffBrief); cmd/sbctl/main.go:231-235 -->
+<!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); cmd/sbctl/main.go:235-239 -->
 
 ## A fallback when a provider keeps limiting you
 

@@ -18,7 +18,7 @@ the agent decide that you said so: a prompt-injected agent (for example one that
 hostile README) would claim exactly that. So the permission travels **with your message**,
 set by the app, never inferred from words.
 
-<!-- source: docs/plan.html "Grants travel with your message"; internal/store/store.go:1385-1397 -->
+<!-- source: docs/plan.html "Grants travel with your message"; internal/store/store.go:1404-1416 -->
 
 ## Grants
 
@@ -32,7 +32,7 @@ request needs a push. Words alone never grant anything ("don't push yet" mention
 From the terminal: `sbctl send <chat> --allow push,pr "Push it and open a PR"`. Over the API:
 `"grant": {"push": true, "pr": true}` on `POST /api/v1/threads/{id}/messages`.
 
-<!-- source: clients/desktop/src/ChatPane.qml:21-27,459-476; cmd/sbctl/main.go:156,179; internal/api/api.go:441-450 -->
+<!-- source: clients/desktop/src/ChatPane.qml:22-28,461-478; cmd/sbctl/main.go:160,183; internal/api/api.go:445-454 -->
 
 A grant:
 
@@ -45,7 +45,7 @@ A grant:
 - comes only from your own messages and answers. Mail from other agents, the system,
   schedules or relays carries none.
 
-<!-- source: internal/store/store.go:1399-1414,1040-1048; internal/core/tools.go:366-370 -->
+<!-- source: internal/store/store.go:1418-1436,1049-1056; internal/core/tools.go:371-375 -->
 
 ### Grants and the coordinator
 
@@ -78,9 +78,13 @@ The agent carries on with other work meanwhile.
 
 ![An approval card for a push, denied, and later push and PR cards](../assets/transcript-tidy.png)
 
+*Demo data from before the coordinator went lean: here the main chat reads a file and pushes
+its own branch; today a helper does both.*
+<!-- screenshot needed: a helper's push approval card and the Pushed / Opened pull request cards -->
+
 From the terminal: `sbctl inbox`, then `sbctl approve <inbox-id>` or `sbctl deny <inbox-id>`.
 
-<!-- source: internal/core/tools.go:371-388 (stage and inbox), 404-420 (approved: publish the staged commit); cmd/sbctl/main.go:293-323 -->
+<!-- source: internal/core/tools.go:376-393 (stage and inbox), 404-420 (approved: publish the staged commit); cmd/sbctl/main.go:338-368 -->
 
 ```mermaid
 flowchart TD

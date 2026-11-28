@@ -68,8 +68,8 @@ own chat.
 ### Images on models that can see
 
 On a model with vision, images that start a turn also go to the model as images (PNG, JPEG,
-GIF or WebP, sniffed from the bytes): up to 4 a message, each up to 3.5 MB and 8000 pixels a
-side. Larger or extra images are still files the agent can open.
+GIF or WebP, sniffed from the bytes): up to 4 in each batch of messages the agent receives,
+each up to 3.5 MB and 8000 pixels a side. Larger or extra images are still files the agent can open.
 
 <!-- source: internal/core/attachments.go:37-41 -->
 
@@ -109,4 +109,4 @@ curl -s -H 'Content-Type: application/json' \
 
 See the [REST API reference](../reference/rest-api.md) for the exact fields.
 
-<!-- source: internal/api/api.go:441-472 -->
+<!-- source: internal/api/api.go:445-476 -->

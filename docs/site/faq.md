@@ -99,4 +99,4 @@ Not yet. An Android app is planned; these docs are its specification. See the
 Yes: `sbctl` and the REST API. See the [sbctl reference](reference/sbctl.md) and the
 [REST API](reference/rest-api.md).
 
-<!-- source: pages linked above; internal/core/engine.go:75-80; scripts/setup-host.sh:71-72 -->
+<!-- source: pages linked above; internal/core/engine.go:78-83; scripts/setup-host.sh:71-72 -->

@@ -14,7 +14,7 @@ A **project** groups everything for one piece of work: its repositories, its ima
 artifacts, schedules and chats. Projects are independent: an agent sees only its own
 project's memory, artifacts and repositories.
 
-<!-- source: internal/store/store.go:430-446 (Project); internal/core/artifacts.go:12-13 -->
+<!-- source: internal/store/store.go:433-449 (Project); internal/core/artifacts.go:12-13 -->
 
 ## Three kinds of chat
 
@@ -26,7 +26,7 @@ Every conversation is a **chat** (a "thread" in the API). There are three kinds:
 | **Helper** (sub-agent) | `sub` | `subagent.md` | Started by another agent to do one task in its own container and branch, then reports. |
 | **Plain chat** | `chat` | `chat.md` | A chat you start yourself that works directly in its own checkout, and can start helpers too. |
 
-<!-- source: internal/core/tools.go:441 (leanChat); internal/api/api.go:957-987; internal/core/prompts/*.md -->
+<!-- source: internal/core/tools.go:446 (leanChat); internal/api/api.go:965-995; internal/core/prompts/*.md -->
 
 ## The coordinator
 
@@ -56,7 +56,7 @@ Why so strict? Your chat with the coordinator should stay calm and readable, and
 answer while helpers work. Code work happens in helpers' chats, where you can look if you
 want.
 
-<!-- source: internal/core/prompts/orchestrator.md; internal/core/tools.go:443-460 (WarmUp) -->
+<!-- source: internal/core/prompts/orchestrator.md; internal/core/tools.go:448-465 (WarmUp) -->
 
 ## Helpers
 
@@ -88,7 +88,7 @@ Helpers are titled from their task, appear under the project in the sidebar, and
 | Nesting depth | 2 (a helper can start helpers; theirs can't) | Keeps the tree understandable. |
 | Model | The parent's, unless `spawn_agent` names another model id | See [Choose a model for a helper](../how-to/helper-model.md). |
 
-<!-- source: internal/core/engine.go:75-80; internal/core/tools.go:488-515 -->
+<!-- source: internal/core/engine.go:78-83; internal/core/tools.go:493-520 -->
 
 ## How they work together
 
@@ -119,7 +119,9 @@ sequenceDiagram
   C-->>You: what changed, what was verified
 ```
 
-<!-- source: internal/core/prompts/orchestrator.md; internal/core/base.go:107-160 -->
+<!-- source: internal/core/prompts/orchestrator.md; internal/core/base.go:252-345 -->
+
+![Helpers' reports arriving in the coordinator's chat](../assets/helper-reports.png)
 
 ### Messages between agents
 
@@ -161,7 +163,7 @@ own words.
 
 Stopping also denies the chat's pending permission requests and ends its push grant.
 
-<!-- source: clients/desktop/src/Main.qml:58-59; internal/core/permissions.go; internal/store/store.go:1410 (EndGrant) -->
+<!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant) -->
 
 ## Related
 

@@ -21,7 +21,7 @@ goes when depends on how far you take it.
 Project memory, the project base `sb/main`, other chats' artifacts, and anything pushed to
 GitHub or GitLab (branches, pull requests) are never touched by any of these.
 
-<!-- source: internal/core/cleanup.go:16-47; internal/core/retention.go:14-18 -->
+<!-- source: internal/core/cleanup.go:16-48; internal/core/retention.go:19-23 -->
 
 ```mermaid
 stateDiagram-v2
@@ -59,7 +59,7 @@ machine is offline, the answer is "can't tell", never a guess, and nothing is fr
 Nothing is freed that changed while it was being checked: a chat that started a turn
 meanwhile is left alone.
 
-<!-- source: internal/core/done.go:21-35,413-560; internal/core/cleanup.go:124-175 -->
+<!-- source: internal/core/done.go:21-35,413-560; internal/core/cleanup.go:136-187 -->
 
 ## Archive
 
@@ -72,7 +72,7 @@ frees its container, workspace and home, here and on its machine. The 10 minutes
 follow-up reuse the workspace. If the workspace holds unsaved work, it's **kept** instead,
 and the chat and its parent are told once.
 
-<!-- source: internal/core/cleanup.go:49,95-175; internal/core/runtime.go:775-786; clients/desktop/src/Sidebar.qml:380-420 -->
+<!-- source: internal/core/cleanup.go:50,96-187; internal/core/runtime.go:791-803; clients/desktop/src/Sidebar.qml:381-421 -->
 
 ## Done
 
@@ -98,7 +98,7 @@ and its branch is published.
 The project's main chat can't be marked done: it runs the project. Mark its helpers done
 instead.
 
-<!-- source: internal/core/done.go (ErrMainChat, DoneRefusal, MarkDone, markDoneTool); internal/api/api.go:520-532; clients/desktop/src/ChatPane.qml:28-40,130-140,205-220; clients/desktop/src/MessageDelegate.qml:530-545 -->
+<!-- source: internal/core/done.go (ErrMainChat, DoneRefusal, MarkDone, markDoneTool); internal/api/api.go:527-539; clients/desktop/src/ChatPane.qml:29-41,131-141,206-221; clients/desktop/src/MessageDelegate.qml:541-556 -->
 
 ```mermaid
 sequenceDiagram
@@ -142,7 +142,7 @@ attachments and images nothing else refers to.
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
 
-<!-- source: internal/core/cleanup.go (DeleteChat, ErrDeleteMain, deleteTree, deleteLocked, DeleteProject); internal/core/retention.go (PlanArchiveDelete, DeleteArchived); internal/api/api.go:162-175,482-505; clients/desktop/src/Sidebar.qml:340-370,420-460 -->
+<!-- source: internal/core/cleanup.go (DeleteChat, ErrDeleteMain, deleteTree, deleteLocked, DeleteProject); internal/core/retention.go (PlanArchiveDelete, DeleteArchived); internal/api/api.go:162-179,486-512; clients/desktop/src/Sidebar.qml:340-370,420-460 -->
 
 ## Retention
 
@@ -163,7 +163,7 @@ once in the chat (and its parent's). Your own delete doesn't ask: you decide.
 
 API: `GET/PUT /api/v1/settings/retention` with `{"days": N}` (0 = never).
 
-<!-- source: internal/core/retention.go (applyRetention, holdsUnaccepted, retentionNotice); internal/api/api.go:507-519; clients/desktop/src/Settings.qml:520-560 -->
+<!-- source: internal/core/retention.go (applyRetention, holdsUnaccepted, retentionNotice); internal/api/api.go:514-526; clients/desktop/src/Settings.qml:525-580 -->
 
 ## Machines catch up
 
@@ -171,7 +171,7 @@ Machines are told what they should still hold whenever they connect (and every 1
 so one that was offline removes copies of deleted or finished chats when it's back.
 Containers of deleted chats found when the server starts are removed.
 
-<!-- source: internal/core/cleanup.go:402-449; internal/core/runtime.go:775-786 -->
+<!-- source: internal/core/cleanup.go:438-485; internal/core/runtime.go:791-803 -->
 
 ## Not removed
 
