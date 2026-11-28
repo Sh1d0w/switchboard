@@ -38,12 +38,11 @@ ColumnLayout {
                     cross: sp.state === "failed"
                     tint: sp.state === "done" ? Ui.accentText : Ui.bad
                 }
-                Text { // waiting for the user (a password)
-                    textFormat: Text.PlainText
+                Icon { // waiting for the user (a password)
                     anchors.centerIn: parent
                     visible: sp.state === "sudo"
-                    text: "…"
-                    font.pixelSize: 16; font.bold: true
+                    name: "key-round"
+                    size: 18
                     color: Ui.warn
                 }
             }

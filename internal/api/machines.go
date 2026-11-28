@@ -2,11 +2,14 @@ package api
 
 import (
 	_ "embed"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+
+	"switchboard/internal/core"
 )
 
 //go:embed assets/install-machine.sh
@@ -78,6 +81,19 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		}
 		a.e.Emit("", "", "machines", nil, true)
 		writeJSON(w, 200, m)
+		return nil
+	})
+	// a live snapshot: CPU, memory, disks, Docker and host facts (the app polls it while open)
+	h("GET /api/v1/machines/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
+		u, err := a.e.MachineUsage(r.Context(), r.PathValue("id"))
+		if errors.Is(err, core.ErrUsageUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, u)
 		return nil
 	})
 	h("DELETE /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {

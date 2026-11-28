@@ -1,39 +1,40 @@
 import QtQuick
 
-// An agent's state at a glance, like herdr: a symbol and a word, coloured by urgency.
-//   working ● (pulsing)   needs you ◆   queued ◌   idle ○   done ✓   stopped ■   error ✕
+// An agent's state at a glance, like herdr: an icon and a word, coloured by urgency.
+//   working: a pulsing lamp; needs you: circle-alert (blinking); queued: clock; idle: circle;
+//   done: circle-check; stopped: square; error: circle-x
 Row {
     id: s
     property string agentState: "idle"
     property bool compact: false // symbol only
     property bool wordOnly: false
     spacing: 5
-    readonly property color tint: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[state] || Ui.muted
+    readonly property color tint: ({ working: Ui.accent, needs: Ui.bad, queued: Ui.warn, done: Ui.ok, error: Ui.bad })[agentState] || Ui.muted
     readonly property string word: ({ working: qsTr("working"), needs: qsTr("needs you"), queued: qsTr("queued"), idle: qsTr("idle"),
-                                       done: qsTr("done"), stopped: qsTr("stopped"), error: qsTr("error"), starting: qsTr("starting") })[state] || state
+                                       done: qsTr("done"), stopped: qsTr("stopped"), error: qsTr("error"), starting: qsTr("starting") })[agentState] || agentState
 
     Item {
         visible: !s.wordOnly
-        width: 12; height: 12
+        width: 14; height: 14
         anchors.verticalCenter: parent.verticalCenter
         StatusLamp {
             anchors.centerIn: parent
             visible: s.agentState === "working" || s.agentState === "starting"
             status: "running"
         }
-        Text {
-            textFormat: Text.PlainText
+        Icon {
+            id: symbol
             anchors.centerIn: parent
             visible: !(s.agentState === "working" || s.agentState === "starting")
-            text: ({ needs: "◆", queued: "◌", idle: "○", done: "✓", stopped: "■", error: "✕" })[s.agentState] || "○"
+            name: ({ needs: "circle-alert", queued: "clock", idle: "circle", done: "circle-check", stopped: "square", error: "circle-x" })[s.agentState] || "circle"
+            size: s.agentState === "idle" || s.agentState === "stopped" ? 12 : 14
             color: s.tint
-            font.pixelSize: s.agentState === "stopped" ? 8 : 11
-            font.bold: s.agentState === "needs" || s.agentState === "done"
             SequentialAnimation on opacity { // needs-you gently blinks until handled
                 running: s.agentState === "needs"
                 loops: Animation.Infinite
                 NumberAnimation { to: 0.35; duration: 700; easing.type: Easing.InOutQuad }
                 NumberAnimation { to: 1; duration: 700; easing.type: Easing.InOutQuad }
+                onStopped: symbol.opacity = 1 // handled mid-blink: back to full
             }
         }
     }
