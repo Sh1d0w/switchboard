@@ -338,11 +338,11 @@ func TestChangesShowsTheChatBranch(t *testing.T) {
 	if len(c.Commits) != 1 || !strings.HasSuffix(c.Commits[0], "Add feature") {
 		t.Errorf("commits: %q", c.Commits)
 	}
-	if len(c.Files) != 1 || c.Files[0] != (FileChange{Path: "feature.txt", Added: 1, Removed: 0}) {
+	if len(c.Files) != 1 || c.Files[0].Path != "feature.txt" || c.Files[0].Added != 1 || c.Files[0].Removed != 0 {
 		t.Errorf("files: %+v", c.Files)
 	}
-	if !strings.Contains(c.Patch, "+hello") {
-		t.Errorf("patch: %q", c.Patch)
+	if !strings.HasPrefix(c.Files[0].Patch, "@@") || !strings.Contains(c.Files[0].Patch, "+hello") {
+		t.Errorf("patch: %q", c.Files[0].Patch)
 	}
 	th2 := &store.Thread{ProjectID: th.ProjectID, Kind: "sub", Branch: "sb/t2"}
 	if err := e.st.CreateThread(th2); err != nil {
@@ -350,5 +350,56 @@ func TestChangesShowsTheChatBranch(t *testing.T) {
 	}
 	if got, _ := e.Changes(context.Background(), th2.ID); len(got) != 1 || got[0].Error != "Nothing committed yet." {
 		t.Errorf("no branch: %+v", got)
+	}
+}
+
+func TestChangesTrickyFiles(t *testing.T) {
+	e, p, th, _ := newRepoProject(t)
+	work := filepath.Join(t.TempDir(), "w")
+	mustGit(t, "", "clone", "-q", "-b", th.Branch, e.mirrorPath(p.ID, "app"), work)
+	write := func(name, body string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(work, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("dir b/foo.txt", "in dir\n")
+	write("foo.txt", "top\n")
+	mustGit(t, work, "add", "-A")
+	mustGit(t, work, "-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "spaces")
+	mustGit(t, work, "mv", "feature.txt", "renamed.txt")
+	// a commit subject that looks like a section break must not shift the sections
+	mustGit(t, work, "-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "SB-0000000000\x1e")
+	mustGit(t, work, "push", "-q", "origin", th.Branch)
+
+	got, err := e.Changes(context.Background(), th.ID)
+	if err != nil || len(got) != 1 || got[0].Error != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	byPath := map[string]FileChange{}
+	for _, f := range got[0].Files {
+		byPath[f.Path] = f
+	}
+	if len(got[0].Commits) != 3 {
+		t.Errorf("commits %q", got[0].Commits)
+	}
+	if f := byPath["foo.txt"]; !strings.Contains(f.Patch, "+top") || strings.Contains(f.Patch, "in dir") {
+		t.Errorf("foo.txt: %q", f.Patch)
+	}
+	if f := byPath["dir b/foo.txt"]; !strings.Contains(f.Patch, "+in dir") {
+		t.Errorf("dir b/foo.txt: %q", f.Patch)
+	}
+	if f := byPath["renamed.txt"]; !strings.Contains(f.Patch, "+hello") { // a rename is an addition
+		t.Errorf("renamed.txt: %+v", f)
+	}
+
+	// back at the base: no changes, and no error
+	mustGit(t, work, "reset", "-q", "--hard", "HEAD~3")
+	mustGit(t, work, "push", "-q", "-f", "origin", th.Branch)
+	got, _ = e.Changes(context.Background(), th.ID)
+	if len(got) != 1 || got[0].Error != "" || len(got[0].Files) != 0 || len(got[0].Commits) != 0 {
+		t.Errorf("after reset: %+v", got)
 	}
 }

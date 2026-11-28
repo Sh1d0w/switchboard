@@ -12,17 +12,19 @@ Rectangle {
     readonly property bool hasArtifact: a.id !== undefined
     property bool editing: false
     property bool showSource: false
+    property string pendingLink: "" // a link the preview asked to open, waiting for the user
     readonly property bool previewable: a.kind === "html" || a.kind === "mermaid"
     property bool saving: false
     property string editingId: ""  // the artifact being edited
     property int baseVersion: 0    // the version the edit started from (conflict check)
     color: Ui.sidebar
     clip: true
-    onVisibleChanged: if (!visible) showSource = false
+    onVisibleChanged: if (!visible) { showSource = false; pendingLink = "" }
 
     // A different artifact (or none) leaves edit mode, so its text can never be saved
     // into another artifact.
     onAChanged: {
+        pendingLink = ""
         if (editing && a.id !== editingId) {
             editing = false
             saving = false
@@ -94,7 +96,33 @@ Rectangle {
             Layout.fillHeight: true
             active: panel.previewable && !panel.showSource && !panel.editing && panel.visible
             visible: active
-            sourceComponent: SandboxView { kind: panel.a.kind; source: panel.a.content || "" }
+            sourceComponent: SandboxView {
+                kind: panel.a.kind
+                source: panel.a.content || ""
+                onLinkRequested: (url) => panel.pendingLink = url
+            }
+        }
+
+        Rectangle { // the preview never opens links itself: the user sees the address first
+            Layout.fillWidth: true
+            implicitHeight: linkRow.implicitHeight + 16
+            visible: panel.pendingLink !== ""
+            color: Ui.surface
+            Rectangle { width: parent.width; height: 1; color: Ui.line }
+            RowLayout {
+                id: linkRow
+                anchors.fill: parent
+                anchors.margins: 8
+                anchors.leftMargin: 14
+                spacing: 8
+                Column {
+                    Layout.fillWidth: true
+                    Text { text: qsTr("The page wants to open:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Text { width: parent.width; text: panel.pendingLink; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono; elide: Text.ElideMiddle; textFormat: Text.PlainText }
+                }
+                PrimaryButton { text: qsTr("Open in browser"); onClicked: { backend.openLink(panel.pendingLink); panel.pendingLink = "" } }
+                IconButton { glyph: "✕"; tip: qsTr("Ignore"); onClicked: panel.pendingLink = "" }
+            }
         }
 
         // read view
@@ -146,7 +174,7 @@ Rectangle {
         }
     }
 
-    Shortcut { sequence: "Ctrl+S"; enabled: panel.editing; onActivated: panel.toggleEdit() }
+    Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible; onActivated: panel.toggleEdit() }
 
     Toast { id: toastHint }
 

@@ -14,42 +14,36 @@ Item {
     property int gen: 0
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
-    readonly property var fileLines: repo ? linesOf(repo.patch, files[fileIndex] ? files[fileIndex].path : "") : []
+    readonly property var file: files[fileIndex] || null
+    readonly property var fileLines: file ? (file.patch ? file.patch.split("\n") : [qsTr("(no text changes: binary file or mode change)")]) : []
 
-    function load() {
-        if (!backend.threadId) return
+    // Loads are coalesced (a chat switch changes several inputs at once); a reload keeps
+    // the selected repository and file.
+    property bool queued: false
+    function load() { if (!queued) { queued = true; Qt.callLater(fetch) } }
+    function fetch() {
+        queued = false
+        if (!backend.threadId || !visible) return
         const g = ++gen
+        const keepRepo = repo ? repo.repo : "", keepFile = file ? file.path : ""
         loading = true
         backend.request("GET", "/threads/" + backend.threadId + "/changes", null, (err, data) => {
             if (g !== gen) return
             loading = false
             error = err || ""
-            repos = err ? [] : data
-            if (repoIndex >= repos.length) repoIndex = 0
-            if (fileIndex >= files.length) fileIndex = 0
+            const next = err ? [] : data
+            if (JSON.stringify(next) === JSON.stringify(repos)) return // unchanged: keep the view as it is
+            repos = next
+            repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
+            fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
         })
-    }
-
-    // The lines of one file's section of a unified diff.
-    function linesOf(patch, path) {
-        if (!patch || !path) return []
-        const sections = patch.split(/^(?=diff --git )/m)
-        for (const s of sections) {
-            const head = s.slice(0, s.indexOf("\n"))
-            if (head.endsWith(" b/" + path) || head.endsWith(" " + path)) {
-                const lines = s.split("\n")
-                const start = lines.findIndex(l => l.startsWith("@@"))
-                return start < 0 ? [qsTr("(no text changes: binary file, rename or mode change)")] : lines.slice(start)
-            }
-        }
-        return []
     }
 
     readonly property string tid: backend.threadId
     readonly property string status: backend.thread.status || ""
-    onTidChanged: { repos = []; repoIndex = 0; fileIndex = 0; if (visible) load() }
+    onTidChanged: { ++gen; repos = []; repoIndex = 0; fileIndex = 0; load() }
     onVisibleChanged: if (visible) load()
-    onStatusChanged: if (visible && status !== "running" && status !== "starting") load() // a turn ended: branch published
+    onStatusChanged: if (status !== "running" && status !== "starting") load() // a turn ended: branch published
 
     ColumnLayout {
         anchors.fill: parent

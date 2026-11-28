@@ -14,14 +14,15 @@ Item {
     property bool editing: false
     property bool saving: false
     property string error: ""
-    property int gen: 0
+    property int listGen: 0
+    property int fileGen: 0
 
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
     function load() {
         if (!backend.projectId) return
-        const g = ++gen
+        const g = ++listGen
         backend.request("GET", "/projects/" + backend.projectId + "/memory", null, (err, data) => {
-            if (g !== gen) return
+            if (g !== listGen) return
             error = err || ""
             files = err ? [] : data.sort((a, b) => a === "MEMORY.md" ? -1 : b === "MEMORY.md" ? 1 : a.localeCompare(b))
             if (path && files.indexOf(path) < 0 && !editing) path = ""
@@ -29,9 +30,9 @@ Item {
         })
     }
     function open(p) {
-        const g = ++gen
+        const g = ++fileGen
         backend.request("GET", fileUrl(p), null, (err, data) => {
-            if (g !== gen) return
+            if (g !== fileGen) return
             if (err) { error = err; return }
             path = p
             content = data.content
@@ -39,24 +40,29 @@ Item {
         })
     }
     function save() {
-        const p = editing && path === "" ? newName.text.trim() : path
-        if (!/^[A-Za-z0-9._\/-]+\.md$/.test(p) || p.indexOf("..") >= 0) {
+        const isNew = path === ""
+        const p = isNew ? newName.text.trim() : path
+        if (isNew && (!/^[A-Za-z0-9._\/-]+\.md$/.test(p) || p.indexOf("..") >= 0)) { // agents' existing names are kept as they are
             error = qsTr("Use a name like notes/testing.md")
             return
         }
+        const pid = backend.projectId, text = editor.text
         saving = true
-        backend.request("PUT", fileUrl(p), { content: editor.text }, (err) => {
+        backend.request("PUT", fileUrl(p), { content: text }, (err) => {
+            if (pid !== backend.projectId) return
             saving = false
             if (err) { error = err; return }
             editing = false
             path = p
-            content = editor.text
+            content = text
             error = ""
             load()
         })
     }
     function remove() {
+        const pid = backend.projectId
         backend.request("DELETE", fileUrl(path), null, (err) => {
+            if (pid !== backend.projectId) return
             if (err) { error = err; return }
             path = ""
             load()
@@ -64,7 +70,7 @@ Item {
     }
 
     readonly property string pid: backend.projectId
-    onPidChanged: { path = ""; editing = false; files = []; if (visible) load() }
+    onPidChanged: { ++listGen; ++fileGen; path = ""; content = ""; editing = false; saving = false; files = []; if (visible) load() }
     onVisibleChanged: if (visible) load()
     Connections {
         target: backend
