@@ -233,7 +233,7 @@ func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsag
 			break
 		}
 	}
-	u.Docker = dockerUsage(ctx, hostLabel)
+	u.Docker = dockerUsage(ctx, dataDir, hostLabel)
 	root := ""
 	if u.Docker != nil {
 		root = u.Docker.Root
@@ -559,7 +559,7 @@ func dockerDisk() (images, cache uint64) {
 }
 
 // dockerUsage asks Docker what runs and what its images take; nil if it doesn't answer.
-func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
+func dockerUsage(ctx context.Context, dataDir, hostLabel string) *DockerUsage {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}\t{{.ContainersRunning}}\t{{.Images}}")
@@ -570,7 +570,7 @@ func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
 	if d == nil {
 		return nil
 	}
-	if chats, err := runningChats(ctx, hostLabel); err == nil {
+	if chats, err := runningChats(ctx, hostLabel, dataDir); err == nil {
 		d.Chats = len(chats)
 	}
 	d.ImagesBytes, d.CacheBytes = dockerDisk()

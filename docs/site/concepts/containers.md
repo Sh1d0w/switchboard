@@ -146,4 +146,21 @@ chat starts again. Freeing (after Done or when archived) removes them; see
 Chat containers keep running when the control plane stops or restarts (for example during
 an update) and reconnect when it's back.
 
+## Whose container is whose
+
+Several servers and machine agents can share one Docker (a test restore of a backup, a pool
+machine on the server's computer). Each labels its containers `switchboard.host` with its
+own instance (`local@<instance>`, `machine:<id>@<instance>`) and stops, removes, counts or
+reuses only its own. A container labelled the older way (`local`, none, or `machine:<id>`)
+is a host's only when its `/work` is that host's workspace of the chat; only then does it
+count as running there, or go when its chat was deleted. A machine agent's instance is tied
+to its data directory's path, so a copy of the directory elsewhere (a twin agent with the
+same machine id) gets its own.
+
+Limitation: two hosts whose data directories have the same path on one Docker (for example
+in different mount namespaces) can't tell their older-labelled containers apart. Give each
+its own data directory path.
+
+<!-- source: internal/core/containers.go (owns, legacyHost, hostChats); internal/core/cleanup.go (removeStrayContainers); internal/machine/agent.go (hostLabel, pairingInstance) -->
+
 <!-- source: cmd/switchboardd/main.go:53,147; internal/core/runtime.go:781-922 (Reconcile, warmChats, reconcileOne) -->

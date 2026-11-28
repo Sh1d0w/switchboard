@@ -264,3 +264,63 @@ func without(want, got []string) []string {
 	}
 	return out
 }
+
+// A container from before containers were labelled per server counts as this server's while
+// it runs, and goes with its deleted chat, only when it mounts this server's workspace of
+// the chat; another server's from before (its own data directory) is never counted or swept.
+func TestLegacyContainersNeedTheirWorkspace(t *testing.T) {
+	fake := installFakeDocker(t)
+	e := newTestEngine(t)
+	ctx := context.Background()
+	work := func(id string) string { return filepath.Join(e.threadDir(id), "work") }
+	runAs(t, store.LocalMachine, "t_legacymine", "pj_x", work("t_legacymine"), "")
+	runAs(t, "", "t_unlabelled", "pj_x", work("t_unlabelled"), "")
+	runAs(t, store.LocalMachine, "t_legacyother", "pj_x", filepath.Join(t.TempDir(), "elsewhere", "work"), "")
+	running, err := e.runningContainers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !running["t_legacymine"] || !running["t_unlabelled"] || running["t_legacyother"] {
+		t.Errorf("running: %v (want its own from before only)", running)
+	}
+	// none of the chats exist here: its own from before are deleted chats' and go, even with
+	// their workspace gone already
+	_ = os.RemoveAll(e.threadDir("t_unlabelled"))
+	e.removeStrayContainers()
+	if fake.box("sb-t_legacymine") != nil || fake.box("sb-t_unlabelled") != nil {
+		t.Error("its own container from before, of a deleted chat, stays")
+	}
+	if fake.box("sb-t_legacyother") == nil {
+		t.Error("another server's container from before was removed")
+	}
+}
+
+// A machine agent labels its containers with its instance too: a twin agent with the same
+// machine id (a copied data directory) on the same Docker never takes the other's
+// containers, and one labelled the old way ("machine:<id>") is an agent's only when it
+// mounts that agent's workspace of the chat.
+func TestMachineContainersCarryTheirInstance(t *testing.T) {
+	installFakeDocker(t)
+	ctx := context.Background()
+	dirA, dirB := t.TempDir(), t.TempDir()
+	hostA, hostB := "machine:mc_1@aaaaaaaaaaaaaaaa", "machine:mc_1@bbbbbbbbbbbbbbbb"
+	runAs(t, hostA, "t_ofa", "pj_x", chatWork(dirA, "t_ofa"), "sb-t_ofa")
+	runAs(t, hostB, "t_ofb", "pj_x", chatWork(dirB, "t_ofb"), "sb-t_ofb")
+	runAs(t, "machine:mc_1", "t_olda", "pj_x", chatWork(dirA, "t_olda"), "sb-t_olda")
+	runAs(t, "machine:mc_2", "t_other", "pj_x", chatWork(dirA, "t_other"), "sb-t_other")
+	a, err := runningChats(ctx, hostA, dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := runningChats(ctx, hostB, dirB)
+	if len(a) != 2 || !a["t_ofa"] || !a["t_olda"] {
+		t.Errorf("agent A runs %v (want its own, and its own from before)", a)
+	}
+	if len(b) != 1 || !b["t_ofb"] {
+		t.Errorf("agent B runs %v (want only its own)", b)
+	}
+	all, _ := HostContainers(ctx, hostB, dirB)
+	if len(all) != 1 {
+		t.Errorf("agent B's containers: %v", all)
+	}
+}

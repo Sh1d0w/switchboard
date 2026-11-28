@@ -1,11 +1,37 @@
 package machine
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"switchboard/internal/core"
 )
+
+// The agent's containers carry its data directory's instance: the same on every start, and
+// another for a copy of the directory elsewhere (a twin agent with the same machine id).
+func TestPairingInstanceLabelsTheContainers(t *testing.T) {
+	dir := t.TempDir()
+	one, err := pairingInstance(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := pairingInstance(dir); again != one || len(one) != 16 {
+		t.Fatalf("instance %q, then %q", one, again)
+	}
+	copied := filepath.Join(t.TempDir(), "copy")
+	_ = os.MkdirAll(copied, 0o700)
+	b, _ := os.ReadFile(filepath.Join(dir, "instance"))
+	_ = os.WriteFile(filepath.Join(copied, "instance"), b, 0o600)
+	if twin, _ := pairingInstance(copied); twin == one {
+		t.Error("a copied data directory keeps the original's instance")
+	}
+	a := &Agent{id: "mc_1", instance: one}
+	if got := a.hostLabel(); got != "machine:mc_1@"+one {
+		t.Errorf("label %q", got)
+	}
+}
 
 // Usage queries don't pile up behind a slow one: only the newest waits.
 func TestUsageQueueKeepsNewest(t *testing.T) {
