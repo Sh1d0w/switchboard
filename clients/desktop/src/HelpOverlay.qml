@@ -1,0 +1,49 @@
+import QtQuick
+import QtQuick.Layouts
+
+// Every shortcut, one keypress away.
+Rectangle {
+    id: help
+    anchors.fill: parent
+    color: Qt.rgba(0, 0, 0, 0.6)
+    visible: opacity > 0
+    opacity: 0
+    z: 150
+    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+    function toggle() { opacity = opacity > 0 ? 0 : 1 }
+    TapHandler { onTapped: help.opacity = 0 }
+    Rectangle {
+        anchors.centerIn: parent
+        width: 440
+        height: grid.implicitHeight + 64
+        radius: Math.max(Ui.radius, 8)
+        color: Ui.raised
+        border.color: Ui.line
+        Text { x: 24; y: 18; text: qsTr("Keyboard"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+        GridLayout {
+            id: grid
+            x: 24; y: 50
+            width: parent.width - 48
+            columns: 2
+            columnSpacing: 20
+            rowSpacing: 8
+            Repeater {
+                model: [
+                    ["Enter", qsTr("Send message")], ["Shift+Enter", qsTr("New line")],
+                    ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New chat")],
+                    ["Ctrl+Shift+N", qsTr("New orchestrator")], ["Ctrl+.", qsTr("Stop this chat")],
+                    ["Ctrl+Shift+.", qsTr("Stop chat and its helpers")], ["Ctrl+I", qsTr("Inbox")],
+                    ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")], ["Ctrl+,", qsTr("Project settings")],
+                    ["Esc", qsTr("Close panel or dialog")], ["F1", qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
+                ]
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    Text { text: modelData[0]; color: Ui.accent; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.preferredWidth: 150 }
+                    Text { text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontBody; Layout.fillWidth: true }
+                }
+            }
+        }
+    }
+}

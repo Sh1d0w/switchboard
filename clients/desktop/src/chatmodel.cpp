@@ -1,0 +1,247 @@
+#include "chatmodel.h"
+
+#include <QJsonDocument>
+
+ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
+    // Streaming text arrives token by token; signal it at most ~30 times a second so
+    // the markdown view re-lays out per frame, not per token.
+    m_flush.setInterval(33);
+    m_flush.setSingleShot(true);
+    connect(&m_flush, &QTimer::timeout, this, &ChatModel::flushPending);
+}
+
+void ChatModel::flushPending() {
+    m_flush.stop();
+    for (int row : std::as_const(m_pendingRows))
+        if (row < m_items.size())
+            emit dataChanged(index(row), index(row), {TextRole, StreamingRole});
+    m_pendingRows.clear();
+}
+
+void ChatModel::endStreaming() {
+    flushPending();
+    for (int i = 0; i < m_items.size(); ++i)
+        if (m_items[i].streaming) {
+            m_items[i].streaming = false;
+            emit dataChanged(index(i), index(i), {StreamingRole});
+        }
+}
+
+QHash<int, QByteArray> ChatModel::roleNames() const {
+    return {{KindRole, "kind"},     {TextRole, "text"},           {TitleRole, "title"},
+            {StatusRole, "status"}, {DetailRole, "detail"},       {StreamingRole, "streaming"},
+            {TimeRole, "ts"},       {MetaRole, "meta"}};
+}
+
+QVariant ChatModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() >= m_items.size())
+        return {};
+    const Item &it = m_items.at(index.row());
+    switch (role) {
+    case KindRole: return it.kind;
+    case TextRole: return it.text;
+    case TitleRole: return it.title;
+    case StatusRole: return it.status;
+    case DetailRole: return it.detail;
+    case StreamingRole: return it.streaming;
+    case TimeRole: return it.ts;
+    case MetaRole: return it.meta;
+    }
+    return {};
+}
+
+void ChatModel::clear() {
+    m_pendingRows.clear();
+    m_flush.stop();
+    beginResetModel();
+    m_items.clear();
+    m_index.clear();
+    m_maxId = 0;
+    endResetModel();
+    emit countChanged();
+}
+
+void ChatModel::load(const QVariantList &events) {
+    m_pendingRows.clear();
+    m_flush.stop();
+    beginResetModel();
+    m_items.clear();
+    m_index.clear();
+    m_maxId = 0;
+    for (const auto &e : events)
+        applyInto(e.toMap(), false);
+    // Anything still marked streaming in stored history was interrupted.
+    for (auto &it : m_items)
+        it.streaming = false;
+    endResetModel();
+    emit countChanged();
+}
+
+bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
+
+int ChatModel::find(const QString &kind, const QString &key) const {
+    return key.isEmpty() ? -1 : m_index.value(kind + ':' + key, -1);
+}
+
+void ChatModel::append(Item item, bool live) {
+    const int row = m_items.size();
+    if (live)
+        beginInsertRows({}, row, row);
+    if (!item.key.isEmpty())
+        m_index.insert(item.kind + ':' + item.key, row);
+    m_items.append(std::move(item));
+    if (live) {
+        endInsertRows();
+        emit countChanged();
+    }
+}
+
+void ChatModel::update(int row, bool live) {
+    if (live)
+        emit dataChanged(index(row), index(row));
+}
+
+static QString oneLine(const QString &s, int n) {
+    QString t = s.simplified();
+    return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
+}
+
+bool ChatModel::applyInto(const QVariantMap &e, bool live) {
+    const qint64 id = e.value("id").toLongLong();
+    if (id > 0) {
+        if (id <= m_maxId)
+            return false; // already shown
+        m_maxId = id;
+    }
+    const QString type = e.value("type").toString();
+    const QVariantMap p = e.value("payload").toMap();
+    const qint64 ts = e.value("ts").toLongLong();
+    auto text = [&](const char *k) { return p.value(k).toString(); };
+
+    if (type == "assistant_delta" || type == "reasoning_delta") {
+        const QString kind = type == "assistant_delta" ? "assistant" : "reasoning";
+        const QString key = text("message_id");
+        const int row = find(kind, key);
+        if (row >= 0) {
+            m_items[row].text += text("text");
+            m_items[row].streaming = true;
+            if (live) {
+                m_pendingRows.insert(row);
+                if (!m_flush.isActive())
+                    m_flush.start();
+            }
+        } else {
+            Item it{kind, key, text("text")};
+            it.streaming = true;
+            it.ts = ts;
+            append(std::move(it), live);
+        }
+        return true;
+    }
+    if (type == "assistant_text" || type == "reasoning") {
+        const QString kind = type == "assistant_text" ? "assistant" : "reasoning";
+        const QString key = text("message_id");
+        const int row = find(kind, key);
+        if (row >= 0) {
+            m_pendingRows.remove(row);
+            m_items[row].text = text("text");
+            m_items[row].streaming = false;
+            update(row, live);
+        } else {
+            Item it{kind, key, text("text")};
+            it.ts = ts;
+            append(std::move(it), live);
+        }
+        return true;
+    }
+    if (type == "tool_progress" || type == "tool_call") {
+        const QString key = text("id");
+        const int row = find("tool", key);
+        Item it{"tool", key, {}, text("title"), type == "tool_call" ? text("status") : "running", text("output")};
+        it.ts = ts;
+        it.meta = {{"toolKind", text("kind")}, {"input", text("input")}};
+        if (row >= 0) {
+            Item &cur = m_items[row];
+            if (!it.title.isEmpty())
+                cur.title = it.title;
+            cur.status = it.status;
+            if (!it.detail.isEmpty())
+                cur.detail = it.detail;
+            cur.meta = it.meta;
+            update(row, live);
+        } else {
+            append(std::move(it), live);
+        }
+        return true;
+    }
+    Item it;
+    it.ts = ts;
+    if (type == "user_message") {
+        it.kind = "user";
+        it.text = text("text");
+    } else if (type == "agent_message") {
+        it.kind = "agent";
+        it.text = text("text");
+        it.title = text("from") + QStringLiteral(" → ") + text("to");
+        it.status = text("kind");
+        it.meta = p;
+    } else if (type == "subagent_started") {
+        it.kind = "system";
+        it.title = tr("Started helper %1 (%2)").arg(text("child"), text("role"));
+        it.detail = oneLine(text("task"), 160);
+        it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "subagent_finished") {
+        it.kind = "system";
+        it.title = tr("Helper %1 (%2) reported back").arg(text("child"), text("role"));
+        it.meta = {{"thread", text("child")}, {"icon", "done"}};
+    } else if (type == "memory_write") {
+        it.kind = "system";
+        it.title = tr("Saved to memory: %1").arg(text("path"));
+        it.detail = text("reason");
+        it.meta = {{"icon", "memory"}};
+    } else if (type == "artifact") {
+        it.kind = "artifact";
+        it.key = text("id");
+        it.title = text("title");
+        it.status = text("action");
+        it.meta = p;
+        const int row = find("artifact", it.key);
+        if (row >= 0) { // one card per artifact; it shows the latest version
+            m_items[row].title = it.title;
+            m_items[row].status = it.status;
+            m_items[row].meta = p;
+            update(row, live);
+            return true;
+        }
+    } else if (type == "media") {
+        it.kind = "media";
+        it.title = text("name");
+        it.text = text("caption");
+        it.meta = p;
+    } else if (type == "question") {
+        it.kind = "question";
+        it.text = text("text");
+        it.meta = p;
+    } else if (type == "answer") {
+        it.kind = "system";
+        it.title = tr("You answered: %1").arg(oneLine(text("text"), 120));
+        it.meta = {{"icon", "answer"}};
+    } else if (type == "error") {
+        it.kind = "error";
+        it.text = text("message");
+    } else if (type == "egress_blocked") {
+        it.kind = "error";
+        it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+    } else if (type == "handoff") {
+        it.kind = "system";
+        it.title = tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
+        it.meta = {{"icon", "handoff"}};
+    } else if (type == "start_hook" && !p.value("ok").toBool()) {
+        it.kind = "error";
+        it.text = tr("Start hook failed:\n%1").arg(text("output"));
+    } else {
+        return false;
+    }
+    append(std::move(it), live);
+    return true;
+}

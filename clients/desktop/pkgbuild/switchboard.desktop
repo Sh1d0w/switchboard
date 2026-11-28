@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Switchboard
+Comment=Agents on any model, in containers on your machines
+Exec=switchboard
+Icon=switchboard
+Terminal=false
+Categories=Development;
+StartupWMClass=switchboard

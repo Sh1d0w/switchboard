@@ -1,0 +1,253 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Create or edit a project: repositories, the bootstrap script that builds its image,
+// variables, secrets, network policy and default model.
+Sheet {
+    id: dlg
+    property bool editing: false
+    property string err: ""
+    property bool saving: false
+    readonly property var p: editing ? backend.project : ({})
+    readonly property var presets: ["@npm", "@pypi", "@go", "@crates", "@pub", "@docker", "@github", "@gitlab", "@debian", "@unity"]
+    title: editing ? qsTr("Project settings") : qsTr("New project")
+    subtitle: editing ? "" : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.")
+
+    ListModel { id: repoRows }
+    property string network: "open"
+    property var allow: []
+
+    function openFor(edit) {
+        editing = edit
+        err = ""
+        repoRows.clear()
+        const src = edit ? backend.project : {}
+        name.text = src.name || ""
+        for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "" })
+        bootstrap.text = src.bootstrap || ""
+        hook.text = src.start_hook || ""
+        env.text = Object.entries(src.env || {}).map(([k, v]) => k + "=" + v).join("\n")
+        network = src.network || "open"
+        allow = (src.allow || []).slice()
+        allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
+        const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
+        model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
+        open()
+    }
+
+    function body() {
+        const envMap = {}
+        for (const line of env.text.split("\n")) {
+            const s = line.trim()
+            if (!s || s.startsWith("#")) continue
+            const i = s.indexOf("=")
+            if (i <= 0) throw qsTr("Variables must be KEY=VALUE: %1").arg(s)
+            envMap[s.slice(0, i).trim()] = s.slice(i + 1)
+        }
+        const repos = []
+        for (let i = 0; i < repoRows.count; i++) {
+            const r = repoRows.get(i)
+            if (r.rname.trim() || r.url.trim())
+                repos.push({ name: r.rname.trim() || r.url.trim().split("/").pop().replace(/\.git$/, ""), url: r.url.trim() })
+        }
+        const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
+        return {
+            name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
+            network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom),
+            default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
+        }
+    }
+
+    function save() {
+        let b
+        try { b = body() } catch (e) { err = e; return }
+        saving = true
+        const path = editing ? "/projects/" + backend.projectId : "/projects"
+        backend.request(editing ? "PATCH" : "POST", path, b, (e, r) => {
+            saving = false
+            if (e) { err = e; return }
+            backend.refresh()
+            if (!editing && r && r.id) backend.selectProject(r.id)
+            close()
+        })
+    }
+
+    FieldLabel { text: qsTr("NAME") }
+    TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("e.g. shopapp"); Material.roundedScale: theme.radius }
+
+    FieldLabel { text: qsTr("REPOSITORIES") }
+    Text {
+        Layout.fillWidth: true
+        text: qsTr("Cloned under /work/<name> in every chat. A git URL or a local path; cloned with your own git credentials on this machine, never inside containers. Leave empty for a fresh repository.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    Repeater {
+        model: repoRows
+        delegate: RowLayout {
+            required property int index
+            required property string rname
+            required property string url
+            Layout.fillWidth: true
+            spacing: 8
+            TextField { Layout.preferredWidth: 140; text: rname; placeholderText: qsTr("name"); onTextEdited: repoRows.setProperty(index, "rname", text); Material.roundedScale: theme.radius }
+            TextField { Layout.fillWidth: true; text: url; placeholderText: "git@github.com:me/api.git"; onTextEdited: repoRows.setProperty(index, "url", text); Material.roundedScale: theme.radius }
+            IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
+        }
+    }
+    PrimaryButton { text: qsTr("+ Add repository"); quiet: true; onClicked: repoRows.append({ rname: "", url: "" }) }
+
+    FieldLabel { text: qsTr("BOOTSTRAP SCRIPT") }
+    Text {
+        Layout.fillWidth: true
+        text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: "apt-get update\napt-get install -y golang-go\n# git clone --depth 1 -b 3.24.0 https://github.com/flutter/flutter /opt/flutter" }
+    RowLayout {
+        Layout.fillWidth: true
+        visible: dlg.editing
+        StatusLamp { status: dlg.p.build_status === "building" ? "running" : dlg.p.build_status === "ready" ? "done" : dlg.p.build_status === "failed" ? "error" : "idle" }
+        Text {
+            Layout.fillWidth: true
+            text: ({ ready: qsTr("Image ready · %1").arg(dlg.p.image_hash || qsTr("base image")), building: qsTr("Building…"), failed: qsTr("Last build failed"), none: qsTr("Not built yet") })[dlg.p.build_status] || ""
+            color: Ui.text; font.pixelSize: Ui.fontSmall
+        }
+        PrimaryButton { text: qsTr("Rebuild"); quiet: true; implicitHeight: 26; onClicked: backend.request("POST", "/projects/" + backend.projectId + "/build?force=1", null, () => {}) }
+    }
+    Rectangle {
+        Layout.fillWidth: true
+        visible: dlg.editing && backend.buildLog !== ""
+        implicitHeight: 140
+        radius: Ui.smallRadius
+        color: Ui.sidebar
+        border.color: Ui.line
+        ScrollView {
+            id: logScroll
+            anchors.fill: parent
+            anchors.margins: 8
+            TextArea {
+                text: dlg.opened ? backend.buildLog : ""
+                readOnly: true
+                font.family: Ui.mono
+                font.pixelSize: Ui.fontSmall
+                color: Ui.muted
+                background: null
+                wrapMode: TextEdit.WrapAnywhere
+                onTextChanged: cursorPosition = length
+            }
+        }
+    }
+
+    FieldLabel { text: qsTr("START HOOK (OPTIONAL)") }
+    CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick per-chat steps, before the agent starts\nflutter pub get") }
+
+    FieldLabel { text: qsTr("ENVIRONMENT VARIABLES") }
+    CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NODE_ENV=development\nFLUTTER_SUPPRESS_ANALYTICS=true" }
+
+    FieldLabel { text: qsTr("SECRETS"); visible: dlg.editing }
+    Text {
+        visible: dlg.editing
+        Layout.fillWidth: true
+        text: qsTr("Values are write-only and masked in every transcript. Chat: readable by the agent. Start: only the start hook, wiped before the agent runs. Build: only the bootstrap.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    Repeater {
+        model: dlg.editing ? (dlg.p.secrets || []) : []
+        delegate: RowLayout {
+            required property var modelData
+            Layout.fillWidth: true
+            Text { text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
+            Chip { text: modelData.scope }
+            Text { text: "•••••••"; color: Ui.muted }
+            IconButton { glyph: "✕"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
+        }
+    }
+    RowLayout {
+        visible: dlg.editing
+        Layout.fillWidth: true
+        spacing: 8
+        TextField { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono; Material.roundedScale: theme.radius }
+        TextField { id: secValue; Layout.fillWidth: true; placeholderText: qsTr("value"); echoMode: TextInput.Password; Material.roundedScale: theme.radius }
+        ComboBox { id: secScope; model: ["chat", "start", "build"]; Material.roundedScale: theme.radius }
+        PrimaryButton {
+            text: qsTr("Add"); quiet: true
+            enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
+            onClicked: backend.request("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: secScope.currentText }, (e) => {
+                dlg.err = e || ""
+                if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
+            })
+        }
+    }
+
+    FieldLabel { text: qsTr("NETWORK") }
+    Row {
+        spacing: 0
+        Repeater {
+            model: [{ k: "open", t: qsTr("Full internet") }, { k: "restricted", t: qsTr("Allowlist") }, { k: "none", t: qsTr("No network") }]
+            delegate: Rectangle {
+                required property var modelData
+                width: lbl.implicitWidth + 28; height: 32
+                radius: Ui.smallRadius
+                color: dlg.network === modelData.k ? Ui.accentSoft : segHover.hovered ? Ui.selection : "transparent"
+                border.color: dlg.network === modelData.k ? Ui.accent : Ui.line
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Text { id: lbl; anchors.centerIn: parent; text: modelData.t; color: dlg.network === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
+                HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: dlg.network = modelData.k }
+            }
+        }
+    }
+    Text {
+        Layout.fillWidth: true
+        text: dlg.network === "open" ? qsTr("Any public host. Your LAN and tailnet are always blocked.")
+            : dlg.network === "restricted" ? qsTr("Only these hosts (and the presets you pick). Wildcards like *.example.com work.")
+            : qsTr("No access at all. The model still works; it uses a separate channel.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    Flow {
+        Layout.fillWidth: true
+        spacing: 6
+        visible: dlg.network === "restricted"
+        Repeater {
+            model: dlg.presets
+            delegate: Chip {
+                required property string modelData
+                text: modelData.slice(1)
+                tint: dlg.allow.includes(modelData) ? Ui.accent : Ui.muted
+                filled: dlg.allow.includes(modelData)
+                clickable: true
+                onClicked: {
+                    const a = dlg.allow.slice()
+                    const i = a.indexOf(modelData)
+                    if (i >= 0) a.splice(i, 1); else a.push(modelData)
+                    dlg.allow = a
+                }
+            }
+        }
+    }
+    TextField {
+        id: allowField
+        visible: dlg.network === "restricted"
+        Layout.fillWidth: true
+        placeholderText: "api.example.com, *.internal-mirror.io"
+        Material.roundedScale: theme.radius
+    }
+
+    FieldLabel { text: qsTr("DEFAULT MODEL") }
+    ComboBox {
+        id: model
+        Layout.fillWidth: true
+        model: backend.models.map(m => backend.modelLabel(m.id))
+        Material.roundedScale: theme.radius
+    }
+
+    Text { visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+
+    footer: [
+        Item { Layout.fillWidth: true },
+        PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() },
+        PrimaryButton { text: dlg.editing ? qsTr("Save") : qsTr("Create project"); enabled: name.text.trim() !== ""; busy: dlg.saving; onClicked: dlg.save() }
+    ]
+}

@@ -1,0 +1,26 @@
+import QtQuick
+
+// A compact pill: model names, capability flags, presets.
+Rectangle {
+    id: chip
+    property alias text: label.text
+    property color tint: Ui.muted
+    property bool filled: false
+    property bool clickable: false
+    signal clicked()
+    implicitWidth: label.implicitWidth + 14
+    implicitHeight: 20
+    radius: Math.min(10, Math.max(Ui.smallRadius, 4))
+    color: filled ? Qt.rgba(tint.r, tint.g, tint.b, hover.hovered && clickable ? 0.28 : 0.18) : "transparent"
+    border.color: Qt.rgba(tint.r, tint.g, tint.b, filled ? 0 : 0.55)
+    border.width: 1
+    Behavior on color { ColorAnimation { duration: Ui.fast } }
+    Text {
+        id: label
+        anchors.centerIn: parent
+        color: chip.filled ? Qt.lighter(chip.tint, 1.15) : chip.tint
+        font.pixelSize: Ui.fontSmall
+    }
+    HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+    TapHandler { enabled: chip.clickable; onTapped: chip.clicked() }
+}

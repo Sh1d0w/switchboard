@@ -1,0 +1,143 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ApplicationWindow {
+    id: win
+    width: 1320
+    height: 860
+    minimumWidth: 900
+    minimumHeight: 560
+    visible: true
+    title: backend.project.name ? backend.project.name + " — Switchboard" : "Switchboard"
+    color: Ui.bg
+
+    Material.theme: Material.Dark
+    Material.accent: theme.accent
+    Material.background: Ui.raised
+    Material.foreground: Ui.strong
+    Material.roundedScale: theme.radius
+
+    readonly property bool artifactOpen: backend.artifact.id !== undefined
+    readonly property bool needsProvider: backend.connected && backend.providers.length === 0
+    readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
+
+    function cycleThread(step) {
+        const ts = backend.threads
+        if (!ts.length) return
+        const i = ts.findIndex(t => t.id === backend.threadId)
+        backend.selectThread(ts[(i + step + ts.length) % ts.length].id)
+    }
+
+    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
+    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
+    Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
+    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== ""; onActivated: picker.open() }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: backend.newChat("chat", "") }
+    Shortcut { sequence: "Ctrl+Shift+N"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: backend.newChat("orchestrator", "") }
+    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
+    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
+    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
+    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: projectDlg.openFor(true) }
+    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
+    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
+    readonly property bool popupOpen: picker.opened || providers.opened || projectDlg.opened || inbox.opened
+    Shortcut {
+        sequence: "Esc"
+        context: Qt.ApplicationShortcut
+        enabled: !win.popupOpen && (help.visible || lightbox.visible || win.artifactOpen)
+        onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : backend.closeArtifact()
+    }
+
+    Connections {
+        target: backend
+        function onToast(message) { toast.show(message) }
+        function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
+        function onThreadSelected() { if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus()) }
+    }
+
+    // Right-to-left languages mirror the window; the Translator sets the
+    // application's layout direction.
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        RowLayout {
+            anchors.fill: parent
+            spacing: 0
+            Sidebar {
+                Layout.preferredWidth: 268
+                Layout.fillHeight: true
+                onNewProject: projectDlg.openFor(false)
+                onEditProject: projectDlg.openFor(true)
+                onOpenProviders: providers.open()
+                onOpenInbox: inbox.open()
+            }
+            ChatPane {
+                id: chat
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onPickModel: picker.open()
+                onOpenImage: (url) => lightbox.show(url)
+            }
+            ArtifactPanel {
+                Layout.fillHeight: true
+                Layout.preferredWidth: win.artifactOpen ? Math.min(520, win.width * 0.38) : 0
+                visible: Layout.preferredWidth > 1
+                Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+            }
+        }
+
+        // ---- first run ----
+        Rectangle {
+            anchors.fill: parent
+            color: Ui.bg
+            visible: opacity > 0
+            opacity: (!backend.connected || win.needsProvider || win.needsProject) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Ui.slow } }
+            Column {
+                anchors.centerIn: parent
+                width: 460
+                spacing: 16
+                Rectangle {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 56; height: 56; radius: Math.max(Ui.radius, 14)
+                    color: Ui.accent
+                    Text { anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 28; font.bold: true }
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: !backend.connected ? qsTr("Connecting to Switchboard…") : win.needsProvider ? qsTr("Add your first model") : qsTr("Create your first project")
+                    color: Ui.strong; font.pixelSize: Ui.fontTitle + 3; font.weight: Font.DemiBold
+                }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
+                    text: !backend.connected ? (backend.error || qsTr("Waiting for switchboardd on this machine."))
+                        : win.needsProvider ? qsTr("Point Switchboard at any OpenAI-compatible endpoint, like the model server on your RTX 5090.")
+                        : qsTr("A project holds your repositories, the bootstrap script for its containers, memory and chats.")
+                }
+                Spinner { anchors.horizontalCenter: parent.horizontalCenter; running: !backend.connected; size: 18 }
+                PrimaryButton {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: backend.connected
+                    text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
+                    onClicked: win.needsProvider ? providers.open() : projectDlg.openFor(false)
+                }
+            }
+        }
+
+        Toast { id: toast }
+        Lightbox { id: lightbox }
+        HelpOverlay { id: help }
+    }
+
+    ModelPicker { id: picker; objectName: "picker" }
+    ProviderDialog { id: providers; objectName: "providers" }
+    ProjectDialog { id: projectDlg; objectName: "projectDlg" }
+    InboxPopup { id: inbox; objectName: "inbox" }
+}
