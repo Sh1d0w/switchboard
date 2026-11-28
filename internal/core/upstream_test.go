@@ -20,11 +20,27 @@ import (
 func needDocker(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker not available")
+		t.Skip("skipped: this test needs Docker, and the docker command isn't installed")
 	}
-	if err := exec.Command("docker", "info").Run(); err != nil {
-		t.Skip("docker not running")
+	// (generous: a Docker busy with other tests' containers answers slowly, and a hung one
+	// skips instead of hanging the run)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		t.Skipf("skipped: this test needs Docker, and its daemon isn't reachable (docker info: %v: %s)", err, strings.TrimSpace(string(out)))
 	}
+}
+
+// testDocker runs a test's own docker command (labelled as the test's, so leftovers can be
+// told apart), bounded generously: a busy Docker is slow, a hung one fails the test.
+func testDocker(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if len(args) > 0 && args[0] == "run" {
+		args = append([]string{"run", "--label", "switchboard.test=" + t.Name()}, args[1:]...)
+	}
+	return docker(ctx, args...)
 }
 
 // grantTurn simulates the user's message (with permission) starting a turn.
