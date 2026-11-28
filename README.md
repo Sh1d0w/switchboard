@@ -106,7 +106,7 @@ checks with every chat on a second machine (a machine agent with its own data on
 Other Linux computers with Docker on your tailnet can run chats too: Settings → Machines →
 Add machine (or `sbctl machine add <name> [--label gpu]`) gives a command to run there and a
 token. Projects can ask for labels (`sbctl project set <id> --machine-label gpu`); new chats go
-to the least busy machine that fits. Drain or remove a machine there when you need it back.
+to the least busy machine that fits. Turn a machine's **Runs chats** off, or remove it, when you need it back.
 
 ### Recipes
 

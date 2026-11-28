@@ -112,7 +112,7 @@ Sheet {
                         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                         Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools ✓") : qsTr("tools ✕"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
                         Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision ✓") : qsTr("vision ✕"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
-                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning") }
+                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning ✓"); tint: Ui.ok }
                         Chip { // context size: what agents work within before compacting
                             readonly property int ctx: modelData.caps.context_user || modelData.caps.context || 0
                             text: ctx ? qsTr("%1 ctx").arg(ctx >= 1e6 ? (ctx / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(ctx / 1000) + "k") : qsTr("ctx ?")
