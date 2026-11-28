@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -319,7 +320,7 @@ func queryText(model, q string) string {
 }
 
 func documentText(model string, c store.MemoryChunk) string {
-	text := c.Body
+	text := clip(c.Body, 8000) // what an embedding model reads (a long code block is cut)
 	if c.Heading != "" {
 		text = c.Heading + "\n" + text
 	}
@@ -345,53 +346,73 @@ func (e *Engine) kickEmbedding() {
 }
 
 // embedWorker embeds every chunk the current embedding model hasn't seen, one batch at a
-// time, whenever memory changes or the model does. A batch the provider refuses is retried
-// item by item, so one bad chunk can't hold the rest up; failures are tried again later.
+// time, whenever memory changes or the model does. When the provider refuses a batch, the
+// chunks are tried one by one and a refused chunk waits longer each time; when the provider
+// is unreachable or failing, the pass stops and is tried again later (2 minutes, doubling).
 func (e *Engine) embedWorker() {
 	retry := time.NewTimer(time.Hour)
 	retry.Stop()
-	failed := map[string]bool{} // model + chunk hash -> refused this process
+	refused := map[string]refusal{} // model + chunk hash -> when to try again
+	outage := 2 * time.Minute
 	for {
 		select {
 		case <-e.embedKick:
 		case <-retry.C:
-			clear(failed)
 		}
-		hadError := false
+		failed := false
 		for {
 			m, pv := e.embeddingModel() // re-read: the model may change mid-pass
 			if m == nil {
 				break
 			}
-			chunks, err := e.st.ChunksWithoutVector(m.ID, 64)
+			chunks, err := e.st.ChunksWithoutVector(m.ID, 512)
 			if err != nil {
-				hadError = true
+				failed = true
 				break
 			}
 			var todo []store.MemoryChunk
 			for _, c := range chunks {
-				if !failed[m.ID+c.Hash] {
+				if r, ok := refused[m.ID+c.Hash]; !ok || time.Now().After(r.until) {
 					todo = append(todo, c)
+				}
+				if len(todo) == 32 {
+					break
 				}
 			}
 			if len(todo) == 0 {
 				break
 			}
-			if len(todo) > 32 {
-				todo = todo[:32]
-			}
-			if !e.embedBatch(m, pv, todo, failed) {
-				hadError = true
+			if err := e.embedBatch(m, pv, todo, refused); err != nil {
+				log.Printf("memory embeddings with %s: %v (trying again in %s)", m.ID, err, outage)
+				failed = true
+				break
 			}
 		}
-		if hadError {
-			retry.Reset(2 * time.Minute)
+		if failed {
+			retry.Reset(outage)
+			outage = min(2*outage, 30*time.Minute)
+		} else {
+			outage = 2 * time.Minute
 		}
 	}
 }
 
-// embedBatch embeds chunks (one by one when the batch is refused); false when any failed.
-func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.MemoryChunk, failed map[string]bool) bool {
+type refusal struct {
+	until time.Time
+	wait  time.Duration
+}
+
+var httpStatus = regexp.MustCompile(`HTTP (\d{3})`)
+
+// refusedInput tells an error about the input (worth trying chunks singly) from an outage.
+func refusedInput(err error) bool {
+	m := httpStatus.FindStringSubmatch(err.Error())
+	return m != nil && (m[1] == "400" || m[1] == "413" || m[1] == "422")
+}
+
+// embedBatch embeds chunks, one by one when the provider refuses the batch. Refused chunks
+// are noted with a growing wait; an outage is returned.
+func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.MemoryChunk, refused map[string]refusal) error {
 	embed := func(cs []store.MemoryChunk) error {
 		texts := make([]string, len(cs))
 		for i, c := range cs {
@@ -410,22 +431,25 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 		}
 		return nil
 	}
-	if err := embed(chunks); err == nil {
-		return true
-	} else if len(chunks) == 1 {
-		failed[m.ID+chunks[0].Hash] = true
-		log.Printf("memory embeddings with %s: %v", m.ID, err)
-		return false
+	err := embed(chunks)
+	if err == nil || !refusedInput(err) {
+		return err
 	}
-	ok := true
 	for _, c := range chunks {
-		if err := embed([]store.MemoryChunk{c}); err != nil {
-			failed[m.ID+c.Hash] = true
-			log.Printf("memory embeddings with %s (%s:%d): %v", m.ID, c.Path, c.Line, err)
-			ok = false
+		err := embed([]store.MemoryChunk{c})
+		if err == nil {
+			continue
 		}
+		if !refusedInput(err) {
+			return err
+		}
+		r := refused[m.ID+c.Hash]
+		r.wait = min(max(2*r.wait, 10*time.Minute), 24*time.Hour)
+		r.until = time.Now().Add(r.wait)
+		refused[m.ID+c.Hash] = r
+		log.Printf("memory embeddings with %s: %s:%d refused: %v", m.ID, c.Path, c.Line, err)
 	}
-	return ok
+	return nil
 }
 
 // embedTexts asks a provider for normalised embedding vectors.

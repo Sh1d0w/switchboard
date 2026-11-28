@@ -1,0 +1,154 @@
+package core
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+// modelRequest is what the gateway needs to know about a model request from a container,
+// read once from its body.
+type modelRequest struct {
+	Model      string
+	Tools      []map[string]any
+	MCPServers []any
+	Compaction bool     // OpenCode's request to summarise the conversation
+	Keys       []string // its top-level fields
+}
+
+// parseRequest reads a model request. Top-level fields may appear once, in one spelling:
+// vendors' parsers differ on duplicates and case, so a body that reads one way here and
+// another way there is refused.
+func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
+	r := &modelRequest{}
+	if kind == KindGoogle { // the model is in the path: /models/<name>:<method>
+		if name, _, ok := strings.Cut(strings.TrimPrefix(suffix, "/models/"), ":"); ok {
+			r.Model = name
+		}
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return r, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("the request isn't a JSON object")
+	}
+	seen := map[string]bool{}
+	var messages json.RawMessage
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("the request isn't JSON")
+		}
+		key, _ := t.(string)
+		lk := strings.ToLower(key)
+		if seen[lk] {
+			return nil, fmt.Errorf("the request repeats %q", key)
+		}
+		seen[lk] = true
+		r.Keys = append(r.Keys, key)
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, fmt.Errorf("the request isn't JSON")
+		}
+		switch lk {
+		case "model", "tools", "mcp_servers":
+			if key != lk {
+				return nil, fmt.Errorf("the request spells %q oddly", key)
+			}
+		}
+		switch key {
+		case "model":
+			if kind != KindGoogle && json.Unmarshal(raw, &r.Model) != nil {
+				return nil, fmt.Errorf("model isn't a string")
+			}
+		case "tools":
+			if json.Unmarshal(raw, &r.Tools) != nil {
+				return nil, fmt.Errorf("tools isn't a list of objects")
+			}
+		case "mcp_servers":
+			_ = json.Unmarshal(raw, &r.MCPServers)
+		case "messages", "input", "contents":
+			messages = raw
+		}
+	}
+	r.Compaction = len(r.Tools) == 0 && isCompactionPrompt(messages)
+	return r, nil
+}
+
+// isCompactionPrompt tells OpenCode's (1.19) compaction request: its last message is the
+// user's, and its text starts with the conversation in <conversation> tags.
+func isCompactionPrompt(messages json.RawMessage) bool {
+	var list []struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+		Parts   []struct {
+			Text string `json:"text"`
+		} `json:"parts"` // Google
+	}
+	if json.Unmarshal(messages, &list) != nil || len(list) == 0 {
+		return false
+	}
+	last := list[len(list)-1]
+	if last.Role != "user" {
+		return false
+	}
+	text := ""
+	if len(last.Parts) > 0 {
+		text = last.Parts[0].Text
+	} else if json.Unmarshal(last.Content, &text) != nil {
+		var blocks []struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(last.Content, &blocks) == nil && len(blocks) > 0 {
+			text = blocks[0].Text
+		}
+	}
+	return strings.HasPrefix(text, "<conversation>\n")
+}
+
+// searchFields are request fields that make a vendor search or browse the web.
+var searchFields = []string{"web_search_options", "plugins", "search_parameters"}
+
+// check enforces the chat's side of a request. It must name the chat's own model (so usage
+// and costs are the chat's), and in projects without full internet it may not ask the
+// vendor to run tools or searches on its side: those would reach the internet around the
+// project's network policy.
+func (r *modelRequest) check(kind, model string, openNetwork bool) error {
+	if r.Model != "" && r.Model != model {
+		return fmt.Errorf("this chat uses %s, not %s", model, r.Model)
+	}
+	if openNetwork {
+		return nil
+	}
+	if len(r.MCPServers) > 0 {
+		return fmt.Errorf("remote MCP servers need a project with full internet access")
+	}
+	for _, k := range r.Keys {
+		for _, f := range searchFields {
+			if strings.EqualFold(k, f) {
+				return fmt.Errorf("vendor web search needs a project with full internet access")
+			}
+		}
+	}
+	for _, t := range r.Tools {
+		if kind == KindGoogle {
+			for k := range t {
+				if k != "functionDeclarations" && k != "function_declarations" {
+					return fmt.Errorf("the vendor's %s tool needs a project with full internet access", k)
+				}
+			}
+			continue
+		}
+		typ, hasType := t["type"].(string)
+		_, custom := t["input_schema"] // Anthropic's own tools have no type
+		switch {
+		case hasType && (typ == "function" || typ == "custom"):
+		case !hasType && custom:
+		default:
+			return fmt.Errorf("the vendor's %v tool needs a project with full internet access", t["type"])
+		}
+	}
+	return nil
+}

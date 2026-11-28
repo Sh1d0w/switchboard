@@ -1,9 +1,7 @@
 package core
 
 import (
-	"bytes"
-	"encoding/json"
-	"sync"
+	"strings"
 	"time"
 
 	"switchboard/internal/store"
@@ -22,71 +20,44 @@ type ChatStats struct {
 	Compact int     `json:"compactions"`
 }
 
-var chatStats sync.Map // thread id -> ChatStats
-
 func (e *Engine) Stats(threadID string) (ChatStats, bool) {
-	v, ok := chatStats.Load(threadID)
-	if !ok {
-		return ChatStats{}, false
-	}
-	return v.(ChatStats), true
+	e.statsMu.Lock()
+	defer e.statsMu.Unlock()
+	s, ok := e.stats[threadID]
+	return s, ok
 }
 
 // modelStats updates a chat's stats after one of its agent's steps.
 func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm timing, agentStep bool) {
-	if !agentStep { // titles, compaction summaries: not the conversation itself
+	if !agentStep { // titles and other side requests: not the conversation itself
 		return
 	}
 	limit, known := m.Caps.ContextLimit()
-	prev, _ := e.Stats(t.ID)
-	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: prev.Compact}
+	e.statsMu.Lock()
+	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: e.stats[t.ID].Compact}
 	if !tm.first.IsZero() {
 		s.TTFT = tm.first.Sub(tm.start).Milliseconds()
 		if gen := tm.end.Sub(tm.first); gen > 200*time.Millisecond && u.output > 0 {
 			s.TPS = float64(u.output) / gen.Seconds()
 		}
 	}
-	chatStats.Store(t.ID, s)
+	e.stats[t.ID] = s
+	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, "chat_stats", s, true)
 }
 
-// compacting records that the agent is summarising its conversation to free context.
-// The chat shows the summary that follows as this compaction, not as an answer.
-func (e *Engine) compacting(t *store.Thread) {
-	s, _ := e.Stats(t.ID)
+// compacted records that the agent summarised its conversation to free context. The event
+// carries the summary, so the chat shows the agent's message with that text as this
+// compaction (whichever arrives first); a compaction that wrote nothing isn't shown.
+func (e *Engine) compacted(t *store.Thread, summary string) {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return
+	}
+	e.statsMu.Lock()
+	s := e.stats[t.ID]
 	s.Compact++
-	chatStats.Store(t.ID, s)
-	e.Emit(t.ProjectID, t.ID, "context_compacted", map[string]any{"from": s.Context, "limit": s.Limit}, false)
-}
-
-// OpenCode (1.19) compacts with a request whose last message holds the conversation in
-// <conversation> tags and asks for an "anchored summary" (or updates a <prior-summary>).
-var compactionMarkers = [][]byte{[]byte("anchored summary"), []byte("<prior-summary>")}
-
-// isCompaction tells OpenCode's compaction request from the agent's own steps.
-func isCompaction(body []byte) bool {
-	if !bytes.Contains(body, []byte("<conversation>")) {
-		return false
-	}
-	var req struct {
-		Messages []json.RawMessage `json:"messages"` // OpenAI-style and Anthropic
-		Input    []json.RawMessage `json:"input"`    // OpenAI Responses
-		Contents []json.RawMessage `json:"contents"` // Google
-	}
-	if json.Unmarshal(body, &req) != nil {
-		return false
-	}
-	for _, list := range [][]json.RawMessage{req.Messages, req.Input, req.Contents} {
-		if len(list) == 0 {
-			continue
-		}
-		last := list[len(list)-1]
-		for _, m := range compactionMarkers {
-			if bytes.Contains(last, m) && bytes.Contains(last, []byte("<conversation>")) {
-				return true
-			}
-		}
-		return false
-	}
-	return false
+	e.stats[t.ID] = s
+	e.statsMu.Unlock()
+	e.Emit(t.ProjectID, t.ID, "context_compacted", map[string]any{"from": s.Context, "limit": s.Limit, "summary": summary}, false)
 }

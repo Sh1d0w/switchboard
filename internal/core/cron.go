@@ -106,7 +106,8 @@ func (c *cronSpec) next(t time.Time) time.Time {
 			return t
 		}
 		// Where a daylight saving change skips midnight (or an hour), time.Date can land
-		// at or before t: always move forward.
+		// at or before t: always move forward. (A time that doesn't exist that day, like
+		// 00:00 when midnight is skipped, doesn't run that day.)
 		if !n.After(t) {
 			n = t.Truncate(time.Hour).Add(time.Hour)
 		}

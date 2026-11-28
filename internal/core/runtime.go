@@ -62,6 +62,19 @@ func (rt *threadRT) push(c Command) {
 	rt.signal()
 }
 
+// pushOnce queues a command unless the same kind is already waiting.
+func (rt *threadRT) pushOnce(c Command) {
+	rt.mu.Lock()
+	for _, q := range rt.control {
+		if q.Type == c.Type {
+			rt.mu.Unlock()
+			return
+		}
+	}
+	rt.mu.Unlock()
+	rt.push(c)
+}
+
 func (rt *threadRT) popControl() (Command, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -94,7 +107,7 @@ func (e *Engine) runtime(threadID string) (*threadRT, error) {
 	}
 	rt := &threadRT{id: threadID, ch: make(chan struct{}), lastWork: time.Now()}
 	handlers := map[string]http.Handler{
-		"gw.sock":     &gateway{e: e, threadID: threadID},
+		"gw.sock":     newGateway(e, threadID),
 		"ctl.sock":    e.ctlHandler(rt),
 		"egress.sock": newEgressProxy(e, threadID),
 	}
@@ -552,7 +565,7 @@ func (e *Engine) ReloadAgents(match func(*store.Thread) bool) {
 			continue
 		}
 		if rt := e.liveRuntime(id); rt != nil {
-			rt.push(Command{Type: "reload"})
+			rt.pushOnce(Command{Type: "reload"})
 		}
 	}
 }

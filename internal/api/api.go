@@ -132,34 +132,35 @@ func New(e *core.Engine, token, base string) http.Handler {
 		if err != nil {
 			return err
 		}
+		// everything is checked before anything is saved
+		price := func(v *float64, cur float64) (float64, error) {
+			if v == nil {
+				return cur, nil
+			}
+			if *v < 0 || *v > 10000 {
+				return 0, fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
+			}
+			return *v, nil
+		}
+		in, err1 := price(req.PriceIn, m.Caps.PriceIn)
+		out, err2 := price(req.PriceOut, m.Caps.PriceOut)
+		cached, err3 := price(req.PriceCached, m.Caps.PriceCached)
+		if err := errors.Join(err1, err2, err3); err != nil {
+			return err
+		}
+		if req.Context != nil && *req.Context != 0 && (*req.Context < 4096 || *req.Context > 10_000_000) {
+			return fmt.Errorf("a context size is between 4096 and 10,000,000 tokens (0 uses what the endpoint reports)")
+		}
 		if req.PriceIn != nil || req.PriceOut != nil || req.PriceCached != nil {
-			p := func(v *float64, cur float64) (float64, error) {
-				if v == nil {
-					return cur, nil
-				}
-				if *v < 0 || *v > 10000 {
-					return 0, fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
-				}
-				return *v, nil
-			}
-			in, err1 := p(req.PriceIn, m.Caps.PriceIn)
-			out, err2 := p(req.PriceOut, m.Caps.PriceOut)
-			cached, err3 := p(req.PriceCached, m.Caps.PriceCached)
-			if err := errors.Join(err1, err2, err3); err != nil {
-				return err
-			}
 			if err := a.st.SetModelPrices(m.ID, in, out, cached); err != nil {
 				return err
 			}
 		}
-		if req.Context != nil {
-			if *req.Context != 0 && (*req.Context < 4096 || *req.Context > 10_000_000) {
-				return fmt.Errorf("a context size is between 4096 and 10,000,000 tokens (0 uses what the endpoint reports)")
-			}
+		if req.Context != nil && *req.Context != m.Caps.ContextUser {
 			if err := a.st.SetModelContext(m.ID, *req.Context); err != nil {
 				return err
 			}
-			// a chat's config lists all models of its provider
+			// running chats on this provider get the new size (their config lists all its models)
 			a.e.ReloadAgents(func(t *store.Thread) bool { return strings.HasPrefix(t.ModelID, m.ProviderID+"/") })
 		}
 		return ok(w, nil)
@@ -855,7 +856,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
-	if p.Permission != permission { // running chats switch modes now
+	if p.Permission != permission { // running chats switch modes after their current turn
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
 	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container

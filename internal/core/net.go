@@ -264,6 +264,14 @@ func closeWrite(c net.Conn) {
 type gateway struct {
 	e        *Engine
 	threadID string
+	slots    chan struct{} // model requests a chat may have buffered at once
+}
+
+// maxModelRequest caps a model request's body (the conversation sent each step).
+const maxModelRequest = 32 << 20
+
+func newGateway(e *Engine, threadID string) *gateway {
+	return &gateway{e: e, threadID: threadID, slots: make(chan struct{}, 4)}
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -304,24 +312,33 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := g.e.st.Project(t.ProjectID)
 	openNetwork := p != nil && p.Network == "open"
-	// The agent's own steps carry tool definitions; other requests (titles, the summary
-	// that compacts the conversation) don't. Only steps move the chat's context gauge.
-	agentStep := false
+	// The body is read (capped, a few at a time per chat) to check it and to tell the
+	// agent's own steps (they carry tools) from side requests: titles, and the summary that
+	// compacts the conversation. Only the chat's main session counts: OpenCode's own
+	// subagents send their parent's session id.
+	agentStep, compaction := false, false
 	if r.Method == http.MethodPost {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
-		if err != nil {
-			http.Error(w, "couldn't read the request", http.StatusBadRequest)
+		select {
+		case g.slots <- struct{}{}:
+			defer func() { <-g.slots }()
+		case <-r.Context().Done():
 			return
 		}
-		if err := checkRequest(pv.Kind, suffix, body, m.Name, openNetwork); err != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxModelRequest))
+		if err != nil {
+			http.Error(w, "the request is too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		req, err := parseRequest(pv.Kind, suffix, body)
+		if err == nil {
+			err = req.check(pv.Kind, m.Name, openNetwork)
+		}
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
-		agentStep = bytes.Contains(body, []byte(`"tools"`))
-		if isCompaction(body) {
-			agentStep = false
-			g.e.compacting(t)
-		}
+		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
+		agentStep, compaction = main && len(req.Tools) > 0, main && req.Compaction
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}
@@ -348,12 +365,17 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.
-				resp.Body = &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"), t: timing{start: start},
-					done: func(u tokenUsage, tm timing) {
-						u = u.normalise(k.inputIncludesCached)
-						g.e.recordUsage(t, m, u)
+				mt := &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"), t: timing{start: start}, captureText: compaction}
+				mt.done = func(u tokenUsage, tm timing) {
+					u = u.normalise(k.inputIncludesCached)
+					g.e.recordUsage(t, m, u)
+					if compaction {
+						g.e.compacted(t, mt.text.String())
+					} else {
 						g.e.modelStats(t, m, u, tm, agentStep)
-					}}
+					}
+				}
+				resp.Body = mt
 			}
 			return nil
 		},

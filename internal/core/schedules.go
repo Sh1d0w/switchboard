@@ -68,10 +68,11 @@ func (e *Engine) RunSchedule(id string) (*store.Thread, error) {
 			return child, nil
 		}
 	}
-	if err.Error() != x.LastError { // tried again every tick until it starts; said once
+	if err.Error() != x.LastError { // tried again until it starts; said once
 		log.Printf("schedule %s (%s): %v", x.ID, x.Name, err)
 		_ = e.st.ScheduleFailed(x.ID, err.Error())
 	}
+	e.scheduleRetry.Store(x.ID, time.Now().Add(5*time.Minute))
 	return nil, err
 }
 
@@ -90,6 +91,9 @@ func (e *Engine) RunSchedules(ctx context.Context) {
 					continue
 				}
 				from := time.UnixMilli(max(x.LastRun, x.Created, x.Since))
+				if v, ok := e.scheduleRetry.Load(x.ID); ok && now.Before(v.(time.Time)) {
+					continue // a failed start is tried again every 5 minutes
+				}
 				if due := c.next(from); !due.IsZero() && !due.After(now) {
 					_, _ = e.RunSchedule(x.ID)
 				}

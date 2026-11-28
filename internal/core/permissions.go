@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync"
 	"time"
 
 	"switchboard/internal/store"
@@ -20,8 +19,6 @@ type pendingPermission struct {
 	thread string
 	answer chan bool
 }
-
-var permissions sync.Map // inbox item id -> *pendingPermission
 
 // askPermission decides one of the agent's tool requests.
 func (e *Engine) askPermission(ctx context.Context, t *store.Thread, req map[string]any) bool {
@@ -43,8 +40,8 @@ func (e *Engine) askPermission(ctx context.Context, t *store.Thread, req map[str
 		return false
 	}
 	pp := &pendingPermission{thread: t.ID, answer: make(chan bool, 1)}
-	permissions.Store(it.ID, pp)
-	defer permissions.Delete(it.ID)
+	e.permissions.Store(it.ID, pp)
+	defer e.permissions.Delete(it.ID)
 	e.Emit(t.ProjectID, t.ID, "approval", map[string]string{"id": it.ID, "action": "tool", "title": title, "kind": kind, "detail": detail}, false)
 	timer := time.NewTimer(permissionWait)
 	defer timer.Stop()
@@ -75,7 +72,7 @@ func toolDetail(raw any) (string, string) {
 // waits for anymore (timed out, chat stopped) counts as denied.
 func (e *Engine) resolvePermission(it *store.InboxItem, approved bool) {
 	delivered := false
-	if v, ok := permissions.Load(it.ID); ok {
+	if v, ok := e.permissions.Load(it.ID); ok {
 		select {
 		case v.(*pendingPermission).answer <- approved:
 			delivered = true
@@ -94,7 +91,7 @@ func (e *Engine) expirePermission(id string) {
 
 // denyPermissions denies a chat's waiting requests (it was stopped).
 func (e *Engine) denyPermissions(threadID string) {
-	permissions.Range(func(k, v any) bool {
+	e.permissions.Range(func(k, v any) bool {
 		if p := v.(*pendingPermission); p.thread == threadID {
 			select {
 			case p.answer <- false:
@@ -115,7 +112,7 @@ func (e *Engine) expireOrphanedPermissions() {
 	}
 	for _, it := range items {
 		if it.Kind == "approval" && strings.Contains(it.Body, `"action":"tool"`) {
-			if _, ok := permissions.Load(it.ID); !ok {
+			if _, ok := e.permissions.Load(it.ID); !ok {
 				e.expirePermission(it.ID)
 			}
 		}

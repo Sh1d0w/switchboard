@@ -40,6 +40,11 @@ type Engine struct {
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
 	embedOnce  sync.Once
+
+	statsMu       sync.Mutex
+	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
+	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
+	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
@@ -54,7 +59,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if cfg.MaxActive == 0 {
 		cfg.MaxActive = 4
 	}
-	return &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}}, nil
+	return &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, stats: map[string]ChatStats{}}, nil
 }
 
 func (e *Engine) Store() *store.Store { return e.st }
