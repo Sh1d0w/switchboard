@@ -10,6 +10,30 @@ Rectangle {
     property string choice: "" // "here" | "server"
     property bool busy: false
     property string err: ""
+    property bool manual: false // "On a server": connect to one already running, not set one up
+    property string sshTarget: ""
+    readonly property bool settingUp: hostSetup.state !== "idle"
+
+    function setUp(target) {
+        err = ""
+        sshTarget = target.trim()
+        hostSetup.setupServer(sshTarget, backend.deviceName())
+    }
+    Connections {
+        target: hostSetup
+        // set up: connect to it (the app restarts on it)
+        function onFinished(result) {
+            if (!welcome.visible || !result.url) return
+            finishTimer.result = result
+            finishTimer.start()
+        }
+    }
+    Timer { // a moment to see it's done
+        id: finishTimer
+        property var result: ({})
+        interval: 1400
+        onTriggered: backend.connectTo(result.url, result.token, (e) => { welcome.err = e || ""; hostSetup.cancel() })
+    }
 
     function startHere() {
         busy = true; err = ""
@@ -31,6 +55,9 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.max(60, (parent.height - implicitHeight) / 2 - 20)
             spacing: 14
+            visible: opacity > 0
+            opacity: welcome.settingUp ? 0 : 1
+            Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
 
             Rectangle { // the app's mark
                 width: 44; height: 44
@@ -101,9 +128,37 @@ Rectangle {
                             }
                         }
 
-                        // ---- connect to a server ----
+                        // ---- set one up over SSH ----
                         ColumnLayout {
-                            visible: opt.chosen && opt.modelData.key === "server"
+                            visible: opt.chosen && opt.modelData.key === "server" && !welcome.manual
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 28
+                            spacing: 8
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: qsTr("Switchboard sets it up for you over SSH, with your keys: it installs what's missing, starts it, puts it on your tailnet and connects this app.")
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Field { id: ssh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); onAccepted: if (text.trim()) welcome.setUp(text) }
+                                PrimaryButton { text: qsTr("Set it up"); enabled: ssh.text.trim() !== ""; onClicked: welcome.setUp(ssh.text) }
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                text: qsTr("I already have one running")
+                                color: mHover.hovered ? Ui.strong : Ui.link
+                                font.pixelSize: Ui.fontSmall + 1
+                                HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
+                                TapHandler { onTapped: welcome.manual = true }
+                            }
+                        }
+
+                        // ---- connect to one already running ----
+                        ColumnLayout {
+                            visible: opt.chosen && opt.modelData.key === "server" && welcome.manual
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             spacing: 8
@@ -115,12 +170,23 @@ Rectangle {
                                 text: qsTr("Get a token on the server with: sbctl device add <name>")
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                             }
-                            PrimaryButton {
+                            RowLayout {
                                 Layout.topMargin: 2
-                                text: qsTr("Connect")
-                                busy: welcome.busy
-                                enabled: url.text.trim() !== "" && token.text.trim() !== ""
-                                onClicked: welcome.connect()
+                                spacing: 14
+                                PrimaryButton {
+                                    text: qsTr("Connect")
+                                    busy: welcome.busy
+                                    enabled: url.text.trim() !== "" && token.text.trim() !== ""
+                                    onClicked: welcome.connect()
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: qsTr("Set one up instead")
+                                    color: sHover.hovered ? Ui.strong : Ui.link
+                                    font.pixelSize: Ui.fontSmall + 1
+                                    HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
+                                    TapHandler { onTapped: welcome.manual = false }
+                                }
                             }
                         }
 
@@ -156,6 +222,26 @@ Rectangle {
                 text: qsTr("You can change this later in Settings → Devices.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
+        }
+    }
+
+    // ---- setting a server up: the whole screen follows it ----
+    Flickable {
+        anchors.fill: parent
+        visible: opacity > 0
+        opacity: welcome.settingUp ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
+        contentHeight: Math.max(height, prog.implicitHeight + 120)
+        boundsBehavior: Flickable.StopAtBounds
+        SetupProgress {
+            id: prog
+            width: Math.min(560, parent.width - 64)
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.max(60, (parent.height - implicitHeight) / 2 - 20)
+            title: qsTr("Setting up Switchboard")
+            target: welcome.sshTarget
+            onBack: hostSetup.cancel()
+            transform: Translate { y: welcome.settingUp ? 0 : 16; Behavior on y { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } } }
         }
     }
 }

@@ -6,6 +6,7 @@
 #include <QtTest>
 
 #include "chatmodel.h"
+#include "hostsetup.h"
 #include "markdown.h"
 #include "netguard.h"
 #include "previewsandbox.h"
@@ -21,6 +22,22 @@ class SwitchboardTests : public QObject {
     Q_OBJECT
 
 private slots:
+    // The setup script's progress lines, and nothing else, become checklist updates.
+    void hostSetupParsesProgress() {
+        auto s = HostSetup::parseLine("@step docker ok Installed Docker");
+        QCOMPARE(s.value("kind").toString(), QString("step"));
+        QCOMPARE(s.value("id").toString(), QString("docker"));
+        QCOMPARE(s.value("state").toString(), QString("ok"));
+        QCOMPARE(s.value("text").toString(), QString("Installed Docker"));
+        QCOMPARE(HostSetup::parseLine("@auth https://login.tailscale.com/a/abc123").value("url").toString(), QString("https://login.tailscale.com/a/abc123"));
+        QVERIFY(HostSetup::parseLine("@auth https://evil.example/a").isEmpty()); // only Tailscale's sign-in opens
+        auto r = HostSetup::parseLine("@result token=sbd_x");
+        QCOMPARE(r.value("key").toString(), QString("token"));
+        QCOMPARE(r.value("value").toString(), QString("sbd_x"));
+        QVERIFY(HostSetup::parseLine("random apt output").isEmpty());
+        QVERIFY(HostSetup::parseLine("@step docker maybe x").isEmpty());
+    }
+
     // QML may fetch only the daemon's blobs (agent markdown embeds images).
     void networkGuardAllowsOnlyBlobs() {
         GuardedNetworkAccessManager g(QUrl("http://127.0.0.1:7777"), [] { return QByteArray("t"); });

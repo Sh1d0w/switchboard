@@ -20,23 +20,21 @@ projects, chats, keys and memory live, and agents run) and connects to it.
 clients/desktop/bin/install      # builds and installs the package: the app, and switchboardd for running here
 ```
 
-**The control plane on a server** (Linux with Docker, git and Tailscale):
+**The control plane on a server:** in the app choose **On a server**, enter its SSH address
+(`user@host`, or a name from your SSH config) and press **Set it up**. Over SSH, with your own
+keys, it installs what's missing (git, Docker, Tailscale), installs Switchboard as a service,
+publishes it on your tailnet only (`tailscale serve`), creates this app's token and connects.
+It asks only for what it can't do itself: your sudo password if the server needs one, and,
+if the server isn't on your tailnet yet, an approval in the browser tab it opens. Machines for
+the pool are added the same way in Settings → Machines.
 
-```sh
-make server-bundle ARCH=amd64    # or arm64; on your computer
-scp dist/switchboard-server-linux-amd64.tar.gz server:
-ssh server 'tar xzf switchboard-server-linux-amd64.tar.gz && cd switchboard-server-linux-amd64 && ./install-server.sh'
-ssh server '~/.local/bin/sbctl device add "Laptop"'   # the token for the app
-```
-
-The installer runs it as a user service, publishes it on your tailnet only (`tailscale
-serve`), and prints its address. In the app choose **On a server** and enter the address and
-token. To run it on this computer instead, choose **On this computer** (it starts the
-packaged `switchboardd` user service).
+By hand instead: `make server-bundle ARCH=amd64` (or arm64), copy
+`dist/switchboard-server-linux-amd64.tar.gz` to the server, unpack it and run
+`./setup-host.sh server`; then `~/.local/bin/sbctl device add <name>` there gives the app's
+token. To run it on your own computer, choose **On this computer**.
 
 The server needs to reach your models: give providers addresses it can reach (a model server
-on another tailnet machine: `http://<machine>:8000/v1`, served on its tailnet address, ideally
-with an API key).
+on another tailnet machine, served on its tailnet address, ideally with an API key).
 
 ## Run it (development)
 

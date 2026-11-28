@@ -65,8 +65,8 @@ smoke: ## End-to-end checks against a real model (ENDPOINT=http://localhost:8000
 
 ARCH ?= amd64
 server-bundle: ## Build the control plane for a server: make server-bundle ARCH=amd64|arm64
-	@rm -rf dist/switchboard-server-linux-$(ARCH)
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -o dist/switchboard-server-linux-$(ARCH)/ ./cmd/...
-	@cp scripts/install-server.sh dist/switchboard-server-linux-$(ARCH)/
-	@tar -C dist -czf dist/switchboard-server-linux-$(ARCH).tar.gz switchboard-server-linux-$(ARCH)
-	@echo "dist/switchboard-server-linux-$(ARCH).tar.gz: copy it to the server, unpack, run ./install-server.sh"
+	@rm -rf dist/server/linux-$(ARCH)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -o dist/server/linux-$(ARCH)/ ./cmd/...
+	@cp scripts/setup-host.sh dist/server/linux-$(ARCH)/
+	@tar -C dist/server -czf dist/switchboard-server-linux-$(ARCH).tar.gz linux-$(ARCH)
+	@echo "dist/switchboard-server-linux-$(ARCH).tar.gz (the app sets servers up with it over SSH; by hand: unpack, ./setup-host.sh server)"

@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
+#include <QSysInfo>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -88,6 +89,8 @@ public:
     QString serverUrl() const { return m_base; }
     bool remoteServer() const { return chosenServer().remote; }
     static bool setupDone();
+    // this computer's name, for its token on a server
+    Q_INVOKABLE QString deviceName() const { return QSysInfo::machineHostName(); }
     // first launch: run the control plane here (the packaged switchboardd service)
     Q_INVOKABLE void runHere(const QJSValue &callback);
     // Checks the server and token, saves them and restarts the app on that server; the

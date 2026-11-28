@@ -493,6 +493,9 @@ Sheet {
 
     // ===== Machines =====
     MachinesPane {
+        id: machinesPane
+        // the setup's progress comes into view as it starts
+        onSettingUpChanged: if (settingUp) Qt.callLater(dlg.scrollToEnd)
         visible: dlg.tab === 4
         Layout.fillWidth: true
         owner: dlg.owner

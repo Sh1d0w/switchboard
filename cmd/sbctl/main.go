@@ -31,7 +31,7 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
-  sbctl device add <name> | list | rm <id>           other desktops and phones (on the server)
+  sbctl device add <name> [--json] | list | rm <id>  other desktops and phones (on the server)
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
@@ -390,7 +390,10 @@ func deviceCmd(args []string) error {
 	}
 	switch args[0] {
 	case "add":
-		if err := need(args[1:], 1, "device add <name>"); err != nil {
+		fs := flag.NewFlagSet("device add", flag.ExitOnError)
+		asJSON := fs.Bool("json", false, "print the device, token and address as JSON")
+		pos := parse(fs, args[1:])
+		if err := need(pos, 1, "device add <name> [--json]"); err != nil {
 			return err
 		}
 		var r struct {
@@ -398,8 +401,11 @@ func deviceCmd(args []string) error {
 			Token  string         `json:"token"`
 			URL    string         `json:"url"`
 		}
-		if err := call("POST", "/devices", map[string]string{"name": strings.Join(args[1:], " ")}, &r); err != nil {
+		if err := call("POST", "/devices", map[string]string{"name": strings.Join(pos, " ")}, &r); err != nil {
 			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(os.Stdout).Encode(r)
 		}
 		fmt.Printf("device %v added. In its Switchboard app choose \"Connect to a server\" and enter:\n\n  server  %s\n  token   %s\n\nThe token is shown only now. Revoke it with: sbctl device rm %v\n", r.Device["id"], r.URL, r.Token, r.Device["id"])
 		if strings.Contains(r.URL, "127.0.0.1") || strings.Contains(r.URL, "localhost") {
