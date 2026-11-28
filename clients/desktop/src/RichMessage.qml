@@ -4,12 +4,17 @@ import QtQuick
 // While the answer streams it is re-split a few times a second (not on every token), and
 // the segments update in place, so a block keeps its scroll, selection and copy state; a
 // blinking caret follows the end, inside an open code block too.
-//   RichMessage { width: 640; text: msg.text; streaming: msg.streaming }
+// Known limitation: each segment is its own text item, so a selection can't span from prose
+// into a code block (the message's copy button copies all of it).
+//   RichMessage { width: 640; text: msg.text; streaming: msg.streaming; stateKey: "…" }
 Item {
     id: root
     property string text: ""
     property bool streaming: false
     property int fontSize: Ui.fontBody + 1
+    // identifies the message, so its code blocks' folding and wrapping outlive its items
+    // ("" = they don't)
+    property string stateKey: ""
     implicitHeight: column.implicitHeight
 
     property string shown: text
@@ -33,7 +38,7 @@ Item {
                 continue
             }
             const o = segments.get(i)
-            for (const role of ["kind", "html", "lang", "code", "closed", "lines"])
+            for (const role of ["kind", "html", "lang", "label", "code", "closed", "lines"])
                 if (o[role] !== s[role])
                     segments.setProperty(i, role, s[role])
         }
@@ -55,6 +60,7 @@ Item {
                 required property string kind
                 required property string html
                 required property string lang
+                required property string label
                 required property string code
                 required property bool closed
                 required property int lines
@@ -94,6 +100,8 @@ Item {
                             height: implicitHeight
                             code: seg.code
                             lang: seg.lang
+                            label: seg.label
+                            stateKey: root.stateKey !== "" ? root.stateKey + "/" + seg.index : ""
                             closed: seg.closed
                             lines: seg.lines
                             live: root.streaming

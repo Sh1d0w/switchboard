@@ -3,6 +3,8 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFrame>
+#include <QRandomGenerator>
 #include <QtTest>
 
 #include "chatmodel.h"
@@ -559,7 +561,7 @@ private slots:
         const QVariantList list = md.segments("Hi **there**\n\n```json\n{\"a\": 1}\n```\n", 14);
         QCOMPARE(list.size(), 2);
         for (const QVariant &v : list)
-            for (const char *role : {"kind", "html", "lang", "code", "closed", "lines"})
+            for (const char *role : {"kind", "html", "lang", "label", "code", "closed", "lines"})
                 QVERIFY2(v.toMap().contains(role), role);
         QCOMPARE(list[0].toMap()["kind"].toString(), QString("md"));
         QVERIFY(list[0].toMap()["html"].toString().contains("there"));
@@ -759,7 +761,7 @@ private slots:
         QCOMPARE(zig["// c"], QString("comment"));
         QCOMPARE(zig["foo"], QString("function"));
         QCOMPARE(zig["1"], QString("number"));
-        QCOMPARE(zig["# hash"], QString("comment"));
+        QVERIFY(!zig.contains("# hash")); // # is too often not a comment
         QCOMPARE(zig["true"], QString("constant"));
         QVERIFY(!zig.contains("while")); // no keyword guessing
         QVERIFY(!Highlight::isKnown("zig"));
@@ -840,6 +842,150 @@ private slots:
         Highlight::tokenize(QString("<a b=").repeated(20000), "html");
         Highlight::tokenize(QString("key: ").repeated(400) + "\n", "yaml");
         QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed()) + " ms"));
+    }
+
+    // Review fixes: linear scanning, plain text, labels, caching, nested lists, structure chars.
+
+    void highlighterStaysLinear() {
+        auto timed = [](const QString &code, const QString &lang) {
+            QElapsedTimer t;
+            t.start();
+            const auto tokens = Highlight::tokenize(code, lang);
+            return QPair<qint64, QList<Highlight::Token>>(t.elapsed(), tokens);
+        };
+        // a string that ends on a very long line: the rest of that line stays plain
+        const QString bash = "echo \"a\n\"" + QString("${x}").repeated(25000);
+        auto [bashMs, bashTokens] = timed(bash, "bash");
+        QVERIFY2(bashMs < 50, qPrintable(QString::number(bashMs) + " ms"));
+        QVERIFY(bashTokens.last().start < 12);
+        // a comment that ends on a very long line of attributes
+        const QString rust = "/*\n*/" + QString("#[]").repeated(33000);
+        auto [rustMs, rustTokens] = timed(rust, "rust");
+        QVERIFY2(rustMs < 50, qPrintable(QString::number(rustMs) + " ms"));
+        QCOMPARE(rustTokens.size(), 1);
+        // the same within the line limit, over many lines: every token is still found, quickly
+        QString manyBash, manyRust;
+        for (int k = 0; k < 50; ++k) {
+            manyBash += QString("${x}").repeated(490) + "\n";
+            manyRust += QString("#[]").repeated(660) + "\n";
+        }
+        auto [mbMs, mbTokens] = timed(manyBash, "bash");
+        auto [mrMs, mrTokens] = timed(manyRust, "rust");
+        QVERIFY2(mbMs < 50 && mrMs < 50, qPrintable(QString("%1 / %2 ms").arg(mbMs).arg(mrMs)));
+        QCOMPARE(mbTokens.size(), 50); // one merged variable run per line
+        QCOMPARE(mrTokens.size(), 50);
+    }
+
+    void highlighterLeavesTextPlain() {
+        const QString sample = "\"x\" // y 42 true foo(1) # z";
+        for (const QString lang : {"", "text", "txt", "plain", "output", "log"})
+            QVERIFY2(Highlight::tokenize(sample, lang).isEmpty(), qPrintable(lang));
+        // a console transcript: the prompt and command, never the output
+        auto console = kindsOf("$ make\nerror: \"x\" 42 // not code", "console");
+        QCOMPARE(console["$"], QString("prompt"));
+        QCOMPARE(console["make"], QString("function"));
+        QCOMPARE(console.size(), 2);
+        // unknown languages: a quote needs its closing one on the same line
+        auto prose = kindsOf("it's done\nfoo(\"ok\") and 'also'", "zig");
+        QVERIFY(!prose.contains("'s done"));
+        QCOMPARE(prose["\"ok\""], QString("string"));
+        QCOMPARE(prose["'also'"], QString("string"));
+        QCOMPARE(prose["foo"], QString("function"));
+    }
+
+    void codeLabelsAreExplicit() {
+        QCOMPARE(Highlight::label(""), QString("text"));
+        QCOMPARE(Highlight::label("cpp"), QString("c++"));
+        QCOMPARE(Highlight::label("go"), QString("go"));
+        // names that are special to a JS object lookup are just names
+        for (const QString name : {"constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"})
+            QCOMPARE(Highlight::label(Highlight::languageId(name)), name.toLower());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const auto rows = md.segments("```constructor\nx\n```\n\n```__proto__\ny\n```\n\n```\nz\n```", 14);
+        QCOMPARE(rows[0].toMap()["label"].toString(), QString("constructor"));
+        QCOMPARE(rows[1].toMap()["label"].toString(), QString("__proto__"));
+        QCOMPARE(rows[2].toMap()["label"].toString(), QString("text"));
+    }
+
+    void openSegmentsAreNotCached() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QString code;
+        for (int k = 0; k < 5000; ++k)
+            code += QString("line_%1 := compute(%1) // step\n").arg(k);
+        // a streaming block, highlighted on every update, is not kept
+        md.highlight(code, "go", 20, false);
+        md.highlight(code + "more", "go", 20, false);
+        QCOMPARE(md.cachedChars(), 0);
+        // a finished one is, and only what it renders is held: 20 lines, not 5000
+        const QString folded = md.highlight(code, "go", 20);
+        QVERIFY(md.cachedChars() > 0);
+        QVERIFY2(md.cachedChars() < code.size() + 20 * 600,
+                 qPrintable(QString::number(md.cachedChars()) + " for " + QString::number(folded.size())));
+        QCOMPARE(folded.capacity(), folded.size());
+        // while an answer streams, its last (unfinished) prose segment is not kept
+        const qsizetype before = md.cachedChars();
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being wri", 14, true);
+        const qsizetype withIntro = md.cachedChars();
+        QVERIFY(withIntro > before); // "Intro" is finished
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written", 14, true);
+        QCOMPARE(md.cachedChars(), withIntro);
+        // once it's done, it is
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written.", 14, false);
+        QVERIFY(md.cachedChars() > withIntro);
+    }
+
+    void fencesInNestedListsAreLifted() {
+        QCOMPARE(segmentSummary(Markdown::split("1. Step\n   - sub:\n     ```sh\n     make\n       -j4\n     ```\n   - next")),
+                 QString("md:1. Step\n   - sub: | code[bash]:make\n  -j4 | md:   - next"));
+        // an item whose content starts at column 4
+        QCOMPARE(segmentSummary(Markdown::split("-   Step\n\n    ```go\n    x\n    ```")), QString("md:-   Step\n | code[go]:x"));
+        // deeper than the item's content + 3 is not a fence
+        QCOMPARE(Markdown::split("- a\n\n        ```\n        x\n        ```").size(), 1);
+        // outside lists, four spaces is still indented code
+        QCOMPARE(segmentSummary(Markdown::split("x\n\n    ```\n    y")), QString("md:x\n | code[]:```\ny"));
+    }
+
+    void structureCharactersStayOnTheirLine() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString code = QString("a") + QChar(0xFDD1) + "b" + QChar(0xFDD0) + "c" + QChar(0x2029) + "d" + QChar(0x2028)
+                           + "e" + QChar(0xFFFC) + "f\x0b" "g\x0c" "h";
+        for (const QString lang : {"", "go", "html"}) {
+            QTextDocument doc;
+            doc.setHtml(md.highlight(code, lang));
+            QCOMPARE(doc.blockCount(), 1);
+            QCOMPARE(doc.rootFrame()->childFrames().size(), 0);
+        }
+    }
+
+    // Tokens come out in order and never overlap, whatever the input.
+    void tokensNeverOverlap() {
+        const QString alphabet = "\"'`#=[]{}:;\n \t$/*-+.,<>&|\\x1_a()!@%~";
+        QRandomGenerator rng(7);
+        const QStringList langs{"bash", "console", "go", "js", "ts", "json", "python", "yaml", "toml", "dockerfile",
+                                "sql", "c", "cpp", "qml", "markdown", "diff", "ini", "html", "rust", "java",
+                                "kotlin", "zig", ""};
+        // and the pieces that start and end constructs
+        const QStringList pieces{"\"\"\"", "'''", "[[", "]]", " = ", "key", "\n", "# c", "${", "}", "- ", ": ", "| ",
+                                 "&a ", "*b ", "!t ", "/*", "*/", "//", "<!--", "-->", "<a ", "/>", "\\\n", "```",
+                                 "@@ ", "+", "$ ", "r#\"", "\"#", "'a", "f\"", "export ", "[x]\n", "\t"};
+        for (int round = 0; round < 1500; ++round) {
+            QString code;
+            const int n = 1 + rng.bounded(120);
+            for (int k = 0; k < n; ++k)
+                code += rng.bounded(2) ? QString(alphabet[rng.bounded(alphabet.size())]) : pieces[rng.bounded(pieces.size())];
+            for (const QString &lang : langs) {
+                int last = 0;
+                for (const auto &t : Highlight::tokenize(code, lang)) {
+                    QVERIFY2(t.start >= last && t.length > 0 && t.start + t.length <= code.size(),
+                             qPrintable(lang + ": " + QString::number(t.start) + "/" + QString::number(t.length)
+                                        + " after " + QString::number(last) + " in " + code.toUtf8().toPercentEncoding()));
+                    last = t.start + t.length;
+                }
+            }
+        }
     }
 
     void clipboardCopiesExactly() {
