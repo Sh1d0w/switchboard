@@ -312,6 +312,9 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
+		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your helper %s (that helper has it too):\n%s",
+				e.agentLabel(m.FromThread), m.Body))
 		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
 		case "task": // Switchboard's own reminder, outside the agent's frame
