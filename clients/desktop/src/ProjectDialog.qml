@@ -371,6 +371,29 @@ Sheet {
         Layout.fillWidth: true
         placeholderText: "api.example.com, *.internal-mirror.io"
     }
+    // connected tools are reached by Switchboard itself, not through this policy
+    RowLayout {
+        visible: dlg.editing && dlg.network !== "none" && mcpSection.reach.length > 0
+        Layout.fillWidth: true
+        spacing: 6
+        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 13; color: Ui.muted }
+        Text {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText // server names are the user's, hosts from their addresses
+            wrapMode: Text.Wrap
+            text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
+            color: Ui.muted; font.pixelSize: Ui.fontSmall
+        }
+    }
+
+    McpProjectSection {
+        id: mcpSection
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        projectId: dlg.editing && dlg.visible ? backend.projectId : ""
+        network: dlg.network
+        onOpenSettings: { dlg.close(); backend.openSettings(1) }
+    }
 
     FieldLabel { text: qsTr("Default model") }
     Select {

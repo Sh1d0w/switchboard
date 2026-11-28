@@ -620,6 +620,10 @@ Sheet {
         visible: dlg.tab === 1
         Layout.fillWidth: true
     }
+    McpConnections { // connected tools (remote MCP servers)
+        visible: dlg.tab === 1
+        Layout.fillWidth: true
+    }
     RepoPolicy { // what repository addresses may name
         id: repoPolicy
         visible: dlg.tab === 1

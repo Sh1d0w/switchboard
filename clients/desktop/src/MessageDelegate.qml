@@ -48,7 +48,7 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
-            approval: msg.meta.action === "skill_save" ? skillApprovalC : msg.meta.action === "automation_save" ? automationApprovalC : approvalC,
+            approval: msg.meta.action === "skill_save" ? skillApprovalC : msg.meta.action === "automation_save" ? automationApprovalC : msg.meta.action === "mcp_call" ? mcpApprovalC : approvalC,
             git: gitC, automation: automationC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
     }
@@ -649,7 +649,7 @@ Item {
                 Item { // the line's icon, or a small dot
                     implicitWidth: 13; implicitHeight: 13
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
-                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles" })[msg.meta.icon] || ""
+                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug" })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }
@@ -999,6 +999,16 @@ Item {
                     answer: msg.meta.answer || ""
                 }
             }
+        }
+    }
+
+    // ---- approval: a connected tool's call that asks (McpApprovalCard.qml) ----
+    Component {
+        id: mcpApprovalC
+        McpApprovalCard {
+            meta: msg.meta
+            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            status: msg.status
         }
     }
 

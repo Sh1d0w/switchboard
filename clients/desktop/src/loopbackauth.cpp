@@ -33,13 +33,16 @@ LoopbackAuth::LoopbackAuth(QObject *parent) : QObject(parent) {
 
 LoopbackAuth::~LoopbackAuth() { finish(); }
 
-bool LoopbackAuth::listen(int timeoutMs) {
+bool LoopbackAuth::listen(int timeoutMs, quint16 preferredPort, bool strict) {
     if (m_server)
         return m_server->isListening();
     m_server = new QTcpServer(this);
     m_server->setMaxPendingConnections(8);
     // the loopback interface only: nothing else on the network can reach it
-    if (!m_server->listen(QHostAddress::LocalHost, 0)) {
+    bool ok = preferredPort != 0 && m_server->listen(QHostAddress::LocalHost, preferredPort);
+    if (!ok && !strict)
+        ok = m_server->listen(QHostAddress::LocalHost, 0);
+    if (!ok) {
         delete m_server;
         m_server = nullptr;
         return false;
@@ -61,6 +64,8 @@ bool LoopbackAuth::listen(int timeoutMs) {
 quint16 LoopbackAuth::port() const { return m_server ? m_server->serverPort() : 0; }
 
 QString LoopbackAuth::callbackBase() const { return QStringLiteral("http://localhost:%1/callback").arg(port()); }
+
+QString LoopbackAuth::callbackUrl() const { return QStringLiteral("http://127.0.0.1:%1/callback").arg(port()); }
 
 bool LoopbackAuth::listening() const { return m_server && m_server->isListening() && !m_done; }
 
@@ -128,6 +133,22 @@ void LoopbackAuth::handle(QTcpSocket *s) {
     // 404, and the listener keeps waiting for the real one.
     if (m_done || !sameSecret(url.path(QUrl::FullyEncoded).toUtf8(), m_path)) {
         respond(s, 404, tr("Not found"), QString());
+        return;
+    }
+    if (!m_state.isEmpty()) { // MCP: this sign-in's state, and the whole query handed over
+        const QUrlQuery q(url);
+        if (!sameSecret(q.queryItemValue(QStringLiteral("state"), QUrl::FullyDecoded).toUtf8(), m_state)) {
+            respond(s, 404, tr("Not found"), QString());
+            return;
+        }
+        QVariantMap out;
+        for (const auto &item : q.queryItems(QUrl::FullyDecoded))
+            if (!out.contains(item.first)) // (the first of a repeated parameter)
+                out.insert(item.first, item.second);
+        out.insert(QStringLiteral("has_iss"), q.hasQueryItem(QStringLiteral("iss")));
+        finish(); // one use
+        respond(s, 200, tr("Back to Switchboard"), tr("You can close this tab: Switchboard finishes the sign-in."));
+        emit receivedQuery(out);
         return;
     }
     const QString code = QUrlQuery(url).queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);

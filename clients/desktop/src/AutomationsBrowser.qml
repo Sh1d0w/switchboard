@@ -38,7 +38,7 @@ Popup {
     readonly property Item editorPane: editor // (for the screenshot harness)
     property real now: Date.now()
     readonly property string query: search.text.trim().toLowerCase()
-    readonly property var fields: ["project_id", "name", "task", "cron", "once_at", "tz", "repos", "model", "mode", "notify", "after", "allow_push", "allow_pr"]
+    readonly property var fields: ["project_id", "name", "task", "cron", "once_at", "tz", "repos", "model", "mode", "notify", "after", "allow_push", "allow_pr", "allow_mcp_ask"]
     readonly property bool dirty: draft !== null && (isNew || keyOf(draft) !== keyOf(base))
     readonly property bool canSave: draft !== null && draft.name.trim() !== "" && draft.task.trim() !== "" && editor.picker.valid
     readonly property bool hasAny: backend.automations.length > 0
@@ -51,6 +51,7 @@ Popup {
             project_id: a.project_id || "", name: a.name || "", task: a.task || "", cron: a.cron || "", once_at: a.once_at || 0,
             tz: a.tz || "", repos: (a.repos || []).slice().sort(), model: a.model || "", mode: a.mode || "helper",
             notify: a.notify || "attention", after: a.after || "archive", allow_push: !!a.allow_push, allow_pr: !!a.allow_pr,
+            allow_mcp_ask: !!a.allow_mcp_ask,
             enabled: a.enabled !== false
         }
     }
@@ -253,11 +254,11 @@ Popup {
                 if (a.id && projectFilter !== "" && projectFilter !== a.project_id) projectFilter = a.project_id
                 if (!select(id)) return
                 // the proposal, over what's there; the permissions stay the user's
-                draft = Object.assign(editable(p), { allow_push: base.allow_push, allow_pr: base.allow_pr, enabled: base.enabled })
+                draft = Object.assign(editable(p), { allow_push: base.allow_push, allow_pr: base.allow_pr, allow_mcp_ask: base.allow_mcp_ask, enabled: base.enabled })
                 Qt.callLater(editor.load)
             } else {
                 if (projectFilter && projectFilter !== p.project_id) projectFilter = p.project_id
-                if (!newAutomation(Object.assign(editable(p), { allow_push: false, allow_pr: false }))) return
+                if (!newAutomation(Object.assign(editable(p), { allow_push: false, allow_pr: false, allow_mcp_ask: false }))) return
             }
             resolves = approval.id || ""
             return

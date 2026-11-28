@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <QVariantMap>
 
 class QTcpServer;
 class QTcpSocket;
@@ -14,14 +15,20 @@ class QTcpSocket;
 // port. The sign-in is matched by its path, /callback/<nonce>: a request there hands over
 // its code and the listener closes; any other path gets a 404 and it keeps listening; it
 // gives up after a timeout. The code is never logged.
+//
+// Connected tools (MCP) use a fixed path instead, /callback, on a preferred port (33418,
+// else a random one), and match the sign-in by its state parameter (expectState): the
+// whole query (code, state, iss, error…) is handed over, for the server to check the
+// issuer before anything in it is acted on.
 class LoopbackAuth : public QObject {
     Q_OBJECT
 public:
     explicit LoopbackAuth(QObject *parent = nullptr);
     ~LoopbackAuth() override;
 
-    // Starts listening; false when no port could be opened.
-    bool listen(int timeoutMs = 5 * 60 * 1000);
+    // Starts listening; false when no port could be opened. preferredPort: tried first (a
+    // random port when it's taken, unless strict).
+    bool listen(int timeoutMs = 5 * 60 * 1000, quint16 preferredPort = 0, bool strict = false);
     quint16 port() const;
     bool dualStack() const { return m_server6 != nullptr; } // ::1 answers too
     // Where the sign-in page sends the browser back to, before its nonce (localhost: what
@@ -29,6 +36,10 @@ public:
     QString callbackBase() const;
     // The sign-in's path ("/callback/<nonce>"); requests before it's known get a 404.
     void expectPath(const QString &path) { m_path = path.toUtf8(); }
+    // MCP: the fixed callback on 127.0.0.1, and the sign-in's state (requests before it's
+    // known, or with another state, get a 404).
+    QString callbackUrl() const;
+    void expectState(const QString &state) { m_state = state.toUtf8(); m_path = "/callback"; }
     bool listening() const;
     // Stops listening without a result (the user gave up); emits failed("cancelled").
     void cancel();
@@ -38,6 +49,8 @@ public:
 
 signals:
     void received(const QString &code);
+    // MCP: every query parameter the browser brought back (has_iss: whether iss was there)
+    void receivedQuery(const QVariantMap &query);
     void failed(const QString &reason);
 
 private:
@@ -49,5 +62,6 @@ private:
     QTcpServer *m_server = nullptr, *m_server6 = nullptr;
     QTimer m_timeout;
     QByteArray m_path;
+    QByteArray m_state; // MCP mode when set
     bool m_done = false;
 };

@@ -60,8 +60,12 @@ public:
     QList<QPair<QString, QString>> currentHelpers() const;
 
     // What a tool call does, in words ("Searching the code"), and what it acts on.
-    static QString stage(const QString &kind, const QString &title);
+    static QString stage(const QString &kind, const QString &title, const QString &input = QString());
     static QString subject(const QString &kind, const QString &title, const QString &input = QString());
+    // Connected tool servers' names by the name agents type ("jira" → "Jira"), for the stage
+    // words of switchboard_mcp_call ("Using Jira").
+    static void setMcpNames(const QVariantList &servers);
+    static QString mcpName(const QString &slug);
 
 signals:
     void countChanged();

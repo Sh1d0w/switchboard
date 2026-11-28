@@ -33,6 +33,7 @@
         <file>circle-help.svg</file>
         <file>circle-x.svg</file>
         <file>circle.svg</file>
+        <file>clipboard-paste.svg</file>
         <file>clock.svg</file>
         <file>cloud-upload.svg</file>
         <file>code.svg</file>
@@ -141,6 +142,7 @@
         <file>trash-2.svg</file>
         <file>triangle-alert.svg</file>
         <file>undo-2.svg</file>
+        <file>unplug.svg</file>
         <file>upload.svg</file>
         <file>user.svg</file>
         <file>users.svg</file>
