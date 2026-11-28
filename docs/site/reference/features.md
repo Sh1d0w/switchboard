@@ -478,8 +478,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHG-001 · Changes on a chat's branch
 
-- **Behaviour:** What the chat committed on its branch, per repository and file, compared with the default branch; refreshed after each turn.
-- **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn.
+- **Behaviour:** What the chat committed on its branch, per repository and file, compared with the default branch; refreshed after each turn. Read in a network-less container that never runs git in the mirror: the branch comes from its ref files, and its objects through a fetch that hashes and checks each one (the default branch's side from the host-only upstream copy). A branch that is a symbolic ref or a link shows "This branch isn't a plain commit; Switchboard won't show or push it." and a push refuses it.
+- **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn; an object in the mirror overwritten with another's bytes gives the honest diff or "Couldn't read the changes.", never a changed one; a symbolic-ref branch is neither shown nor pushed.
 - **API / events / tools:** API: `GET /threads/{id}/changes`.
 - **Desktop:** side panel → Changes (Ctrl+Shift+D).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
