@@ -73,6 +73,28 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, ms)
 		return nil
 	})
+	// A new key for a provider (a pasted replacement).
+	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			APIKey string `json:"api_key"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if strings.TrimSpace(req.APIKey) == "" {
+			return fmt.Errorf("an API key is required")
+		}
+		if err := a.st.SetProviderKey(r.PathValue("id"), strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		p, err := a.st.Provider(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		models, _ := a.e.RefreshModels(r.Context(), p.ID)
+		writeJSON(w, 200, map[string]any{"provider": p, "models": nonNil(models)})
+		return nil
+	})
 	// A curated provider's whole catalog (OpenRouter), and which of it the user enabled.
 	h("GET /api/v1/providers/{id}/catalog", func(w http.ResponseWriter, r *http.Request) error {
 		cat, err := a.e.Catalog(r.Context(), r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
