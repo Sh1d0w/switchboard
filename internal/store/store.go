@@ -109,6 +109,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
+	{`ALTER TABLE threads ADD COLUMN done_by TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -601,15 +602,16 @@ type Thread struct {
 	Updated   int64  `json:"updated"`
 	Archived  bool   `json:"archived"`
 	MachineID string `json:"machine_id"` // where its container runs (or last ran)
+	DoneBy    string `json:"done_by"`    // marked done (and its disk freed) by "user" or an agent's chat id; "" when not
 	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy)
 	t.Archived = archived == 1
 	return &t, err
 }
@@ -624,8 +626,8 @@ func (s *Store) CreateThread(t *Thread) error {
 	if t.Status == "" {
 		t.Status = "idle"
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy)
 	return err
 }
 
@@ -694,7 +696,7 @@ func (s *Store) SetArchived(id string, archived bool) error {
 
 func (s *Store) SetThreadField(id, field, value string) error {
 	switch field {
-	case "model_id", "title", "session_id", "branch":
+	case "model_id", "title", "session_id", "branch", "done_by":
 	default:
 		return fmt.Errorf("bad field %q", field)
 	}

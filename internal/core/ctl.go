@@ -138,6 +138,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 				}
+				// marked done during the turn: freed now that its branch is published (in
+				// the background: freeing it closes this server)
+				go e.finishDone(t.ID)
 			case "session":
 				var p struct {
 					ID string `json:"id"`

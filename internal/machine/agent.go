@@ -392,12 +392,13 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
-		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config") && !validID(p.ThreadID):
+		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace") && !validID(p.ThreadID):
 			err = fmt.Errorf("bad chat id")
 		case (c.Type == "memory" || c.Type == "policy") && !validID(p.ProjectID):
 			err = fmt.Errorf("bad project id")
 		}
 	}
+	var data any
 	if err == nil {
 		switch c.Type {
 		case "start":
@@ -438,6 +439,14 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			l.Lock()
 			err = core.WriteConfigFiles(a.paths(p.ThreadID, "").Cfg, p.Files)
 			l.Unlock()
+		case "workspace": // what a chat's workspace holds that its published branch doesn't
+			var image string
+			if image, err = a.baseImage(ctx); err == nil {
+				l := a.lock("chat:" + p.ThreadID)
+				l.Lock()
+				data, err = core.WorkspaceStatus(ctx, image, a.uid, a.gid, a.paths(p.ThreadID, "").Work)
+				l.Unlock()
+			}
 		case "memory":
 			err = a.syncMemory(ctx, p.ProjectID)
 		case "policy":
@@ -455,6 +464,9 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		}
 	}
 	out := map[string]any{"ok": err == nil}
+	if err == nil && data != nil {
+		out["data"] = data
+	}
 	if err != nil {
 		out["error"] = err.Error()
 		log.Printf("%s: %v", c.Type, err)
