@@ -20,6 +20,9 @@ func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
 		cachedPrice = c.PriceIn
 	}
 	cost := (float64(u.input+u.cacheWrite)*c.PriceIn + float64(u.cached)*cachedPrice + float64(u.output)*c.PriceOut) / 1e6
+	if u.cost > 0 { // what the vendor charged (routing and cache writes included)
+		cost = u.cost
+	}
 	_ = e.st.AddUsage(store.Usage{ProjectID: t.ProjectID, ThreadID: t.ID, ModelID: m.ID,
 		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost})
 }
