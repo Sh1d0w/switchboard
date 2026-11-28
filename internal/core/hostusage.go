@@ -123,9 +123,7 @@ func (u *HostUsage) tidy() {
 // CollectHostUsage reads this computer's usage. dataDir is Switchboard's state; hostLabel
 // marks the chat containers it runs.
 func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsage, error) {
-	dock := make(chan *DockerUsage, 1)
-	go func() { dock <- dockerUsage(ctx, hostLabel) }() // meanwhile, the CPU is sampled
-
+	// the CPU first, alone: asking Docker meanwhile would show up as load on a small machine
 	first, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		return nil, err
@@ -163,7 +161,7 @@ func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsag
 			break
 		}
 	}
-	u.Docker = <-dock
+	u.Docker = dockerUsage(ctx, hostLabel)
 	paths := []diskPath{{"/", "system"}}
 	if u.Docker != nil && u.Docker.Root != "" {
 		paths = append(paths, diskPath{u.Docker.Root, "docker"})
@@ -377,11 +375,34 @@ func disks(mounts []mount, paths []diskPath, stat func(string) (fsStat, error)) 
 var dfCache struct {
 	sync.Mutex
 	at            time.Time
+	busy          bool
 	images, cache uint64
 }
 
+// dockerDisk is what Docker's images and build cache take, as last measured. Working that out
+// can take seconds on a busy host, so it's measured in the background, at most every half
+// minute (the first answers have no sizes yet).
+func dockerDisk() (images, cache uint64) {
+	dfCache.Lock()
+	defer dfCache.Unlock()
+	if !dfCache.busy && time.Since(dfCache.at) > 30*time.Second {
+		dfCache.busy = true
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			out, err := docker(ctx, "system", "df", "--format", "{{.Type}}\t{{.Size}}")
+			dfCache.Lock()
+			defer dfCache.Unlock()
+			if err == nil {
+				dfCache.images, dfCache.cache = parseDockerDF(out)
+			}
+			dfCache.at, dfCache.busy = time.Now(), false
+		}()
+	}
+	return dfCache.images, dfCache.cache
+}
+
 // dockerUsage asks Docker what runs and what its images take; nil if it doesn't answer.
-// Disk usage can be slow to work out on a busy host, so it's kept for half a minute.
 func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -396,15 +417,7 @@ func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
 	if chats, err := runningChats(ctx, hostLabel); err == nil {
 		d.Chats = len(chats)
 	}
-	dfCache.Lock()
-	defer dfCache.Unlock()
-	if time.Since(dfCache.at) > 30*time.Second {
-		if out, err := docker(ctx, "system", "df", "--format", "{{.Type}}\t{{.Size}}"); err == nil {
-			dfCache.images, dfCache.cache = parseDockerDF(out)
-			dfCache.at = time.Now()
-		}
-	}
-	d.ImagesBytes, d.CacheBytes = dfCache.images, dfCache.cache
+	d.ImagesBytes, d.CacheBytes = dockerDisk()
 	return d
 }
 
