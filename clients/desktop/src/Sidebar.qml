@@ -259,6 +259,7 @@ Rectangle {
             readonly property bool isArchived: r.rowType === "archived"
             readonly property bool busy: r.agentState === "working" || r.agentState === "needs"
             property bool armed: false
+            property double armedAt: 0 // (a double click on the trash doesn't delete)
             readonly property bool showActions: aHover.hovered || armed
             implicitHeight: 34
             Rectangle {
@@ -329,7 +330,7 @@ Rectangle {
                         tint: Ui.muted
                         hoverTint: Ui.bad
                         tip: qsTr("Delete chat")
-                        onClicked: { row.armed = true; disarm.restart() }
+                        onClicked: { row.armed = true; row.armedAt = Date.now(); disarm.restart() }
                     }
                     Rectangle { // armed: says what goes; a second click deletes
                         visible: row.armed
@@ -363,7 +364,7 @@ Rectangle {
                                       + (r.unsaved ? " " + qsTr("A workspace may hold work that wasn't committed and published.") : "")
                         TapHandler {
                             gesturePolicy: TapHandler.ReleaseWithinBounds
-                            onTapped: { row.armed = false; backend.deleteThread(r.threadId) }
+                            onTapped: if (Date.now() - row.armedAt >= 500) { row.armed = false; backend.deleteThread(r.threadId) }
                         }
                     }
                 }
@@ -423,7 +424,8 @@ Rectangle {
         property string projectId: ""
         property int count: 0
         readonly property var ages: [0, 7, 30, 90]
-        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = 0; confirm.armed = false; open() }
+        // (the least it can take first: archived more than 90 days ago)
+        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = ages.length - 1; confirm.armed = false; open() }
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
         width: 400

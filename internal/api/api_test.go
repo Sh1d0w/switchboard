@@ -147,3 +147,68 @@ func TestGuardRefusesWebPages(t *testing.T) {
 		t.Error("the app was refused")
 	}
 }
+
+// Skills over the API: the system ones listed and marked, the project's saved, validated,
+// replaced and deleted.
+func TestSkillsAPI(t *testing.T) {
+	h := newTestAPI(t)
+	code, p := do(t, h, "POST", "/api/v1/projects", "", `{"name":"sk"}`)
+	if code != 201 {
+		t.Fatalf("create project: %d %v", code, p)
+	}
+	base := "/api/v1/projects/" + p["id"].(string) + "/skills"
+	list := func() []map[string]any {
+		req := httptest.NewRequest("GET", base, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var out []map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	if l := list(); len(l) == 0 || l[0]["name"] != "bootstrap" || l[0]["source"] != "system" {
+		t.Fatalf("list: %v", l)
+	}
+	if code, _ := do(t, h, "PUT", base+"/bootstrap", "", `{"description":"Ours","body":"Our way."}`); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	if l := list(); len(l) != 2 || l[0]["source"] != "project" || l[0]["overrides"] != true || l[1]["shadowed"] != true {
+		t.Errorf("override: %v", l)
+	}
+	if code, s := do(t, h, "GET", base+"/bootstrap", "", ""); code != 200 || s["body"] != "Our way.\n" || s["updated_by"] != "user" {
+		t.Errorf("get: %d %v", code, s)
+	}
+	if code, s := do(t, h, "GET", base+"/bootstrap?source=system", "", ""); code != 200 || !strings.Contains(s["body"].(string), "bookworm") {
+		t.Errorf("get system: %d", code)
+	}
+	for path, body := range map[string]string{
+		base + "/Bad": `{"description":"d","body":"b"}`, base + "/x": `{"description":"a\nb","body":"b"}`,
+		base + "/y": `{"description":"d","body":""}`, base + "/..%2f..%2fx": `{"description":"d","body":"b"}`,
+	} {
+		if code, _ := do(t, h, "PUT", path, "", body); code == 200 {
+			t.Errorf("PUT %s accepted", path)
+		}
+	}
+	if code, _ := do(t, h, "DELETE", base+"/bootstrap", "", ""); code != 200 {
+		t.Errorf("delete: %d", code)
+	}
+	if code, _ := do(t, h, "DELETE", base+"/bootstrap", "", ""); code != 400 {
+		t.Errorf("deleting a system skill: %d", code)
+	}
+	// an editor's save over a change made meanwhile: 409
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"one","base_version":""}`); code != 200 {
+		t.Fatalf("new with base: %d", code)
+	}
+	_, s := do(t, h, "GET", base+"/ed", "", "")
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"two","base_version":""}`); code != 409 {
+		t.Errorf("second new: %d", code)
+	}
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"two","base_version":"`+s["version"].(string)+`"}`); code != 200 {
+		t.Errorf("fresh base: %d", code)
+	}
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"three","base_version":"`+s["version"].(string)+`"}`); code != 409 {
+		t.Errorf("stale base: %d", code)
+	}
+	if code, _ := do(t, h, "GET", base+"/nope", "", ""); code != 404 {
+		t.Errorf("missing skill: %d", code)
+	}
+}

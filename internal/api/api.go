@@ -167,8 +167,12 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return ok(w, nil)
 	})
 	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
+		t, err := a.st.Thread(r.PathValue("id"))
+		if err != nil {
 			return err
+		}
+		if t.Kind == "orchestrator" && t.ParentID == "" { // (it goes with its project)
+			return core.ErrDeleteMain
 		}
 		go a.e.DeleteChatLogged(r.PathValue("id"))
 		return ok(w, nil)
@@ -395,6 +399,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if s, ok := a.e.Stats(t.ID); ok {
 			resp["stats"] = s
 		}
+		if pl := a.e.Placement(t.ID); pl != nil { // why it runs where it does
+			resp["placement"] = pl
+		}
 		writeJSON(w, 200, resp)
 		return nil
 	})
@@ -490,6 +497,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		if len(req.IDs) == 0 && (req.OlderThan == nil || *req.OlderThan < 0) {
 			return fmt.Errorf("give ids, or older_than_days")
+		}
+		if req.OlderThan != nil && *req.OlderThan > 36500 {
+			return fmt.Errorf("older_than_days: at most 36500")
 		}
 		older := 0
 		if req.OlderThan != nil {
@@ -653,6 +663,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
+	a.skillRoutes(h)
 	root.Handle("/", a.guard(mux))
 	return root
 }

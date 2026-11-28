@@ -10,6 +10,10 @@
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
         <file>MemoryTidyCard.qml</file>
+        <file>SkillsEditor.qml</file>
+        <file>SkillPicker.qml</file>
+        <file>SkillChip.qml</file>
+        <file>SkillApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
@@ -48,6 +52,10 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>RichMessage.qml</file>
+        <file>CodeBlock.qml</file>
+        <file>CopyButton.qml</file>
+        <file>CodeState.qml</file>
         <file>RoundedImage.qml</file>
         <file>FileChip.qml</file>
         <file>AttachButton.qml</file>

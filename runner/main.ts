@@ -399,9 +399,14 @@ async function main() {
   const missing = (await saveFiles(hello.files ?? [])).trim();
   if (missing) problems.push(missing);
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
-  try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed
+  try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed: said once
     const aside = fs.readFileSync("/sb/cfg/set-aside", "utf8").trim();
-    if (aside) emit("error", { message: `This chat no longer has a checkout. Earlier checkouts with uncommitted changes were kept, not deleted: ${aside}` });
+    const shown = path.join(process.env.HOME ?? "/home/sb", ".sb-set-aside-shown");
+    if (aside && (!fs.existsSync(shown) || fs.readFileSync(shown, "utf8") !== aside)) {
+      emit("error", { message: `This chat no longer has a checkout. Earlier checkouts with work not committed or not published were kept, not deleted: ${aside}` });
+      await flush();
+      fs.writeFileSync(shown, aside);
+    }
   } catch {}
   await runStartHook();
   await startAgent(hello.session_id ?? "", hello.brief ?? "");

@@ -14,6 +14,7 @@ Rectangle {
     signal toggleInspector()
     property bool inspectorOpen: false
     property alias composer: input
+    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     readonly property bool working: t.status === "running" || t.status === "starting"
@@ -94,14 +95,39 @@ Rectangle {
                             font.pixelSize: Ui.fontSmall
                             font.family: Ui.mono
                         }
-                        Text { // where it runs, when that isn't the server itself
+                        Row { // where it runs: when that isn't the server itself, or there was a choice
                             readonly property string machine: (backend.machines, backend.machineName(pane.t.machine_id || ""))
-                            visible: machine !== ""
+                            readonly property var placement: pane.t.placement || ({})
+                            readonly property bool placedHere: placement.machine !== undefined && placement.machine === (pane.t.machine_id || "local")
+                            visible: machine !== "" || (placedHere && backend.machines.length > 1)
                             anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("on %1").arg(machine)
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            textFormat: Text.PlainText
+                            spacing: 4
+                            Icon {
+                                visible: parent.placedHere && !!parent.placement.warning
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "triangle-alert"; size: 12; color: Ui.warn
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: parent.machine !== "" ? qsTr("on %1").arg(parent.machine) : qsTr("on the server")
+                                color: placeHover.hovered && parent.placedHere ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                textFormat: Text.PlainText
+                                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            }
+                            HoverHandler { id: placeHover }
+                            ToolTip { // why it started there
+                                id: placeTip
+                                visible: placeHover.hovered && parent.placedHere
+                                delay: 400
+                                text: {
+                                    const p = parent.placement
+                                    const why = qsTr("Started here: %1").arg(p.reason || "")
+                                    return p.warning ? why + "\n" + p.warning : why
+                                }
+                                width: Math.min(implicitWidth, 440) // long reasons wrap
+                                contentItem: Text { text: placeTip.text; textFormat: Text.PlainText; font: placeTip.font; wrapMode: Text.Wrap; color: placeTip.Material.foreground }
+                            }
                         }
                         ContextGauge { anchors.verticalCenter: parent.verticalCenter; stats: backend.stats }
                     }
@@ -432,6 +458,7 @@ Rectangle {
                         leftPadding: 0
                         rightPadding: 0
                         Keys.onPressed: (e) => {
+                            if (skillPicker.handleKey(e)) return // "/" opens the project's skills
                             if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
                                 e.accepted = true
                                 return
@@ -522,6 +549,15 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
+    SkillPicker {
+        id: skillPicker
+        input: input
+        card: card
+        locked: pane.sendQueued
+        anchors.fill: parent
     }
 
     // The plan floats at the transcript's top right: beside the text when there's room,

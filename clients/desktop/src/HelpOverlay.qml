@@ -35,6 +35,7 @@ Rectangle {
                     ["Ctrl+I", qsTr("Needs you")], [[{ t: "Ctrl+", i: "arrow-up" }, { t: "Ctrl+", i: "arrow-down" }], qsTr("Previous / next chat")],
                     ["Ctrl+B", qsTr("Show or hide the side panel")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
                     ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+F", qsTr("Search and manage artifacts")], ["Ctrl+Shift+M", qsTr("Project memory")],
+                    ["/", qsTr("At the start of a message: run one of the project's skills")], ["Ctrl+Shift+K", qsTr("Project skills")],
                     ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
                     ["Esc", qsTr("Close panel or dialog")], ["F1", qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
                 ]
