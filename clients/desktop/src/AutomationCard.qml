@@ -248,7 +248,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 text: card.canPush ? qsTr("It will run on its own, without you present.")
-                    : qsTr("It will run on its own, without you present. Its runs can't push or open pull requests; only you can allow that.")
+                    : qsTr("It will run on its own, without you present. Push, pull requests and 'Ask' tools stay off: only you can allow them.")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
             }

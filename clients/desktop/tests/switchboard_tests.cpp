@@ -37,6 +37,64 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QQmlComponent>
+#include <QTcpServer>
+
+// A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
+// texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
+struct QmlHarness {
+    Theme theme;
+    Backend backend{"http://127.0.0.1:1"};
+    Schedule schedule;
+    QQuickView view;
+    QStringList warnings;
+    explicit QmlHarness(int w = 720, int h = 640) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
+            for (const auto &x : ws)
+                warnings << x.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(w, h);
+    }
+    bool load(const QByteArray &qml) {
+        QQmlComponent c(view.engine());
+        c.setData(qml, QUrl("qrc:/harness.qml"));
+        QObject *o = c.create(view.rootContext());
+        if (!o) {
+            warnings << c.errorString();
+            return false;
+        }
+        view.setContent(QUrl("qrc:/harness.qml"), nullptr, o);
+        view.show();
+        return QTest::qWaitForWindowExposed(&view);
+    }
+    QObject *find(const QString &name) const { return view.rootObject()->findChild<QObject *>(name); }
+    QString texts(QQuickItem *from = nullptr) const {
+        QStringList out;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                        out << c->property("text").toString();
+                    walk(c);
+                }
+        };
+        walk(from ? from : view.contentItem());
+        return out.join("\n");
+    }
+    void shot(const QString &name) {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(400); // (animations settle)
+        view.grabWindow().save(dir + "/" + name + ".png");
+    }
+};
 
 static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload) {
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
@@ -1113,6 +1171,316 @@ private slots:
             QCOMPARE(failed.count(), 1);
             QCOMPARE(failed.first().first().toString(), QString("cancelled"));
         }
+    }
+
+    // Connected tools' way back: port 33418 first (another when it's taken), the fixed
+    // /callback path, matched by the sign-in's state, and the whole query handed over.
+    void loopbackAuthMcp() {
+        auto get = [](quint16 port, const QByteArray &target) {
+            QTcpSocket s;
+            s.connectToHost(QHostAddress::LocalHost, port);
+            if (!s.waitForConnected(2000))
+                return QByteArray("NO CONNECTION");
+            s.write("GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            QByteArray out;
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 3000 && s.state() == QAbstractSocket::ConnectedState) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                s.waitForReadyRead(20);
+                out += s.readAll();
+            }
+            return out + s.readAll();
+        };
+        // a free port to prefer (not 33418 itself: the app may be using it)
+        quint16 free = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+            free = probe.serverPort();
+        }
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000, free));
+            QCOMPARE(a.port(), free);
+            QCOMPARE(a.callbackUrl(), QStringLiteral("http://127.0.0.1:%1/callback").arg(free));
+        }
+        QTcpServer busy; // taken: another port
+        QVERIFY(busy.listen(QHostAddress::LocalHost, 0));
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000, busy.serverPort()));
+            QVERIFY(a.port() != busy.serverPort() && a.port() > 0);
+        }
+        {
+            LoopbackAuth a; // strict: no other port
+            QVERIFY(!a.listen(10000, busy.serverPort(), true));
+        }
+        LoopbackAuth a;
+        QSignalSpy got(&a, &LoopbackAuth::receivedQuery), code(&a, &LoopbackAuth::received);
+        QVERIFY(a.listen(10000, free));
+        QVERIFY(get(a.port(), "/callback?code=x&state=st-1").startsWith("HTTP/1.1 404")); // before the state is known
+        a.expectState("st-1");
+        QVERIFY(get(a.port(), "/callback?code=x&state=other").startsWith("HTTP/1.1 404"));
+        QVERIFY(get(a.port(), "/callback/st-1?code=x&state=st-1").startsWith("HTTP/1.1 404"));
+        QVERIFY(get(a.port(), "/callback?code=x").startsWith("HTTP/1.1 404"));
+        QVERIFY(a.listening());
+        const QByteArray page = get(a.port(), "/callback?code=a%2Bb&state=st-1&iss=https%3A%2F%2Fauth.example.com");
+        QVERIFY(page.startsWith("HTTP/1.1 200"));
+        QVERIFY(!page.contains("a+b"));
+        QCOMPARE(got.count(), 1);
+        QCOMPARE(code.count(), 0);
+        const QVariantMap q = got.first().first().toMap();
+        QCOMPARE(q.value("code").toString(), QString("a+b"));
+        QCOMPARE(q.value("state").toString(), QString("st-1"));
+        QCOMPARE(q.value("iss").toString(), QString("https://auth.example.com"));
+        QVERIFY(q.value("has_iss").toBool());
+        QVERIFY(!a.listening());
+        QCOMPARE(get(a.port(), "/callback?code=again&state=st-1"), QByteArray("NO CONNECTION")); // one use
+        LoopbackAuth b; // an error comes back whole too (the server checks the issuer first)
+        QSignalSpy got2(&b, &LoopbackAuth::receivedQuery);
+        QVERIFY(b.listen(10000));
+        b.expectState("s2");
+        QVERIFY(get(b.port(), "/callback?error=access_denied&state=s2").startsWith("HTTP/1.1 200"));
+        QCOMPARE(got2.count(), 1);
+        QCOMPARE(got2.first().first().toMap().value("error").toString(), QString("access_denied"));
+        QVERIFY(!got2.first().first().toMap().value("has_iss").toBool());
+    }
+
+    // The transcript's words for connected tools: "Using Jira" and the tool's name; the
+    // call line in the debug view, and in the tidy view when an automation ran it unasked.
+    void mcpInTheTranscript() {
+        ChatModel::setMcpNames({QVariantMap{{"slug", "jira"}, {"name", "Jira"}}});
+        const QString full = QStringLiteral("{\"server\":\"jira\",\"tool\":\"getJiraIssue\",\"arguments\":{}}");
+        const QString unknown = QStringLiteral("{\"server\":\"nope\",\"tool\":\"x\"}");
+        const QString clipped = QStringLiteral("{\"server\":\"jira\",\"tool\":\"getJiraIs");
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_call", full), QString("Using Jira"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_call", unknown), QString("Using a connected tool"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_tools"), QString("Checking connected tools"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_mcp_call", full), QString("getJiraIssue"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_mcp_call", clipped), QString());
+        ChatModel tidy;
+        tidy.apply(ev(1, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "getJiraIssue"}, {"policy", "allow"}, {"outcome", "ok"}, {"ms", 412}}));
+        QCOMPARE(tidy.rowCount(), 0);
+        tidy.apply(ev(2, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "addComment"}, {"policy", "automation"}, {"outcome", "ok"}, {"ms", 655}}));
+        QCOMPARE(tidy.rowCount(), 1);
+        QVERIFY(tidy.items()[0].title.contains("ran without asking: this automation may"));
+        ChatModel debug;
+        debug.setTidy(false);
+        debug.apply(ev(1, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "getJiraIssue"}, {"policy", "allow"}, {"outcome", "ok"}, {"ms", 412}}));
+        QCOMPARE(debug.items()[0].title, QString("Jira · getJiraIssue · 412 ms"));
+        QCOMPARE(debug.items()[0].meta.value("icon").toString(), QString("plug"));
+        // an approval and how it ended
+        debug.apply(ev(2, "approval", {{"id", "ib_1"}, {"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createJiraIssue"}}));
+        debug.apply(ev(3, "approval_resolved", {{"id", "ib_1"}, {"approved", true}, {"action", "mcp_call"}, {"outcome", "stale"}}));
+        QCOMPARE(debug.items()[1].status, QString("approved"));
+        QCOMPARE(debug.items()[1].meta.value("outcome").toString(), QString("stale"));
+        ChatModel::setMcpNames({});
+    }
+
+    // Settings → Connections → Connected tools: one row per server with its state in words
+    // and the actions that fit it.
+    void mcpConnectionsRows() {
+        QmlHarness h(760, 520);
+        h.backend.m_mcpServers = {
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 23}, {"projects", QVariantList{"pj_1", "pj_2"}}, {"status_detail", ""}},
+            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 18}, {"projects", QVariantList{}}, {"status_detail", "The sign-in expired or was revoked"}},
+            QVariantMap{{"id", "ms_3"}, {"name", "Internal wiki"}, {"slug", "internal-wiki"}, {"host", "wiki-mcp.example.com"}, {"auth", "header"}, {"status", "error"}, {"tool_count", 0}, {"projects", QVariantList{}}, {"status_detail", "Timed out after 60 s"}},
+        };
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.raised; McpConnections { x: 20; y: 4; width: parent.width - 40 } }"));
+        QTest::qWait(50);
+        const QString t = h.texts();
+        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Sign in again", "The sign-in expired or was revoked",
+                                 "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Add a tool server", "mcp.linear.app"})
+            QVERIFY2(t.contains(want), want);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("connected-tools-settings");
+        h.backend.m_mcpServers = {};
+        emit h.backend.mcpServersChanged();
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("None yet."));
+    }
+
+    // Choose tools: reading and changing things apart, each tool's policy, and the badges.
+    void mcpToolsSheet() {
+        QmlHarness h(760, 700);
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.bg; McpTools { objectName: \"tools\" } }"));
+        QObject *sheet = h.find("tools");
+        QVERIFY(sheet);
+        const QVariantList tools{
+            QVariantMap{{"name", "getJiraIssue"}, {"title", "Get one issue"}, {"description", ""}, {"read_only", true}, {"policy", "allow"}},
+            QVariantMap{{"name", "searchJiraIssuesUsingJql"}, {"title", "Search with JQL"}, {"description", ""}, {"read_only", true}, {"policy", "allow"}},
+            QVariantMap{{"name", "createJiraIssue"}, {"title", "Create an issue"}, {"description", ""}, {"read_only", false}, {"policy", "ask"}},
+            QVariantMap{{"name", "transitionJiraIssue"}, {"title", "Move an issue"}, {"description", ""}, {"read_only", false}, {"destructive", true}, {"policy", "ask"}},
+            QVariantMap{{"name", "addComment"}, {"title", "Comment on an issue"}, {"description", ""}, {"read_only", false}, {"new", true}, {"policy", "ask"}},
+            QVariantMap{{"name", "editJiraIssue"}, {"title", "Edit an issue"}, {"description", ""}, {"read_only", false}, {"changed", true}, {"policy", "ask"}},
+        };
+        sheet->setProperty("server", QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"tools", tools}});
+        QMetaObject::invokeMethod(sheet, "open");
+        QTest::qWait(400);
+        const QString t = h.texts();
+        for (const char *want : {"Choose tools · Jira", "Reading", "Changing things", "getJiraIssue", "Search with JQL", "destructive", "new", "changed", "Allow all", "Ask all"})
+            QVERIFY2(t.contains(want), want);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("connected-tools-choose");
+    }
+
+    // Add a tool server: the catalog's choices, the callback to register, and the scopes
+    // shown before the browser opens.
+    void mcpConnectDialog() {
+        QmlHarness h(760, 760);
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.bg; McpConnect { objectName: \"add\" } }"));
+        QObject *dlg = h.find("add");
+        QVERIFY(dlg);
+        const QVariantList catalog{
+            QVariantMap{{"id", "atlassian"}, {"name", "Jira and Confluence"}, {"url", "https://mcp.atlassian.com/v1/mcp/authv2"}, {"auth", QVariantList{"oauth"}},
+                        {"notes", "Atlassian's own documents disagree on the endpoint: check the scopes shown before you sign in."},
+                        {"alternatives", QVariantList{QVariantMap{{"url", "https://mcp.atlassian.com/v1/mcp/authv2"}, {"note", "Jira, Confluence and Compass, read and write"}},
+                                                      QVariantMap{{"url", "https://mcp.atlassian.com/v2/mcp"}, {"note", "About 40 scopes, including delete and manage"}}}}},
+            QVariantMap{{"id", "linear"}, {"name", "Linear"}, {"url", "https://mcp.linear.app/mcp"}, {"auth", QVariantList{"oauth", "header"}}},
+            QVariantMap{{"id", "github"}, {"name", "GitHub"}, {"url", "https://api.githubcopilot.com/mcp/"}, {"auth", QVariantList{"header", "oauth"}}, {"scheme", "bearer"},
+                        {"key_help", "GitHub → Settings → Developer settings → Personal access tokens"}},
+        };
+        QMetaObject::invokeMethod(dlg, "open");
+        dlg->setProperty("catalog", catalog);
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "atlassian"));
+        QTest::qWait(400);
+        QString t = h.texts();
+        for (const char *want : {"Add a tool server", "Jira and Confluence", "Linear", "GitHub", "Other…", "In the browser", "Register this address there:",
+                                 "http://127.0.0.1:33418/callback", "About 40 scopes, including delete and manage"})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        QVERIFY(!t.contains("With a key or token")); // Atlassian: the browser only
+        h.shot("connected-tools-add");
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "github"));
+        QTest::qWait(50);
+        t = h.texts();
+        QVERIFY(t.contains("With a key or token") && t.contains("Sent as") && t.contains("Personal access tokens"));
+        QCOMPARE(dlg->property("auth").toString(), QString("header"));
+        // the scopes, shown before the browser opens
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "linear"));
+        dlg->setProperty("scopes", QStringList{"read", "write", "offline_access"});
+        h.backend.setMcpStep("scopes");
+        QTest::qWait(400);
+        t = h.texts();
+        QVERIFY(t.contains("It will ask for:") && t.contains("offline_access") && t.contains("Continue in browser"));
+        h.shot("connected-tools-scopes");
+        h.backend.setMcpStep("browser");
+        dlg->setProperty("pasting", true);
+        QTest::qWait(50);
+        t = h.texts();
+        QVERIFY(t.contains("Waiting for the browser…") && t.contains("Hide") && t.contains("Finish"));
+        h.backend.setMcpStep("");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The approval card: the exact arguments, three buttons while it waits, and how it ended.
+    void mcpApprovalCardStates() {
+        QmlHarness h(700, 330);
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg; McpApprovalCard { objectName: \"card\"; x: 20; y: 20; width: parent.width - 40 } }"));
+        QObject *card = h.find("card");
+        QVERIFY(card);
+        card->setProperty("meta", QVariantMap{{"id", "ib_1"}, {"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createJiraIssue"}, {"title", "Create an issue"},
+                                              {"args", QVariantMap{{"projectKey", "SWB"}, {"summary", "Rate limiter drops bursts over 50 rps"},
+                                                                   {"description", "Seen in prod.\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8"}}}});
+        card->setProperty("pending", true);
+        QTest::qWait(50);
+        QString t = h.texts();
+        for (const char *want : {"Jira wants to: Create an issue", "createJiraIssue", "projectKey", "SWB", "8 lines, Show all", "This runs with your Jira sign-in", "Decline", "Approve",
+                                 "Approve and always allow this tool"})
+            QVERIFY2(t.contains(want), want);
+        h.shot("connected-tools-approval");
+        card->setProperty("pending", false);
+        for (const auto &[status, outcome, words] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
+                 {"approved", "done", "Approved · done"}, {"approved", "failed", "Approved, but it failed"}, {"declined", "declined", "Declined"},
+                 {"approved", "stale", "Not run: the tool changed since"}}) {
+            QVariantMap m = card->property("meta").toMap();
+            m.insert("outcome", outcome);
+            card->setProperty("meta", m);
+            card->setProperty("status", status);
+            QTest::qWait(20);
+            t = h.texts();
+            QVERIFY2(t.contains(words), words);
+            QVERIFY(!t.contains("Approve and always allow this tool"));
+        }
+        // in the inbox the stored item's args are a JSON string
+        card->setProperty("meta", QVariantMap{{"id", "ib_2"}, {"server_name", "Linear"}, {"tool", "save_issue"}, {"args", QStringLiteral("{\"title\":\"x\"}")}, {"destructive", "1"}});
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("title"));
+        QVERIFY(card->property("destructive").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A project's Connected tools: a switch per server, the counts, the line for its
+    // Network section, and what no network means.
+    void mcpProjectSection() {
+        QmlHarness h(640, 360);
+        h.backend.m_mcpServers = {
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}},
+            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}},
+        };
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.raised; McpProjectSection { objectName: \"sec\"; x: 20; y: 16; width: parent.width - 40 } }"));
+        QObject *sec = h.find("sec");
+        sec->setProperty("projectId", "pj_1");
+        sec->setProperty("attached", QVariantList{QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"host", "mcp.atlassian.com"}, {"enabled", true}, {"allowed", 14}, {"asked", 7}, {"off", 2}}});
+        QTest::qWait(50);
+        QString t = h.texts();
+        for (const char *want : {"Connected tools", "Jira", "Connected", "14 allowed · 7 ask · 2 off", "Choose tools", "Linear", "Sign in again",
+                                 "Every chat, helper and automation in this project acts with these sign-ins."})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        const QVariantList reach = sec->property("reach").toList();
+        QCOMPARE(reach.size(), 1);
+        QCOMPARE(reach.first().toMap().value("host").toString(), QString("mcp.atlassian.com"));
+        h.shot("connected-tools-project");
+        sec->setProperty("network", "none");
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("Turned off: this project has no network access."));
+        h.backend.m_mcpServers = {};
+        emit h.backend.mcpServersChanged();
+        sec->setProperty("network", "open");
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("None connected yet. Add one in Settings → Connections."));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The automation's "May use 'Ask' tools without asking": shown when its project has
+    // connected tools, and it sets the draft's allow_mcp_ask.
+    void automationMcpAskSwitch() {
+        QmlHarness h(760, 1400);
+        QVERIFY(h.load(R"(import QtQuick
+Rectangle {
+    color: Ui.bg
+    QtObject {
+        id: fake
+        objectName: "br"
+        property var draft: ({ project_id: "", name: "Nightly triage", task: "Triage new issues", cron: "0 3 * * *", once_at: 0, tz: "UTC", repos: [], model: "",
+                               mode: "helper", notify: "attention", after: "archive", allow_push: false, allow_pr: false, allow_mcp_ask: false, enabled: true })
+        property bool isNew: true
+        property bool dirty: false
+        property string selectedId: ""
+        property string resolves: ""
+        function setField(k, v) { const d = Object.assign({}, draft); d[k] = v; draft = d }
+        function setPermission(k, v) { setField(k, v) }
+        function setProject(p) {}
+        function setSchedule(c, o, z) {}
+        function toggleRepo(n, a) { return true }
+        function duplicate() {}
+        function remove() {}
+        function runNow() {}
+        function openChat(id) {}
+        function setEnabled(on) {}
+    }
+    AutomationEditor { objectName: "ed"; anchors.fill: parent; br: fake }
+})"));
+        QObject *ed = h.find("ed"), *br = h.find("br");
+        QVERIFY(ed && br);
+        QTest::qWait(50);
+        QVERIFY(!h.texts().contains("May use 'Ask' tools without asking"));
+        ed->setProperty("hasTools", true);
+        QTest::qWait(50);
+        QVERIFY(h.texts().contains("May use 'Ask' tools without asking"));
+        QVERIFY(h.texts().contains("only while this automation is running"));
+        QMetaObject::invokeMethod(br, "setField", Q_ARG(QVariant, "allow_mcp_ask"), Q_ARG(QVariant, true));
+        QVERIFY(br->property("draft").toMap().value("allow_mcp_ask").toBool());
     }
 
     // ---- code blocks: splitting an answer, highlighting, copying ----

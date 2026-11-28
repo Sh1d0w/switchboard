@@ -205,7 +205,33 @@ static bool concreteKind(const QString &kind) {
 static bool switchboardTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
 static bool todoTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
 
-QString ChatModel::stage(const QString &kind, const QString &title) {
+namespace {
+QHash<QString, QString> &mcpNames() {
+    static QHash<QString, QString> names;
+    return names;
+}
+// a field of a tool call's input (JSON, possibly clipped: then found in the text)
+QString inputField(const QString &input, const QString &key) {
+    const QJsonObject o = QJsonDocument::fromJson(input.toUtf8()).object();
+    if (o.contains(key))
+        return o.value(key).toString().simplified();
+    const QRegularExpression re(QStringLiteral("\"%1\"\\s*:\\s*\"([A-Za-z0-9_.-]{1,128})\"").arg(key));
+    return re.match(input).captured(1);
+}
+}
+
+void ChatModel::setMcpNames(const QVariantList &servers) {
+    QHash<QString, QString> names;
+    for (const QVariant &v : servers) {
+        const QVariantMap m = v.toMap();
+        names.insert(m.value("slug").toString(), m.value("name").toString().simplified().left(40));
+    }
+    mcpNames() = names;
+}
+
+QString ChatModel::mcpName(const QString &slug) { return mcpNames().value(slug); }
+
+QString ChatModel::stage(const QString &kind, const QString &title, const QString &input) {
     const QString t = title.trimmed();
     if (switchboardTool(kind, t)) {
         QString tool = t.mid(12);
@@ -222,6 +248,11 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
         if (tool == "ask_user") return tr("Asking you");
         if (tool == "attach") return tr("Attaching a file");
         if (tool == "web_search") return tr("Searching the web");
+        if (tool == "mcp_tools") return tr("Checking connected tools");
+        if (tool == "mcp_call") {
+            const QString name = mcpName(inputField(input, QStringLiteral("server")));
+            return name.isEmpty() ? tr("Using a connected tool") : tr("Using %1").arg(name);
+        }
         if (tool == "push_branch") return tr("Pushing the branch");
         if (tool == "open_pull_request") return tr("Opening a pull request");
         if (tool.startsWith("memory_")) return tr("Using project memory");
@@ -268,6 +299,8 @@ QString ChatModel::subject(const QString &kind, const QString &title, const QStr
         const QString q = searchQuery(input);
         return q.size() > 90 ? q.left(90) + QStringLiteral("…") : q;
     }
+    if (switchboardTool(kind, t) && t.startsWith(QLatin1String("switchboard_mcp_call")))
+        return inputField(input, QStringLiteral("tool")); // the tool's name
     if (t.isEmpty() || bareToolName(t) || switchboardTool(kind, t) || todoTool(kind, t))
         return {};
     QString s = (kind == "read" || kind == "edit" || kind == "delete") && !t.contains(' ') ? baseName(t) : t.section('\n', 0, 0).simplified();
@@ -338,7 +371,7 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
         }
         Item &w = m_items[row];
         if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
-            w.meta["stage"] = stage(kind, title);
+            w.meta["stage"] = stage(kind, title, p.value("input").toString());
             w.meta["subject"] = subject(kind, title, p.value("input").toString());
             w.meta["thinking"] = false;
         }
@@ -614,6 +647,21 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "error") {
         it.kind = "error";
         it.text = text("message");
+    } else if (type == "mcp_call") { // a connected tool's call: in the debug view, and always when an automation ran it unasked
+        const bool unasked = text("policy") == "automation";
+        if (m_tidy && !unasked)
+            return false;
+        it.kind = "system";
+        QString line = tr("%1 · %2 · %3 ms").arg(text("server_name").simplified().left(40), text("tool").left(128)).arg(p.value("ms").toLongLong());
+        const QString outcome = text("outcome");
+        if (outcome != "ok")
+            line += " · " + (outcome == "tool_error" ? tr("the tool reported an error") : outcome == "refused" ? tr("refused")
+                             : outcome == "declined" ? tr("declined") : outcome == "stale" ? tr("not run: the tool changed")
+                             : outcome == "unknown" ? tr("no answer in time") : tr("failed"));
+        if (unasked)
+            line += " · " + tr("ran without asking: this automation may");
+        it.title = line;
+        it.meta = {{"icon", "plug"}};
     } else if (type == "egress_blocked") {
         it.kind = "error";
         it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));

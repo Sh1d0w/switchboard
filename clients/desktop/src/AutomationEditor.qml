@@ -9,6 +9,15 @@ Item {
     id: ed
     required property var br
     readonly property var d: br.draft || ({})
+    // its project has connected tools switched on (the 'Ask' switch is shown then)
+    property bool hasTools: false
+    function checkTools() {
+        const pid = d.project_id || ""
+        if (pid === "") { hasTools = false; return }
+        backend.request("GET", "/projects/" + pid + "/mcp", null, (e, r) => { ed.hasTools = !e && !!r && (r.servers || []).some(s => s.enabled) })
+    }
+    onDChanged: if ((d.project_id || "") !== toolsFor) { toolsFor = d.project_id || ""; checkTools() }
+    property string toolsFor: ""
     readonly property var live: br.isNew ? ({}) : (backend.automations, backend.automation(br.selectedId))
     readonly property var project: (backend.projects.find(p => p.id === d.project_id)) || ({})
     readonly property var repos: (project.repos || []).map(r => r.name)
@@ -583,11 +592,35 @@ Item {
                             }
                         }
                     }
+                    // connected tools set to Ask (shown only when its project has some)
+                    RowLayout {
+                        visible: ed.hasTools || !!ed.d.allow_mcp_ask
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 16; color: ed.d.allow_mcp_ask ? Ui.accent : Ui.muted }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: qsTr("May use 'Ask' tools without asking"); color: Ui.strong; font.pixelSize: Ui.fontBody }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                text: qsTr("Connected tools set to Ask (creating or changing things in Jira, for example) run without waiting for you, only while this automation is running. Tools set to Off stay off.")
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall
+                            }
+                        }
+                        MiniSwitch {
+                            Layout.alignment: Qt.AlignTop
+                            checked: !!ed.d.allow_mcp_ask
+                            onToggled: (on) => br.setField("allow_mcp_ask", on)
+                        }
+                    }
                     Text {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        text: qsTr("Only you can turn these on: an automation an agent proposes always starts with both off. Without them a run asks you before it pushes.")
+                        text: qsTr("Only you can turn these on: an automation an agent proposes always starts with them off. Without them a run asks you before it pushes, or before it uses a connected tool set to Ask.")
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }

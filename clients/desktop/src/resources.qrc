@@ -48,6 +48,12 @@
         <file>GitConnections.qml</file>
         <file>RepoPolicy.qml</file>
         <file>OpenRouterConnect.qml</file>
+        <file>McpConnections.qml</file>
+        <file>McpConnect.qml</file>
+        <file>McpTools.qml</file>
+        <file>McpApprovalCard.qml</file>
+        <file>McpProjectSection.qml</file>
+        <file>Segmented.qml</file>
         <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
         <file>WebSearchPane.qml</file>

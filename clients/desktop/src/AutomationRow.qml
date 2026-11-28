@@ -69,7 +69,7 @@ Item {
                 implicitHeight: nameText.implicitHeight
                 Text {
                     id: nameText
-                    width: Math.min(implicitWidth, parent.width - (bot.visible ? 18 : 0))
+                    width: Math.min(implicitWidth, parent.width - (bot.visible ? 18 : 0) - (askTools.visible ? 18 : 0))
                     textFormat: Text.PlainText
                     text: row.a.name || ""
                     color: row.a.enabled ? Ui.strong : Ui.text
@@ -93,6 +93,23 @@ Item {
                         text: row.a.approved_at ? qsTr("Created by the coordinator, approved by you on %1").arg(new Date(row.a.approved_at).toLocaleDateString(Qt.locale(), Locale.ShortFormat))
                                                 : qsTr("Created by the coordinator, approved by you")
                         contentItem: Text { text: botTip.text; textFormat: Text.PlainText; font: botTip.font; color: Ui.strong }
+                    }
+                }
+                Icon { // its runs may use connected tools set to Ask without asking
+                    id: askTools
+                    x: nameText.width + 5 + (bot.visible ? 18 : 0)
+                    anchors.verticalCenter: nameText.verticalCenter
+                    visible: !!row.a.allow_mcp_ask
+                    name: "plug"
+                    size: 13
+                    color: Ui.warn
+                    HoverHandler { id: askHover }
+                    ToolTip {
+                        id: askTip
+                        visible: askHover.hovered
+                        delay: 300
+                        text: qsTr("May use 'Ask' tools without asking while it runs")
+                        contentItem: Text { text: askTip.text; textFormat: Text.PlainText; font: askTip.font; color: Ui.strong }
                     }
                 }
             }

@@ -590,6 +590,7 @@ void Backend::refresh() {
     loadMachines();
     loadInbox();
     loadConnections();
+    loadMcpServers();
     loadServer();
     loadAutomations();
     loadBackup();
@@ -1395,6 +1396,133 @@ void Backend::cancelOpenRouter() {
         m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
 }
 
+// ---------- connected tools ----------
+
+void Backend::loadMcpServers() {
+    call("GET", "/mcp/servers", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty() && data.toList() != m_mcpServers) {
+            m_mcpServers = data.toList();
+            ChatModel::setMcpNames(m_mcpServers); // (the transcript says "Using Jira")
+            emit mcpServersChanged();
+        }
+    });
+}
+
+void Backend::finishMcp(const QString &err, const QVariant &data) {
+    if (!err.isEmpty() && !m_mcpState.isEmpty() && err != "finished")
+        call("DELETE", "/mcp/auth/" + QString::fromUtf8(QUrl::toPercentEncoding(m_mcpState)), {});
+    if (m_mcpAuth) {
+        m_mcpAuth->disconnect(this);
+        m_mcpAuth->cancel();
+        m_mcpAuth->deleteLater();
+        m_mcpAuth = nullptr;
+    }
+    m_mcpState.clear();
+    m_mcpUrl.clear();
+    setMcpStep("");
+    QJSValue cb = m_mcpDone;
+    m_mcpDone = QJSValue();
+    if (cb.isCallable() && m_engine)
+        cb.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    loadMcpServers();
+    loadInbox();
+}
+
+void Backend::completeMcp(const QVariantMap &body) {
+    setMcpStep("finishing");
+    call("POST", "/mcp/auth/complete", body, [this](const QString &err, const QVariant &data) {
+        m_mcpState.clear(); // used up either way
+        finishMcp(err, data);
+    });
+}
+
+void Backend::connectMcp(const QString &serverId, const QJSValue &scopes, const QJSValue &done) {
+    if (!m_mcpStep.isEmpty())
+        finishMcp(QStringLiteral("cancelled"), {});
+    auto *auth = new LoopbackAuth(this);
+    m_mcpAuth = auth;
+    m_mcpDone = done;
+    connect(auth, &LoopbackAuth::failed, this, [this, auth](const QString &why) {
+        if (m_mcpAuth == auth)
+            finishMcp(why, {});
+    });
+    connect(auth, &LoopbackAuth::receivedQuery, this, [this, auth](const QVariantMap &q) {
+        if (m_mcpAuth != auth)
+            return;
+        QVariantMap body{{"state", q.value("state")}, {"code", q.value("code")}, {"error", q.value("error")}};
+        if (q.value("has_iss").toBool()) // (present, even empty: the server tells them apart)
+            body.insert("iss", q.value("iss"));
+        completeMcp(body);
+    });
+    // 33418 first (what a pre-registered client is registered with), else a random port
+    if (!auth->listen(10 * 60 * 1000, 33418)) {
+        finishMcp(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setMcpStep("starting");
+    QJSValue scopesCb = scopes;
+    call("POST", "/mcp/servers/" + serverId + "/auth", QVariantMap{{"callback_url", auth->callbackUrl()}},
+         [this, auth, scopesCb](const QString &err, const QVariant &data) mutable {
+        if (m_mcpAuth != auth)
+            return;
+        const QVariantMap m = data.toMap();
+        if (!err.isEmpty()) {
+            if (scopesCb.isCallable() && m_engine)
+                scopesCb.call({QJSValue(err), QJSValue()});
+            finishMcp(err, {});
+            return;
+        }
+        const QUrl page(m.value("url").toString());
+        m_mcpState = m.value("state").toString();
+        if (page.scheme() != "https" && !(page.scheme() == "http" && (page.host() == "127.0.0.1" || page.host() == "localhost"))) {
+            finishMcp(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        if (m_mcpState.isEmpty() || m.value("callback_url").toString() != auth->callbackUrl()) {
+            finishMcp(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        m_mcpUrl = page.toString();
+        auth->expectState(m_mcpState);
+        setMcpStep("scopes");
+        if (scopesCb.isCallable() && m_engine)
+            scopesCb.call({QJSValue(QJSValue::NullValue), m_engine->toScriptValue(data)});
+    });
+}
+
+void Backend::continueMcp() {
+    if (m_mcpStep != "scopes" || m_mcpUrl.isEmpty())
+        return;
+    setMcpStep("browser");
+    if (!openLink(m_mcpUrl))
+        emit toast(tr("Couldn't open the browser: paste the address instead."));
+}
+
+void Backend::cancelMcp() {
+    if (!m_mcpStep.isEmpty())
+        finishMcp(QStringLiteral("cancelled"), {});
+}
+
+void Backend::pasteMcp(const QString &address) {
+    if (m_mcpState.isEmpty())
+        return;
+    if (m_mcpAuth) { // the listener is no longer needed
+        m_mcpAuth->disconnect(this);
+        m_mcpAuth->cancel();
+        m_mcpAuth->deleteLater();
+        m_mcpAuth = nullptr;
+    }
+    completeMcp(QVariantMap{{"state", m_mcpState}, {"redirect", address.trimmed()}});
+}
+
+void Backend::approveAlways(const QString &inboxId) {
+    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", "approve"}, {"always", true}}, [this](const QString &err, const QVariant &) {
+        if (!err.isEmpty() && err != "version conflict" && err != "not found")
+            emit toast(err);
+        loadInbox();
+    });
+}
+
 void Backend::stop(bool tree) {
     if (m_threadId.isEmpty())
         return;
@@ -1693,6 +1821,19 @@ void Backend::handleEvent(const QVariantMap &ev) {
         emit reviewEvent(tid, type);
     if (type == "machines") {
         loadMachines();
+        return;
+    }
+    if (type == "mcp_servers") { // (global, like machines)
+        loadMcpServers();
+        return;
+    }
+    if (type == "project_mcp") {
+        emit projectMcpChanged(ev.value("project_id").toString());
+        return;
+    }
+    if (type == "mcp_auth" || type == "inbox_resolved") {
+        loadInbox();
+        loadMcpServers();
         return;
     }
     if (type == "backup" || type == "backup_config") {

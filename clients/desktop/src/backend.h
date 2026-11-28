@@ -160,6 +160,27 @@ public:
     // "" | "starting" | "browser" (waiting for the user there) | "finishing"
     Q_PROPERTY(QString openRouterStep READ openRouterStep NOTIFY openRouterStepChanged)
     QString openRouterStep() const { return m_orStep; }
+
+    // Connected tools (remote MCP servers), as GET /mcp/servers lists them (never a secret).
+    Q_PROPERTY(QVariantList mcpServers READ mcpServers NOTIFY mcpServersChanged)
+    QVariantList mcpServers() const { return m_mcpServers; }
+    Q_INVOKABLE void loadMcpServers();
+    // Signs in to a connected tool server in the browser: a loopback listener on port 33418
+    // (a random port when it's taken), then the server's sign-in page. scopes(error, start)
+    // hears what it will ask for before the browser opens (continueMcp opens it); done(error,
+    // server) hears the end ("cancelled" when the user gave up).
+    Q_INVOKABLE void connectMcp(const QString &serverId, const QJSValue &scopes, const QJSValue &done);
+    Q_INVOKABLE void continueMcp();
+    Q_INVOKABLE void cancelMcp();
+    // The way back without the listener: the address the browser ended on, pasted.
+    Q_INVOKABLE void pasteMcp(const QString &address);
+    // "" | "starting" | "scopes" (shown, waiting for Continue) | "browser" | "finishing"
+    Q_PROPERTY(QString mcpStep READ mcpStep NOTIFY mcpStepChanged)
+    QString mcpStep() const { return m_mcpStep; }
+    // Approves a connected tool's call and sets that tool to Allow in its project.
+    Q_INVOKABLE void approveAlways(const QString &inboxId);
+    // Opens Settings on a tab (an inbox item's "Sign in" opens Connections).
+    Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -271,6 +292,11 @@ signals:
     void connectionsChanged();
     void backupChanged();
     void openRouterStepChanged();
+    void mcpServersChanged();
+    void settingsRequested(int tab);
+    void mcpStepChanged();
+    // a project's connected tools changed (attached, a policy): its settings reload them
+    void projectMcpChanged(const QString &projectId);
     void activityChanged();
     void showDetailsChanged();
     void helpersChanged();
@@ -337,6 +363,13 @@ private:
     void startLocalThen(std::function<void(const QString &)> done);
     QPointer<LoopbackAuth> m_orAuth; // the OpenRouter sign-in under way, if any
     QString m_orStep;
+    QVariantList m_mcpServers;
+    QPointer<LoopbackAuth> m_mcpAuth; // the connected-tool sign-in under way, if any
+    QString m_mcpStep, m_mcpState, m_mcpUrl;
+    QJSValue m_mcpDone;
+    void setMcpStep(const QString &s) { if (s != m_mcpStep) { m_mcpStep = s; emit mcpStepChanged(); } }
+    void finishMcp(const QString &err, const QVariant &data);
+    void completeMcp(const QVariantMap &body);
     void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
     QString m_activity;
     QVariantMap m_server; // GET /whoami
