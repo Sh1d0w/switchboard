@@ -518,6 +518,7 @@ func TestInitRepoPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer e.Close() // (before the store closes)
 		return e.RepoPolicy()
 	}
 	if got := start(t.TempDir()); len(got.LocalFolders) != 0 || got.PrivateHosts == nil {
@@ -537,6 +538,7 @@ func TestInitRepoPolicy(t *testing.T) {
 	st, _ := store.Open(filepath.Join(dir, "db"))
 	e, _ := New(Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
 	_, _ = e.SetRepoPolicy(RepoPolicy{})
+	e.Close()
 	st.Close()
 	if got := start(dir); len(got.LocalFolders) != 0 {
 		t.Errorf("the second start filled the list again: %+v", got)
