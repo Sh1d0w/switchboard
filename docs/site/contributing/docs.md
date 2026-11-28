@@ -71,7 +71,7 @@ Each inventory item has a stable ID: `AREA-NNN`, for example `CHAT-012`.
 
 - **Areas** are fixed prefixes, listed at the top of the inventory (`CHAT`, `TRANS`, `HELP`,
   `PLAN`, `COMP`, `SKILL`, `ART`, `CHG`, `MEM`, `PROJ`, `MODEL`, `GIT`, `MACH`, `BACK`,
-  `NOTIF`, `LIFE`, `SRV`, `SET`, `SEC`, `AUTO`…). Add a new area only for a genuinely new
+  `NOTIF`, `LIFE`, `SRV`, `SET`, `SEC`, `PLACE`, `AUTO`…). Add a new area only for a genuinely new
   part of the product, and list it there.
 - **Numbers** go up within an area and are **never reused**. A removed feature keeps its row
   with status `removed` and a note of what replaced it. A feature that splits gets new IDs,
@@ -80,15 +80,21 @@ Each inventory item has a stable ID: `AREA-NNN`, for example `CHAT-012`.
 
 ## Parity
 
-Each item has a parity row:
+Each item is one `###` heading (`### CHAT-012 · Name`) followed by a flat bullet list:
+**Status** (when not shipped), **Behaviour**, **Acceptance**, **API / events / tools**,
+**Desktop**, and a one-line **Parity**:
 
-| Desktop | Android | sbctl |
-|---|---|---|
-| ✅ | ☐ | ✅ |
+```markdown
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`chats`)
+```
+
+Keeping one heading per ID and no tables inside items lets branches add items without
+merge conflicts.
 
 | Mark | Meaning |
 |---|---|
 | ✅ | Implemented and matching this item's acceptance criteria |
+| n/a (server) | Lives entirely on the server; clients only render what it produces |
 | ◐ | Partly implemented (say what's missing in the item) |
 | ☐ | Not implemented yet, but in scope |
 | n/a | Doesn't apply to this client (say why if it isn't obvious) |
