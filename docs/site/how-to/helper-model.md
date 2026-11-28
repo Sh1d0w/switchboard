@@ -10,7 +10,8 @@ tags: [how-to, models, agents]
 <!-- source: internal/core/tools.go:37-38, internal/core/modelres.go:128-345, internal/core/agentcfg.go (renderPreamble) -->
 
 By default a helper runs on the **model of the chat that started it**: the main chat's
-helpers on its model, their own helpers on theirs.
+helpers on its model. Helpers can't start helpers of their own; if one needs another agent on
+a different model, it asks the coordinator, which starts it with that model.
 
 To use another model, say so: *"Have a reviewer on Opus 5.5 check it"*, *"use Fable 5.2 for
 the tests"*. The agent passes the model to `switchboard_spawn_agent`, and the helper's card

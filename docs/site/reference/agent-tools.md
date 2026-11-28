@@ -36,28 +36,28 @@ Some calls are checked inside the container before they reach the control plane,
 
 There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent) is the project's coordinator. It is lean: no checkout and no branch of its own, so it hands all code work to helpers. A **plain chat** (kind `chat`) works directly with you in its own workspace. A **helper** (kind `sub`) is a sub-chat started with `spawn_agent`, with its own container and branch `sb/<chat id>`.
 
-| Tool | Main chat | Plain chat | Helper | Helper's helper |
-|---|---|---|---|---|
-| `spawn_agent` | yes | yes | yes | no (too deep) |
-| `send_message`, `wait_for_messages`, `list_agents`, `team_status` | yes | yes | yes | yes |
-| `report` | no | no | yes | yes |
-| `mark_done` | its helpers only | its helpers only | itself or its helpers | itself |
-| `memory_read`, `memory_write`, `memory_edit`, `memory_search`, `memory_list` | yes | yes | yes | yes |
-| `artifact_create`, `artifact_update`, `artifact_read`, `artifact_list`, `artifact_search` | yes | yes | yes | yes |
-| `artifact_delete` | yes, in a turn you spoke in | yes, in a turn you spoke in | no | no |
-| `attach` | yes | yes | yes | yes |
-| `push_branch`, `open_pull_request` | listed, but refused | yes | yes | yes |
-| `accept` | yes | no | no | no |
-| `web_search` | unless the network is off | unless the network is off | unless the network is off | unless the network is off |
-| `ask_user` | yes | yes | yes | yes |
-| `skill`, `skill_save` | yes | yes | yes | yes |
-| `review_reply` | listed (no branch: never reviewed) | yes | yes | yes |
+| Tool | Main chat | Plain chat | Helper |
+|---|---|---|---|
+| `spawn_agent` | yes | yes | no (asks its coordinator) |
+| `send_message`, `wait_for_messages`, `list_agents`, `team_status` | yes | yes | yes |
+| `report` | no | no | yes |
+| `mark_done` | its helpers only | its helpers only | itself |
+| `memory_read`, `memory_write`, `memory_edit`, `memory_search`, `memory_list` | yes | yes | yes |
+| `artifact_create`, `artifact_update`, `artifact_read`, `artifact_list`, `artifact_search` | yes | yes | yes |
+| `artifact_delete` | yes, in a turn you spoke in | yes, in a turn you spoke in | no |
+| `attach` | yes | yes | yes |
+| `push_branch`, `open_pull_request` | listed, but refused | yes | yes |
+| `accept` | yes | no | no |
+| `web_search` | unless the network is off | unless the network is off | unless the network is off |
+| `ask_user` | yes | yes | yes |
+| `skill`, `skill_save` | yes | yes | yes |
+| `review_reply` | listed (no branch: never reviewed) | yes | yes |
 
 How the list is filtered:
 
 - `report` is offered only to helpers.
 - `accept` is offered only to the main chat, once it runs lean. (A main chat from before lean chats keeps its checkout, and doesn't get `accept`, until its container next starts.)
-- `spawn_agent` disappears once a chat is two levels deep. The main chat and a plain chat are at depth 0, their helpers at depth 1, and those helpers' helpers at depth 2. The limit is 2 and isn't configurable.
+- `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Helpers can't start helpers: a helper that needs another agent, say on a different model, asks its coordinator, which starts it and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
 - `artifact_delete` is never offered to a helper.
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
 - A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
