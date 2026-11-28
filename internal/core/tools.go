@@ -565,7 +565,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 	if modelID, err = e.spawnModel(parent, modelID); err != nil {
 		return nil, err
 	}
-	if role == "" {
+	if role = store.CleanRole(role); role == "" {
 		role = "helper"
 	}
 	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
