@@ -54,7 +54,11 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := []RepoChanges{}
+	only, _ := runRepos(t, p) // (a chat limited to some repositories has none in the others)
 	for _, r := range ProjectRepos(p) {
+		if only != nil && !only[r.Name] {
+			continue
+		}
 		// The base is the default branch's commit in the host-only upstream copy, so an
 		// agent moving the mirror's branches can't hide its changes. Without an upstream,
 		// the mirror's default branch is all there is.
