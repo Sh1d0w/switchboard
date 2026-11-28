@@ -268,6 +268,7 @@ Item {
                         ScrollBar.vertical: ScrollBar {}
                         TextArea.flickable: TextArea {
                             id: replyArea
+                            objectName: "reply:" + th.comment.id
                             text: th.replying ? Review.note("reply:" + th.comment.id) : ""
                             onTextChanged: if (th.replying) Review.setNote("reply:" + th.comment.id, text)
                             color: Ui.strong

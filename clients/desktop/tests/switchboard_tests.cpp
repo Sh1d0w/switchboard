@@ -6,6 +6,7 @@
 #include <QtTest>
 
 #include "chatmodel.h"
+#include "diffmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
 #include "backend.h"
@@ -196,6 +197,133 @@ private slots:
         const QVariantList left = out.value<QJSValue>().toVariant().toList();
         QCOMPARE(left.size(), 1);
         QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
+    }
+
+    // A file's diff as rows with both line numbers, and the anchors review comments use.
+    void diffModelNumbersLinesAndAnchors() {
+        DiffModel m;
+        QSignalSpy reset(&m, &DiffModel::aboutToReset);
+        m.setPatch("@@ -1,4 +1,4 @@ func main\n ctx1\n-old2\n-old3\n+new2\n+new3\n ctx4\n@@ -20,2 +20,3 @@\n c20\n+n21\n c21\n\\ No newline at end of file");
+        QCOMPARE(reset.count(), 1);
+        const auto &r = m.items();
+        QCOMPARE(r.size(), 12);
+        QCOMPARE(r[0].kind, QString("hunk"));
+        QCOMPARE(r[1].kind, QString("ctx"));
+        QCOMPARE(r[1].oldLine, 1);
+        QCOMPARE(r[1].newLine, 1);
+        QCOMPARE(r[2].kind, QString("del"));
+        QCOMPARE(r[2].oldLine, 2);
+        QCOMPARE(r[2].newLine, 0);
+        QCOMPARE(r[4].kind, QString("add"));
+        QCOMPARE(r[4].newLine, 2);
+        QCOMPARE(r[6].oldLine, 4);
+        QCOMPARE(r[6].newLine, 4);
+        QCOMPARE(r[9].newLine, 21);
+        QCOMPARE(r[10].oldLine, 21);
+        QCOMPARE(r[10].newLine, 22);
+        QCOMPARE(r[11].kind, QString("meta"));
+        QVERIFY(!m.commentable(0) && m.commentable(1) && !m.commentable(11));
+
+        // a range ending on added lines: the new side, deleted lines left out
+        QVariantMap a = m.anchor(1, 5);
+        QCOMPARE(a.value("side").toString(), QString("new"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nnew2\nnew3"));
+        QCOMPARE(a.value("row").toInt(), 5);
+        // dragged upwards, ending on a deleted line: the old side
+        a = m.anchor(3, 1);
+        QCOMPARE(a.value("side").toString(), QString("old"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nold2\nold3"));
+        // across two hunks: the lines that follow on from the last one
+        a = m.anchor(5, 9);
+        QCOMPARE(a.value("line_start").toInt(), 20);
+        QCOMPARE(a.value("line_end").toInt(), 21);
+        QCOMPARE(a.value("snippet").toString(), QString("c20\nn21"));
+        // a hunk header alone takes no comment; one ending on it uses the line before
+        QVERIFY(m.anchor(0, 0).isEmpty());
+        QCOMPARE(m.anchor(6, 7).value("line_end").toInt(), 4);
+        QCOMPARE(m.rowFor("new", 21), 9);
+        QCOMPARE(m.rowFor("old", 3), 3);
+        QCOMPARE(m.rowFor("new", 99), -1);
+        QCOMPARE(m.nextHunk(1, 1), 7);
+        QCOMPARE(m.nextHunk(7, -1), 0);
+        m.setPatch(""); // a binary file
+        QCOMPARE(m.rows().size(), 0);
+        QVERIFY(m.anchor(0, 3).isEmpty());
+    }
+
+    // A review is a user row that carries its comments; the agent's answers are their own rows.
+    void reviewRowsInTheTranscript() {
+        ChatModel m;
+        const QVariantMap review{{"id", "rv_1"}, {"comments", QVariantList{QVariantMap{{"id", "rc_1"}, {"path", "a.go"}, {"line_start", 3}}}}};
+        m.apply(ev(1, "user_message", {{"text", "Overall fine"}, {"review", review}}));
+        m.apply(ev(2, "user_message", {{"text", "And?"}, {"reply_to", QVariantMap{{"comment", "rc_1"}, {"path", "a.go"}}}}));
+        m.apply(ev(3, "review_reply", {{"comment", "rc_1"}, {"reply", "rr_1"}, {"path", "a.go"}, {"text", "Done in abc"}, {"resolved", true}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+        QCOMPARE(m.items()[0].meta.value("review").toMap().value("id").toString(), QString("rv_1"));
+        QCOMPARE(m.items()[1].meta.value("reply_to").toMap().value("comment").toString(), QString("rc_1"));
+        QCOMPARE(m.items()[2].kind, QString("reviewreply"));
+        QCOMPARE(m.items()[2].text, QString("Done in abc"));
+        QVERIFY(m.items()[2].meta.value("resolved").toBool());
+    }
+
+    // The diff view: a drag across the gutter opens the comment box on that range; the
+    // keyboard does the same (Down, Shift+Down, Enter); Esc closes it.
+    void diffViewGutterDragAndKeys() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 500);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        dv->setProperty("repo", "app");
+        dv->setProperty("commit", QString(40, 'a'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 6);
+        auto composer = [&] { return dv->property("composer").value<QJSValue>().toVariant().toMap(); };
+        const int lineH = dv->property("lineH").toInt(), gutter = dv->property("gutterW").toInt();
+        // rows: hunk (taller), one, -two, +TWO, +2.5, three
+        const int hunkH = lineH + 10;
+        auto rowY = [&](int row) { return hunkH + (row - 1) * lineH + lineH / 2; };
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(3)));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(3) + 3));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(4)));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(4)));
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("new"));
+        QCOMPARE(composer().value("line_start").toInt(), 2);
+        QCOMPARE(composer().value("line_end").toInt(), 3);
+        QCOMPARE(composer().value("snippet").toString(), QString("TWO\n2.5"));
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'a'));
+        QTest::keyClick(&view, Qt::Key_Escape); // (empty: closes at once)
+        QTRY_VERIFY(composer().isEmpty());
+
+        // the keyboard: cursor to "one", select down to "-two", comment
+        dv->setProperty("cursor", -1);
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(dv->property("cursor").toInt(), 1);
+        QTest::keyClick(&view, Qt::Key_Down, Qt::ShiftModifier);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("old"));
+        QCOMPARE(composer().value("line_start").toInt(), 1);
+        QCOMPARE(composer().value("line_end").toInt(), 2);
+        QCOMPARE(composer().value("snippet").toString(), QString("one\ntwo"));
     }
 
     void toolProgressUpdatesInPlace() {
