@@ -39,6 +39,7 @@ A grant:
 - holds for **the turn your message starts**, and at most **two hours** (the turn's end is
   reported from inside the container, which a hijacked agent could hold back);
 - ends when the turn ends, the chat is stopped, or its runner restarts;
+- is dropped if your message waited more than two hours before a turn took it;
 - covers only the chat's **own branch**: `push_branch` with a push or PR grant,
   `open_pull_request` with a PR grant;
 - comes only from your own messages and answers. Mail from other agents, the system,
