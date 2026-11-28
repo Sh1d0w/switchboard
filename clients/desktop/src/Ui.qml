@@ -35,4 +35,10 @@ QtObject {
     readonly property int fast: 120
     readonly property int normal: 200
     readonly property int slow: 320
+
+    function fileSize(bytes) {
+        if (bytes >= 1048576) return qsTr("%1 MB").arg((bytes / 1048576).toFixed(1))
+        if (bytes >= 1024) return qsTr("%1 KB").arg(Math.round(bytes / 1024))
+        return qsTr("%1 bytes").arg(bytes)
+    }
 }

@@ -205,6 +205,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     if (type == "user_message") {
         it.kind = "user";
         it.text = text("text");
+        if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
+            it.meta = QVariantMap{{"attachments", p.value("attachments")}};
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");

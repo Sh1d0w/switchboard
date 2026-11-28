@@ -123,6 +123,26 @@ private slots:
         QCOMPARE(m.rowCount(), 3);
     }
 
+    // A message's files come with it, from history as from the stream; one without files has none.
+    void userMessageCarriesAttachments() {
+        const QString sha = QString(64, 'a');
+        const QVariantList atts{QVariantMap{{"sha", sha}, {"name", "shot.png"}, {"mime", "image/png"}, {"size", 2048}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "notes.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        ChatModel m;
+        m.load({ev(1, "user_message", {{"text", ""}, {"attachments", atts}}), ev(2, "user_message", {{"text", "plain"}})});
+        m.apply(ev(3, "user_message", {{"text", "live"}, {"attachments", atts}}));
+        QCOMPARE(m.rowCount(), 3);
+        for (int row : {0, 2}) {
+            QCOMPARE(m.items()[row].kind, QString("user"));
+            const QVariantList got = m.items()[row].meta.value("attachments").toList();
+            QCOMPARE(got.size(), 2);
+            QCOMPARE(got[0].toMap().value("sha").toString(), sha);
+            QCOMPARE(got[1].toMap().value("name").toString(), QString("notes.txt"));
+            QCOMPARE(m.data(m.index(row), m.roleNames().key("meta")).toMap().value("attachments").toList().size(), 2);
+        }
+        QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
+    }
+
     void toolProgressUpdatesInPlace() {
         ChatModel m;
         m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"title", "bash"}, {"status", "in_progress"}}));
