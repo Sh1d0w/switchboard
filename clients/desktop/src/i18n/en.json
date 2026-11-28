@@ -3,5 +3,6 @@
   "Installed. %n repositories available.": { "one": "Installed. %n repository available.", "other": "Installed. %n repositories available." },
   "%n tools": { "one": "%n tool", "other": "%n tools" },
   "used by %n projects": { "one": "used by %n project", "other": "used by %n projects" },
-  "%n lines, Show all": { "one": "%n line, Show all", "other": "%n lines, Show all" }
+  "%n lines, Show all": { "one": "%n line, Show all", "other": "%n lines, Show all" },
+  "%n files": { "one": "%n file", "other": "%n files" }
 }

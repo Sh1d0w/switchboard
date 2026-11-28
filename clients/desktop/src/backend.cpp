@@ -430,6 +430,51 @@ void Backend::request(const QString &method, const QString &path, const QVariant
     });
 }
 
+void Backend::approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString path = "/inbox/" + QString::fromLatin1(QUrl::toPercentEncoding(itemId)) + "/diff";
+    call("GET", path, {}, [this, fn, commit](const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        if (!err.isEmpty())
+            return void(fn.call({QJSValue(err), QJSValue(QJSValue::NullValue)}));
+        const QVariantMap diff = checkStagedDiff(data, commit);
+        fn.call({QJSValue(QJSValue::NullValue), m_engine->toScriptValue(diff)});
+    });
+}
+
+// Only what the card shows is kept, with its types fixed; the head must be the card's commit.
+QVariantMap Backend::checkStagedDiff(const QVariant &data, const QString &commit) {
+    static const QRegularExpression sha("^[0-9a-f]{40}([0-9a-f]{24})?$");
+    const QVariantMap in = data.toMap();
+    QVariantMap out{{"repo", in.value("repo").toString()}, {"branch", in.value("branch").toString()},
+                    {"base", in.value("base").toString()}, {"head", in.value("head").toString()},
+                    {"truncated", in.value("truncated").toBool()}, {"error", in.value("error").toString()}};
+    QVariantList commits, files;
+    for (const QVariant &c : in.value("commits").toList())
+        commits << c.toString();
+    for (const QVariant &f : in.value("files").toList()) {
+        const QVariantMap m = f.toMap();
+        files << QVariantMap{{"path", m.value("path").toString()}, {"added", m.value("added").toInt()},
+                             {"removed", m.value("removed").toInt()}, {"patch", m.value("patch").toString()}};
+    }
+    out["commits"] = commits;
+    out["files"] = files;
+    const QString head = out["head"].toString();
+    if (!out["error"].toString().isEmpty()) {
+        // the server's own reason (e.g. the approval was answered)
+    } else if (!sha.match(commit).hasMatch())
+        out["error"] = tr("This approval names no commit, so its changes can't be shown.");
+    else if (head != commit)
+        out["error"] = tr("The server's staged copy is at %1, not at the commit this approval names (%2). Deny it and ask the agent to push again.")
+                           .arg(head.isEmpty() ? tr("no commit") : head.left(12), commit.left(12));
+    if (!out["error"].toString().isEmpty()) { // (no diff that isn't the approval's)
+        out["files"] = QVariantList{};
+        out["commits"] = QVariantList{};
+    }
+    return out;
+}
+
 void Backend::requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
     QJSValue fn = callback;
     callStatus(method, path, body, [this, fn](int status, const QString &err, const QVariant &data) mutable {

@@ -108,6 +108,18 @@ static QHash<QString, QString> kindsOf(const QString &code, const QString &lang)
     return out;
 }
 
+// the items named name under item, through the visual tree (delegates and popups included)
+static QList<QQuickItem *> itemsNamed(QQuickItem *item, const QString &name) {
+    QList<QQuickItem *> out;
+    if (!item)
+        return out;
+    if (item->objectName() == name)
+        out << item;
+    for (QQuickItem *c : item->childItems())
+        out << itemsNamed(c, name);
+    return out;
+}
+
 static QString segmentSummary(const QList<Markdown::Segment> &segments) {
     QStringList out;
     for (const auto &s : segments)
@@ -1033,6 +1045,9 @@ private slots:
             backend.m_chat.apply(ev(name[0] == 'n' ? 4 : 3, "media", {{"sha", QString(64, name[0])}, {"name", name}, {"mime", name[0] == 'n' ? "application/pdf" : "text/plain"},
                                                  {"size", 10}, {"caption", "the empty state"}, {"from", "h1"}, {"role", "tester"}, {"title", "h1 title"}}));
         QCOMPARE(backend.m_chat.items().last().kind, QString("helperMedia"));
+        // a push waiting for approval: its card, with the staged diff, loads cleanly
+        backend.m_chat.apply(ev(5, "approval", {{"id", "ib_push"}, {"action", "push_branch"}, {"repo", "app"}, {"chat_branch", "sb/x"}, {"commit", QString(40, 'a')}}));
+        backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", pid}, {"body", "{}"}}};
         QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
         QStringList warnings;
         for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
@@ -1076,6 +1091,11 @@ private slots:
                     QCOMPARE(lean, QString(id) == "main");
                     QVERIFY2(attributed, "the helper's files aren't attributed to it");
                 }
+                QQuickItem *staged = nullptr; // the push's card offers its staged diff
+                QTRY_VERIFY((staged = itemsNamed(view.contentItem(), "cardStagedDiff").value(0)));
+                QTRY_VERIFY(staged->isVisible());
+                QCOMPARE(staged->property("itemId").toString(), QString("ib_push"));
+                QCOMPARE(staged->property("commit").toString(), QString(40, 'a'));
             }
             QTest::qWait(50);
         }
@@ -1159,6 +1179,147 @@ private slots:
         QCOMPARE(m.rowCount(), 2);
         QCOMPARE(m.items()[1].kind, QString("git"));
         QVERIFY(m.items()[1].title.contains("#7"));
+    }
+
+    // A push/PR approval's diff is shown only as the diff of the commit the card names: the
+    // server's answer for any other commit (or none) becomes an error, with nothing to show.
+    void stagedDiffIsTheApprovalsCommit() {
+        const QString a(40, 'a'), b(40, 'b');
+        const QVariantMap file{{"path", "a.go"}, {"added", 2}, {"removed", 1}, {"patch", "@@ -1 +1,2 @@\n-x\n+y\n+z"}};
+        const QVariantMap answer{{"repo", "app"}, {"branch", "sb/x"}, {"base", "main"}, {"head", a},
+                                 {"commits", QVariantList{"aaaaaaa add y"}}, {"files", QVariantList{file}}, {"truncated", false}};
+        QVariantMap ok = Backend::checkStagedDiff(answer, a);
+        QCOMPARE(ok.value("error").toString(), QString());
+        QCOMPARE(ok.value("files").toList().size(), 1);
+        QCOMPARE(ok.value("files").toList()[0].toMap().value("patch").toString(), file.value("patch").toString());
+        QCOMPARE(ok.value("commits").toList(), QVariantList{"aaaaaaa add y"});
+        for (const QString &named : {b, QString(), QString("aaaa")}) { // another commit; none; not an id
+            const QVariantMap bad = Backend::checkStagedDiff(answer, named);
+            QVERIFY2(!bad.value("error").toString().isEmpty(), qPrintable(named));
+            QVERIFY(bad.value("files").toList().isEmpty() && bad.value("commits").toList().isEmpty());
+        }
+        QVariantMap noHead = answer;
+        noHead.remove("head");
+        QVERIFY(!Backend::checkStagedDiff(noHead, a).value("error").toString().isEmpty());
+        QVariantMap gone = answer; // the server's own reason wins, and nothing is shown with it
+        gone["error"] = "The staged commit is gone: this approval was answered.";
+        const QVariantMap g = Backend::checkStagedDiff(gone, a);
+        QCOMPARE(g.value("error").toString(), gone.value("error").toString());
+        QVERIFY(g.value("files").toList().isEmpty());
+        QVERIFY(!Backend::checkStagedDiff(QVariant(QString("not an object")), a).value("error").toString().isEmpty());
+    }
+
+    // The approval card's diff: folded until asked for, then the summary, the files and a
+    // read-only patch view (no comment "+", no comment box).
+    void stagedDiffShowsFilesReadOnly() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/StagedDiff.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *sd = view.rootObject();
+        const QString a(40, 'a');
+        sd->setProperty("commit", a);
+        sd->setProperty("itemId", "ib_1");
+        QVERIFY(!sd->property("open").toBool());
+        QQuickItem *dv = sd->findChild<QQuickItem *>("stagedDiffView");
+        QVERIFY(dv);
+        QVERIFY(!dv->isVisible()); // folded
+        QVERIFY(!dv->property("reviewable").toBool());
+
+        const QVariantMap answer = Backend::checkStagedDiff(QVariantMap{
+            {"repo", "app"}, {"base", "main"}, {"head", a}, {"commits", QVariantList{"aaaaaaa add y"}},
+            {"files", QVariantList{QVariantMap{{"path", "a.go"}, {"added", 2}, {"removed", 1}, {"patch", "@@ -1 +1,2 @@\n-x\n+y\n+z"}},
+                                   QVariantMap{{"path", "logo.png"}, {"added", -1}, {"removed", -1}, {"patch", ""}}}}}, a);
+        sd->setProperty("open", true);
+        const int gen = sd->property("gen").toInt();
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, answer));
+        QTRY_VERIFY(dv->isVisible());
+        QCOMPARE(sd->property("error").toString(), QString());
+        QCOMPARE(sd->property("added").toInt(), 2); // (the binary file adds nothing)
+        QCOMPARE(sd->property("removed").toInt(), 1);
+        QTRY_COMPARE(dv->property("rows").toList().size(), 4);
+        QCOMPARE(dv->property("composer").toString(), QString()); // null: no comment box
+        QCOMPARE(dv->property("fileComments").toList().size(), 0);
+
+        // an error (another commit, or the server's reason): no diff
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QVariant()),
+                                  Q_ARG(QVariant, Backend::checkStagedDiff(answer, QString(40, 'b'))));
+        QTRY_VERIFY(!dv->isVisible());
+        QVERIFY(!sd->property("error").toString().isEmpty());
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QString("not found")), Q_ARG(QVariant, QVariant()));
+        QCOMPARE(sd->property("error").toString(), QString("not found"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The Needs-you sheet and the chat's card both offer it for a push waiting there (and only
+    // for pushes and PRs), for the commit the approval names.
+    void approvalsOfferTheStagedDiff() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString a(40, 'a');
+        const QString push = QString(R"({"action":"push_branch","repo":"app","chat_branch":"sb/x","key":"ap_1","commit":"%1"})").arg(a);
+        const QString tool = R"({"action":"tool","kind":"execute","title":"ls","detail":"ls"})";
+        backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", push}},
+                           QVariantMap{{"id", "ib_tool"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", tool}}};
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n InboxPopup { id: s } }", QUrl("qrc:/inboxtest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(900, 800);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *sheet = root->property("sheet").value<QObject *>();
+        QVERIFY(sheet);
+        QMetaObject::invokeMethod(sheet, "open");
+        QList<QQuickItem *> diffs;
+        QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 2);
+        int shown = 0;
+        for (QQuickItem *d : diffs) {
+            if (!d->isVisible())
+                continue;
+            ++shown;
+            QCOMPARE(d->property("itemId").toString(), QString("ib_push"));
+            QCOMPARE(d->property("commit").toString(), a);
+        }
+        QCOMPARE(shown, 1); // the push's, not the command's (the chat's card: sidebarAndChatPaneLoad)
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete root;
     }
 
     // An answer marks its question's card, which keeps the options and the choice.

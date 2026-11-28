@@ -131,55 +131,23 @@ Item {
                 font.pixelSize: Ui.fontBody
                 text: cv.error !== "" ? cv.error
                     : cv.repos.length === 0 ? qsTr("This project has no repositories, or the chat hasn't started yet.")
-                    : cv.repo.error ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
+                    : cv.repo.error === "Nothing committed yet." ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
+                    : cv.repo.error ? cv.repo.error // (e.g. a branch that isn't a plain commit: no hint that waiting helps)
                     : qsTr("No changes compared with %1.").arg(cv.repo.base || qsTr("the default branch"))
             }
         }
 
-        ListView { // files
+        ChangedFileList { // files
             id: fileList
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 180)
+            Layout.preferredHeight: implicitHeight
             Layout.topMargin: 8
             visible: cv.files.length > 0
-            clip: true
-            model: cv.files
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-            delegate: Rectangle {
-                required property var modelData
-                required property int index
-                width: fileList.width
-                height: 28
-                color: index === cv.fileIndex ? Ui.selection : fh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    spacing: 8
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: modelData.path
-                        color: index === cv.fileIndex ? Ui.strong : Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
-                        font.family: Ui.mono
-                        elide: Text.ElideLeft
-                    }
-                    Row { // its review comments (accent while any is open)
-                        readonly property var n: cv.commentCounts[(cv.repo ? cv.repo.repo : "") + "|" + modelData.path] || null
-                        visible: n !== null
-                        spacing: 3
-                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accent : Ui.muted }
-                        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    }
-                    Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                }
-                HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: cv.fileIndex = index }
-            }
+            files: cv.files
+            selected: cv.fileIndex
+            repo: cv.repo ? cv.repo.repo : ""
+            counts: cv.commentCounts
+            onPicked: (index) => cv.fileIndex = index
         }
 
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: cv.files.length > 0; Layout.topMargin: 6 }
