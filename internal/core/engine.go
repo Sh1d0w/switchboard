@@ -39,7 +39,11 @@ type Engine struct {
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
-	embedOnce  sync.Once
+	images     *ImageBuilder
+
+	machineConns sync.Map // machine id -> *machineConn
+	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
+	embedOnce    sync.Once
 
 	statsMu       sync.Mutex
 	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
@@ -59,7 +63,12 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if cfg.MaxActive == 0 {
 		cfg.MaxActive = 4
 	}
-	return &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, stats: map[string]ChatStats{}}, nil
+	images := &ImageBuilder{ImagesDir: cfg.ImagesDir, WorkDir: filepath.Join(cfg.DataDir, "build"), SecretDir: filepath.Join(cfg.RunDir, "b")}
+	e := &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, images: images, stats: map[string]ChatStats{}}
+	if err := e.ensureLocalMachine(); err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 func (e *Engine) Store() *store.Store { return e.st }

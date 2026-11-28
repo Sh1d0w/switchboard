@@ -71,6 +71,15 @@ Rectangle {
                             font.pixelSize: Ui.fontSmall
                             font.family: Ui.mono
                         }
+                        Text { // where it runs, when that isn't the server itself
+                            readonly property string machine: (backend.machines, backend.machineName(pane.t.machine_id || ""))
+                            visible: machine !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("on %1").arg(machine)
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            textFormat: Text.PlainText
+                        }
                         ContextGauge { anchors.verticalCenter: parent.verticalCenter; stats: backend.stats }
                     }
                 }

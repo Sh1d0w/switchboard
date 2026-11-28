@@ -58,7 +58,15 @@ data dir): provider and model test, bootstrap image build and reuse, a chat doin
 project memory across chats, an orchestrator with parallel helpers, artifact conflict
 protection, the network policy, stop-tree, and real pushes (with permission and with
 approval) to a local repository standing in for GitHub/GitLab. `go test ./...` and
-`clients/desktop/bin/test` run the unit tests.
+`clients/desktop/bin/test` run the unit tests. `SMOKE_MACHINE=1 scripts/smoke.sh` runs the same
+checks with every chat on a second machine (a machine agent with its own data on this computer).
+
+### More machines
+
+Other Linux computers with Docker on your tailnet can run chats too: Settings → Machines →
+Add machine (or `sbctl machine add <name> [--label gpu]`) gives a command to run there and a
+token. Projects can ask for labels (`sbctl project set <id> --machine-label gpu`); new chats go
+to the least busy machine that fits. Drain or remove a machine there when you need it back.
 
 ## How it fits together
 

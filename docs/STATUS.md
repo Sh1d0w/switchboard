@@ -128,11 +128,36 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
   drive them unchanged once that is decided.
 
+## Machines (a pool to run chats on)
+
+- The control plane's computer is one machine ("This machine"); others join with
+  `sbctl machine add` or Settings → Machines, which give an install command and a one-time
+  token (`sbm_…`, hashed, valid only on `/machine/v1/`). The installer downloads this same
+  binary from the control plane and runs `switchboardd machine` as a systemd user service.
+- Machines dial the control plane (HTTPS over the tailnet, via `tailscale serve`); nothing
+  dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
+  Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
+  downloads the control plane's binary and restarts itself.
+- Placement: a chat starts on the least busy (running ÷ capacity) active, online machine
+  that has all of its project's labels, and stays there (its home directory and agent session
+  live there). A chat whose machine is gone starts elsewhere from its branch.
+- Keys never leave the control plane: a machine forwards each chat's model API to the
+  control plane's gateway (streamed), and its control API as resumable calls (a call keeps
+  running here while the machine asks for its result). Egress is enforced on the machine
+  with the project's policy, which is pushed to it when it changes.
+- Repositories: the control plane's copies stay the source of truth. Before a prompt (and
+  after `wait_for_messages`) a machine fetches the branches it lacks as a bundle; before each
+  Switchboard tool call and when a turn ends it sends its chat's branch back (only if it
+  moved). Both sides apply bundles with git in a network-less container, and the control
+  plane only ever moves `sb/<chat>` for a machine's upload.
+- Drain stops new chats going to a machine; Remove drains it and deletes it (revoking its
+  token) once its chats are done. Resume or Keep undoes either.
+
 ## Known gaps vs. the plan (deliberate, for later phases)
 
-- Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
-- Ask mode (per project): commands and edits wait for the user's approval; the default stays
-  auto (the container is the sandbox).
+- Remote machines are Linux x86-64 only (no macOS chats yet). They are verified against a
+  simulated second machine on the same computer (`SMOKE_MACHINE=1 scripts/smoke.sh`: every
+  check passes with all chats placed there), not yet across two real hosts on a tailnet.
 - Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
   Android.
 - Old project and base images are removed after a newer build; chat history (events) is kept.

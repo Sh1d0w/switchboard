@@ -33,14 +33,49 @@ func (e *Engine) cfgDir(threadID string) string { return filepath.Join(e.threadD
 // outputLimit is the room kept for a reply: a quarter of the context, at most 32k tokens.
 func outputLimit(context int) int { return min(32768, context/4) }
 
+// writeAgentConfig writes a chat's agent config into its cfg dir on this machine.
 func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
-	cfgDir := e.cfgDir(t.ID)
-	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+	files, err := e.agentFiles(p, t)
+	if err != nil {
 		return err
 	}
+	return writeConfigFiles(e.cfgDir(t.ID), files)
+}
+
+// writeConfigFiles writes cfg files, in place: file bind mounts pin the inode.
+func writeConfigFiles(dir string, files map[string]string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	for name, content := range files {
+		if strings.ContainsAny(name, "/\\") || name == "" || name[0] == '.' {
+			return fmt.Errorf("bad config file name %q", name)
+		}
+		path := filepath.Join(dir, name)
+		if name == "start.sh" && content == "" {
+			_ = os.Remove(path)
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if name == "start.sh" {
+			mode = 0o755
+		}
+		if err := os.WriteFile(path, []byte(content), mode); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// agentFiles is a chat's cfg dir: the agent's config, its instructions, and the project's
+// start hook ("" when there is none).
+func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]string, error) {
 	m, err := e.st.Model(t.ModelID)
 	if err != nil {
-		return fmt.Errorf("chat %s has no usable model (%q): add a provider and pick a model", t.ID, t.ModelID)
+		return nil, fmt.Errorf("chat %s has no usable model (%q): add a provider and pick a model", t.ID, t.ModelID)
 	}
 	models, _ := e.st.Models()
 	ocModels := map[string]any{}
@@ -60,7 +95,7 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 	}
 	pv, err := e.st.Provider(m.ProviderID)
 	if err != nil {
-		return fmt.Errorf("chat %s: the model's provider was removed", t.ID)
+		return nil, fmt.Errorf("chat %s: the model's provider was removed", t.ID)
 	}
 	k := kindOf(pv)
 	// Auto: free inside the container (the container is the sandbox). Ask: commands and edits
@@ -91,11 +126,11 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		"compaction": map[string]bool{"auto": true, "prune": true},
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
-	// Rewrite in place (not rename): file bind mounts pin the inode.
-	if err := os.WriteFile(filepath.Join(cfgDir, "opencode.json"), b, 0o644); err != nil {
-		return err
+	hook := ""
+	if strings.TrimSpace(p.StartHook) != "" {
+		hook = "#!/usr/bin/env bash\nset -euo pipefail\n" + p.StartHook + "\n"
 	}
-	return os.WriteFile(filepath.Join(cfgDir, "AGENTS.md"), []byte(e.renderPreamble(p, t, m)), 0o644)
+	return map[string]string{"opencode.json": string(b), "AGENTS.md": e.renderPreamble(p, t, m), "start.sh": hook}, nil
 }
 
 func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Model) string {

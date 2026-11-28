@@ -1,0 +1,52 @@
+package machine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// update replaces this binary with the control plane's (they must match) and restarts.
+func (a *Agent) update(ctx context.Context) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, _ = filepath.EvalSymlinks(exe)
+	req, err := http.NewRequestWithContext(ctx, "GET", a.Server+"/machine/v1/binary", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+a.Token)
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("downloading the control plane's version: HTTP %d", resp.StatusCode)
+	}
+	tmp := exe + ".new"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return fmt.Errorf("can't update %s: %v", exe, err)
+	}
+	_, err = io.Copy(f, resp.Body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, exe)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	log.Printf("updated to the control plane's version; restarting")
+	return syscall.Exec(exe, os.Args, os.Environ())
+}

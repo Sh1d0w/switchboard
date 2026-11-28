@@ -32,6 +32,8 @@ func envOr(k, d string) string {
 const usage = `sbctl — Switchboard from the terminal
 
   sbctl device add <name> | list | rm <id>           other desktops and phones (on the server)
+  sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
+  sbctl machine list | drain <id> | resume <id> | rm <id>  (rm: drains first, then removes)
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
   sbctl schedule list <project> | run <id> | rm <id>
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
@@ -42,7 +44,7 @@ const usage = `sbctl — Switchboard from the terminal
                        [--network open|restricted|none] [--allow host,*.host,@npm]
   sbctl project list | show <id>
   sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
-                         [--network M] [--allow LIST] [--repo name=url]...
+                         [--network M] [--allow LIST] [--repo name=url]... [--machine-label L]...
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
@@ -121,6 +123,8 @@ func run(cmd string, args []string) error {
 		return providerCmd(args)
 	case "device":
 		return deviceCmd(args)
+	case "machine":
+		return machineCmd(args)
 	case "schedule":
 		return scheduleCmd(args)
 	case "models":
@@ -456,6 +460,7 @@ func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *str
 	env, repos = &multi{}, &multi{}
 	fs.Var(env, "env", "")
 	fs.Var(repos, "repo", "")
+	fs.Var(&multi{}, "machine-label", "")
 	return
 }
 
@@ -486,6 +491,9 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 	}
 	if set["network"] {
 		body["network"] = *network
+	}
+	if set["machine-label"] {
+		body["machine_labels"] = []string(*fs.Lookup("machine-label").Value.(*multi))
 	}
 	if set["allow"] {
 		var list []string
@@ -931,4 +939,71 @@ func call(method, path string, body, out any) error {
 func printJSON(v any) {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	fmt.Println(string(b))
+}
+
+const machineUsage = "usage: sbctl machine add <name> [--label L]... [--capacity N] | list | drain <id> | resume <id> | rm <id>"
+
+func machineCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf(machineUsage)
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("machine add", flag.ExitOnError)
+		var labels multi
+		fs.Var(&labels, "label", "a label projects can ask for (repeatable)")
+		capacity := fs.Int("capacity", 4, "how many chats it runs at once")
+		pos := parse(fs, args[1:])
+		if err := need(pos, 1, "machine add <name>"); err != nil {
+			return err
+		}
+		var r struct {
+			Machine map[string]any `json:"machine"`
+			Token   string         `json:"token"`
+			Install string         `json:"install"`
+		}
+		if err := call("POST", "/machines", map[string]any{"name": strings.Join(pos, " "), "labels": []string(labels), "capacity": *capacity}, &r); err != nil {
+			return err
+		}
+		fmt.Printf("machine %v added. On it (Linux with Docker), run:\n\n  %s\n\nand give it this token when asked (shown only now):\n\n  %s\n", r.Machine["id"], r.Install, r.Token)
+		if strings.Contains(r.Install, "127.0.0.1") || strings.Contains(r.Install, "localhost") {
+			fmt.Println("\nNote: that address only works on this computer. Put tailscale serve in front of the daemon and\nrestart it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) for the right one.")
+		}
+		return nil
+	case "list":
+		var ms []map[string]any
+		if err := call("GET", "/machines", nil, &ms); err != nil {
+			return err
+		}
+		for _, m := range ms {
+			status := "offline"
+			if on, _ := m["online"].(bool); on {
+				status = "online"
+			}
+			labels := []string{}
+			if ls, ok := m["labels"].([]any); ok {
+				for _, l := range ls {
+					labels = append(labels, fmt.Sprint(l))
+				}
+			}
+			fmt.Printf("%-16v %-20v %-8s %-9v %v/%v chats  %s\n", m["id"], m["name"], status, m["state"], m["running"], m["capacity"], strings.Join(labels, ","))
+		}
+		return nil
+	case "drain", "resume":
+		if err := need(args[1:], 1, "machine "+args[0]+" <id>"); err != nil {
+			return err
+		}
+		state := map[string]string{"drain": "draining", "resume": "active"}[args[0]]
+		return call("PATCH", "/machines/"+args[1], map[string]string{"state": state}, nil)
+	case "rm":
+		if err := need(args[1:], 1, "machine rm <id>"); err != nil {
+			return err
+		}
+		if err := call("DELETE", "/machines/"+args[1], nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("draining: it takes no new chats and is removed once its running ones finish")
+		return nil
+	}
+	return fmt.Errorf(machineUsage)
 }

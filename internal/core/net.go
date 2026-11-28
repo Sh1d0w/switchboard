@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"switchboard/internal/store"
 )
 
 // Containers run with --network none. Their only ways out are two unix sockets the
@@ -78,9 +76,15 @@ func (p policyError) Error() string { return p.msg }
 
 func denied(format string, a ...any) error { return policyError{fmt.Sprintf(format, a...)} }
 
+// NetPolicy is a project's network policy, as the egress proxy applies it.
+type NetPolicy struct {
+	Network string   `json:"network"` // open | restricted | none
+	Allow   []string `json:"allow"`
+}
+
 // policyDial resolves host, refuses non-public addresses, and dials the checked IP
 // (so a DNS answer cannot change between the check and the connection).
-func policyDial(ctx context.Context, p *store.Project, hostport string) (net.Conn, error) {
+func policyDial(ctx context.Context, p NetPolicy, hostport string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		return nil, err
@@ -132,19 +136,22 @@ func mustPort(p string) uint16 {
 
 // ---------- egress proxy (one handler per chat socket) ----------
 
+// egressProxy is a chat's way out: an HTTP(S) proxy applying its project's network policy.
+// It runs where the chat's container runs (the control plane or a machine).
 type egressProxy struct {
-	e        *Engine
-	threadID string
-	tr       *http.Transport // plain-HTTP forwarding; dials through policyDial
+	policy   func() (NetPolicy, error) // the policy now (it can change while a chat runs)
+	report   func(host, reason string) // a refusal, for the chat to show
+	tr       *http.Transport           // plain-HTTP forwarding; dials through policyDial
 	mu       sync.Mutex
-	reported map[string]time.Time // host -> last egress_blocked event (rate limit)
+	reported map[string]time.Time // host -> last report (rate limit)
 }
 
-func newEgressProxy(e *Engine, threadID string) *egressProxy {
-	x := &egressProxy{e: e, threadID: threadID, reported: map[string]time.Time{}}
+// NewEgressProxy makes a chat's egress proxy.
+func NewEgressProxy(policy func() (NetPolicy, error), report func(host, reason string)) http.Handler {
+	x := &egressProxy{policy: policy, report: report, reported: map[string]time.Time{}}
 	x.tr = &http.Transport{
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			p, err := x.project()
+			p, err := x.policy()
 			if err != nil {
 				return nil, err
 			}
@@ -157,17 +164,31 @@ func newEgressProxy(e *Engine, threadID string) *egressProxy {
 	return x
 }
 
-func (x *egressProxy) project() (*store.Project, error) {
-	t, err := x.e.st.Thread(x.threadID)
-	if err != nil {
-		return nil, err
+// egressFor is the egress proxy of a chat running on this machine.
+func (e *Engine) egressFor(threadID string) http.Handler {
+	return NewEgressProxy(func() (NetPolicy, error) {
+		t, err := e.st.Thread(threadID)
+		if err != nil {
+			return NetPolicy{}, err
+		}
+		p, err := e.st.Project(t.ProjectID)
+		if err != nil {
+			return NetPolicy{}, err
+		}
+		return NetPolicy{Network: p.Network, Allow: p.Allow}, nil
+	}, func(host, reason string) { e.egressBlocked(threadID, host, reason) })
+}
+
+// egressBlocked tells a chat its network policy refused a host.
+func (e *Engine) egressBlocked(threadID, host, reason string) {
+	if t, err := e.st.Thread(threadID); err == nil {
+		e.Emit(t.ProjectID, t.ID, "egress_blocked", map[string]string{"host": host, "reason": reason}, false)
 	}
-	return x.e.st.Project(t.ProjectID)
 }
 
 // fail answers a refused or failed request: 403 for policy refusals (reported to the
 // chat once a minute per host), 502 for upstream errors.
-func (x *egressProxy) fail(w http.ResponseWriter, p *store.Project, host string, err error) {
+func (x *egressProxy) fail(w http.ResponseWriter, host string, err error) {
 	var pe policyError
 	if !errors.As(err, &pe) {
 		http.Error(w, "upstream error: "+err.Error(), http.StatusBadGateway)
@@ -187,14 +208,14 @@ func (x *egressProxy) fail(w http.ResponseWriter, p *store.Project, host string,
 		}
 	}
 	x.mu.Unlock()
-	if report && p != nil {
-		x.e.Emit(p.ID, x.threadID, "egress_blocked", map[string]string{"host": host, "reason": pe.msg}, false)
+	if report {
+		x.report(host, pe.msg)
 	}
 	http.Error(w, "Blocked by Switchboard network policy: "+pe.msg, http.StatusForbidden)
 }
 
 func (x *egressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	p, err := x.project()
+	p, err := x.policy()
 	if err != nil {
 		http.Error(w, "unknown chat", http.StatusForbidden)
 		return
@@ -212,13 +233,13 @@ func (x *egressProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Rewrite:   func(pr *httputil.ProxyRequest) { pr.Out.URL = r.URL; pr.Out.Host = r.URL.Host },
 		Transport: x.tr,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			x.fail(w, p, host, err)
+			x.fail(w, host, err)
 		},
 	}
 	rp.ServeHTTP(w, r)
 }
 
-func (x *egressProxy) connect(w http.ResponseWriter, r *http.Request, p *store.Project) {
+func (x *egressProxy) connect(w http.ResponseWriter, r *http.Request, p NetPolicy) {
 	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		http.Error(w, "bad CONNECT target", http.StatusBadRequest)
@@ -228,7 +249,7 @@ func (x *egressProxy) connect(w http.ResponseWriter, r *http.Request, p *store.P
 	up, err := policyDial(ctx, p, r.Host)
 	cancel()
 	if err != nil {
-		x.fail(w, p, host, err)
+		x.fail(w, host, err)
 		return
 	}
 	hj, ok := w.(http.Hijacker)
