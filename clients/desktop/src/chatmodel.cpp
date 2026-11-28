@@ -1,6 +1,6 @@
 #include "chatmodel.h"
 
-#include <QJsonDocument>
+#include <QDateTime>
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
     // Streaming text arrives token by token; signal it at most ~30 times a second so
@@ -30,7 +30,7 @@ void ChatModel::endStreaming() {
 QHash<int, QByteArray> ChatModel::roleNames() const {
     return {{KindRole, "kind"},     {TextRole, "text"},           {TitleRole, "title"},
             {StatusRole, "status"}, {DetailRole, "detail"},       {StreamingRole, "streaming"},
-            {TimeRole, "ts"},       {MetaRole, "meta"}};
+            {TimeRole, "ts"},       {MetaRole, "meta"},           {FreshRole, "fresh"}};
 }
 
 QVariant ChatModel::data(const QModelIndex &index, int role) const {
@@ -46,6 +46,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const {
     case StreamingRole: return it.streaming;
     case TimeRole: return it.ts;
     case MetaRole: return it.meta;
+    // Only just-arrived rows animate in; a delegate recreated on scroll-back must not.
+    case FreshRole: return it.arrived > 0 && QDateTime::currentMSecsSinceEpoch() - it.arrived < 1500;
     }
     return {};
 }
@@ -85,6 +87,7 @@ int ChatModel::find(const QString &kind, const QString &key) const {
 
 void ChatModel::append(Item item, bool live) {
     const int row = m_items.size();
+    item.arrived = live ? QDateTime::currentMSecsSinceEpoch() : 0;
     if (live)
         beginInsertRows({}, row, row);
     if (!item.key.isEmpty())

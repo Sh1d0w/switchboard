@@ -130,6 +130,7 @@ void Backend::refresh() {
     });
     loadModels();
     loadInbox();
+    loadConnections();
 }
 
 void Backend::loadModels() {
@@ -202,28 +203,11 @@ void Backend::loadThreads() {
         }
         m_threads = byId;
         rebuildTree();
-        if (!m_threadId.isEmpty() && m_threads.contains(m_threadId)) {
-            emit threadChanged();
+        if (m_mainId.isEmpty() || m_threadId.isEmpty()) {
+            openMain(); // finds (or creates) the project's chat and opens it
             return;
         }
-        // Open the orchestrator if there is one, else the most recent chat.
-        QString pick;
-        qint64 newest = -1;
-        for (const auto &v : std::as_const(m_threads)) {
-            const QVariantMap t = v.toMap();
-            if (!t.value("parent_id").toString().isEmpty())
-                continue;
-            if (t.value("kind") == "orchestrator") {
-                pick = t.value("id").toString();
-                break;
-            }
-            if (t.value("updated").toLongLong() > newest) {
-                newest = t.value("updated").toLongLong();
-                pick = t.value("id").toString();
-            }
-        }
-        if (!pick.isEmpty())
-            selectThread(pick);
+        emit threadChanged();
     });
 }
 
@@ -232,26 +216,16 @@ void Backend::scheduleTree() {
         m_treeTimer.start();
 }
 
+// The sidebar shows the project's main chat and the helpers below it (older stray chats
+// from before "one chat per project" stay out of the way).
 void Backend::rebuildTree() {
-    // Roots: orchestrator first, then chats by creation (newest first, so new chats
-    // appear at the top and existing rows don't reshuffle on activity). Helpers nest
-    // under their parent in creation order.
     QHash<QString, QList<QVariantMap>> kids;
-    QList<QVariantMap> roots;
     for (const auto &v : std::as_const(m_threads)) {
         const QVariantMap t = v.toMap();
         const QString parent = t.value("parent_id").toString();
-        if (parent.isEmpty() || !m_threads.contains(parent))
-            roots.append(t);
-        else
+        if (!parent.isEmpty())
             kids[parent].append(t);
     }
-    std::sort(roots.begin(), roots.end(), [](const QVariantMap &a, const QVariantMap &b) {
-        const bool ao = a.value("kind") == "orchestrator", bo = b.value("kind") == "orchestrator";
-        if (ao != bo)
-            return ao;
-        return a.value("created").toLongLong() > b.value("created").toLongLong();
-    });
     QVariantList out;
     std::function<void(const QVariantMap &, int)> walk = [&](const QVariantMap &t, int depth) {
         QVariantMap row = t;
@@ -264,8 +238,8 @@ void Backend::rebuildTree() {
         for (const auto &c : children)
             walk(c, depth + 1);
     };
-    for (const auto &r : roots)
-        walk(r, 0);
+    if (m_threads.contains(m_mainId))
+        walk(m_threads.value(m_mainId).toMap(), 0);
     m_threadModel.update(out);
     emit threadsChanged();
 }
@@ -283,6 +257,9 @@ void Backend::selectProject(const QString &id) {
             m_project = p.toMap();
     m_threads.clear();
     m_threadId.clear();
+    m_mainId.clear();
+    m_mainError.clear();
+    emit mainErrorChanged();
     m_todos.clear();
     m_artifacts.clear();
     m_artifact.clear();
@@ -324,6 +301,7 @@ void Backend::selectThread(const QString &id) {
     m_threadId = id;
     m_chat.clear();
     m_todos.clear();
+    setActivity({});
     if (m_threads.contains(id) && m_threads.value(id).toMap().value("unread").toBool()) {
         QVariantMap t = m_threads.value(id).toMap();
         t.insert("unread", false);
@@ -378,20 +356,47 @@ void Backend::sendMessage(const QString &text) {
     });
 }
 
-void Backend::newChat(const QString &kind, const QString &text) {
+void Backend::openMain() {
     if (m_projectId.isEmpty())
         return;
-    call("POST", "/projects/" + m_projectId + "/threads", QVariantMap{{"kind", kind}, {"text", text}},
-         [this](const QString &err, const QVariant &data) {
-             if (!err.isEmpty()) {
-                 emit toast(err);
-                 return;
-             }
-             const QVariantMap t = data.toMap();
-             m_threads.insert(t.value("id").toString(), t);
-             rebuildTree();
-             selectThread(t.value("id").toString());
-         });
+    const QString pid = m_projectId;
+    call("POST", "/projects/" + pid + "/main", {}, [this, pid](const QString &err, const QVariant &data) {
+        if (pid != m_projectId)
+            return;
+        if (m_mainError != err) {
+            m_mainError = err;
+            emit mainErrorChanged();
+        }
+        if (!err.isEmpty())
+            return;
+        const QVariantMap t = data.toMap();
+        m_mainId = t.value("id").toString();
+        if (!m_threads.contains(m_mainId))
+            m_threads.insert(m_mainId, t);
+        rebuildTree();
+        selectThread(m_mainId);
+    });
+}
+
+void Backend::loadConnections() {
+    call("GET", "/connections", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_connections = data.toList();
+            emit connectionsChanged();
+        }
+    });
+}
+
+void Backend::connectGitHub() {
+    call("POST", "/connections/github", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty()) {
+            emit toast(err);
+            return;
+        }
+        // Our own setup page on the daemon, which hands over to github.com.
+        QDesktopServices::openUrl(QUrl(data.toMap().value("url").toString()));
+        emit toast(tr("Finish in your browser: create the app, then pick repositories."));
+    });
 }
 
 void Backend::stop(bool tree) {
@@ -660,11 +665,17 @@ void Backend::handleEvent(const QVariantMap &ev) {
         const QVariant secrets = m_project.value("secrets");
         m_project = p;
         m_project.insert("secrets", secrets);
+        bool listChanged = false; // the sidebar re-renders only for a real change
         for (auto &v : m_projects)
-            if (v.toMap().value("id") == p.value("id"))
+            if (v.toMap().value("id") == p.value("id") && v.toMap().value("name") != p.value("name")) {
                 v = p;
+                listChanged = true;
+            }
         emit projectChanged();
-        emit projectsChanged();
+        if (listChanged)
+            emit projectsChanged();
+        if (!m_mainError.isEmpty())
+            openMain(); // e.g. a default model was just chosen
         loadProject();
     } else if (type == "build_log") {
         m_buildLog += p.value("text").toString() + "\n";
@@ -682,6 +693,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
             openArtifact(p.value("id").toString());
     } else if (type == "handoff") {
         loadThreads();
+    } else if (type == "connection") {
+        loadConnections();
     } else if (type == "todo_update" && tid == m_threadId) {
         m_todos = p.value("items").toList();
         emit todosChanged();
@@ -690,6 +703,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
     if (tid.isEmpty())
         return;
     if (tid == m_threadId) {
+        if (type == "tool_progress")
+            setActivity(p.value("title").toString().replace("switchboard_", "").section('\n', 0, 0).left(80));
+        else if (type == "reasoning_delta")
+            setActivity(tr("Thinking"));
+        else if (type == "assistant_delta" || type == "run_finished")
+            setActivity({});
+        else if (type == "status" && p.value("status") != "running")
+            setActivity({});
         if (m_historyLoading)
             m_historyBuffer.append(ev);
         else

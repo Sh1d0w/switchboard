@@ -3,219 +3,193 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Projects, the live tree of chats and helpers, and the way to settings.
+// Projects. Each project is one chat with its agent; while it works, the helpers it starts
+// appear underneath, each with its own chat.
 Rectangle {
     id: side
     color: Ui.sidebar
     signal newProject()
-    signal editProject()
-    signal openProviders()
+    signal openSettings()
     signal openInbox()
+
+    readonly property bool projectBusy: {
+        const rows = backend.threads
+        for (let i = 0; i < rows.length; i++)
+            if (rows[i].status === "running" || rows[i].status === "starting") return true
+        return false
+    }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 12
-        spacing: 10
+        anchors.topMargin: 16
+        spacing: 4
 
         // Brand + connection
         RowLayout {
             Layout.fillWidth: true
-            spacing: 8
+            Layout.bottomMargin: 14
+            Layout.leftMargin: 4
+            spacing: 10
             Rectangle {
-                width: 22; height: 22; radius: Math.max(Ui.smallRadius, 5)
-                color: Ui.accent
-                Text { anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 13; font.bold: true }
+                width: 26; height: 26; radius: Math.max(Ui.smallRadius, 7)
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.15) }
+                    GradientStop { position: 1; color: Ui.accent }
+                }
+                Text { anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 14; font.bold: true }
             }
             Text { text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
             Rectangle {
-                width: 7; height: 7; radius: 3.5
+                width: 8; height: 8; radius: 4
                 color: backend.connected ? Ui.ok : Ui.bad
                 Behavior on color { ColorAnimation { duration: Ui.normal } }
                 HoverHandler { id: connHover }
                 ToolTip.visible: connHover.hovered
-                ToolTip.text: backend.connected ? qsTr("Connected") : backend.error || qsTr("Connecting…")
+                ToolTip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
             }
-        }
-
-        // Project switcher
-        Rectangle {
-            id: projBtn
-            Layout.fillWidth: true
-            implicitHeight: 38
-            radius: Ui.radius
-            color: projHover.hovered || projMenu.visible ? Ui.selection : Ui.surface
-            border.color: Ui.line
-            Behavior on color { ColorAnimation { duration: Ui.fast } }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 8
-                Text {
-                    Layout.fillWidth: true
-                    text: backend.project.name || qsTr("Choose a project")
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    elide: Text.ElideRight
-                }
-                Text { text: "⌄"; color: Ui.muted; font.pixelSize: 14 }
-            }
-            HoverHandler { id: projHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: projMenu.open() }
-
-            Popup {
-                id: projMenu
-                y: projBtn.height + 4
-                width: projBtn.width
-                padding: 6
-                Material.roundedScale: theme.radius
-                enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic } }
-                exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
-                background: Rectangle { color: Ui.raised; radius: Ui.radius; border.color: Ui.line }
-                contentItem: ColumnLayout {
-                    spacing: 2
-                    Repeater {
-                        model: backend.projects
-                        delegate: Rectangle {
-                            required property var modelData
-                            Layout.fillWidth: true
-                            implicitHeight: 32
-                            radius: Ui.smallRadius
-                            color: rowHover.hovered ? Ui.selection : "transparent"
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                x: 10
-                                text: modelData.name
-                                color: modelData.id === backend.projectId ? Ui.accent : Ui.text
-                                font.pixelSize: Ui.fontBody
-                            }
-                            HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: { backend.selectProject(modelData.id); projMenu.close() } }
-                        }
-                    }
-                    Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: backend.projects.length > 0 }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 32
-                        radius: Ui.smallRadius
-                        color: newHover.hovered ? Ui.selection : "transparent"
-                        Text { anchors.verticalCenter: parent.verticalCenter; x: 10; text: qsTr("+ New project…"); color: Ui.accent; font.pixelSize: Ui.fontBody }
-                        HoverHandler { id: newHover; cursorShape: Qt.PointingHandCursor }
-                        TapHandler { onTapped: { projMenu.close(); side.newProject() } }
-                    }
-                }
-            }
-        }
-
-        // New chat actions
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 6
-            visible: backend.projectId !== ""
-            PrimaryButton { Layout.fillWidth: true; text: qsTr("New chat"); quiet: true; onClicked: backend.newChat("chat", "") }
-            PrimaryButton { Layout.fillWidth: true; text: qsTr("Orchestrator"); quiet: true; onClicked: backend.newChat("orchestrator", "") }
         }
 
         Text {
-            text: qsTr("CHATS")
+            text: qsTr("PROJECTS")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall
-            font.letterSpacing: 1.2
-            visible: tree.count > 0
-            Layout.topMargin: 4
+            font.pixelSize: Ui.fontSmall - 1
+            font.letterSpacing: 1.4
+            font.weight: Font.DemiBold
+            Layout.leftMargin: 8
+            Layout.bottomMargin: 4
         }
 
-        // Thread tree
         ListView {
-            id: tree
+            id: projects
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            spacing: 1
-            model: backend.threadModel
+            spacing: 2
+            model: backend.projects
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            add: Transition {
-                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal }
-                NumberAnimation { property: "x"; from: -12; duration: Ui.normal; easing.type: Easing.OutCubic }
-            }
-            displaced: Transition { NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
 
-            delegate: Item {
-                id: row
-                required property string threadId
-                required property string title
-                required property string role
-                required property string kind
-                required property string status
-                required property string modelId
-                required property int depth
-                required property bool unread
-                readonly property bool selected: threadId === backend.threadId
-                width: tree.width
-                height: 34
+            delegate: Column {
+                id: proj
+                required property var modelData
+                readonly property bool current: modelData.id === backend.projectId
+                readonly property bool onMain: current && backend.thread.kind === "orchestrator"
+                width: projects.width
+                spacing: 1
+
                 Rectangle {
-                    anchors.fill: parent
-                    radius: Ui.smallRadius
-                    color: row.selected ? Ui.selection : rowHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55) : "transparent"
+                    width: parent.width
+                    height: 40
+                    radius: Math.max(Ui.smallRadius, 6)
+                    color: proj.onMain ? Ui.selection : rowHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
-                }
-                Rectangle { // selection bar
-                    width: 2
-                    height: row.selected ? 18 : 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Ui.accent
-                    radius: 1
-                    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-                }
-                // tree guide for helpers
-                Rectangle {
-                    visible: row.depth > 0
-                    x: 6 + (row.depth - 1) * 16 + 4
-                    width: 1
-                    anchors.top: parent.top
-                    anchors.bottom: parent.verticalCenter
-                    color: Ui.line
-                }
-                Rectangle {
-                    visible: row.depth > 0
-                    x: 6 + (row.depth - 1) * 16 + 4
-                    width: 8; height: 1
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Ui.line
-                }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10 + row.depth * 16
-                    anchors.rightMargin: 8
-                    spacing: 8
-                    StatusLamp { status: row.status; unread: row.unread }
-                    Text {
-                        Layout.fillWidth: true
-                        text: row.kind === "sub" ? row.role : row.title
-                        color: row.selected ? Ui.strong : Ui.text
-                        font.pixelSize: Ui.fontBody
-                        font.weight: row.kind === "orchestrator" ? Font.DemiBold : Font.Normal
-                        elide: Text.ElideRight
+                    Rectangle {
+                        width: 3; radius: 1.5
+                        height: proj.onMain ? 20 : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 1
+                        color: Ui.accent
+                        Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                     }
-                    Text {
-                        text: (backend.models, backend.modelInfo(row.modelId).name || "")
-                        color: Ui.muted
-                        font.pixelSize: Ui.fontSmall
-                        elide: Text.ElideLeft
-                        Layout.maximumWidth: 90
-                        visible: rowHover.hovered || row.selected
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
+                        spacing: 10
+                        Rectangle { // project monogram
+                            implicitWidth: 22; implicitHeight: 22
+                            radius: Math.max(Ui.smallRadius, 6)
+                            color: proj.current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+                            Behavior on color { ColorAnimation { duration: Ui.normal } }
+                            Text {
+                                anchors.centerIn: parent
+                                text: (proj.modelData.name || "?").charAt(0).toUpperCase()
+                                color: proj.current ? Ui.accent : Ui.text
+                                font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: proj.modelData.name
+                            color: proj.current ? Ui.strong : Ui.text
+                            font.pixelSize: Ui.fontBody
+                            font.weight: proj.current ? Font.DemiBold : Font.Normal
+                            elide: Text.ElideRight
+                        }
+                        StatusLamp { visible: proj.current; status: side.projectBusy ? "running" : "idle" }
+                    }
+                    HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: proj.current ? backend.openMain() : backend.selectProject(proj.modelData.id) }
+                }
+
+                // Helpers of the open project, nested under it.
+                Repeater {
+                    model: proj.current ? backend.threadModel : null
+                    delegate: Item {
+                        id: helper
+                        required property string threadId
+                        required property string role
+                        required property string status
+                        required property int depth
+                        required property bool unread
+                        readonly property bool selected: threadId === backend.threadId
+                        width: proj.width
+                        height: depth > 0 ? 32 : 0
+                        visible: depth > 0
+                        opacity: 0
+                        Component.onCompleted: opacity = 1
+                        Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.leftMargin: 20
+                            radius: Math.max(Ui.smallRadius, 6)
+                            color: helper.selected ? Ui.selection : hHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        }
+                        Rectangle { x: 23; width: 1; height: parent.height; color: Ui.line }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 20 + 12 + (helper.depth - 1) * 14
+                            anchors.rightMargin: 10
+                            spacing: 8
+                            StatusLamp { status: helper.status; unread: helper.unread }
+                            Text {
+                                Layout.fillWidth: true
+                                text: helper.role
+                                color: helper.selected ? Ui.strong : Ui.text
+                                font.pixelSize: Ui.fontSmall + 1
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: ({ running: qsTr("working"), starting: qsTr("starting"), done: qsTr("done"), stopped: qsTr("stopped"), error: qsTr("error") })[helper.status] || ""
+                                color: helper.status === "done" ? Ui.ok : helper.status === "error" ? Ui.bad : Ui.muted
+                                font.pixelSize: Ui.fontSmall - 1
+                            }
+                        }
+                        HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: backend.selectThread(helper.threadId) }
                     }
                 }
-                HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: backend.selectThread(row.threadId) }
             }
         }
 
         // Footer
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; Layout.topMargin: 6 }
         RowLayout {
             Layout.fillWidth: true
+            Layout.topMargin: 4
             spacing: 2
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 32
+                radius: Math.max(Ui.smallRadius, 6)
+                color: npHover.hovered ? Ui.selection : "transparent"
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Text { anchors.verticalCenter: parent.verticalCenter; x: 10; text: qsTr("＋  New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: side.newProject() }
+            }
             IconButton {
                 glyph: "✉"; tip: qsTr("Inbox (Ctrl+I)"); onClicked: side.openInbox()
                 Rectangle {
@@ -227,10 +201,7 @@ Rectangle {
                     Text { anchors.centerIn: parent; text: backend.inbox.length; color: "white"; font.pixelSize: 9; font.bold: true }
                 }
             }
-            IconButton { glyph: "◎"; tip: qsTr("Model providers"); onClicked: side.openProviders() }
-            IconButton { glyph: "⚙"; tip: qsTr("Project settings"); visible: backend.projectId !== ""; onClicked: side.editProject() }
-            Item { Layout.fillWidth: true }
-            Text { text: "?"; color: Ui.muted; font.pixelSize: Ui.fontSmall; rightPadding: 4 }
+            IconButton { glyph: "⚙"; tip: qsTr("Settings: models and Git (Ctrl+Shift+S)"); onClicked: side.openSettings() }
         }
     }
 }

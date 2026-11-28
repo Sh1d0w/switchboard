@@ -30,10 +30,10 @@ Rectangle {
             Repeater {
                 model: [
                     ["Enter", qsTr("Send message")], ["Shift+Enter", qsTr("New line")],
-                    ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New chat")],
-                    ["Ctrl+Shift+N", qsTr("New orchestrator")], ["Ctrl+.", qsTr("Stop this chat")],
-                    ["Ctrl+Shift+.", qsTr("Stop chat and its helpers")], ["Ctrl+I", qsTr("Inbox")],
-                    ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")], ["Ctrl+,", qsTr("Project settings")],
+                    ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New project")],
+                    ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+.", qsTr("Stop chat and its helpers")],
+                    ["Ctrl+I", qsTr("Inbox")], ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")],
+                    ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
                     ["Esc", qsTr("Close panel or dialog")], ["F1", qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
                 ]
                 delegate: RowLayout {
