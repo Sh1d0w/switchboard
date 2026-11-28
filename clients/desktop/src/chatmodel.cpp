@@ -427,6 +427,23 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         return true;
     }
+    if (type == "interjected") { // (live only) the busy agent got your messages with a tool result:
+        // your newest bubbles not marked yet say so, in both views (other agents' messages have
+        // rows of their own); no row of its own, so a run of steps stays one line
+        int mine = 0;
+        for (const auto &k : p.value("kinds").toList())
+            mine += k.toString() == "user";
+        bool marked = false;
+        for (int r = m_items.size() - 1; r >= 0 && mine > 0; --r) {
+            if (m_items[r].kind != "user" || m_items[r].meta.value("delivered").toBool())
+                continue;
+            m_items[r].meta.insert("delivered", true);
+            update(r, live);
+            --mine;
+            marked = true;
+        }
+        return marked;
+    }
     Item it;
     it.ts = ts;
     if (type == "user_message") {
@@ -434,8 +451,16 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("text");
         if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
             it.meta = QVariantMap{{"attachments", p.value("attachments")}};
+        for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
+            if (p.contains(k))
+                it.meta.insert(k, p.value(k));
         if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
             it.meta.insert("skill", text("skill"));
+    } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
+        it.kind = "reviewreply";
+        it.key = text("reply");
+        it.text = text("text");
+        it.meta = p;
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");
@@ -589,6 +614,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const int secs = p.value("retry_after").toInt();
         it.title = secs > 0 ? tr("%1 is limiting requests; retrying in %2 s").arg(text("provider")).arg(secs)
                             : tr("%1 is limiting requests; retrying").arg(text("provider"));
+        it.meta = {{"icon", "warning"}};
+    } else if (type == "warning") { // e.g. a remote couldn't be fetched: it works from older commits
+        it.kind = "system";
+        it.title = text("message");
         it.meta = {{"icon", "warning"}};
     } else if (type == "placed" && !text("warning").isEmpty()) { // every machine was short of disk or memory
         it.kind = "system";

@@ -57,6 +57,25 @@ func TestHostGuard(t *testing.T) {
 	}
 }
 
+// The GitHub App manifest names only pages this server serves, and switches webhooks off.
+func TestGitHubManifestRoutes(t *testing.T) {
+	const base = "https://box.example.ts.net"
+	h := newTestAPI(t)
+	m := core.GitHubManifest(base)
+	for _, k := range []string{"redirect_url", "setup_url"} {
+		path := strings.TrimPrefix(m[k].(string), base)
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusNotFound || rec.Code == http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: %d, no route serves it", k, path, rec.Code)
+		}
+	}
+	if hook, _ := m["hook_attributes"].(map[string]any); hook["active"] != false || hook["url"] != base {
+		t.Errorf("webhook: %v", hook)
+	}
+}
+
 // The app uploads a new server; it's checked, put in place and the server restarts. Other
 // files, and an upload of another version, are refused.
 func TestServerUpdate(t *testing.T) {

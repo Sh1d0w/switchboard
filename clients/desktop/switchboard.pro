@@ -18,6 +18,7 @@ HEADERS += \
     src/iconprovider.h \
     src/loopbackauth.h \
     src/chatmodel.h \
+    src/diffmodel.h \
     src/markdown.h \
     src/netguard.h \
     src/previewsandbox.h \
@@ -33,6 +34,7 @@ SOURCES += \
     src/iconprovider.cpp \
     src/loopbackauth.cpp \
     src/chatmodel.cpp \
+    src/diffmodel.cpp \
     src/markdown.cpp \
     src/previewsandbox.cpp \
     src/threadmodel.cpp \
