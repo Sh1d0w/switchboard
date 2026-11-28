@@ -270,6 +270,36 @@ private slots:
         QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
     }
 
+    // Settings → Backups before the server has answered (no settings yet): every binding
+    // still gets a value, so the pane loads without warnings ("Unable to assign [undefined]
+    // to bool"), in each of its modes.
+    void backupsPaneLoadsCleanBeforeTheServerAnswers() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        QList<QQmlError> warnings;
+        connect(view.engine(), &QQmlEngine::warnings, this, [&](const QList<QQmlError> &w) { warnings += w; });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/BackupsPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(backend.backup().isEmpty());
+        for (const char *mode : {"setup", "change", "key", "restore", ""}) {
+            view.rootObject()->setProperty("mode", QString(mode));
+            QTest::qWait(50);
+        }
+        QStringList seen;
+        for (const QQmlError &e : warnings)
+            seen << e.toString();
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join("\n")));
+    }
+
     // A file's diff as rows with both line numbers, and the anchors review comments use.
     void diffModelNumbersLinesAndAnchors() {
         DiffModel m;
