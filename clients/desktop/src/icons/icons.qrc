@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/icons">
         <file>activity.svg</file>
+        <file>app-window.svg</file>
         <file>archive-restore.svg</file>
         <file>archive.svg</file>
         <file>arrow-down.svg</file>
@@ -51,11 +52,13 @@
         <file>file.svg</file>
         <file>filter.svg</file>
         <file>flag.svg</file>
+        <file>fold-vertical.svg</file>
         <file>folder-git-2.svg</file>
         <file>folder.svg</file>
         <file>gauge.svg</file>
         <file>git-branch.svg</file>
         <file>git-commit-horizontal.svg</file>
+        <file>git-compare.svg</file>
         <file>git-merge.svg</file>
         <file>git-pull-request.svg</file>
         <file>globe.svg</file>
@@ -118,6 +121,7 @@
         <file>split.svg</file>
         <file>square-terminal.svg</file>
         <file>square.svg</file>
+        <file>star.svg</file>
         <file>sticky-note.svg</file>
         <file>sun.svg</file>
         <file>tag.svg</file>
@@ -131,6 +135,7 @@
         <file>wand-sparkles.svg</file>
         <file>wifi-off.svg</file>
         <file>workflow.svg</file>
+        <file>wrench.svg</file>
         <file>x.svg</file>
         <file>zap.svg</file>
     </qresource>
