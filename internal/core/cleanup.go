@@ -39,7 +39,8 @@ import (
 //     setting's days in the archive: retention.go): all of it, with its helpers: also the
 //     branch, transcript, artifacts it made and the attachments and images (in messages,
 //     media, artifacts, uploads) nothing else refers to. The retention setting only takes
-//     archived chats whose disk was checked and freed, never one holding unsaved work.
+//     archived chats whose disk was checked and freed, never one holding unsaved work or
+//     committed work that isn't in the project base, its parent's branch or upstream yet.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
 //     build files, here and on every machine.
 //
@@ -93,8 +94,8 @@ func RemoveTree(dir, image string) error {
 }
 
 // sweepBudget bounds one sweep (checks can take minutes on machines); what's left waits
-// for the next one.
-const sweepBudget = 3 * time.Minute
+// for the next one, which starts there.
+var sweepBudget = 3 * time.Minute
 
 // sweepFinished frees finished chats' disk here and on machines, each checked first, in the
 // background (one sweep at a time).
@@ -104,21 +105,32 @@ func (e *Engine) sweepFinished() {
 	}
 	go func() {
 		defer e.sweeping.Store(false)
-		threads, err := e.st.Threads("")
-		if err != nil {
-			return
-		}
-		end := time.Now().Add(sweepBudget)
-		for i := range threads {
-			if time.Now().After(end) {
-				break // the rest next time
-			}
-			if finished(&threads[i]) {
-				e.reclaimIfFinished(threads[i].ID)
-			}
-		}
-		e.applyRetention() // archived chats past the retention setting
+		e.sweep()
 	}()
+}
+
+func (e *Engine) sweep() {
+	threads, err := e.st.Threads("")
+	if err != nil {
+		return
+	}
+	end := time.Now().Add(sweepBudget)
+	n := len(threads)
+	start := 0
+	if n > 0 {
+		start = e.sweepFrom % n
+	}
+	for k := 0; k < n; k++ {
+		i := (start + k) % n
+		if k > 0 && time.Now().After(end) {
+			e.sweepFrom = i // the rest next time, from here: no chat waits forever
+			break
+		}
+		if finished(&threads[i]) {
+			e.reclaimIfFinished(threads[i].ID)
+		}
+	}
+	e.applyRetention() // archived chats past the retention setting
 }
 
 // reclaimIfFinished frees a finished chat's disk if, under its start lock, it's still
@@ -180,10 +192,17 @@ func finished(t *store.Thread) bool {
 }
 
 // DeleteChat deletes a chat and its helpers, with everything they made.
+// The project's main chat goes only with its project.
 func (e *Engine) DeleteChat(id string) error {
+	if t, err := e.st.Thread(id); err == nil && t.Kind == "orchestrator" && t.ParentID == "" {
+		return ErrDeleteMain
+	}
 	_, _, err := e.deleteTree(id, nil)
 	return err
 }
+
+// ErrDeleteMain: deleting a project's main chat on its own.
+var ErrDeleteMain = errors.New("the project's main chat can't be deleted on its own: delete the project instead")
 
 // subtree is a chat and all its helpers (theirs too), the chat first.
 func (e *Engine) subtree(t *store.Thread) ([]*store.Thread, error) {
@@ -212,7 +231,25 @@ func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (
 	if err != nil {
 		return nil, "", err
 	}
-	ids := make([]string, len(all))
+	ids, late, skipped, err := e.deleteLocked(id, all, guard)
+	if err != nil || skipped != "" {
+		return nil, skipped, err
+	}
+	// helpers started while this was under way (their parent row is gone now) go too, once
+	// the locks above are released (taking theirs while holding those could deadlock)
+	for _, k := range late {
+		more, _, err := e.deleteTree(k, nil)
+		if err != nil {
+			log.Printf("deleting chat %s: %v", k, err)
+		}
+		ids = append(ids, more...)
+	}
+	return ids, "", nil
+}
+
+// deleteLocked is deleteTree's work under the chats' start locks. The rows go first: if
+// that fails, nothing else has gone (no chat is left without its branch or workspace).
+func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*store.Thread) string) (ids, late []string, skipped string, err error) {
 	unlock := e.lockStarts(all) // nothing starts them again meanwhile
 	defer unlock()
 	if guard != nil {
@@ -223,38 +260,33 @@ func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (
 			}
 		}
 		if len(fresh) == 0 || fresh[0].ID != id {
-			return nil, "it's gone", nil
+			return nil, nil, "it's gone", nil
 		}
 		if why := guard(fresh); why != "" {
-			return nil, why, nil
+			return nil, nil, why, nil
 		}
 		all = fresh
-		ids = ids[:len(all)]
-		t = all[0]
 	}
-	for i, c := range all {
+	for _, c := range all {
 		_ = e.Stop(c.ID, false)
-		e.reclaim(c)
 		e.denyPermissions(c.ID)
-		ids[i] = c.ID
-	}
-	if p, err := e.st.Project(t.ProjectID); err == nil {
-		e.deleteBranches(p, all)
+		ids = append(ids, c.ID)
 	}
 	blobs, err := e.st.DeleteThreads(ids)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
+	}
+	for _, c := range all {
+		e.reclaim(c)
+	}
+	if p, err := e.st.Project(all[0].ProjectID); err == nil {
+		e.deleteBranches(p, all)
 	}
 	e.removeBlobs(blobs)
-	// helpers started while this was under way (their parent row is gone now) go too
 	for _, c := range all {
 		if kids, err := e.st.Children(c.ID); err == nil {
 			for _, k := range kids {
-				more, _, err := e.deleteTree(k.ID, nil)
-				if err != nil {
-					log.Printf("deleting chat %s: %v", k.ID, err)
-				}
-				ids = append(ids, more...)
+				late = append(late, k.ID)
 			}
 		}
 	}
@@ -262,7 +294,7 @@ func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (
 		e.locks.Delete("fallback:" + c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
-	return ids, "", nil
+	return ids, late, "", nil
 }
 
 // DeleteChatLogged and DeleteProjectLogged delete in the background, logging failures.
@@ -329,6 +361,7 @@ func (e *Engine) DeleteProject(id string) error {
 	}
 	e.InvalidateSecrets(id)
 	e.memIndexed.Delete(id)
+	e.forgetProject(id)
 	go pruneImages("switchboard/p-"+id, "")    // all of its images
 	e.machineConns.Range(func(k, _ any) bool { // machines drop their copies
 		if mid := k.(string); e.machineOnline(mid) && mid != store.LocalMachine {
@@ -391,9 +424,13 @@ const deleteRefsScript = `repo="$1"; shift
 cd "/sb/repos/$repo.git" 2>/dev/null || exit 0
 for ref in "$@"; do ` + gitSafe + ` update-ref -d "$ref" 2>/dev/null || true; done`
 
+// removeBlobs removes files whose rows went, unless the same bytes were stored again
+// meanwhile (an upload holds blobMu while its rows and file settle).
 func (e *Engine) removeBlobs(shas []string) {
+	e.blobMu.Lock()
+	defer e.blobMu.Unlock()
 	for _, sha := range shas {
-		if store.ValidBlobSHA(sha) {
+		if _, err := e.st.Blob(sha); store.ValidBlobSHA(sha) && errors.Is(err, store.ErrNotFound) {
 			_ = os.Remove(e.BlobPath(sha))
 		}
 	}
@@ -420,6 +457,7 @@ func (e *Engine) machineGC(machineID string) {
 	for p := range keepProjects {
 		projects = append(projects, p)
 	}
+	e.coldExcept(machineID, keepProjects) // the others' images and copies go there
 	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
 }
 

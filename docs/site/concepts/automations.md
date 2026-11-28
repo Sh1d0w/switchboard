@@ -1,7 +1,9 @@
 ---
 title: Automations
 description: Agents that start on their own on a timetable (hourly, daily, weekly, once, or any cron), as a helper under the coordinator or in a chat of their own.
-order: 8
+order: 15
+sidebar_position: 15
+tags: [concepts, automations]
 ---
 
 # Automations

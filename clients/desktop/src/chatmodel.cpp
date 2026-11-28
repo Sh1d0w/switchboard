@@ -561,6 +561,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = secs > 0 ? tr("%1 is limiting requests; retrying in %2 s").arg(text("provider")).arg(secs)
                             : tr("%1 is limiting requests; retrying").arg(text("provider"));
         it.meta = {{"icon", "warning"}};
+    } else if (type == "placed" && !text("warning").isEmpty()) { // every machine was short of disk or memory
+        it.kind = "system";
+        it.title = text("warning");
+        it.meta = {{"icon", "warning"}};
     } else if (type == "handoff") {
         it.kind = "system";
         it.title = text("reason") == "rate_limited"

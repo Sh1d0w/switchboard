@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, thread_id TEXT NOT NULL,
   type TEXT NOT NULL, payload TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS events_thread ON events(thread_id, id);
+CREATE INDEX IF NOT EXISTS events_thread_type ON events(thread_id, type, id);
 CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
 CREATE TABLE IF NOT EXISTS mailbox(
   id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, from_thread TEXT NOT NULL,
@@ -122,9 +123,13 @@ var migrations = []struct{ add, then string }{
 	// Archived chats a machine held were dropped there without a check before disk states
 	// existed: they count as freed (the sweep checks the rest before freeing them).
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
-		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND status NOT IN ('running','starting') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+	// (that first ran without the status condition: a chat working then wasn't freed. Runs
+	// at every start: cheap, and it only ever has the sweep look again.)
+	{`UPDATE threads SET disk='' WHERE disk='freed' AND status IN ('running','starting') AND done_by=''`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE grants ADD COLUMN user_turn INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE machines ADD COLUMN price REAL NOT NULL DEFAULT 0`, ""},
 	// schedules became automations (automations.go): the defaults keep what a schedule did
 	{`ALTER TABLE schedules ADD COLUMN tz TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE schedules ADD COLUMN repos TEXT NOT NULL DEFAULT '[]'`, ""},
@@ -600,6 +605,24 @@ func (s *Store) DeleteSecret(projectID, name string) error {
 	return err
 }
 
+// SecretNames lists the names of a project's secrets of one scope, sorted (values stay sealed).
+func (s *Store) SecretNames(projectID, scope string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT name FROM secrets WHERE project_id=? AND scope=? ORDER BY name`, projectID, scope)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) Secrets(projectID string) ([]Secret, error) {
 	rows, err := s.db.Query(`SELECT name,value,scope FROM secrets WHERE project_id=? ORDER BY name`, projectID)
 	if err != nil {
@@ -766,6 +789,12 @@ func (s *Store) ResetThreadDisk(id string) error {
 	_, err := s.db.Exec(`UPDATE threads SET done_by='', disk=CASE WHEN disk LIKE 'done:%' OR disk LIKE 'discard:%' THEN disk ELSE '' END
 		WHERE id=? AND (done_by!='' OR disk IN ('kept','freed'))`, id)
 	return err
+}
+
+// ForgetDiskOnTurn: a turn started, so neither unsaved work found earlier ("kept") nor the
+// user's choice to discard what was there ("discard:") still holds.
+func (s *Store) ForgetDiskOnTurn(id string) (bool, error) {
+	return s.updateArchived(`UPDATE threads SET disk='' WHERE id=? AND (disk='kept' OR disk LIKE 'discard:%')`, id)
 }
 
 func (s *Store) updateArchived(q string, args ...any) (bool, error) {

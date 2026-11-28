@@ -176,9 +176,23 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
   downloads the control plane's binary and restarts itself.
-- Placement: a chat starts on the least busy (running ÷ capacity) active, online machine
-  that has all of its project's labels, and stays there (its workspace, uncommitted work and
-  agent session live there). If that machine is offline the chat waits for it (a minute,
+- Placement: a chat starts on the best scored active, online machine that has all of its
+  project's labels, and stays there (its workspace, uncommitted work and agent session live
+  there); running chats are never moved to rebalance. The score (`internal/core/placement.go`)
+  weighs headroom from usage samples taken every 30 s while there's a choice of machines:
+  CPU 0.35 (busy, smoothed, and 1-minute load per core), memory 0.25, disk on Docker's data
+  root 0.10, chats against capacity 0.30; plus 0.10 where the project's current image is
+  built and 0.03 where its repositories are, and up to 0.03 for the cheaper machine (an
+  optional price per hour; unset is free). Machines under 5 GiB disk or 1 GiB memory are
+  skipped, full ones come after ones with room; if every one is short, the least short is
+  used and the chat shows a warning. Chats placed moments ago count against a machine (a
+  chat each, one core and 1 GiB until sampled), so a burst of helpers spreads out. A single
+  candidate is used without reading anything. Each placement's reason is a `placed` event,
+  shown as the chat header's "on <machine>" tooltip. Verified live with two machine agents
+  on this computer (same /proc, so the spread came from chats, pending placements, locality
+  and price): a burst of six went 3/2/1 (the server, which always has the image, took 3),
+  and a later chat went to the machine with the fewest chats, its reason naming that and
+  its lower price; price as a tie-breaker is covered by the unit tests. If that machine is offline the chat waits for it (a minute,
   then says so); it moves only when its machine is drained or removed, or loses the
   project's labels, and then starts from its branch with a hand-off brief (uncommitted work
   stays behind and the old machine deletes its copy).
@@ -356,8 +370,9 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   nothing else uses (in messages, media, artifacts and uploads).
 - **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
   archived chats are deleted this many days after they were archived or last active. Only
-  chats whose workspace was checked and freed go; one holding unsaved work stays and says
-  so once; never the main chat, an active chat or a working one.
+  chats whose workspace was checked and freed go; one holding unsaved work, or committed
+  work that isn't in the project base (`sb/main`), its parent's branch or upstream yet,
+  stays and says so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
