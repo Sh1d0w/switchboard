@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -407,6 +409,10 @@ func HostIdentity(dataDir string) (string, error) {
 	return path, err
 }
 
+// chatCPUs is how many CPUs one chat may use: 4, or all of a smaller machine's (Docker refuses
+// a limit above what the machine has). It runs where the container starts.
+func chatCPUs() string { return strconv.Itoa(min(4, runtime.NumCPU())) }
+
 // containerArgs is the docker run command line of a chat.
 func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
 	return []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
@@ -414,7 +420,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"--label", "switchboard.host=" + host,
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "2048", "--memory", "8g", "--cpus", "4",
+		"--pids-limit", "2048", "--memory", "8g", "--cpus", chatCPUs(),
 		"--env-file", paths.EnvFile,
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
