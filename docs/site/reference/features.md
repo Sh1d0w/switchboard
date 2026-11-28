@@ -470,11 +470,11 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHG-002 · Inline review comments on diffs
 
-- **Status:** `planned` (design only)
-- **Behaviour:** Comment on diff lines in a helper's Changes tab, one at a time or as a batched review; the agent amends and replies per comment with `switchboard_review_reply`; threads stay anchored with open / replied / resolved / outdated states.
-- **Acceptance:** a comment stays attached to its line across new commits, and each thread shows its state.
-- **Desktop:** helper's Changes tab (planned).
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Behaviour:** Comment on a line or a range of lines (one side: new or removed) in a chat's Changes diff; collect drafts into a review with an optional overall message, or send one comment at once. The review reaches the agent as one user message (with the user's push/PR grant) listing each comment's file, lines, code excerpt and text; the agent commits and answers each comment with `switchboard_review_reply`. Sent comments are threads at their lines (open, replied, resolved; outdated when their code changed), which the user resolves, reopens or replies in (the reply goes to the agent). Comments follow their code through git's line map when the branch moves. The coordinator gets a one-line summary, never the code.
+- **Acceptance:** a comment on lines whose code is unchanged stays on that code after commits that add or remove lines above it; a comment whose lines changed shows under "Outdated comments" with its code; drafts survive closing the panel and switching chats; the agent's reply shows in the thread and the chat; each thread shows its state.
+- **API / events / tools:** API: `GET /threads/{id}/review`, `POST /threads/{id}/review/comments`, `PATCH` / `DELETE /threads/{id}/review/comments/{cid}`, `DELETE /threads/{id}/review/comments`, `POST /threads/{id}/review/comments/{cid}/replies`, `POST /threads/{id}/review`, `GET /threads/{id}/changes` (`head`). Events: `user_message` (`review`, `reply_to`), `review_reply`, `review_changed`, `relayed`. Tools: `review_reply`.
+- **Desktop:** side panel → Changes: the line's comment button, drag across line numbers, or C/Enter; the review bar; threads; review cards and file:line chips in the chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (shows reviews and replies in `log`)
 
 
 ---

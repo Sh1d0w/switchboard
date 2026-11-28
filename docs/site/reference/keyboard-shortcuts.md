@@ -39,6 +39,25 @@ them, including the ones that work only in a panel or dialog.
 
 <!-- source: clients/desktop/src/Main.qml:69-95; clients/desktop/src/HelpOverlay.qml:31-41 -->
 
+## In the Changes diff
+
+These act while the diff itself has the focus (click a line), not while you type in a box.
+
+| Keys | Action |
+|---|---|
+| **↑** / **↓** (or **K** / **J**) | Move the line cursor |
+| **Shift+↑** / **Shift+↓** | Select lines from the cursor |
+| **C** or **Enter** | Comment on the line or the selected lines |
+| **N** / **P** | Next / previous comment thread |
+| **Esc** | Clear the selection and the cursor |
+
+In a comment box: **Ctrl+Enter** adds it to your review, **Ctrl+Shift+Enter** sends it now,
+**Esc** cancels (press twice when it has text). In a thread's reply or a draft's edit:
+**Ctrl+Enter** sends or saves, **Esc** closes. In the review's overall message:
+**Ctrl+Enter** sends the review.
+
+<!-- source: clients/desktop/src/DiffView.qml (Keys.onPressed); clients/desktop/src/ReviewComposer.qml; clients/desktop/src/ReviewThread.qml; clients/desktop/src/ReviewBar.qml; clients/desktop/src/HelpOverlay.qml -->
+
 ## In the composer
 
 | Keys | Action |
