@@ -14,7 +14,7 @@ Sheet {
     property int gen: 0         // answers to an earlier opening are dropped
     readonly property bool live: usage !== null && err === ""
     readonly property var u: usage || ({ cpu: { load: [] }, memory: {}, disks: [{ roles: ["system"] }] })
-    Behavior on height { enabled: dlg.opened; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: dlg.visible; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
 
     title: machine ? machine.name : ""
     // (what the machine said when it connected, until it answers: the line stays put)
@@ -55,6 +55,12 @@ Sheet {
     }
     function roleName(r) {
         return r === "system" ? qsTr("System") : r === "docker" ? qsTr("Docker") : r === "data" ? qsTr("Switchboard data") : r
+    }
+    function dockerTiles(d) { // [number, what it counts]; sizes only when Docker reported them
+        const t = [[String(d.chats), qsTr("chats running")], [String(d.containers), qsTr("containers running")],
+                   [String(d.images), d.images_bytes ? qsTr("images, %1").arg(bytes(d.images_bytes)) : qsTr("images")]]
+        if (d.cache_bytes) t.push([bytes(d.cache_bytes), qsTr("build cache")])
+        return t
     }
     function fixed(x, d) { return Number(x || 0).toLocaleString(Qt.locale(), 'f', d) }
 
@@ -191,12 +197,7 @@ Sheet {
         Layout.fillWidth: true
         spacing: 10
         Repeater {
-            model: dlg.usage && dlg.usage.docker ? [
-                [String(dlg.usage.docker.chats), qsTr("chats running")],
-                [String(dlg.usage.docker.containers), qsTr("containers running")],
-                [String(dlg.usage.docker.images), dlg.usage.docker.images_bytes ? qsTr("images, %1").arg(dlg.bytes(dlg.usage.docker.images_bytes)) : qsTr("images")],
-                [dlg.bytes(dlg.usage.docker.cache_bytes), qsTr("build cache")]
-            ] : []
+            model: dlg.usage && dlg.usage.docker ? dlg.dockerTiles(dlg.usage.docker) : []
             Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
