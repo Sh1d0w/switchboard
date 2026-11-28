@@ -391,3 +391,47 @@ func TestOpenRouterConnect(t *testing.T) {
 		t.Error("a malformed code was sent")
 	}
 }
+
+// A pasted OpenRouter key is checked (its model list is public, so it can't tell).
+func TestCheckProviderKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/key" || r.Header.Get("Authorization") != "Bearer sk-or-good" {
+			w.WriteHeader(401)
+			_, _ = io.WriteString(w, `{"error":{"message":"No auth credentials found","code":401}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"label":"x","usage":0,"limit":null}}`)
+	}))
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	if err := CheckProviderKey(ctx, KindOpenRouter, srv.URL+"/api/v1", "sk-or-good"); err != nil {
+		t.Errorf("good key: %v", err)
+	}
+	if err := CheckProviderKey(ctx, KindOpenRouter, srv.URL+"/api/v1", "sk-or-bad"); err == nil || strings.Contains(err.Error(), "sk-or-bad") {
+		t.Errorf("bad key: %v", err)
+	}
+	if err := CheckProviderKey(ctx, KindOpenRouter, "http://127.0.0.1:1/api/v1", "k"); err != nil {
+		t.Errorf("unreachable is not the key's fault: %v", err)
+	}
+	if err := CheckProviderKey(ctx, KindAnthropic, srv.URL+"/v1", "anything"); err != nil {
+		t.Errorf("other kinds aren't checked here: %v", err)
+	}
+}
+
+// OpenRouter reports a limit hit after a stream began as an error event (HTTP 200).
+func TestMeterSeesErrorsInsideStreams(t *testing.T) {
+	stream := `data: {"id":"g","choices":[{"delta":{"content":"Hel"}}]}` + "\n\n" +
+		`data: {"id":"g","error":{"code":429,"message":"Rate limit exceeded","metadata":{"error_type":"rate_limit_exceeded"}},"choices":[{"delta":{},"finish_reason":"error"}]}` + "\n\n"
+	var done bool
+	m := &meter{ReadCloser: io.NopCloser(strings.NewReader(stream)), sse: true, done: func(tokenUsage, timing) { done = true }}
+	_, _ = io.ReadAll(m)
+	if !done || m.errCode != 429 {
+		t.Errorf("errCode %d, done %v", m.errCode, done)
+	}
+	// a model writing about errors is not one
+	m = &meter{ReadCloser: io.NopCloser(strings.NewReader(`data: {"choices":[{"delta":{"content":"{\"error\":{\"code\":429}}"}}]}` + "\n\n")), sse: true, done: func(tokenUsage, timing) {}}
+	_, _ = io.ReadAll(m)
+	if m.errCode != 0 {
+		t.Errorf("model text read as an error: %d", m.errCode)
+	}
+}

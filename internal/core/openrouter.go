@@ -486,6 +486,22 @@ func exchangeOpenRouterCode(ctx context.Context, code, verifier string) (string,
 	return r.Key, nil
 }
 
+// CheckProviderKey asks the vendor whether a pasted key works, for kinds whose model list
+// doesn't need one (OpenRouter's is public, so a wrong key would otherwise look fine until
+// the first chat). Only a refusal is an error: an unreachable vendor isn't the key's fault.
+func CheckProviderKey(ctx context.Context, kind, baseURL, key string) error {
+	if kind != KindOpenRouter || key == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	_, err := providerRequest(ctx, &store.Provider{Kind: kind, BaseURL: baseURL, APIKey: key}, "GET", "/key", nil)
+	if err != nil && (strings.Contains(err.Error(), "HTTP 401") || strings.Contains(err.Error(), "HTTP 403")) {
+		return errors.New("OpenRouter didn't accept this key; check it, or connect the account instead")
+	}
+	return nil
+}
+
 // OpenRouterAccount is what OpenRouter says about the provider's key: its label, what it
 // has spent and its credit limit (USD; nil when unlimited).
 func (e *Engine) OpenRouterAccount(ctx context.Context, providerID string) (map[string]any, error) {

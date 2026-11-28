@@ -419,6 +419,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}
+	outOfCredits := func() { // OpenRouter: 402, before or inside a response
+		if pv.Kind == KindOpenRouter {
+			g.e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " is out of credits for " + m.Name +
+				": add credits on openrouter.ai, or switch this chat to another model."}, false)
+		}
+	}
 	start := time.Now()
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -442,14 +448,19 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == 529:
 				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
-			case resp.StatusCode == http.StatusPaymentRequired && pv.Kind == KindOpenRouter:
-				g.e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " is out of credits for " + m.Name +
-					": add credits on openrouter.ai, or switch this chat to another model."}, false)
+			case resp.StatusCode == http.StatusPaymentRequired:
+				outOfCredits()
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.
 				mt := &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"), t: timing{start: start}, captureText: compaction}
 				mt.done = func(u tokenUsage, tm timing) {
+					switch mt.errCode { // a limit that arrived inside the stream counts like a 429
+					case http.StatusTooManyRequests, 529:
+						g.e.rateLimited(t, pv, "")
+					case http.StatusPaymentRequired:
+						outOfCredits()
+					}
 					u = u.normalise(k)
 					g.e.recordUsage(t, m, u)
 					if compaction {
