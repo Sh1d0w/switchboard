@@ -1019,9 +1019,15 @@ void Backend::answer(const QString &inboxId, const QString &text) {
 
 void Backend::openArtifact(const QString &id, int version) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    call("GET", path, {}, [this](const QString &err, const QVariant &data) {
+    call("GET", path, {}, [this, id](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
-            emit toast(err);
+            if (err == QLatin1String("not found")) { // an old card or link: it was deleted
+                emit toast(tr("This artifact was deleted."));
+                if (m_artifact.value("id") == id)
+                    closeArtifact();
+            } else {
+                emit toast(err);
+            }
             return;
         }
         const QVariantMap prev = m_artifact;
@@ -1139,6 +1145,15 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
 // Links in agent-written text: only web and mail links leave the app, without credentials
 // in them (they disguise where a link goes) and without a prefilled mail.
 bool Backend::openLink(const QString &url) {
+    if (url.startsWith(QLatin1String("artifact:"), Qt::CaseInsensitive)) {
+        const QString id = artifactLinkId(url);
+        if (id.isEmpty()) {
+            emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
+            return false;
+        }
+        openArtifact(id);
+        return true;
+    }
     QUrl u(url);
     const QString scheme = u.scheme().toLower();
     if (!QStringList{"http", "https", "mailto"}.contains(scheme) || !u.userInfo().isEmpty()) {
@@ -1148,6 +1163,13 @@ bool Backend::openLink(const QString &url) {
     if (scheme == "mailto")
         u.setQuery(QString());
     return QDesktopServices::openUrl(u);
+}
+
+// artifact:ar_0123456789 (or artifact://ar_…): only an id of the server's own form.
+QString Backend::artifactLinkId(const QString &url) {
+    static const QRegularExpression re(QStringLiteral("^artifact:(?://)?(ar_[0-9a-f]{10})/?$"), QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(url.trimmed());
+    return m.hasMatch() ? m.captured(1).toLower() : QString();
 }
 
 QVariantMap Backend::modelInfo(const QString &modelId) const {
@@ -1337,7 +1359,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
-    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact")) {
+    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
         // another project's build or artifacts: nothing on screen to update
     } else if (type == "build_log") {
         m_buildLog += p.value("text").toString() + "\n";
@@ -1353,6 +1375,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
+    } else if (type == "artifacts_deleted") {
+        loadArtifacts();
+        if (p.value("ids").toList().contains(m_artifact.value("id")))
+            closeArtifact();
     } else if (type == "memory_write") {
         emit memoryChanged();
     } else if (type == "handoff") {
