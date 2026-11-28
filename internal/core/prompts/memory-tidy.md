@@ -23,27 +23,41 @@ and where, and `update_to` (optional) is the line as you'd reword it, with today
 user picks Keep, Update or Remove and Switchboard applies it; you won't hear back, so don't
 wait. Ask about each rule at most once.
 
+### Facts are updated, never dropped
+
+Every other entry in `MEMORY.md` (under `## Facts`, or outside any section) is a fact.
+Switchboard refuses any change that loses one. A fact may go only when:
+
+- a line saying the same thing stays (that's how duplicates are merged);
+- it's replaced, in the same edit, by a corrected version of the same fact (one new line for
+  one old line; one new line for several only when they all said the same thing); or
+- it moved, in full, to a note you wrote in this tidy, with a pointer to that note left in
+  its place.
+
+Never fold different facts into one line, and never just delete one. A fact that's wrong
+and has nothing to correct it to stays as it is: mention it in your report.
+
 ### Steps
 
 1. **Read everything.** `switchboard_memory_list`, then `switchboard_memory_read` for
    `MEMORY.md` and every notes file.
-2. **Merge duplicate facts.** Lines under `## Facts` (or any section other than `## Rules`)
-   that say the same thing (reworded, reordered, or one repeating part of another) become one
-   line: keep the newest information and the latest date. With `memory_edit`, first remove
-   all but one of them (`old`: the line exactly; `new`: empty), then replace the one left with
-   the merged line.
+2. **Merge duplicate facts.** Lines that say the same thing (reworded, reordered, or one
+   repeating part of another) become one: first remove all but one of them, one at a time
+   (`old`: the line exactly; `new`: empty: allowed because a line saying the same stays),
+   then replace the one left with the merged line (newest information, latest date).
 3. **Check the facts.** For every fact you can check, look in the repositories under `/work`
    (you are on the project's base, `sb/main`): build and test commands against the Makefile,
    `package.json`, `go.mod`, CI files and scripts (run a command when it's quick and
-   harmless); paths with `ls`; versions in the files that pin them. A fact that's wrong is
-   corrected to what the repository says, or removed if nothing replaces it. The reason cites
-   the evidence, e.g. "tidy: the Makefile has no `build` target; the build is `make app`".
-   Leave facts you can't check as they are.
-4. **Keep `MEMORY.md` lean.** A fact longer than about two lines moves to `notes/<topic>.md`
-   (a new note with `memory_write`, or added to an existing one with `memory_edit`) and leaves
-   one line under `## Facts`: the gist and `(details: notes/<topic>.md)`. Rules never move. A
-   notes file nothing in memory points to: if it still holds something true and useful, add a
-   pointer line for it under `## Facts`; otherwise delete it with `memory_delete`.
+   harmless); paths with `ls`; versions in the files that pin them. Correct a wrong fact in
+   place: `memory_edit` with `old` the fact's line and `new` the corrected line, in one call.
+   The reason cites the evidence, e.g. "tidy: the Makefile has no `build` target; the build
+   is `make app`". Leave facts you can't check as they are.
+4. **Keep `MEMORY.md` lean.** A fact longer than about two lines moves to `notes/<topic>.md`:
+   first write the note with the fact's full text in it (`memory_write` for a new note,
+   `memory_edit` to add to one), then replace the fact's line with one line: the gist and
+   `(details: notes/<topic>.md)`. Rules never move. A notes file nothing in memory points to:
+   if it still holds something true and useful, add a pointer line for it under `## Facts`;
+   otherwise delete it with `memory_delete`.
 5. Don't add new facts of your own.
 
 ### Finish

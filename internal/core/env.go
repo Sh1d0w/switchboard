@@ -568,7 +568,7 @@ func (e *Engine) agentMemoryChange(projectID, threadID, rel, reason string, forc
 		return err
 	}
 	if threadID != "" {
-		if err := e.checkMemoryWrite(tidy, projectID, rel, cur, next, existed, force); err != nil {
+		if err := e.checkMemoryWrite(tidy, projectID, threadID, rel, cur, next, existed, force); err != nil {
 			return err
 		}
 	}

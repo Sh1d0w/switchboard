@@ -260,7 +260,10 @@ line break with it. See [Memory hygiene](../concepts/memory-hygiene.md).
 A memory tidy (role `memory`) has only `report`, the memory tools above, and two of its own;
 other tools, and messages from agents, are refused. Whatever it asks, the server refuses a
 write that drops, changes or adds a line under `## Rules` in `MEMORY.md`, removes that
-heading, or grows the file by more than a tenth (256 bytes for a small one).
+heading, or grows the file by more than a tenth (256 bytes for a small one); and one that
+drops a fact or folds different facts into one (a fact may go only when a line saying the
+same stays, a corrected version replaces it in the same edit, or it moved in full to a note
+the tidy wrote, with a pointer left).
 
 - **`switchboard_memory_delete`** (`path`, `reason`): deletes a notes file (not `MEMORY.md`).
 - **`switchboard_ask_user`** (`rule`, `found`, optional `update_to`): asks the user about one
