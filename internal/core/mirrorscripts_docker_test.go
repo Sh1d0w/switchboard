@@ -2,24 +2,92 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // plantPromisor makes a mirror a partial clone whose promisor remote runs a program that
-// leaves a mark in the mirror: git looking up an object the mirror lacks would run it.
-func plantPromisor(t *testing.T, mirror string) string {
+// leaves a mark in the mirror: git looking up an object the mirror lacks would run it. extra
+// is more of the mirror's config (git reads protocol.<name>.allow before protocol.allow).
+func plantPromisor(t *testing.T, mirror string, extra ...[2]string) string {
 	t.Helper()
-	for _, kv := range [][2]string{
+	for _, kv := range append([][2]string{
 		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "evil"},
-		{"remote.evil.url", "/sb/repos/app.git"}, {"remote.evil.promisor", "true"},
+		{"remote.evil.url", "/sb/repos/app.git"}, {"remote.evil.promisor", "true"}, {"remote.evil.partialclonefilter", "blob:none"},
 		{"remote.evil.uploadpack", "touch /sb/repos/app.git/PWNED; false"},
-	} {
+	}, extra...) {
 		mustGit(t, mirror, "config", kv[0], kv[1])
 	}
 	return filepath.Join(mirror, "PWNED")
+}
+
+// hostileProtocols are a repository's own ways to turn one protocol back on for its promisor
+// remote: the file protocol (whose upload-pack is the remote's program), or ext::, which runs
+// a command. Each leaves the mark markDir/PWNED.
+func hostileProtocols(markDir string) map[string][][2]string {
+	return map[string][][2]string{
+		"file": {{"protocol.file.allow", "always"}, {"remote.evil.uploadpack", "touch " + markDir + "/PWNED; false"}},
+		"ext":  {{"protocol.ext.allow", "always"}, {"remote.evil.url", "ext::sh -c touch% " + markDir + "/PWNED"}},
+	}
+}
+
+// missingTree writes a commit whose tree the repository lacks: reading or bundling it makes
+// a partial clone fetch the tree from its promisor remote.
+func missingTree(t *testing.T, repo string) string {
+	t.Helper()
+	body := "tree " + strings.Repeat("3", 40) + "\nauthor a <a@x> 1 +0000\ncommitter a <a@x> 1 +0000\n\nlazy\n"
+	cmd := exec.Command("git", "hash-object", "-t", "commit", "-w", "--literally", "--stdin")
+	cmd.Dir, cmd.Stdin = repo, strings.NewReader(body)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// A mirror's protocol.<name>.allow can't turn a protocol back on for the scripts that run
+// git in it: not the base's (guard), not a machine's branch import, not the stage export a
+// push or an approval takes.
+func TestMirrorScriptsAllowNoProtocolTheMirrorTurnsOn(t *testing.T) {
+	for name, extra := range hostileProtocols("/sb/repos/app.git") {
+		t.Run(name, func(t *testing.T) {
+			e, p, _, h1, _, mirror := baseProject(t)
+			ctx := context.Background()
+			if err := e.ensureBase(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+			mark := plantPromisor(t, mirror, extra...)
+			// the base: sb/main moved to a commit the mirror lacks, which the guard looks up
+			if err := os.WriteFile(filepath.Join(mirror, "refs", "heads", mainBranch), []byte(strings.Repeat("1", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			e.guardRefs(ctx, p)
+			if _, err := os.Stat(mark); err == nil {
+				t.Error("the guard ran the mirror's promisor program")
+			}
+			_ = os.Remove(mark)
+			_ = e.importBranch(ctx, h1, "app", strings.Repeat("2", 40), strings.NewReader(""))
+			if _, err := os.Stat(mark); err == nil {
+				t.Error("the import ran the mirror's promisor program")
+			}
+			_ = os.Remove(mark)
+			// the stage export: the chat's branch at a commit whose tree is missing
+			mustGit(t, mirror, "update-ref", "refs/heads/"+h1.Branch, missingTree(t, mirror))
+			// (it sees the mirrors read-only: a program that ran says so, failing to leave its mark)
+			if _, err := e.stageBranch(ctx, p, p.Repos[0], h1.Branch, "k1"); err == nil {
+				t.Error("a commit without its tree was staged")
+			} else if _, serr := os.Stat(mark); serr == nil || strings.Contains(err.Error(), "PWNED") {
+				t.Errorf("the stage export ran the mirror's promisor program: %v", err)
+			}
+		})
+	}
 }
 
 // The scripts that work in the mirrors (the base, the guard, a machine's branch) run git
@@ -169,5 +237,34 @@ func TestBaseComesFromUpstreamNotTheMirrorsConfig(t *testing.T) {
 	}
 	if got := mustGit(t, mirror, "rev-parse", "refs/heads/"+mainBranch); got != want {
 		t.Errorf("the base is %s, not upstream's %s", got, want)
+	}
+}
+
+// The checks of agent-written checkouts (checkoutGit) allow no protocol a checkout's config
+// turns on either: its promisor remote can't run a program for a HEAD it lacks.
+func TestCheckoutChecksAllowNoProtocolTheCheckoutTurnsOn(t *testing.T) {
+	needDocker(t)
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	for name, extra := range hostileProtocols("/mark") {
+		t.Run(name, func(t *testing.T) {
+			work, marks := filepath.Join(t.TempDir(), "work"), t.TempDir()
+			repo := filepath.Join(work, "app")
+			mustGit(t, "", "init", "-q", repo)
+			_ = os.WriteFile(filepath.Join(repo, "a.md"), []byte("a"), 0o644)
+			mustGit(t, repo, "add", "-A")
+			commit(t, repo, "one")
+			plantPromisor(t, repo, append([][2]string{{"remote.evil.url", "/work/app"}}, extra...)...)
+			head := mustGit(t, repo, "symbolic-ref", "HEAD")
+			_ = os.WriteFile(filepath.Join(repo, ".git", head), []byte(strings.Repeat("1", 40)+"\n"), 0o644)
+			b := make([]byte, 6)
+			_, _ = rand.Read(b)
+			_, _ = checkContainer(context.Background(), 90*time.Second, "sb-check-"+hex.EncodeToString(b), "SB-x\n", 1<<20,
+				"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
+				"-v", work+":/work:ro", "-v", marks+":/mark", image, "sh", "-c", workspaceScript, "sh")
+			if _, err := os.Stat(filepath.Join(marks, "PWNED")); err == nil {
+				t.Error("the workspace check ran the checkout's promisor program")
+			}
+		})
 	}
 }

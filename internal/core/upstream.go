@@ -292,7 +292,7 @@ if ! $G bundle create /out/branch.bundle --stdin < /tmp/revs 2>/tmp/err; then
 fi`
 	args := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
-		"--label", "switchboard=1", "-e", "HOME=/tmp",
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1",
 		"-v", e.reposDir(p.ID) + ":/sb/repos:ro", "-v", out + ":/out",
 		image, "sh", "-c", script, "sh", r.Name, "refs/heads/" + branch}
 	args = append(args, known...)
