@@ -13,12 +13,14 @@
 class ChatModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    // The newest row is an open run of the agent's steps (the row itself shows the activity).
+    Q_PROPERTY(bool tailWorking READ tailWorking NOTIFY tailWorkingChanged)
 
 public:
     enum Role { KindRole = Qt::UserRole + 1, TextRole, TitleRole, StatusRole, DetailRole, StreamingRole, TimeRole, MetaRole, FreshRole };
 
     struct Item {
-        QString kind;   // user | assistant | reasoning | tool | agent | system | media | artifact | question | error
+        QString kind;   // user | assistant | reasoning | tool | work | helper | agent | system | media | artifact | question | error
         QString key;    // message id or tool call id, for in-place updates
         QString text;
         QString title;
@@ -28,6 +30,7 @@ public:
         qint64 arrived = 0; // ms since epoch when it arrived live; 0 = loaded from history
         qint64 ts = 0;
         QVariantMap meta;
+        QStringList aliases; // a work row's other index keys ("tool:<id>", "reasoning:<id>")
     };
 
     explicit ChatModel(QObject *parent = nullptr);
@@ -47,14 +50,35 @@ public:
     // Applies batched streaming updates now (tests; normally a ~30 fps timer).
     void flushPending();
 
+    // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
+    // run of steps, showing what it is doing now and, once done, a summary. Off, every
+    // call and thought gets its own row (the debug view). Takes effect on the next load().
+    void setTidy(bool tidy) { m_tidy = tidy; }
+    bool tidy() const { return m_tidy; }
+    bool tailWorking() const { return m_tailWorking; }
+    // The helpers started since the user's last message: (chat id, card status).
+    QList<QPair<QString, QString>> currentHelpers() const;
+
+    // What a tool call does, in words ("Searching the code"), and what it acts on.
+    static QString stage(const QString &kind, const QString &title);
+    static QString subject(const QString &kind, const QString &title);
+
 signals:
     void countChanged();
+    void tailWorkingChanged();
 
 private:
     bool applyInto(const QVariantMap &event, bool live);
     int find(const QString &kind, const QString &key) const;
     void append(Item item, bool live);
     void update(int row, bool live);
+    bool applyWork(const QString &type, const QVariantMap &p, qint64 ts, bool live);
+    int openWorkRow(qint64 ts, bool live);
+    void closeWork(bool live);
+    void reindex();
+    void updateTail();
+    bool m_tidy = true;
+    bool m_tailWorking = false;
 
     QVector<Item> m_items;
     // Compaction summaries: an agent message with one of these texts is shown inside its
