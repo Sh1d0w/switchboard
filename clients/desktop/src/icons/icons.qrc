@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/icons">
         <file>activity.svg</file>
+        <file>text-wrap.svg</file>
         <file>app-window.svg</file>
         <file>archive-restore.svg</file>
         <file>archive.svg</file>
