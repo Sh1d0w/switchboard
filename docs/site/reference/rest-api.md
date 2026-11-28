@@ -683,6 +683,34 @@ The server runs the upload's `version` command to check that it runs on this CPU
 
 <!-- source: internal/api/update.go:20-188 -->
 
+## Web search
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/websearch` | The web search settings and the backend's status |
+| `PUT` | `/api/v1/websearch` | Change the settings |
+| `POST` | `/api/v1/websearch/test` | Run a search (no chat: no rate limit, no cache) |
+| `POST` | `/api/v1/websearch/restart` | Recreate the built-in SearXNG; `{"update": true}` downloads the pinned image again first |
+
+`GET` answers `{mode, url, auth_kind, auth_user, proxy, has_secret, state, healthy, version,
+pinned_version, image, up_to_date, container, engines, last_error, last_error_at}`. `state`
+is `off`, `not_started` (it starts with the first search), `starting`, `running`,
+`unhealthy`, `stopped`, `error` or `external` (your own instance). The password or token is
+never returned, only `has_secret`.
+
+`PUT` takes `{mode, url, auth_kind, auth_user, auth_secret, proxy}` (see
+[Settings → Web search](settings.md#web-search)) and answers the new status. Switching to
+`builtin` starts the instance in the background; switching away removes it.
+
+`POST /websearch/test` takes the tool's parameters (`query`, and optionally `category`,
+`time_range`, `site`, `limit`, `page`) and answers `{results: [{title, url, snippet, engines,
+published}], unresponsive, took_ms, text}`, where `text` is what an agent would read. A
+first search can take a minute while the image downloads.
+
+`POST /websearch/restart` waits until the instance answers (or fails) and answers the status.
+
+<!-- source: internal/api/websearch.go; internal/core/websearch.go (WebSearchStatus, SetWebSearch, TryWebSearch, RestartWebSearch) -->
+
 ## Blobs and presets
 
 | Method | Path | What it does |
