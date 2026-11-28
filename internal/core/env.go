@@ -452,7 +452,7 @@ func (e *Engine) parentBranch(t *store.Thread) string {
 	if err != nil {
 		return ""
 	}
-	if e.leanNow(p) {
+	if e.leanNow(p) || e.isTidy(t) { // (a memory tidy checks facts against the base)
 		return mainBranch
 	}
 	return p.Branch
@@ -524,28 +524,78 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 // MemoryEdit changes one memory file in place under the memory lock, so agents saving at
 // the same time never overwrite each other's entries: old (which must occur exactly once)
 // becomes new, or with old empty, new is appended as a line (creating the file).
+// It isn't checked (agents' edits go through AgentMemoryEdit); the user's answer to a
+// memory tidy's question about a rule is applied with it.
 func (e *Engine) MemoryEdit(projectID, threadID, rel, old, new, reason string) error {
+	return e.AgentMemoryEdit(projectID, threadID, rel, old, new, reason, true)
+}
+
+// AgentMemoryWrite is an agent's memory_write: unless force, it's refused when it adds a
+// near-duplicate of an entry (memdedup.go).
+func (e *Engine) AgentMemoryWrite(projectID, threadID, rel, content, reason string, force bool) error {
+	return e.agentMemoryChange(projectID, threadID, rel, reason, force, func(string) (string, error) { return content, nil })
+}
+
+// AgentMemoryEdit is an agent's memory_edit (see MemoryEdit), checked for duplicates
+// unless force.
+func (e *Engine) AgentMemoryEdit(projectID, threadID, rel, old, new, reason string, force bool) error {
+	return e.agentMemoryChange(projectID, threadID, rel, reason, force, func(cur string) (string, error) {
+		return applyMemoryEdit(rel, cur, old, new)
+	})
+}
+
+func (e *Engine) agentMemoryChange(projectID, threadID, rel, reason string, force bool, change func(cur string) (string, error)) error {
+	read := func() (string, bool, error) {
+		cur, err := e.MemoryRead(projectID, rel)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", false, nil
+		}
+		return cur, err == nil, err
+	}
+	var tidy *tidyRun // a memory tidy: it keeps every rule, force or not
+	if threadID != "" {
+		tidy = e.tidyRunOf(threadID)
+	}
 	l := e.lock("memory:" + projectID)
 	l.Lock()
 	defer l.Unlock()
-	cur, err := e.MemoryRead(projectID, rel)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	cur, existed, err := read()
+	if err != nil {
 		return err
 	}
+	next, err := change(cur)
+	if err != nil {
+		return err
+	}
+	if threadID != "" {
+		if err := e.checkMemoryWrite(tidy, projectID, rel, cur, next, existed, force); err != nil {
+			return err
+		}
+	}
+	return e.memoryWriteLocked(projectID, threadID, rel, next, reason)
+}
+
+// applyMemoryEdit is MemoryEdit's change to a file's text: old (exactly once) becomes new,
+// or with old empty, new is appended as a line.
+func applyMemoryEdit(rel, cur, old, new string) (string, error) {
 	switch n := strings.Count(cur, old); {
 	case old == "":
 		if cur != "" && !strings.HasSuffix(cur, "\n") {
 			cur += "\n"
 		}
-		cur += strings.TrimRight(new, "\n") + "\n"
+		return cur + strings.TrimRight(new, "\n") + "\n", nil
 	case n == 0:
-		return fmt.Errorf("the text to replace isn't in %s (read it again: it may have changed)", rel)
+		return "", fmt.Errorf("the text to replace isn't in %s (read it again: it may have changed)", rel)
 	case n > 1:
-		return fmt.Errorf("the text to replace occurs %d times in %s: include more of the surrounding text", n, rel)
+		return "", fmt.Errorf("the text to replace occurs %d times in %s: include more of the surrounding text", n, rel)
 	default:
-		cur = strings.Replace(cur, old, new, 1)
+		i := strings.Index(cur, old)
+		end := i + len(old)
+		if new == "" && (i == 0 || cur[i-1] == '\n') && strings.HasPrefix(cur[end:], "\n") {
+			end++ // a whole line removed: its line break goes too
+		}
+		return cur[:i] + new + cur[end:], nil
 	}
-	return e.memoryWriteLocked(projectID, threadID, rel, cur, reason)
 }
 
 func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason string) error {
@@ -568,22 +618,41 @@ func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason str
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
 	}
-	author := "user"
-	if threadID != "" {
-		author = "agent " + threadID
-	}
 	if reason == "" {
 		reason = "update " + rel
 	}
-	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author+" <"+strings.ReplaceAll(author, " ", "-")+"@switchboard.local>"); err != nil && !strings.Contains(out, "nothing to commit") {
+	if out, err := git(d, "commit", "-q", "-m", reason, "--author", memAuthor(threadID)); err != nil && !strings.Contains(out, "nothing to commit") {
 		return err
 	}
-	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": author}, false)
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": memBy(threadID)}, false)
+	e.memoryWritten(projectID, threadID)
 	return nil
+}
+
+// memBy is who changed memory, as events say it: "user" or "agent <chat id>".
+func memBy(threadID string) string {
+	if threadID == "" {
+		return "user"
+	}
+	return "agent " + threadID
+}
+
+// memAuthor is a memory commit's author (memoryTidyCommits finds an agent's by it).
+func memAuthor(threadID string) string {
+	if threadID == "" {
+		return "user <user@switchboard.local>"
+	}
+	return "agent " + threadID + " <agent-" + threadID + "@switchboard.local>"
 }
 
 // MemoryDelete removes a memory file (the user's editor); git keeps its history.
 func (e *Engine) MemoryDelete(projectID, rel string) error {
+	return e.memoryDelete(projectID, "", rel, "")
+}
+
+// memoryDelete removes a memory file for the user ("" threadID) or an agent (the memory
+// tidy, which removes notes nothing points to).
+func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	l := e.lock("memory:" + projectID)
 	l.Lock()
 	defer l.Unlock()
@@ -609,10 +678,15 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
 	}
-	if _, err := git(d, "commit", "-q", "-m", "delete "+rel, "--author", "user <user@switchboard.local>"); err != nil {
+	msg := "delete " + rel
+	if reason != "" {
+		msg += ": " + reason
+	}
+	if _, err := git(d, "commit", "-q", "-m", msg, "--author", memAuthor(threadID)); err != nil {
 		return err
 	}
-	e.Emit(projectID, "", "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": "user"}, false)
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": memBy(threadID)}, false)
+	e.memoryWritten(projectID, threadID)
 	return nil
 }
 

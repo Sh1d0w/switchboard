@@ -9,6 +9,7 @@
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
+        <file>MemoryTidyCard.qml</file>
         <file>SkillsEditor.qml</file>
         <file>SkillPicker.qml</file>
         <file>SkillChip.qml</file>
@@ -54,6 +55,10 @@
         <file>Field.qml</file>
         <file>AskCard.qml</file>
         <file>Welcome.qml</file>
+        <file>BackupsPane.qml</file>
+        <file>RestoreFlow.qml</file>
+        <file>StorageFields.qml</file>
+        <file>WelcomeRestore.qml</file>
         <file>SetupProgress.qml</file>
         <file>CheckMark.qml</file>
         <file>Select.qml</file>

@@ -125,6 +125,7 @@ ApplicationWindow {
                 onNewProject: projectDlg.openFor(false)
                 onOpenSettings: settings.openTab(0)
                 onOpenServer: settings.openTab(3)
+                onOpenBackups: settings.openTab(6)
                 onOpenInbox: inbox.open()
                 onOpenAutomations: automations.open()
             }
