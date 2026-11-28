@@ -76,7 +76,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			return
 		}
 		// the chat's to pay, like its own requests
-		e.recordUsage(t, m, used.normalise(kindOf(pv).inputIncludesCached))
+		e.recordUsage(t, m, used.normalise(kindOf(pv)))
 		title := cleanTitle(stripThinking(ans))
 		if len([]rune(title)) < 3 {
 			return

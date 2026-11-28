@@ -442,7 +442,9 @@ Item {
                         Text {
                             width: parent.width
                             textFormat: Text.PlainText
+                            // the model it runs on, and its price per million tokens in/out ("$4/$20/M")
                             text: qsTr("Helper · %1").arg(msg.meta.role || "") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : "")
+                                  + (msg.meta.price ? "  ·  " + String(msg.meta.price).replace(" per M tokens", "/M") : "")
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight

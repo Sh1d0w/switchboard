@@ -39,9 +39,10 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
   sbctl schedule add|list|run|rm …                   (older form of automation)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                        [--network open|restricted|none] [--allow host,*.host,@npm]
   sbctl project list | show <id>
@@ -121,7 +122,16 @@ func run(cmd string, args []string) error {
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
+		resolve := fs.String("resolve", "", "a model name, resolved as spawn_agent does")
 		parse(fs, args)
+		if *resolve != "" {
+			var m map[string]any
+			if err := call("GET", "/models/resolve?q="+url.QueryEscape(*resolve), nil, &m); err != nil {
+				return err
+			}
+			fmt.Println(m["id"])
+			return nil
+		}
 		if *test != "" {
 			fmt.Println("testing", *test, "(tool calls ×3, vision with a known-answer image)…")
 			var m map[string]any
@@ -438,7 +448,7 @@ func providerCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("provider", flag.ExitOnError)
 		key := fs.String("key", "", "")
-		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai or google")
+		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai, google or openrouter")
 		pos := parse(fs, args[1:])
 		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key KEY]"); err != nil {
 			return err
@@ -474,6 +484,18 @@ func providerCmd(args []string) error {
 			return err
 		}
 		return call("DELETE", "/providers/"+args[1], nil, nil)
+	case "enable": // the catalog models an OpenRouter provider offers as models
+		if err := need(args, 2, "provider enable <id> <model>..."); err != nil {
+			return err
+		}
+		var ms []map[string]any
+		if err := call("PUT", "/providers/"+args[1]+"/models", map[string]any{"enabled": args[2:]}, &ms); err != nil {
+			return err
+		}
+		for _, m := range ms {
+			fmt.Printf("  model %v\n", m["id"])
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown provider command %q", args[0])
 }

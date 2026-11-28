@@ -73,6 +73,117 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, ms)
 		return nil
 	})
+	// A new key for a provider (a pasted replacement).
+	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			APIKey string `json:"api_key"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if strings.TrimSpace(req.APIKey) == "" {
+			return fmt.Errorf("an API key is required")
+		}
+		p, err := a.st.Provider(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if err := core.CheckProviderKey(r.Context(), p, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if p, err = a.st.Provider(p.ID); err != nil {
+			return err
+		}
+		models, _ := a.e.RefreshModels(r.Context(), p.ID)
+		writeJSON(w, 200, map[string]any{"provider": p, "models": nonNil(models)})
+		return nil
+	})
+	// A curated provider's whole catalog (OpenRouter), and which of it the user enabled.
+	h("GET /api/v1/providers/{id}/catalog", func(w http.ResponseWriter, r *http.Request) error {
+		cat, err := a.e.Catalog(r.Context(), r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, cat)
+		return nil
+	})
+	h("PUT /api/v1/providers/{id}/models", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Enabled []string `json:"enabled"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		ms, err := a.e.SetEnabledModels(r.Context(), r.PathValue("id"), req.Enabled)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(ms))
+		return nil
+	})
+	h("GET /api/v1/providers/{id}/account", func(w http.ResponseWriter, r *http.Request) error {
+		acc, err := a.e.OpenRouterAccount(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, acc)
+		return nil
+	})
+	// Connecting an OpenRouter account: the app listens on a loopback port of its own and
+	// asks for the sign-in page (the PKCE verifier stays here); the browser brings the
+	// code back to the app, which hands it over with the state to finish.
+	h("POST /api/v1/openrouter/auth", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			CallbackURL string `json:"callback_url"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		u, nonce, callback, err := a.e.StartOpenRouterAuth(req.CallbackURL)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"url": u, "state": nonce, "callback_url": callback})
+		return nil
+	})
+	h("DELETE /api/v1/openrouter/auth/{state}", func(w http.ResponseWriter, r *http.Request) error {
+		a.e.CancelOpenRouterAuth(r.PathValue("state"))
+		return ok(w, nil)
+	})
+	h("POST /api/v1/openrouter/connect", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			State      string `json:"state"`
+			Code       string `json:"code"`
+			ProviderID string `json:"provider_id"` // reconnecting: replace this provider's key
+			Name       string `json:"name"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		p, err := a.e.CompleteOpenRouterAuth(r.Context(), req.State, req.Code, req.ProviderID, req.Name)
+		if err != nil {
+			return err
+		}
+		models, err := a.e.RefreshModels(r.Context(), p.ID)
+		resp := map[string]any{"provider": p, "models": nonNil(models)}
+		if err != nil {
+			resp["warning"] = "connected, but could not list models: " + err.Error()
+		}
+		writeJSON(w, 201, resp)
+		return nil
+	})
+	// What a model name ("opus 5.5") resolves to, by the rules spawn_agent uses.
+	h("GET /api/v1/models/resolve", func(w http.ResponseWriter, r *http.Request) error {
+		m, err := a.e.ResolveModel(r.URL.Query().Get("q"), r.URL.Query().Get("prefer"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, m)
+		return nil
+	})
 	h("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) error {
 		ms, err := a.st.Models()
 		if err != nil {
@@ -712,6 +823,11 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
 	if err != nil {
 		return err
+	}
+	if kind == core.KindOpenRouter { // (a new vendor provider may name its own address; this one can't)
+		if err := core.CheckProviderKey(r.Context(), &store.Provider{Name: req.Name, Kind: kind, BaseURL: base}, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
 	}
 	p, err := a.st.CreateProvider(req.Name, kind, base, strings.TrimSpace(req.APIKey))
 	if err != nil {
