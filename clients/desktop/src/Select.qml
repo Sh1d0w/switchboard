@@ -18,13 +18,14 @@ B.ComboBox {
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
     }
-    indicator: Text {
-        textFormat: Text.PlainText
-        x: c.width - width - 11
-        y: (c.height - height) / 2 - 2
-        text: "⌄"
+    indicator: Icon {
+        x: c.width - width - 10
+        y: (c.height - height) / 2
+        name: "chevron-down"
+        size: 16
         color: hover.hovered || c.popup.visible ? Ui.strong : Ui.muted
-        font.pixelSize: Ui.fontBody
+        rotation: c.popup.visible ? 180 : 0
+        Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
     }
     background: Rectangle {
         radius: Math.max(Ui.smallRadius, 3)

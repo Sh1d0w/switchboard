@@ -139,7 +139,7 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 56; height: 56; radius: Math.max(Ui.radius, 14)
                     color: Ui.accent
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 28; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 28; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText

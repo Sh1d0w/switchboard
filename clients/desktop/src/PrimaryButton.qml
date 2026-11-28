@@ -1,16 +1,20 @@
 import QtQuick
 
 // The one emphasised action on a surface; quiet for secondary ones (outlined), flat for
-// actions repeated in rows (no outline until hovered).
+// actions repeated in rows (no outline until hovered). An icon can lead the label
+// (icon: "plus") or follow it (trailingIcon: "external-link" for links that leave the app).
 Rectangle {
     id: b
     property alias text: label.text
+    property string icon: ""
+    property string trailingIcon: ""
     property bool quiet: false
     property bool flat: false
     property color tone: Ui.accent // the fill of an emphasised button (Ui.bad: destructive)
     property bool busy: false
+    readonly property alias hovered: hover.hovered // (for tooltips on it)
     signal clicked()
-    implicitWidth: label.implicitWidth + 30
+    implicitWidth: content.implicitWidth + 30
     implicitHeight: 34
     radius: Math.max(Ui.smallRadius, 3)
     opacity: enabled ? 1 : 0.45
@@ -21,15 +25,23 @@ Rectangle {
     scale: press.pressed ? 0.97 : 1
     Behavior on color { ColorAnimation { duration: Ui.fast } }
     Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-    Text {
-        textFormat: Text.PlainText
-        id: label
+    readonly property color ink: b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
+    Row {
+        id: content
         anchors.centerIn: parent
-        color: b.quiet ? (b.flat && !hover.hovered ? Ui.text : Ui.strong) : b.tone === Ui.accent ? Ui.accentText : Ui.bg
-        font.pixelSize: Ui.fontBody
-        font.weight: Font.DemiBold
+        spacing: 6
         opacity: b.busy ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+        Icon { visible: b.icon !== ""; name: b.icon; size: 16; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
+        Text {
+            textFormat: Text.PlainText
+            id: label
+            anchors.verticalCenter: parent.verticalCenter
+            color: b.ink
+            font.pixelSize: Ui.fontBody
+            font.weight: Font.DemiBold
+        }
+        Icon { visible: b.trailingIcon !== ""; name: b.trailingIcon; size: 14; color: b.ink; anchors.verticalCenter: parent.verticalCenter }
     }
     Spinner { anchors.centerIn: parent; running: b.busy; size: 14; tint: b.quiet ? Ui.accent : Ui.accentText }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
