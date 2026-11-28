@@ -212,14 +212,17 @@ if [ "${SMOKE_MACHINE:-}" = 1 ]; then
 fi
 
 step "11. Deleting gives the disk back"
+# (deleting runs in the background: give it a minute)
 gone() { ! [ -e "$XDG_DATA_HOME/switchboard/threads/$1" ] && ! [ -e "$WORK/machine/threads/$1" ] && ! docker inspect "sb-$1" >/dev/null 2>&1; }
 "$SB" rm "$C1" >/dev/null 2>&1
+for _ in $(seq 60); do gone "$C1" && break; sleep 1; done
 gone "$C1" && ok "deleted chat: container and workspace gone" || bad "chat cleanup" "$(ls -d "$XDG_DATA_HOME/switchboard/threads/$C1" "$WORK/machine/threads/$C1" 2>/dev/null)"
+for _ in $(seq 30); do inspect "git -C /r/smoke-calc.git show-ref" 2>/dev/null | grep -q "sb/$C1" || break; sleep 1; done
 inspect "git -C /r/smoke-calc.git show-ref" 2>/dev/null | grep -q "sb/$C1" && bad "deleted chat's branch" || ok "deleted chat: branch gone"
 "$SB" project rm "$PP" >/dev/null 2>&1
-for _ in $(seq 20); do [ -z "$(docker images -q "switchboard/p-$PP")" ] && break; sleep 1; done
-! [ -e "$XDG_DATA_HOME/switchboard/projects/$PP" ] && [ -z "$(docker images -q "switchboard/p-$PP")" ] \
-  && ok "deleted project: files and image gone" || bad "project cleanup" "$(ls "$XDG_DATA_HOME/switchboard/projects/$PP" 2>/dev/null | head -3)"
+pgone() { ! [ -e "$XDG_DATA_HOME/switchboard/projects/$PP" ] && [ -z "$(docker images -q "switchboard/p-$PP")" ]; }
+for _ in $(seq 60); do pgone && break; sleep 1; done
+pgone && ok "deleted project: files and image gone" || bad "project cleanup" "$(ls "$XDG_DATA_HOME/switchboard/projects/$PP" 2>/dev/null | head -3)"
 
 printf '\n\033[1mResult: %d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 printf '%s\n' "${RESULTS[@]}" >"$WORK/results.txt"
