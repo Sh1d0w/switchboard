@@ -143,7 +143,7 @@ remote. Whether that happens without asking depends on your
 The **Changes** panel (Ctrl+Shift+D) shows what the open chat committed on its branch, per
 repository and file, compared with the default branch. It updates after each turn.
 
-The diff is read in a throwaway container that sees the project's mirrors read-only, and
+The diff is read in a throwaway container that sees only that repository's mirror and upstream copy, read-only, and
 never runs git in them. The branch is read from the mirror's ref files, as a commit id; a
 branch that is a symbolic ref, or a link, shows "This branch isn't a plain commit;
 Switchboard won't show or push it." (and a push refuses it too), so what you see is what

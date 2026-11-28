@@ -272,6 +272,45 @@ func TestApprovalDiffIsTheStagedCommits(t *testing.T) {
 	}
 }
 
+// A file that becomes a link is one numstat line but two patch sections: each file still
+// shows its own patch (a shift would hide the last file's change), in Changes and on the
+// approval card.
+func TestChangesTypeChangeKeepsEachFilesPatch(t *testing.T) {
+	e, p, th, _ := newRepoProject(t)
+	work := filepath.Join(t.TempDir(), "w")
+	mustGit(t, "", "clone", "-q", "-b", th.Branch, e.mirrorPath(p.ID, "app"), work)
+	_ = os.Remove(filepath.Join(work, "README.md"))
+	_ = os.Symlink("/etc/passwd", filepath.Join(work, "README.md"))
+	_ = os.WriteFile(filepath.Join(work, "feature.txt"), []byte("hello\nevil\n"), 0o644)
+	mustGit(t, work, "add", "-A")
+	mustGit(t, work, "-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "link")
+	mustGit(t, work, "push", "-q", "origin", th.Branch)
+	check := func(what string, files []FileChange) {
+		by := map[string]string{}
+		for _, f := range files {
+			by[f.Path] = f.Patch
+		}
+		if !strings.Contains(by["feature.txt"], "+evil") || strings.Contains(by["feature.txt"], "passwd") ||
+			!strings.Contains(by["README.md"], "+/etc/passwd") || !strings.Contains(by["README.md"], "-# app") {
+			t.Errorf("%s: %+v", what, files)
+		}
+	}
+	got, err := e.Changes(context.Background(), th.ID)
+	if err != nil || len(got) != 1 || got[0].Error != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	check("changes", got[0].Files)
+	if _, err := e.gitAction(context.Background(), th, "push_branch", map[string]string{}); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := e.st.Inbox(true)
+	d, err := e.ApprovalDiff(context.Background(), items[0].ID)
+	if err != nil || d.Error != "" {
+		t.Fatalf("%+v %v", d, err)
+	}
+	check("approval", d.Files)
+}
+
 // A branch that isn't a plain commit id in the mirror's files (a symbolic ref to another
 // branch, a link, a link on its path) is neither shown nor pushed: git would follow it to
 // another branch's commit, which Changes, reading the files, wouldn't show.

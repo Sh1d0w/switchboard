@@ -639,7 +639,8 @@ const unsavedScript = checkoutGit + `
 for c in "$@"; do
   cd "/x/$c" 2>/dev/null || { echo "$c"; continue; }
   neutralize
-  out=$(G status --porcelain 2>/dev/null) || { echo "$c"; continue; }
+  out=$(G status --porcelain --ignore-submodules=all 2>/dev/null) || { echo "$c"; continue; }
+  [ -z "$(submodules)" ] || { echo "$c"; continue; } # (not looked into: see checkoutGit)
   [ -n "$out" ] && { echo "$c"; continue; }
   b=$(G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$c"; continue; }
   G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue

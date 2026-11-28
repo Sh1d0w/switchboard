@@ -240,6 +240,38 @@ func TestBaseComesFromUpstreamNotTheMirrorsConfig(t *testing.T) {
 	}
 }
 
+// A checked-out submodule's own config names filters that neutralize doesn't reach (git
+// would run status inside it): the workspace check leaves it out of status and names it.
+func TestWorkspaceCheckRunsNoSubmoduleFilter(t *testing.T) {
+	needDocker(t)
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	work, marks := filepath.Join(t.TempDir(), "work"), t.TempDir()
+	repo, sub := filepath.Join(work, "app"), filepath.Join(work, "app", "sub")
+	mustGit(t, "", "init", "-q", repo)
+	mustGit(t, "", "init", "-q", sub)
+	_ = os.WriteFile(filepath.Join(sub, "f.txt"), []byte("one\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(sub, ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+	mustGit(t, sub, "add", "-A")
+	commit(t, sub, "sub")
+	_ = os.WriteFile(filepath.Join(repo, "a.md"), []byte("a"), 0o644)
+	mustGit(t, repo, "add", "-A")
+	commit(t, repo, "one")
+	mustGit(t, sub, "config", "filter.evil.clean", "touch /mark/PWNED; cat")
+	_ = os.WriteFile(filepath.Join(sub, "f.txt"), []byte("two\n"), 0o644)
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	out, err := checkContainer(context.Background(), 90*time.Second, "sb-check-"+hex.EncodeToString(b), "SB-x\n", 1<<20,
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
+		"-v", work+":/work:ro", "-v", marks+":/mark", image, "sh", "-c", workspaceScript, "sh")
+	if _, serr := os.Stat(filepath.Join(marks, "PWNED")); serr == nil {
+		t.Error("the workspace check ran the submodule's filter")
+	}
+	if err != nil || !strings.Contains(out, "SB-x file sub: a submodule, not checked") {
+		t.Errorf("the submodule isn't named: %v %q", err, out)
+	}
+}
+
 // The checks of agent-written checkouts (checkoutGit) allow no protocol a checkout's config
 // turns on either: its promisor remote can't run a program for a HEAD it lacks.
 func TestCheckoutChecksAllowNoProtocolTheCheckoutTurnsOn(t *testing.T) {
