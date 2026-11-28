@@ -55,7 +55,7 @@ Popup {
         { key: "title", label: qsTr("Title") }, { key: "size", label: qsTr("Size") }
     ]
 
-    function kindIcon(k) { return ({ plan: "list-checks", markdown: "file-text", code: "code", html: "layout-dashboard", mermaid: "git-branch" })[k] || "file" }
+    function kindIcon(k) { return Ui.artifactIcon(k) }
     function ago(ms) {
         const s = (br.now - ms) / 1000
         if (s < 45) return qsTr("just now")
