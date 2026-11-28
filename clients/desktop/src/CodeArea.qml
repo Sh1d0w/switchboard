@@ -38,6 +38,7 @@ Rectangle {
             onCursorRectangleChanged: flick.ensureVisible(cursorRectangle)
         }
         Text {
+            textFormat: Text.PlainText
             visible: edit.text === "" && !edit.activeFocus
             text: area.placeholder
             color: Ui.muted

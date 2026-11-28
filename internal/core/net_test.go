@@ -15,9 +15,16 @@ func TestPublicAddr(t *testing.T) {
 		"10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false, "127.0.0.1": false,
 		"100.100.100.100": false, "169.254.1.1": false, "0.0.0.0": false, "::1": false,
 		"fd7a:115c:a1e0::1": false, "::ffff:192.168.1.1": false, "224.0.0.1": false,
+		"64:ff9b::a01:203": false, "2002:c0a8:101::1": false, "198.18.0.1": false, "240.0.0.1": false,
 	} {
 		if got := publicAddr(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("publicAddr(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	// this computer's own addresses (a server's public IP, the LAN's global IPv6) never
+	for _, p := range localNets() {
+		if publicAddr(p.Addr()) {
+			t.Errorf("an address of this computer's network (%s) counts as public", p)
 		}
 	}
 }

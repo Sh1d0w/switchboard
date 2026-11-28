@@ -28,6 +28,7 @@ Item {
         border.width: 2
         Behavior on color { ColorAnimation { duration: Ui.normal } }
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: step.state_ === 2 ? "✓" : step.number
             color: step.state_ === 0 ? Ui.muted : Ui.accentText
@@ -43,6 +44,7 @@ Item {
         width: step.width - 44
         spacing: 8
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: 4
             text: step.title
@@ -51,6 +53,7 @@ Item {
             font.weight: Font.DemiBold
         }
         Text {
+            textFormat: Text.PlainText
             visible: step.state_ === 2 && step.summary !== ""
             Layout.fillWidth: true
             text: step.summary

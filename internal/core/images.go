@@ -31,13 +31,20 @@ func (b *ImageBuilder) lock(key string) *sync.Mutex {
 
 // Base builds the base image if needed. Its tag is a hash of the Dockerfile, so editing it
 // makes a new base (and new project images).
-func (b *ImageBuilder) Base(ctx context.Context, logf func(string)) (tag, id string, err error) {
+// BaseTag is the base image's tag ("" when images/ can't be read); it may not be built yet.
+func (b *ImageBuilder) BaseTag() string {
 	df, err := os.ReadFile(filepath.Join(b.ImagesDir, "base", "Dockerfile"))
 	if err != nil {
-		return "", "", err
+		return ""
 	}
 	sum := sha256.Sum256(df)
-	tag = "switchboard/base:" + hex.EncodeToString(sum[:])[:12]
+	return "switchboard/base:" + hex.EncodeToString(sum[:])[:12]
+}
+
+func (b *ImageBuilder) Base(ctx context.Context, logf func(string)) (tag, id string, err error) {
+	if tag = b.BaseTag(); tag == "" {
+		return "", "", fmt.Errorf("images/base/Dockerfile is missing")
+	}
 	if id := imageID(ctx, tag); id != "" {
 		return tag, id, nil
 	}

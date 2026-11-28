@@ -1,9 +1,11 @@
 import QtQuick
 
+// The name of a field or group, in sentence case above it.
 Text {
+    textFormat: Text.PlainText
     color: Ui.muted
-    font.pixelSize: Ui.fontSmall
-    font.letterSpacing: 0.8
-    font.weight: Font.DemiBold
-    topPadding: 6
+    font.pixelSize: Ui.fontSmall + 1
+    font.weight: Font.Medium
+    topPadding: 8
+    bottomPadding: 1
 }

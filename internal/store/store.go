@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE threads ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE projects ADD COLUMN machine_labels TEXT NOT NULL DEFAULT '[]'`, ""},
 	{`ALTER TABLE projects ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE inbox ADD COLUMN ask TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE usage ADD COLUMN cache_write INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
@@ -129,6 +131,11 @@ func Open(path string) (*Store, error) {
 	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
+	}
+	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
+		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {
+			return nil, err
+		}
 	}
 	for _, m := range migrations {
 		if err := migrate(db, m.add, m.then); err != nil {
@@ -1317,9 +1324,13 @@ type Grant struct {
 }
 
 // Grant returns the permission of the thread's current turn.
+// A grant lasts its turn, and two hours at most: the turn's end is reported from inside
+// the container, which a hijacked agent could hold back.
+const grantTTL = 2 * time.Hour
+
 func (s *Store) Grant(threadID string) Grant {
 	var p, r int
-	_ = s.db.QueryRow(`SELECT push,pr FROM grants WHERE thread_id=? AND active=1`, threadID).Scan(&p, &r)
+	_ = s.db.QueryRow(`SELECT push,pr FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r)
 	return Grant{Push: p == 1, PR: r == 1}
 }
 
@@ -1414,11 +1425,13 @@ type InboxItem struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 	ThreadID  string `json:"thread_id"`
-	Kind      string `json:"kind"` // question | permission
+	Kind      string `json:"kind"` // question | approval
 	Body      string `json:"body"`
-	Answer    string `json:"answer"`
-	Created   int64  `json:"created"`
-	Answered  int64  `json:"answered"`
+	// Ask: how a question is answered (Ask as JSON; empty: free text)
+	Ask      json.RawMessage `json:"ask,omitempty"`
+	Answer   string          `json:"answer"`
+	Created  int64           `json:"created"`
+	Answered int64           `json:"answered"`
 }
 
 func (s *Store) PutInbox(it *InboxItem) error {
@@ -1426,16 +1439,22 @@ func (s *Store) PutInbox(it *InboxItem) error {
 	defer s.mu.Unlock()
 	it.ID = NewID("ib_")
 	it.Created = now()
-	_, err := s.db.Exec(`INSERT INTO inbox(id,project_id,thread_id,kind,body,created) VALUES(?,?,?,?,?,?)`, it.ID, it.ProjectID, it.ThreadID, it.Kind, it.Body, it.Created)
+	_, err := s.db.Exec(`INSERT INTO inbox(id,project_id,thread_id,kind,body,created,ask) VALUES(?,?,?,?,?,?,?)`, it.ID, it.ProjectID, it.ThreadID, it.Kind, it.Body, it.Created, string(it.Ask))
 	return err
 }
 
-func (s *Store) AnswerInbox(id, answer string) (*InboxItem, error) {
+// AnswerInbox records the answer to a pending item. check, if given, may refuse or reword
+// the answer before it's recorded.
+func (s *Store) AnswerInbox(id, answer string, check ...func(*InboxItem, string) (string, error)) (*InboxItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var it InboxItem
-	err := s.db.QueryRow(`SELECT id,project_id,thread_id,kind,body,answer,created,answered FROM inbox WHERE id=?`, id).
-		Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered)
+	var ask string
+	err := s.db.QueryRow(`SELECT id,project_id,thread_id,kind,body,answer,created,answered,ask FROM inbox WHERE id=?`, id).
+		Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered, &ask)
+	if ask != "" {
+		it.Ask = json.RawMessage(ask)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -1444,13 +1463,18 @@ func (s *Store) AnswerInbox(id, answer string) (*InboxItem, error) {
 	if it.Answered != 0 {
 		return &it, ErrConflict
 	}
+	for _, c := range check {
+		if answer, err = c(&it, answer); err != nil {
+			return &it, err
+		}
+	}
 	it.Answer, it.Answered = answer, now()
 	_, err = s.db.Exec(`UPDATE inbox SET answer=?, answered=? WHERE id=?`, it.Answer, it.Answered, id)
 	return &it, err
 }
 
 func (s *Store) Inbox(pendingOnly bool) ([]InboxItem, error) {
-	q := `SELECT id,project_id,thread_id,kind,body,answer,created,answered FROM inbox`
+	q := `SELECT id,project_id,thread_id,kind,body,answer,created,answered,ask FROM inbox`
 	if pendingOnly {
 		q += ` WHERE answered=0`
 	}
@@ -1462,8 +1486,12 @@ func (s *Store) Inbox(pendingOnly bool) ([]InboxItem, error) {
 	var out []InboxItem
 	for rows.Next() {
 		var it InboxItem
-		if err := rows.Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered); err != nil {
+		var ask string
+		if err := rows.Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered, &ask); err != nil {
 			return nil, err
+		}
+		if ask != "" {
+			it.Ask = json.RawMessage(ask)
 		}
 		out = append(out, it)
 	}

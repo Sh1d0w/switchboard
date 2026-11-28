@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"switchboard/internal/store"
@@ -24,9 +26,17 @@ func (e *Engine) MachineAPI() http.Handler {
 	auth := func(h handler) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !strings.HasPrefix(tok, "sbm_") {
+				http.Error(w, "unknown machine", http.StatusUnauthorized)
+				return
+			}
 			m, err := e.st.MachineByToken(tok)
-			if tok == "" || !strings.HasPrefix(tok, "sbm_") || err != nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound): // a removed machine's agent stops for good on this
 				http.Error(w, "unknown machine (was it removed from the pool?)", http.StatusUnauthorized)
+				return
+			case err != nil:
+				http.Error(w, "try again", http.StatusServiceUnavailable)
 				return
 			}
 			h(w, r, m)
@@ -59,6 +69,7 @@ func (e *Engine) MachineAPI() http.Handler {
 	mux.HandleFunc("POST /machine/v1/hello", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var req struct {
 			Info store.MachineInfo `json:"info"`
+			Boot string            `json:"boot"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "bad hello", http.StatusBadRequest)
@@ -69,6 +80,7 @@ func (e *Engine) MachineAPI() http.Handler {
 			return
 		}
 		_ = e.st.MachineSeen(m.ID, req.Info)
+		e.conn(m.ID).booted(clip(req.Boot, 64))
 		// The agent (re)started: its chats' network policies may have changed meanwhile.
 		sent := map[string]bool{}
 		for _, id := range e.chatsOn(m.ID) {
@@ -79,7 +91,8 @@ func (e *Engine) MachineAPI() http.Handler {
 				}
 			}
 		}
-		e.Emit("", "", "machines", nil, true)
+		e.machineGC(m.ID) // drop what was deleted or finished while it was away
+		e.machinesChanged()
 		writeJSON(w, 200, map[string]any{"machine_id": m.ID, "name": m.Name})
 	}))
 
@@ -87,12 +100,14 @@ func (e *Engine) MachineAPI() http.Handler {
 	mux.HandleFunc("POST /machine/v1/poll", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var req struct {
 			Running []string `json:"running"`
+			Acked   []string `json:"acked"` // the commands of its last poll's answer
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "bad poll", http.StatusBadRequest)
 			return
 		}
 		c := e.machinePolled(m.ID, req.Running)
+		c.ack(req.Acked)
 		e.reconcileMachine(m, req.Running)
 		deadline := time.NewTimer(pollWait)
 		defer deadline.Stop()
@@ -211,10 +226,31 @@ func (e *Engine) machinePolled(id string, running []string) *machineConn {
 	}
 	c.mu.Unlock()
 	if !wasOnline {
-		e.Emit("", "", "machines", nil, true)
+		e.machinesChanged()
+		go e.wakeChatsOn(id)
 	}
 	return c
 }
+
+// wakeChatsOn starts the chats with waiting messages that waited for their machine.
+func (e *Engine) wakeChatsOn(machineID string) {
+	threads, err := e.st.Threads("")
+	if err != nil {
+		return
+	}
+	for _, t := range threads {
+		if t.MachineID != machineID || e.liveRuntime(t.ID) != nil {
+			continue
+		}
+		if n, _ := e.st.PendingMail(t.ID); n > 0 {
+			go e.ensureRunning(t.ID)
+		}
+	}
+}
+
+// machinesChanged tells the apps to reload the pool (a machine came or went, or its load
+// changed).
+func (e *Engine) machinesChanged() { e.Emit("", "", "machines", nil, true) }
 
 // chatsOn lists the chats live on a machine.
 func (e *Engine) chatsOn(machineID string) []string {
@@ -247,11 +283,16 @@ func (e *Engine) machineHasProject(machineID, projectID string) bool {
 // rather than the call run twice: results are kept for a minute. A call nobody asks about
 // for a minute is cancelled, as is one the machine withdraws (the runner gave up on it).
 
+const maxPendingCalls = 64 // per machine (each chat has a handful: next, events, a tool)
+
 type pendingCall struct {
-	done    chan struct{}
-	rec     *recorder
-	cancel  context.CancelFunc
-	abandon *time.Timer
+	done      chan struct{}
+	rec       *recorder
+	cancel    context.CancelFunc
+	abandon   *time.Timer
+	path      string
+	fetched   atomic.Bool // its result reached the machine
+	withdrawn atomic.Bool // the runner gave up on it
 }
 
 func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Machine, rt *threadRT) {
@@ -269,14 +310,31 @@ func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Ma
 	}
 	key := m.ID + "/" + rt.id + "/" + req.ID
 	if req.Cancel {
-		if v, ok := e.calls.LoadAndDelete(key); ok {
-			v.(*pendingCall).cancel()
+		if v, ok := e.calls.Load(key); ok {
+			pc := v.(*pendingCall)
+			pc.withdrawn.Store(true)
+			pc.cancel()
 		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	v, ok := e.calls.Load(key)
 	if !ok {
+		pending := 0 // a machine's chats make a few calls at a time; a flood is refused
+		e.calls.Range(func(k, v any) bool {
+			if strings.HasPrefix(k.(string), m.ID+"/") {
+				select {
+				case <-v.(*pendingCall).done: // finished (kept a while for its answer)
+				default:
+					pending++
+				}
+			}
+			return pending < maxPendingCalls
+		})
+		if pending >= maxPendingCalls {
+			http.Error(w, "too many calls at once", http.StatusTooManyRequests)
+			return
+		}
 		if !strings.HasPrefix(req.Path, "/") {
 			http.Error(w, "bad call", http.StatusBadRequest)
 			return
@@ -291,7 +349,7 @@ func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Ma
 		if req.ContentType != "" {
 			in.Header.Set("Content-Type", req.ContentType)
 		}
-		pc := &pendingCall{done: make(chan struct{}), rec: &recorder{header: http.Header{}, status: 200}, cancel: cancel}
+		pc := &pendingCall{done: make(chan struct{}), rec: &recorder{header: http.Header{}, status: 200}, cancel: cancel, path: req.Path}
 		pc.abandon = time.AfterFunc(time.Minute, func() {
 			log.Printf("machine %s: call %s %s abandoned", m.ID, req.Method, req.Path)
 			cancel()
@@ -303,9 +361,18 @@ func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Ma
 				rt.ctl.ServeHTTP(pc.rec, in)
 				cancel()
 				close(pc.done)
-				// kept a minute for an answer that got lost on the way
 				pc.abandon.Stop()
-				time.AfterFunc(time.Minute, func() { e.calls.CompareAndDelete(key, pc) })
+				// kept a minute for an answer that got lost on the way (sooner if withdrawn); one
+				// that never reached the runner gives back what it took
+				wait := time.Minute
+				if pc.withdrawn.Load() {
+					wait = 0
+				}
+				time.AfterFunc(wait, func() {
+					if e.calls.CompareAndDelete(key, pc) && !pc.fetched.Load() {
+						e.undeliveredCall(rt, pc)
+					}
+				})
 			}()
 		} else { // the same call arrived twice at once
 			pc.abandon.Stop()
@@ -315,22 +382,48 @@ func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Ma
 	pc := v.(*pendingCall)
 	select {
 	case <-pc.done:
-		pc.rec.mu.Lock()
-		defer pc.rec.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"status": pc.rec.status, "content_type": pc.rec.header.Get("Content-Type"), "body": pc.rec.body.Bytes()})
+		pc.writeResult(w)
 		return
 	default:
 	}
 	pc.abandon.Reset(time.Minute) // still wanted
 	select {
 	case <-pc.done:
-		pc.rec.mu.Lock()
-		defer pc.rec.mu.Unlock()
-		writeJSON(w, 200, map[string]any{"status": pc.rec.status, "content_type": pc.rec.header.Get("Content-Type"), "body": pc.rec.body.Bytes()})
+		pc.writeResult(w)
 	case <-time.After(pollWait):
 		w.WriteHeader(http.StatusAccepted) // ask again
 	case <-r.Context().Done():
 	}
+}
+
+// writeResult hands a finished call's result to the machine (one that fails to arrive is
+// asked for again, by the same id).
+func (pc *pendingCall) writeResult(w http.ResponseWriter) {
+	pc.rec.mu.Lock()
+	defer pc.rec.mu.Unlock()
+	pc.fetched.Store(true)
+	writeJSON(w, 200, map[string]any{"status": pc.rec.status, "content_type": pc.rec.header.Get("Content-Type"), "body": pc.rec.body.Bytes()})
+}
+
+// undeliveredCall gives back what a call took when its answer never reached the runner: a
+// prompt's messages go back to the mailbox, a control command back to the queue.
+func (e *Engine) undeliveredCall(rt *threadRT, pc *pendingCall) {
+	if !strings.HasPrefix(pc.path, "/next") {
+		return
+	}
+	pc.rec.mu.Lock()
+	body := append([]byte(nil), pc.rec.body.Bytes()...)
+	pc.rec.mu.Unlock()
+	var c Command
+	if json.Unmarshal(body, &c) != nil || c.Type == "" {
+		return
+	}
+	if c.Type == "prompt" {
+		_ = e.st.RequeueMail(rt.id)
+		rt.signal()
+		return
+	}
+	rt.push(c)
 }
 
 // recorder keeps a handler's response for a resumable call.

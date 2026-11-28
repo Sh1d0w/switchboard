@@ -104,7 +104,7 @@ merge their branches, run the tests.”*
 1. Type *“Push your branch and open a PR.”* The composer offers **Allow: push / open PR/MR**
    chips — click them to give that permission with this message (words alone never grant).
 2. Expect a “Pushed sb/… to …” card and an “Opened pull request #N” card with links.
-3. Without the chips, ask again: an **approval card** appears in the chat (and the inbox,
+3. Without the chips, ask again: an **approval card** appears in the chat (and under **Needs you** at the bottom of the sidebar,
    Ctrl+I) showing the exact commit; **Approve** publishes exactly that commit.
 4. Anything but the chat's own branch always asks first.
 
@@ -137,7 +137,7 @@ Images show inline (click for full size); videos play in place.
 ## 7b. Ask mode
 
 Project settings → **Commands and edits** → **Ask me first**. From the next chat start,
-every command and file edit the agent wants waits as a card in the chat (and the inbox) with
+every command and file edit the agent wants waits as a card in the chat (and under **Needs you**) with
 the exact command or file: **Allow** or **Deny**. OpenCode sometimes asks twice for one
 command (for example once because it touches files outside the project). Unanswered
 requests are denied after 30 minutes, and when you stop the chat.
@@ -178,6 +178,24 @@ computer on your tailnet:
    with none online the chat says so.
 6. **Remove** the machine while a chat runs there: it shows "removing when idle", takes no
    new chats, and disappears once its chats stop (its token stops working).
+
+## 8c2. Questions with choices
+
+Ask a chat: "Before you start, ask me which database to use (PostgreSQL, SQLite or in-memory),
+which extras I want (tests, load test, docs), and whether to delete the old table." It asks
+with cards: click an option to answer one, tick several and **Send**, or **Yes/No**;
+**Something else…** answers in your own words. The same cards appear under **Needs you**, and
+an answered card keeps your choice highlighted.
+
+## 8d. Disk space
+
+1. Note `du -sh ~/.local/share/switchboard/threads`. Archive a chat that did some work and
+   wait 10 minutes: its folder under `threads/` is gone (and on its machine); reopening it and
+   sending a message starts it again from its branch.
+2. Hover the archived chat → **×**, click again: it disappears with its helpers; its branch
+   is gone from Changes of other chats' views and `git show-ref` in the project's mirror.
+3. Project settings → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
+   and `docker images switchboard/p-<id>` are gone.
 
 ## 9. Things that should never happen
 

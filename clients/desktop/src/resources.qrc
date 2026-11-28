@@ -28,6 +28,9 @@
         <file>InboxPopup.qml</file>
         <file>Sheet.qml</file>
         <file>FieldLabel.qml</file>
+        <file>Field.qml</file>
+        <file>AskCard.qml</file>
+        <file>Select.qml</file>
         <file>CodeArea.qml</file>
         <file>StatusLamp.qml</file>
         <file>Chip.qml</file>

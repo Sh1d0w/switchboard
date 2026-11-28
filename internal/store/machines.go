@@ -129,9 +129,7 @@ func (s *Store) MachineSeen(id string, info MachineInfo) error {
 func (s *Store) DeleteMachine(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.db.Exec(`UPDATE threads SET machine_id='' WHERE machine_id=?`, id); err != nil {
-		return err
-	}
+	// chats placed there keep its id: their home is gone, so they move (and start fresh)
 	_, err := s.db.Exec(`DELETE FROM machines WHERE id=?`, id)
 	return err
 }

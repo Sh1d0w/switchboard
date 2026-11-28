@@ -100,11 +100,12 @@ Sheet {
         })
     }
 
-    FieldLabel { text: qsTr("NAME") }
-    TextField { id: name; Layout.fillWidth: true; placeholderText: qsTr("e.g. shopapp"); Material.roundedScale: theme.radius }
+    FieldLabel { text: qsTr("Name") }
+    Field { id: name; Layout.fillWidth: true; placeholderText: qsTr("e.g. shopapp") }
 
-    FieldLabel { text: qsTr("REPOSITORIES") }
+    FieldLabel { text: qsTr("Repositories") }
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Each chat gets its own copy under /work/<name>, on its own branch. Leave empty for a fresh repository.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
@@ -130,12 +131,12 @@ Sheet {
                 Rectangle {
                     implicitWidth: 26; implicitHeight: 26; radius: 7
                     color: !connection ? Ui.selection : connection.kind === "github" ? "#24292f" : "#fc6d26"
-                    Text { anchors.centerIn: parent; text: !connection ? "⎇" : connection.kind === "github" ? "GH" : "GL"; color: "white"; font.pixelSize: 10; font.bold: true }
+                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: !connection ? "⎇" : connection.kind === "github" ? "GH" : "GL"; color: "white"; font.pixelSize: 10; font.bold: true }
                 }
                 Column {
                     Layout.fillWidth: true
-                    Text { text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                    Text { width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
+                    Text { textFormat: Text.PlainText; text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                 }
                 IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
             }
@@ -152,8 +153,9 @@ Sheet {
         }
     }
 
-    FieldLabel { text: qsTr("BOOTSTRAP SCRIPT") }
+    FieldLabel { text: qsTr("Bootstrap script") }
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
@@ -164,6 +166,7 @@ Sheet {
         visible: dlg.editing
         StatusLamp { status: dlg.p.build_status === "building" ? "running" : dlg.p.build_status === "ready" ? "done" : dlg.p.build_status === "failed" ? "error" : "idle" }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: ({ ready: qsTr("Image ready · %1").arg(dlg.p.image_hash || qsTr("base image")), building: qsTr("Building…"), failed: qsTr("Last build failed"), none: qsTr("Not built yet") })[dlg.p.build_status] || ""
             color: Ui.text; font.pixelSize: Ui.fontSmall
@@ -194,14 +197,15 @@ Sheet {
         }
     }
 
-    FieldLabel { text: qsTr("START HOOK (OPTIONAL)") }
+    FieldLabel { text: qsTr("Start hook (optional)") }
     CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick per-chat steps, before the agent starts\nflutter pub get") }
 
-    FieldLabel { text: qsTr("ENVIRONMENT VARIABLES") }
+    FieldLabel { text: qsTr("Environment variables") }
     CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NODE_ENV=development\nFLUTTER_SUPPRESS_ANALYTICS=true" }
 
-    FieldLabel { text: qsTr("SECRETS"); visible: dlg.editing }
+    FieldLabel { text: qsTr("Secrets"); visible: dlg.editing }
     Text {
+        textFormat: Text.PlainText
         visible: dlg.editing
         Layout.fillWidth: true
         text: qsTr("Values are write-only and masked in every transcript. Chat: readable by the agent. Start: only the start hook, wiped before the agent runs. Build: only the bootstrap.")
@@ -212,9 +216,9 @@ Sheet {
         delegate: RowLayout {
             required property var modelData
             Layout.fillWidth: true
-            Text { text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
+            Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
             Chip { text: modelData.scope }
-            Text { text: "•••••••"; color: Ui.muted }
+            Text { textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
             IconButton { glyph: "✕"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
         }
     }
@@ -222,9 +226,9 @@ Sheet {
         visible: dlg.editing
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono; Material.roundedScale: theme.radius }
-        TextField { id: secValue; Layout.fillWidth: true; placeholderText: qsTr("value"); echoMode: TextInput.Password; Material.roundedScale: theme.radius }
-        ComboBox { id: secScope; model: ["chat", "start", "build"]; Material.roundedScale: theme.radius }
+        Field { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono }
+        Field { id: secValue; Layout.fillWidth: true; placeholderText: qsTr("value"); echoMode: TextInput.Password }
+        Select { id: secScope; model: ["chat", "start", "build"] }
         PrimaryButton {
             text: qsTr("Add"); quiet: true
             enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
@@ -235,7 +239,7 @@ Sheet {
         }
     }
 
-    FieldLabel { text: qsTr("COMMANDS AND EDITS") }
+    FieldLabel { text: qsTr("Commands and edits") }
     Row {
         spacing: 0
         Repeater {
@@ -247,25 +251,25 @@ Sheet {
                 color: dlg.permission === modelData.k ? Ui.accentSoft : pHover.hovered ? Ui.selection : "transparent"
                 border.color: dlg.permission === modelData.k ? Ui.accent : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { id: plbl; anchors.centerIn: parent; text: modelData.t; color: dlg.permission === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; id: plbl; anchors.centerIn: parent; text: modelData.t; color: dlg.permission === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: dlg.permission = modelData.k }
             }
         }
     }
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: dlg.permission === "auto" ? qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
             : qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
 
-    FieldLabel { text: qsTr("RUNS ON") }
-    TextField {
+    FieldLabel { text: qsTr("Runs on") }
+    Field {
         id: labelsField
         Layout.fillWidth: true
         placeholderText: qsTr("Any machine, or only those with these labels, e.g. gpu")
-        Material.roundedScale: theme.radius
     }
     Text {
         readonly property var fits: (labelsField.text, backend.machines.filter(m => dlg.wanted().every(l => (m.labels || []).includes(l))))
@@ -276,7 +280,7 @@ Sheet {
         font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap; textFormat: Text.PlainText
     }
 
-    FieldLabel { text: qsTr("NETWORK") }
+    FieldLabel { text: qsTr("Network") }
     Row {
         spacing: 0
         Repeater {
@@ -288,13 +292,14 @@ Sheet {
                 color: dlg.network === modelData.k ? Ui.accentSoft : segHover.hovered ? Ui.selection : "transparent"
                 border.color: dlg.network === modelData.k ? Ui.accent : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { id: lbl; anchors.centerIn: parent; text: modelData.t; color: dlg.network === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; id: lbl; anchors.centerIn: parent; text: modelData.t; color: dlg.network === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: dlg.network = modelData.k }
             }
         }
     }
     Text {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         text: dlg.network === "open" ? qsTr("Any public host. Your LAN and tailnet are always blocked.")
             : dlg.network === "restricted" ? qsTr("Only these hosts (and the presets you pick). Wildcards like *.example.com work.")
@@ -322,31 +327,29 @@ Sheet {
             }
         }
     }
-    TextField {
+    Field {
         id: allowField
         visible: dlg.network === "restricted"
         Layout.fillWidth: true
         placeholderText: "api.example.com, *.internal-mirror.io"
-        Material.roundedScale: theme.radius
     }
 
-    FieldLabel { text: qsTr("DEFAULT MODEL") }
-    ComboBox {
+    FieldLabel { text: qsTr("Default model") }
+    Select {
         id: model
         Layout.fillWidth: true
         model: backend.models.map(m => backend.modelLabel(m.id))
-        Material.roundedScale: theme.radius
     }
-    FieldLabel { text: qsTr("WHEN ITS PROVIDER KEEPS LIMITING REQUESTS") }
-    ComboBox {
+    FieldLabel { text: qsTr("When its provider keeps limiting requests") }
+    Select {
         id: fallback
         Layout.fillWidth: true
         model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
-        Material.roundedScale: theme.radius
     }
 
-    FieldLabel { text: qsTr("SCHEDULED RUNS"); visible: dlg.editing }
+    FieldLabel { text: qsTr("Scheduled runs"); visible: dlg.editing }
     Text {
+        textFormat: Text.PlainText
         visible: dlg.editing
         Layout.fillWidth: true
         text: qsTr("A helper starts with the task at these times, in its own container and branch, and reports to the project's chat. Times are the server's.")
@@ -368,6 +371,7 @@ Sheet {
                 Layout.fillWidth: true
                 Text { width: parent.width; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
                 Text {
+                    textFormat: Text.PlainText
                     width: parent.width
                     elide: Text.ElideRight
                     color: modelData.last_error ? Ui.bad : Ui.muted
@@ -388,28 +392,25 @@ Sheet {
         visible: dlg.editing
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: schName; Layout.preferredWidth: 160; placeholderText: qsTr("Name"); Material.roundedScale: theme.radius }
-        ComboBox {
+        Field { id: schName; Layout.preferredWidth: 160; placeholderText: qsTr("Name") }
+        Select {
             id: schWhen
             Layout.preferredWidth: 150
             model: [qsTr("Every day"), qsTr("Weekdays"), qsTr("Every Monday"), qsTr("Every hour"), qsTr("Custom (cron)")]
-            Material.roundedScale: theme.radius
         }
-        TextField {
+        Field {
             id: schAt
             visible: schWhen.currentIndex < 3
             Layout.preferredWidth: 80
             text: "03:00"
             inputMask: "99:99"
-            Material.roundedScale: theme.radius
         }
-        TextField {
+        Field {
             id: schCron
             visible: schWhen.currentIndex === 4
             Layout.fillWidth: true
             placeholderText: "0 3 * * *"
             font.family: Ui.mono
-            Material.roundedScale: theme.radius
         }
         Item { visible: schWhen.currentIndex !== 4; Layout.fillWidth: true }
     }
@@ -433,9 +434,15 @@ Sheet {
         }
     }
 
-    Text { visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    Text { textFormat: Text.PlainText; visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
 
     footer: [
+        ConfirmButton { // left, away from Save
+            visible: dlg.editing
+            text: qsTr("Delete project")
+            confirmText: qsTr("Delete it and all its chats?")
+            onConfirmed: { backend.deleteProject(backend.projectId); dlg.close() }
+        },
         Item { Layout.fillWidth: true },
         PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() },
         PrimaryButton { text: dlg.editing ? qsTr("Save") : qsTr("Create project"); enabled: name.text.trim() !== ""; busy: dlg.saving; onClicked: dlg.save() }

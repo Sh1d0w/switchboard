@@ -10,13 +10,16 @@ Popup {
     property string subtitle: ""
     default property alias content: body.data
     property alias footer: foot.data
+    // A sheet with tabs keeps one height (its content scrolls), so switching tabs doesn't
+    // make it jump; others fit their content.
+    property int fixedHeight: 0
+    function scrollToTop() { scroll.ScrollBar.vertical.position = 0 }
     anchors.centerIn: Overlay.overlay
     width: Math.min(640, (parent ? parent.width : 800) - 60)
-    height: Math.min(implicitContentHeight, (parent ? parent.height : 700) - 60)
+    height: Math.min(fixedHeight > 0 ? fixedHeight : implicitContentHeight, (parent ? parent.height : 700) - 60)
     modal: true
     padding: 0
     closePolicy: Popup.CloseOnEscape
-    Material.roundedScale: theme.radius
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
@@ -32,8 +35,8 @@ Popup {
             Layout.margins: 22
             Layout.bottomMargin: 10
             spacing: 4
-            Text { text: sheet.title; color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
-            Text { visible: text !== ""; text: sheet.subtitle; color: Ui.muted; font.pixelSize: Ui.fontBody; width: parent.width; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; text: sheet.title; color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
+            Text { textFormat: Text.PlainText; visible: text !== ""; text: sheet.subtitle; color: Ui.muted; font.pixelSize: Ui.fontBody; width: parent.width; wrapMode: Text.Wrap }
         }
         ScrollView {
             id: scroll

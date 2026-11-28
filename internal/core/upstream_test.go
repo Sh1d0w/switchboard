@@ -46,7 +46,7 @@ func newRepoProject(t *testing.T) (*Engine, *store.Project, *store.Thread, strin
 	needDocker(t)
 	e := newTestEngine(t)
 	remote := filepath.Join(t.TempDir(), "remote.git")
-	if err := seedRepo(remote, "app"); err != nil {
+	if err := seedRepo(t.TempDir(), remote, "app"); err != nil {
 		t.Fatal(err)
 	}
 	p := &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: remote}}}

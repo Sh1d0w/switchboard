@@ -41,9 +41,65 @@ var Presets = map[string][]string{
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 var thisNet = netip.MustParsePrefix("0.0.0.0/8")
 
+// reserved are global-looking ranges that aren't the public internet: benchmarking, future
+// use, documentation, and IPv6 ranges that embed an IPv4 address (NAT64, 6to4, Teredo),
+// which could lead back to a private one.
+var reserved = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range []string{"192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24",
+		"240.0.0.0/4", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/32", "2001:db8::/32", "2002::/16"} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()
+
 func publicAddr(a netip.Addr) bool {
 	a = a.Unmap()
-	return a.IsValid() && a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a) && !thisNet.Contains(a)
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || cgnat.Contains(a) || thisNet.Contains(a) {
+		return false
+	}
+	for _, p := range reserved {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	// this computer's own addresses and the networks it's on (a public IPv4 on a server, the
+	// LAN's global IPv6 prefix): reaching them from here would get around their firewalls
+	for _, p := range localNets() {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
+}
+
+var localNetsCache struct {
+	sync.Mutex
+	at   time.Time
+	nets []netip.Prefix
+}
+
+// localNets lists the networks of this computer's interfaces (refreshed every 30 seconds).
+func localNets() []netip.Prefix {
+	c := &localNetsCache
+	c.Lock()
+	defer c.Unlock()
+	if time.Since(c.at) < 30*time.Second {
+		return c.nets
+	}
+	c.at, c.nets = time.Now(), nil
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok {
+			if p, err := netip.ParsePrefix(n.String()); err == nil {
+				c.nets = append(c.nets, p.Masked())
+			}
+		}
+	}
+	return c.nets
 }
 
 // hostAllowed applies the allowlist (exact host, *.suffix wildcard, @preset).

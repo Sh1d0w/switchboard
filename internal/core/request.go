@@ -15,6 +15,7 @@ type modelRequest struct {
 	MCPServers []any
 	Compaction bool     // OpenCode's request to summarise the conversation
 	Keys       []string // its top-level fields
+	Remote     string   // content the vendor would fetch or look up itself (a URL, a stored file)
 }
 
 // parseRequest reads a model request. Top-level fields may appear once, in one spelling:
@@ -72,9 +73,71 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 		case "messages", "input", "contents":
 			messages = raw
 		}
+		switch lk { // content the vendor would read: the conversation and the system prompt
+		case "messages", "input", "contents", "system", "systeminstruction", "system_instruction":
+			if r.Remote == "" {
+				var v any
+				if json.Unmarshal(raw, &v) == nil {
+					r.Remote = remoteContent(v)
+				}
+			}
+		}
 	}
 	r.Compaction = len(r.Tools) == 0 && isCompactionPrompt(messages)
 	return r, nil
+}
+
+// remoteContent finds content the vendor would fetch or look up on its side rather than
+// receive inline: on a typed content part (and the objects it holds, like image_url or
+// source), any URL, URI or file id that isn't inline data; Google's fileData. A tool call's
+// own input or arguments aren't content (the agent's tools, not the vendor, use them).
+func remoteContent(v any) string {
+	remote := func(k string, x any) bool {
+		lk := strings.ToLower(k)
+		s, isStr := x.(string)
+		return isStr && s != "" && !strings.HasPrefix(s, "data:") &&
+			(strings.HasSuffix(lk, "url") || strings.HasSuffix(lk, "uri") || lk == "file_id" || lk == "fileid")
+	}
+	switch t := v.(type) {
+	case []any:
+		for _, x := range t {
+			if r := remoteContent(x); r != "" {
+				return r
+			}
+		}
+	case map[string]any:
+		if _, typed := t["type"]; typed {
+			for k, x := range t {
+				if k == "input" || k == "arguments" {
+					continue
+				}
+				if remote(k, x) {
+					return "content by URL or id (" + k + ")"
+				}
+				if inner, ok := x.(map[string]any); ok {
+					for ik, ix := range inner {
+						if remote(ik, ix) {
+							return "content by URL or id (" + k + "." + ik + ")"
+						}
+					}
+				}
+			}
+		}
+		for _, k := range []string{"fileData", "file_data"} { // Google parts (an OpenAI file_data string is inline)
+			if _, ok := t[k].(map[string]any); ok || remote(k+"_url", t[k]) {
+				return "a file by URI"
+			}
+		}
+		for k, x := range t {
+			if k == "input" || k == "arguments" {
+				continue
+			}
+			if r := remoteContent(x); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
 }
 
 // isCompactionPrompt tells OpenCode's (1.19) compaction request: its last message is the
@@ -109,7 +172,9 @@ func isCompactionPrompt(messages json.RawMessage) bool {
 }
 
 // searchFields are request fields that make a vendor search or browse the web.
-var searchFields = []string{"web_search_options", "plugins", "search_parameters"}
+// previous_response_id reads conversation state the vendor stored (other projects' too,
+// under the same key).
+var searchFields = []string{"web_search_options", "plugins", "search_parameters", "previous_response_id", "conversation", "cachedContent", "cached_content"}
 
 // check enforces the chat's side of a request. It must name the chat's own model (so usage
 // and costs are the chat's), and in projects without full internet it may not ask the
@@ -124,6 +189,9 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 	}
 	if len(r.MCPServers) > 0 {
 		return fmt.Errorf("remote MCP servers need a project with full internet access")
+	}
+	if r.Remote != "" {
+		return fmt.Errorf("the vendor would fetch %s itself: that needs a project with full internet access (send it inline)", r.Remote)
 	}
 	for _, k := range r.Keys {
 		for _, f := range searchFields {

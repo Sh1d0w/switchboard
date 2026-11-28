@@ -9,6 +9,8 @@ PrimaryButton {
     property string idleText: ""
     signal confirmed()
     quiet: !armed
+    flat: true // inline in rows
+    tone: Ui.bad
     Component.onCompleted: idleText = text
     onArmedChanged: text = armed ? confirmText : idleText
     onClicked: {

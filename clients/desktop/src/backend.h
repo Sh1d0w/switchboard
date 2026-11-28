@@ -105,6 +105,9 @@ public:
     Q_INVOKABLE void toggleArchive(const QString &projectId);
     Q_INVOKABLE void setArchiveQuery(const QString &projectId, const QString &query);
     Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
+    // for good, with everything they made (on the server and its machines)
+    Q_INVOKABLE void deleteThread(const QString &threadId);
+    Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
@@ -120,6 +123,8 @@ public:
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
+    // "Chat title, project name" for lists that span projects
+    Q_INVOKABLE QString chatLabel(const QString &threadId) const;
     Q_INVOKABLE void loadMachines();
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
     // Generic call for dialogs: callback(error, data).
@@ -169,6 +174,7 @@ private:
     void rebuildTree();
     void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
     void loadModels();
+    void pruneCache();
     void loadInbox();
     void loadArtifacts();
     void loadProject();

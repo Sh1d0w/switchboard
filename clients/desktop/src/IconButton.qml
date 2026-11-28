@@ -8,6 +8,7 @@ Item {
     property string tip: ""
     property color tint: Ui.text
     property bool active: false
+    property string glyphFont: "Noto Sans Symbols" // ("Noto Sans Symbols 2" for some)
     signal clicked()
     implicitWidth: 28
     implicitHeight: 28
@@ -18,10 +19,14 @@ Item {
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     Text {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: btn.glyph
         color: btn.active ? Ui.accent : hover.hovered ? Ui.strong : btn.tint
         font.pixelSize: 15
+        // symbols in one colour (the theme's), never the colour emoji the system would pick
+        // (glyphs it lacks fall back as usual)
+        font.family: btn.glyphFont
         Behavior on color { ColorAnimation { duration: Ui.fast } }
     }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }

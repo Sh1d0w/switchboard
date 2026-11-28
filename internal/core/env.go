@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -264,6 +265,20 @@ func ValidateRepos(repos []store.Repo) error {
 	return nil
 }
 
+// RemoteRepoURL: a repository on a Git host (https, http, ssh or user@host:path), not a
+// path on this computer (file://, /path, ../path), which the host would read with its own
+// access.
+func RemoteRepoURL(raw string) bool {
+	if strings.Contains(raw, "://") { // a URL: only these schemes, and only if it parses cleanly
+		u, err := url.Parse(raw)
+		ok := strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "ssh://")
+		return ok && err == nil && u.Host != "" && !strings.ContainsAny(u.Host, "%[]")
+	}
+	host, path, ok := strings.Cut(raw, ":") // scp-like: [user@]host:path
+	// (not git's transport::address form, which can run commands)
+	return ok && host != "" && path != "" && !strings.HasPrefix(path, ":") && !strings.ContainsAny(host, "/\\ ") && !strings.HasPrefix(raw, "-")
+}
+
 func slug(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
@@ -292,45 +307,73 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 	return filepath.Join(e.reposDir(projectID), name+".git")
 }
 
-// ensureMirrors creates a bare mirror for every repo: a clone of URL, or a fresh seeded repo.
+// ensureMirrors creates the bare mirror chats share for every repo: a clone of the
+// host-only upstream copy, or a fresh seeded repository. Agents can write the mirrors, so
+// host git never runs in or under them: a mirror is built in a host-only staging directory
+// and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
+// repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
 		return err
 	}
 	for _, r := range ProjectRepos(p) {
 		m := e.mirrorPath(p.ID, r.Name)
-		if _, err := os.Stat(filepath.Join(m, "HEAD")); err == nil {
-			continue
-		}
-		if r.URL != "" {
-			// The mirror starts as a local copy of the host-only upstream cache.
-			if err := e.ensureUpstream(context.Background(), p, r); err != nil {
-				return err
+		if fi, err := os.Lstat(m); err == nil {
+			if hd, err := os.Lstat(filepath.Join(m, "HEAD")); err == nil && fi.IsDir() && hd.Mode().IsRegular() {
+				continue
 			}
-			// --no-hardlinks: the mirror is agent-writable and must not share files with the
-			// host-only upstream copy.
-			if _, err := git(e.reposDir(p.ID), "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), m); err != nil {
-				return err
+			aside := fmt.Sprintf("%s.damaged-%d", m, time.Now().Unix())
+			if err := os.Rename(m, aside); err != nil {
+				return fmt.Errorf("the shared copy of %s is damaged: %v", r.Name, err)
 			}
-			continue
+			log.Printf("project %s: the shared copy of %s was damaged; moved to %s and made again", p.ID, r.Name, aside)
+			// only the latest damaged copy is kept (for a look); an agent can make them at will
+			if old, _ := filepath.Glob(m + ".damaged-*"); len(old) > 1 {
+				slices.Sort(old)
+				for _, d := range old[:len(old)-1] {
+					_ = RemoveTree(d, e.images.BaseTag())
+				}
+			}
 		}
-		if err := seedRepo(m, r.Name); err != nil {
+		if err := e.buildMirror(p, r, m); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func seedRepo(mirror, name string) error {
-	if _, err := git(filepath.Dir(mirror), "init", "--bare", "-q", "-b", "main", mirror); err != nil {
-		return err
-	}
-	seed, err := os.MkdirTemp(filepath.Dir(mirror), ".seed")
+func (e *Engine) buildMirror(p *store.Project, r store.Repo, m string) error {
+	stage, err := os.MkdirTemp(e.spoolDir(), "mirror-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(seed)
-	if _, err := git(seed, "init", "-q", "-b", "main"); err != nil {
+	defer os.RemoveAll(stage)
+	built := filepath.Join(stage, "x.git")
+	if r.URL != "" {
+		// The mirror starts as a local copy of the host-only upstream cache. --no-hardlinks:
+		// the mirror must not share files with it.
+		if err := e.ensureUpstream(context.Background(), p, r); err != nil {
+			return err
+		}
+		if _, err := git(stage, "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), built); err != nil {
+			return err
+		}
+	} else if err := seedRepo(stage, built, r.Name); err != nil {
+		return err
+	}
+	if err := os.Chmod(built, 0o700); err != nil {
+		return err
+	}
+	return os.Rename(built, m) // fails if something took the name meanwhile
+}
+
+// seedRepo makes a bare repository with one commit at dst, working in stage (host-only).
+func seedRepo(stage, dst, name string) error {
+	if _, err := git(stage, "init", "--bare", "-q", "-b", "main", dst); err != nil {
+		return err
+	}
+	seed := filepath.Join(stage, "seed")
+	if _, err := git(stage, "init", "-q", "-b", "main", seed); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("# "+name+"\n\nCreated by Switchboard.\n"), 0o644); err != nil {
@@ -342,7 +385,7 @@ func seedRepo(mirror, name string) error {
 	if _, err := git(seed, "commit", "-q", "-m", "Initial commit"); err != nil {
 		return err
 	}
-	_, err = git(seed, "push", "-q", mirror, "main")
+	_, err := git(seed, "push", "-q", dst, "main")
 	return err
 }
 

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"switchboard/internal/store"
@@ -36,7 +37,10 @@ type MachineCommand struct {
 	Type    string          `json:"type"` // start | stop | forget | config | memory | policy
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
+	seq     int64           // order of sending
 }
+
+var commandSeq atomic.Int64
 
 type commandResult struct {
 	OK    bool   `json:"ok"`
@@ -47,15 +51,46 @@ type commandResult struct {
 type machineConn struct {
 	mu       sync.Mutex
 	queue    []MachineCommand
+	inflight map[string]MachineCommand // handed to a poll, not yet acknowledged by the next
 	notify   chan struct{}
 	waiters  map[string]chan commandResult
 	running  map[string]bool // chat containers it reported running
 	lastPoll time.Time
+	boot     string // the agent process (a new one has lost what the old one was doing)
+	shown    bool   // online as the apps last heard
 }
 
 func (e *Engine) conn(machineID string) *machineConn {
-	v, _ := e.machineConns.LoadOrStore(machineID, &machineConn{notify: make(chan struct{}, 1), waiters: map[string]chan commandResult{}, running: map[string]bool{}})
+	v, _ := e.machineConns.LoadOrStore(machineID, &machineConn{notify: make(chan struct{}, 1), inflight: map[string]MachineCommand{},
+		waiters: map[string]chan commandResult{}, running: map[string]bool{}})
 	return v.(*machineConn)
+}
+
+// booted records the agent process saying hello. A different one fails the waiters of
+// the commands the old one had taken.
+func (c *machineConn) booted(boot string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.boot != "" && c.boot != boot {
+		for id := range c.inflight {
+			if ch := c.waiters[id]; ch != nil {
+				select {
+				case ch <- commandResult{Error: "the machine restarted"}:
+				default:
+				}
+			}
+		}
+		c.inflight = map[string]MachineCommand{}
+	}
+	c.boot = boot
+}
+
+// polledSince: the machine has reported in after t (so its running list includes a
+// container started before t).
+func (c *machineConn) polledSince(t time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastPoll.After(t)
 }
 
 func (c *machineConn) online() bool {
@@ -71,14 +106,34 @@ func (c *machineConn) isRunning(threadID string) bool {
 	return time.Since(c.lastPoll) < machineOffline && c.running[threadID]
 }
 
-// take hands the queued, unexpired commands to a poll.
+// ack drops the commands the machine confirms it received.
+func (c *machineConn) ack(ids []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, id := range ids {
+		delete(c.inflight, id)
+	}
+}
+
+// take hands a poll the unexpired commands: any the last poll's answer may have lost, then
+// the queue, in order. The machine skips ones it has seen.
 func (c *machineConn) take() []MachineCommand {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var out []MachineCommand
-	for _, cmd := range c.queue {
-		if time.Now().Before(cmd.expires) {
+	now := time.Now()
+	for id, cmd := range c.inflight {
+		if now.Before(cmd.expires) {
 			out = append(out, cmd)
+		} else {
+			delete(c.inflight, id)
+		}
+	}
+	slices.SortFunc(out, func(a, b MachineCommand) int { return int(a.seq - b.seq) })
+	for _, cmd := range c.queue {
+		if now.Before(cmd.expires) {
+			out = append(out, cmd)
+			c.inflight[cmd.ID] = cmd
 		}
 	}
 	c.queue = nil
@@ -96,7 +151,7 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 	}
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
-	cmd := MachineCommand{ID: hex.EncodeToString(id), Type: typ, Payload: b, expires: time.Now().Add(2 * time.Minute)}
+	cmd := MachineCommand{ID: hex.EncodeToString(id), Type: typ, Payload: b, expires: time.Now().Add(2 * time.Minute), seq: commandSeq.Add(1)}
 	if ctx != nil {
 		if d, ok := ctx.Deadline(); ok {
 			cmd.expires = d
@@ -120,6 +175,7 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 	defer func() {
 		c.mu.Lock()
 		delete(c.waiters, cmd.ID)
+		delete(c.inflight, cmd.ID)
 		c.queue = slices.DeleteFunc(c.queue, func(q MachineCommand) bool { return q.ID == cmd.ID })
 		c.mu.Unlock()
 	}()
@@ -168,6 +224,7 @@ func (e *Engine) reconcileMachine(m *store.Machine, running []string) {
 		if t.Status == "stopped" {
 			e.setStatus(t, "idle")
 		}
+		_ = e.st.SetSetting("fresh:"+id, "")                 // it started there, even if the answer got lost
 		if p, err := e.st.Project(t.ProjectID); err == nil { // its policy may have changed meanwhile
 			_ = e.command(nil, m.ID, "policy", policyPayload(p))
 		}
@@ -243,9 +300,22 @@ func (e *Engine) homeMachine(t *store.Thread) string {
 // machine rather than leave its work behind. Otherwise: the least loaded (relative to
 // capacity) active, online machine with the project's labels.
 func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
+	// Machines that fit but are offline may be reconnecting (after either side restarted):
+	// a new chat waits a minute for one rather than fail.
+	for end := time.Now().Add(time.Minute); ; time.Sleep(time.Second) {
+		m, waiting, err := e.pickMachine(t, p)
+		if err == nil || !waiting || time.Now().After(end) {
+			return m, err
+		}
+	}
+}
+
+// pickMachine is one placement attempt; waiting: no machine is free, but some that fit are
+// offline.
+func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, error) {
 	ms, err := e.st.Machines()
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	fits := func(m store.Machine) bool {
 		if m.State != "active" {
@@ -259,18 +329,19 @@ func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 		return true
 	}
 	home := e.homeMachine(t)
-	best, bestScore := "", 0.0
+	best, bestScore, offline := "", 0.0, false
 	for _, m := range ms {
 		if !fits(m) {
 			continue
 		}
 		if m.ID == home {
 			if !e.machineOnline(m.ID) && !e.awaitMachine(m.ID, time.Minute) {
-				return "", fmt.Errorf("its machine (%s) is offline: the chat continues when it's back, or drain that machine in Settings → Machines to move the chat (its uncommitted work stays behind)", m.Name)
+				return "", false, fmt.Errorf("its machine (%s) is offline: the chat continues when it's back, or drain that machine in Settings → Machines to move the chat (its uncommitted work stays behind)", m.Name)
 			}
-			return m.ID, nil
+			return m.ID, false, nil
 		}
 		if !e.machineOnline(m.ID) {
+			offline = true
 			continue
 		}
 		score := float64(e.machineLoad(m.ID)) / float64(max(1, m.Capacity))
@@ -280,11 +351,11 @@ func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 	}
 	if best == "" {
 		if len(p.MachineLabels) > 0 {
-			return "", fmt.Errorf("no online machine has the labels this project needs (%v)", p.MachineLabels)
+			return "", offline, fmt.Errorf("no online machine has the labels this project needs (%v)", p.MachineLabels)
 		}
-		return "", fmt.Errorf("no machine is available to run this chat")
+		return "", offline, fmt.Errorf("no machine is available to run this chat")
 	}
-	return best, nil
+	return best, false, nil
 }
 
 // awaitMachine waits a while for a machine to come online (it reconnects within seconds
@@ -341,20 +412,20 @@ func (e *Engine) UpdateMachine(m *store.Machine) error {
 // chats stop at once), and it leaves the pool once nothing runs there (reapMachines). Its
 // chats continue elsewhere with their next message, from their branches. force removes it
 // now: its token stops working and its chats stop here at once.
-func (e *Engine) RemoveMachine(id string, force bool) error {
+func (e *Engine) RemoveMachine(id string, force bool) (removed bool, err error) {
 	if id == store.LocalMachine {
-		return fmt.Errorf("this machine can be drained but not removed")
+		return false, fmt.Errorf("this machine can be drained but not removed")
 	}
 	m, err := e.st.Machine(id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	m.State = "draining"
 	if err := e.st.UpdateMachine(m); err != nil {
-		return err
+		return false, err
 	}
 	if err := e.st.SetSetting("remove_machine:"+id, "1"); err != nil {
-		return err
+		return false, err
 	}
 	if force {
 		e.mu.Lock()
@@ -374,7 +445,8 @@ func (e *Engine) RemoveMachine(id string, force bool) error {
 		}
 	}
 	e.reapMachines()
-	return nil
+	_, err = e.st.Machine(id)
+	return errors.Is(err, store.ErrNotFound), nil
 }
 
 // removing: the machine leaves the pool once its chats are done.
@@ -392,7 +464,7 @@ func (e *Engine) reapMachines() {
 			_ = e.st.SetSetting("remove_machine:"+m.ID, "")
 			e.machineConns.Delete(m.ID)
 			log.Printf("machine %s (%s) removed from the pool", m.ID, m.Name)
-			e.Emit("", "", "machines", nil, true)
+			e.machinesChanged()
 		}
 	}
 }

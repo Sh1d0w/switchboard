@@ -5,6 +5,7 @@
 #include <QProcess>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -18,6 +19,8 @@
 
 Backend::Backend(const QString &baseUrl, const QString &tokenFile, QObject *parent)
     : QObject(parent), m_base(baseUrl), m_tokenFile(tokenFile) {
+    m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // the token goes to the server only
+    pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
@@ -264,6 +267,21 @@ void Backend::loadMachines() {
     });
 }
 
+QString Backend::chatLabel(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    QString title = t.value("title").toString();
+    if (title.isEmpty())
+        title = t.value("role").toString();
+    if (title.isEmpty())
+        title = tr("a chat");
+    for (const auto &p : m_projects) {
+        const QString project = p.toMap().value("name").toString();
+        if (p.toMap().value("id") == t.value("project_id"))
+            return title == project ? project : tr("%1, %2").arg(title, project); // the main chat is named after it
+    }
+    return title;
+}
+
 QString Backend::machineName(const QString &machineId) const {
     if (machineId.isEmpty() || machineId == "local")
         return {};
@@ -507,6 +525,18 @@ void Backend::archiveThread(const QString &threadId, bool archived) {
     });
 }
 
+void Backend::deleteThread(const QString &threadId) {
+    call("DELETE", "/threads/" + threadId, {}, [this](const QString &err, const QVariant &) {
+        emit toast(err.isEmpty() ? tr("Chat deleted") : err);
+    });
+}
+
+void Backend::deleteProject(const QString &projectId) {
+    call("DELETE", "/projects/" + projectId, {}, [this](const QString &err, const QVariant &) {
+        emit toast(err.isEmpty() ? tr("Project deleted") : err);
+    });
+}
+
 // ---------- selection ----------
 
 // Makes another project the open one: its settings, artifacts and build log load; the
@@ -660,7 +690,9 @@ void Backend::connectGitHub() {
             return;
         }
         // Our own setup page on the daemon, which hands over to github.com.
-        QDesktopServices::openUrl(QUrl(data.toMap().value("url").toString()));
+        const QUrl u(data.toMap().value("url").toString());
+        if (u.scheme() == "https" || u.host() == QUrl(m_base).host()) // GitHub, or the server's own setup page
+            QDesktopServices::openUrl(u);
         emit toast(tr("Finish in your browser: create the app, then pick repositories."));
     });
 }
@@ -751,6 +783,15 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
 // which adds it as a header and only talks to the daemon.
 QString Backend::blobUrl(const QString &sha) const { return m_base + "/api/v1/blobs/" + sha; }
 
+// The attachment cache keeps what was opened in the last two weeks (the server has it all).
+void Backend::pruneCache() {
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
+    const QDateTime cutoff = QDateTime::currentDateTime().addDays(-14);
+    for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks))
+        if (f.lastModified() < cutoff && f.lastRead() < cutoff)
+            QFile::remove(f.absoluteFilePath());
+}
+
 // Downloads a blob once into the cache (token in a header, never in a URL).
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
@@ -759,8 +800,12 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         return;
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
     QDir().mkpath(dir);
-    const QString path = dir + "/" + sha.left(12) + "-" + QString(name).replace(unsafe, "_").right(80);
+    QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    const QString path = dir + "/" + sha + "-" + QString(name).replace(unsafe, "_").right(80);
     if (QFile::exists(path)) {
+        QFile f(path); // used again: kept two more weeks
+        if (f.open(QIODevice::ReadWrite))
+            f.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
         done(path);
         return;
     }
@@ -782,9 +827,21 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
     });
 }
 
-// Opens a non-media attachment with the desktop's default app, from the local cache.
+// Opens an attachment from the local cache. Its name may come from an agent, and the
+// desktop picks the app by it: only inert kinds open directly (an .html would open in the
+// browser, outside every guard; a .desktop or .jar could run). Anything else is saved and
+// its folder shown, for the user to decide.
 void Backend::openBlob(const QString &sha, const QString &name) {
-    cacheBlob(sha, name, [](const QString &path) { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); });
+    static const QStringList inert{"png", "jpg", "jpeg", "gif", "webp", "bmp", "pdf", "txt", "md", "csv", "log", "json"};
+    const bool open = inert.contains(QFileInfo(name).suffix().toLower());
+    cacheBlob(sha, name, [this, open](const QString &path) {
+        if (open) {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+            return;
+        }
+        emit toast(tr("Saved as %1").arg(QFileInfo(path).fileName()));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    });
 }
 
 void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
@@ -795,13 +852,17 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
     });
 }
 
-// Links in agent-written text: only web and mail links leave the app.
+// Links in agent-written text: only web and mail links leave the app, without credentials
+// in them (they disguise where a link goes) and without a prefilled mail.
 bool Backend::openLink(const QString &url) {
-    const QUrl u(url);
-    if (!QStringList{"http", "https", "mailto"}.contains(u.scheme().toLower())) {
-        emit toast(tr("Not opening %1 links from agent content").arg(u.scheme()));
+    QUrl u(url);
+    const QString scheme = u.scheme().toLower();
+    if (!QStringList{"http", "https", "mailto"}.contains(scheme) || !u.userInfo().isEmpty()) {
+        emit toast(tr("Not opening this link from agent content: %1").arg(url.left(120)));
         return false;
     }
+    if (scheme == "mailto")
+        u.setQuery(QString());
     return QDesktopServices::openUrl(u);
 }
 
@@ -905,6 +966,34 @@ void Backend::handleEvent(const QVariantMap &ev) {
 
     if (type == "machines") {
         loadMachines();
+        return;
+    }
+    if (type == "thread_deleted") {
+        const QString id = p.value("id").toString();
+        if (m_threads.remove(id) > 0) {
+            emit threadsChanged();
+            scheduleTree();
+            if (id == m_threadId)
+                openMain();
+        }
+        return;
+    }
+    if (type == "project_deleted") {
+        const QString id = p.value("id").toString();
+        for (auto it = m_threads.begin(); it != m_threads.end();) {
+            if (it.value().toMap().value("project_id").toString() == id)
+                it = m_threads.erase(it);
+            else
+                ++it;
+        }
+        if (!m_threads.contains(m_threadId)) {
+            m_threadId.clear();
+            emit threadSelected();
+        }
+        emit threadsChanged();
+        if (id == m_projectId)
+            m_projectId.clear(); // refresh opens another
+        refresh();
         return;
     }
     if (type == "thread") {

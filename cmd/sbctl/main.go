@@ -56,6 +56,8 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
   sbctl stop <chat-id> [--tree]
+  sbctl rm <chat-id>                                 delete a chat and its helpers, with all they made
+  sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
   sbctl artifacts <project-id> | artifact <id>
@@ -231,6 +233,11 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return follow(args[0], "", lastEventID(args[0]), false)
+	case "rm":
+		if err := need(args, 1, "rm <chat-id>   (deletes it and its helpers, with all they made)"); err != nil {
+			return err
+		}
+		return call("DELETE", "/threads/"+args[0], nil, nil)
 	case "stop":
 		fs := flag.NewFlagSet("stop", flag.ExitOnError)
 		tree := fs.Bool("tree", false, "")
@@ -295,6 +302,19 @@ func run(cmd string, args []string) error {
 		}
 		for _, it := range items {
 			fmt.Printf("%v  [%v] %v: %v\n", it["id"], it["kind"], it["thread_id"], it["body"])
+			ask, _ := it["ask"].(map[string]any)
+			opts, _ := ask["options"].([]any)
+			for _, o := range opts { // answer with a label (several: one per line)
+				om, _ := o.(map[string]any)
+				rec := ""
+				if r, _ := om["recommended"].(bool); r {
+					rec = " (recommended)"
+				}
+				fmt.Printf("      - %v%s: %v\n", om["label"], rec, om["description"])
+			}
+			if ask["kind"] == "confirm" {
+				fmt.Println("      - Yes / No")
+			}
 		}
 		return nil
 	case "approve", "deny":
@@ -536,10 +556,15 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 
 func projectCmd(args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: sbctl project create|list|show|set|secret|build")
+		return fmt.Errorf("usage: sbctl project create|list|show|set|secret|build|rm")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
+	case "rm":
+		if err := need(args, 1, "project rm <id>   (deletes it with everything in it)"); err != nil {
+			return err
+		}
+		return call("DELETE", "/projects/"+args[0], nil, nil)
 	case "create", "set":
 		fs := flag.NewFlagSet("project", flag.ExitOnError)
 		b, h, m, n, a, env, repos := projectFlags(fs)
@@ -1009,11 +1034,16 @@ func machineCmd(args []string) error {
 		if now {
 			path += "?force=1"
 		}
-		if err := call("DELETE", path, nil, nil); err != nil {
+		var r struct {
+			Removed bool `json:"removed"`
+		}
+		if err := call("DELETE", path, nil, &r); err != nil {
 			return err
 		}
-		if now {
+		if r.Removed {
 			fmt.Println("removed: its chats stopped and its token no longer works")
+		} else if now {
+			fmt.Println("its chats are stopping; it leaves the pool in a moment")
 		} else {
 			fmt.Println("draining: it takes no new chats and is removed once its running ones finish")
 		}

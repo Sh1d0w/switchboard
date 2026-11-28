@@ -57,6 +57,8 @@ Sheet {
     function tokens(n) { return n >= 999500 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n) }
     function money(v) { return v > 0 && v < 0.01 ? "<$0.01" : "$" + v.toLocaleString(Qt.locale(), 'f', 2) }
     width: Math.min(680, (parent ? parent.width : 800) - 60)
+    fixedHeight: 680
+    onTabChanged: scrollToTop()
 
     // tabs
     Row {
@@ -72,7 +74,7 @@ Sheet {
                 color: dlg.tab === index ? Ui.accentSoft : tHover.hovered ? Ui.selection : "transparent"
                 border.color: dlg.tab === index ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3 || index === 4) dlg.loadDevices() } }
             }
@@ -81,6 +83,7 @@ Sheet {
 
     // ===== Models =====
     Text {
+        textFormat: Text.PlainText
         visible: dlg.tab === 0
         Layout.fillWidth: true
         text: qsTr("Your own model servers and vendors' APIs. Keys stay on the Switchboard machine: agent containers reach models only through Switchboard, which adds the key.")
@@ -103,9 +106,9 @@ Sheet {
                 spacing: 6
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: card.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
+                    Text { textFormat: Text.PlainText; text: card.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
                     Chip { text: (dlg.kinds.find(k => k.id === card.modelData.kind) || dlg.kinds[0]).name }
-                    Text { Layout.fillWidth: true; text: card.modelData.base_url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
+                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: card.modelData.base_url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                     Chip { text: card.modelData.has_key ? qsTr("key set") : qsTr("no key") }
                     IconButton { glyph: "↻"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
                     IconButton { glyph: "✕"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
@@ -116,7 +119,7 @@ Sheet {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 6
-                        Text { Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                         Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools ✓") : qsTr("tools ✕"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
                         Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision ✓") : qsTr("vision ✕"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
                         Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning") }
@@ -151,28 +154,26 @@ Sheet {
                     visible: dlg.priceModel !== null && dlg.priceModel.provider_id === card.modelData.id
                     Layout.fillWidth: true
                     spacing: 8
-                    Text { text: dlg.priceModel ? dlg.priceModel.name : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; elide: Text.ElideRight }
-                    TextField {
+                    Text { textFormat: Text.PlainText; text: dlg.priceModel ? dlg.priceModel.name : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; elide: Text.ElideRight }
+                    Field {
                         Layout.preferredWidth: 110
                         placeholderText: dlg.priceModel && dlg.priceModel.caps.context ? qsTr("ctx %1").arg(dlg.priceModel.caps.context) : qsTr("context size")
                         text: dlg.prices.ctx || ""
                         onTextEdited: dlg.prices.ctx = text
                         validator: RegularExpressionValidator { regularExpression: /^\d{0,8}$/ }
-                        Material.roundedScale: theme.radius
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Context size in tokens; empty uses what the endpoint reports. Agents summarise the conversation before reaching it.")
                     }
-                    Text { text: qsTr("$ / M tokens:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Text { textFormat: Text.PlainText; text: qsTr("$ / M tokens:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Repeater {
                         model: [[qsTr("input"), "in"], [qsTr("cached"), "cached"], [qsTr("output"), "out"]]
-                        TextField {
+                        Field {
                             required property var modelData
                             Layout.preferredWidth: 86
                             placeholderText: modelData[0]
                             text: dlg.prices[modelData[1]] || ""
                             onTextEdited: dlg.prices[modelData[1]] = text
                             validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
-                            Material.roundedScale: theme.radius
                         }
                     }
                     PrimaryButton {
@@ -189,8 +190,9 @@ Sheet {
             }
         }
     }
-    FieldLabel { visible: dlg.tab === 0; text: qsTr("MEMORY SEARCH") }
+    FieldLabel { visible: dlg.tab === 0; text: qsTr("Memory search") }
     Text {
+        textFormat: Text.PlainText
         visible: dlg.tab === 0
         Layout.fillWidth: true
         text: qsTr("Agents search project memory by keywords, always. Pick an embedding model to also search by meaning, e.g. Qwen3-Embedding-0.6B served next to your model (vLLM: --runner pooling; llama.cpp: --embeddings).")
@@ -200,13 +202,12 @@ Sheet {
         visible: dlg.tab === 0
         Layout.fillWidth: true
         spacing: 8
-        ComboBox {
+        Select {
             id: embModel
             Layout.fillWidth: true
             readonly property var ids: [""].concat(backend.models.map(m => m.id))
             model: [qsTr("Keywords only")].concat(backend.models.map(m => backend.modelLabel(m.id)))
             currentIndex: Math.max(0, ids.indexOf(dlg.memSearch.embedding_model || ""))
-            Material.roundedScale: theme.radius
         }
         PrimaryButton {
             text: qsTr("Use")
@@ -224,11 +225,12 @@ Sheet {
         }
     }
     Text {
+        textFormat: Text.PlainText
         visible: dlg.tab === 0 && !!dlg.memSearch.embedding_model
         text: qsTr("%1 of %2 memory passages embedded").arg(dlg.memSearch.embedded || 0).arg(dlg.memSearch.chunks || 0)
         color: Ui.muted; font.pixelSize: Ui.fontSmall
     }
-    FieldLabel { visible: dlg.tab === 0; text: qsTr("ADD A PROVIDER") }
+    FieldLabel { visible: dlg.tab === 0; text: qsTr("Add a provider") }
     RowLayout { // what kind
         visible: dlg.tab === 0
         Layout.fillWidth: true
@@ -244,7 +246,7 @@ Sheet {
                 color: on ? Ui.accentSoft : kh.hovered ? Ui.selection : Ui.surface
                 border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { anchors.centerIn: parent; text: modelData.name; color: on ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody; font.weight: on ? Font.DemiBold : Font.Normal }
+                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: modelData.name; color: on ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody; font.weight: on ? Font.DemiBold : Font.Normal }
                 HoverHandler { id: kh; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: { dlg.kind = modelData.id; if (!pname.text || dlg.kinds.some(k => k.name === pname.text)) pname.text = modelData.id === "openai-compatible" ? "" : modelData.name } }
             }
@@ -254,7 +256,7 @@ Sheet {
         visible: dlg.tab === 0
         Layout.fillWidth: true
         spacing: 8
-        Text { Layout.fillWidth: true; text: dlg.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
         PrimaryButton {
             visible: dlg.kindInfo.url !== ""
             quiet: true
@@ -266,28 +268,26 @@ Sheet {
         visible: dlg.tab === 0
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: pname; Layout.preferredWidth: 140; placeholderText: qsTr("Name"); Material.roundedScale: theme.radius }
-        TextField { id: purl; visible: dlg.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: "http://rtx5090:8000/v1"; Material.roundedScale: theme.radius }
-        TextField {
+        Field { id: pname; Layout.preferredWidth: 140; placeholderText: qsTr("Name") }
+        Field { id: purl; visible: dlg.kind === "openai-compatible"; Layout.fillWidth: true; placeholderText: "http://rtx5090:8000/v1" }
+        Field {
             id: pkey
             visible: dlg.kind !== "openai-compatible"
             Layout.fillWidth: true
             placeholderText: qsTr("API key")
             echoMode: TextInput.Password
-            Material.roundedScale: theme.radius
         }
     }
     RowLayout {
         visible: dlg.tab === 0
         Layout.fillWidth: true
         spacing: 8
-        TextField {
+        Field {
             id: pkeyOpt
             visible: dlg.kind === "openai-compatible"
             Layout.fillWidth: true
             placeholderText: qsTr("API key (optional)")
             echoMode: TextInput.Password
-            Material.roundedScale: theme.radius
         }
         Item { visible: dlg.kind !== "openai-compatible"; Layout.fillWidth: true }
         PrimaryButton {
@@ -312,6 +312,7 @@ Sheet {
         visible: dlg.tab === 2
         Layout.fillWidth: true
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Tokens per project and model, as the providers reported them for every request. Costs use the prices a model had when it was used ($ next to a model).")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
@@ -335,16 +336,19 @@ Sheet {
             Layout.fillWidth: true
             spacing: 10
             Text {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: 150
                 text: (backend.projects.find(p => p.id === modelData.project_id) || { name: modelData.project_id }).name
                 color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight
             }
-            Text { Layout.fillWidth: true; text: (backend.models, backend.providers, backend.modelLabel(modelData.model_id)); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: (backend.models, backend.providers, backend.modelLabel(modelData.model_id)); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
             Text {
+                textFormat: Text.PlainText
                 text: qsTr("%1 in · %2 cached · %3 out").arg(dlg.tokens(modelData.input + modelData.cache_write)).arg(dlg.tokens(modelData.cached)).arg(dlg.tokens(modelData.output))
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.preferredWidth: 70
                 horizontalAlignment: Text.AlignRight
                 text: modelData.cost > 0 ? dlg.money(modelData.cost) : "—"
@@ -357,12 +361,14 @@ Sheet {
         Layout.fillWidth: true
         Item { Layout.fillWidth: true }
         Text {
+            textFormat: Text.PlainText
             readonly property real total: dlg.usage.reduce((s, u) => s + u.cost, 0)
             text: qsTr("Total: %1").arg(total > 0 ? dlg.money(total) : qsTr("no priced usage"))
             color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
         }
     }
     Text {
+        textFormat: Text.PlainText
         visible: dlg.tab === 2 && dlg.usage.length === 0
         Layout.fillWidth: true
         Layout.topMargin: 20
@@ -387,8 +393,8 @@ Sheet {
             Rectangle { width: 8; height: 8; radius: 4; color: backend.connected ? Ui.ok : Ui.bad }
             Column {
                 Layout.fillWidth: true
-                Text { text: backend.remoteServer ? qsTr("Connected to a server") : qsTr("Connected to this machine's server"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                Text { text: backend.serverUrl; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                Text { textFormat: Text.PlainText; text: backend.remoteServer ? qsTr("Connected to a server") : qsTr("Connected to this machine's server"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text { textFormat: Text.PlainText; text: backend.serverUrl; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
             }
             PrimaryButton { visible: backend.remoteServer; quiet: true; text: qsTr("Use this machine instead"); onClicked: backend.useThisMachine() }
         }
@@ -400,16 +406,17 @@ Sheet {
         textFormat: Text.StyledText
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
-    FieldLabel { visible: dlg.tab === 3 && dlg.owner; text: qsTr("DEVICES THAT CAN USE THIS SERVER") }
+    FieldLabel { visible: dlg.tab === 3 && dlg.owner; text: qsTr("Devices that can use this server") }
     Repeater {
         model: dlg.tab === 3 && dlg.owner ? dlg.devices : []
         RowLayout {
             required property var modelData
             Layout.fillWidth: true
             spacing: 10
-            Text { text: "▢"; color: Ui.muted; font.pixelSize: 13 }
+            Text { textFormat: Text.PlainText; text: "▢"; color: Ui.muted; font.pixelSize: 13 }
             Text { Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
             Text {
+                textFormat: Text.PlainText
                 text: modelData.last_seen ? qsTr("last used %1").arg(new Date(modelData.last_seen).toLocaleString(Qt.locale(), Locale.ShortFormat)) : qsTr("not used yet")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
             }
@@ -420,7 +427,7 @@ Sheet {
         visible: dlg.tab === 3 && dlg.owner && !dlg.added
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name, e.g. Laptop or Phone"); Material.roundedScale: theme.radius }
+        Field { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name, e.g. Laptop or Phone") }
         PrimaryButton {
             text: qsTr("Add device")
             enabled: dname.text.trim() !== ""
@@ -442,35 +449,36 @@ Sheet {
             x: 14; y: 12
             width: parent.width - 28
             spacing: 8
-            Text { Layout.fillWidth: true; text: qsTr("In the Switchboard app on “%1”, open Settings → Devices → Connect to a server, and enter:").arg(dlg.added ? dlg.added.device.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("In the Switchboard app on “%1”, open Settings → Devices → Connect to a server, and enter:").arg(dlg.added ? dlg.added.device.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
             Repeater {
                 model: dlg.added ? [[qsTr("Server"), dlg.added.url], [qsTr("Token"), dlg.added.token]] : []
                 RowLayout {
                     required property var modelData
                     Layout.fillWidth: true
-                    Text { Layout.preferredWidth: 60; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    TextField { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall; Material.roundedScale: theme.radius }
+                    Text { textFormat: Text.PlainText; Layout.preferredWidth: 60; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
                     IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: dlg.added && dlg.added.url.indexOf("127.0.0.1") >= 0
                 text: qsTr("This server only knows its local address. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) so devices get the tailnet address.")
                 color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
             }
-            Text { Layout.fillWidth: true; text: qsTr("The token is shown only now."); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now."); color: Ui.muted; font.pixelSize: Ui.fontSmall }
             PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: dlg.added = null }
         }
     }
     TextEdit { id: clip; visible: false }
-    FieldLabel { visible: dlg.tab === 3; text: qsTr("CONNECT THIS APP TO ANOTHER SERVER") }
+    FieldLabel { visible: dlg.tab === 3; text: qsTr("Connect this app to another server") }
     RowLayout {
         visible: dlg.tab === 3
         Layout.fillWidth: true
         spacing: 8
-        TextField { id: curl; Layout.fillWidth: true; placeholderText: "https://box.your-tailnet.ts.net"; Material.roundedScale: theme.radius }
-        TextField { id: ctok; Layout.preferredWidth: 200; placeholderText: qsTr("Device token"); echoMode: TextInput.Password; Material.roundedScale: theme.radius }
+        Field { id: curl; Layout.fillWidth: true; placeholderText: "https://box.your-tailnet.ts.net" }
+        Field { id: ctok; Layout.preferredWidth: 200; placeholderText: qsTr("Device token"); echoMode: TextInput.Password }
         PrimaryButton {
             text: qsTr("Connect")
             busy: dlg.connecting
@@ -496,7 +504,7 @@ Sheet {
         Layout.fillWidth: true
     }
 
-    Text { visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    Text { textFormat: Text.PlainText; visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
 
     footer: [ Item { Layout.fillWidth: true }, PrimaryButton { text: qsTr("Done"); quiet: true; onClicked: dlg.close() } ]
 }

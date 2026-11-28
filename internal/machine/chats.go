@@ -24,9 +24,10 @@ import (
 
 // chat is a chat running here: its sockets and what's needed to serve them again.
 type chat struct {
-	saved   savedChat
-	mu      sync.Mutex // guards saved.Policy
-	servers []*http.Server
+	saved    savedChat
+	mu       sync.Mutex // guards saved.Policy
+	servers  []*http.Server
+	starting bool // its container is being started (guarded by Agent.mu)
 }
 
 // savedChat is kept (on the tmpfs run dir) while a chat runs, so its sockets come back when
@@ -110,23 +111,32 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	}
 	defer os.Remove(paths.EnvFile)
 	saved := savedChat{ThreadID: spec.ThreadID, ProjectID: spec.ProjectID, Branch: spec.Branch, Repos: spec.Repos, Policy: spec.Policy}
-	if err := a.serve(saved); err != nil {
+	if err := a.serve(saved, true); err != nil {
 		return err
 	}
 	if _, err := core.Docker(ctx, core.ContainerArgs(spec, paths, a.hostLabel(), img.Tag, a.uid, a.gid)...); err != nil {
 		a.stop(spec.ThreadID)
 		return err
 	}
-	return a.save(saved)
+	if err := a.save(saved); err != nil {
+		a.stop(spec.ThreadID)
+		return err
+	}
+	a.mu.Lock()
+	if ch := a.chats[spec.ThreadID]; ch != nil {
+		ch.starting = false
+	}
+	a.mu.Unlock()
+	return nil
 }
 
 // stop removes a chat's container, sockets and secrets (its workspace stays).
 func (a *Agent) stop(threadID string) {
-	_, _ = core.Docker(context.Background(), "rm", "-f", core.ContainerName(threadID))
-	a.mu.Lock()
+	a.mu.Lock() // let go first: from now on it isn't reported running
 	ch := a.chats[threadID]
 	delete(a.chats, threadID)
 	a.mu.Unlock()
+	_, _ = core.Docker(context.Background(), "rm", "-f", core.ContainerName(threadID))
 	if ch != nil {
 		for _, s := range ch.servers {
 			s.Close()
@@ -171,9 +181,10 @@ func (a *Agent) setPolicy(projectID string, policy core.NetPolicy) {
 	}
 }
 
-// reattach serves the chats whose containers outlived the agent, with fresh memory.
+// reattach serves the chats whose containers outlived the agent, with fresh memory and
+// repositories (which also tells it what the control plane has).
 func (a *Agent) reattach(ctx context.Context, running map[string]bool) {
-	projects := map[string]bool{}
+	projects := map[string][]string{}
 	for id := range running {
 		a.mu.Lock()
 		_, live := a.chats[id]
@@ -187,22 +198,25 @@ func (a *Agent) reattach(ctx context.Context, running map[string]bool) {
 			a.stop(id) // nothing to serve it with
 			continue
 		}
-		if err := a.serve(s); err != nil {
+		if err := a.serve(s, false); err != nil {
 			log.Printf("reattach %s: %v", id, err)
 			continue
 		}
-		projects[s.ProjectID] = true
+		projects[s.ProjectID] = s.Repos
 	}
-	for pid := range projects {
+	for pid, repos := range projects {
 		if err := a.syncMemory(ctx, pid); err != nil {
 			log.Printf("memory of %s: %v", pid, err)
+		}
+		if err := a.syncProject(ctx, pid, repos); err != nil {
+			log.Printf("repositories of %s: %v", pid, err)
 		}
 	}
 }
 
 // serve opens a chat's three sockets.
-func (a *Agent) serve(s savedChat) error {
-	ch := &chat{saved: s}
+func (a *Agent) serve(s savedChat, starting bool) error {
+	ch := &chat{saved: s, starting: starting}
 	dir := a.paths(s.ThreadID, s.ProjectID).Sock
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err

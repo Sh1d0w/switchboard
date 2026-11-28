@@ -71,7 +71,7 @@ Item {
             IconButton { glyph: "↻"; tip: qsTr("Refresh"); onClicked: cv.load() }
         }
 
-        Text { // branch, base, commits
+        Text { textFormat: Text.PlainText; // branch, base, commits
             Layout.fillWidth: true
             Layout.leftMargin: 14
             Layout.rightMargin: 14
@@ -90,8 +90,9 @@ Item {
             Layout.topMargin: 40
             visible: !cv.loading && (cv.error !== "" || cv.repos.length === 0 || (cv.repo && (cv.repo.error || cv.files.length === 0)))
             spacing: 8
-            Text { anchors.horizontalCenter: parent.horizontalCenter; text: "±"; color: Ui.muted; font.pixelSize: 28 }
+            Text { textFormat: Text.PlainText; anchors.horizontalCenter: parent.horizontalCenter; text: "±"; color: Ui.muted; font.pixelSize: 28 }
             Text {
+                textFormat: Text.PlainText
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
@@ -126,6 +127,7 @@ Item {
                     anchors.rightMargin: 14
                     spacing: 8
                     Text {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: modelData.path
                         color: index === cv.fileIndex ? Ui.strong : Ui.text
@@ -133,9 +135,9 @@ Item {
                         font.family: Ui.mono
                         elide: Text.ElideLeft
                     }
-                    Text { visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                    Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                    Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                 }
                 HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: cv.fileIndex = index }
@@ -177,6 +179,7 @@ Item {
                 }
             }
             footer: Text {
+                textFormat: Text.PlainText
                 visible: cv.repo && cv.repo.truncated
                 width: diff.width
                 padding: 12
@@ -185,5 +188,6 @@ Item {
                 font.pixelSize: Ui.fontSmall
             }
         }
+        Item { Layout.fillHeight: true; visible: !diff.visible } // without a diff, the rest sits at the top
     }
 }

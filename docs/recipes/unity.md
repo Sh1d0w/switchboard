@@ -46,11 +46,14 @@ Project settings → Secrets, scope **start**:
 Project settings → Start hook:
 
 ```sh
+# The hook runs with an empty HOME of its own; $SB_HOME is the chat's home, where the editor
+# looks for the license later.
+LIC="$SB_HOME/.local/share/unity3d/Unity"
 if [ -n "${UNITY_LICENSE:-}" ]; then
-  mkdir -p ~/.local/share/unity3d/Unity
-  printf '%s' "$UNITY_LICENSE" > ~/.local/share/unity3d/Unity/Unity_lic.ulf
-elif [ -n "${UNITY_SERIAL:-}" ] && [ ! -f ~/.local/share/unity3d/Unity/Unity_lic.ulf ]; then
-  unity-editor -batchmode -nographics -quit -logFile - \
+  mkdir -p "$LIC"
+  printf '%s' "$UNITY_LICENSE" > "$LIC/Unity_lic.ulf"
+elif [ -n "${UNITY_SERIAL:-}" ] && [ ! -f "$LIC/Unity_lic.ulf" ]; then
+  HOME="$SB_HOME" unity-editor -batchmode -nographics -quit -logFile - \
     -serial "$UNITY_SERIAL" -username "$UNITY_EMAIL" -password "$UNITY_PASSWORD"
 fi
 ```

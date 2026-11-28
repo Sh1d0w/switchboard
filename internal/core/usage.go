@@ -38,8 +38,8 @@ func (e *Engine) Usage(days int) ([]store.Usage, error) {
 
 // rateLimited tells the chat its provider is limiting requests (OpenCode retries by itself;
 // the notice at most once a minute per chat), and moves the chat to its project's fallback
-// model when the limit isn't passing: a wait of a minute or more, or a third limit in two
-// minutes.
+// model when the limit isn't passing: a wait of a minute or more, or limits in three
+// separate 20-second spells within two minutes.
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {
 	rt := e.liveRuntime(t.ID)
 	if rt == nil {
@@ -58,7 +58,11 @@ func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter str
 			recent = append(recent, at)
 		}
 	}
-	rt.limits = append(recent, now)
+	// one burst (parallel requests, quick retries) counts once: at most one per 20 seconds
+	if len(recent) == 0 || now.Sub(recent[len(recent)-1]) >= 20*time.Second {
+		recent = append(recent, now)
+	}
+	rt.limits = recent
 	persistent := secs >= 60 || len(rt.limits) >= 3
 	rt.mu.Unlock()
 	if persistent && e.canFallBack(t) {

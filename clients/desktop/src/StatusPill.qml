@@ -20,6 +20,7 @@ Rectangle {
         spacing: 6
         StatusLamp { status: pill.status; anchors.verticalCenter: parent.verticalCenter }
         Text {
+            textFormat: Text.PlainText
             text: pill.working ? (pill.status === "starting" ? qsTr("Starting container") : pill.activity ? pill.activity : qsTr("Working"))
                 : ({ idle: qsTr("Ready"), done: qsTr("Finished"), stopped: qsTr("Stopped"), error: qsTr("Error") })[pill.status] || qsTr("Ready")
             color: Qt.lighter(pill.tint, 1.1)

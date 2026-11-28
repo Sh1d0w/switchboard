@@ -1,0 +1,78 @@
+import QtQuick
+import QtQuick.Controls.Basic as B
+
+// A choice from a list, styled like Field: same height, line and focus, and a list that
+// opens below it.
+B.ComboBox {
+    id: c
+    implicitHeight: 34
+    leftPadding: 11
+    rightPadding: 28
+    font.pixelSize: Ui.fontBody
+    opacity: enabled ? 1 : 0.5
+    contentItem: Text {
+        textFormat: Text.PlainText
+        text: c.displayText
+        color: Ui.strong
+        font: c.font
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+    }
+    indicator: Text {
+        textFormat: Text.PlainText
+        x: c.width - width - 11
+        y: (c.height - height) / 2 - 2
+        text: "⌄"
+        color: hover.hovered || c.popup.visible ? Ui.strong : Ui.muted
+        font.pixelSize: Ui.fontBody
+    }
+    background: Rectangle {
+        radius: Math.max(Ui.smallRadius, 3)
+        color: hover.hovered && !c.popup.visible ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
+        border.width: 1
+        border.color: c.popup.visible || c.visualFocus ? Ui.accent : Ui.line
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+        HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+    }
+    delegate: B.ItemDelegate {
+        id: d
+        required property int index
+        required property var modelData
+        width: ListView.view ? ListView.view.width : c.width
+        height: 30
+        leftPadding: 10
+        highlighted: c.highlightedIndex === index
+        contentItem: Text {
+            textFormat: Text.PlainText
+            text: c.textRole ? d.modelData[c.textRole] : d.modelData
+            color: d.index === c.currentIndex ? Ui.accent : Ui.strong
+            font.pixelSize: Ui.fontBody
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        background: Rectangle {
+            radius: Math.max(Ui.smallRadius, 3)
+            color: d.highlighted ? Ui.selection : "transparent"
+        }
+    }
+    popup: B.Popup {
+        y: c.height + 4
+        width: c.width
+        implicitHeight: Math.min(list.contentHeight + 10, 300)
+        padding: 5
+        contentItem: ListView {
+            id: list
+            clip: true
+            model: c.popup.visible ? c.delegateModel : null
+            currentIndex: c.highlightedIndex
+            boundsBehavior: Flickable.StopAtBounds
+            B.ScrollIndicator.vertical: B.ScrollIndicator {}
+        }
+        background: Rectangle {
+            radius: Math.max(Ui.radius, 6)
+            color: Ui.raised
+            border.color: Ui.line
+        }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
+    }
+}

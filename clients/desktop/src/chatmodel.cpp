@@ -246,9 +246,18 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = p;
     } else if (type == "question") {
         it.kind = "question";
+        it.key = text("id");
         it.text = text("text");
+        it.status = "pending";
         it.meta = p;
-    } else if (type == "answer") {
+    } else if (type == "answer") { // the question's card shows it
+        const int row = find("question", text("id"));
+        if (row >= 0) {
+            m_items[row].status = "answered";
+            m_items[row].meta.insert("answer", text("text"));
+            update(row, live);
+            return true;
+        }
         it.kind = "system";
         it.title = tr("You answered: %1").arg(oneLine(text("text"), 120));
         it.meta = {{"icon", "answer"}};

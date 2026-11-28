@@ -66,8 +66,9 @@ QString Markdown::render(const QString &markdown, int px) const {
             if (!frag.isValid())
                 continue;
             QTextCharFormat cf = frag.charFormat();
-            if (cf.isImageFormat()) {
-                images.append({frag.position(), cf.toImageFormat().name()});
+            if (cf.isImageFormat()) { // identical images side by side share one fragment
+                for (int k = 0; k < frag.length(); ++k)
+                    images.append({frag.position() + k, cf.toImageFormat().name()});
                 continue;
             }
             if (code) {

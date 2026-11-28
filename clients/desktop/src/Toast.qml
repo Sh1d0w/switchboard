@@ -19,6 +19,7 @@ Rectangle {
     Behavior on y { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
     Text {
+        textFormat: Text.PlainText
         id: label
         anchors.centerIn: parent
         width: Math.min(implicitWidth, toast.parent.width - 72)

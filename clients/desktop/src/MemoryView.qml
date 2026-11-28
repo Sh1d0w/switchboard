@@ -110,13 +110,12 @@ Item {
             Layout.fillHeight: true
             visible: mv.path === "" && !mv.editing
             spacing: 0
-            TextField { // search by words (and meaning, with an embedding model)
+            Field { // search by words (and meaning, with an embedding model)
                 id: msearch
                 Layout.fillWidth: true
                 Layout.margins: 12
                 Layout.bottomMargin: 0
                 placeholderText: qsTr("Search memory")
-                Material.roundedScale: theme.radius
                 onTextEdited: { mv.searched = false; searchTimer.restart() }
                 Timer {
                     id: searchTimer
@@ -149,6 +148,7 @@ Item {
                     TapHandler { onTapped: mv.open(modelData.path) }
                 }
                 Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: hitList.count === 0 && mv.searched
                     text: qsTr("Nothing found")
@@ -156,6 +156,7 @@ Item {
                 }
             }
             Text {
+                textFormat: Text.PlainText
                 visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
                 Layout.margins: 14
@@ -181,8 +182,8 @@ Item {
                         x: 14
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
-                        Text { text: modelData === "MEMORY.md" ? "★" : "▤"; color: modelData === "MEMORY.md" ? Ui.accent : Ui.muted; font.pixelSize: 12 }
-                        Text { text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                        Text { textFormat: Text.PlainText; text: modelData === "MEMORY.md" ? "★" : "▤"; color: modelData === "MEMORY.md" ? Ui.accent : Ui.muted; font.pixelSize: 12 }
+                        Text { textFormat: Text.PlainText; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
                     }
                     HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.open(modelData) }
@@ -205,6 +206,7 @@ Item {
             spacing: 4
             IconButton { glyph: "‹"; tip: qsTr("All memory files"); onClicked: { mv.editing = false; mv.path = ""; mv.error = "" } }
             Text {
+                textFormat: Text.PlainText
                 visible: mv.path !== ""
                 Layout.fillWidth: true
                 text: mv.path
@@ -213,7 +215,7 @@ Item {
                 font.family: Ui.mono
                 elide: Text.ElideMiddle
             }
-            TextField {
+            Field {
                 id: newName
                 visible: mv.path === "" && mv.editing
                 Layout.fillWidth: true
@@ -235,6 +237,7 @@ Item {
             }
         }
         Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.leftMargin: 14
             visible: mv.error !== ""

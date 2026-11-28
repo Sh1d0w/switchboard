@@ -75,3 +75,17 @@ func TestDevices(t *testing.T) {
 		t.Errorf("revoked token still works: %d", code)
 	}
 }
+
+func TestHostGuard(t *testing.T) {
+	h := HostGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}), "https://box.example.org")
+	for host, want := range map[string]int{"127.0.0.1:7777": 200, "localhost:7777": 200, "[::1]:7777": 200,
+		"box.example.org": 200, "box.tail1234.ts.net": 200, "100.101.102.103:7777": 200, "evil.example.com:7777": 421, "attacker.test": 421} {
+		req := httptest.NewRequest("GET", "/api/v1/health", nil)
+		req.Host = host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Errorf("Host %s: %d, want %d", host, rec.Code, want)
+		}
+	}
+}

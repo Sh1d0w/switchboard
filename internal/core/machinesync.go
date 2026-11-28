@@ -40,7 +40,7 @@ func ReadRefs(dir string) map[string]string {
 	refs := map[string]string{}
 	if b, err := readSmall(filepath.Join(dir, "packed-refs"), 64<<20); err == nil {
 		for _, line := range strings.Split(string(b), "\n") {
-			if sha, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok && ValidRef(ref) && ValidSHA(sha) {
+			if sha, ref, ok := strings.Cut(strings.TrimSpace(line), " "); ok && ValidRef(ref) && ValidSHA(sha) && len(refs) < 5000 {
 				refs[ref] = sha
 			}
 		}

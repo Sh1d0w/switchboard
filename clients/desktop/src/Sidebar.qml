@@ -31,9 +31,9 @@ Rectangle {
                     GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.15) }
                     GradientStop { position: 1; color: Ui.accent }
                 }
-                Text { anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 14; font.bold: true }
+                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 14; font.bold: true }
             }
-            Text { text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
+            Text { textFormat: Text.PlainText; text: "Switchboard"; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
             Rectangle {
                 width: 8; height: 8; radius: 4
                 color: backend.connected ? Ui.ok : Ui.bad
@@ -45,11 +45,11 @@ Rectangle {
         }
 
         Text {
-            text: qsTr("PROJECTS")
+            textFormat: Text.PlainText
+            text: qsTr("Projects")
             color: Ui.muted
-            font.pixelSize: Ui.fontSmall - 1
-            font.letterSpacing: 1.4
-            font.weight: Font.DemiBold
+            font.pixelSize: Ui.fontSmall + 1
+            font.weight: Font.Medium
             Layout.leftMargin: 8
             Layout.bottomMargin: 4
         }
@@ -100,20 +100,32 @@ Rectangle {
                 radius: Math.max(Ui.smallRadius, 6)
                 color: npHover.hovered ? Ui.selection : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { anchors.verticalCenter: parent.verticalCenter; x: 10; text: qsTr("＋  New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; x: 10; text: qsTr("＋  New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: side.newProject() }
             }
-            IconButton {
-                glyph: "✉"; tip: qsTr("Inbox (Ctrl+I)"); onClicked: side.openInbox()
-                Rectangle {
-                    visible: backend.inbox.length > 0
-                    anchors.right: parent.right; anchors.top: parent.top
-                    anchors.rightMargin: 2; anchors.topMargin: 2
-                    width: 14; height: 14; radius: 7
-                    color: Ui.bad
-                    Text { anchors.centerIn: parent; text: backend.inbox.length; color: "white"; font.pixelSize: 9; font.bold: true }
+            Rectangle { // what's waiting for the user (questions, approvals), only when there is some
+                id: needs
+                visible: backend.inbox.length > 0
+                implicitWidth: needsText.implicitWidth + 20
+                implicitHeight: 24
+                radius: 12
+                color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, needsHover.hovered ? 0.26 : 0.16)
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Text {
+                    id: needsText
+                    textFormat: Text.PlainText
+                    anchors.centerIn: parent
+                    text: backend.inbox.length === 1 ? qsTr("1 needs you") : qsTr("%1 need you").arg(backend.inbox.length)
+                    color: Ui.warn
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.weight: Font.DemiBold
                 }
+                HoverHandler { id: needsHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: side.openInbox() }
+                ToolTip.visible: needsHover.hovered
+                ToolTip.text: qsTr("Questions and approvals waiting for you (Ctrl+I)")
+                ToolTip.delay: 500
             }
             IconButton { glyph: "⚙"; tip: qsTr("Settings: models and Git (Ctrl+Shift+S)"); onClicked: side.openSettings() }
         }
@@ -145,6 +157,7 @@ Rectangle {
                 Item { // chevron: collapse / expand
                     implicitWidth: 20; implicitHeight: 28
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: "›"
                         color: chevHover.hovered ? Ui.strong : Ui.muted
@@ -162,6 +175,7 @@ Rectangle {
                     color: current ? Ui.accentSoft : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
                     Text {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: (r.title || "?").charAt(0).toUpperCase()
                         color: current ? Ui.accent : Ui.text
@@ -181,14 +195,14 @@ Rectangle {
                     visible: r.attention > 0
                     implicitWidth: na.implicitWidth + 12; implicitHeight: 18; radius: 9
                     color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.18)
-                    Text { id: na; anchors.centerIn: parent; text: "◆ " + r.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                    Text { textFormat: Text.PlainText; id: na; anchors.centerIn: parent; text: "◆ " + r.attention; color: Ui.bad; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
                 }
                 Rectangle { // working
                     visible: r.working > 0
                     implicitWidth: wk.implicitWidth + 22; implicitHeight: 18; radius: 9
                     color: Ui.accentSoft
                     StatusLamp { x: 6; anchors.verticalCenter: parent.verticalCenter; status: "running" }
-                    Text { id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
+                    Text { textFormat: Text.PlainText; id: wk; x: 18; anchors.verticalCenter: parent.verticalCenter; text: r.working; color: Ui.accent; font.pixelSize: Ui.fontSmall - 1; font.bold: true }
                 }
                 AgentState { visible: r.working === 0 && r.attention === 0; agentState: r.agentState; compact: true }
             }
@@ -241,6 +255,21 @@ Rectangle {
                     tip: isArchived ? qsTr("Restore from archive") : qsTr("Archive")
                     onClicked: backend.archiveThread(r.threadId, !isArchived)
                 }
+                IconButton { // archived chats can go for good: a second click within a few seconds
+                    id: del
+                    property bool armed: false
+                    visible: isArchived && (aHover.hovered || armed)
+                    implicitWidth: 22; implicitHeight: 22
+                    glyph: "×"
+                    tint: armed ? Ui.bad : Ui.muted
+                    active: armed
+                    tip: armed ? qsTr("Click again to delete it and everything it made") : qsTr("Delete")
+                    onClicked: {
+                        if (armed) { armed = false; backend.deleteThread(r.threadId) }
+                        else { armed = true; disarm.restart() }
+                    }
+                    Timer { id: disarm; interval: 3500; onTriggered: del.armed = false }
+                }
             }
             HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.selectThread(r.threadId) }
@@ -261,13 +290,14 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 6
                 Text {
+                    textFormat: Text.PlainText
                     text: "›"
                     color: Ui.muted
                     font.pixelSize: 13
                     rotation: r.expanded ? 90 : 0
                     Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 }
-                Text { text: qsTr("Archived · %1").arg(r.count); color: arHover.hovered ? Ui.text : Ui.muted; font.pixelSize: Ui.fontSmall }
+                Text { textFormat: Text.PlainText; text: qsTr("Archived · %1").arg(r.count); color: arHover.hovered ? Ui.text : Ui.muted; font.pixelSize: Ui.fontSmall }
             }
             HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.toggleArchive(r.projectId) }
@@ -290,7 +320,7 @@ Rectangle {
                 color: Ui.surface
                 border.color: q.activeFocus ? Ui.accent : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.fast } }
-                Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "⌕"; color: Ui.muted; font.pixelSize: 13 }
+                Text { textFormat: Text.PlainText; x: 10; anchors.verticalCenter: parent.verticalCenter; text: "⌕"; color: Ui.muted; font.pixelSize: 13 }
                 TextInput {
                     id: q
                     anchors.fill: parent
@@ -304,6 +334,7 @@ Rectangle {
                     text: r.title
                     onTextEdited: backend.setArchiveQuery(r.projectId, text)
                     Text {
+                        textFormat: Text.PlainText
                         visible: q.text === ""
                         anchors.verticalCenter: parent.verticalCenter
                         text: qsTr("Search archived")
