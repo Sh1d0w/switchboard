@@ -12,8 +12,9 @@ import (
 var shaRefRe = regexp.MustCompile(`[0-9a-f]{64}`)
 
 // DeleteThreads removes chats and all they own: transcript, mail, todos, grants, inbox
-// items, artifacts. It returns the blobs their transcripts referred to that nothing left
-// refers to (the caller removes their files).
+// items, artifacts, uploads. It returns the blobs they referred to (attachments and images
+// in their transcripts, artifacts and uploads) that nothing left refers to (the caller
+// removes their files).
 func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -26,21 +27,27 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 	}
 	defer tx.Rollback()
 	in, args := inList(ids)
-	// blobs mentioned by these chats (attachments), checked again after they're gone
+	// blobs these chats refer to (in their transcripts and artifacts), checked again after
+	// they're gone
 	candidates := map[string]bool{}
-	rows, err := tx.Query(`SELECT payload FROM events WHERE thread_id IN `+in+` AND payload LIKE '%sha%'`, args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var p string
-		if rows.Scan(&p) == nil {
-			for _, sha := range shaRefRe.FindAllString(p, -1) {
-				candidates[sha] = true
+	for _, q := range []string{
+		`SELECT payload FROM events WHERE thread_id IN ` + in + ` AND payload LIKE '%sha%'`,
+		`SELECT content FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
+	} {
+		rows, err := tx.Query(q, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p string
+			if rows.Scan(&p) == nil {
+				for _, sha := range shaRefRe.FindAllString(p, -1) {
+					candidates[sha] = true
+				}
 			}
 		}
+		rows.Close()
 	}
-	rows.Close()
 	uploaded, err := forgetUploads(tx, ids) // files sent or about to be (none in a transcript yet)
 	if err != nil {
 		return nil, err
@@ -63,7 +70,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, "fresh:"+id); err != nil {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?)`, "fresh:"+id, "lean:"+id); err != nil {
 			return nil, err
 		}
 	}

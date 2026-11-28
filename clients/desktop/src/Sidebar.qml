@@ -84,6 +84,8 @@ Rectangle {
                 required property int count
                 required property int working
                 required property bool expanded
+                required property int helpers
+                required property bool unsaved
                 width: list.width
                 sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow })[rowType]
             }
@@ -245,18 +247,26 @@ Rectangle {
     }
 
     // ---- an agent (active or archived) ----
+    // Its actions show over the row's right end on hover, so nothing moves. Delete asks once
+    // more in place: the first click arms it (the row tints, the trash becomes a pill saying
+    // what goes with it), a second click within a few seconds deletes.
     Component {
         id: agentRow
         Item {
+            id: row
             readonly property var r: parent
             readonly property bool selected: r.threadId === backend.threadId
             readonly property bool isArchived: r.rowType === "archived"
+            readonly property bool busy: r.agentState === "working" || r.agentState === "needs"
+            property bool armed: false
+            readonly property bool showActions: aHover.hovered || armed
             implicitHeight: 34
             Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 22
                 radius: Math.max(Ui.smallRadius, 6)
-                color: selected ? Ui.selection : aHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                color: row.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
+                     : selected ? Ui.selection : aHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
             }
             Rectangle { x: 24; width: 1; height: parent.height; color: Ui.line }
@@ -275,41 +285,99 @@ Rectangle {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                 }
-                AgentState { visible: !aHover.hovered || r.agentState === "working" || r.agentState === "needs"; wordOnly: true; agentState: r.agentState; opacity: isArchived ? 0.7 : 1 }
-                IconButton {
-                    visible: aHover.hovered && r.agentState !== "working" && r.agentState !== "needs"
-                    implicitWidth: 22; implicitHeight: 22
-                    icon: isArchived ? "archive-restore" : "archive"
-                    iconSize: 14
-                    tip: isArchived ? qsTr("Restore from archive") : qsTr("Archive")
-                    onClicked: backend.archiveThread(r.threadId, !isArchived)
-                }
-                IconButton { // archived chats can go for good: a second click within a few seconds
-                    id: del
-                    property bool armed: false
-                    visible: isArchived && (aHover.hovered || armed)
-                    implicitWidth: 22; implicitHeight: 22
-                    icon: "trash-2"
-                    iconSize: 14
-                    tint: armed ? Ui.bad : Ui.muted
-                    active: armed
-                    tip: armed ? qsTr("Click again to delete it and everything it made") : qsTr("Delete")
-                    onClicked: {
-                        if (armed) { armed = false; backend.deleteThread(r.threadId) }
-                        else { armed = true; disarm.restart() }
-                    }
-                    Timer { id: disarm; interval: 3500; onTriggered: del.armed = false }
+                AgentState {
+                    wordOnly: true
+                    agentState: r.agentState
+                    opacity: row.showActions ? 0 : isArchived ? 0.7 : 1
+                    Behavior on opacity { NumberAnimation { duration: Ui.fast } }
                 }
             }
+            Rectangle { // the actions, floating over the row's end
+                anchors.right: parent.right
+                anchors.rightMargin: 5
+                anchors.verticalCenter: parent.verticalCenter
+                width: actionRow.implicitWidth + 6
+                height: 26
+                radius: 13
+                color: Ui.raised
+                border.color: row.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45) : Ui.line
+                opacity: row.showActions ? 1 : 0
+                visible: opacity > 0
+                scale: row.showActions ? 1 : 0.92
+                Behavior on opacity { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                Row {
+                    id: actionRow
+                    anchors.centerIn: parent
+                    spacing: 0
+                    IconButton {
+                        visible: !row.busy && !row.armed
+                        implicitWidth: 24; implicitHeight: 22
+                        icon: isArchived ? "archive-restore" : "archive"
+                        iconSize: 14
+                        tint: Ui.muted
+                        tip: isArchived ? qsTr("Restore from archive") : qsTr("Archive")
+                        onClicked: backend.archiveThread(r.threadId, !isArchived)
+                    }
+                    IconButton {
+                        visible: !row.armed
+                        implicitWidth: 24; implicitHeight: 22
+                        icon: "trash-2"
+                        iconSize: 14
+                        tint: Ui.muted
+                        hoverTint: Ui.bad
+                        tip: qsTr("Delete chat")
+                        onClicked: { row.armed = true; disarm.restart() }
+                    }
+                    Rectangle { // armed: says what goes; a second click deletes
+                        visible: row.armed
+                        height: 22
+                        width: pill.implicitWidth + 18
+                        radius: 11
+                        color: pillHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Row {
+                            id: pill
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "trash-2"; size: 12; color: Ui.bg }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: Math.min(implicitWidth, row.width - 90)
+                                elide: Text.ElideRight
+                                textFormat: Text.PlainText
+                                text: r.unsaved ? (r.helpers === 1 ? qsTr("Delete both, unsaved work too?") : r.helpers > 1 ? qsTr("Delete all %1, unsaved work too?").arg(r.helpers + 1) : qsTr("Delete, unsaved work too?"))
+                                                : (r.helpers === 1 ? qsTr("Delete with 1 helper?") : r.helpers > 1 ? qsTr("Delete with %1 helpers?").arg(r.helpers) : qsTr("Delete?"))
+                                color: Ui.bg
+                                font.pixelSize: Ui.fontSmall
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
+                        ToolTip.visible: pillHover.hovered
+                        ToolTip.delay: 300
+                        ToolTip.text: (r.helpers === 1 ? qsTr("Deletes this chat and its helper") : r.helpers > 1 ? qsTr("Deletes this chat and its %1 helpers").arg(r.helpers) : qsTr("Deletes this chat"))
+                                      + qsTr(": transcripts, branches, workspaces and the attachments only they used.")
+                                      + (r.unsaved ? " " + qsTr("A workspace may hold work that wasn't committed and published.") : "")
+                        TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            onTapped: { row.armed = false; backend.deleteThread(r.threadId) }
+                        }
+                    }
+                }
+            }
+            Timer { id: disarm; interval: 3000; onTriggered: row.armed = false }
             HoverHandler { id: aHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.selectThread(r.threadId) }
-            ToolTip.visible: aHover.hovered && r.title.length > 28
+            ToolTip.visible: aHover.hovered && !row.armed && r.title.length > 28
             ToolTip.text: r.title.replace(/[<>&]/g, "") // titles are plain text
             ToolTip.delay: 600
         }
     }
 
-    // ---- "Archived · N" (collapsed by default) ----
+    // ---- "Archived · N" (collapsed by default), with "Delete archived…" on hover ----
     Component {
         id: archiveRow
         Item {
@@ -331,6 +399,85 @@ Rectangle {
             }
             HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.toggleArchive(r.projectId) }
+            IconButton {
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: 24; implicitHeight: 22
+                icon: "trash-2"
+                iconSize: 14
+                tint: Ui.muted
+                hoverTint: Ui.bad
+                tip: qsTr("Delete archived chats…")
+                opacity: arHover.hovered ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                onClicked: archiveDelete.ask(r.projectId, r.count)
+            }
+        }
+    }
+
+    // ---- "Delete archived…": all of a project's archive, or what's been there a while ----
+    Popup {
+        id: archiveDelete
+        property string projectId: ""
+        property int count: 0
+        readonly property var ages: [0, 7, 30, 90]
+        function ask(pid, n) { projectId = pid; count = n; age.currentIndex = 0; confirm.armed = false; open() }
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        width: 400
+        modal: true
+        padding: 20
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
+        }
+        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+        background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+        contentItem: ColumnLayout {
+            spacing: 12
+            RowLayout {
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 30; implicitHeight: 30; radius: 15
+                    color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.16)
+                    Icon { anchors.centerIn: parent; name: "archive"; size: 16; color: Ui.bad }
+                }
+                Text { textFormat: Text.PlainText; text: qsTr("Delete archived chats"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; Layout.fillWidth: true }
+            }
+            Select {
+                id: age
+                Layout.fillWidth: true
+                model: [qsTr("All archived chats (%1)").arg(archiveDelete.count), qsTr("Archived more than 7 days ago"),
+                        qsTr("Archived more than 30 days ago"), qsTr("Archived more than 90 days ago")]
+                onCurrentIndexChanged: confirm.armed = false
+            }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("They go with their helpers, branches, transcripts, workspaces and the attachments only they used. What was pushed or opened as a pull request stays, and so does project memory. Chats that are working are left alone.")
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            RowLayout {
+                Layout.topMargin: 4
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: archiveDelete.close() }
+                ConfirmButton {
+                    id: confirm
+                    icon: "trash-2"
+                    text: qsTr("Delete")
+                    confirmText: qsTr("Click again to delete")
+                    onConfirmed: {
+                        backend.deleteArchived(archiveDelete.projectId, archiveDelete.ages[age.currentIndex])
+                        archiveDelete.close()
+                    }
+                }
+            }
         }
     }
 

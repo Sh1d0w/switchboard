@@ -344,13 +344,28 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 // and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
 // repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
+	whole := func(m string) bool {
+		fi, err := os.Lstat(m)
+		hd, herr := os.Lstat(filepath.Join(m, "HEAD"))
+		return err == nil && herr == nil && fi.IsDir() && hd.Mode().IsRegular()
+	}
+	missing := false
+	for _, r := range ProjectRepos(p) {
+		missing = missing || !whole(e.mirrorPath(p.ID, r.Name))
+	}
+	if !missing {
+		return nil
+	}
+	l := e.lock("make-mirrors:" + p.ID) // a new project's first helpers start together
+	l.Lock()
+	defer l.Unlock()
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
 		return err
 	}
 	for _, r := range ProjectRepos(p) {
 		m := e.mirrorPath(p.ID, r.Name)
-		if fi, err := os.Lstat(m); err == nil {
-			if hd, err := os.Lstat(filepath.Join(m, "HEAD")); err == nil && fi.IsDir() && hd.Mode().IsRegular() {
+		if _, err := os.Lstat(m); err == nil {
+			if whole(m) {
 				continue
 			}
 			aside := fmt.Sprintf("%s.damaged-%d", m, time.Now().Unix())
@@ -384,7 +399,11 @@ func (e *Engine) buildMirror(p *store.Project, r store.Repo, m string) error {
 	if r.URL != "" {
 		// The mirror starts as a local copy of the host-only upstream cache. --no-hardlinks:
 		// the mirror must not share files with it.
-		if err := e.ensureUpstream(context.Background(), p, r); err != nil {
+		l := e.lock("upstream:" + e.upstreamPath(p.ID, r.Name)) // (as refreshUpstream, which may clone it too)
+		l.Lock()
+		err := e.ensureUpstream(context.Background(), p, r)
+		l.Unlock()
+		if err != nil {
 			return err
 		}
 		if _, err := git(stage, "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), built); err != nil {
@@ -421,6 +440,8 @@ func seedRepo(stage, dst, name string) error {
 	return err
 }
 
+// parentBranch is the branch a helper starts from: its parent's latest committed work. A
+// lean parent has none: its helpers start from the project's base, sb/main (base.go).
 func (e *Engine) parentBranch(t *store.Thread) string {
 	if t.ParentID == "" {
 		return ""
@@ -428,6 +449,9 @@ func (e *Engine) parentBranch(t *store.Thread) string {
 	p, err := e.st.Thread(t.ParentID)
 	if err != nil {
 		return ""
+	}
+	if e.leanNow(p) {
+		return mainBranch
 	}
 	return p.Branch
 }

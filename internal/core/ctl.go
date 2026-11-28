@@ -32,6 +32,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
+		// its container started: the workspace is in use again (a Done request still waits)
+		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
+			if e.st.ResetThreadDisk(t.ID) == nil {
+				if x, err := e.st.Thread(t.ID); err == nil {
+					e.Emit(x.ProjectID, x.ID, "thread", x, false)
+				}
+			}
+		}
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
@@ -69,7 +77,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if idle {
 				// The turn starts from the remote's latest commits (at most one fetch a minute),
 				// refreshed before any mail is taken so nothing is stranded if this request dies.
-				if n, _ := e.st.PendingMail(rt.id); n > 0 {
+				// (A lean chat has no checkout to refresh.)
+				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) {
 					if p, err := e.st.Project(t0.ProjectID); err == nil {
 						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 						e.refreshUpstream(ctx, p)
@@ -130,11 +139,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					MailIDs []int64 `json:"mail_ids"`
 				}
 				_ = json.Unmarshal(ev.Payload, &p)
-				// The turn's permission is exactly what the messages that started it granted.
-				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
-				rt.mu.Lock()
+				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork = true, time.Now()
 				rt.mu.Unlock()
+				// The turn's permission is exactly what the messages that started it granted.
+				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				e.setStatus(t, "running")
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
@@ -144,6 +153,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 				}
+				// marked done during the turn: freed now that its branch is published (in
+				// the background: freeing it closes this server)
+				go e.finishDone(t.ID)
 			case "session":
 				var p struct {
 					ID string `json:"id"`

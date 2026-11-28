@@ -44,8 +44,8 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	if err != nil {
 		return nil, err
 	}
-	if t.Branch == "" || !branchNameRe.MatchString(t.Branch) || strings.Contains(t.Branch, "..") {
-		return []RepoChanges{}, nil // the chat hasn't started a container yet
+	if t.Branch == "" || !branchNameRe.MatchString(t.Branch) || strings.Contains(t.Branch, "..") || leanChat(t) {
+		return []RepoChanges{}, nil // the chat hasn't started a container yet, or has no checkout
 	}
 	image, _, err := e.EnsureBaseImage(ctx, func(string) {})
 	if err != nil {

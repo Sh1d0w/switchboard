@@ -56,7 +56,12 @@ func newRepoProject(t *testing.T) (*Engine, *store.Project, *store.Thread, strin
 	if err := e.ensureMirrors(p); err != nil {
 		t.Fatal(err)
 	}
-	th := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Branch: "sb/t1"}
+	// a helper of the orchestrator: it does the pushes and PRs (the orchestrator has no branch)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Branch: "sb/t1"}
 	if err := e.st.CreateThread(th); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +168,16 @@ func TestGitActionNeedsGrantOrApproval(t *testing.T) {
 	}
 	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/release"); got != "Add feature" {
 		t.Fatalf("approved push published %q", got)
+	}
+	// the helper's orchestrator hears the result too (it reports to the user)
+	for i := 0; i < 50; i++ {
+		if n, _ := e.st.PendingMail(th.ParentID); n > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if mails, _ := e.st.TakeMail(th.ParentID, 10, false); len(mails) == 0 || !strings.Contains(mails[0].Body, "[For helper "+th.ID+"] [Approved by the user]") {
+		t.Errorf("the orchestrator didn't hear about its helper's approval: %+v", mails)
 	}
 }
 
