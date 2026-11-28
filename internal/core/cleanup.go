@@ -111,7 +111,7 @@ func (e *Engine) sweepFinished() {
 		end := time.Now().Add(sweepBudget)
 		for i := range threads {
 			if time.Now().After(end) {
-				return
+				break // the rest next time
 			}
 			if finished(&threads[i]) {
 				e.reclaimIfFinished(threads[i].ID)

@@ -396,6 +396,24 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 	}
 }
 
+// Its machine went offline as the turn ended: the request goes, but the chat isn't marked
+// kept (the sweep looks again once it can).
+func TestMarkDoneAfterTheTurnCantCheck(t *testing.T) {
+	d := newDoneTree(t)
+	rt := d.busy(d.sibl.ID)
+	if _, err := d.e.callTool(context.Background(), rt, d.thread(t, d.sibl.ID), "mark_done", nil); err != nil {
+		t.Fatal(err)
+	}
+	d.mu.Lock()
+	d.errs[d.sibl.ID] = errors.New("its machine is offline")
+	d.mu.Unlock()
+	runFinished(t, rt)
+	eventually(t, "the request dropped", func() bool { th, _ := d.e.st.Thread(d.sibl.ID); return doneRequestOf(th) == nil })
+	if th := d.thread(t, d.sibl.ID); th.Disk != "" || th.DoneBy != "" || !th.Archived || !exists(d.e.threadDir(th.ID)) || errorEvents(t, d.e, th.ID) != 1 {
+		t.Errorf("disk=%q done_by=%q archived=%v errors=%d", th.Disk, th.DoneBy, th.Archived, errorEvents(t, d.e, th.ID))
+	}
+}
+
 // Marking itself done with uncommitted work is refused at once, with the files.
 func TestMarkDoneSelfRefusesUncommitted(t *testing.T) {
 	d := newDoneTree(t)

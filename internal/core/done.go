@@ -301,14 +301,15 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 		mark = e.turnMark(id)
 		if !req.Discard {
 			work, err := e.unsaved(ctx, t)
-			if err != nil || len(work) > 0 {
-				why := "Not marked done: "
-				if err != nil {
-					why += "Switchboard can't check its workspace for unsaved work (" + err.Error() + ")."
-				} else {
-					why += unsavedReason(work)
+			if err != nil { // (its machine is offline): the request goes, the sweep looks again later
+				if e.turnMark(id) == mark && e.setDisk(id, "") {
+					e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": "Not marked done: Switchboard can't check its workspace for unsaved work (" +
+						err.Error() + "). The chat is archived with its workspace kept."}, false)
 				}
-				e.keepWork(t, mark, why+" The chat is archived with its workspace kept.", req.By)
+				return false
+			}
+			if len(work) > 0 {
+				e.keepWork(t, mark, "Not marked done: "+unsavedReason(work)+" The chat is archived with its workspace kept.", req.By)
 				return false
 			}
 		}
