@@ -169,6 +169,16 @@ func TestGitActionNeedsGrantOrApproval(t *testing.T) {
 	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/release"); got != "Add feature" {
 		t.Fatalf("approved push published %q", got)
 	}
+	// the helper's orchestrator hears the result too (it reports to the user)
+	for i := 0; i < 50; i++ {
+		if n, _ := e.st.PendingMail(th.ParentID); n > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if mails, _ := e.st.TakeMail(th.ParentID, 10, false); len(mails) == 0 || !strings.Contains(mails[0].Body, "[For helper "+th.ID+"] [Approved by the user]") {
+		t.Errorf("the orchestrator didn't hear about its helper's approval: %+v", mails)
+	}
 }
 
 func TestGitHubPRCreateAndExisting(t *testing.T) {

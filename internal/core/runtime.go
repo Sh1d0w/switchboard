@@ -64,6 +64,12 @@ func (e *Engine) awaitingReport(rt *threadRT) bool {
 	return time.Since(started) < 2*time.Minute && !e.conn(rt.machine).polledSince(started)
 }
 
+func (rt *threadRT) setLastWork(t time.Time) {
+	rt.mu.Lock()
+	rt.lastWork = t
+	rt.mu.Unlock()
+}
+
 func (rt *threadRT) signal() {
 	rt.mu.Lock()
 	close(rt.ch)
@@ -730,7 +736,7 @@ func (e *Engine) Restore() {
 			// its machine reports it when it next polls (Reconcile gives it a while)
 			if _, err := e.st.Machine(t.MachineID); err == nil && live {
 				if rt, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
-					rt.lastWork = time.UnixMilli(t.Updated) // its last activity, near enough (warmChats)
+					rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
 					// A message its runner was being handed went with this process's calls. (If
 					// the runner got it just before, it runs twice: better than never.)
 					_ = e.st.RequeueMail(t.ID)
@@ -747,7 +753,7 @@ func (e *Engine) Restore() {
 			if rt, err := e.runtime(t.ID); err != nil {
 				log.Printf("restore %s: %v", t.ID, err)
 			} else {
-				rt.lastWork = time.UnixMilli(t.Updated) // its last activity, near enough (warmChats)
+				rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
 			}
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)

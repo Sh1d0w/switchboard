@@ -328,12 +328,49 @@ func TestUserGrantPassesToTheOrchestratorsHelpers(t *testing.T) {
 	if g := grantOf(child); g.Push || g.PR {
 		t.Error("a helper passed on a grant")
 	}
+	// Only its own helpers get it: not another chat of the project.
+	other := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	_ = e.st.CreateThread(other)
+	if _, err := e.callTool(ctx, nil, lead, "send_message", json.RawMessage(`{"to":"`+other.ID+`","text":"push it"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if g := grantOf(other.ID); g.Push || g.PR {
+		t.Error("a chat that isn't the orchestrator's helper got its grant")
+	}
+	// A helper busy with a turn gets it with the message handed over mid-turn.
+	grantTurn(t, e, sibling.ID, store.Grant{})
+	if _, err := e.callTool(ctx, nil, lead, "send_message", json.RawMessage(`{"to":"`+sibling.ID+`","text":"and open the PR"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if mails, _ := e.st.InterjectMail(sibling.ID, 10); len(mails) != 1 || !e.st.Grant(sibling.ID).PR {
+		t.Error("a busy helper didn't get the grant with the message")
+	}
 	grantTurn(t, e, lead.ID, store.Grant{})
 	if _, err := e.callTool(ctx, nil, lead, "send_message", json.RawMessage(`{"to":"`+sibling.ID+`","text":"push it"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if g := grantOf(sibling.ID); g.Push || g.PR {
 		t.Error("a grant outlived the user's turn")
+	}
+}
+
+func TestWarmUpFailsQuietly(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Status: "stopped"} // (no usable model)
+	_ = e.st.CreateThread(lead)
+	e.startChat(lead.ID, true)
+	if x, _ := e.st.Thread(lead.ID); x.Status != "stopped" {
+		t.Errorf("a failed warm-up changed the status to %s", x.Status)
+	}
+	if evs, _ := e.st.RecentEvents(lead.ID, []string{"error"}, 5); len(evs) != 0 {
+		t.Errorf("a failed warm-up showed an error: %+v", evs)
+	}
+	// an orchestrator from before isn't warmed (its hand-over comes with the user's message)
+	_ = e.st.SetThreadField(lead.ID, "branch", "sb/"+lead.ID)
+	if old, _ := e.st.Thread(lead.ID); e.leanNow(old) {
+		t.Error("an orchestrator from before counts as lean already")
 	}
 }
 
