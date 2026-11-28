@@ -33,15 +33,18 @@ type Config struct {
 }
 
 type Engine struct {
-	cfg     Config
-	st      *store.Store
-	hub     *Hub
-	mu      sync.Mutex
-	rts     map[string]*threadRT // live thread runtimes, by thread id
-	emitMu  sync.Mutex           // keeps event ids and publish order identical
-	secMu   sync.Mutex
-	secrets map[string][]string // project -> secret values to mask (cache)
-	locks   sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+	// repoFlagged: repositories a chat's start refused for what their host resolved to
+	// (project id + "\x00" + repo name → message), shown in project settings (repopolicy.go)
+	repoFlagged sync.Map
+	cfg         Config
+	st          *store.Store
+	hub         *Hub
+	mu          sync.Mutex
+	rts         map[string]*threadRT // live thread runtimes, by thread id
+	emitMu      sync.Mutex           // keeps event ids and publish order identical
+	secMu       sync.Mutex
+	secrets     map[string][]string // project -> secret values to mask (cache)
+	locks       sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
@@ -111,6 +114,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if e.instance, err = instanceID(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	e.initRepoPolicy()
 	return e, nil
 }
 

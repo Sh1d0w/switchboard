@@ -134,9 +134,9 @@ Popup {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: backend.connections.length === 0
-                      ? qsTr("Tip: connect GitHub or GitLab in Settings to pick private repositories from a list.")
-                      : qsTr("Public repositories, local paths, or SSH URLs that work with this machine's own git setup.")
+                text: qsTr("An https:// or ssh:// address on a public host or one of your private git hosts, or a path inside a local repository folder (Settings → Git connections → Repositories). It's cloned without this computer's SSH keys or saved passwords.")
+                      + " " + (backend.connections.length === 0 ? qsTr("For private repositories, connect GitHub or GitLab in Settings.")
+                                                               : qsTr("Pick private repositories from a connection above."))
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
             Field { id: urlField; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }

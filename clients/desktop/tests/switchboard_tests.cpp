@@ -5,6 +5,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QtTest>
 
 #include "chatmodel.h"
@@ -20,6 +21,7 @@
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "prefs.h"
 #include "previewsandbox.h"
 #include "schedule.h"
 #include <QTimeZone>
@@ -1696,6 +1698,143 @@ private slots:
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
+    }
+
+    // Settings → Repositories loads without QML warnings, empty (with its guidance) and with
+    // entries, each with a remove button.
+    void repoPolicyPaneLoads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/RepoPolicy.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 600);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *pane = view.rootObject();
+        // every item drawn (a Repeater's delegates are children of its parent item only)
+        std::function<void(QQuickItem *, QList<QQuickItem *> &)> walk = [&](QQuickItem *i, QList<QQuickItem *> &out) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    out << c;
+                    walk(c, out);
+                }
+        };
+        auto items = [&] {
+            QList<QQuickItem *> out;
+            walk(pane, out);
+            return out;
+        };
+        auto texts = [&] {
+            QStringList out;
+            for (QQuickItem *i : items())
+                if (QString(i->metaObject()->className()).startsWith("QQuickText"))
+                    out << i->property("text").toString();
+            return out.join("\n");
+        };
+        QTest::qWait(20);
+        QVERIFY(texts().contains("Local repository folders"));
+        QVERIFY(texts().contains("Where local repositories may live."));
+        QVERIFY(texts().contains("Your own git servers, reachable without a connection."));
+        QVERIFY(texts().contains("None: projects can't use repositories"));
+        pane->setProperty("folders", QStringList{"/home/me/code"});
+        pane->setProperty("hosts", QStringList{"git.example.lan", "10.0.0.5"});
+        QTest::qWait(20);
+        QVERIFY(texts().contains("/home/me/code"));
+        QVERIFY(texts().contains("10.0.0.5"));
+        QVERIFY(!texts().contains("None: projects can't use repositories"));
+        int removes = 0;
+        for (QQuickItem *i : items())
+            if (i->property("icon").toString() == "x" && i->property("tip").toString() == "Remove")
+                ++removes;
+        QCOMPARE(removes, 3);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // Preferences move once from the file builds without an organization name wrote
+    // (~/.config/Unknown Organization/switchboard.conf) to ~/.config/switchboard/switchboard.conf,
+    // and a later start never overwrites what changed since.
+    void prefsMoveFromTheUnnamedOrganization() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        const QString oldOrg = QCoreApplication::organizationName(), oldApp = QCoreApplication::applicationName();
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (Qt keeps the first path it saw)
+        auto restore = qScopeGuard([&] {
+            QCoreApplication::setOrganizationName(oldOrg);
+            QCoreApplication::setApplicationName(oldApp);
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                               oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        // the app's choice of server already lives in the new directory
+        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
+        QFile local(config.path() + "/switchboard/local");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.close();
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            QCOMPARE(old.fileName(), config.path() + "/Unknown Organization/switchboard.conf");
+            old.setValue("sidebar/collapsed", QStringList{"pj_a", "pj_b"});
+            old.setValue("chat/showDetails", true);
+            old.setValue("ui/todoPanel/open", false);
+        }
+
+        // the old attachment cache (copies only) goes; the new one stays
+        QTemporaryDir cache;
+        const QByteArray oldCacheEnv = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
+        auto restoreCache = qScopeGuard([&] {
+            if (oldCacheEnv.isEmpty())
+                qunsetenv("XDG_CACHE_HOME");
+            else
+                qputenv("XDG_CACHE_HOME", oldCacheEnv);
+        });
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/attachments"));
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/switchboard/attachments"));
+
+        Prefs::setNames();
+        QCOMPARE(QSettings().fileName(), config.path() + "/switchboard/switchboard.conf");
+        QVERIFY(Prefs::migrateLegacy());
+        QVERIFY(!QDir(cache.path() + "/switchboard/attachments").exists());
+        QVERIFY(QDir(cache.path() + "/switchboard/switchboard/attachments").exists());
+        {
+            QSettings now;
+            QCOMPARE(now.value("sidebar/collapsed").toStringList(), (QStringList{"pj_a", "pj_b"}));
+            QCOMPARE(now.value("chat/showDetails").toBool(), true);
+            QCOMPARE(now.value("ui/todoPanel/open", true).toBool(), false);
+            now.setValue("chat/showDetails", false); // changed after the move
+        }
+        QVERIFY(QFile::exists(config.path() + "/switchboard/local")); // nothing collides
+        QVERIFY(QFile::exists(config.path() + "/Unknown Organization/switchboard.conf")); // kept for now
+
+        // the next start: nothing is copied again
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            old.setValue("chat/showDetails", true);
+        }
+        QVERIFY(!Prefs::migrateLegacy());
+        QCOMPARE(QSettings().value("chat/showDetails").toBool(), false);
+
+        // no old file: nothing happens
+        QVERIFY(QFile::remove(config.path() + "/switchboard/switchboard.conf"));
+        QVERIFY(QFile::remove(config.path() + "/Unknown Organization/switchboard.conf"));
+        QVERIFY(!Prefs::migrateLegacy());
+        QVERIFY(QSettings().allKeys().isEmpty());
     }
 
     // ---- automations ----

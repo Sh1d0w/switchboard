@@ -650,6 +650,10 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	if !warm {
 		e.setStatus(t, "starting")
 	}
+	// a repository the policy doesn't allow (any more) stops every chat of the project
+	if err := e.CheckProjectRepos(ctx, p); err != nil {
+		return err
+	}
 	spec, err := e.chatSpec(t, p)
 	if err != nil {
 		return err

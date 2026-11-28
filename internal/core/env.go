@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -35,27 +34,32 @@ func git(dir string, args ...string) (string, error) { return gitEnv(dir, nil, a
 
 // gitEnv runs git non-interactively: the daemon has no terminal, so SSH must neither prompt
 // for passphrases (BatchMode) nor for unknown host keys (accept-new: trust on first use,
-// still refusing a key that changed). extra adds environment, e.g. per-command credentials
-// passed as GIT_CONFIG_* so tokens never appear in process arguments.
+// still refusing a key that changed). extra adds environment.
 func gitEnv(dir string, extra []string, args ...string) (string, error) {
 	return gitEnvCtx(context.Background(), dir, extra, args...)
 }
 
 // gitEnvCtx is gitEnv bounded by ctx as well as an overall 10 minutes (a hung remote must
-// not hold locks forever).
+// not hold locks forever). It is for git on the server's own repositories: git that reaches
+// a project's repository URL runs through remoteGit (repopolicy.go) instead.
 func gitEnvCtx(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=")
+	if ssh := sshCommand(); ssh != "" {
+		env = append(env, "GIT_SSH_COMMAND="+ssh)
+	}
+	return runGit(ctx, dir, append(env, extra...), args...)
+}
+
+// runGit runs git with exactly env (plus Switchboard as author and committer), bounded by
+// ctx and 10 minutes.
+func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=",
-		"GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
+	cmd.Env = append(env, "GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
 		"GIT_COMMITTER_NAME=Switchboard", "GIT_COMMITTER_EMAIL=switchboard@localhost")
-	if ssh := sshCommand(); ssh != "" {
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND="+ssh)
-	}
-	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -232,8 +236,8 @@ func tail(s string, n int) string {
 //
 // Each project repo has a bare mirror at projects/<id>/repos/<name>.git, mounted into
 // containers at /sb/repos/<name>.git and used as `origin`. The host only ever creates a
-// mirror (cloning the user's URL with the user's own credentials, before any agent can
-// touch it). Everything else — cloning into /work/<name>, checking out sb/<chat-id>,
+// mirror (from the host-only upstream copy of the user's URL, cloned under the repository
+// policy, before any agent can touch it). Everything else — cloning into /work/<name>, checking out sb/<chat-id>,
 // publishing the branch — runs inside the chat's container, because the mirrors and
 // workspaces are agent-writable and host git there would run agent-planted hooks/config.
 
@@ -249,7 +253,8 @@ func ProjectRepos(p *store.Project) []store.Repo {
 }
 
 // ValidateRepos checks names are unique and path-safe, and that URLs carry no credentials
-// (those belong in a connection; a URL is stored and shown in places).
+// (those belong in a connection; a URL is stored and shown in places). What a URL may name
+// is the repository policy's (CheckNewRepos, repopolicy.go).
 func ValidateRepos(repos []store.Repo) error {
 	seen := map[string]bool{}
 	for _, r := range repos {
@@ -270,46 +275,6 @@ func ValidateRepos(repos []store.Repo) error {
 		seen[r.Name] = true
 	}
 	return nil
-}
-
-// RemoteRepoURL: a repository on a Git host (https, http, ssh or user@host:path), not a
-// path on this computer (file://, /path, ../path), which the host would read with its own
-// access.
-func RemoteRepoURL(raw string) bool {
-	if strings.Contains(raw, "://") { // a URL: only these schemes, and only if it parses cleanly
-		u, err := url.Parse(raw)
-		ok := strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "ssh://")
-		return ok && err == nil && u.Host != "" && !strings.ContainsAny(u.Host, "%[]")
-	}
-	host, path, ok := strings.Cut(raw, ":") // scp-like: [user@]host:path
-	// (not git's transport::address form, which can run commands)
-	return ok && host != "" && path != "" && !strings.HasPrefix(path, ":") && !strings.ContainsAny(host, "/\\ ") && !strings.HasPrefix(raw, "-")
-}
-
-// PublicRepoHost: a repository URL's host resolves to public addresses only (not this
-// computer, its networks or the tailnet, which the server would reach with its own access).
-func PublicRepoHost(ctx context.Context, raw string) bool {
-	host := ""
-	if u, err := url.Parse(raw); err == nil && strings.Contains(raw, "://") {
-		host = u.Hostname()
-	} else if h, _, ok := strings.Cut(raw, ":"); ok {
-		host = h[strings.LastIndex(h, "@")+1:]
-	}
-	if host == "" {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(addrs) == 0 {
-		return false
-	}
-	for _, a := range addrs {
-		if !publicAddr(a) {
-			return false
-		}
-	}
-	return true
 }
 
 func slug(s string) string {

@@ -85,7 +85,7 @@ The first start builds the base image (about a minute). Then, from another termi
 # or a vendor: provider add NAME --kind anthropic|openai|google|openrouter --key KEY
 # (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
-./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
+./bin/sbctl project create myproj --repo api=https://github.com/me/api.git --bootstrap-file bootstrap.sh
 ./bin/sbctl chats <project-id>                                 # the main chat (first) and its helpers
 ./bin/sbctl send <main-chat-id> --wait "Add rate limiting to the API, with tests"
 ./bin/sbctl watch <project-id>                                 # live activity
