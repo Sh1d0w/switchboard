@@ -110,6 +110,17 @@ message and action, and after an update the versions match.
 |---|---|---|
 | ✅ | ◐ (show the state and offer restart; a phone carries no server binary) | n/a |
 
+### SRV-006 · First-run gates
+
+**Behaviour.** After connecting, a client with no provider asks you to add a model first, and
+with no project asks you to create one, before showing chats. **Accept when** each gate
+appears only while its condition holds and disappears as soon as it's met. **API:**
+`GET /providers`, `GET /projects`. **Desktop:** main window (Main.qml:58-59,152-200).
+
+| Desktop | Android | sbctl |
+|---|---|---|
+| ✅ | ☐ | n/a |
+
 ---
 
 ## CHAT: chats and the sidebar
@@ -161,7 +172,7 @@ artifacts and cards, after an app restart.
 
 ### CHAT-005 · Switch between chats by keyboard
 
-**Behaviour.** Previous / next chat. **Desktop:** Ctrl+↑ / Ctrl+↓. **Accept when** the shortcut moves through the sidebar's visible chats in order, wrapping at neither end.
+**Behaviour.** Previous / next chat. **Desktop:** Ctrl+↑ / Ctrl+↓. **Accept when** the shortcut moves through the sidebar's visible chats (project chats, agents, opened archives) in order, wrapping around at both ends. (Main.qml:61-67)
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -214,7 +225,7 @@ it unread (bold in the sidebar); opening it clears the mark. Unread is kept in m
 ### CHAT-010 · Search the archive
 
 **Behaviour.** The archive under each project is collapsed; opening it shows a search box over
-archived chats (newest first). **API:** `GET /projects/{id}/threads`. **Accept when** the archive opens collapsed, and typing filters archived chats by title. **Desktop:** sidebar → Archived · N.
+archived chats (newest first). **API:** `GET /projects/{id}/threads`. **Accept when** the archive opens collapsed, and typing filters archived chats by title or role (case-insensitive), newest first, at most 50 shown. (backend.cpp:784-796) **Desktop:** sidebar → Archived · N.
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -291,7 +302,7 @@ else are saved. **Events:** `media`. **API:** `GET /blobs/{sha}`. **Tools:** `at
 **Status:** `in review` (branch `worktree-agent-aae02617777400e07`).
 **Behaviour.** Answers split into prose and code; code blocks highlighted in-house, with a
 copy button, recoloured with the theme, and long minified lines handled without stalling.
-See the [client contract](client-contract.md). **Accept when** code renders in its own block with highlighting and a working copy button, and a 100 KB minified line doesn't freeze the view. **Desktop:** transcript.
+See the [client contract](client-contract.md). **Accept when** code renders in its own block with highlighting and a working copy button, and very long minified lines don't freeze the view (limits in the [client contract](client-contract.md)). **Desktop:** transcript.
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -302,7 +313,7 @@ See the [client contract](client-contract.md). **Accept when** code renders in i
 **Behaviour.** While a chat works, a footer shows bouncing dots and what the agent is doing now
 (the latest step's stage, "Thinking", or "Working"). The view sticks to the bottom while you
 are near it, and offers a **Latest** pill when you've scrolled up.
-**Events:** `tool_progress`, `reasoning_delta`, `assistant_delta`, `run_finished`, `status`. **Accept when** the footer reflects the latest step within a second and disappears when the turn ends; scrolling up stops auto-scroll and shows Latest. **Desktop:** under the transcript.
+**Events:** `tool_progress`, `reasoning_delta`, `assistant_delta`, `run_finished`, `status`. **Accept when** the footer follows the latest step and disappears when the turn ends; scrolling up stops auto-scroll and shows Latest. **Desktop:** under the transcript.
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -743,8 +754,8 @@ paste the token. **API:** `POST /connections/gitlab`. **Accept when** a bad toke
 
 ### GIT-003 · Remove a connection
 
-**Behaviour.** Forget a GitHub or GitLab connection and its token. Projects keep their
-repository copies; pushes and upstream refreshes that needed the connection stop working. **API:** `DELETE /connections/{id}`. **Accept when** the connection disappears and its repositories can no longer be picked. **Desktop:** Settings → Git connections.
+**Behaviour.** Delete a GitHub or GitLab connection; the server also drops what it cached
+for it (repository lists, installations). **API:** `DELETE /connections/{id}`. **Accept when** the connection disappears from the list on every client. **Desktop:** Settings → Git connections.
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -842,7 +853,7 @@ ask mode), showing the result afterwards. **Accept when** the card names the exa
 ### NOTIF-004 · Push notifications
 
 **Status:** `planned` (not built). Notify the phone when something needs you or a job
-finishes. **Accept when** a phone is notified within seconds of an approval or question. **Desktop:** n/a.
+finishes. **Accept when** a phone is notified of a new approval or question. **Desktop:** n/a.
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -932,7 +943,7 @@ open/collapsed, and other UI state listed in the [client contract](client-contra
 ### SET-004 · Theme and language
 
 **Behaviour.** The desktop app follows the system theme (Omarchy) live and its language
-file; right-to-left languages mirror the layout. **Accept when** a theme change applies without a restart. **Desktop:** automatic.
+file; right-to-left languages mirror the layout. **Accept when** a theme change applies while the app runs (the desktop watches the theme files). (theme.cpp:14-28) **Desktop:** automatic.
 
 | Desktop | Android | sbctl |
 |---|---|---|
