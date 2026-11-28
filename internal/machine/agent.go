@@ -384,10 +384,11 @@ func (a *Agent) lock(key string) *sync.Mutex {
 // handle runs one command and reports its result. Commands for one chat run one at a time.
 func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 	var p struct {
-		ThreadID  string            `json:"thread_id"`
-		ProjectID string            `json:"project_id"`
-		Files     map[string]string `json:"files"`
-		Policy    core.NetPolicy    `json:"policy"`
+		ThreadID  string              `json:"thread_id"`
+		ProjectID string              `json:"project_id"`
+		Files     map[string]string   `json:"files"`
+		Policy    core.NetPolicy      `json:"policy"`
+		Tips      map[string][]string `json:"tips"`
 	}
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
@@ -444,7 +445,7 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			if image, err = a.baseImage(ctx); err == nil {
 				l := a.lock("chat:" + p.ThreadID)
 				l.Lock()
-				data, err = core.WorkspaceStatus(ctx, image, a.uid, a.gid, a.paths(p.ThreadID, "").Work)
+				data, err = core.WorkspaceStatus(ctx, image, a.uid, a.gid, a.paths(p.ThreadID, "").Work, p.Tips)
 				l.Unlock()
 			}
 		case "memory":

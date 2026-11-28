@@ -110,6 +110,10 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
 	{`ALTER TABLE threads ADD COLUMN done_by TEXT NOT NULL DEFAULT ''`, ""},
+	// Archived chats a machine held were dropped there without a check before disk states
+	// existed: they count as freed (the sweep checks the rest before freeing them).
+	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
+		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
 }
 
 type Store struct {
@@ -603,15 +607,16 @@ type Thread struct {
 	Archived  bool   `json:"archived"`
 	MachineID string `json:"machine_id"` // where its container runs (or last ran)
 	DoneBy    string `json:"done_by"`    // marked done (and its disk freed) by "user" or an agent's chat id; "" when not
+	Disk      string `json:"-"`          // an archived chat's disk: "", "done:<by>"/"discard:<by>" (Done waits for its turn), "kept", "freed"
 	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk)
 	t.Archived = archived == 1
 	return &t, err
 }
@@ -626,8 +631,8 @@ func (s *Store) CreateThread(t *Thread) error {
 	if t.Status == "" {
 		t.Status = "idle"
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk)
 	return err
 }
 
@@ -686,17 +691,49 @@ func (s *Store) SetThreadStatus(id, status string) error {
 	return err
 }
 
-// SetArchived moves a chat into (or out of) its project's archive.
+// SetArchived moves a chat into (or out of) its project's archive. Either way, what was
+// known of its disk (and a done mark) no longer holds.
 func (s *Store) SetArchived(id string, archived bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE threads SET archived=?, updated=? WHERE id=?`, b2i(archived), now(), id)
+	_, err := s.db.Exec(`UPDATE threads SET archived=?, disk='', done_by='', updated=? WHERE id=?`, b2i(archived), now(), id)
 	return err
+}
+
+// SetThreadDisk records an archived chat's disk state; false if it isn't archived (any more).
+func (s *Store) SetThreadDisk(id, disk string) (bool, error) {
+	return s.updateArchived(`UPDATE threads SET disk=? WHERE id=? AND archived=1`, disk, id)
+}
+
+// SetThreadDone records that a chat was marked done and freed; false if it isn't archived.
+func (s *Store) SetThreadDone(id, by string) (bool, error) {
+	return s.updateArchived(`UPDATE threads SET disk='freed', done_by=?, updated=? WHERE id=? AND archived=1`, by, now(), id)
+}
+
+// ResetThreadDisk forgets a chat's disk state and done mark (its container started: its
+// workspace is in use again), except a Done request waiting for the turn to end.
+func (s *Store) ResetThreadDisk(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE threads SET done_by='', disk=CASE WHEN disk LIKE 'done:%' OR disk LIKE 'discard:%' THEN disk ELSE '' END
+		WHERE id=? AND (done_by!='' OR disk IN ('kept','freed'))`, id)
+	return err
+}
+
+func (s *Store) updateArchived(q string, args ...any) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) SetThreadField(id, field, value string) error {
 	switch field {
-	case "model_id", "title", "session_id", "branch", "done_by":
+	case "model_id", "title", "session_id", "branch":
 	default:
 		return fmt.Errorf("bad field %q", field)
 	}

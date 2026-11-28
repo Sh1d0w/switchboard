@@ -29,11 +29,12 @@ import (
 //     test output, the agent session), wherever the chat ran. What stays: on the control
 //     plane the transcript, artifacts, memory, attachments and todos; in its repositories
 //     the committed and published branch (it may be in a pull request). It is refused while
-//     a workspace holds anything the published branch doesn't (changed or untracked files,
-//     unpublished commits, stashes; files in /work outside the repositories aren't looked
-//     at) or can't be looked at (its machine is offline), unless the user chose to discard
-//     it. A chat in a turn is freed only once the turn ended and its branch was published.
-//     A message brings it back like any archived chat.
+//     a workspace holds anything the project's copies don't (changed or untracked files in
+//     any worktree, commits on no branch of those copies, stashes, entries in /work outside
+//     the repositories; files git ignores and the home aren't looked at) or can't be looked
+//     at (its machine is offline), unless the user chose to discard it. A chat in a turn is
+//     freed only once the turn ended and its branch was published. Nothing is freed that
+//     changed while it was being looked at. A message brings it back like any archived chat.
 //   - deleted: all of it, with its helpers: also the branch, transcript, artifacts and the
 //     attachments nothing else refers to.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
@@ -88,74 +89,82 @@ func RemoveTree(dir, image string) error {
 	return os.RemoveAll(dir)
 }
 
-// sweepFinished reclaims finished chats that still hold a container or a workspace here;
-// machines drop theirs with machineGC.
+// sweepBudget bounds one sweep (checks can take minutes on machines); what's left waits
+// for the next one.
+const sweepBudget = 3 * time.Minute
+
+// sweepFinished frees finished chats' disk here and on machines, each checked first, in the
+// background (one sweep at a time).
 func (e *Engine) sweepFinished() {
-	threads, err := e.st.Threads("")
-	if err != nil {
+	if !e.sweeping.CompareAndSwap(false, true) {
 		return
 	}
-	for i := range threads {
-		if finished(&threads[i]) {
-			e.reclaimIfFinished(threads[i].ID)
+	go func() {
+		defer e.sweeping.Store(false)
+		threads, err := e.st.Threads("")
+		if err != nil {
+			return
 		}
-	}
+		end := time.Now().Add(sweepBudget)
+		for i := range threads {
+			if time.Now().After(end) {
+				return
+			}
+			if finished(&threads[i]) {
+				e.reclaimIfFinished(threads[i].ID)
+			}
+		}
+	}()
 }
 
-// reclaimIfFinished reclaims a chat if, looked at again under its start lock, it's still
-// finished and idle (it may have been reopened meanwhile).
+// reclaimIfFinished frees a finished chat's disk if, under its start lock, it's still
+// finished and quiet, and its workspace holds nothing unsaved. With unsaved work the
+// workspace is kept and the chat says so once; when it can't be checked (its machine is
+// offline) it waits for the next sweep.
 func (e *Engine) reclaimIfFinished(id string) {
 	l := e.lock("start:" + id)
 	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
 		return
 	}
-	defer func() { // after the unlock: a message that came meanwhile found the chat locked
-		// and woke nothing, so start it now
-		if n, _ := e.st.PendingMail(id); n > 0 {
+	reclaimed := false
+	defer func() { // after the unlock: a message that came during the reclaim found the chat
+		// locked and woke nothing, so start it now
+		if n, _ := e.st.PendingMail(id); reclaimed && n > 0 {
 			e.wake(id)
 		}
 	}()
 	defer l.Unlock()
 	t, err := e.st.Thread(id)
-	if err != nil || !finished(t) {
-		return
-	}
-	if n, _ := e.st.PendingMail(id); n > 0 {
-		return
-	}
-	if rt := e.liveRuntime(id); rt != nil {
-		rt.mu.Lock()
-		busy := rt.busy
-		rt.mu.Unlock()
-		if busy {
-			return
-		}
-	}
-	if e.st.Setting(keepKey(id)) != "" { // unsaved work was found in it: kept until it changes
+	if err != nil || !finished(t) || !e.quiet(t) || t.Disk == diskKept {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	if e.doneRequest(id) != nil { // marked done but never freed (its turn didn't end well)
-		e.completeDone(ctx, id, true)
+	if doneRequestOf(t) != nil { // marked done but never freed (its turn didn't end well)
+		reclaimed = e.completeDone(ctx, id, checkNow)
 		return
 	}
 	home := e.homeMachine(t)
-	remote := home != "" && home != store.LocalMachine && e.st.Setting(freedKey(id)) == ""
+	remote := home != "" && home != store.LocalMachine && t.Disk != diskFreed
 	if !exists(e.threadDir(id)) && e.liveRuntime(id) == nil && !remote {
 		return // nothing left to free
 	}
+	mark := e.turnMark(id)
 	work, err := e.unsaved(ctx, t)
 	if err != nil { // e.g. its machine is offline: next time
 		log.Printf("chat %s: not freed yet, can't check its workspace: %v", id, err)
 		return
 	}
 	if len(work) > 0 {
-		e.keepWork(t, "Switchboard kept this chat's workspace instead of freeing it: "+unsavedReason(work)+
+		e.keepWork(t, mark, "Switchboard kept this chat's workspace instead of freeing it: "+unsavedReason(work)+
 			" It stays until the chat works again, or is marked done with its work discarded.")
 		return
 	}
-	e.free(t)
+	disk := t.Disk
+	if _, ok := e.freeIfUnchanged(id, mark, func(x *store.Thread) bool { return finished(x) && x.Disk == disk }); ok {
+		_, _ = e.st.SetThreadDisk(id, diskFreed)
+		reclaimed = true
+	}
 }
 
 // finished: archived (helpers are when done) and left alone a while, or marked done.
@@ -374,7 +383,7 @@ func (e *Engine) machineGC(machineID string) {
 // machineKeeps: a chat's machine keeps its copy (until the sweep checked it for unsaved
 // work and freed it).
 func (e *Engine) machineKeeps(t *store.Thread) bool {
-	return !finished(t) || e.liveRuntime(t.ID) != nil || e.holdsWork(t.ID) || e.st.Setting(freedKey(t.ID)) == ""
+	return !finished(t) || e.liveRuntime(t.ID) != nil || t.Disk != diskFreed
 }
 
 // removeStrayContainers removes this control plane's chat containers that belong to no
