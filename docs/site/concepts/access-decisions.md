@@ -51,6 +51,7 @@ Each entry is an explicit owner decision. Accounts work should revisit every one
 | 2026-11-28 | **Attaching a server to a project is its network allowance**, including for Allowlist projects; calls leave from the control plane, not the chat's egress proxy. "No network" still means no connected tools. | Tokens stay on the control plane; the attachment is an explicit act per project. |
 | 2026-11-28 | **An automation may be allowed to use "Ask" tools without asking**, by a user-only switch any caller can set. | Unattended runs need it; same shape as Allow push. |
 | 2026-11-28 | **Agents can't add MCP servers by any route**: vendor-side `mcp_servers` is refused in every network mode. | One audited path only. |
+| 2026-11-28 | **Closed: the approval card shows the staged commit's diff.** It was a gap: you approved "commit X" by its id while the Changes panel showed the mirror as it is now, which an agent could move or rewrite after asking. Now the card's **Show changes** reads the staged commit's own diff on the host, from the stage repository a verified bundle filled, and the Changes panel only shows objects a fetch re-hashed. | What you read is what approving publishes. |
 
 ## What any caller can do today, and the permission it should need
 
@@ -78,7 +79,7 @@ never returned** (they're write-only), but their *names* are.
 
 | Data | Proposed permission |
 |---|---|
-| A project's chats, events, artifacts, memory, skills, changes, reviews, automations | Viewer of that project |
+| A project's chats, events, artifacts, memory, skills, changes, reviews, automations, and a push or PR approval's staged diff (`GET /inbox/{id}/diff`) | Viewer of that project |
 | Usage and costs | Viewer (own projects); Admin (all) |
 | Server settings, providers (no keys), machines, connections and connected tool servers (no tokens or keys), backup status | Admin |
 | The event stream (`GET /api/v1/stream`) | Filtered per user to the projects they can view |
@@ -142,9 +143,7 @@ When accounts exist, every event and memory commit authored "user" should record
 Not about callers of the API, but recorded here for the same reason: each is a known gap a
 prompt-injected agent could use, accepted for now, with what would close it.
 
-| Gap | Why it's open | What limits it today | What would close it |
-|---|---|---|---|
-| **The approval card shows no diff of the staged commit.** You approve "commit X" by its id; the Changes panel shows the branch in the mirror as it is now. An agent can move its branch, or rewrite objects in the mirror (git doesn't re-check a stored object's hash when it reads it), after asking. | The card would need the staged commit's own diff, read on the host from the stage copy. | The card names the exact commit that's published, and only that commit is; the panel lists its commits with their ids. The staged copy is taken on the host when the agent asks, as a bundle the host verifies and indexes itself. | Show the staged commit's diff (from the host-only stage repository) on the approval card. |
+None right now. Closed gaps move to the decision log.
 
 ## When adding accounts: checklist
 

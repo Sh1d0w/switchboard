@@ -140,11 +140,22 @@ remote. Whether that happens without asking depends on your
 The **Changes** panel (Ctrl+Shift+D) shows what the open chat committed on its branch, per
 repository and file, compared with the default branch. It updates after each turn.
 
-The diff is read in a throwaway container that sees only that one repository's mirror,
-read-only, and never runs git in it: a fresh repository borrows the mirror's objects, and
-the branch is read from the mirror's ref files. Nothing an agent put in the mirror's config
-or attributes applies (a signature program, `-diff` to hide a change, a replace ref showing
-other commits), and the output's section markers are a secret the container gets on stdin.
+The diff is read in a throwaway container that sees the project's mirrors read-only, and
+never runs git in them. The branch is read from the mirror's ref files, as a commit id; a
+branch that is a symbolic ref, or a link, shows "This branch isn't a plain commit;
+Switchboard won't show or push it." (and a push refuses it too), so what you see is what
+would be pushed. The objects come into a fresh repository through a fetch, which hashes and
+checks each one, so an object file an agent overwrote with other bytes can't change the diff
+(it shows the honest diff, or "Couldn't read the changes."). The default branch's side comes
+from the host-only upstream copy, and only the chat's new objects are fetched; a repository
+with no remote is fetched whole (about 2 seconds for a 90 MB repository). Nothing an agent
+put in the mirror's config or attributes applies (a signature program, `-diff` to hide a
+change, a replace ref showing other commits, a promisor remote), and the output's section
+markers are a secret the container gets on stdin.
+
+A push or pull request approval card has its own **Show changes**: the staged commit's
+diff, read on the host from the stage repository the agent's request filled. That is
+exactly what approving publishes, whatever the agent did to its branch since.
 
 <!-- source: internal/core/changes.go (changesScript) -->
 

@@ -276,13 +276,17 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 		}
 	}
 	// gitSafe: a hostile mirror config (e.g. a promisor remote) can't make git run anything
-	// or reach anywhere while exporting.
+	// or reach anywhere while exporting. Only a branch that is a plain commit id in the
+	// mirror's files is taken, the same one Changes shows (plainRef).
 	script := `set -e
 repo="$1"; ref="$2"; shift 2
+[ ! -L "/sb/repos/$repo.git" ] || { echo "LINKED" >&2; exit 3; }
 cd "/sb/repos/$repo.git"
 G="` + gitSafe + `"
-$G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo "NO_BRANCH" >&2; exit 3; }
-tip=$($G rev-parse "$ref^{commit}")
+` + plainRef + `
+tip=$(plain . "$ref")
+case "$tip" in NOT_PLAIN) echo "NOT_PLAIN" >&2; exit 3 ;; "") echo "NO_BRANCH" >&2; exit 3 ;; esac
+[ "$($G rev-parse -q --verify "$ref^{commit}")" = "$tip" ] || { echo "NOT_PLAIN" >&2; exit 3; }
 : > /tmp/revs
 for s in "$@"; do $G cat-file -e "$s^{commit}" 2>/dev/null && echo "^$s" >> /tmp/revs || true; done
 echo "$ref" >> /tmp/revs
@@ -299,6 +303,8 @@ fi`
 	res, err := docker(ctx, args...)
 	if err != nil {
 		switch {
+		case strings.Contains(err.Error(), "NOT_PLAIN"):
+			return "", fmt.Errorf("%s in %s isn't a plain commit (a symbolic ref or a link); Switchboard won't show or push it", branch, r.Name)
 		case strings.Contains(err.Error(), "NO_BRANCH"):
 			return "", fmt.Errorf("nothing committed on %s in %s yet; commit first", branch, r.Name)
 		case strings.Contains(err.Error(), "empty bundle"):

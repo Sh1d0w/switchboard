@@ -64,7 +64,7 @@ flowchart LR
 | **Container** | Your uid (not root), all capabilities dropped, `no-new-privileges`, memory, CPU and process limits, `--init`. |
 | **Read-only config** | The agent's config, role prompt and memory are written by the host into a host-only folder and mounted read-only. Every other place OpenCode would read config, commands, skills or instructions from (in `/work` and the home) is covered by a read-only stand-in, so a planted file can't change the agent's permissions. The folders holding them are mount points (they can't be moved away and replaced), and the runner checks every config path is the one mounted (device and inode) before each start of OpenCode, refusing to start it otherwise. In ask mode, OpenCode's formatters and language servers (which run the repositories' programs unasked) are off. |
 | **Guarded branches** | The server records the project base `sb/main` and each chat's published tip. A base or branch changed from inside a container is put back, with a warning in the coordinator's chat. |
-| **Host git** | Never runs in a directory an agent can write. Mirrors are built in host-only staging and renamed in; a damaged one is moved aside, not repaired. Workspace checks and branch moves run git in throwaway containers with no network, with no system or user config, every protocol off by the environment (`GIT_ALLOW_PROTOCOL` empty, which a repository's own `protocol.<name>.allow` can't override) and no lazy fetch from a promisor remote, and hooks, fsmonitor, signatures, diff drivers, filters, replace refs and grafts ignored; fetches go through a clean repository. The Changes diff never runs git in the mirror at all: a fresh repository borrows its objects and reads its ref files. |
+| **Host git** | Never runs in a directory an agent can write. Mirrors are built in host-only staging and renamed in; a damaged one is moved aside, not repaired. Workspace checks and branch moves run git in throwaway containers with no network, with no system or user config, every protocol off by the environment (`GIT_ALLOW_PROTOCOL` empty, which a repository's own `protocol.<name>.allow` can't override) and no lazy fetch from a promisor remote, and hooks, fsmonitor, signatures, diff drivers, filters, replace refs and grafts ignored; fetches go through a clean repository. The Changes diff never runs git in the mirror at all, nor shows an object from it unchecked: the branch is read from the mirror's ref files (a symbolic ref or a link is refused, for Changes and the push alike), and its objects are fetched into a fresh repository, which hashes and checks every one; the base side comes from the host-only upstream copy. A push or PR approval card shows the staged commit's own diff, read on the host from the stage repository. |
 | **No admin tools** | No agent tool changes settings, providers, machines or network rules. |
 
 <!-- source: internal/core/kinds.go:18-91; internal/core/net.go:21-80; internal/core/runtime.go:444-470; internal/core/env.go:232-237,342-346; internal/core/tools.go (allTools) -->
@@ -227,11 +227,6 @@ plane, and everything exchanged is validated on both sides.
 - **Chats of one project share its repositories' mirror.** An agent could change another
   chat's branch there; Switchboard puts back `sb/main` and any published branch that lost
   commits (every 10 minutes and before a chat starts), but work in between can be disturbed.
-- **The Changes panel shows the branch as it is now, not the staged commit.** A push or PR
-  approval names the exact commit it publishes (staged on the host when the agent asked); an
-  agent could move its branch, or rewrite objects in the mirror, after asking, so what the
-  panel shows may not be that commit. Compare the commit on the approval card with the
-  newest one the panel lists (see [open decisions](./access-decisions.md#left-open-on-the-agent-side)).
 - **Vendor-side features aren't covered by your network policy.** What Anthropic or OpenAI
   do on their side (server tools, URL inputs) happens outside Switchboard. Beta headers are
   dropped for projects without full internet. Vendor-side **remote MCP** is now refused in

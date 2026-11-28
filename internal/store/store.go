@@ -1572,6 +1572,23 @@ func (s *Store) AnswerInbox(id, answer string, check ...func(*InboxItem, string)
 	return &it, err
 }
 
+// InboxItem is one item, answered or not.
+func (s *Store) InboxItem(id string) (*InboxItem, error) {
+	var it InboxItem
+	var ask string
+	err := s.db.QueryRow(`SELECT id,project_id,thread_id,kind,body,answer,created,answered,ask FROM inbox WHERE id=?`, id).
+		Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered, &ask)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if ask != "" {
+		it.Ask = json.RawMessage(ask)
+	}
+	return &it, nil
+}
+
 func (s *Store) Inbox(pendingOnly bool) ([]InboxItem, error) {
 	q := `SELECT id,project_id,thread_id,kind,body,answer,created,answered,ask FROM inbox`
 	if pendingOnly {
