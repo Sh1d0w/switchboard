@@ -153,6 +153,8 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE threads ADD COLUMN repos TEXT NOT NULL DEFAULT ''`, ""},
 	// consecutive skipped runs share one row (so they don't push real runs out of the 50)
 	{`ALTER TABLE automation_runs ADD COLUMN repeats INTEGER NOT NULL DEFAULT 1`, ""},
+	// an automation's runs may use connected tools set to Ask without asking (the user's switch)
+	{`ALTER TABLE schedules ADD COLUMN allow_mcp_ask INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {
@@ -178,6 +180,9 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(reviewSchema); err != nil {
 		return nil, fmt.Errorf("review schema: %w", err)
+	}
+	if _, err := db.Exec(mcpSchema); err != nil { // connected tools (mcp.go)
+		return nil, fmt.Errorf("connected tools schema: %w", err)
 	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
 		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {

@@ -147,6 +147,8 @@ func (s *Store) stopRestored() error {
 			FROM schedules WHERE enabled=1 GROUP BY project_id`, []any{now()}},
 		{`UPDATE schedules SET enabled=0 WHERE enabled=1`, nil},
 		{`UPDATE automation_runs SET status='stopped', ended=?, error='the server was restored from a backup' WHERE status IN ('starting','running','needs_you')`, []any{now()}},
+		// a backup holds refresh tokens that may have been rotated since: sign in again
+		{`UPDATE mcp_servers SET status='needs_auth', status_detail='Restored from a backup: sign in again' WHERE auth='oauth' AND status!='new'`, nil},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {
 			return err

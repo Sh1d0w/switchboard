@@ -232,16 +232,17 @@ func (e *Engine) toolAutomationSave(t *store.Thread, a map[string]any, reason st
 		x.Enabled = v
 	}
 	// pushing and pull requests are the user's to allow, never an agent's
+	// (and so is using connected tools set to Ask without asking)
 	note := ""
-	if _, p := a["allow_push"]; p {
-		note = " (allow_push and allow_pr were left as they are: only the user can set them, in the Automations screen)"
-	} else if _, p := a["allow_pr"]; p {
-		note = " (allow_push and allow_pr were left as they are: only the user can set them, in the Automations screen)"
+	for _, k := range []string{"allow_push", "allow_pr", "allow_mcp_ask"} {
+		if _, p := a[k]; p {
+			note = " (allow_push, allow_pr and allow_mcp_ask were left as they are: only the user can set them, in the Automations screen)"
+		}
 	}
 	if cur == nil {
-		x.AllowPush, x.AllowPR = false, false
+		x.AllowPush, x.AllowPR, x.AllowMcpAsk = false, false, false
 	} else {
-		x.AllowPush, x.AllowPR = cur.AllowPush, cur.AllowPR
+		x.AllowPush, x.AllowPR, x.AllowMcpAsk = cur.AllowPush, cur.AllowPR, cur.AllowMcpAsk
 	}
 	whenChanged := cur == nil || x.Cron != cur.Cron || x.OnceAt != cur.OnceAt || x.TZ != cur.TZ || (x.Enabled && !cur.Enabled)
 	if err := e.normalizeAutomation(&x, whenChanged); err != nil {

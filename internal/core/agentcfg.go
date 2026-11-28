@@ -210,7 +210,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		"{{BRANCH}}", t.Branch, "{{NETWORK}}", network, "{{VISION}}", vision,
 		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos, "{{SKILLS}}", e.skillIndex(p.ID),
 		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", t.Role,
-		"{{START}}", start,
+		"{{START}}", start, "{{MCP}}", e.mcpPreamble(p),
 	)
 	kind := t.Kind
 	if kind == "" {
