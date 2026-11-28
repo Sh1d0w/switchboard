@@ -126,6 +126,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.setStatus(t, "running")
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
+				if cur, err := thread(); err == nil {
+					e.recordUsage(cur, ev.Payload) // the model the turn ran on
+				}
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				rt.mu.Unlock()

@@ -235,6 +235,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "egress_blocked") {
         it.kind = "error";
         it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+    } else if (type == "rate_limited") {
+        it.kind = "system";
+        const int secs = p.value("retry_after").toInt();
+        it.title = secs > 0 ? tr("%1 is limiting requests; retrying in %2 s").arg(text("provider")).arg(secs)
+                            : tr("%1 is limiting requests; retrying").arg(text("provider"));
+        it.meta = {{"icon", "warning"}};
     } else if (type == "handoff") {
         it.kind = "system";
         it.title = tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));

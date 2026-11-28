@@ -73,12 +73,17 @@ CREATE TABLE IF NOT EXISTS connections(
 CREATE TABLE IF NOT EXISTS inbox(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
   body TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS usage(
+  id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, model_id TEXT NOT NULL,
+  input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
 `
 
 // Each migration adds a column; its optional follow-up runs once, when the column is new.
 var migrations = []struct{ add, then string }{
 	{`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
 }
@@ -141,6 +146,7 @@ func now() int64 { return time.Now().UnixMilli() }
 type Provider struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Kind    string `json:"kind"` // openai-compatible | anthropic | openai | google
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"-"`
 	HasKey  bool   `json:"has_key"`
@@ -153,6 +159,9 @@ type Caps struct {
 	Context int    `json:"context,omitempty"`
 	Reason  *bool  `json:"reasoning,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Prices in USD per million tokens, set by the user (0: free or unknown).
+	PriceIn  float64 `json:"price_in,omitempty"`
+	PriceOut float64 `json:"price_out,omitempty"`
 }
 
 type Model struct {
@@ -163,17 +172,17 @@ type Model struct {
 	Tested     int64  `json:"tested"`
 }
 
-func (s *Store) CreateProvider(name, baseURL, key string) (*Provider, error) {
+func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := &Provider{ID: NewID("pv_"), Name: name, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
-	_, err := s.db.Exec(`INSERT INTO providers(id,name,base_url,api_key,created) VALUES(?,?,?,?,?)`, p.ID, p.Name, p.BaseURL, p.APIKey, p.Created)
+	p := &Provider{ID: NewID("pv_"), Name: name, Kind: kind, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
+	_, err := s.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`, p.ID, p.Name, p.Kind, p.BaseURL, p.APIKey, p.Created)
 	p.HasKey = key != ""
 	return p, err
 }
 
 func (s *Store) Providers() ([]Provider, error) {
-	rows, err := s.db.Query(`SELECT id,name,base_url,api_key,created FROM providers ORDER BY created`)
+	rows, err := s.db.Query(`SELECT id,name,kind,base_url,api_key,created FROM providers ORDER BY created`)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +190,7 @@ func (s *Store) Providers() ([]Provider, error) {
 	var out []Provider
 	for rows.Next() {
 		var p Provider
-		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &p.APIKey, &p.Created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created); err != nil {
 			return nil, err
 		}
 		p.HasKey = p.APIKey != ""
@@ -192,7 +201,7 @@ func (s *Store) Providers() ([]Provider, error) {
 
 func (s *Store) Provider(id string) (*Provider, error) {
 	var p Provider
-	err := s.db.QueryRow(`SELECT id,name,base_url,api_key,created FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.BaseURL, &p.APIKey, &p.Created)
+	err := s.db.QueryRow(`SELECT id,name,kind,base_url,api_key,created FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -211,7 +220,9 @@ func (s *Store) DeleteProvider(id string) error {
 }
 
 // SyncModels makes the model table for a provider match names, keeping known caps.
-func (s *Store) SyncModels(providerID string, names []string, ctx map[string]int) error {
+// SyncModels makes the provider's model list match names; new models start with the caps
+// given for them (what the endpoint reported).
+func (s *Store) SyncModels(providerID string, names []string, initial map[string]Caps) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	keep := map[string]bool{}
@@ -221,8 +232,7 @@ func (s *Store) SyncModels(providerID string, names []string, ctx map[string]int
 		var caps string
 		err := s.db.QueryRow(`SELECT caps FROM models WHERE id=?`, id).Scan(&caps)
 		if errors.Is(err, sql.ErrNoRows) {
-			c := Caps{Context: ctx[n]}
-			b, _ := json.Marshal(c)
+			b, _ := json.Marshal(initial[n])
 			if _, err := s.db.Exec(`INSERT INTO models(id,provider_id,name,caps) VALUES(?,?,?,?)`, id, providerID, n, string(b)); err != nil {
 				return err
 			}
@@ -256,6 +266,14 @@ func (s *Store) SetModelCaps(id string, c Caps) error {
 	defer s.mu.Unlock()
 	b, _ := json.Marshal(c)
 	_, err := s.db.Exec(`UPDATE models SET caps=?, tested=? WHERE id=?`, string(b), now(), id)
+	return err
+}
+
+// SetModelPrices records the user's prices without touching the test results.
+func (s *Store) SetModelPrices(id string, in, out float64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.price_in', ?, '$.price_out', ?) WHERE id=?`, in, out, id)
 	return err
 }
 
@@ -566,6 +584,45 @@ func (s *Store) SetThreadField(id, field, value string) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE threads SET `+field+`=?, updated=? WHERE id=?`, value, now(), id)
 	return err
+}
+
+// ---------- usage ----------
+
+// Usage is the tokens one agent turn used.
+type Usage struct {
+	ProjectID string `json:"project_id"`
+	ModelID   string `json:"model_id"`
+	Input     int64  `json:"input"`
+	Output    int64  `json:"output"`
+	Cached    int64  `json:"cached"`
+	Turns     int64  `json:"turns"`
+}
+
+func (s *Store) AddUsage(projectID, threadID, modelID string, input, output, cached int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT INTO usage(project_id,thread_id,model_id,input,output,cached,ts) VALUES(?,?,?,?,?,?,?)`,
+		projectID, threadID, modelID, input, output, cached, now())
+	return err
+}
+
+// UsageSince sums usage per project and model since a time (unix ms).
+func (s *Store) UsageSince(since int64) ([]Usage, error) {
+	rows, err := s.db.Query(`SELECT project_id, model_id, SUM(input), SUM(output), SUM(cached), COUNT(*) FROM usage
+		WHERE ts >= ? GROUP BY project_id, model_id ORDER BY SUM(input)+SUM(output) DESC`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Usage
+	for rows.Next() {
+		var u Usage
+		if err := rows.Scan(&u.ProjectID, &u.ModelID, &u.Input, &u.Output, &u.Cached, &u.Turns); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }
 
 // ---------- events ----------

@@ -303,8 +303,8 @@ Item {
                 width: Math.min(implicitWidth, parent.width)
                 spacing: 8
                 Text {
-                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩" })[msg.meta.icon] || "·"
-                    color: msg.meta.icon === "done" ? Ui.ok : Ui.accent
+                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩", warning: "!" })[msg.meta.icon] || "·"
+                    color: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     font.pixelSize: Ui.fontSmall
                 }
                 Text {

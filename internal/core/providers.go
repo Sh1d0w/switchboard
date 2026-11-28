@@ -31,7 +31,7 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if pv.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+pv.APIKey)
+		kindOf(pv).auth(req.Header, pv.APIKey)
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -48,33 +48,17 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 	return b, nil
 }
 
-// RefreshModels reads GET /models from the endpoint and syncs the model table.
+// RefreshModels reads the provider's model list and syncs the model table.
 func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.Model, error) {
 	pv, err := e.st.Provider(providerID)
 	if err != nil {
 		return nil, err
 	}
-	b, err := providerRequest(ctx, pv, "GET", "/models", nil)
+	names, caps, err := listModels(ctx, pv)
 	if err != nil {
 		return nil, err
 	}
-	var resp struct {
-		Data []struct {
-			ID          string `json:"id"`
-			MaxModelLen int    `json:"max_model_len"`
-			Context     int    `json:"context_length"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(b, &resp); err != nil {
-		return nil, fmt.Errorf("endpoint did not return an OpenAI-style model list: %v", err)
-	}
-	var names []string
-	ctxs := map[string]int{}
-	for _, m := range resp.Data {
-		names = append(names, m.ID)
-		ctxs[m.ID] = max(m.MaxModelLen, m.Context)
-	}
-	if err := e.st.SyncModels(pv.ID, names, ctxs); err != nil {
+	if err := e.st.SyncModels(pv.ID, names, caps); err != nil {
 		return nil, err
 	}
 	all, err := e.st.Models()
@@ -90,8 +74,10 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	return out, nil
 }
 
-// TestModel probes tool calling, reasoning output and vision (with a known-answer image,
-// because some endpoints accept images and silently drop them).
+// TestModel checks a model works. For a vendor's API one call is enough (the vendor's model
+// list says what each model can do); a self-hosted endpoint is probed for tool calling,
+// reasoning output and vision (with a known-answer image, because some endpoints accept
+// images and silently drop them).
 func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, error) {
 	m, err := e.st.Model(modelID)
 	if err != nil {
@@ -100,6 +86,18 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 	pv, err := e.st.Provider(m.ProviderID)
 	if err != nil {
 		return nil, err
+	}
+	if pv.Kind != "" && pv.Kind != KindCompatible {
+		ans, err := complete(ctx, pv, m.Name, "Answer with one word.", "Say OK.")
+		if err != nil {
+			return nil, fmt.Errorf("model call failed: %v", err)
+		}
+		caps := m.Caps
+		caps.Note = "answered: " + tail(strings.TrimSpace(ans), 40)
+		if err := e.st.SetModelCaps(m.ID, caps); err != nil {
+			return nil, err
+		}
+		return e.st.Model(m.ID)
 	}
 	type msg = map[string]any
 	call := func(body msg) (msg, error) {

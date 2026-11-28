@@ -286,25 +286,34 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad provider URL", http.StatusBadGateway)
 		return
 	}
-	// Only the OpenAI-style API below /v1/ is reachable; clean the path so "../" can't
-	// reach other paths on the provider host with the key attached.
-	clean := path.Clean(r.URL.Path)
-	if !strings.HasPrefix(clean, "/v1/") {
-		http.Error(w, "only /v1/ paths are forwarded", http.StatusNotFound)
+	// Only the kind's inference and model-list paths are forwarded with the key. The path
+	// is cleaned so "../" can't reach anything else on the provider host.
+	k := kindOf(pv)
+	suffix, ok := strings.CutPrefix(path.Clean(r.URL.Path), k.prefix)
+	if !ok || !k.paths.MatchString(suffix) {
+		http.Error(w, "this API path is not forwarded", http.StatusNotFound)
 		return
 	}
-	suffix := strings.TrimPrefix(clean, "/v1")
+	query := r.URL.Query()
+	query.Del("key") // Google also accepts a key in the URL; only ours is sent
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = target.Scheme
 			pr.Out.URL.Host = target.Host
 			pr.Out.URL.Path = strings.TrimRight(target.Path, "/") + suffix
-			pr.Out.URL.RawQuery = r.URL.RawQuery
+			pr.Out.URL.RawPath = ""
+			pr.Out.URL.RawQuery = query.Encode()
 			pr.Out.Host = target.Host
-			pr.Out.Header.Del("Authorization")
+			stripAuth(pr.Out.Header)
 			if pv.APIKey != "" {
-				pr.Out.Header.Set("Authorization", "Bearer "+pv.APIKey)
+				k.auth(pr.Out.Header, pv.APIKey)
 			}
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode == http.StatusTooManyRequests {
+				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
+			}
+			return nil
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {

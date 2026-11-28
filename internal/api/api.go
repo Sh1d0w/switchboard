@@ -72,6 +72,23 @@ func New(e *core.Engine, token, base string) http.Handler {
 		writeJSON(w, 200, nonNil(ms))
 		return nil
 	})
+	// The user's prices for a model (USD per million tokens), for the usage report.
+	h("PATCH /api/v1/models/{id...}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			PriceIn  float64 `json:"price_in"`
+			PriceOut float64 `json:"price_out"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if req.PriceIn < 0 || req.PriceOut < 0 || req.PriceIn > 10000 || req.PriceOut > 10000 {
+			return fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
+		}
+		if _, err := a.st.Model(r.PathValue("id")); err != nil {
+			return err
+		}
+		return ok(w, a.st.SetModelPrices(r.PathValue("id"), req.PriceIn, req.PriceOut))
+	})
 	h("POST /api/v1/models/test", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			ID string `json:"id"`
@@ -195,6 +212,18 @@ func New(e *core.Engine, token, base string) http.Handler {
 			ts[i].Pending = pending[ts[i].ID]
 		}
 		writeJSON(w, 200, nonNil(ts))
+		return nil
+	})
+	h("GET /api/v1/usage", func(w http.ResponseWriter, r *http.Request) error {
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		if days <= 0 || days > 366 {
+			days = 30
+		}
+		u, err := a.e.Usage(days)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, u)
 		return nil
 	})
 	h("GET /api/v1/last_event", func(w http.ResponseWriter, r *http.Request) error {
@@ -486,16 +515,21 @@ func (a *API) listProviders(w http.ResponseWriter, r *http.Request) error {
 func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Name    string `json:"name"`
+		Kind    string `json:"kind"`
 		BaseURL string `json:"base_url"`
 		APIKey  string `json:"api_key"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
 	}
-	if req.Name == "" || !(strings.HasPrefix(req.BaseURL, "http://") || strings.HasPrefix(req.BaseURL, "https://")) {
-		return fmt.Errorf("name and an http(s) base_url are required, e.g. http://localhost:8000/v1")
+	if req.Name == "" {
+		return fmt.Errorf("a name is required")
 	}
-	p, err := a.st.CreateProvider(req.Name, req.BaseURL, req.APIKey)
+	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
+	if err != nil {
+		return err
+	}
+	p, err := a.st.CreateProvider(req.Name, kind, base, strings.TrimSpace(req.APIKey))
 	if err != nil {
 		return err
 	}

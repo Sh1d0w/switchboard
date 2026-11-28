@@ -54,14 +54,20 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		}
 		ocModels[x.Name] = entry
 	}
+	pv, err := e.st.Provider(m.ProviderID)
+	if err != nil {
+		return fmt.Errorf("chat %s: the model's provider was removed", t.ID)
+	}
+	k := kindOf(pv)
 	perm := "allow" // Auto mode: free inside the container; the container is the sandbox
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		"provider": map[string]any{
 			"sb": map[string]any{
-				"npm":     "@ai-sdk/openai-compatible",
+				// the gateway (socket-forwarded to 127.0.0.1:4000) swaps in the real key
+				"npm":     k.npm,
 				"name":    "Switchboard",
-				"options": map[string]any{"baseURL": "http://127.0.0.1:4000/v1", "apiKey": "switchboard"},
+				"options": map[string]any{"baseURL": "http://127.0.0.1:4000" + k.prefix, "apiKey": "switchboard"},
 				"models":  ocModels,
 			},
 		},

@@ -32,6 +32,7 @@ func envOr(k, d string) string {
 const usage = `sbctl — Switchboard from the terminal
 
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
+  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
   sbctl provider list | rm <id>
   sbctl models [--test <model-id>]                   list models / run the capability test
   sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
@@ -306,12 +307,17 @@ func providerCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("provider", flag.ExitOnError)
 		key := fs.String("key", "", "")
+		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai or google")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 2, "provider add <name> <base-url> [--key KEY]"); err != nil {
+		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key KEY]"); err != nil {
 			return err
 		}
+		base := ""
+		if len(pos) > 1 {
+			base = pos[1]
+		}
 		var r map[string]any
-		if err := call("POST", "/providers", map[string]string{"name": pos[0], "base_url": pos[1], "api_key": *key}, &r); err != nil {
+		if err := call("POST", "/providers", map[string]string{"name": pos[0], "kind": *kind, "base_url": base, "api_key": *key}, &r); err != nil {
 			return err
 		}
 		p := r["provider"].(map[string]any)

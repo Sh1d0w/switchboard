@@ -83,11 +83,25 @@ were not re-reviewed.
 - **PR/MR**: GitHub pull requests and GitLab merge requests via their APIs, including the
   "already open" case.
 
+## Providers
+
+- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's
+  bundled SDK for each kind talks to the gateway socket; the gateway forwards only inference
+  and model-list paths, drops every credential the container sent and adds the real key.
+  Verified against stub servers only; no real vendor keys were used while building.
+- Usage: each turn's tokens (as OpenCode reports them) per project and model; costs from
+  prices the user sets per model. A 429 from a provider shows a notice in the chat (OpenCode
+  retries by itself); there is no automatic switch to another model yet.
+- Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
+  containers (see the plan's warning). ACP adapters exist for both
+  (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
+  drive them unchanged once that is decided.
+
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
 - Vault encryption at rest: provider keys and secrets are plain in SQLite (data dir is 0700).
 - Approvals exist for pushes and PRs; inside the container everything is allowed (no "ask" mode).
-- Commercial provider adapters (claude, codex), Android, HTML artifacts in a sandboxed web view,
-  vector memory search, scheduled runs.
+- Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
+  Android, vector memory search, scheduled runs.
 - No pruning of old project images or of the events table yet.
