@@ -73,7 +73,7 @@ curl -X PUT http://127.0.0.1:7777/api/v1/settings/retention \
 
 ## Desktop app settings
 
-These live on your computer, not on the server, so each app keeps its own. They're saved with Qt's settings file. The app sets an application name (`switchboard`) but no organization name, so on Linux Qt writes the file to `~/.config/Unknown Organization/switchboard.conf` (under `$XDG_CONFIG_HOME` if set).
+These live on your computer, not on the server, so each app keeps its own. They're saved with Qt's settings file, `~/.config/switchboard/switchboard.conf` on Linux (under `$XDG_CONFIG_HOME` if set), next to the app's choice of server. Builds before this one wrote `~/.config/Unknown Organization/switchboard.conf`: on the first start with an empty settings file, the app copies every key from there, once (see [data directory](./data-directory.md#desktop-app-files)).
 
 | Setting | Default | Where in the app | Settings key |
 |---|---|---|---|
@@ -86,7 +86,7 @@ The debug view is for debugging agents. When it's off, a chat shows what the age
 
 The app has no theme or language setting of its own. It follows Omarchy: colours come from `~/.local/state/omarchy/current/theme/colors.toml`, the language from the first line of `~/.config/omarchy/language` (English when there is none), and window corners from Hyprland's rounding.
 
-<!-- source: clients/desktop/src/main.cpp:27, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/Settings.qml:484-511, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
+<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/Settings.qml:484-511, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
 
 ## Project settings
 

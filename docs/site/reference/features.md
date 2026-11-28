@@ -787,8 +787,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SET-002 · Local preferences
 
-- **Behaviour:** Kept on the device, not the server: server address, debug view, plan panel open/collapsed, and other UI state listed in the [client contract](client-contract.md).
-- **Acceptance:** these preferences survive an app restart and never reach the server.
+- **Behaviour:** Kept on the device, not the server: server address, debug view, plan panel open/collapsed, and other UI state listed in the [client contract](client-contract.md). The desktop app keeps them in `~/.config/switchboard/switchboard.conf`, beside its server choice files (see [data directory](data-directory.md#desktop-app-files)).
+- **Acceptance:** these preferences survive an app restart and never reach the server; a client that moves where it stores them carries every existing preference over once, on the first start with an empty store, and never overwrites a value changed since (desktop: from `~/.config/Unknown Organization/switchboard.conf`, which is kept for now).
 - **Desktop:** various (see the client contract).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 

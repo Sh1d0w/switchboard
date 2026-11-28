@@ -5,6 +5,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QtTest>
 
 #include "chatmodel.h"
@@ -20,6 +21,7 @@
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "prefs.h"
 #include "previewsandbox.h"
 #include "theme.h"
 #include "threadmodel.h"
@@ -1677,6 +1679,82 @@ private slots:
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
+    }
+
+    // Preferences move once from the file builds without an organization name wrote
+    // (~/.config/Unknown Organization/switchboard.conf) to ~/.config/switchboard/switchboard.conf,
+    // and a later start never overwrites what changed since.
+    void prefsMoveFromTheUnnamedOrganization() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        const QString oldOrg = QCoreApplication::organizationName(), oldApp = QCoreApplication::applicationName();
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (Qt keeps the first path it saw)
+        auto restore = qScopeGuard([&] {
+            QCoreApplication::setOrganizationName(oldOrg);
+            QCoreApplication::setApplicationName(oldApp);
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                               oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        // the app's choice of server already lives in the new directory
+        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
+        QFile local(config.path() + "/switchboard/local");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.close();
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            QCOMPARE(old.fileName(), config.path() + "/Unknown Organization/switchboard.conf");
+            old.setValue("sidebar/collapsed", QStringList{"pj_a", "pj_b"});
+            old.setValue("chat/showDetails", true);
+            old.setValue("ui/todoPanel/open", false);
+        }
+
+        // the old attachment cache (copies only) goes; the new one stays
+        QTemporaryDir cache;
+        const QByteArray oldCacheEnv = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
+        auto restoreCache = qScopeGuard([&] {
+            if (oldCacheEnv.isEmpty())
+                qunsetenv("XDG_CACHE_HOME");
+            else
+                qputenv("XDG_CACHE_HOME", oldCacheEnv);
+        });
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/attachments"));
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/switchboard/attachments"));
+
+        Prefs::setNames();
+        QCOMPARE(QSettings().fileName(), config.path() + "/switchboard/switchboard.conf");
+        QVERIFY(Prefs::migrateLegacy());
+        QVERIFY(!QDir(cache.path() + "/switchboard/attachments").exists());
+        QVERIFY(QDir(cache.path() + "/switchboard/switchboard/attachments").exists());
+        {
+            QSettings now;
+            QCOMPARE(now.value("sidebar/collapsed").toStringList(), (QStringList{"pj_a", "pj_b"}));
+            QCOMPARE(now.value("chat/showDetails").toBool(), true);
+            QCOMPARE(now.value("ui/todoPanel/open", true).toBool(), false);
+            now.setValue("chat/showDetails", false); // changed after the move
+        }
+        QVERIFY(QFile::exists(config.path() + "/switchboard/local")); // nothing collides
+        QVERIFY(QFile::exists(config.path() + "/Unknown Organization/switchboard.conf")); // kept for now
+
+        // the next start: nothing is copied again
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            old.setValue("chat/showDetails", true);
+        }
+        QVERIFY(!Prefs::migrateLegacy());
+        QCOMPARE(QSettings().value("chat/showDetails").toBool(), false);
+
+        // no old file: nothing happens
+        QVERIFY(QFile::remove(config.path() + "/switchboard/switchboard.conf"));
+        QVERIFY(QFile::remove(config.path() + "/Unknown Organization/switchboard.conf"));
+        QVERIFY(!Prefs::migrateLegacy());
+        QVERIFY(QSettings().allKeys().isEmpty());
     }
 };
 
