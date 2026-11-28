@@ -170,9 +170,27 @@ A **project** has these fields:
 
 `PATCH /api/v1/projects/{id}` takes the same fields; only the ones you send change. It answers the updated project. Changing `bootstrap` rebuilds the image in the background (running chats keep their container). Changing `permission` makes running chats switch after their current turn.
 
-Both refuse repository URLs that carry credentials (connect GitHub or GitLab instead), invalid or duplicate repository names, and unknown models.
+Both refuse repository URLs that carry credentials (connect GitHub or GitLab instead), invalid or duplicate repository names, unknown models, and repository URLs the [repository policy](#repository-policy) doesn't allow. `PATCH` checks only repositories that are new or whose URL changed, so a project with a flagged repository can still change its other settings.
 
-`GET /api/v1/projects/{id}` answers `{"project": {...}, "secrets": [{"name", "scope"}]}`. Secret values are never returned.
+`GET /api/v1/projects/{id}` answers `{"project": {...}, "secrets": [{"name", "scope"}], "repo_problems": {"<repo name>": "<message>"}}`. Secret values are never returned. `repo_problems` lists the repositories the repository policy doesn't allow (empty `{}` when all pass); the project's chats won't start until each passes or changes.
+
+### Repository policy
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/settings/repositories` | `{"local_folders": [...], "private_hosts": [...]}` |
+| `PUT` | `/api/v1/settings/repositories` | Replace the lists given (one left out stays); answers both as saved |
+
+`local_folders` are full paths to existing folders (not `/`, not the server's data directory); `private_hosts` are host names, IP addresses or `*.suffix` entries, lower-cased, with no scheme, port or path. `PUT` answers `400` with `error` for an entry that isn't, and saves nothing.
+
+A repository URL passes when it is:
+
+- a local path (`/path` or `file:///path`, no `..`) that resolves, symlinks followed, to inside a local folder;
+- `https://host/...`, `ssh://[user@]host[:port]/...` or `[user@]host:path`, without `#`, `?`, `%` or `\`, where `host` is in `private_hosts`, or is a public host: not a loopback, private, link-local, CGNAT/tailnet or reserved address, nor `localhost`, a single-label name, a name whose last label is a number (`127.1`, `0x7f.0.0.1`) or a name under `.local`, `.localhost`, `.localdomain`, `.internal`, `.lan`, `.home`, `.home.arpa`, `.intranet`, `.corp` or `.private`, and every address it resolves to is public.
+
+Errors read `repository <name>: <reason>`; when allowing a folder or host would let it in, they end with `This repository is outside the allowed folders / hosts: add it in Settings or change it.` A name that can't be resolved is accepted when saving (the clone checks it again and fails then).
+
+<!-- source: internal/core/repopolicy.go, internal/api/api.go -->
 
 `DELETE /api/v1/projects/{id}` answers `{"ok": true}` at once and deletes in the background: all chats, containers, repositories, memory, secrets, schedules and the image, here and on every machine. Apps hear of it through the `project_deleted` event.
 

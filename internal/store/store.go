@@ -459,8 +459,9 @@ func (s *Store) Model(id string) (*Model, error) {
 
 // ---------- projects & secrets ----------
 
-// Repo is one repository attached to a project. URL may be a remote URL or a local path;
-// in local mode it is cloned with the host user's own git credentials (never inside containers).
+// Repo is one repository attached to a project. URL may be an https:// or ssh:// URL or a
+// local path, as the repository policy allows (core/repopolicy.go); the server clones it
+// (never inside containers) with a connection's credentials or none.
 type Repo struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`

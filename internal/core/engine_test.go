@@ -27,7 +27,16 @@ func newTestEngine(t *testing.T) *Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	allowTestRepos(t, e)
 	return e
+}
+
+// allowTestRepos lets tests use repositories in temporary directories as remotes.
+func allowTestRepos(t *testing.T, e *Engine) {
+	t.Helper()
+	if _, err := e.SetRepoPolicy(RepoPolicy{LocalFolders: []string{os.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMaskOnlyStringValues(t *testing.T) {

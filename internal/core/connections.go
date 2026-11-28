@@ -471,7 +471,8 @@ func (e *Engine) fetchRepos(ctx context.Context, c *store.Connection) ([]RepoInf
 
 // gitCredentials returns environment for one git command that authenticates to the repo's
 // host through its connection (an extra HTTP header scoped to that host). Repositories
-// without a connection use the machine's own git setup.
+// without a connection get no credentials at all: git reaching them never uses the server
+// user's SSH keys, agent or credential helpers (remoteGitEnv).
 func (e *Engine) gitCredentials(ctx context.Context, r store.Repo) ([]string, error) {
 	if r.Conn == "" {
 		return nil, nil

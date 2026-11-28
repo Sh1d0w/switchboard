@@ -1681,6 +1681,67 @@ private slots:
         QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
     }
 
+    // Settings → Repositories loads without QML warnings, empty (with its guidance) and with
+    // entries, each with a remove button.
+    void repoPolicyPaneLoads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/RepoPolicy.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 600);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *pane = view.rootObject();
+        // every item drawn (a Repeater's delegates are children of its parent item only)
+        std::function<void(QQuickItem *, QList<QQuickItem *> &)> walk = [&](QQuickItem *i, QList<QQuickItem *> &out) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    out << c;
+                    walk(c, out);
+                }
+        };
+        auto items = [&] {
+            QList<QQuickItem *> out;
+            walk(pane, out);
+            return out;
+        };
+        auto texts = [&] {
+            QStringList out;
+            for (QQuickItem *i : items())
+                if (QString(i->metaObject()->className()).startsWith("QQuickText"))
+                    out << i->property("text").toString();
+            return out.join("\n");
+        };
+        QTest::qWait(20);
+        QVERIFY(texts().contains("Local repository folders"));
+        QVERIFY(texts().contains("Where local repositories may live."));
+        QVERIFY(texts().contains("Your own git servers, reachable without a connection."));
+        QVERIFY(texts().contains("None: projects can't use repositories"));
+        pane->setProperty("folders", QStringList{"/home/me/code"});
+        pane->setProperty("hosts", QStringList{"git.example.lan", "10.0.0.5"});
+        QTest::qWait(20);
+        QVERIFY(texts().contains("/home/me/code"));
+        QVERIFY(texts().contains("10.0.0.5"));
+        QVERIFY(!texts().contains("None: projects can't use repositories"));
+        int removes = 0;
+        for (QQuickItem *i : items())
+            if (i->property("icon").toString() == "x" && i->property("tip").toString() == "Remove")
+                ++removes;
+        QCOMPARE(removes, 3);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     // Preferences move once from the file builds without an organization name wrote
     // (~/.config/Unknown Organization/switchboard.conf) to ~/.config/switchboard/switchboard.conf,
     // and a later start never overwrites what changed since.
