@@ -1,4 +1,5 @@
 {
   "%n models chosen.": { "one": "%n model chosen.", "other": "%n models chosen." },
-  "Installed. %n repositories available.": { "one": "Installed. %n repository available.", "other": "Installed. %n repositories available." }
+  "Installed. %n repositories available.": { "one": "Installed. %n repository available.", "other": "Installed. %n repositories available." },
+  "%n files": { "one": "%n file", "other": "%n files" }
 }

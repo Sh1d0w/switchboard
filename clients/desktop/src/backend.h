@@ -243,6 +243,13 @@ public:
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
     Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // A push or PR approval's staged commit, as the server will publish it on approval (read
+    // from its host-only stage copy): callback(error, diff), diff shaped like one repository of
+    // GET /threads/{id}/changes. commit is the commit the card names.
+    Q_INVOKABLE void approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback);
+    // The answer checked against the card: the diff as it came, with "error" set when it can't
+    // be shown as this approval's (another commit, a malformed answer). Tests call it directly.
+    static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
 signals:
     void connectedChanged();

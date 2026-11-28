@@ -731,8 +731,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### NOTIF-002 · Approval cards in the chat
 
 - **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards.
-- **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer.
-- **Desktop:** transcript.
+- **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer. A push or PR card (and its Needs you item) unfolds the staged commit's own diff (files, +/−, commits, patch), read from the server's host-only stage copy, so you see exactly what approving publishes; a diff of any other commit is refused with an error.
+- **API / events / tools:** API: `GET /inbox/{id}/diff`; events: `approval`, `approval_resolved`.
+- **Desktop:** transcript; Needs you.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch`)
 
 ### NOTIF-003 · Question cards
