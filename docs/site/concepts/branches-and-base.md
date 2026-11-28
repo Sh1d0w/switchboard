@@ -73,7 +73,10 @@ has a branch **`sb/main`**, the project's base: the work accepted so far. Its he
 scheduled runs) start from it.
 
 - It's made from upstream's default branch (or the mirror's `HEAD` for a repository without
-  a URL) the first time it's needed.
+  a URL) the first time it's needed. With an upstream copy, the commit first recorded is
+  always that branch's commit in the copy: a `sb/main` an agent made in the mirror before
+  then is set back to it. Once recorded, a `sb/main` that disappears is put back as
+  recorded, not made again.
 - It only moves forward, and only through the coordinator's `switchboard_accept(chat)`.
   Accept takes the commits the helper's **report** was made at (Switchboard records them
   when the helper reports), or a commit the coordinator names that is on the helper's branch. Commits

@@ -47,9 +47,12 @@ func (e *Engine) passOn(from *store.Thread) store.Grant {
 
 // baseScript works on one repository's mirror. Modes:
 //
-//	ensure <def>           sb/main made from the default head if missing (def: upstream's default
+//	ensure <def> [<want>]  sb/main made from the default head if missing (def: upstream's default
 //	                       branch, from the read-only upstream copy; "": the mirror's HEAD):
-//	                       BASE <sha>, or NONE (a repository with no commits)
+//	                       BASE <sha>, or NONE (a repository with no commits). With want (that
+//	                       branch's commit in the upstream copy, as the host read it), sb/main
+//	                       is set to the commit fetched from upstream, whatever it was:
+//	                       BASE <want>, or NOT_UPSTREAM <fetched> when that isn't want
 //	check <sha> [<ref>]    how sb/main would move to sha (which must be in <ref> when given):
 //	                       FF|SAME|BEHIND|NOT_FF <old> <sha in full>, NO_COMMIT, NOT_IN_BRANCH
 //	set <new> <old>        sb/main from old to new ("" old: it must not exist; "" new: remove)
@@ -66,11 +69,18 @@ at() { $G rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
 main=$(at refs/heads/sb/main)
 case "$mode" in
 ensure)
-  [ -n "$main" ] && { echo "BASE $main"; exit 0; }
+  want="$2"
+  [ -n "$main" ] && { [ -z "$want" ] || [ "$main" = "$want" ]; } && { echo "BASE $main"; exit 0; }
+  start=""
   if [ -n "$1" ] && [ -d "/up/$repo.git" ] && fetch "/up/$repo.git" "refs/heads/$1:refs/up" 2>/dev/null; then
     start=$(fetched refs/up)
-  else # (no upstream, or it has no such branch yet)
+  elif [ -z "$want" ]; then # (no upstream, or it has no such branch yet)
     start=$(at HEAD)
+  fi
+  if [ -n "$want" ]; then
+    [ "$start" = "$want" ] || { echo "NOT_UPSTREAM ${start:--}"; exit 0; }
+    $G update-ref refs/heads/sb/main "$start"
+    echo "BASE $start"; exit 0
   fi
   [ -n "$start" ] || { echo NONE; exit 0; }
   $G update-ref refs/heads/sb/main "$start" "" 2>/dev/null || true
@@ -125,12 +135,7 @@ func (e *Engine) ensureBase(ctx context.Context, p *store.Project) error {
 	l.Lock()
 	defer l.Unlock()
 	for _, r := range ProjectRepos(p) {
-		if sha := ReadRefs(e.mirrorPath(p.ID, r.Name))["refs/heads/"+mainBranch]; sha != "" {
-			if e.st.Setting(baseKey(p, r.Name)) == "" { // (made before tips were recorded)
-				_ = e.st.SetSetting(baseKey(p, r.Name), sha)
-			}
-			continue // (guardRefs checks it against the record)
-		}
+		recorded := e.st.Setting(baseKey(p, r.Name))
 		def := r.Branch
 		if r.URL != "" && def == "" {
 			def = defaultBranch(e.upstreamPath(p.ID, r.Name))
@@ -138,11 +143,29 @@ func (e *Engine) ensureBase(ctx context.Context, p *store.Project) error {
 		if !branchNameRe.MatchString(def) || strings.Contains(def, "..") {
 			def = "" // (unknown: the mirror's HEAD)
 		}
-		out, err := e.onBase(ctx, p, r.Name, "ensure", def)
+		// With an upstream copy, the base starts at its default branch's commit: what the
+		// mirror has (agent-written) is taken only when it's that commit.
+		want := ""
+		if r.URL != "" && def != "" {
+			if sha, err := git(e.upstreamPath(p.ID, r.Name), "rev-parse", "-q", "--verify", "refs/heads/"+def+"^{commit}"); err == nil && ValidSHA(sha) {
+				want = sha
+			}
+		}
+		if sha := ReadRefs(e.mirrorPath(p.ID, r.Name))["refs/heads/"+mainBranch]; recorded != "" || (sha != "" && (want == "" || sha == want)) {
+			if recorded == "" { // (made before tips were recorded)
+				_ = e.st.SetSetting(baseKey(p, r.Name), sha)
+			}
+			continue // (guardRefs checks it against the record, and puts back one that went)
+		}
+		out, err := e.onBase(ctx, p, r.Name, "ensure", def, want)
 		if err != nil {
 			return fmt.Errorf("%s: making the project's base: %v", r.Name, err)
 		}
-		if sha, ok := strings.CutPrefix(out, "BASE "); ok && ValidSHA(sha) {
+		sha, ok := strings.CutPrefix(out, "BASE ")
+		if want != "" && sha != want {
+			return fmt.Errorf("%s: making the project's base: it isn't upstream's %s (%s)", r.Name, def, out)
+		}
+		if ok && ValidSHA(sha) {
 			_ = e.st.SetSetting(baseKey(p, r.Name), sha)
 		}
 	}

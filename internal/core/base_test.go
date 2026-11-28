@@ -108,6 +108,36 @@ func TestAcceptIsAllOrNone(t *testing.T) {
 	}
 }
 
+// sb/main an agent made before the base was first recorded is taken only when it is the
+// upstream copy's default branch commit; anything else is set back to that before it's
+// recorded. Once recorded, a sb/main that went is put back, not made again.
+func TestBaseIsUpstreamsWhenFirstRecorded(t *testing.T) {
+	e, p, _, _, _, mirror := baseProject(t)
+	ctx := context.Background()
+	want := head(t, mirror, "main")
+	stray := commitOn(t, mirror, "main", mainBranch, "agents.txt") // (sb/main made by an agent)
+	if err := e.ensureBase(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.st.Setting(baseKey(p, "app")); got != want || head(t, mirror, mainBranch) != want {
+		t.Fatalf("recorded %s, sb/main at %s; upstream's is %s (the agent's %s)", got, head(t, mirror, mainBranch), want, stray)
+	}
+	// recorded: an agent's sb/main that's gone comes back as recorded, not as upstream's head
+	mustGit(t, mirror, "update-ref", "refs/heads/"+mainBranch, stray)
+	_ = e.st.SetSetting(baseKey(p, "app"), stray) // (as if accepted)
+	mustGit(t, mirror, "update-ref", "-d", "refs/heads/"+mainBranch)
+	if err := e.ensureBase(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.st.Setting(baseKey(p, "app")); got != stray {
+		t.Errorf("the record was replaced: %s", got)
+	}
+	e.guardRefs(ctx, p)
+	if head(t, mirror, mainBranch) != stray {
+		t.Errorf("sb/main wasn't put back: %s", head(t, mirror, mainBranch))
+	}
+}
+
 func TestBaseOnARepositoryWithNoCommits(t *testing.T) {
 	needDocker(t)
 	e := newTestEngine(t)
