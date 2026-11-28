@@ -125,6 +125,10 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
+	if err := checkSchemaVersion(db); err != nil { // a database from a newer Switchboard
+		db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
@@ -137,6 +141,9 @@ func Open(path string) (*Store, error) {
 		if err := migrate(db, m.add, m.then); err != nil {
 			return nil, err
 		}
+	}
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion())); err != nil {
+		return nil, err
 	}
 	// Devices and their tokens are gone: whatever reaches the server may use it.
 	if _, err := db.Exec(`DROP TABLE IF EXISTS devices`); err != nil {
