@@ -728,6 +728,7 @@ type projectReq struct {
 	Permission   *string            `json:"permission"`
 	// chats run only on machines with all of these labels
 	MachineLabels *[]string `json:"machine_labels"`
+	FallbackModel *string   `json:"fallback_model"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -781,6 +782,14 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 	}
 	if req.MachineLabels != nil {
 		p.MachineLabels = core.CleanLabels(*req.MachineLabels)
+	}
+	if req.FallbackModel != nil {
+		if *req.FallbackModel != "" {
+			if _, err := st.Model(*req.FallbackModel); err != nil {
+				return fmt.Errorf("unknown fallback model %q", *req.FallbackModel)
+			}
+		}
+		p.FallbackModel = *req.FallbackModel
 	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")

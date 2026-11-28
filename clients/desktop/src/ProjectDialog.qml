@@ -54,6 +54,7 @@ Sheet {
         labelsField.text = (src.machine_labels || []).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
+        fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
         loadSchedules()
         open()
     }
@@ -80,6 +81,7 @@ Sheet {
             name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
+            fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -333,6 +335,13 @@ Sheet {
         id: model
         Layout.fillWidth: true
         model: backend.models.map(m => backend.modelLabel(m.id))
+        Material.roundedScale: theme.radius
+    }
+    FieldLabel { text: qsTr("WHEN ITS PROVIDER KEEPS LIMITING REQUESTS") }
+    ComboBox {
+        id: fallback
+        Layout.fillWidth: true
+        model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
         Material.roundedScale: theme.radius
     }
 

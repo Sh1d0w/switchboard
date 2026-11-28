@@ -286,7 +286,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = {{"icon", "warning"}};
     } else if (type == "handoff") {
         it.kind = "system";
-        it.title = tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
+        it.title = text("reason") == "rate_limited"
+            ? tr("Rate limited: switched model %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1))
+            : tr("Switched model: %1 → %2").arg(text("from").section('/', -1), text("to").section('/', -1));
         it.meta = {{"icon", "handoff"}};
     } else if (type == "approval") {
         it.kind = "approval";

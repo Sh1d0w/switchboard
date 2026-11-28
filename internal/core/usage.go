@@ -1,6 +1,7 @@
 package core
 
 import (
+	"log"
 	"strconv"
 	"time"
 
@@ -35,22 +36,72 @@ func (e *Engine) Usage(days int) ([]store.Usage, error) {
 	return rows, err
 }
 
-// rateLimited tells the chat its provider is limiting requests (OpenCode retries by itself);
-// at most once a minute per chat.
+// rateLimited tells the chat its provider is limiting requests (OpenCode retries by itself;
+// the notice at most once a minute per chat), and moves the chat to its project's fallback
+// model when the limit isn't passing: a wait of a minute or more, or a third limit in two
+// minutes.
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {
 	rt := e.liveRuntime(t.ID)
 	if rt == nil {
 		return
 	}
+	secs, _ := strconv.Atoi(retryAfter)
+	now := time.Now()
 	rt.mu.Lock()
-	quiet := time.Since(rt.lastLimit) < time.Minute
+	quiet := now.Sub(rt.lastLimit) < time.Minute
 	if !quiet {
-		rt.lastLimit = time.Now()
+		rt.lastLimit = now
 	}
+	recent := rt.limits[:0]
+	for _, at := range rt.limits {
+		if now.Sub(at) < 2*time.Minute {
+			recent = append(recent, at)
+		}
+	}
+	rt.limits = append(recent, now)
+	persistent := secs >= 60 || len(rt.limits) >= 3
 	rt.mu.Unlock()
-	if quiet {
+	if persistent && e.canFallBack(t) {
+		go e.fallBack(t) // not while holding the vendor's response
 		return
 	}
-	secs, _ := strconv.Atoi(retryAfter)
-	e.Emit(t.ProjectID, t.ID, "rate_limited", map[string]any{"provider": pv.Name, "retry_after": secs}, false)
+	if !quiet {
+		e.Emit(t.ProjectID, t.ID, "rate_limited", map[string]any{"provider": pv.Name, "retry_after": secs}, false)
+	}
+}
+
+// fallBack switches a rate-limited chat to its project's fallback model and has it carry on
+// with what it was doing.
+func (e *Engine) fallBack(t *store.Thread) {
+	l := e.lock("fallback:" + t.ID) // concurrent 429s switch once
+	l.Lock()
+	defer l.Unlock()
+	cur, err := e.st.Thread(t.ID)
+	if err != nil || cur.ModelID != t.ModelID || !e.canFallBack(cur) {
+		return
+	}
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil {
+		return
+	}
+	if err := e.setModel(t.ID, p.FallbackModel, "rate_limited"); err != nil {
+		log.Printf("fallback %s: %v", t.ID, err)
+		return
+	}
+	// the switch interrupts the turn; this picks it up again on the new model
+	_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system",
+		Body: "Your previous model was rate limited by its provider, so you now run on another model. Continue the task you were working on from where it stopped."})
+	if rt := e.liveRuntime(t.ID); rt != nil {
+		rt.signal()
+	}
+}
+
+// canFallBack: the chat's project has a fallback model (still there) it isn't on yet.
+func (e *Engine) canFallBack(t *store.Thread) bool {
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil || p.FallbackModel == "" || p.FallbackModel == t.ModelID {
+		return false
+	}
+	_, err = e.st.Model(p.FallbackModel)
+	return err == nil
 }

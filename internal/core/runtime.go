@@ -34,8 +34,9 @@ type threadRT struct {
 	cancelGen int // bumped by Stop; blocking tools return when it changes
 	servers   []*http.Server
 	busy      bool
-	lastWork  time.Time // last prompt start/finish
-	lastLimit time.Time // last rate-limit notice shown
+	lastWork  time.Time   // last prompt start/finish
+	lastLimit time.Time   // last rate-limit notice shown
+	limits    []time.Time // recent rate-limited responses (fallback.go)
 	startMu   sync.Mutex
 
 	machine string       // where the container runs: store.LocalMachine or a machine id
@@ -622,6 +623,11 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 // SetModel switches a chat to another model. The workspace stays; the agent session
 // restarts with a handoff brief made from the recent transcript.
 func (e *Engine) SetModel(threadID, modelID string) error {
+	return e.setModel(threadID, modelID, "")
+}
+
+// setModel switches models; reason says why when it wasn't the user ("rate_limited").
+func (e *Engine) setModel(threadID, modelID, reason string) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
@@ -638,7 +644,7 @@ func (e *Engine) SetModel(threadID, modelID string) error {
 	}
 	_ = e.st.SetThreadField(t.ID, "session_id", "")
 	brief := e.handoffBrief(t.ID)
-	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID}, false)
+	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		t.ModelID = modelID
 		p, err := e.st.Project(t.ProjectID)
