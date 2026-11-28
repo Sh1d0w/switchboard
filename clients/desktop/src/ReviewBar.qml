@@ -21,11 +21,18 @@ Item {
     Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
     transform: Translate { y: bar.shown ? 0 : 24; Behavior on y { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } } }
 
+    // Unsent text (an open box in any file, a draft edit not saved) asks once before the review
+    // goes without it: the button says what's left, a second press sends.
+    property var leftBehind: []
     function send() {
         if (busy || count === 0) return
+        const left = Review.unfinished()
+        if (left.length && leftBehind.length === 0) { leftBehind = left; forget.restart(); return }
+        leftBehind = []
         busy = true
         Review.sendReview((err) => { busy = false })
     }
+    Timer { id: forget; interval: 5000; onTriggered: bar.leftBehind = [] }
 
     RectangularShadow {
         anchors.fill: card
@@ -106,7 +113,8 @@ Item {
                     onConfirmed: Review.discard()
                 }
                 PrimaryButton {
-                    text: qsTr("Send review")
+                    text: bar.leftBehind.length ? qsTr("Send without %1?").arg(bar.leftBehind.join(", ")) : qsTr("Send review")
+                    tone: bar.leftBehind.length ? Ui.warn : Ui.accent
                     icon: "send"
                     implicitHeight: 30
                     busy: bar.busy

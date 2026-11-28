@@ -1,14 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Switchboard
 
 // One file's diff with review comments, GitHub style: both line numbers, additions and
 // deletions tinted, and a "+" on the hovered line to comment on it. Press the "+" (or a line
 // number) and drag across the gutter for a range. Comments show as threads under their last
 // line; ones whose code is gone sit in "Outdated comments" at the end.
-// Keys (when the diff has focus): Up/Down move the line cursor, Shift+Up/Down select lines,
-// Enter or C comments, N / P jump to the next / previous comment, Esc clears.
+// Keys (when the diff itself has focus, not a box in it): Up/Down move the line cursor,
+// Shift+Up/Down select lines, Enter or C comments, N / P jump to the next / previous comment,
+// Esc clears.
 FocusScope {
     id: dv
     property string repo: ""
@@ -21,14 +23,13 @@ FocusScope {
 
     DiffModel { id: dm; patch: dv.file ? (dv.file.patch || "") : "" }
 
-    // Syntax colours (the code blocks' highlighter): each side's lines are coloured as one
-    // piece of code, so strings and comments that span lines read right, then shown per row.
+    // Syntax colours (the code blocks' highlighter): each side of each hunk is coloured as one
+    // piece of code (strings and comments spanning lines read right; each hunk starts afresh),
+    // then shown per row. Not kept in the highlighter's cache: a diff changes every turn.
     readonly property string lang: { const m = /\.([A-Za-z0-9+_-]+)$/.exec(path); return m ? m[1].toLowerCase() : "" }
     function htmlLines(side) {
-        const code = dm.sideText(side)
-        if (code === "") return []
-        const html = markdown.highlight(code, lang, 0, true)
-        return html.split("</p>").slice(0, -1).map(p => p.replace("line-height:128%", "") + "</p>")
+        return dm.sideHunks(side).map(code => code === "" ? []
+            : markdown.highlight(code, lang, 0, false).split("</p>").slice(0, -1).map(p => p.replace("line-height:128%", "") + "</p>"))
     }
     readonly property var newHtml: (dm.rows, theme.accent, htmlLines("new"))
     readonly property var oldHtml: (dm.rows, theme.accent, htmlLines("old"))
@@ -64,12 +65,32 @@ FocusScope {
         if (key !== placedKey) { placedKey = key; placed = { byRow: byRow, rest: rest } }
     }
     onFileCommentsChanged: place()
-    readonly property var composer: Review.composer && Review.composer.repo === repo && Review.composer.path === path ? Review.composer : null
-    readonly property int composerRow: composer ? (dm.rows, dm.rowFor(composer.side, composer.line_end)) : -1
+    // This file's comment box, and the row it sits under. When the branch moved since the box
+    // opened, it stays on its lines only if their code is still there; otherwise it's stale
+    // and waits at the end of the file (composerRow -1).
+    readonly property var composer: (Review.composers, Review.composerFor(repo, path))
+    property int composerRow: -1
+    function placeComposer() {
+        const c = composer
+        if (!c) { composerRow = -1; return }
+        const row = dm.rowFor(c.side, c.line_end)
+        if (c.commit !== commit && commit !== "") {
+            const lines = (c.snippet || "").split("\n")
+            let same = row >= 0
+            for (let i = 0; same && i < lines.length && i <= c.line_end - c.line_start; ++i) {
+                const r = dm.rowFor(c.side, c.line_start + i)
+                same = r >= 0 && rows[r].text.replace(/\s+$/, "") === lines[i].replace(/\s+$/, "")
+            }
+            if (!same) { composerRow = -1; return }
+            c.commit = commit // its code is where it was: it moves on to this tip
+        }
+        composerRow = row
+    }
     // the box closed (added, sent or cancelled): the keys go back to the diff, on its line
     property bool hadComposer: false
     onComposerChanged: {
-        if (!composer && hadComposer && visible) list.forceActiveFocus()
+        placeComposer()
+        if (!composer && hadComposer && visible) Qt.callLater(() => list.forceActiveFocus()) // (after the box is gone)
         hadComposer = composer !== null
     }
 
@@ -78,7 +99,10 @@ FocusScope {
     // from the lines' own (two sources, so neither clears what the other just set)
     property int gutterRow: -1
     property int codeRow: -1
-    readonly property int hoverRow: gutter.containsMouse || gutter.pressed ? gutterRow : codeRow
+    readonly property int hoverRow: gutter.pressed ? gutterRow : codeRow
+    // the diff's own keys and its cursor work only while the diff itself has the focus (not
+    // a box or thread in it), and leave Ctrl/Alt/Meta shortcuts alone
+    readonly property bool keysHere: Window.activeFocusItem === list
     property int cursor: -1
     property int selFrom: -1
     property int selTo: -1
@@ -153,7 +177,7 @@ FocusScope {
     Connections {
         target: dm
         function onAboutToReset() { dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection() }
-        function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.restoreScroll) }
+        function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.placeComposer); Qt.callLater(dv.restoreScroll) } // (the box: once the tip has changed too)
     }
     function saveScroll() {
         if (restoring || !path || rows.length === 0) return
@@ -203,6 +227,7 @@ FocusScope {
         highlightFollowsCurrentItem: false
 
         Keys.onPressed: (e) => {
+            if (!dv.keysHere || (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) return
             const shift = e.modifiers & Qt.ShiftModifier
             if (e.key === Qt.Key_Down || e.key === Qt.Key_J) { dv.moveCursor(1, shift); e.accepted = true }
             else if (e.key === Qt.Key_Up || e.key === Qt.Key_K) { dv.moveCursor(-1, shift); e.accepted = true }
@@ -224,7 +249,7 @@ FocusScope {
             readonly property bool isLine: kind === "add" || kind === "del" || kind === "ctx"
             readonly property bool selected: isLine && dv.inSelection(index)
             readonly property bool hovered: dv.hoverRow === index && !dv.dragging
-            readonly property bool cursorHere: dv.cursor === index && list.activeFocus
+            readonly property bool cursorHere: dv.cursor === index && dv.keysHere
             readonly property var threads: dv.placed.byRow[index] || []
             readonly property alias lineHeight: line.height
             width: list.width
@@ -283,8 +308,8 @@ FocusScope {
                     topPadding: 2
                     bottomPadding: 2
                     // coloured when the highlighter gave this line, plain otherwise
-                    readonly property string html: rowItem.kind === "del" ? (dv.oldHtml[rowItem.modelData.oi] || "")
-                                                 : rowItem.isLine ? (dv.newHtml[rowItem.modelData.ni] || "") : ""
+                    readonly property string html: rowItem.kind === "del" ? ((dv.oldHtml[rowItem.modelData.h] || [])[rowItem.modelData.oi] || "")
+                                                 : rowItem.isLine ? ((dv.newHtml[rowItem.modelData.h] || [])[rowItem.modelData.ni] || "") : ""
                     textFormat: html !== "" ? Text.RichText : Text.PlainText
                     text: html !== "" ? html : rowItem.modelData.text
                     wrapMode: Text.WrapAnywhere
@@ -336,6 +361,12 @@ FocusScope {
                 }
 
                 HoverHandler { onHoveredChanged: if (hovered) dv.codeRow = rowItem.index; else if (dv.codeRow === rowItem.index) dv.codeRow = -1 }
+                // the gutter of a code line points (its threads and boxes below don't)
+                Item {
+                    width: dv.gutterW + 20
+                    height: parent.height
+                    HoverHandler { cursorShape: rowItem.isLine ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                }
                 TapHandler {
                     onTapped: { list.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
                 }
@@ -353,10 +384,11 @@ FocusScope {
                 width: rowItem.width
                 active: dv.composerOpenHere(rowItem.index)
                 visible: active
+                onActiveChanged: if (!active) focus = false // (a closed box keeps no focus in the diff)
                 sourceComponent: ReviewComposer {
                     composer: dv.composer
                     drafts: Review.drafts.length
-                    onCancelled: Review.closeComposer()
+                    onCancelled: Review.closeComposer(dv.repo, dv.path)
                 }
             }
         }
@@ -371,6 +403,18 @@ FocusScope {
                 text: qsTr("The diff is long; it was cut short here.")
                 color: Ui.warn
                 font.pixelSize: Ui.fontSmall
+            }
+            Loader { // a box whose lines the branch moved away from (see placeComposer)
+                width: parent.width
+                active: dv.composer !== null && dv.composerRow < 0 && dv.rows.length > 0
+                visible: active
+                onActiveChanged: if (!active) focus = false // (a closed box keeps no focus in the diff)
+                sourceComponent: ReviewComposer {
+                    composer: dv.composer
+                    stale: true
+                    drafts: Review.drafts.length
+                    onCancelled: Review.closeComposer(dv.repo, dv.path)
+                }
             }
             OutdatedSection {
                 width: parent.width
@@ -391,16 +435,17 @@ FocusScope {
         font.pixelSize: Ui.fontBody
     }
 
-    // One handler over the gutter: hover shows the "+", press starts a comment, a drag across
-    // line numbers selects a range (Shift+click extends one), release opens the box.
+    // One handler over the gutter for presses: press starts a comment, a drag across line
+    // numbers selects a range (Shift+click extends one), release opens the box. It takes no
+    // hover, so the lines (the "+") and the threads under it get theirs; a press on a thread
+    // or a box goes through to it.
     MouseArea {
         id: gutter
         x: 0
         width: dv.gutterW + 20 // the numbers and the "+"
         height: list.height
-        hoverEnabled: true
+        hoverEnabled: false
         preventStealing: true
-        cursorShape: dv.hoverRow >= 0 && dm.commentable(dv.hoverRow) ? Qt.PointingHandCursor : Qt.ArrowCursor
         property int lastRow: -1
         function rowAt(y) { // a code line under y (not a thread or box below it), or -1
             const p = list.contentItem.mapFromItem(gutter, 10, y)

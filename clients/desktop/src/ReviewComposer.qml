@@ -4,10 +4,13 @@ import QtQuick.Layouts
 
 // The inline comment box under a diff line: Markdown, Ctrl+Enter adds it to the review,
 // Ctrl+Shift+Enter sends it to the agent at once, Esc cancels (twice when there's text).
-// Its text lives in Review.composer, so it survives closing the panel and switching files.
+// Its text lives in Review.composers (one box per file), so it survives closing the panel and
+// switching files. stale: the branch moved and its lines aren't in the diff any more; it then
+// sits at the end of the file and attaches to the lines it was opened on.
 Item {
     id: box
-    property var composer: null  // Review.composer: {side, line_start, line_end, text, ...}
+    property var composer: null  // its Review.composers entry: {repo, path, side, line_start, line_end, text, ...}
+    property bool stale: false
     property int drafts: 0
     property bool busy: false
     property bool preview: false
@@ -20,12 +23,12 @@ Item {
     function add() {
         if (busy || area.text.trim() === "") return
         busy = true
-        Review.addDraft(area.text, (err) => { busy = false; if (!err) box.submitted() })
+        Review.addDraft(composer, area.text, (err) => { busy = false; if (!err) box.submitted() })
     }
     function sendNow() {
         if (busy || area.text.trim() === "") return
         busy = true
-        Review.sendNow(area.text, (err) => { busy = false; if (!err) box.submitted() })
+        Review.sendNow(composer, area.text, (err) => { busy = false; if (!err) box.submitted() })
     }
     function cancel() {
         if (area.text.trim() !== "" && !armedCancel) { armedCancel = true; disarm.restart(); return }
@@ -39,7 +42,7 @@ Item {
     // focus only when the box opens, not when the diff rebuilds it (a reload, scrolling back)
     Component.onCompleted: {
         appear.start()
-        if (composer && composer.fresh) {
+        if (composer && composer.fresh && !stale) {
             composer.fresh = false
             area.forceActiveFocus()
             area.cursorPosition = area.text.length
@@ -70,6 +73,20 @@ Item {
             width: parent.width - 24
             spacing: 8
 
+            RowLayout { // the branch moved under the box
+                Layout.fillWidth: true
+                visible: box.stale
+                spacing: 8
+                Icon { name: "triangle-alert"; size: 14; color: Ui.warn; Layout.alignment: Qt.AlignTop }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Ui.warn
+                    font.pixelSize: Ui.fontSmall + 1
+                    text: qsTr("The code moved; this comment will attach to the old lines. Cancel it, or press + on a line to move it there (your text stays).")
+                }
+            }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -158,7 +175,7 @@ Item {
                 }
             }
 
-            ReviewGrants { text: area.text } // (for Send now)
+            ReviewGrants { text: area.text; key: box.composer ? "composer:" + box.composer.repo + "|" + box.composer.path : "" } // (for Send now)
 
             RowLayout { // the keys (a line of their own: the box can be narrow)
                 Layout.fillWidth: true
