@@ -9,7 +9,36 @@ The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as
 Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
 **How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).**
 
-## Run it (local mode)
+## Install
+
+The desktop app is a client: on first launch it asks where the control plane runs (where
+projects, chats, keys and memory live, and agents run) and connects to it.
+
+**The app, on your computer** (Omarchy / Arch):
+
+```sh
+clients/desktop/bin/install      # builds and installs the package: the app, and switchboardd for running here
+```
+
+**The control plane on a server** (Linux with Docker, git and Tailscale):
+
+```sh
+make server-bundle ARCH=amd64    # or arm64; on your computer
+scp dist/switchboard-server-linux-amd64.tar.gz server:
+ssh server 'tar xzf switchboard-server-linux-amd64.tar.gz && cd switchboard-server-linux-amd64 && ./install-server.sh'
+ssh server '~/.local/bin/sbctl device add "Laptop"'   # the token for the app
+```
+
+The installer runs it as a user service, publishes it on your tailnet only (`tailscale
+serve`), and prints its address. In the app choose **On a server** and enter the address and
+token. To run it on this computer instead, choose **On this computer** (it starts the
+packaged `switchboardd` user service).
+
+The server needs to reach your models: give providers addresses it can reach (a model server
+on another tailnet machine: `http://<machine>:8000/v1`, served on its tailnet address, ideally
+with an API key).
+
+## Run it (development)
 
 Requirements: Go 1.24+, Docker (with buildx), and an OpenAI-compatible model endpoint.
 

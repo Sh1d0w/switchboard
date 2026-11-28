@@ -1,22 +1,29 @@
 pkgname=switchboard
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Desktop app for Switchboard: agents on any model, in containers on your machines'
+pkgdesc='Switchboard: agents on any model, in containers on your machines (desktop app, and its server for running here)'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-webengine')
-makedepends=('gcc' 'make')
+optdepends=('docker: to run the control plane on this computer' 'git: to run the control plane on this computer')
+makedepends=('gcc' 'make' 'go')
 source=()
 sha256sums=()
 
 build() {
   cd "$startdir/.."
   ./bin/build
+  # the server, for "run it on this computer" (the app alone can use one elsewhere)
+  cd "$startdir/../../.."
+  CGO_ENABLED=0 go build -trimpath -o "$startdir/../build/server/" ./cmd/...
 }
 
 package() {
   cd "$startdir/.."
   install -Dm755 build/switchboard "$pkgdir/usr/bin/switchboard"
+  install -Dm755 build/server/switchboardd "$pkgdir/usr/bin/switchboardd"
+  install -Dm755 build/server/sbctl "$pkgdir/usr/bin/sbctl"
+  install -Dm644 "$startdir/switchboardd.service" "$pkgdir/usr/lib/systemd/user/switchboardd.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 "$startdir/switchboard.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/switchboard.svg"
   install -Dm644 "$startdir/switchboard.desktop" "$pkgdir/usr/share/applications/switchboard.desktop"

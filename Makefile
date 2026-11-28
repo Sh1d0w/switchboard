@@ -9,7 +9,7 @@ ADDR    := 127.0.0.1:7777
 PUBLIC_URL ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help build start stop restart status logs app install-app test smoke
+.PHONY: help build start stop restart status logs app install-app test smoke server-bundle
 
 help: ## List commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -62,3 +62,11 @@ test: ## Unit tests (Go and desktop)
 
 smoke: ## End-to-end checks against a real model (ENDPOINT=http://localhost:8000/v1)
 	scripts/smoke.sh $(ENDPOINT)
+
+ARCH ?= amd64
+server-bundle: ## Build the control plane for a server: make server-bundle ARCH=amd64|arm64
+	@rm -rf dist/switchboard-server-linux-$(ARCH)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -o dist/switchboard-server-linux-$(ARCH)/ ./cmd/...
+	@cp scripts/install-server.sh dist/switchboard-server-linux-$(ARCH)/
+	@tar -C dist -czf dist/switchboard-server-linux-$(ARCH).tar.gz switchboard-server-linux-$(ARCH)
+	@echo "dist/switchboard-server-linux-$(ARCH).tar.gz: copy it to the server, unpack, run ./install-server.sh"
