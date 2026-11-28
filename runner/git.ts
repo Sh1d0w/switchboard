@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { ctl } from "./ctl.ts";
 
 const BRANCH = process.env.SB_BRANCH ?? "";
 const REPOS: { name: string; base?: string; upstream?: boolean }[] = JSON.parse(process.env.SB_REPOS || "[]");
@@ -87,7 +88,9 @@ export async function uncommitted(): Promise<string[]> {
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
     try {
       if ((await git(["status", "--porcelain"], dir)) !== "") dirty.push(r.name);
-    } catch {}
+    } catch {
+      dirty.push(`${r.name} (git status failed)`); // (can't tell: not clean)
+    }
   }
   return dirty;
 }
@@ -98,6 +101,7 @@ export async function uncommitted(): Promise<string[]> {
 // others may have built on). Returns what couldn't be published, and why.
 export async function publishBranches(): Promise<string[]> {
   const problems: string[] = [];
+  const tips: Record<string, string> = {};
   for (const r of REPOS) {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
@@ -108,6 +112,7 @@ export async function publishBranches(): Promise<string[]> {
     }
     try {
       await git(["push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`], dir);
+      tips[r.name] = await git(["rev-parse", "HEAD"], dir);
     } catch (e: any) {
       problems.push(
         /rejected|non-fast-forward|fetch first/.test(e.message)
@@ -115,6 +120,12 @@ export async function publishBranches(): Promise<string[]> {
           : `${r.name}: ${e.message}`,
       );
     }
+  }
+  if (Object.keys(tips).length) {
+    // Switchboard keeps what was published, and puts it back if another chat rewrites it
+    try {
+      await ctl("POST", "/published", { tips });
+    } catch {}
   }
   return problems;
 }

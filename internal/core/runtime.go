@@ -452,12 +452,12 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"--env-file", paths.EnvFile,
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
-		"-v", filepath.Join(paths.Cfg, "opencode.json") + ":/home/sb/.config/opencode/opencode.json:ro",
-		"-v", filepath.Join(paths.Cfg, "AGENTS.md") + ":/home/sb/.config/opencode/AGENTS.md:ro",
 		"-v", paths.Cfg + ":/sb/cfg:ro",
 		"-v", paths.Sock + ":/sb/sock",
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
+	// OpenCode's config: Switchboard's, read-only (shadow.go)
+	args = append(args, shadowArgs(paths)...)
 	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
 		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
 	}
@@ -480,13 +480,13 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 			return err
 		}
 	}
-	aside := "" // checkouts from before the chat was lean, with work not committed
+	aside := "" // checkouts from before the chat was lean, with work not committed or published
 	if spec.Lean {
 		dirty, err := setAsideCheckouts(paths.Work, paths.Cleaner)
 		if err != nil {
 			return err
 		}
-		if len(dirty) > 0 {
+		if len(dirty) > 0 { // (the runner says so once: it remembers in the chat's home)
 			aside = strings.Join(dirty, ", ") + " (in " + paths.Work + "-before-lean)"
 		}
 	}
@@ -509,12 +509,10 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 			return fmt.Errorf("the chat's home: %v", err)
 		}
 	}
-	for _, f := range []string{"opencode.json", "AGENTS.md"} {
-		if fh, err := home.OpenFile(".config/opencode/"+f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			fh.Close()
-		}
-	}
 	if err := writeConfigFiles(paths.Cfg, spec.Config); err != nil {
+		return err
+	}
+	if err := prepareShadows(paths); err != nil {
 		return err
 	}
 	if aside == "" { // the runner tells the user, on this start only
@@ -539,13 +537,16 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 
 // setAsideCheckouts moves the checkouts a lean chat's workspace still holds from before it
 // was lean to a sibling directory its container doesn't see, so it doesn't work from stale
-// copies. Once (a marker next to the workspace says it's done), and nothing is deleted; the
-// chat's session lives in its home and carries on. It returns the checkouts that had work not
-// committed, looked at with image (none without one).
+// copies. Once: a marker next to the workspace says it's done and keeps the checkouts that had
+// work not committed or not published (looked at with image; without one, none), which it
+// returns every time, so a first start that fails doesn't lose them. Nothing is deleted; the
+// chat's session lives in its home and carries on.
 func setAsideCheckouts(work, image string) ([]string, error) {
 	aside, done := work+"-before-lean", work+".lean"
-	if _, err := os.Lstat(done); err == nil {
-		return nil, nil
+	if b, err := readSmall(done, 64<<10); err == nil {
+		return strings.Fields(string(b)), nil
+	} else if _, err := os.Lstat(done); err == nil {
+		return nil, nil // (not a small regular file: done all the same)
 	}
 	entries, err := os.ReadDir(work)
 	if err != nil {
@@ -563,18 +564,24 @@ func setAsideCheckouts(work, image string) ([]string, error) {
 		if err := os.MkdirAll(aside, 0o700); err != nil {
 			return nil, err
 		}
-		if err := os.Rename(dir, filepath.Join(aside, de.Name())); err != nil {
+		name := de.Name()
+		if _, err := os.Lstat(filepath.Join(aside, name)); err == nil { // (set aside before, without a marker)
+			name = fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
+		}
+		if err := os.Rename(dir, filepath.Join(aside, name)); err != nil {
 			return nil, err
 		}
-		moved = append(moved, de.Name())
+		moved = append(moved, name)
 	}
-	dirty := uncommittedCheckouts(aside, moved, image)
-	return dirty, os.WriteFile(done, nil, 0o600)
+	dirty := unsavedCheckouts(aside, moved, image)
+	return dirty, os.WriteFile(done, []byte(strings.Join(dirty, "\n")), 0o600)
 }
 
-// uncommittedCheckouts lists the checkouts under dir with changes not committed. Git runs in a
-// throwaway container with no network that sees them read-only: they're agent-written.
-func uncommittedCheckouts(dir string, names []string, image string) []string {
+// unsavedCheckouts lists the checkouts under dir with work that would be lost: changes not
+// committed, or commits not on its published branch (origin/<branch>). One git can't look at
+// counts too. Git runs in a throwaway container with no network that sees them read-only:
+// they're agent-written.
+func unsavedCheckouts(dir string, names []string, image string) []string {
 	if image == "" || len(names) == 0 {
 		return nil
 	}
@@ -582,15 +589,23 @@ func uncommittedCheckouts(dir string, names []string, image string) []string {
 	defer cancel()
 	out, err := docker(ctx, append([]string{"run", "--rm", "--pull=never", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", dir + ":/x:ro", image, "sh", "-c",
-		`for n in "$@"; do out=$(git -c safe.directory='*' -c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks -C "/x/$n" status --porcelain 2>/dev/null) || continue; [ -n "$out" ] && echo "$n"; done; true`,
-		"sh"}, names...)...)
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", dir + ":/x:ro", image, "sh", "-c", unsavedScript, "sh"}, names...)...)
 	if err != nil {
 		log.Printf("looking at checkouts set aside in %s: %v", dir, err)
 		return names // (can't tell: say so for all of them)
 	}
 	return strings.Fields(out)
 }
+
+const unsavedScript = `set -f # (no globbing: safe.directory=*)
+for n in "$@"; do
+  G="git -c safe.directory=* -c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks -C /x/$n"
+  out=$($G status --porcelain 2>/dev/null) || { echo "$n"; continue; }
+  [ -n "$out" ] && { echo "$n"; continue; }
+  b=$($G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$n"; continue; }
+  $G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
+  $G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$n"
+done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.
 func (e *Engine) startContainer(threadID string, warm bool) error {
@@ -675,6 +690,7 @@ func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.P
 				log.Printf("chat %s: %v", t.ID, err)
 			}
 		}
+		e.guardRefs(ctx, p) // (what another chat changed behind Switchboard's back goes back)
 	}
 	return e.ensureMemory(p.ID)
 }
@@ -776,6 +792,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
 			e.sweepUploads()
+			e.sweepBases()
 			e.machineConns.Range(func(k, _ any) bool {
 				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
 					e.machineGC(id)
@@ -920,12 +937,18 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return fmt.Errorf("empty message")
 	}
+	// "/name …" runs a skill: the agent gets the message with the skill's instructions
+	// (expanded here, so every app and sbctl get it); the transcript keeps it as typed.
+	body, skill := e.expandSlash(t.ProjectID, text)
 	payload := map[string]any{"text": text, "grant": grant}
 	if len(atts) > 0 {
 		payload["attachments"] = atts
 	}
+	if skill != "" {
+		payload["skill"] = skill
+	}
 	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant, Attachments: atts}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
 		return err
 	}
 	if len(atts) > 0 {

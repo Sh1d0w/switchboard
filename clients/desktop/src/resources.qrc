@@ -9,6 +9,10 @@
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
+        <file>SkillsEditor.qml</file>
+        <file>SkillPicker.qml</file>
+        <file>SkillChip.qml</file>
+        <file>SkillApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>

@@ -408,6 +408,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("text");
         if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
             it.meta = QVariantMap{{"attachments", p.value("attachments")}};
+        if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
+            it.meta.insert("skill", text("skill"));
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");
@@ -420,6 +422,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("title").isEmpty() ? text("role") : text("title");
         it.detail = oneLine(text("task"), 400);
         it.meta = {{"thread", text("child")}, {"role", text("role")}, {"model", text("model")}};
+        const QVariantMap grant = p.value("grant").toMap(); // the user's permission, passed on
+        if (grant.value("push").toBool() || grant.value("pr").toBool())
+            it.meta.insert("grant", grant.value("pr").toBool() ? (grant.value("push").toBool() ? "push, PR" : "PR") : "push");
     } else if (type == "subagent_finished") {
         const int row = find("helper", text("child"));
         if (row >= 0) {
@@ -450,6 +455,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
         it.meta = {{"icon", "memory"}};
+    } else if (type == "skill_saved") {
+        it.kind = "system";
+        it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
+        it.detail = text("description");
+        it.meta = {{"icon", "skill"}};
     } else if (type == "artifact") {
         it.kind = "artifact";
         it.key = text("id");
