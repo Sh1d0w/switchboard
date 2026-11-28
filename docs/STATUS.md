@@ -190,7 +190,9 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   candidate is used without reading anything. Each placement's reason is a `placed` event,
   shown as the chat header's "on <machine>" tooltip. Verified live with two machine agents
   on this computer (same /proc, so the spread came from chats, pending placements, locality
-  and price): a burst of six went 3/2/1, and the cheaper of two equal machines won. If that machine is offline the chat waits for it (a minute,
+  and price): a burst of six went 3/2/1 (the server, which always has the image, took 3),
+  and a later chat went to the machine with the fewest chats, its reason naming that and
+  its lower price; price as a tie-breaker is covered by the unit tests. If that machine is offline the chat waits for it (a minute,
   then says so); it moves only when its machine is drained or removed, or loses the
   project's labels, and then starts from its branch with a hand-off brief (uncommitted work
   stays behind and the old machine deletes its copy).

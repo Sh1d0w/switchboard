@@ -652,6 +652,8 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
                 if (!local.isEmpty() && local.value("updated").toLongLong() > t.value("updated").toLongLong())
                     continue;
                 t.insert("unread", local.value("unread", false));
+                if (local.contains("placement"))
+                    t.insert("placement", local.value("placement")); // (not in the list)
                 m_threads.insert(id, t);
             }
             scheduleTree();
