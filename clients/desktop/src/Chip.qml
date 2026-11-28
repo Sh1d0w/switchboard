@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 
 // A compact pill: model names, capability flags, presets.
 Rectangle {
@@ -26,7 +27,12 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { enabled: chip.clickable; onTapped: chip.clicked() }
-    ToolTip.visible: hover.hovered && tip !== ""
-    ToolTip.text: tip
-    ToolTip.delay: 300
+    // the tip shows as plain text, whatever it holds (file names from repositories)
+    ToolTip {
+        id: tt
+        visible: hover.hovered && chip.tip !== ""
+        delay: 300
+        text: chip.tip
+        contentItem: Text { text: tt.text; textFormat: Text.PlainText; font: tt.font; wrapMode: Text.Wrap; color: tt.Material.foreground }
+    }
 }
