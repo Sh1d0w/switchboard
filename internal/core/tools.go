@@ -79,6 +79,8 @@ var allTools = []ToolDef{
 	{"accept", "Make one of your helpers' verified work the project's base (sb/main), which new helpers start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
 		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
 	webSearchDef,
+	mcpToolsDef, // connected tools (mcp.go)
+	mcpCallDef,
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
@@ -124,6 +126,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			}
 		case "web_search": // off, or a project without network: no tool
 			if !e.webSearchAllowed(t) {
+				continue
+			}
+		case "mcp_tools", "mcp_call": // a project with network and a connected server switched on
+			if !e.mcpAllowed(t) {
 				continue
 			}
 		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)
@@ -364,6 +370,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "web_search":
 		return e.webSearchTool(ctx, t, a)
+
+	case "mcp_tools":
+		return e.mcpToolsTool(t, a)
+	case "mcp_call":
+		return e.mcpCallTool(ctx, t, raw)
 
 	case "review_reply": // (review.go)
 		return e.reviewReply(t, raw)
@@ -625,6 +636,12 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 // AnswerInbox records the user's answer and delivers it to the asking agent. For approvals
 // the answer is "approve" or "deny"; an approved action runs now and the agent is told.
 func (e *Engine) AnswerInbox(id, answer string) error {
+	return e.AnswerInboxAlways(id, answer, false)
+}
+
+// AnswerInboxAlways is AnswerInbox; always, with an approved connected-tool call, also sets
+// that tool to Allow in the project.
+func (e *Engine) AnswerInboxAlways(id, answer string, always bool) error {
 	it, err := e.st.AnswerInbox(id, answer, func(it *store.InboxItem, answer string) (string, error) {
 		var ask Ask
 		if it.Kind != "question" || len(it.Ask) == 0 || json.Unmarshal(it.Ask, &ask) != nil {
@@ -636,11 +653,11 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 		return err
 	}
 	answer = it.Answer
-	if it.Kind == "automation" { // a notice (an automation couldn't start): read, nothing to deliver
+	if it.Kind == "automation" || it.Kind == "mcp_auth" { // a notice (an automation couldn't start, a sign-in to renew): read, nothing to deliver
 		return nil
 	}
 	if it.Kind == "approval" {
-		return e.resolveApproval(it, answer)
+		return e.resolveApproval(it, answer, always)
 	}
 	if rule, err := e.ruleAnswered(it); rule { // a memory tidy's question: applied here (memtidy.go)
 		return err
@@ -655,7 +672,7 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 	return nil
 }
 
-func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
+func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool) error {
 	var a map[string]string
 	if err := json.Unmarshal([]byte(it.Body), &a); err != nil {
 		return err
@@ -675,6 +692,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 	}
 	if a["action"] == "automation_save" { // an agent's automation, saved only as the user approved it
 		e.resolveAutomationApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "mcp_call" { // a connected tool's call, run exactly as asked (mcp.go)
+		e.resolveMcpApproval(it, approved, always && approved, a)
 		return nil
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)

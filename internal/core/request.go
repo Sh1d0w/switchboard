@@ -13,6 +13,8 @@ type modelRequest struct {
 	Model      string
 	Tools      []map[string]any
 	MCPServers []any
+	// HasMCPServers: the request names vendor-side MCP servers in any form
+	HasMCPServers bool
 	Compaction bool     // OpenCode's request to summarise the conversation
 	Keys       []string // its top-level fields
 	Remote     string   // content the vendor would fetch or look up itself (a URL, a stored file)
@@ -70,6 +72,9 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 			}
 		case "mcp_servers":
 			_ = json.Unmarshal(raw, &r.MCPServers)
+			if t := bytes.TrimSpace(raw); string(t) != "null" && string(t) != "[]" {
+				r.HasMCPServers = true // (anything but nothing: an object, a list, a string)
+			}
 		case "messages", "input", "contents":
 			messages = raw
 		}
@@ -235,15 +240,18 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 			}
 		}
 	}
+	// Remote MCP servers are added in Switchboard's settings (the control plane calls them),
+	// never by the agent: a vendor-side MCP server is refused on every network.
+	if r.HasMCPServers || r.mcpTool() {
+		return fmt.Errorf("remote MCP servers are added in Switchboard's settings, not by the agent")
+	}
 	if openNetwork {
 		return nil
 	}
 	if kind == KindOpenRouter && strings.HasSuffix(model, ":online") {
 		return fmt.Errorf("%s searches the web on OpenRouter's side: that needs a project with full internet access", model)
 	}
-	if len(r.MCPServers) > 0 {
-		return fmt.Errorf("remote MCP servers need a project with full internet access")
-	}
+
 	if r.Remote != "" {
 		return fmt.Errorf("the vendor would fetch %s itself: that needs a project with full internet access (send it inline)", r.Remote)
 	}
@@ -273,4 +281,15 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 		}
 	}
 	return nil
+}
+
+// mcpTool: the request asks the vendor to run an MCP server of its own (OpenAI's tool type
+// "mcp", in any case).
+func (r *modelRequest) mcpTool() bool {
+	for _, t := range r.Tools {
+		if typ, ok := t["type"].(string); ok && strings.EqualFold(strings.TrimSpace(typ), "mcp") {
+			return true
+		}
+	}
+	return false
 }

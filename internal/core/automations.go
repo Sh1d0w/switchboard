@@ -224,7 +224,9 @@ type AutomationPatch struct {
 	After     *string   `json:"after"`
 	AllowPush *bool     `json:"allow_push"`
 	AllowPR   *bool     `json:"allow_pr"`
-	Enabled   *bool     `json:"enabled"`
+	// (the user's own switch: may its runs use connected tools set to Ask without asking)
+	AllowMcpAsk *bool `json:"allow_mcp_ask"`
+	Enabled     *bool `json:"enabled"`
 }
 
 func (p *AutomationPatch) apply(x *store.Automation) {
@@ -260,6 +262,9 @@ func (p *AutomationPatch) apply(x *store.Automation) {
 	}
 	if p.AllowPR != nil {
 		x.AllowPR = *p.AllowPR
+	}
+	if p.AllowMcpAsk != nil {
+		x.AllowMcpAsk = *p.AllowMcpAsk
 	}
 	if p.Enabled != nil {
 		x.Enabled = *p.Enabled
@@ -340,7 +345,7 @@ func (e *Engine) RestoreAutomation(def store.Automation) (*store.Automation, err
 	}
 	x := store.Automation{ID: def.ID, ProjectID: def.ProjectID, Name: def.Name, Task: def.Task, Cron: def.Cron, OnceAt: def.OnceAt, TZ: def.TZ,
 		Repos: def.Repos, Model: def.Model, Mode: def.Mode, Notify: def.Notify, After: def.After, AllowPush: def.AllowPush, AllowPR: def.AllowPR,
-		CreatedBy: "user", Rev: max(def.Rev, 0) + 1} // (you brought it back: yours, and newer than any proposal for it)
+		AllowMcpAsk: def.AllowMcpAsk, CreatedBy: "user", Rev: max(def.Rev, 0) + 1} // (you brought it back: yours, and newer than any proposal for it)
 	if x.OnceAt > 0 && x.OnceAt <= time.Now().UnixMilli() { // a one-off that ran: kept as it was, off
 		x.Enabled = false
 	}

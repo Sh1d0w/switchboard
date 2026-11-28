@@ -28,13 +28,16 @@ type Automation struct {
 	After     string   `json:"after"`   // archive | keep
 	AllowPush bool     `json:"allow_push"`
 	AllowPR   bool     `json:"allow_pr"`
-	Enabled   bool     `json:"enabled"`
-	CreatedBy string   `json:"created_by"`  // "user", or the chat of the agent whose proposal the user approved
-	Approved  int64    `json:"approved_at"` // when the user approved an agent's proposal (0: the user's own)
-	Rev       int      `json:"rev"`         // bumped by every change: what it does, when, and switching it on or off
-	Created   int64    `json:"created"`
-	Updated   int64    `json:"updated"`
-	Legacy    bool     `json:"legacy"` // made as a schedule, before automations
+	// AllowMcpAsk: its runs may use connected tools set to Ask without asking (only the
+	// user sets it; an agent's proposal never does)
+	AllowMcpAsk bool   `json:"allow_mcp_ask"`
+	Enabled     bool   `json:"enabled"`
+	CreatedBy   string `json:"created_by"`  // "user", or the chat of the agent whose proposal the user approved
+	Approved    int64  `json:"approved_at"` // when the user approved an agent's proposal (0: the user's own)
+	Rev         int    `json:"rev"`         // bumped by every change: what it does, when, and switching it on or off
+	Created     int64  `json:"created"`
+	Updated     int64  `json:"updated"`
+	Legacy      bool   `json:"legacy"` // made as a schedule, before automations
 
 	LastRun    int64  `json:"-"` // the last time it came due (runs count from max(LastRun, Since))
 	LastThread string `json:"-"`
@@ -50,15 +53,15 @@ type Automation struct {
 }
 
 const automationCols = `id,project_id,name,cron,task,enabled,last_run,last_thread,last_error,created,since,
-	tz,repos,model,mode,notify,after,created_by,rev,once_at,allow_push,allow_pr,approved_at,updated,legacy`
+	tz,repos,model,mode,notify,after,created_by,rev,once_at,allow_push,allow_pr,approved_at,updated,legacy,allow_mcp_ask`
 
 func scanAutomation(sc interface{ Scan(...any) error }) (*Automation, error) {
 	var x Automation
-	var en, push, pr, legacy int
+	var en, push, pr, legacy, mcpAsk int
 	var repos string
 	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Cron, &x.Task, &en, &x.LastRun, &x.LastThread, &x.LastError, &x.Created, &x.Since,
-		&x.TZ, &repos, &x.Model, &x.Mode, &x.Notify, &x.After, &x.CreatedBy, &x.Rev, &x.OnceAt, &push, &pr, &x.Approved, &x.Updated, &legacy)
-	x.Enabled, x.AllowPush, x.AllowPR, x.Legacy = en == 1, push == 1, pr == 1, legacy == 1
+		&x.TZ, &repos, &x.Model, &x.Mode, &x.Notify, &x.After, &x.CreatedBy, &x.Rev, &x.OnceAt, &push, &pr, &x.Approved, &x.Updated, &legacy, &mcpAsk)
+	x.Enabled, x.AllowPush, x.AllowPR, x.Legacy, x.AllowMcpAsk = en == 1, push == 1, pr == 1, legacy == 1, mcpAsk == 1
 	_ = json.Unmarshal([]byte(repos), &x.Repos)
 	if x.Repos == nil {
 		x.Repos = []string{}
@@ -89,9 +92,9 @@ func (s *Store) CreateAutomation(x *Automation) error {
 	if x.Repos == nil {
 		x.Repos = []string{}
 	}
-	_, err := s.db.Exec(`INSERT INTO schedules(`+automationCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.db.Exec(`INSERT INTO schedules(`+automationCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		x.ID, x.ProjectID, x.Name, x.Cron, x.Task, b2i(x.Enabled), 0, "", "", x.Created, x.Since,
-		x.TZ, reposJSON(x.Repos), x.Model, x.Mode, x.Notify, x.After, x.CreatedBy, x.Rev, x.OnceAt, b2i(x.AllowPush), b2i(x.AllowPR), x.Approved, x.Updated, b2i(x.Legacy))
+		x.TZ, reposJSON(x.Repos), x.Model, x.Mode, x.Notify, x.After, x.CreatedBy, x.Rev, x.OnceAt, b2i(x.AllowPush), b2i(x.AllowPR), x.Approved, x.Updated, b2i(x.Legacy), b2i(x.AllowMcpAsk))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrConflict
 	}
@@ -135,9 +138,9 @@ func (s *Store) UpdateAutomation(x *Automation, ifRev int) error {
 		x.ProjectID = cur.ProjectID
 	}
 	if _, err := tx.Exec(`UPDATE schedules SET name=?, cron=?, task=?, enabled=?, since=?, tz=?, repos=?, model=?, mode=?, notify=?, after=?,
-		rev=?, once_at=?, allow_push=?, allow_pr=?, updated=? WHERE id=?`,
+		rev=?, once_at=?, allow_push=?, allow_pr=?, allow_mcp_ask=?, updated=? WHERE id=?`,
 		x.Name, x.Cron, x.Task, b2i(x.Enabled), x.Since, x.TZ, reposJSON(x.Repos), x.Model, x.Mode, x.Notify, x.After,
-		x.Rev, x.OnceAt, b2i(x.AllowPush), b2i(x.AllowPR), x.Updated, x.ID); err != nil {
+		x.Rev, x.OnceAt, b2i(x.AllowPush), b2i(x.AllowPR), b2i(x.AllowMcpAsk), x.Updated, x.ID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -147,7 +150,7 @@ func (s *Store) UpdateAutomation(x *Automation, ifRev int) error {
 func definitionChanged(a, b *Automation) bool {
 	return a.Enabled != b.Enabled || a.Name != b.Name || a.Task != b.Task || a.Cron != b.Cron || a.OnceAt != b.OnceAt || a.TZ != b.TZ ||
 		reposJSON(a.Repos) != reposJSON(b.Repos) || a.Model != b.Model || a.Mode != b.Mode || a.Notify != b.Notify ||
-		a.After != b.After || a.AllowPush != b.AllowPush || a.AllowPR != b.AllowPR
+		a.After != b.After || a.AllowPush != b.AllowPush || a.AllowPR != b.AllowPR || a.AllowMcpAsk != b.AllowMcpAsk
 }
 
 func (s *Store) Automation(id string) (*Automation, error) {

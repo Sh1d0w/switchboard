@@ -681,12 +681,13 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/inbox/{id}/answer", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text string `json:"text"`
+			Text   string `json:"text"`
+			Always bool   `json:"always"` // a connected tool's call: approve and always allow that tool
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.AnswerInbox(r.PathValue("id"), req.Text))
+		return ok(w, a.e.AnswerInboxAlways(r.PathValue("id"), req.Text, req.Always))
 	})
 	// blobs
 	h("GET /api/v1/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) error {
@@ -766,6 +767,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
 	a.skillRoutes(h)
+	a.mcpRoutes(h) // connected tools (mcp.go)
 	root.Handle("/", a.guard(mux))
 	return root
 }
@@ -1014,7 +1016,15 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request) error {
 	secs, _ := a.st.Secrets(p.ID)
 	// repo_problems: the repositories the repository policy doesn't allow (name → message);
 	// the project's chats won't start until they're allowed or changed
-	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs), "repo_problems": a.e.RepoProblems(r.Context(), p)})
+	// mcp_hosts / mcp_reach: what its chats reach through Switchboard's connected tools (the
+	// Network section says so)
+	reach := a.e.McpHosts(p.ID)
+	hosts := []string{}
+	for _, x := range reach {
+		hosts = append(hosts, x.Host)
+	}
+	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs), "repo_problems": a.e.RepoProblems(r.Context(), p),
+		"mcp_hosts": hosts, "mcp_reach": reach})
 	return nil
 }
 

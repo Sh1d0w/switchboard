@@ -128,6 +128,7 @@ func main() {
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunAutomations(ctx)
 	go eng.RunMemoryTidies(ctx)
+	go eng.RunMcpKeepAlive(ctx) // connected tools' sign-ins, renewed weekly
 	// usage samples for placing new chats, while there's a choice of machines
 	go eng.SampleMachines(ctx)
 	// backups run only once the user turned them on
