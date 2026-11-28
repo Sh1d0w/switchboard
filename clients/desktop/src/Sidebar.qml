@@ -86,6 +86,7 @@ Rectangle {
                 required property bool expanded
                 required property int helpers
                 required property bool unsaved
+                required property string kind
                 width: list.width
                 sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow })[rowType]
             }
@@ -280,7 +281,8 @@ Rectangle {
                 Text {
                     Layout.fillWidth: true
                     text: r.title
-                    color: isArchived ? Ui.muted : selected ? Ui.strong : Ui.text
+                    // (muted too: another top-level chat, outside the main chat's team)
+                    color: isArchived ? Ui.muted : selected ? Ui.strong : r.kind !== "sub" ? Ui.muted : Ui.text
                     font.pixelSize: Ui.fontSmall + 1
                     font.weight: r.unread ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight
