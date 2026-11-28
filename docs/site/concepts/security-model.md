@@ -195,4 +195,8 @@ plane, and everything exchanged is validated on both sides.
 - **Subscription sign-in (Claude, ChatGPT) is not supported on purpose:** it would put a login
   token within reach of agents. Use API keys or your own model.
 
+- **No accounts yet, on purpose.** Everything that's open to any device on your tailnet because
+  of that, why, and the permission it should need once accounts exist, is listed in
+  [Open-by-design decisions and future permissions](./access-decisions.md).
+
 <!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps" -->
