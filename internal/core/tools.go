@@ -75,8 +75,8 @@ var allTools = []ToolDef{
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
 	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it. Use when the user asks for a PR/MR. Write a clear title and a description of what changed and how it was verified.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
-	{"accept", "Make a helper's verified work the project's base (sb/main), which new helpers start from: a fast-forward of the base to the helper's published branch. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when the helper's branch doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
-		obj(map[string]any{"chat": str("The helper's id")}, "chat")},
+	{"accept", "Make one of your helpers' verified work the project's base (sb/main), which new helpers start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
+		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
@@ -102,7 +102,7 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 				continue
 			}
 		case "accept":
-			if !leanChat(t) {
+			if !e.leanNow(t) {
 				continue
 			}
 		case "spawn_agent":
@@ -172,7 +172,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if rt.generation() != gen { // the chat was stopped; leave the cancel for the runner
 				return "Interrupted by the user. Stop and end your turn.", nil
 			}
-			mails, err := e.st.TakeMail(t.ID, 20, false)
+			mails, err := e.st.InterjectMail(t.ID, 20) // (a grant in one joins the turn's)
 			if err != nil {
 				return "", err
 			}
@@ -213,6 +213,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", fmt.Errorf("no parent to report to")
 		}
+		e.pinReport(t) // (what accept takes: the runner published just before)
 		if err := e.deliver(t, parent, "report", s("result")); err != nil {
 			return "", err
 		}
@@ -318,8 +319,12 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
 		return "Shown to the user: " + blob.Name, nil
 
+	case "skill":
+		return e.skillTool(t, s("name"))
+	case "skill_save":
+		return e.skillSaveTool(t, a)
 	case "accept":
-		return e.Accept(ctx, t, s("chat"))
+		return e.Accept(ctx, t, s("chat"), strings.ToLower(s("commit")))
 
 	case "push_branch", "open_pull_request":
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
@@ -519,10 +524,11 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 	}
 	e.autoTitle(child, task)
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
-	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]string{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task}, false)
+	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
+		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}}, false)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
 	// the task is the parent agent's words: framed like any message from an agent
-	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: true}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)
@@ -541,7 +547,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
-	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: true}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return err
 	}
 	if to.Status == "done" || to.Status == "stopped" {
@@ -593,22 +599,28 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 		e.resolvePermission(it, approved)
 		return nil
 	}
+	if a["action"] == "skill_save" { // an agent's skill, saved only with the user's go-ahead
+		e.resolveSkillApproval(it, approved, a)
+		return nil
+	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)
 	defer func() {
 		if !approved {
 			e.dropStage(it.ProjectID, a["repo"], a["key"])
 		}
 	}()
-	deliver := func(text string) {
+	action := strings.ReplaceAll(a["action"], "_", " ")
+	deliver := func(text, outcome string) {
 		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
 		e.wake(t.ID)
-		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // it reports to the user
-			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "system", Body: "[For helper " + t.ID + "] " + text})
+		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // it reports to the user: a summary
+			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "system",
+				Body: fmt.Sprintf("[Helper %s: its %s for %s was %s]", t.ID, action, a["repo"], outcome)})
 			e.wake(lead.ID)
 		}
 	}
 	if !approved {
-		deliver(fmt.Sprintf("[The user declined: %s for %s]", strings.ReplaceAll(a["action"], "_", " "), a["repo"]))
+		deliver(fmt.Sprintf("[The user declined: %s for %s]", action, a["repo"]), "declined by the user")
 		return nil
 	}
 	go func() { // network work; the answer returns immediately
@@ -618,10 +630,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 		e.dropStage(it.ProjectID, a["repo"], a["key"])
 		if err != nil {
 			e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": err.Error()}, false)
-			deliver("[Approved by the user, but it failed] " + err.Error())
+			deliver(fmt.Sprintf("[Approved by the user, but it failed] %q", clip(strings.Join(strings.Fields(err.Error()), " "), 300)), "approved by the user, but it failed")
 			return
 		}
-		deliver("[Approved by the user] " + out)
+		deliver("[Approved by the user] "+out, "approved by the user and done")
 	}()
 	return nil
 }
