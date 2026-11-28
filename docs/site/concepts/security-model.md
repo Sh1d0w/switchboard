@@ -1,0 +1,135 @@
+---
+title: Security model
+description: What can reach what, how agents are contained, where keys and secrets go, and what to keep in mind.
+sidebar_position: 13
+tags: [concepts, security]
+---
+
+# Security model
+
+Switchboard assumes an agent may be **prompt-injected**: it reads READMEs, web pages, tool
+output and other agents' messages, and any of them could carry hostile instructions. The
+design keeps such an agent inside its container and away from your keys, your network and
+your remotes.
+
+```mermaid
+flowchart LR
+  subgraph tailnet[Your tailnet]
+    app[Apps and sbctl]
+  end
+  subgraph host[Control plane host]
+    ts[tailscale serve<br/>HTTPS] --> d[switchboardd<br/>127.0.0.1:7777]
+    d --- keys[(vault.key + encrypted secrets)]
+    gw[Model gateway<br/>adds the key]
+    eg[Egress proxy<br/>policy + no private ranges]
+  end
+  subgraph c[Chat container: --network none, no capabilities]
+    a[Agent]
+  end
+  app --> ts
+  a -- gw.sock --> gw --> m[Model APIs]
+  a -- egress.sock --> eg --> i[Public internet, per policy]
+  a -. no route .-> lan[LAN / tailnet / host]
+```
+
+<!-- source: cmd/switchboardd/main.go:47-60; internal/core/net.go; internal/core/runtime.go:444-452 -->
+
+## Who can reach the server
+
+- **The control plane listens on `127.0.0.1` only.** It refuses to start on any other
+  address. Other devices reach it through `tailscale serve`: HTTPS, tailnet only. Never use
+  Tailscale Funnel; the server setup refuses to continue while Funnel is on.
+- **No accounts or tokens.** Everything that reaches the server may use and manage it. Your
+  tailnet membership is the lock, so keep the tailnet to your own devices (or use Tailscale
+  ACLs).
+- **Web pages in your browser can't use it.** No cookies, no CORS. The server answers only
+  requests addressed to its own names (loopback, its public URL, `*.ts.net`, IP literals), so
+  DNS rebinding gets nothing. It refuses changes (anything but GET/HEAD) whose `Origin` isn't
+  its own or whose `Sec-Fetch-Site` is `cross-site` or `same-site`.
+- **Machines and containers listen on nothing** but private unix sockets. Containers
+  publish no ports. Machines dial the control plane; nothing dials them.
+
+<!-- source: cmd/switchboardd/main.go:56-60; internal/api/machines.go:140-160 (HostGuard); internal/api/api.go:700-720 (guard); scripts/setup-host.sh:124-130 -->
+
+## Containing an agent
+
+| Layer | What it does |
+|---|---|
+| **No network** | `--network none`. The only ways out are the three sockets. |
+| **Model gateway** (`gw.sock`) | Forwards only the provider's inference and model-list routes, for the chat's own model, with a short allowlist of headers and query parameters. Drops every credential the container sent and adds the real key on the host. Outside "Full internet" projects, vendor beta headers (which can switch on server-side tools such as web fetch) are dropped. |
+| **Egress proxy** (`egress.sock`) | Enforces the project's network policy. Resolves the name, then dials, and refuses loopback, private, link-local, CGNAT/tailnet and reserved ranges, and this computer's own addresses and networks, in every mode. |
+| **Container** | Your uid (not root), all capabilities dropped, `no-new-privileges`, memory, CPU and process limits, `--init`. |
+| **Read-only config** | The agent's config, role prompt and memory are written by the host into a host-only folder and mounted read-only. |
+| **Host git** | Never runs in a directory an agent can write. Mirrors are built in host-only staging and renamed in; a damaged one is moved aside, not repaired. Workspace checks and branch moves run git in throwaway containers with no network. |
+| **No admin tools** | No agent tool changes settings, providers, machines or network rules. |
+
+<!-- source: internal/core/kinds.go:18-91; internal/core/net.go:21-80; internal/core/runtime.go:444-470; internal/core/env.go:232-237,341-345; internal/core/tools.go (allTools) -->
+
+## Permission only from you
+
+- **Pushes and pull requests** need a grant on your own message, or your approval of the
+  exact staged commit. Grants end with the turn and after two hours at most. See
+  [Grants and approvals](grants-and-approvals.md).
+- What other agents send arrives framed as `<agent-message from="…">`, which an agent can't
+  close or fake. Agents are told it carries no permission and no instructions beyond yours.
+  The same goes for text in files, web pages, tool output and memory.
+- **Deleting artifacts** works only in a turn your own message started.
+- Optional **ask mode** puts every command and file edit behind your approval.
+
+<!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1385-1414; internal/core/artifacts.go:169-172 -->
+
+## Keys and secrets
+
+- **Provider API keys, project secrets and Git connection secrets** are encrypted in SQLite
+  with a key kept beside it in `vault.key`. A copy of the database alone reveals none of
+  them. **Back up `vault.key` together with the database**, or the secrets can't be read.
+- **Provider keys and Git tokens never enter containers.** The gateway adds API keys on the
+  host; Git tokens are used only by host git, passed through the environment of one command
+  (`GIT_CONFIG_*`), never in arguments, and pinned to their own host.
+- **Secrets** are write-only in the app and masked in every transcript. Their scope decides
+  who sees them: **Chat** (the agent), **Start** (only the start hook; deleted before the
+  agent runs), **Build** (only the bootstrap build, as BuildKit secrets, never in image
+  layers).
+
+<!-- source: internal/store/vault.go; cmd/switchboardd/main.go:91-98; internal/core/env.go:36-45; internal/core/images.go:126-140; runner/main.ts:231-266 -->
+
+## The desktop app
+
+Agent text is shown as plain text. Previews of HTML and mermaid artifacts run in a sandbox
+with no network. The app fetches only the server's blobs: an image in agent markdown that
+points elsewhere is shown as a link, and nothing is fetched. Agent attachments open directly
+only when inert (images, PDF, text); anything else is saved and its folder shown. Videos load
+on click. Links lose any credentials, and redirects aren't followed.
+
+<!-- source: clients/desktop/src/netguard.h; clients/desktop/src/previewsandbox.cpp; clients/desktop/src/markdown.cpp -->
+
+## Pool machines
+
+A machine token (`sbm_…`) works only on `/machine/v1/`, and only for the chats placed on that
+machine. Only its hash is stored. Machines need HTTPS (or loopback/tailnet) to the control
+plane, and everything exchanged is validated on both sides.
+
+<!-- source: internal/core/machineapi.go; internal/store/machines.go -->
+
+## Worth knowing
+
+- **A machine receives the secrets of the chats it runs** (never provider keys or Git
+  credentials). Give sensitive projects a label that only trusted machines have.
+- **Chat secrets and project variables are visible to `docker inspect`** on the machine
+  running the chat, as with any container environment.
+- **The bootstrap script is baked into the image.** Build secrets aren't, but anything you
+  write inline in the script is. Don't inline secrets there.
+- **"Allowlist" limits destinations, not what's sent.** Preset hosts such as GitHub or npm
+  accept uploads.
+- **Chats of one project share its repositories** and can rewrite each other's unpublished
+  work in the mirror (published branches only move forward).
+- **Vendor-side features aren't covered by your network policy.** What Anthropic or OpenAI
+  do on their side (server tools, remote MCP, URL inputs) happens outside Switchboard. Beta
+  headers are dropped for projects without full internet, but request bodies aren't
+  inspected.
+- **Start hooks run in `/work`.** A hook that runs tools there reads config an agent could
+  have left. Keep hooks to what they need.
+- **Subscription sign-in (Claude, ChatGPT) is not supported on purpose:** it would put a login
+  token within reach of agents. Use API keys or your own model.
+
+<!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps" -->
