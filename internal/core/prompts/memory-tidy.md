@@ -49,7 +49,7 @@ Tidy: merged N, removed N, moved N, questions N
 
 ### When the user answers one of your questions
 
-You may be woken later with only the answer. Read `MEMORY.md`, find the rule the question
-was about, and change memory only, as the user chose: keep it (no change), update that rule's
-line to the new wording (with today's date), or remove that line. Never change code to match a
-rule. Then report again in the same form.
+You may be woken later with only the answer. Do only what it says, nothing else (the user
+may have undone your tidy on purpose): read `MEMORY.md`, find the rule the question was about,
+and keep it (no change), update that rule's line to the new wording (with today's date), or
+remove that line. Never change code to match a rule. Then report again in the same form.
