@@ -48,6 +48,17 @@ show the tidy view of the same chat.
 
 <!-- source: clients/desktop/src/Settings.qml:495-507; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
 
+## Code and copying
+
+Answers are split into prose and **code blocks**. Each block shows its language and a
+**copy** button, is highlighted to match your theme, scrolls sideways (or wraps, from its
+header) and folds to its first 20 lines with **Show all**, also while it's still streaming.
+Folding and wrapping stay as you left them while you scroll. Every message, yours and the
+agent's, has a copy button on hover.
+
+<!-- source: clients/desktop/src/RichMessage.qml; clients/desktop/src/CodeBlock.qml:4-30; clients/desktop/src/CodeState.qml:4-6; clients/desktop/src/CopyButton.qml:4-6 -->
+<!-- screenshot needed: an answer with a folded code block, its language label, copy button and "Show all" -->
+
 ## Other things in the chat
 
 | You see | What it is |

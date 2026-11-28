@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "clipboard.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
 #include "chatmodel.h"
@@ -52,6 +53,7 @@ int main(int argc, char *argv[]) {
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
     PreviewSandbox preview;
+    Clipboard clipboard;
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
@@ -67,6 +69,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
     engine.rootContext()->setContextProperty("markdown", &markdown);
     engine.rootContext()->setContextProperty("preview", &preview);
+    engine.rootContext()->setContextProperty("clipboard", &clipboard);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
     engine.load(QUrl("qrc:/Main.qml"));
