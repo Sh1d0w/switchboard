@@ -155,28 +155,40 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   the model's prices when used. A 429/529 shows a notice in the chat (OpenCode retries by
   itself); there is no automatic switch to another model yet.
 - OpenRouter (kind `openrouter`): connected in the browser with OAuth + PKCE (S256). The app
-  opens `openrouter.ai/auth` with a `http://localhost:<port>/callback` that a one-shot listener
-  on 127.0.0.1 answers (state checked, five-minute timeout, closed after one use); the control
-  plane keeps the verifier and a single-use state (10 minutes) and exchanges the code at
-  `/api/v1/auth/keys`, so the key and verifier stay on the server. A pasted key works too.
+  listens on `localhost` (127.0.0.1, and ::1 on the same port) on a random port; the control
+  plane keeps the verifier under a one-time nonce (10 minutes, oldest dropped past 16) and
+  gives the sign-in page `http://localhost:<port>/callback/<nonce>`, so the browser's return is
+  matched by its path (OpenRouter doesn't document echoing a `state`). Other paths get a 404;
+  the listener closes after one use or five minutes. The server exchanges the code at
+  `/api/v1/auth/keys`: the key and verifier stay on the server. A pasted key works too, and is
+  checked with `GET /key` first. OpenRouter's address is fixed (a provider can't name its
+  own), and a replaced key for any vendor provider goes only to the vendor's own address.
   The catalog (`GET /models`, ~480 models) is parsed into context, $/M prices, tools,
-  reasoning and vision; batch-only, non-text and tool-less models are shown as unusable with
-  the reason. Only the models the user ticks become models (so agent configs and pickers stay
-  short); their prices follow OpenRouter, and the recorded cost is OpenRouter's own
-  `usage.cost`. Chats use OpenCode's bundled `@openrouter/ai-sdk-provider` (reasoning as
-  `reasoning: {effort}`, `usage: {include: true}`). The gateway adds only a generic
-  `X-OpenRouter-Title: Switchboard` (no referer), refuses `models` fallbacks and `:online`
-  search in restricted projects, and tells the chat when the account is out of credits (402).
-  A limit OpenRouter reports inside a stream (an `error` event under HTTP 200) counts like a
-  429 for the rate-limit notice and the fallback model. A pasted key is checked (`/key`).
-  Verified against a stand-in for OpenRouter in front of the local model (the real catalog;
-  no real account or key). `SB_OPENROUTER_API` points the daemon at such a stand-in.
+  reasoning and vision (names cleaned to one short line, ids of a strict shape); batch-only,
+  non-text and tool-less models are shown as unusable with the reason. Only the models the
+  user ticks become models; their prices follow OpenRouter, and the recorded cost is
+  OpenRouter's own `usage.cost`. Chats use OpenCode's bundled `@openrouter/ai-sdk-provider`
+  (`reasoning: {effort}`, `usage: {include: true}`). The gateway forwards only a chat
+  completion's own fields (model, messages, tools, sampling, reasoning, usage…): routing
+  (`provider`, `models`, `route`, `preset`, `transforms`) and `plugins` are refused on every
+  network; files or audio given by URL, and `:online` models, need full internet. It adds
+  only `X-OpenRouter-Title: Switchboard` (no referer). A 402 tells the chat it lacks credits
+  (once a minute); a limit OpenRouter reports inside a stream (an `error` event under HTTP
+  200) counts like a 429 for the rate-limit notice and the fallback model. Verified against
+  a stand-in in front of the local model (the real catalog; no real account or key).
+  `SB_OPENROUTER_API` points the daemon at such a stand-in (https, or http on loopback only;
+  logged loudly at start).
 - Helper models: `spawn_agent(model=…)` takes an id or a name ("Fable 5.2", "opus 5.5"),
   resolved in tiers (exact id; exact name or label; the same words; all words with the fewest
-  left over; versions are whole words). Ties between providers go to the spawning chat's;
-  otherwise it refuses with the candidates. Without a model a helper inherits its parent's.
-  Agents that can spawn see a short "Models you can give helpers" list in their instructions.
-  Switching a chat (`PATCH /threads/{id}` with `model_id`) and `sbctl models --resolve` take names the same way.
+  left over; versions are whole words) among models that call tools and aren't embedding
+  models. The last tier only picks when the name says enough (a family and a version, or all
+  but one of the name's words): "pro", "o3" or "mini" alone are refused with candidates.
+  Ties between providers go to the spawning chat's; otherwise it refuses with the
+  candidates. Without a model a helper inherits its parent's. The result, the
+  `subagent_started` event (`price`) and the helper card give the model's price. Agents that
+  can spawn see a short "Models you can give helpers" list in their instructions.
+  `sbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
+  a chat's model (`PATCH /threads/{id}`) takes exact ids.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
