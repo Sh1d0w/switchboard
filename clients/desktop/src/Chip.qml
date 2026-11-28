@@ -39,7 +39,7 @@ Rectangle {
         }
     }
     HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
-    TapHandler { enabled: chip.clickable; onTapped: chip.clicked() }
+    TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: chip.clickable; onTapped: chip.clicked() }
     // the tip shows as plain text, whatever it holds (file names from repositories)
     ToolTip {
         id: tt

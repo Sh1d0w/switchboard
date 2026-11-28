@@ -27,7 +27,7 @@ Popup {
     property bool ascending: false
     property var selected: ({})         // id -> true
     readonly property int selectedCount: Object.keys(selected).length
-    property int anchorRow: -1          // where a shift-click range starts
+    property string anchorId: ""        // the artifact a shift-click range starts from
     property bool loading: false
     property bool loaded: false
     property bool deleting: false
@@ -131,6 +131,7 @@ Popup {
         for (const id in selected) if (want[id]) keep[id] = true
         if (Object.keys(keep).length !== selectedCount) selected = keep
         if (list.currentIndex >= rows.count) list.currentIndex = rows.count - 1
+        if (anchorId !== "" && !want[anchorId]) anchorId = ""
     }
     Timer { id: soon; interval: 160; onTriggered: br.reload() }
     Timer { interval: 30000; repeat: true; running: br.opened; onTriggered: br.now = Date.now() }
@@ -154,7 +155,7 @@ Popup {
             rows.clear()
             br.loaded = false
             br.selected = ({})
-            br.anchorRow = -1
+            br.anchorId = ""
             if (br.opened) br.reload()
         }
     }
@@ -166,10 +167,18 @@ Popup {
         else delete s[id]
         selected = s
     }
-    function selectRange(from, to) {
+    function rowOf(id) {
+        for (let i = 0; i < rows.count; ++i) if (rows.get(i).aid === id) return i
+        return -1
+    }
+    // from the anchor's row (wherever it is now) to row `to`
+    function selectRange(to) {
+        const from = rowOf(anchorId)
+        if (from < 0 || to < 0 || to >= rows.count) return false
         const s = Object.assign({}, selected)
         for (let i = Math.min(from, to); i <= Math.max(from, to); ++i) s[rows.get(i).aid] = true
         selected = s
+        return true
     }
     function selectAll() {
         const s = {}
@@ -180,8 +189,8 @@ Popup {
         const id = rows.get(row).aid
         list.currentIndex = row
         list.forceActiveFocus() // Space, Ctrl+A and Delete act on the list from now on
-        if ((modifiers & Qt.ShiftModifier) && anchorRow >= 0 && anchorRow < rows.count) selectRange(anchorRow, row)
-        else if ((modifiers & Qt.ControlModifier) || selectedCount > 0) { setSelected(id, !selected[id]); anchorRow = row }
+        if ((modifiers & Qt.ShiftModifier) && selectRange(row)) return
+        if ((modifiers & Qt.ControlModifier) || (modifiers & Qt.ShiftModifier) || selectedCount > 0) { setSelected(id, !selected[id]); anchorId = id }
         else openRow(row)
     }
     // Rows scrolled out of the list's view are only clipped, not gone: they still sit under
@@ -255,8 +264,8 @@ Popup {
                 placeholderText: qsTr("Search titles and content")
                 Keys.onDownPressed: list.currentIndex = Math.min(rows.count - 1, list.currentIndex + 1)
                 Keys.onUpPressed: list.currentIndex = Math.max(0, list.currentIndex - 1)
-                Keys.onReturnPressed: br.openRow(list.currentIndex)
-                Keys.onEnterPressed: br.openRow(list.currentIndex)
+                Keys.onReturnPressed: br.openRow(Math.max(0, list.currentIndex)) // the highlighted row, or the first
+                Keys.onEnterPressed: br.openRow(Math.max(0, list.currentIndex))
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
                     x: 11
@@ -407,8 +416,9 @@ Popup {
                 highlight: Rectangle { color: Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55); radius: Math.max(Ui.smallRadius, 6) }
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 activeFocusOnTab: true
-                Keys.onSpacePressed: if (currentIndex >= 0) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorRow = currentIndex }
+                Keys.onSpacePressed: if (currentIndex >= 0 && currentIndex < rows.count) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorId = rows.get(currentIndex).aid }
                 Keys.onReturnPressed: br.openRow(currentIndex)
+                Keys.onEnterPressed: br.openRow(currentIndex) // (the keypad's)
                 // (a held key repeats: only a fresh press arms or confirms, deleting is for good)
                 Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedCount > 0) bulkDelete.clicked() }
                 Keys.onPressed: (e) => { if (e.key === Qt.Key_A && (e.modifiers & Qt.ControlModifier)) { br.selectAll(); e.accepted = true } }
@@ -486,9 +496,11 @@ Popup {
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: {
                                     if (!br.inView(row, point)) return
-                                    if ((point.modifiers & Qt.ShiftModifier) && br.anchorRow >= 0) br.selectRange(br.anchorRow, row.index)
-                                    else br.setSelected(row.aid, !row.checked)
-                                    br.anchorRow = row.index
+                                    if (row.index < 0 || row.index >= rows.count) return // (being removed)
+                                    if (!((point.modifiers & Qt.ShiftModifier) && br.selectRange(row.index))) {
+                                        br.setSelected(row.aid, !row.checked)
+                                        br.anchorId = row.aid
+                                    }
                                     list.currentIndex = row.index
                                     list.forceActiveFocus()
                                 }
