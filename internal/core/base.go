@@ -163,7 +163,12 @@ func (e *Engine) goLean(ctx context.Context, t *store.Thread, p *store.Project) 
 	if e.st.Setting("lean:"+t.ID) == "1" {
 		return
 	}
-	defer func() { _ = e.st.SetSetting("lean:"+t.ID, "1") }()
+	failed := false // (then it's tried again on the next start)
+	defer func() {
+		if !failed {
+			_ = e.st.SetSetting("lean:"+t.ID, "1")
+		}
+	}()
 	if t.Branch == "" || !ValidRef("refs/heads/"+t.Branch) || !exists(e.reposDir(p.ID)) {
 		return
 	}
@@ -178,13 +183,14 @@ func (e *Engine) goLean(ctx context.Context, t *store.Thread, p *store.Project) 
 		switch {
 		case err != nil:
 			log.Printf("chat %s: making its branch the project's base in %s: %v", t.ID, r.Name, err)
+			failed = true
 		case out == "MOVED" || out == "SAME":
 			based = append(based, r.Name)
 		case out == "KEPT":
 			kept = append(kept, r.Name)
 		}
 	}
-	if len(based)+len(kept) == 0 {
+	if failed || len(based)+len(kept) == 0 { // (the note comes once, with the hand-over done)
 		return
 	}
 	note := "[Switchboard] This chat no longer has a checkout or a branch of its own: you coordinate, and helpers do all the code work, integration included."

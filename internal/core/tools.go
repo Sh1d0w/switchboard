@@ -426,10 +426,11 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 func leanChat(t *store.Thread) bool { return t.Kind == "orchestrator" && t.ParentID == "" }
 
 // WarmUp starts a lean chat's container ahead of the user's message (apps ask for a project's
-// main chat when it's opened), so the message doesn't wait for its agent to start. One that
-// failed to start waits for the user's next message (a failure shows once, not on every open).
+// main chat when it's opened), so the message doesn't wait for its agent to start. A failure
+// is only logged. An orchestrator from before isn't warmed: its first lean start hands over
+// its branch with a note (goLean), which should come with the user's next message.
 func (e *Engine) WarmUp(t *store.Thread) {
-	if leanChat(t) && !t.Archived && t.Status != "error" {
+	if e.leanNow(t) && !t.Archived && t.Status != "error" {
 		go e.startChat(t.ID, true)
 	}
 }
@@ -522,7 +523,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	e.Emit(from.ProjectID, from.ID, "agent_message", payload, false)
 	e.Emit(to.ProjectID, to.ID, "agent_message", payload, false)
 	var grant store.Grant
-	if kind == "agent" { // the coordinator passing on what the user said (passOn)
+	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
 	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: true}); err != nil {
