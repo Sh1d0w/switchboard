@@ -567,7 +567,8 @@ func checkContainer(ctx context.Context, timeout time.Duration, name, stdin stri
 	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	_, err := docker(cctx, append([]string{"create", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
-		"--label", "switchboard=1", "--label", "switchboard.check=" + checkTag, "-e", "HOME=/tmp"}, args...)...)
+		"--label", "switchboard=1", "--label", "switchboard.check=" + checkTag, "-e", "HOME=/tmp",
+		"-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1"}, args...)...)
 	ccancel()
 	if err != nil {
 		return "", err
@@ -609,10 +610,11 @@ func (c *capped) Write(p []byte) (int, error) {
 
 // checkoutGit is for scripts that look at agent-written checkouts: G is git with nothing
 // their config names running (no system or user config; hooks, fsmonitor, signatures and
-// every protocol off) and its output going nowhere but its own stdout (descriptor 3 closed),
-// and neutralize switches off the filters the current worktree's config names (they'd run
-// during status). Both need a writable /tmp.
-const checkoutGit = `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+// every protocol off, by the environment, which a checkout's own protocol.<name>.allow can't
+// turn back on, and no lazy fetch from a promisor remote) and its output going nowhere but its
+// own stdout (descriptor 3 closed), and neutralize switches off the filters the current
+// worktree's config names (they'd run during status). Both need a writable /tmp.
+const checkoutGit = `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL= GIT_NO_LAZY_FETCH=1
 G() {
   git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
     -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c 'safe.directory=*' \

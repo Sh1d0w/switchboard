@@ -176,14 +176,25 @@ func (e *Engine) serveBundle(w http.ResponseWriter, r *http.Request, p *store.Pr
 // The container scripts. A hostile repository config can't make git run anything or reach
 // anywhere: no network; no system or user config; hooks, fsmonitor, signatures, diff
 // drivers, alternate-ref commands and automatic gc off; every protocol off (so a promisor
-// remote can't fetch, and run its upload-pack, for an object an agent made a branch point
-// at); replace refs and grafts ignored, as is the commit-graph; objects checked, and tags
-// never followed. Fetches (which need the file protocol) go through gitFetch.
+// remote can't fetch, and run its upload-pack or an ext:: command, for an object an agent
+// made a branch point at); replace refs and grafts ignored, as is the commit-graph; objects
+// checked, and tags never followed. Fetches (which need the file protocol) go through
+// gitFetch.
+//
+// The protocols are off by the environment, not by config: git reads protocol.<name>.allow
+// before protocol.allow, so a repository's own [protocol "file"] allow = always would win
+// over -c protocol.allow=never. GIT_ALLOW_PROTOCOL, when set, is the whole list (empty:
+// none), whatever any config says. GIT_NO_LAZY_FETCH (git 2.39.4 and later) also stops a
+// promisor fetch before any transport is chosen.
 const (
-	gitSafe = `env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/nonexistent GIT_TERMINAL_PROMPT=0 ` +
-		`git -c protocol.allow=never -c core.fsmonitor=false -c core.hooksPath=/dev/null -c transfer.fsckObjects=true ` +
+	gitSafeEnv = `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/nonexistent GIT_TERMINAL_PROMPT=0 ` +
+		`GIT_ALLOW_PROTOCOL= GIT_NO_LAZY_FETCH=1`
+	gitSafeArgs = `git -c protocol.allow=never -c core.fsmonitor=false -c core.hooksPath=/dev/null -c transfer.fsckObjects=true ` +
 		`-c core.commitGraph=false -c log.showSignature=false -c gpg.program=false -c core.alternateRefsCommand= ` +
 		`-c diff.external= -c core.attributesFile=/dev/null -c gc.auto=0 -c maintenance.auto=false`
+	gitSafe = `env ` + gitSafeEnv + ` ` + gitSafeArgs
+	// gitSafeFetch is gitSafe with only the file protocol on (for a clean repository's fetch).
+	gitSafeFetch = `env ` + gitSafeEnv + ` GIT_ALLOW_PROTOCOL=file ` + gitSafeArgs + ` -c protocol.file.allow=always`
 
 	// gitFetch defines fetch, run in a mirror: fetch <source> <refspec>... brings the objects
 	// into the mirror's object store through a clean repository in /tmp, whose refs the
@@ -198,7 +209,7 @@ const (
   ` + gitSafe + ` for-each-ref --format='%(objectname)' refs/heads 2>/dev/null |
     GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null |
     awk '$2 == "commit" && $1 ~ /^[0-9a-f]+$/ { print $1 " refs/have/" NR }' > "$fr/packed-refs" || :
-  GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` -c protocol.file.allow=always fetch -q --no-tags --no-write-fetch-head "$@"
+  GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafeFetch + ` fetch -q --no-tags --no-write-fetch-head "$@"
 }
 fetched() { GIT_DIR=/tmp/fetch.git GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
 `
@@ -321,7 +332,8 @@ func GitContainer(ctx context.Context, image string, uid, gid int, reposDir stri
 	}
 	cmd := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", reposDir + ":/sb/repos" + mode, "-v", dir + ":" + mountAt,
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1",
+		"-v", reposDir + ":/sb/repos" + mode, "-v", dir + ":" + mountAt,
 		image, "sh", "-c", script, "sh"}
 	return docker(ctx, append(cmd, args...)...)
 }
