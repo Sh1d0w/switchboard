@@ -52,10 +52,10 @@ make app        # the desktop app
    Add two repos to try a multi-repo project.
 3. Optional **bootstrap script**, e.g. `apt-get update && apt-get install -y golang-go`.
    It builds once (watch the build log in project settings); later chats reuse the image.
-   Or, once the project is saved: project settings → **✦ Detect from repos**. It reads each
+   Or, once the project is saved: project settings → **Detect from repos**. It reads each
    repository's default branch (go.mod, package.json, pyproject.toml, Cargo.toml, pom.xml,
-   Gemfile, composer.json, .csproj, CMakeLists.txt, .pro, .tool-versions…), shows the stacks
-   as chips (hover for the files) and a script; **Apply** (Replace or Append to current) saves
+   Gemfile, composer.json, CMakeLists.txt, .pro, .tool-versions…), shows the stacks
+   as chips (hover for the files) and a script; **Apply** (Replace, which swaps only the generated block, or Append) saves
    it and the image builds.
 4. Optional variables, secrets (scope `chat`, `start` or `build`), network policy
    (Full internet / Allowlist with presets like npm, PyPI, GitHub / No network).
