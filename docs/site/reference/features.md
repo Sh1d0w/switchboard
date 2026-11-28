@@ -46,7 +46,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 | `ART` | Artifacts | | `SET` | App settings and usage |
 | `CHG` | Changes and review | | `BACK` | Backups |
 | `PLACE` | Placement (where chats run) | | | |
-| `AUTO` | Automations (reserved; written by the automations branch) | | `SEC` | Client-side safety |
+| `AUTO` | Automations | | `SEC` | Client-side safety |
 | `SEARCH` | Web search | | | |
 
 
@@ -552,14 +552,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** Project settings → Bootstrap script → Rebuild.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project build`)
 
-### PROJ-004 · Scheduled runs
+### PROJ-004 · Scheduled runs (replaced by Automations)
 
-- **Behaviour:** Add a schedule (preset times or cron), run now, delete; next run and last error shown.
-- **Acceptance:** a schedule shows its next run, Run now starts a helper, and a failure shows once.
-- **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran`.
-- **Note:** being replaced by Automations (`AUTO-*`, see Automations (`how-to/automations.md`) <!-- link when it lands -->).
-- **Desktop:** Project settings → Scheduled runs.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`schedule`)
+- **Behaviour:** Replaced by [Automations](#auto-automations): the project settings show one Automations row that opens them (AUTO-010).
+- **Acceptance:** see AUTO-001…AUTO-010.
+- **API / events / tools:** the schedules routes remain as aliases (AUTO-010).
+- **Desktop:** Project settings → Automations.
+- **Parity:** see AUTO-010
 
 ### PROJ-005 · Delete a project
 
@@ -1087,9 +1086,87 @@ See [Web search](../how-to/web-search.md) and [Security model → Web search](..
 
 ## AUTO: automations
 
-Reserved for Automations (a top-level window replacing project schedules, Ctrl+Shift+T). The
-items are written by the automations branch; see Automations (`how-to/automations.md`) <!-- link when it lands -->
-once it lands.
+See [Automations](../concepts/automations.md) and [Set up an automation](../how-to/automations.md).
+
+### AUTO-001 · Automations screen across projects
+
+- **Behaviour:** One screen lists automations across projects, filtered to the open project by default (or all projects, grouped by project, or one project), searchable by name and instructions. Each row: an on/paused switch, the name, the timetable in words, the next run ("next in 5 h" within a day, else "next Mon 09:00"; "Paused"; "Running now" with a lamp) and the last run's outcome (ok, failed, couldn't start, skipped; nothing if it never ran). Agent-made rows carry a bot mark ("Created by the coordinator, approved by you on <date>"). Sort: running, then next run, paused last. Empty states: none yet (explainer, New automation, a chat hint), no matches (Clear), nothing selected. A one-time, dismissible hint says "Scheduled runs now live here." when migrated rows exist.
+- **Acceptance:** the list updates live from events; filter and search work; a row's switch changes only `enabled`, at once, without touching unsaved edits; the bot mark shows for `created_by != "user"`.
+- **API / events / tools:** API: `GET /automations?project=<id>` (`{automations, server_tz}`), `GET /automations/{id}`, `PATCH /automations/{id}` `{enabled}`; events: `automation`.
+- **Desktop:** sidebar row **Automations** (between the brand row and Projects; enabled count, a lamp while a run is going, a red badge for failing ones), Ctrl+Shift+T, Project settings → Automations → Open Automations.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation list [project]`)
+
+### AUTO-002 · Create and edit an automation
+
+- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
+- **Acceptance:** every field round-trips through `GET`; a save with a stale `if_rev` gets 409 and the user is told; the server's validation message is shown; the project can't change after creation.
+- **API / events / tools:** API: `POST /automations` (201), `PATCH /automations/{id}` (partial; `if_rev`); events: `automation` (`created`, `updated`).
+- **Desktop:** Automations → New (Ctrl+N), select a row, Save (Ctrl+S), ⋯ → Duplicate (Ctrl+D).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation add`, `automation set`)
+
+### AUTO-003 · Timetables: presets, once, cron, time zones
+
+- **Behaviour:** When: Once (date and time), Hourly (every 1, 2, 3, 4, 6, 8 or 12 hours at a minute), Daily, Weekdays, Weekly (one or more days), Monthly (day 1–31; a note above 28), or Cron. A cron that fits a preset opens as it, anything else as Cron; switching presets carries time and days over. Time zone: IANA ids, type to filter, default the client's; rows from before show "Server time (<zone>)". A preview always shows the timetable in words and the next three runs from the server (local time added when the zone differs). The server refuses more often than every 15 minutes, a cron that never comes round, an unknown zone and a one-off in the past.
+- **Acceptance:** each preset makes the cron in the [concept table](../concepts/automations.md#timetables) and reads back as that preset; the preview follows changes; an invalid timetable shows the server's message and disables Save; a one-off switches itself off after it runs.
+- **API / events / tools:** API: `POST /automations/preview` `{cron | once_at, tz}` → `{next: [ms…], describe}` or `{error}` (always 200).
+- **Desktop:** Automations → editor → When.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation preview`)
+
+### AUTO-004 · Runs: start, modes, repositories, overlap
+
+- **Behaviour:** A due automation starts a run: a helper under the project's main chat (the coordinator shows "<Name> started" + Open chat) or a chat of its own. A run's chat carries `automation` and, with a subset, `repos`: only those repositories are mounted and checked out. A run due while one is starting or running is skipped (skips in a row share one row, `repeats`). A run that can't start for now is retried every 5 minutes; one that can't start until the user changes something (repositories or model gone, no default model) isn't retried; either is put in the inbox once (`kind: "automation"`). A chat that hasn't begun 35 minutes on is recorded as couldn't start. Run now starts one at once.
+- **Acceptance:** a Once automation two minutes ahead runs at its time and its run appears in the history; a subset run's `/work` holds only the chosen repositories; a run chat has a calendar-clock mark in the sidebar and a header chip with the automation's name that opens it; Run now is disabled while there are unsaved changes.
+- **API / events / tools:** API: `POST /automations/{id}/run` → `{thread, run}`; events: `automation_ran`, `automation` (`run`), `automation_notice`, `thread`, `user_message` (`automation`, `name`: a chat-mode run's instructions).
+- **Desktop:** editor header → Run now (Ctrl+Enter); a row's play button on hover.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation run`)
+
+### AUTO-005 · Run history
+
+- **Behaviour:** The Runs tab lists the newest 50 runs: when, trigger (scheduled / run now), status (finished with its duration, needed you · answered, failed with the error, skipped, couldn't start with the tries) and Open chat (also for archived chats; "chat deleted" when gone). A running row shows a live lamp and Stop. Deleting the automation or its project deletes the history.
+- **Acceptance:** a new run appears without reloading; Open chat selects the run's chat and closes the screen; Stop stops the run's chat.
+- **API / events / tools:** API: `GET /automations/{id}/runs?limit=50`, `POST /threads/{id}/stop`; events: `automation` (`run`, with `run`).
+- **Desktop:** Automations → editor → Runs.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation runs`)
+
+### AUTO-006 · Notifications and what happens after a run
+
+- **Behaviour:** A run follows its chat: running, done, needs you (a question or an approval waiting), error, stopped. Notify *attention* tells the user about needs you, error, stopped and couldn't start; *always* also about finished runs; *never* about none (the server marks those events `notify: true`). After the run: *archive* archives a finished run's chat, *keep* leaves it open; a run that needs the user is never archived.
+- **Acceptance:** an `automation` event with `notify: true` shows a toast with the name and outcome as plain text; the sidebar badge counts automations with `failing: true`; archive and keep behave as set.
+- **API / events / tools:** events: `automation` (`run`, `notify`), `automation_notice`.
+- **Desktop:** toast; sidebar Automations row; inbox.
+- **Parity:** Desktop ✅ · Android ☐
+
+### AUTO-007 · Pause, resume, delete, restore
+
+- **Behaviour:** The switch pauses or resumes (Space on a focused row). Delete is two-step (arm, then confirm within 4 seconds; Delete twice from the list) and removes the automation with its run history. An automation an agent deleted can be restored from that chat, paused and without history.
+- **Acceptance:** a paused automation never starts on its own; resuming counts from that moment (no catch-up); a restored automation is paused with its definition.
+- **API / events / tools:** API: `PATCH /automations/{id}` `{enabled}`, `DELETE /automations/{id}`, `POST /automations/restore` `{definition}`; events: `automation` (`paused`, `enabled`, `deleted`, `restored`).
+- **Desktop:** a row's switch; editor ⋯ → Pause / Delete.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation pause`, `resume`, `rm`)
+
+### AUTO-008 · Agents propose, pause and delete automations
+
+- **Behaviour:** The coordinator and the user's standalone chats have `automation_list`, `automation_save`, `automation_pause` and `automation_delete`; helpers and chats an automation started don't. All but listing need a turn the user's own message started. `automation_save` never saves: it raises an approval bound to the exact proposal and the automation's revision (at most 3 waiting per chat) and never sets Allow push / PR. The card (`approval`, `action: "automation_save"`) says create or change (changed fields old → new, old instructions struck through), name and project, the timetable in words with zone and next run, repositories, model, mode, notify, after, the instructions (plain text, 8 lines then Show all), the agent's reason and "It will run on its own, without you present."; buttons Approve, Review in editor, Decline. Resolved cards show "Approved · Open automation" or "Declined". Pause and delete show in the chat as system rows with Resume and Restore. The inbox lists "Approve automation: <Name>" with Open in chat and Decline.
+- **Acceptance:** approving saves exactly what the card showed; a change to the automation after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told; Review in editor opens the proposal as an unsaved draft and saving it answers the approval (`outcome: "replaced"`); a helper's or a run's attempt is refused.
+- **API / events / tools:** API: `POST /inbox/{id}/answer` (`approve` / `deny`), `POST /automations` and `PATCH /automations/{id}` with `resolves: <inbox id>`; events: `approval`, `approval_resolved` (`outcome`: saved, stale, failed, declined, replaced), `automation` (in the agent's chat for pause and delete, with `by` and `reason`); tools: `automation_list`, `automation_save`, `automation_pause`, `automation_delete`.
+- **Desktop:** the chat's approval card; inbox.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`log` shows the proposal; `approve`, `deny`)
+
+### AUTO-009 · Allow push and pull requests
+
+- **Behaviour:** Per automation, user-only toggles: *This automation may push its own branch* and *…and open a pull request*. A run with them on pushes its own branch (and opens a PR) without asking, only while the run is going; they're read live. Without them it asks like any chat.
+- **Acceptance:** only the client sets them (an agent's proposal can't, and its card says they stay off); a run's push asks for approval when they're off.
+- **API / events / tools:** API: `allow_push`, `allow_pr` on `POST`/`PATCH /automations`; tools: `push_branch`, `open_pull_request`.
+- **Desktop:** Automations → editor → What runs.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`--allow-push`, `--allow-pr`)
+
+### AUTO-010 · Scheduled runs from before
+
+- **Behaviour:** Schedules became automations unchanged (helper, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings show one Automations row ("3 active · next today 03:00" or "None yet") with Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
+- **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer; after a backup restore every automation is paused and each affected project has an inbox notice (`action: "automations_paused"`) with Open Automations.
+- **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
+- **Desktop:** Project settings → Automations.
+- **Parity:** Desktop ✅ · Android ☐ (the project settings row and the one-time hint) · sbctl ✅ (`schedule …`)
 
 <!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->
 

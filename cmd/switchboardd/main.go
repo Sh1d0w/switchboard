@@ -126,7 +126,7 @@ func main() {
 	eng.Restore()
 	go eng.StartWebSearch() // the built-in SearXNG, when it's in use
 	go eng.Reconcile(ctx, *idle)
-	go eng.RunSchedules(ctx)
+	go eng.RunAutomations(ctx)
 	go eng.RunMemoryTidies(ctx)
 	// usage samples for placing new chats, while there's a choice of machines
 	go eng.SampleMachines(ctx)

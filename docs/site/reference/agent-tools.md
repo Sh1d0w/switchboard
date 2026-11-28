@@ -52,6 +52,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `ask_user` | yes | yes | yes |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
+| `automation_list`, `automation_save`, `automation_pause`, `automation_delete` | yes | yes (not in a chat an automation started) | no |
 
 How the list is filtered:
 
@@ -59,6 +60,7 @@ How the list is filtered:
 - `accept` is offered only to the main chat, once it runs lean. (A main chat from before lean chats keeps its checkout, and doesn't get `accept`, until its container next starts.)
 - `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Helpers can't start helpers: a helper that needs another agent, say on a different model, asks its coordinator, which starts it and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
 - `artifact_delete` is never offered to a helper.
+- The automation tools are offered only to the main chat and plain chats, never to a chat an automation started (even one you later write in).
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
 - A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
 
@@ -557,6 +559,54 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 - A saved skill emits `skill_saved`. The agent gets the outcome as a message.
 
 <!-- source: internal/core/skills.go:63-69, internal/core/skills.go:96-142, internal/core/skills.go:425-525, internal/core/skills.go:630-633, internal/core/skills.go:660-712, internal/core/tools.go:602-605 -->
+
+## Automations
+
+Agents manage the project's [automations](../concepts/automations.md) when you ask them to. Every tool but `automation_list` works only in a turn your own message started (not one another agent's message, a helper's report, a scheduled run or an approval started); otherwise it fails with `changing automations needs the user's request in this turn; nothing was changed…`.
+
+### `switchboard_automation_list`
+
+Lists the project's automations: id, name, on or paused, the timetable in words, next run, repositories, mode, model, notify, after, last run, revision and the start of the instructions. No parameters.
+
+### `switchboard_automation_save`
+
+Proposes a new automation, or a change to one (with `id`; only the fields given change). Nothing is saved until you approve.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | no | The automation to change; leave out to create one. |
+| `name` | string | for a new one | Short name. |
+| `task` | string | for a new one | The instructions each run starts with. |
+| `cron` | string | one of these | Five fields, in its time zone; at most every 15 minutes. |
+| `once_at` | string | one of these | A one-off: `YYYY-MM-DD HH:MM` in its time zone. |
+| `tz` | string | no | IANA time zone; defaults to the server's. |
+| `repos` | array | no | Only these repositories; empty for all. |
+| `model` | string | no | A model id; the project's default otherwise. |
+| `mode` | string | no | `helper` (default) or `chat`. |
+| `notify` | string | no | `never`, `attention` (default) or `always`. |
+| `after` | string | no | `archive` (default) or `keep`. |
+| `enabled` | boolean | no | On (default for a new one) or paused. |
+| `reason` | string | yes | What you asked for. |
+
+**Returns** `Asked the user to approve creating the automation "<name>" (<inbox id>): <timetable in words>. You'll get a message with their answer; carry on meanwhile.`
+
+**Rules**
+
+- The proposal is checked like your own save first (timetable, zone, repositories, model); a bad one is refused with the reason and nothing is asked.
+- Every proposal waits for your approval: an `approval` event with action `automation_save` and the full proposal (for a change, also the automation before and the changed fields). At most 3 proposals can wait per chat.
+- The approval is bound to the exact proposal and the automation's revision. If the automation changed before you approved, nothing is saved (`outcome: "stale"`) and the agent is told to read it again.
+- `allow_push` and `allow_pr` can't be set: they're ignored, the agent is told only you can set them, and a new automation always has them off.
+- **Review in editor** lets you save your own version instead; the proposal is then declined and the agent told.
+
+### `switchboard_automation_pause`
+
+Pauses an automation at once. Parameters: `id`, `reason` (both required). Your chat shows "Paused <Name>" with **Resume**.
+
+### `switchboard_automation_delete`
+
+Deletes an automation and its run history at once (its runs' chats stay). Parameters: `id`, `reason` (both required). Your chat shows "Deleted <Name>" with **Restore**, which brings it back paused.
+
+<!-- source: internal/core/automation_tools.go, internal/core/tools.go (toolsFor, callTool, resolveApproval) -->
 
 ## Todos come from OpenCode's own todo tool
 

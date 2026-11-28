@@ -19,6 +19,7 @@
 #include "markdown.h"
 #include "netguard.h"
 #include "previewsandbox.h"
+#include "schedule.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -55,6 +56,7 @@ int main(int argc, char *argv[]) {
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
     PreviewSandbox preview;
+    Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
 
     // All QML network access (images, markdown resources) may reach only the daemon.
@@ -71,6 +73,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
     engine.rootContext()->setContextProperty("markdown", &markdown);
     engine.rootContext()->setContextProperty("preview", &preview);
+    engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);

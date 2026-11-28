@@ -30,6 +30,19 @@
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>ArtifactsBrowser.qml</file>
+        <file>AutomationsBrowser.qml</file>
+        <file>AutomationsEntry.qml</file>
+        <file>AutomationRow.qml</file>
+        <file>AutomationEditor.qml</file>
+        <file>AutomationRuns.qml</file>
+        <file>AutomationCard.qml</file>
+        <file>AutomationEvent.qml</file>
+        <file>SchedulePicker.qml</file>
+        <file>TimeField.qml</file>
+        <file>DayChips.qml</file>
+        <file>CalendarPopup.qml</file>
+        <file>ZoneSelect.qml</file>
+        <file>MiniSwitch.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>

@@ -141,6 +141,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM blobs WHERE project_id=?`,
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,
+		`DELETE FROM automation_runs WHERE project_id=?`,
 		`DELETE FROM memory_fts WHERE project_id=?`,
 		// its memory tidy's settings and state (core/memtidy.go)
 		`DELETE FROM settings WHERE key IN ('memory_tidy:' || ?1, 'memory_tidy_schedule:' || ?1, 'memory_tidy_model:' || ?1)`,

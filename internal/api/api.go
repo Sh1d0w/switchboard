@@ -397,52 +397,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return ok(w, a.e.MemoryDelete(r.PathValue("id"), r.PathValue("path")))
 	})
 	a.memoryTidyRoutes(h) // memtidy.go
-	// scheduled runs
-	h("GET /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
-		xs, err := a.e.Schedules(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, xs)
-		return nil
-	})
-	h("POST /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
-		var x store.Schedule
-		if err := decode(r, &x); err != nil {
-			return err
-		}
-		x.ID, x.ProjectID, x.LastRun, x.LastThread, x.LastError = "", r.PathValue("id"), 0, "", ""
-		if err := a.e.SaveSchedule(&x); err != nil {
-			return err
-		}
-		writeJSON(w, 201, x)
-		return nil
-	})
-	h("PUT /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		cur, err := a.st.Schedule(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		var x store.Schedule
-		if err := decode(r, &x); err != nil {
-			return err
-		}
-		cur.Name, cur.Cron, cur.Task, cur.Enabled = x.Name, x.Cron, x.Task, x.Enabled
-		return ok(w, a.e.SaveSchedule(cur))
-	})
-	h("DELETE /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		return ok(w, a.st.DeleteSchedule(r.PathValue("id")))
-	})
-	h("POST /api/v1/schedules/{id}/run", func(w http.ResponseWriter, r *http.Request) error {
-		t, err := a.e.RunSchedule(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, t)
-		return nil
-	})
-	a.artifactRoutes(h) // list, search and delete
-	a.reviewRoutes(h)   // code review comments on a chat's diff
+	a.automationRoutes(h) // (and the schedules routes from before, as aliases)
+	a.artifactRoutes(h)   // list, search and delete
+	a.reviewRoutes(h)     // code review comments on a chat's diff
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")

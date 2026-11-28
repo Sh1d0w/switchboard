@@ -118,6 +118,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if t.Kind == "sub" {
 				continue
 			}
+		case "automation_list", "automation_save", "automation_pause", "automation_delete":
+			if !automationToolsFor(t) { // the coordinator and the user's own chats only
+				continue
+			}
 		case "web_search": // off, or a project without network: no tool
 			if !e.webSearchAllowed(t) {
 				continue
@@ -238,7 +242,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		e.setStatus(t, "done")
-		_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
+		if !e.keepRunOpen(t) {
+			_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
+		}
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		return "Report delivered. Your task is complete; end your turn now.", nil
 
@@ -344,6 +350,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
 		return "Shown to the user: " + blob.Name, nil
 
+	case "automation_list", "automation_save", "automation_pause", "automation_delete":
+		return e.automationTool(t, name, a)
 	case "skill":
 		return e.skillTool(t, s("name"))
 	case "skill_save":
@@ -400,7 +408,7 @@ func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, 
 		return "", fmt.Errorf("invalid base branch %q", a["base"])
 	}
 	ownBranch := a["branch"] == "" || a["branch"] == t.Branch
-	g := e.st.Grant(t.ID)
+	g := e.automationGrant(t, e.st.Grant(t.ID)) // (an automation's run: what the user allowed it)
 	if ownBranch && ((action == "push_branch" && (g.Push || g.PR)) || (action == "open_pull_request" && g.PR)) {
 		return e.runGitAction(ctx, t, action, a)
 	}
@@ -528,6 +536,13 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 // spawnWith is spawn; made, when given, runs once the helper exists and before anything
 // can start it (a memory tidy records itself there).
 func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, made func(*store.Thread)) (*store.Thread, error) {
+	return e.spawnPrepared(parent, role, task, modelID, grant, nil, made)
+}
+
+// spawnPrepared is spawnWith; prep, when given, completes the helper before it's stored
+// (an automation's run: its title, automation and repositories are written with it, so
+// nothing can start it without them).
+func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
 	if task == "" {
 		return nil, fmt.Errorf("task is required")
 	}
@@ -553,14 +568,21 @@ func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, gra
 	if role == "" {
 		role = "helper"
 	}
-	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID}
+	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
+	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,
+		Repos: parent.Repos}
+	if prep != nil {
+		prep(child)
+	}
 	if err := e.st.CreateThread(child); err != nil {
 		return nil, err
 	}
 	if made != nil {
 		made(child)
 	}
-	e.autoTitle(child, task)
+	if child.Automation == "" { // (an automation's run is titled after it)
+		e.autoTitle(child, task)
+	}
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
 	price := ""
 	if m, err := e.st.Model(modelID); err == nil {
@@ -614,6 +636,9 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 		return err
 	}
 	answer = it.Answer
+	if it.Kind == "automation" { // a notice (an automation couldn't start): read, nothing to deliver
+		return nil
+	}
 	if it.Kind == "approval" {
 		return e.resolveApproval(it, answer)
 	}
@@ -646,6 +671,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 	}
 	if a["action"] == "skill_save" { // an agent's skill, saved only with the user's go-ahead
 		e.resolveSkillApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "automation_save" { // an agent's automation, saved only as the user approved it
+		e.resolveAutomationApproval(it, approved, a)
 		return nil
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)
