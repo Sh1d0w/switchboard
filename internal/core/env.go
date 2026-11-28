@@ -480,11 +480,10 @@ func (e *Engine) MemoryRead(projectID, rel string) (string, error) {
 	return string(b), err
 }
 
-// memoryTemplate starts a project's MEMORY.md: rules (the user's decisions, which every agent
-// follows) and facts, one line each; agents keep both current.
-const memoryTemplate = "# Project memory\n\nIn every agent's context. One line per entry, dated; detail in notes/<topic>.md.\n\n" +
-	"## Rules\n\nThe user's decisions about the project and how to work on it. Follow them.\n\n" +
-	"## Facts\n\nHow to build and test, gotchas, architectural decisions and why.\n"
+// memoryTemplate starts a project's MEMORY.md with its two sections: rules (the user's
+// decisions, which every agent follows) and facts. The prompt explains them; no prose here,
+// so nothing generic turns up in memory search.
+const memoryTemplate = "# Project memory\n\n## Rules\n\n## Facts\n"
 
 func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) error {
 	l := e.lock("memory:" + projectID) // parallel helpers would collide on git's index.lock
