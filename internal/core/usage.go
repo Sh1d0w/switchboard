@@ -3,6 +3,7 @@ package core
 import (
 	"log"
 	"strconv"
+	"sync"
 	"time"
 
 	"switchboard/internal/store"
@@ -20,6 +21,9 @@ func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
 		cachedPrice = c.PriceIn
 	}
 	cost := (float64(u.input+u.cacheWrite)*c.PriceIn + float64(u.cached)*cachedPrice + float64(u.output)*c.PriceOut) / 1e6
+	if u.cost > 0 { // what the vendor charged (routing and cache writes included)
+		cost = u.cost
+	}
 	_ = e.st.AddUsage(store.Usage{ProjectID: t.ProjectID, ThreadID: t.ID, ModelID: m.ID,
 		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost})
 }
@@ -40,6 +44,23 @@ func (e *Engine) Usage(days int) ([]store.Usage, error) {
 // the notice at most once a minute per chat), and moves the chat to its project's fallback
 // model when the limit isn't passing: a wait of a minute or more, or limits in three
 // separate 20-second spells within two minutes.
+// creditNotices: when each chat was last told its OpenRouter credits ran short.
+var creditNotices sync.Map // thread id -> time.Time
+
+// creditsRefused tells the chat OpenRouter refused a request for lack of credits (402), at
+// most once a minute: the account is out of credits, or the reply's max_tokens asks for
+// more than what is left.
+func (e *Engine) creditsRefused(t *store.Thread, pv *store.Provider) {
+	now := time.Now()
+	if last, ok := creditNotices.Load(t.ID); ok && now.Sub(last.(time.Time)) < time.Minute {
+		return
+	}
+	creditNotices.Store(t.ID, now)
+	e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " refused a request for lack of credits: " +
+		"the account is out of credits, or the reply may cost more than what is left. Add credits (or raise the key's limit) " +
+		"on openrouter.ai, or switch this chat to another model."}, false)
+}
+
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {
 	rt := e.liveRuntime(t.ID)
 	if rt == nil {

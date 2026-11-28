@@ -107,9 +107,10 @@ sbctl — Switchboard from the terminal
   sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
   sbctl schedule add|list|run|rm …                   (older form of automation)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                        [--network open|restricted|none] [--allow host,*.host,@npm]
   sbctl project list | show <id>
@@ -152,7 +153,7 @@ The parser accepts more than the help text shows, and in a few places it behaves
   without `.git`.
   <!-- source: cmd/sbctl/main.go:543-552 -->
 - **`provider add --kind` also accepts `openai-compatible`** (the default). A vendor kind
-  (`anthropic`, `openai` or `google`) can take a base URL too.
+  (`anthropic`, `openai` or `google`) can take a base URL too; `openrouter` can't.
   <!-- source: cmd/sbctl/main.go:435, internal/core/kinds.go:103-125 -->
 - **`machine rm <id> --now`**: `--now` isn't a real flag. It counts only when it comes right
   after the id. `sbctl machine rm --now m1` takes `--now` as the machine id.
@@ -184,7 +185,9 @@ sbctl provider add <name> [<base-url>] [--kind KIND] [--key KEY]
 This adds a provider and lists its models right away. It calls `POST /api/v1/providers` with
 `name`, `kind`, `base_url` and `api_key`.
 
-- `--kind` is `openai-compatible` (the default), `anthropic`, `openai` or `google`.
+- `--kind` is `openai-compatible` (the default), `anthropic`, `openai`, `google` or `openrouter`.
+  OpenRouter's address is fixed, its key is checked first, and it starts with no models:
+  choose them with `provider enable` (or in the app).
 - An OpenAI-compatible endpoint needs a base URL. A vendor kind fills in the vendor's own URL when
   you leave it out, and needs `--key`.
 - A vendor's base URL must end in `/v1` (`/v1beta` for Google).
@@ -199,6 +202,29 @@ sbctl provider add claude --kind anthropic --key "$ANTHROPIC_API_KEY"
 
 The key is stored on the server. Chat containers never see it: the server's gateway adds it to
 each request.
+
+### sbctl provider enable
+
+<!-- source: cmd/sbctl/main.go:481-492, internal/core/openrouter.go:277-333 -->
+
+```text
+sbctl provider enable <provider id> <model>...
+```
+
+For OpenRouter: makes exactly these catalog models the provider's models (`PUT
+/api/v1/providers/{id}/models`) and prints them. Models without tool calling, batch-only ones,
+and ones still in use (to turn off) are refused.
+
+### sbctl models --resolve
+
+<!-- source: cmd/sbctl/main.go:119-128, internal/core/modelres.go:128-345 -->
+
+```text
+sbctl models --resolve "opus 5.5"
+```
+
+Prints the model id a name resolves to, by the rules `spawn_agent` uses, or the error with
+the candidates.
 
 <!-- source: internal/core/net.go:21-25 -->
 
