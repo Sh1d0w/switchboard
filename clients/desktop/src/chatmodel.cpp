@@ -1,6 +1,10 @@
 #include "chatmodel.h"
 
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
     // Streaming text arrives token by token; signal it at most ~30 times a second so
@@ -217,6 +221,7 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
         if (tool == "report") return tr("Reporting back");
         if (tool == "ask_user") return tr("Asking you");
         if (tool == "attach") return tr("Attaching a file");
+        if (tool == "web_search") return tr("Searching the web");
         if (tool == "push_branch") return tr("Pushing the branch");
         if (tool == "open_pull_request") return tr("Opening a pull request");
         if (tool.startsWith("memory_")) return tr("Using project memory");
@@ -238,8 +243,31 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
     return tr("Working");
 }
 
-QString ChatModel::subject(const QString &kind, const QString &title) {
+// The query of a web search, from the call's input (JSON, clipped when long).
+static QString searchQuery(const QString &input) {
+    const QJsonObject o = QJsonDocument::fromJson(input.toUtf8()).object();
+    QString q = o.value("query").toString();
+    if (q.isEmpty()) { // clipped JSON: find the query in the text, and decode its escapes
+        static const QRegularExpression re(QStringLiteral(R"re("query"\s*:\s*"((?:[^"\\]|\\.)*))re"));
+        QString raw = re.match(input).captured(1);
+        if (raw.endsWith('\\') && !raw.endsWith(QLatin1String("\\\\")))
+            raw.chop(1); // (cut inside an escape)
+        const QJsonArray a = QJsonDocument::fromJson(QStringLiteral("[\"%1\"]").arg(raw).toUtf8()).array();
+        q = a.isEmpty() ? raw : a.first().toString();
+    }
+    q = q.simplified();
+    const QString site = o.value("site").toString().simplified();
+    if (!q.isEmpty() && !site.isEmpty())
+        q += QStringLiteral(" · ") + site;
+    return q;
+}
+
+QString ChatModel::subject(const QString &kind, const QString &title, const QString &input) {
     const QString t = title.trimmed();
+    if (switchboardTool(kind, t) && t.startsWith(QLatin1String("switchboard_web_search"))) {
+        const QString q = searchQuery(input);
+        return q.size() > 90 ? q.left(90) + QStringLiteral("…") : q;
+    }
     if (t.isEmpty() || bareToolName(t) || switchboardTool(kind, t) || todoTool(kind, t))
         return {};
     QString s = (kind == "read" || kind == "edit" || kind == "delete") && !t.contains(' ') ? baseName(t) : t.section('\n', 0, 0).simplified();
@@ -311,7 +339,7 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
         Item &w = m_items[row];
         if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
             w.meta["stage"] = stage(kind, title);
-            w.meta["subject"] = subject(kind, title);
+            w.meta["subject"] = subject(kind, title, p.value("input").toString());
             w.meta["thinking"] = false;
         }
         stamp(w, ts);
@@ -609,6 +637,21 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));
         it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "automation_ran") { // a helper-mode run started under this chat
+        it.kind = "automation";
+        it.key = text("child");
+        it.status = "ran";
+        it.title = text("name");
+        it.meta = p;
+    } else if (type == "automation") { // an agent paused or deleted one (the user asked); the list shows the rest
+        const QString action = text("action");
+        if (text("by") == "user" || (action != "paused" && action != "deleted"))
+            return false;
+        it.kind = "automation";
+        it.status = action;
+        it.title = p.value("automation").toMap().value("name").toString();
+        it.detail = oneLine(text("reason"), 200);
+        it.meta = p;
     } else if (type == "rate_limited") {
         it.kind = "system";
         const int secs = p.value("retry_after").toInt();
@@ -639,6 +682,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (row < 0)
             return false;
         m_items[row].status = p.value("approved").toBool() ? "approved" : "declined";
+        if (p.contains("outcome")) { // an automation's: saved, stale, replaced by the user's own…
+            m_items[row].meta.insert("outcome", p.value("outcome"));
+            m_items[row].meta.insert("message", p.value("message"));
+            if (p.contains("automation_id"))
+                m_items[row].meta.insert("automation_id", p.value("automation_id"));
+        }
         update(row, live);
         return true;
     } else if (type == "pushed") {

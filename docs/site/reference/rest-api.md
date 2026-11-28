@@ -488,30 +488,43 @@ curl -s "$SB/api/v1/projects/<project id>/artifacts?q=release&kind=plan,markdown
 
 <!-- source: internal/api/artifacts.go:12-104, internal/api/api.go:540-566, internal/store/store.go:1275-1292, internal/store/store.go:1318-1376, internal/store/artifacts.go:15-35, internal/core/artifacts.go:17-53 -->
 
-## Schedules
+## Automations
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/v1/projects/{id}/schedules` | A project's schedules, with their next run |
-| `POST` | `/api/v1/projects/{id}/schedules` | Create one |
-| `PUT` | `/api/v1/schedules/{id}` | Change one |
-| `DELETE` | `/api/v1/schedules/{id}` | Delete one |
-| `POST` | `/api/v1/schedules/{id}/run` | Run one now |
+| `GET` | `/api/v1/automations?project=<id>` | Automations of one project (or all, without `project`): `{automations, server_tz}` |
+| `GET` | `/api/v1/automations/{id}` | One automation |
+| `POST` | `/api/v1/automations` | Create one (`201`) |
+| `PATCH` | `/api/v1/automations/{id}` | Change the fields given; optional `if_rev` (`409` when it changed since) |
+| `DELETE` | `/api/v1/automations/{id}` | Delete it and its run history |
+| `POST` | `/api/v1/automations/{id}/run` | Start a run now: `{thread, run}` |
+| `GET` | `/api/v1/automations/{id}/runs?limit=50` | Its runs, newest first (50 kept) |
+| `POST` | `/api/v1/automations/preview` | `{cron` or `once_at, tz}` → `{next: [ms…], describe}` or `{error}` (always `200`) |
+| `POST` | `/api/v1/automations/restore` | `{definition}` → the automation again, paused, without history (`201`) |
 
-A **schedule** is `{id, project_id, name, cron, task, enabled, last_run, last_thread, last_error, created, next}`. `next` is filled in only for enabled schedules.
+An **automation** is `{id, project_id, name, task, cron, once_at, tz, repos, model, mode, notify, after, allow_push, allow_pr, enabled, created_by, approved_at, rev, created, updated, legacy, describe, next, running_thread, last, failing}`:
 
-`POST` takes `{"name", "cron", "task", "enabled"}` and answers `201` with the schedule. `name` and `task` are required. `cron` has five fields (minute hour day month weekday) in the server's local time, with `*`, numbers, ranges, `/n` steps and comma lists; Sunday is 0 or 7.
+- `cron` (five fields, read in `tz`) or `once_at` (ms) says when; `tz` is an IANA zone, `""` the server's time (rows from before).
+- `repos`: the only repositories its runs check out; empty for all (including ones added later).
+- `model` (`""` the project's default), `mode` (`helper` or `chat`), `notify` (`never`, `attention`, `always`), `after` (`archive`, `keep`).
+- `allow_push`, `allow_pr`: its runs may push their own branch / open a PR.
+- `created_by`: `user`, or the agent's chat whose proposal you approved (`approved_at`). `rev` goes up with every change: what it does, when, and switching it on or off. `legacy`: made as a schedule.
+- Filled in by the server: `describe` (in words), `next` (up to three, when on), `running_thread`, `last` (its newest run) and `failing` (that run failed, couldn't start or was stopped).
 
-`PUT /api/v1/schedules/{id}` replaces `name`, `cron`, `task` and `enabled` together. Send all four: if you leave out `enabled`, the schedule is switched off.
+A **run** is `{id, automation_id, project_id, thread_id, trigger, started, ended, status, error, attempts, answered, repeats, thread_gone}`: `trigger` is `schedule` or `manual`; `status` is `starting`, `running`, `done`, `needs_you`, `error`, `stopped`, `skipped` or `start_failed`; `attempts` counts tries to start; `repeats` is how many skips in a row a `skipped` row stands for; `answered` marks a run that needed you and then finished.
 
-`POST /api/v1/schedules/{id}/run` starts the task now as a helper of the project's main chat, and answers that helper's thread.
+A `PATCH` with only `enabled` is the switch: it's never refused because of the rest of the automation (a broken one can always be paused). Restoring gives the automation a newer `rev` and makes it the user's (`created_by` is `user`).
+
+`POST` and `PATCH` also take `resolves`: the inbox id of an agent's `automation_save` proposal this replaces (it's answered as declined and the agent told). The server refuses timetables more often than every 15 minutes, unknown zones, a one-off in the past, and repositories or models the project doesn't have.
 
 ```sh
-curl -s -X POST $SB/api/v1/projects/<project id>/schedules \
-  -d '{"name": "Nightly deps", "cron": "0 3 * * *", "task": "Update dependencies and run the tests.", "enabled": true}'
+curl -s -X POST $SB/api/v1/automations -d '{"project_id": "<project id>", "name": "Nightly deps",
+  "task": "Update dependencies and run the tests.", "cron": "0 3 * * *", "tz": "Europe/Berlin", "enabled": true}'
 ```
 
-<!-- source: internal/api/api.go:284-327, internal/store/store.go:763-776, internal/core/schedules.go:17-77, internal/core/cron.go:10-23 -->
+The routes from before, `GET`/`POST /api/v1/projects/{id}/schedules`, `PUT`/`DELETE /api/v1/schedules/{id}` and `POST /api/v1/schedules/{id}/run`, still work on the same automations, in the old shape (`{id, project_id, name, cron, task, enabled, last_run, last_thread, last_error, created, next}`).
+
+<!-- source: internal/api/automations.go, internal/core/automations.go, internal/core/timetable.go, internal/store/automations.go -->
 
 ## Inbox: questions and approvals
 
@@ -687,6 +700,34 @@ This is how the desktop app updates a server it carries a newer build for. Uploa
 The server runs the upload's `version` command to check that it runs on this CPU and is the version you named. It then swaps each file in atomically (`sbctl` first), keeps the old server beside it as `switchboardd.old`, and restarts. It answers `202` `{"version": "..."}` just before restarting. Running chats keep running; machines take the new build when they reconnect. A server installed by a package refuses: update the package, then call `POST /api/v1/server/restart` (which answers `202` `{}`).
 
 <!-- source: internal/api/update.go:20-188 -->
+
+## Web search
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/websearch` | The web search settings and the backend's status |
+| `PUT` | `/api/v1/websearch` | Change the settings |
+| `POST` | `/api/v1/websearch/test` | Run a search (no chat: no rate limit, no cache) |
+| `POST` | `/api/v1/websearch/restart` | Recreate the built-in SearXNG; `{"update": true}` downloads the pinned image again first |
+
+`GET` answers `{mode, url, auth_kind, auth_user, proxy, has_secret, state, healthy, version,
+pinned_version, image, up_to_date, container, engines, last_error, last_error_at}`. `state`
+is `off`, `not_started` (it starts with the first search), `starting`, `running`,
+`unhealthy`, `stopped`, `error` or `external` (your own instance). The password or token is
+never returned, only `has_secret`.
+
+`PUT` takes `{mode, url, auth_kind, auth_user, auth_secret, proxy}` (see
+[Settings → Web search](settings.md#web-search)) and answers the new status. Switching to
+`builtin` starts the instance in the background; switching away removes it.
+
+`POST /websearch/test` takes the tool's parameters (`query`, and optionally `category`,
+`time_range`, `site`, `limit`, `page`) and answers `{results: [{title, url, snippet, engines,
+published}], unresponsive, took_ms, text}`, where `text` is what an agent would read. A
+first search can take a minute while the image downloads.
+
+`POST /websearch/restart` waits until the instance answers (or fails) and answers the status.
+
+<!-- source: internal/api/websearch.go; internal/core/websearch.go (WebSearchStatus, SetWebSearch, TryWebSearch, RestartWebSearch) -->
 
 ## Blobs and presets
 

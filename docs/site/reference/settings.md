@@ -7,7 +7,7 @@ tags: [reference, settings]
 
 This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
-In the app, **Settings** has seven tabs: Models, Git connections, Usage, Server, Machines, Chat and Backups. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
+In the app, **Settings** has eight tabs: Models, Git connections, Usage, Server, Machines, Chat, Backups and Web search. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
 
 <!-- source: clients/desktop/src/Settings.qml:83, clients/desktop/src/ChatPane.qml:155 -->
 
@@ -23,6 +23,7 @@ These apply to every project on the server. They are stored in the server's data
 | Git connections (GitHub, GitLab) | none | Settings → Git connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
 | Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
 | Private git hosts | none | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
+| Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
 
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
 
@@ -83,8 +84,8 @@ What a project's repository address may name (see [Repository addresses](../how-
   directory. Empty: no local repositories.
 - **Private git hosts**: your own git servers, reachable without a connection. Each entry is
   a host name, an IP address or `*.suffix`, with no scheme, port or path. A listed host may
-  have any address, and isn't pinned. An `https://` or
-  `ssh://` repository on any other host must be on a public host.
+  have any address, and isn't pinned. An `https://` or `ssh://` repository on any other
+  host must be on a public host.
 
 Both lists start empty. On the first start of a server with the policy, the local folders
 start as the server user's home folder instead when existing projects already used local
@@ -98,6 +99,29 @@ curl -X PUT http://127.0.0.1:7777/api/v1/settings/repositories \
 ```
 
 <!-- source: internal/core/repopolicy.go, internal/api/api.go, clients/desktop/src/RepoPolicy.qml -->
+
+### Web search
+
+| Field | Values | Notes |
+|---|---|---|
+| `mode` | `builtin` (default), `custom`, `off` | Off: no agent gets `switchboard_web_search`. |
+| `url` | an `http(s)` address, no user name, query or fragment | Your own instance (`custom`). |
+| `auth_kind` | `none`, `basic`, `header` | Sign-in for your own instance. |
+| `auth_user` | user name (basic) or header name (header) | |
+| `auth_secret` | password or token | Write-only, encrypted. Empty keeps the stored one, unless the address or sign-in changed: then it must be given again. |
+| `proxy` | `http://`, `https://`, `socks5://`, `socks5h://` addresses, comma separated, no password | The built-in instance sends engine requests through them. |
+
+Projects follow their network policy: **No network** gets no web search; **Allowlist** gets
+results marked when they're outside the list. The built-in instance's settings come from
+`internal/core/searxng/settings.yml`, or your copy at `<data>/searxng/settings.template.yml`.
+See [Web search](../how-to/web-search.md).
+
+```bash
+curl -X PUT http://127.0.0.1:7777/api/v1/websearch \
+  -H 'Content-Type: application/json' -d '{"mode": "custom", "url": "https://search.example.org", "auth_kind": "header", "auth_user": "X-Api-Key", "auth_secret": "…"}'
+```
+
+<!-- source: internal/core/websearch.go (WebSearchSettings, SetWebSearch); clients/desktop/src/WebSearchPane.qml -->
 
 ## Desktop app settings
 
@@ -134,7 +158,7 @@ Open **Project settings** from the gear in the project chat's header. With `sbct
 | Allowlist | `allow` | none | Network → Allowlist | `--allow host,*.host,@npm` |
 | Default model | `default_model` | the first model that can use tools | Default model | `--model ID` |
 | Fallback model | `fallback_model` | empty (wait and retry) | When its provider keeps limiting requests | `--fallback-model ID` |
-| Scheduled runs | separate route | none | Scheduled runs (only when editing) | `sbctl schedule add` |
+| Automations | separate routes | none | Automations (Ctrl+Shift+T; a link row in project settings) | `sbctl automation add` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
@@ -242,17 +266,17 @@ The fallback model is used when a chat's provider keeps limiting requests: a wai
 
 <!-- source: internal/api/api.go:874-881, internal/core/usage.go:39-70, clients/desktop/src/ProjectDialog.qml:379-389 -->
 
-### Scheduled runs
+### Automations
 
-A schedule starts a helper under the project's main chat with a task, at times given by a five-field cron expression in the server's time zone. Each run gets its own container and branch and reports to the main chat. A schedule has a `name`, a `cron` and a `task`, and is `enabled` or not. A time missed while the server was off runs once when it starts again. A run that fails to start is retried every 5 minutes.
+Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), as a helper under the main chat or a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings show a summary row that opens it.
 
 ```bash
-sbctl schedule add pj_abc --name nightly --cron "0 3 * * *" "Update dependencies, run the tests and open a PR if they pass."
+sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
 ```
 
-Through the API, send `"enabled": true` when you create a schedule: the field defaults to `false` when you leave it out. The app and `sbctl` always send it.
+Schedules made before keep running as they did (helper, server time, every repository).
 
-<!-- source: internal/core/schedules.go:13-108, internal/store/store.go:763-776, internal/api/api.go:293-324, cmd/sbctl/main.go:393, clients/desktop/src/ProjectDialog.qml:392-472 -->
+<!-- source: internal/core/automations.go, internal/store/automations.go, internal/api/automations.go, cmd/sbctl/automation.go -->
 
 ### Skills
 
@@ -350,14 +374,14 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | A chat marked done stops after | 2 minutes idle | `internal/core/runtime.go:914` |
 | Server checks containers every | 15 seconds | `internal/core/runtime.go:784` |
 | Active helpers per project | 4 (idle or finished helpers don't count) | `internal/core/engine.go:81-83`, `internal/core/tools.go:502-512` |
-| Helper depth | 2: a helper can start helpers, theirs can't | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
+| Helper depth | 1: only top-level chats start helpers; helpers ask their coordinator | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
 | Container CPU limit | 4 CPUs, or all of a smaller machine's | `internal/core/runtime.go:442` |
 | Container memory limit | 8 GB | `internal/core/runtime.go:451` |
 | Container process limit | 2,048 | `internal/core/runtime.go:451` |
 | Container security | `--network none`, all capabilities dropped, `no-new-privileges`, runs as your user | `internal/core/runtime.go:445-451` |
 | Push and pull-request permission from your message | the turn it started, and 2 hours at most; a message that waited longer than 2 hours carries none | `internal/store/store.go:1418-1424` |
 | Ask mode: unanswered approval denied after | 30 minutes | `internal/core/permissions.go:16` |
-| Scheduled runs checked every | 20 seconds; a failed start is retried every 5 minutes | `internal/core/schedules.go:75-108` |
+| Automations checked every | 20 seconds; a failed start is retried every 5 minutes; at most one run every 15 minutes; 50 runs kept | `internal/core/automations.go`, `internal/core/timetable.go` |
 | Model request size | 32 MB at most | `internal/core/net.go:348` |
 | Host git operations time out after | 10 minutes | `internal/core/env.go:44-47` |
 
@@ -415,6 +439,23 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Query words used | 32 | `internal/core/memsearch.go:30` |
 | Minimum similarity | 0.3 | `internal/core/memsearch.go:31` |
 | Embedding retry after an outage | 2 minutes, doubling up to 30 minutes | `internal/core/memsearch.go:351-395` |
+
+<!-- source: see the Source column -->
+
+### Web search
+
+| What | Value | Source |
+|---|---|---|
+| Searches per chat | 20 a minute, 300 a day | `internal/core/websearch.go` (`webPerMinute`, `webPerDay`) |
+| Searches per project | 60 a minute, 1,000 a day | `internal/core/websearch.go` (`webProjectPerMinute`, `webProjectPerDay`) |
+| Cache of identical searches | 10 minutes, 512 searches | `internal/core/websearch.go` (`webCacheTTL`, `webCacheMax`) |
+| Results | 8 by default, 1 to 20; pages 1 to 10 | `internal/core/websearch.go` (`parseWebQuery`) |
+| Snippet / title | about 300 / 200 characters | `internal/core/websearch.go` (`webSnippetMax`) |
+| Query | at most 400 characters | `internal/core/websearch.go` (`parseWebQuery`) |
+| A search waits for SearXNG | 14 seconds (engines get 3, at most 6) | `internal/core/websearch.go` (`querySearx`), `internal/core/searxng/settings.yml` |
+| "Unavailable" notice in a chat | at most every 5 minutes | `internal/core/websearch.go` (`webUnavailable`) |
+| Built-in instance | SearXNG 2026.11.20-cd6d28091 (by digest), 512 MB, 1 CPU, 256 processes | `internal/core/searxng.go` |
+| Built-in restart after an outage | once for all waiting searches, only when it can't be reached or fails its health check; a failed start is retried after a minute | `internal/core/searxng.go` (`kickSearxng`) |
 
 <!-- source: see the Source column -->
 

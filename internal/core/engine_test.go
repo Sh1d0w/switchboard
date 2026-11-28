@@ -205,41 +205,6 @@ func TestTitlesArePlainText(t *testing.T) {
 	}
 }
 
-func TestSchedules(t *testing.T) {
-	e := newTestEngine(t)
-	p := &store.Project{Name: "s", DefaultModel: "pv_none/m"}
-	if err := e.st.CreateProject(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.SaveSchedule(&store.Schedule{ProjectID: p.ID, Name: "deps", Cron: "0 3 *", Task: "x"}); err == nil {
-		t.Error("bad timetable accepted")
-	}
-	x := &store.Schedule{ProjectID: p.ID, Name: " Nightly deps ", Cron: "0  3 * * *", Task: "Update dependencies", Enabled: true}
-	if err := e.SaveSchedule(x); err != nil {
-		t.Fatal(err)
-	}
-	if x.Name != "Nightly deps" || x.Cron != "0 3 * * *" {
-		t.Errorf("not normalised: %+v", x)
-	}
-	xs, _ := e.Schedules(p.ID)
-	if len(xs) != 1 || xs[0].Next == 0 {
-		t.Fatalf("schedules %+v", xs)
-	}
-	child, err := e.RunSchedule(x.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if child.Kind != "sub" || child.ParentID == "" {
-		t.Errorf("child %+v", child)
-	}
-	if cur, _ := e.st.Thread(child.ID); !strings.HasPrefix(cur.Title, "Nightly deps · ") {
-		t.Errorf("title %q", cur.Title)
-	}
-	if got, _ := e.st.Schedule(x.ID); got.LastThread != child.ID || got.LastRun == 0 || got.LastError != "" {
-		t.Errorf("run not recorded: %+v", got)
-	}
-}
-
 func TestAskMode(t *testing.T) {
 	e := newTestEngine(t)
 	p := &store.Project{Name: "a", Permission: "ask"}
@@ -340,5 +305,32 @@ func TestUserWordsToAHelperReachTheCoordinator(t *testing.T) {
 	}
 	if mail, _ := e.st.TakeMail(lead.ID, 10, false); len(mail) != 1 || mail[0].Kind != "user" {
 		t.Errorf("the coordinator's own message: %+v", mail)
+	}
+}
+
+// Two levels only: the coordinator starts helpers; a helper can't start its own (it asks the
+// coordinator), neither through its tool list nor by calling Spawn.
+func TestHelpersCannotStartHelpers(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "depth"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: "depth"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "dev", Title: "dev"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTool(e, lead, "spawn_agent") {
+		t.Error("the coordinator must be able to start helpers")
+	}
+	if hasTool(e, helper, "spawn_agent") {
+		t.Error("a helper was offered spawn_agent")
+	}
+	if _, err := e.Spawn(helper, "reviewer", "review it", ""); err == nil {
+		t.Error("a helper started a helper")
 	}
 }

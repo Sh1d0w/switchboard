@@ -42,7 +42,7 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 1) repoPolicy.load(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); open() }
+    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 1) repoPolicy.load(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); if (i === 7) webSearchPane.load(); open() }
     // archived chats are deleted on their own after this many days (0: never)
     property int retention: 0
     readonly property var retentionDays: [0, 7, 14, 30, 90]
@@ -77,12 +77,13 @@ Sheet {
     fixedHeight: 680
     onTabChanged: scrollToTop()
 
-    // tabs
-    Row {
+    // tabs (they wrap rather than widen the sheet)
+    Flow {
         spacing: 4
+        Layout.fillWidth: true
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups"), qsTr("Web search")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -93,7 +94,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 1) repoPolicy.load(); if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 1) repoPolicy.load(); if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention(); if (index === 7) webSearchPane.load() } }
             }
         }
     }
@@ -604,6 +605,13 @@ Sheet {
     // ===== Backups =====
     BackupsPane {
         visible: dlg.tab === 6
+        Layout.fillWidth: true
+    }
+
+    // ===== Web search =====
+    WebSearchPane {
+        id: webSearchPane
+        visible: dlg.tab === 7
         Layout.fillWidth: true
     }
 

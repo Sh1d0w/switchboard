@@ -90,7 +90,7 @@ Helpers are titled from their task, appear under the project in the sidebar, and
 | Limit | Value | Why |
 |---|---|---|
 | Helpers working at once, per project | 4 | Bounds load on your machines and your model. Idle or finished helpers don't count. |
-| Nesting depth | 2 (a helper can start helpers; theirs can't) | Keeps the tree understandable. |
+| Nesting depth | 1: only the coordinator (or a plain chat) starts helpers; a helper asks the coordinator for another agent | Two levels keep the tree understandable and the coordinator in charge of who works on what. |
 | Model | The parent's, unless `spawn_agent` names another model id | See [Choose a model for a helper](../how-to/helper-model.md). |
 
 <!-- source: internal/core/engine.go:78-83; internal/core/tools.go:493-520 -->

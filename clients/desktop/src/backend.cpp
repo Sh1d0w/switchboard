@@ -391,7 +391,8 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
 void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
+    // (a test search or restart may download SearXNG first)
+    req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
     QByteArray data;
     if (body.isValid() && !body.isNull())
         data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
@@ -426,6 +427,15 @@ void Backend::request(const QString &method, const QString &path, const QVariant
         if (!fn.isCallable() || !m_engine)
             return;
         fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    });
+}
+
+void Backend::requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus(method, path, body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
     });
 }
 
@@ -581,6 +591,7 @@ void Backend::refresh() {
     loadInbox();
     loadConnections();
     loadServer();
+    loadAutomations();
     loadBackup();
     if (!m_stream && !m_streamStarting)
         startStream();
@@ -699,6 +710,78 @@ void Backend::loadArtifacts() {
             }
         }
     });
+}
+
+// ---- automations ----
+
+void Backend::loadAutomations() {
+    call("GET", "/automations", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        const QVariantMap m = data.toMap();
+        m_automations = m.value("automations").toList();
+        m_serverTz = m.value("server_tz").toString();
+        emit automationsChanged();
+    });
+}
+
+QVariantMap Backend::automation(const QString &id) const {
+    for (const auto &a : m_automations)
+        if (a.toMap().value("id").toString() == id)
+            return a.toMap();
+    return {};
+}
+
+QString Backend::threadAutomation(const QString &threadId) const {
+    return m_threads.value(threadId).toMap().value("automation").toString();
+}
+
+// An `automation` event: the definition as it is now (or gone), maybe with a run.
+void Backend::applyAutomation(const QVariantMap &p) {
+    const QVariantMap a = p.value("automation").toMap();
+    const QString id = a.value("id").toString(), action = p.value("action").toString();
+    if (id.isEmpty())
+        return;
+    int at = -1;
+    for (int i = 0; i < m_automations.size(); ++i)
+        if (m_automations[i].toMap().value("id").toString() == id) {
+            at = i;
+            break;
+        }
+    if (action == "deleted") {
+        if (at >= 0)
+            m_automations.removeAt(at);
+    } else if (at >= 0) {
+        m_automations[at] = a;
+    } else {
+        m_automations.append(a);
+    }
+    emit automationsChanged();
+    emit automationEvent(id, action);
+    if (p.value("notify").toBool()) {
+        const QString msg = automationToast(p);
+        if (!msg.isEmpty())
+            emit toast(msg);
+    }
+}
+
+QString Backend::automationToast(const QVariantMap &p) {
+    const QString name = p.value("automation").toMap().value("name").toString().simplified().left(80);
+    const QVariantMap run = p.value("run").toMap();
+    const QString st = run.value("status").toString(), err = run.value("error").toString().simplified().left(160);
+    if (st == "done")
+        return run.value("answered").toBool() ? tr("%1 finished after your answer").arg(name) : tr("%1 finished").arg(name);
+    if (st == "needs_you")
+        return tr("%1 needs you").arg(name);
+    if (st == "error")
+        return err.isEmpty() ? tr("%1 failed").arg(name) : tr("%1 failed: %2").arg(name, err);
+    if (st == "stopped")
+        return tr("%1 was stopped").arg(name);
+    if (st == "start_failed")
+        return err.isEmpty() ? tr("%1 couldn't start").arg(name) : tr("%1 couldn't start: %2").arg(name, err);
+    if (st == "skipped")
+        return tr("%1 skipped: the previous run is still going").arg(name);
+    return {};
 }
 
 void Backend::loadProject() {
@@ -1632,6 +1715,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
             emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
         return;
     }
+    if (type == "automation") // (also in an agent's chat, whose transcript shows it)
+        applyAutomation(p);
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
         m_todosOf.remove(id);
@@ -1742,7 +1827,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             m_buildLogTimer.start();
     } else if (type == "build") {
         loadProject();
-    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved") {
+    } else if (type == "question" || type == "answer" || type == "approval" || type == "approval_resolved" || type == "automation_notice") {
         loadInbox();
     } else if (type == "artifact") {
         loadArtifacts();
