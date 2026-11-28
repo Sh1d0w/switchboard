@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -28,6 +29,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			return
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
+		e.st.EndGrant(t.ID)
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
@@ -38,6 +40,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 	// GET /next?idle=1 long-polls for work. Control commands always; mail only when idle.
 	mux.HandleFunc("GET /next", func(w http.ResponseWriter, r *http.Request) {
 		idle := r.URL.Query().Get("idle") == "1"
+		t0, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
 		rt.mu.Lock()
 		rt.busy = !idle
 		rt.mu.Unlock()
@@ -49,6 +56,18 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				return
 			}
 			if idle {
+				// The turn starts from the remote's latest commits (at most one fetch a minute),
+				// refreshed before any mail is taken so nothing is stranded if this request dies.
+				if n, _ := e.st.PendingMail(rt.id); n > 0 {
+					if p, err := e.st.Project(t0.ProjectID); err == nil {
+						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+						e.refreshUpstream(ctx, p)
+						cancel()
+					}
+					if r.Context().Err() != nil {
+						return
+					}
+				}
 				mails, err := e.st.TakeMail(rt.id, 20, true)
 				if err != nil {
 					http.Error(w, err.Error(), 500)
@@ -99,12 +118,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					MailIDs []int64 `json:"mail_ids"`
 				}
 				_ = json.Unmarshal(ev.Payload, &p)
-				_ = e.st.ConfirmMail(t.ID, p.MailIDs)
+				// The turn's permission is exactly what the messages that started it granted.
+				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = true, time.Now()
 				rt.mu.Unlock()
 				e.setStatus(t, "running")
 			case "run_finished":
+				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				rt.mu.Unlock()

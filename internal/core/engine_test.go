@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,7 +18,8 @@ func newTestEngine(t *testing.T) *Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	e, err := New(Config{DataDir: dir, RunDir: filepath.Join(dir, "run")}, st)
+	images, _ := filepath.Abs("../../images")
+	e, err := New(Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), ImagesDir: images, UID: os.Getuid(), GID: os.Getgid()}, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +64,7 @@ func TestMailInFlightIsRecoverable(t *testing.T) {
 	if len(again) != 1 {
 		t.Fatalf("requeued message not delivered again")
 	}
-	_ = e.st.ConfirmMail("t1", []int64{again[0].ID})
+	_, _ = e.st.ConfirmMail("t1", []int64{again[0].ID})
 	if n, _ := e.st.PendingMail("t1"); n != 0 {
 		t.Errorf("confirmed mail still pending: %d", n)
 	}

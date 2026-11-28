@@ -1,0 +1,556 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// Upstream: for every repository with a URL, Switchboard keeps a host-only bare copy of
+// the real repository at projects/<id>/upstream/<name>.git. Agents never write to it (it is
+// mounted read-only as the `upstream` remote), so the host can safely run git there with the
+// user's credentials. Host git never touches the agent-writable mirror (/sb/repos): to push
+// a chat's branch, a throwaway network-less container that sees only the project's repos
+// exports the branch as a git bundle; the host imports it, with object checks, into a
+// host-only staging repository that no container can see, and pushes from there.
+
+var branchNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+
+func (e *Engine) upstreamDir(projectID string) string {
+	return filepath.Join(e.projectDir(projectID), "upstream")
+}
+
+func (e *Engine) upstreamPath(projectID, name string) string {
+	return filepath.Join(e.upstreamDir(projectID), name+".git")
+}
+
+func exists(path string) bool { _, err := os.Stat(path); return err == nil }
+
+// ensureUpstream creates the host-only copy of a repository (clone with credentials).
+func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.Repo) error {
+	if err := ValidateRepos([]store.Repo{r}); err != nil { // also covers rows saved before the check
+		return err
+	}
+	cache := e.upstreamPath(p.ID, r.Name)
+	if exists(filepath.Join(cache, "HEAD")) {
+		return nil
+	}
+	if err := os.MkdirAll(e.upstreamDir(p.ID), 0o700); err != nil {
+		return err
+	}
+	env, err := e.gitCredentials(ctx, r)
+	if err != nil {
+		return fmt.Errorf("repository %s: %w", r.Name, err)
+	}
+	if _, err := gitEnv(e.upstreamDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, cache); err != nil {
+		_ = os.RemoveAll(cache)
+		return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s",
+			r.Name, redactURL(r.URL), redactURL(err.Error()))
+	}
+	return nil
+}
+
+var upstreamFetched sync.Map // cache path -> time of last successful fetch
+
+// refreshUpstream fetches the latest commits of every upstream repository (at most once a
+// minute each). Failures are reported but don't stop a chat from starting.
+func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
+	for _, r := range ProjectRepos(p) {
+		if r.URL == "" {
+			continue
+		}
+		cache := e.upstreamPath(p.ID, r.Name)
+		if t, ok := upstreamFetched.Load(cache); ok && time.Since(t.(time.Time)) < time.Minute {
+			continue
+		}
+		l := e.lock("upstream:" + cache)
+		l.Lock()
+		err := e.fetchUpstream(ctx, p, r)
+		l.Unlock()
+		if err != nil {
+			e.Emit(p.ID, "", "warning", map[string]string{"message": "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + err.Error()}, false)
+			continue
+		}
+		upstreamFetched.Store(cache, time.Now())
+	}
+}
+
+func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Repo) error {
+	if err := e.ensureUpstream(ctx, p, r); err != nil {
+		return err
+	}
+	cache := e.upstreamPath(p.ID, r.Name)
+	env, err := e.gitCredentials(ctx, r)
+	if err != nil {
+		return err
+	}
+	if _, err := git(cache, "remote", "set-url", "origin", r.URL); err != nil {
+		return err
+	}
+	if _, err := gitEnvCtx(ctx, cache, env, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+		return err
+	}
+	// Follow the remote's default branch if it changed.
+	if out, err := gitEnv(cache, env, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if rest, ok := strings.CutPrefix(line, "ref: "); ok {
+				if ref, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
+					_, _ = git(cache, "symbolic-ref", "HEAD", ref)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// defaultBranch is the remote's default branch as last seen ("" if unknown).
+func defaultBranch(cache string) string {
+	b, _ := git(cache, "symbolic-ref", "--short", "HEAD")
+	return b
+}
+
+func findRepo(p *store.Project, name string) (store.Repo, error) {
+	repos := ProjectRepos(p)
+	if name == "" && len(repos) == 1 {
+		return repos[0], nil
+	}
+	var names []string
+	for _, r := range repos {
+		if r.Name == name {
+			return r, nil
+		}
+		names = append(names, r.Name)
+	}
+	return store.Repo{}, fmt.Errorf("unknown repository %q; this project has: %s", name, strings.Join(names, ", "))
+}
+
+// PushResult describes a branch now on the Git host.
+type PushResult struct {
+	Repo   string `json:"repo"`
+	Branch string `json:"branch"`
+	Commit string `json:"commit"`
+	URL    string `json:"url"` // the branch on the web
+}
+
+func (e *Engine) stagePath(projectID, name string) string {
+	return filepath.Join(e.projectDir(projectID), "stage", name+".git")
+}
+
+// ensureStage creates the host-only staging repository. It borrows objects from the
+// upstream copy (also host-only), so staged bundles only add the chat's new commits.
+func (e *Engine) ensureStage(p *store.Project, r store.Repo) (string, error) {
+	st := e.stagePath(p.ID, r.Name)
+	if exists(filepath.Join(st, "HEAD")) {
+		return st, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(st), 0o700); err != nil {
+		return "", err
+	}
+	if _, err := git(filepath.Dir(st), "init", "--bare", "-q", st); err != nil {
+		return "", err
+	}
+	alt := filepath.Join(e.upstreamPath(p.ID, r.Name), "objects") + "\n"
+	return st, os.WriteFile(filepath.Join(st, "objects", "info", "alternates"), []byte(alt), 0o600)
+}
+
+// stageBranch takes a chat's committed branch into the staging repository as
+// refs/stage/<key> and returns its commit. The export runs in a container with no network
+// that sees only this project's repositories, so whatever an agent did to the mirror
+// (symlinks, alternates, hooks) can't reach anything else on the host.
+func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo, branch, key string) (string, error) {
+	if !branchNameRe.MatchString(branch) || strings.Contains(branch, "..") {
+		return "", fmt.Errorf("invalid branch %q", branch)
+	}
+	if err := e.ensureUpstream(ctx, p, r); err != nil {
+		return "", err
+	}
+	stage, err := e.ensureStage(p, r)
+	if err != nil {
+		return "", err
+	}
+	image, _, err := e.EnsureBaseImage(ctx, func(string) {})
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Join(e.cfg.RunDir, "bundle"), 0o700); err != nil {
+		return "", err
+	}
+	out, err := os.MkdirTemp(filepath.Join(e.cfg.RunDir, "bundle"), "x")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(out)
+	// Commits the remote already has are left out of the bundle (when the mirror has them).
+	// The chat's own remote branch is not one of them: it may be what we're updating.
+	upstream := e.upstreamPath(p.ID, r.Name)
+	knownOut, _ := git(upstream, "for-each-ref", "--count=500", "--format=%(objectname) %(refname)", "refs/heads")
+	var known []string
+	for _, line := range strings.Split(knownOut, "\n") {
+		if sha, ref, ok := strings.Cut(line, " "); ok && ref != "refs/heads/"+branch {
+			known = append(known, sha)
+		}
+	}
+	// protocol.allow=never: a hostile mirror config (e.g. a promisor remote) can't make git
+	// run anything or reach anywhere while exporting.
+	script := `set -e
+repo="$1"; ref="$2"; shift 2
+cd "/sb/repos/$repo.git"
+G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null"
+$G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo "NO_BRANCH" >&2; exit 3; }
+tip=$($G rev-parse "$ref^{commit}")
+: > /tmp/revs
+for s in "$@"; do $G cat-file -e "$s^{commit}" 2>/dev/null && echo "^$s" >> /tmp/revs || true; done
+echo "$ref" >> /tmp/revs
+if ! $G bundle create /out/branch.bundle --stdin < /tmp/revs 2>/tmp/err; then
+  grep -q "empty bundle" /tmp/err && { echo "UPTODATE $tip"; exit 0; }
+  cat /tmp/err >&2; exit 1
+fi`
+	args := []string{"run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
+		"--label", "switchboard=1", "-e", "HOME=/tmp",
+		"-v", e.reposDir(p.ID) + ":/sb/repos:ro", "-v", out + ":/out",
+		image, "sh", "-c", script, "sh", r.Name, "refs/heads/" + branch}
+	args = append(args, known...)
+	res, err := docker(ctx, args...)
+	if err != nil {
+		switch {
+		case strings.Contains(err.Error(), "NO_BRANCH"):
+			return "", fmt.Errorf("nothing committed on %s in %s yet; commit first", branch, r.Name)
+		case strings.Contains(err.Error(), "empty bundle"):
+			return "", fmt.Errorf("%s in %s has no commits the remote doesn't already have", branch, r.Name)
+		}
+		return "", fmt.Errorf("couldn't export %s from %s: %v", branch, r.Name, err)
+	}
+	ref := "refs/stage/" + key
+	if tip, ok := strings.CutPrefix(strings.TrimSpace(res), "UPTODATE "); ok {
+		// Nothing the remote lacks: the branch tip is already there (e.g. pushed last turn).
+		if !shaRe.MatchString(tip) {
+			return "", fmt.Errorf("couldn't export %s from %s", branch, r.Name)
+		}
+		if _, err := git(upstream, "cat-file", "-e", tip+"^{commit}"); err != nil {
+			return "", fmt.Errorf("%s in %s has no commits the remote doesn't already have", branch, r.Name)
+		}
+		if _, err := git(stage, "update-ref", ref, tip); err != nil {
+			return "", err
+		}
+		return tip, nil
+	}
+	// Only a regular file written by the export is accepted: never a symlink or directory
+	// that would point host git somewhere else.
+	bundle := filepath.Join(out, "branch.bundle")
+	if fi, err := os.Lstat(bundle); err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("the export of %s produced no bundle", branch)
+	}
+	if _, err := git(stage, "bundle", "verify", "-q", bundle); err != nil {
+		return "", fmt.Errorf("the exported branch failed verification: %v", err)
+	}
+	// The export container has exited, so the checked file can no longer be swapped.
+	if _, err := git(stage, "-c", "transfer.fsckObjects=true", "-c", "core.hooksPath=/dev/null",
+		"fetch", "--quiet", "--no-tags", "--", bundle, "+refs/heads/"+branch+":"+ref); err != nil {
+		return "", fmt.Errorf("the exported branch failed verification: %v", err)
+	}
+	return git(stage, "rev-parse", ref)
+}
+
+var shaRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+// dropStage removes a staged ref once it's no longer needed.
+func (e *Engine) dropStage(projectID, repo, key string) {
+	_, _ = git(e.stagePath(projectID, repo), "update-ref", "-d", "refs/stage/"+key)
+}
+
+// pushStaged pushes refs/stage/<key> to the real remote's branch target. Only the chat's
+// own branch is ever force-updated; any other branch only fast-forwards.
+func (e *Engine) pushStaged(ctx context.Context, t *store.Thread, p *store.Project, r store.Repo, key, target string) (*PushResult, error) {
+	if !branchNameRe.MatchString(target) || strings.Contains(target, "..") {
+		return nil, fmt.Errorf("invalid branch name %q", target)
+	}
+	stage, err := e.ensureStage(p, r)
+	if err != nil {
+		return nil, err
+	}
+	sha, err := git(stage, "rev-parse", "--verify", "refs/stage/"+key)
+	if err != nil {
+		return nil, errors.New("the staged commit is gone; ask the agent to push again")
+	}
+	env, err := e.gitCredentials(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	refspec := "refs/stage/" + key + ":refs/heads/" + target
+	if target == t.Branch {
+		refspec = "+" + refspec
+	}
+	if _, err := gitEnv(stage, env, "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--", r.URL, refspec); err != nil {
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first"):
+			return nil, fmt.Errorf("%s on %s has commits this branch doesn't; merge upstream/%s first", target, r.Name, target)
+		case strings.Contains(msg, "remote rejected") || strings.Contains(msg, "protected"):
+			return nil, fmt.Errorf("the remote refused to update %s (it may be a protected branch): %s", target, redactURL(msg))
+		case strings.Contains(msg, "403") || strings.Contains(msg, "denied") || strings.Contains(msg, "not allowed"):
+			return nil, fmt.Errorf("the remote refused the push. If this connection was set up read-only, reconnect it in Settings → Git with write access")
+		}
+		return nil, fmt.Errorf("push to %s failed: %s", redactURL(r.URL), msg)
+	}
+	upstreamFetched.Delete(e.upstreamPath(p.ID, r.Name)) // the remote changed
+	res := &PushResult{Repo: r.Name, Branch: target, Commit: sha, URL: webBranchURL(r.URL, target)}
+	e.Emit(p.ID, t.ID, "pushed", res, false)
+	return res, nil
+}
+
+// Push stages the chat's branch now and publishes it to target (default: the chat's own
+// branch name).
+func (e *Engine) Push(ctx context.Context, t *store.Thread, repoName, target string) (*PushResult, error) {
+	p, r, err := e.gitRepo(t, repoName)
+	if err != nil {
+		return nil, err
+	}
+	if target == "" {
+		target = t.Branch
+	}
+	l := e.lock("stage:" + p.ID + "/" + r.Name)
+	l.Lock()
+	defer l.Unlock()
+	if _, err := e.stageBranch(ctx, p, r, t.Branch, t.ID); err != nil {
+		return nil, err
+	}
+	return e.pushStaged(ctx, t, p, r, t.ID, target)
+}
+
+func (e *Engine) gitRepo(t *store.Thread, repoName string) (*store.Project, store.Repo, error) {
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil {
+		return nil, store.Repo{}, err
+	}
+	r, err := findRepo(p, repoName)
+	if err != nil {
+		return nil, store.Repo{}, err
+	}
+	if r.URL == "" {
+		return nil, store.Repo{}, fmt.Errorf("%s has no remote repository; add one in project settings first", r.Name)
+	}
+	return p, r, nil
+}
+
+// webBranchURL turns a clone URL into the branch's page on GitHub/GitLab (best effort).
+func webBranchURL(cloneURL, branch string) string {
+	u, err := url.Parse(cloneURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	u.User = nil
+	path := strings.TrimSuffix(u.Path, ".git")
+	if u.Host == "github.com" {
+		return "https://github.com" + path + "/tree/" + branch
+	}
+	return u.Scheme + "://" + u.Host + path + "/-/tree/" + branch
+}
+
+// PRResult describes an opened (or already open) pull/merge request.
+type PRResult struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Kind   string `json:"kind"` // pull_request | merge_request
+	Base   string `json:"base"`
+	Branch string `json:"branch"`
+	Exists bool   `json:"exists,omitempty"`
+}
+
+// OpenPR publishes the chat's branch (staged now, or the commit staged under key when an
+// approval was requested) and opens a pull request (GitHub) or merge request (GitLab) into
+// base (default: the remote's default branch).
+func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, body, base, key string) (*PRResult, error) {
+	p, r, err := e.gitRepo(t, repoName)
+	if err != nil {
+		return nil, err
+	}
+	if r.Conn == "" {
+		return nil, fmt.Errorf("opening a pull request needs %s to come from a GitHub or GitLab connection (Settings → Git)", r.Name)
+	}
+	if strings.TrimSpace(title) == "" {
+		return nil, errors.New("a title is required")
+	}
+	if base != "" && (!branchNameRe.MatchString(base) || strings.Contains(base, "..")) {
+		return nil, fmt.Errorf("invalid base branch %q", base) // checked before anything is pushed
+	}
+	l := e.lock("stage:" + p.ID + "/" + r.Name)
+	l.Lock()
+	defer l.Unlock()
+	if key == "" {
+		key = t.ID
+		if _, err := e.stageBranch(ctx, p, r, t.Branch, key); err != nil {
+			return nil, err
+		}
+	}
+	pushed, err := e.pushStaged(ctx, t, p, r, key, t.Branch)
+	if err != nil {
+		return nil, err
+	}
+	if base == "" {
+		base = defaultBranch(e.upstreamPath(p.ID, r.Name))
+	}
+	if base == "" || !branchNameRe.MatchString(base) {
+		return nil, fmt.Errorf("don't know which branch to target; pass base explicitly")
+	}
+	c, token, err := e.hostToken(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	var res *PRResult
+	switch c.Kind {
+	case "github":
+		res, err = githubPR(ctx, r.URL, token, pushed.Branch, base, title, body)
+	case "gitlab":
+		res, err = gitlabMR(ctx, c.BaseURL, r.URL, token, pushed.Branch, base, title, body)
+	default:
+		err = fmt.Errorf("unsupported connection %q", c.Kind)
+	}
+	if err != nil {
+		return nil, err
+	}
+	res.Repo, res.Base, res.Branch = r.Name, base, pushed.Branch
+	e.Emit(p.ID, t.ID, "pull_request", res, false)
+	return res, nil
+}
+
+func githubPR(ctx context.Context, cloneURL, token, head, base, title, body string) (*PRResult, error) {
+	owner, repo, ok := githubOwnerRepo(cloneURL)
+	if !ok {
+		return nil, fmt.Errorf("not a GitHub repository URL: %s", cloneURL)
+	}
+	h := ghHeaders(token, "token")
+	var pr struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+		Title   string `json:"title"`
+	}
+	err := httpJSON(ctx, "POST", fmt.Sprintf("%s/repos/%s/%s/pulls", githubAPI, owner, repo), h,
+		map[string]any{"title": title, "head": head, "base": base, "body": body}, &pr)
+	if statusOf(err) == 422 && strings.Contains(err.Error(), "already exists") {
+		var list []struct {
+			Number  int    `json:"number"`
+			HTMLURL string `json:"html_url"`
+			Title   string `json:"title"`
+		}
+		q := url.Values{"head": {owner + ":" + head}, "state": {"open"}}
+		if err2 := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/pulls?%s", githubAPI, owner, repo, q.Encode()), h, nil, &list); err2 == nil && len(list) > 0 {
+			return &PRResult{Number: list[0].Number, URL: list[0].HTMLURL, Title: list[0].Title, Kind: "pull_request", Exists: true}, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("GitHub didn't open the pull request: %w", err)
+	}
+	return &PRResult{Number: pr.Number, URL: pr.HTMLURL, Title: pr.Title, Kind: "pull_request"}, nil
+}
+
+func gitlabProjectPath(baseURL, cloneURL string) (string, error) {
+	u, err := url.Parse(cloneURL)
+	if err != nil {
+		return "", err
+	}
+	bu, err := url.Parse(baseURL)
+	if err != nil || bu.Host != u.Host {
+		return "", fmt.Errorf("%s is not on %s", cloneURL, baseURL)
+	}
+	path := strings.Trim(strings.TrimSuffix(u.Path, ".git"), "/")
+	if prefix := strings.Trim(bu.Path, "/"); prefix != "" { // GitLab served under a path
+		if !strings.HasPrefix(path, prefix+"/") {
+			return "", fmt.Errorf("%s is not under %s", cloneURL, baseURL)
+		}
+		path = strings.TrimPrefix(path, prefix+"/")
+	}
+	if path == "" {
+		return "", fmt.Errorf("no project path in %s", cloneURL)
+	}
+	return path, nil
+}
+
+func gitlabMR(ctx context.Context, baseURL, cloneURL, token, source, target, title, body string) (*PRResult, error) {
+	path, err := gitlabProjectPath(baseURL, cloneURL)
+	if err != nil {
+		return nil, err
+	}
+	api := strings.TrimRight(baseURL, "/") + "/api/v4/projects/" + url.PathEscape(path) + "/merge_requests"
+	h := map[string]string{"PRIVATE-TOKEN": token}
+	var mr struct {
+		IID    int    `json:"iid"`
+		WebURL string `json:"web_url"`
+		Title  string `json:"title"`
+	}
+	err = httpJSON(ctx, "POST", api, h, map[string]any{"source_branch": source, "target_branch": target, "title": title, "description": body}, &mr)
+	if statusOf(err) == 409 {
+		var list []struct {
+			IID    int    `json:"iid"`
+			WebURL string `json:"web_url"`
+			Title  string `json:"title"`
+		}
+		q := url.Values{"source_branch": {source}, "state": {"opened"}}
+		if err2 := httpJSON(ctx, "GET", api+"?"+q.Encode(), h, nil, &list); err2 == nil && len(list) > 0 {
+			return &PRResult{Number: list[0].IID, URL: list[0].WebURL, Title: list[0].Title, Kind: "merge_request", Exists: true}, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("GitLab didn't open the merge request: %w", err)
+	}
+	return &PRResult{Number: mr.IID, URL: mr.WebURL, Title: mr.Title, Kind: "merge_request"}, nil
+}
+
+// hostToken returns the connection and an API token for a repository.
+func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection, string, error) {
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Scheme != "https" {
+		return nil, "", fmt.Errorf("repositories from a connection must use an https:// URL")
+	}
+	c, err := e.st.Connection(r.Conn)
+	if err != nil {
+		if c = e.connectionForHost(u.Host); c == nil {
+			return nil, "", fmt.Errorf("no Git connection for %s; connect it in Settings → Git", u.Host)
+		}
+	}
+	if !connectionServes(c, u.Host) {
+		return nil, "", fmt.Errorf("%s is not served by the %s connection", u.Host, c.Kind)
+	}
+	switch c.Kind {
+	case "github":
+		var sec githubSecret
+		if err := json.Unmarshal(c.Secret, &sec); err != nil {
+			return nil, "", err
+		}
+		owner, repo, ok := githubOwnerRepo(r.URL)
+		if !ok {
+			return nil, "", fmt.Errorf("not a GitHub URL: %s", r.URL)
+		}
+		jwt, err := githubAppJWT(sec)
+		if err != nil {
+			return nil, "", err
+		}
+		var inst struct {
+			ID int64 `json:"id"`
+		}
+		if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/installation", githubAPI, owner, repo), ghHeaders(jwt, "Bearer"), nil, &inst); err != nil {
+			return nil, "", fmt.Errorf("the Switchboard GitHub App is not installed on %s/%s", owner, repo)
+		}
+		tok, err := e.installationToken(ctx, sec, inst.ID)
+		return c, tok, err
+	case "gitlab":
+		var sec gitlabSecret
+		if err := json.Unmarshal(c.Secret, &sec); err != nil {
+			return nil, "", err
+		}
+		return c, sec.Token, nil
+	}
+	return nil, "", fmt.Errorf("unknown connection kind %q", c.Kind)
+}

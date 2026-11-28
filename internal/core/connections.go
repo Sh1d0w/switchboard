@@ -153,8 +153,8 @@ func GitHubManifest(base string) map[string]any {
 		"hook_attributes": map[string]any{
 			"url": base + "/connect/github/hook", "active": false,
 		},
-		// Read-only until Switchboard pushes branches or opens pull requests itself.
-		"default_permissions": map[string]string{"contents": "read", "metadata": "read"},
+		// Contents: clone and push agent branches. Pull requests: open them. Nothing else.
+		"default_permissions": map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
 		"setup_on_update":     true,
 	}
 }
@@ -183,22 +183,56 @@ func httpJSON(ctx context.Context, method, u string, headers map[string]string, 
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode >= 300 {
-		// Only the API's own error message, never raw bodies (no reading arbitrary pages).
+		// Only the API's own error messages, never raw bodies (no reading arbitrary pages).
 		var e struct {
-			Message string `json:"message"`
+			Message any    `json:"message"` // GitLab sometimes sends a list
 			Error   string `json:"error"`
+			Errors  []struct {
+				Message string `json:"message"`
+			} `json:"errors"` // GitHub puts the detail here
 		}
 		_ = json.Unmarshal(b, &e)
+		parts := []string{}
+		switch m := e.Message.(type) {
+		case string:
+			parts = append(parts, m)
+		case []any:
+			for _, x := range m {
+				parts = append(parts, fmt.Sprint(x))
+			}
+		}
+		for _, x := range e.Errors {
+			parts = append(parts, x.Message)
+		}
+		if e.Error != "" {
+			parts = append(parts, e.Error)
+		}
 		host := u
 		if pu, err := url.Parse(u); err == nil {
 			host = pu.Host
 		}
-		return fmt.Errorf("%s answered HTTP %d %s", host, resp.StatusCode, strings.TrimSpace(e.Message+" "+e.Error))
+		return &httpError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s answered HTTP %d: %s", host, resp.StatusCode, strings.Join(parts, "; "))}
 	}
 	if out != nil {
 		return json.Unmarshal(b, out)
 	}
 	return nil
+}
+
+type httpError struct {
+	Status int
+	Msg    string
+}
+
+func (e *httpError) Error() string { return e.Msg }
+
+// statusOf returns the HTTP status of an API error (0 if it isn't one).
+func statusOf(err error) int {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.Status
+	}
+	return 0
 }
 
 // CompleteGitHubApp exchanges the manifest code for the new app's credentials.
@@ -433,58 +467,21 @@ func (e *Engine) fetchRepos(ctx context.Context, c *store.Connection) ([]RepoInf
 }
 
 // gitCredentials returns environment for one git command that authenticates to the repo's
-// host through its connection (an extra HTTP header scoped to that host).
+// host through its connection (an extra HTTP header scoped to that host). Repositories
+// without a connection use the machine's own git setup.
 func (e *Engine) gitCredentials(ctx context.Context, r store.Repo) ([]string, error) {
 	if r.Conn == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(r.URL)
-	if err != nil || u.Scheme != "https" {
-		return nil, fmt.Errorf("repositories from a connection must use an https:// URL")
+	c, token, err := e.hostToken(ctx, r)
+	if err != nil {
+		return nil, err
 	}
-	c, err := e.st.Connection(r.Conn)
-	if err != nil { // disconnected and reconnected: use any connection for the same host
-		if c = e.connectionForHost(u.Host); c == nil {
-			return nil, fmt.Errorf("no Git connection for %s; connect it in Settings → Git", u.Host)
-		}
-	}
-	if !connectionServes(c, u.Host) {
-		return nil, fmt.Errorf("%s is not served by the %s connection", u.Host, c.Kind)
-	}
-	var user, token string
-	switch c.Kind {
-	case "github":
-		var sec githubSecret
-		if err := json.Unmarshal(c.Secret, &sec); err != nil {
-			return nil, err
-		}
-		owner, repo, ok := githubOwnerRepo(r.URL)
-		if !ok {
-			return nil, fmt.Errorf("not a GitHub URL: %s", r.URL)
-		}
-		jwt, err := githubAppJWT(sec)
-		if err != nil {
-			return nil, err
-		}
-		var inst struct {
-			ID int64 `json:"id"`
-		}
-		if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/installation", githubAPI, owner, repo), ghHeaders(jwt, "Bearer"), nil, &inst); err != nil {
-			return nil, fmt.Errorf("the Switchboard GitHub App is not installed on %s/%s", owner, repo)
-		}
-		if token, err = e.installationToken(ctx, sec, inst.ID); err != nil {
-			return nil, err
-		}
+	user := "oauth2"
+	if c.Kind == "github" {
 		user = "x-access-token"
-	case "gitlab":
-		var sec gitlabSecret
-		if err := json.Unmarshal(c.Secret, &sec); err != nil {
-			return nil, err
-		}
-		user, token = "oauth2", sec.Token
-	default:
-		return nil, fmt.Errorf("unknown connection kind %q", c.Kind)
 	}
+	u, _ := url.Parse(r.URL)
 	basic := base64.StdEncoding.EncodeToString([]byte(user + ":" + token))
 	return []string{
 		"GIT_CONFIG_COUNT=1",

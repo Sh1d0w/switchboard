@@ -37,7 +37,16 @@ func git(dir string, args ...string) (string, error) { return gitEnv(dir, nil, a
 // still refusing a key that changed). extra adds environment, e.g. per-command credentials
 // passed as GIT_CONFIG_* so tokens never appear in process arguments.
 func gitEnv(dir string, extra []string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	return gitEnvCtx(context.Background(), dir, extra, args...)
+}
+
+// gitEnvCtx is gitEnv bounded by ctx as well as an overall 10 minutes (a hung remote must
+// not hold locks forever).
+func gitEnvCtx(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=",
 		"GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
@@ -304,10 +313,16 @@ func ProjectRepos(p *store.Project) []store.Repo {
 	return []store.Repo{{Name: slug(p.Name)}}
 }
 
-// ValidateRepos checks names are unique and path-safe.
+// ValidateRepos checks names are unique and path-safe, and that URLs carry no credentials
+// (those belong in a connection; a URL is stored and shown in places).
 func ValidateRepos(repos []store.Repo) error {
 	seen := map[string]bool{}
 	for _, r := range repos {
+		if u, err := url.Parse(r.URL); err == nil && u.User != nil && u.Scheme != "" && u.Scheme != "ssh" {
+			if _, hasPass := u.User.Password(); hasPass || u.Scheme == "https" || u.Scheme == "http" {
+				return fmt.Errorf("repository %q: remove the credentials from the URL and connect GitHub/GitLab in Settings → Git instead", r.Name)
+			}
+		}
 		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
 			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
 		}
@@ -358,12 +373,14 @@ func (e *Engine) ensureMirrors(p *store.Project) error {
 			continue
 		}
 		if r.URL != "" {
-			env, err := e.gitCredentials(context.Background(), r)
-			if err != nil {
-				return fmt.Errorf("repository %s: %w", r.Name, err)
+			// The mirror starts as a local copy of the host-only upstream cache.
+			if err := e.ensureUpstream(context.Background(), p, r); err != nil {
+				return err
 			}
-			if _, err := gitEnv(e.reposDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, m); err != nil {
-				return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s", r.Name, redactURL(r.URL), redactURL(err.Error()))
+			// --no-hardlinks: the mirror is agent-writable and must not share files with the
+			// host-only upstream copy.
+			if _, err := git(e.reposDir(p.ID), "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), m); err != nil {
+				return err
 			}
 			continue
 		}

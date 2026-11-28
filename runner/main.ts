@@ -8,7 +8,7 @@ import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, sleep, SOCK_DIR } from "./ctl.ts";
-import { prepareWorkspace, publishBranches } from "./git.ts";
+import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
 
 // ---------- local forwarders ----------
 
@@ -305,6 +305,7 @@ async function runPrompt(text: string, mailIds: number[]) {
   }
   emit("run_started", { mail_ids: mailIds });
   await flush();
+  await fetchUpstream();
   // While the prompt runs, keep polling for control commands (cancel / restart).
   const ac = new AbortController();
   let restartWith: string | null = null;

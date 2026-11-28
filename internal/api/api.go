@@ -239,12 +239,13 @@ func New(e *core.Engine, token, base string) http.Handler {
 	})
 	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text string `json:"text"`
+			Text  string      `json:"text"`
+			Grant store.Grant `json:"grant"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text))
+		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant))
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
@@ -635,10 +636,11 @@ func (a *API) putSecret(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Title   string `json:"title"`
-		ModelID string `json:"model_id"`
-		Kind    string `json:"kind"` // orchestrator | chat
-		Text    string `json:"text"` // optional first message
+		Title   string      `json:"title"`
+		ModelID string      `json:"model_id"`
+		Kind    string      `json:"kind"` // orchestrator | chat
+		Text    string      `json:"text"` // optional first message
+		Grant   store.Grant `json:"grant"`
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -668,7 +670,7 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
 	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text); err != nil {
+		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant); err != nil {
 			return err
 		}
 	}
