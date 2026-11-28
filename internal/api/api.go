@@ -456,6 +456,10 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
 	})
+	// A file removed from the message being written: gone from the server at once.
+	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.DropAttachment(r.PathValue("id"), r.PathValue("sha")))
+	})
 	// A file to send with a message: the raw bytes, ?name= the file's name. The answer is
 	// the ref to send ({sha, name, mime, size}); the type is sniffed from the bytes.
 	h("POST /api/v1/threads/{id}/attachments", func(w http.ResponseWriter, r *http.Request) error {

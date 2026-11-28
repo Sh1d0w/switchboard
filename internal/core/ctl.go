@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -36,8 +35,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
-		// brief lets the runner continue from a summary if the agent session can't be restored.
-		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID)})
+		// brief lets the runner continue from a summary if the agent session can't be restored;
+		// files are what the user sent so far, for a fresh workspace (after a move, or a
+		// finished chat's cleanup) to have them again.
+		sent, _ := e.st.SentFiles(t.ID)
+		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID),
+			"files": promptFiles(sent)})
 	})
 
 	// GET /brief: a summary of the transcript, for continuing when the agent's session is lost.
@@ -198,19 +201,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 
 	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.
 	mux.HandleFunc("GET /attachments/{sha}", func(w http.ResponseWriter, r *http.Request) {
-		sha := r.PathValue("sha")
-		if !e.st.SentAttachment(rt.id, sha) {
-			http.Error(w, "no such attachment", http.StatusNotFound)
-			return
-		}
-		f, err := os.Open(e.BlobPath(sha))
-		if err != nil {
-			http.Error(w, "no such attachment", http.StatusNotFound)
-			return
-		}
-		defer f.Close()
-		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = io.Copy(w, f)
+		e.serveAttachment(w, r, rt.id, r.PathValue("sha"))
 	})
 
 	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
@@ -351,4 +342,20 @@ func (e *Engine) agentLabel(threadID string) string {
 		return t.ID + " (" + t.Role + ")"
 	}
 	return t.ID + " (" + t.Kind + ")"
+}
+
+// serveAttachment streams a file the user sent this chat (and nothing else) to its runner.
+func (e *Engine) serveAttachment(w http.ResponseWriter, r *http.Request, threadID, sha string) {
+	if !e.st.SentAttachment(threadID, sha) {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(e.BlobPath(sha))
+	if err != nil {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }

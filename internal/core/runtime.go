@@ -646,6 +646,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
+			e.sweepUploads()
 			e.machineConns.Range(func(k, _ any) bool {
 				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
 					e.machineGC(id)
@@ -742,7 +743,7 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	if err != nil {
 		return err
 	}
-	atts, err := e.resolveAttachments(attachments)
+	atts, err := e.resolveAttachments(t.ID, attachments)
 	if err != nil {
 		return err
 	}
@@ -756,6 +757,15 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant, Attachments: atts}); err != nil {
 		return err
+	}
+	if len(atts) > 0 {
+		shas := make([]string, len(atts))
+		for i, a := range atts {
+			shas[i] = a.SHA
+		}
+		if err := e.st.MarkSent(t.ID, shas); err != nil {
+			return err
+		}
 	}
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
 		e.setStatus(t, "idle")

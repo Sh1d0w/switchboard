@@ -258,6 +258,9 @@ func ValidateRepos(repos []store.Repo) error {
 		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
 			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
 		}
+		if "/work/"+r.Name == AttachmentsDir {
+			return fmt.Errorf("the repo name %q is reserved (the user's attachments go there)", r.Name)
+		}
 		if seen[r.Name] {
 			return fmt.Errorf("duplicate repo name %q", r.Name)
 		}

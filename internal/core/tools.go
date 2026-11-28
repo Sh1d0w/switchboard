@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -570,13 +571,21 @@ func (e *Engine) PutBlob(projectID, name string, data []byte) (*store.Blob, erro
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
 	p := e.BlobPath(sha)
-	if _, err := os.Stat(p); err != nil {
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if _, err := os.Stat(p); err != nil { // its own temporary file: the same bytes may arrive twice at once
+		f, err := os.CreateTemp(filepath.Dir(p), sha+".*.tmp")
+		if err != nil {
 			return nil, err
 		}
-		if err := os.Rename(tmp, p); err != nil {
-			return nil, err
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			werr = os.Rename(f.Name(), p)
+		}
+		if werr != nil {
+			_ = os.Remove(f.Name())
+			return nil, werr
 		}
 	}
 	mime := http.DetectContentType(data)
