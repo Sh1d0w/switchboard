@@ -295,7 +295,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 
 <!-- source: internal/core/tools.go:222, 278, 291, 319, 342, 390, 483, 526-545, 579, 606, 632; internal/core/permissions.go:27, 45, 82, 88; internal/core/artifacts.go:49-51; internal/core/cleanup.go:295, 371; internal/core/net.go:241; internal/core/env.go:170-193, 580, 614; internal/core/retention.go:115-139, 342-345; internal/core/skills.go:520-521, 553, 685-686, 694; internal/core/titles.go:88, 115; internal/core/done.go:137, 153, 161, 306, 329-333; internal/core/runtime.go:215, 285, 317, 663, 900, 916, 950, 995, 1070; internal/core/stats.go:13-22, 96, 112; internal/core/upstream.go:81, 138-143, 312, 365-374, 429; internal/core/machineapi.go:220, 264; internal/core/machines.go:506; internal/core/usage.go:73; internal/core/schedules.go:63-66; internal/core/ctl.go:40, 238; internal/api/api.go:563, 697, 704, 886, 923, 999; internal/api/machines.go:82, 105; internal/store/store.go:602-620; clients/desktop/src/backend.cpp:1418-1600; clients/desktop/src/chatmodel.cpp:404-588 -->
 
-A thread's `status` can be `idle`, `starting`, `running`, `done`, `stopped` or `error`. The store's comment also lists `waiting`, but nothing sets it.
+A thread's `status` can be `idle`, `starting`, `running`, `done`, `stopped` or `error`.
 
 ## 3. REST calls
 

@@ -212,7 +212,7 @@ A **thread** (chat) object:
 | `id`, `project_id`, `parent_id` | `parent_id` is set for helpers |
 | `kind` | `orchestrator` (the main chat), `sub` (a helper) or `chat` |
 | `role`, `title`, `model_id` | |
-| `status` | `idle`, `starting`, `running`, `waiting`, `done`, `stopped` or `error` |
+| `status` | `idle`, `starting`, `running`, `done`, `stopped` or `error` |
 | `branch` | The chat's git branch |
 | `session_id` | The agent's session |
 | `created`, `updated` | |
