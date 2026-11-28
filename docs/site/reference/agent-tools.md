@@ -432,7 +432,7 @@ Each result has a title, its URL, a snippet of about 300 characters (tags, entit
 
 ## Connected tools
 
-[Connected tools](../concepts/connected-tools.md) are remote MCP servers (Jira, Linear, GitHub and others) that you add in Settings → Git connections (under **Connected tools**) and attach to a project. The control plane is their MCP client: agents never talk to them, and never see a sign-in. Agents get two tools that reach every attached server, rather than one tool per remote tool, so the chat's tool list stays the same when you attach a server mid-chat.
+[Connected tools](../concepts/connected-tools.md) are remote MCP servers (Jira, Linear, GitHub and others) that you add in Settings → Connections (under **Connected tools**) and attach to a project. The control plane is their MCP client: agents never talk to them, and never see a sign-in. Agents get two tools that reach every attached server, rather than one tool per remote tool, so the chat's tool list stays the same when you attach a server mid-chat.
 
 Each agent's instructions also carry a short **Connected tools** section: for each server, its name and up to 40 tool names (2 KB in all). It's written when the agent starts and may be out of date; `mcp_tools` and the check at each call are what count.
 

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Settings → Git connections → Repositories: the server's repository policy. Local
+// Settings → Connections → Repositories: the server's repository policy. Local
 // repositories may live only in the listed folders; https:// and ssh:// repositories may be
 // on public hosts, or on the user's own git servers listed here.
 ColumnLayout {

@@ -23,7 +23,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+K** | Switch the open chat's model |
 | **Ctrl+N** | New project |
 | **Ctrl+,** | Project settings (when a project is open) |
-| **Ctrl+Shift+S** | Settings (models, Git connections, usage, server, machines, chat) |
+| **Ctrl+Shift+S** | Settings (models, connections, usage, server, machines, chat) |
 | **Ctrl+.** | Stop this chat |
 | **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its helpers |
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |

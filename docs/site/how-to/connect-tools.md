@@ -18,7 +18,7 @@ network policy isn't **No network**.
 
 ## Connect Jira (and Confluence)
 
-1. Open **Settings → Git connections** and scroll to **Connected tools**. Press **Add a tool
+1. Open **Settings → Connections** and scroll to **Connected tools**. Press **Add a tool
    server**.
 2. Pick **Jira and Confluence**. The name and address fill in.
 
@@ -156,8 +156,8 @@ sign-in (you revoked it, changed your password, or it expired after a long time)
 Press **Sign in again** on the row and go through the browser once more. The items in Needs
 you close by themselves.
 
-For a server that uses a key, the row says **Key refused** instead: remove the server and
-add it again with a new key. After you restore a backup, every server you signed in to in the
+For a server that uses a key, the row says **Key refused** instead: press **Replace key**
+on the row and paste a new one (the old one is never shown). After you restore a backup, every server you signed in to in the
 browser shows **Sign in again** ("Restored from a backup: sign in again").
 
 ## Remove or sign out

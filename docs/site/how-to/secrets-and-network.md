@@ -170,7 +170,7 @@ Nothing else is accepted: no `http://`, `git://` or `transport::address` forms, 
 `?`, `%` or `\` in an address (git and other parsers read the host differently there), and
 no relative paths or `~`.
 
-Set both lists in **Settings → Git connections → Repositories**, or with
+Set both lists in **Settings → Connections → Repositories**, or with
 `PUT /api/v1/settings/repositories` (see the [REST API](../reference/rest-api.md#repository-policy)).
 They are server settings like any other: everyone who can use the server can change them.
 They decide what a project may name, so a mistyped or pasted address can't make the server

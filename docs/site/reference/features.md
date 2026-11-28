@@ -637,7 +637,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Create a private GitHub App in the browser, install it, and see the connection turn ready.
 - **Acceptance:** the steps advance on their own once the app is installed, and repositories become pickable.
 - **API / events / tools:** API: `POST /connections/github` (returns the browser URL), `GET /connections`, `/connect/github/*`; events: `connection`.
-- **Desktop:** Settings → Git connections → GitHub.
+- **Desktop:** Settings → Connections → GitHub.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### GIT-002 · Connect GitLab
@@ -645,7 +645,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** gitlab.com or self-hosted (https); open the token page with scopes pre-filled; paste the token.
 - **Acceptance:** a bad token shows the server's error and a good one shows the account and repository count.
 - **API / events / tools:** API: `POST /connections/gitlab`.
-- **Desktop:** Settings → Git connections → GitLab.
+- **Desktop:** Settings → Connections → GitLab.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### GIT-003 · Remove a connection
@@ -653,7 +653,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Delete a GitHub or GitLab connection; the server also drops what it cached for it (repository lists, installations).
 - **Acceptance:** the connection disappears from the list on every client.
 - **API / events / tools:** API: `DELETE /connections/{id}`.
-- **Desktop:** Settings → Git connections.
+- **Desktop:** Settings → Connections.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### GIT-004 · Push and pull request results
@@ -669,7 +669,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Two server-wide lists: **Local repository folders** (where local repositories may live) and **Private git hosts** (your own git servers, reachable without a connection). Each entry has a remove button; an add field adds one (several hosts at once, separated by commas). Both start empty, except that on the server's first start with the policy the folders start as the home folder when existing projects used local repositories there. An empty folder list explains that local repositories can't be used until one is added.
 - **Acceptance:** nothing can be added before the lists have loaded; saving one list leaves the other as it is; entries round-trip as the server saved them (cleaned, lower-cased hosts); an invalid entry (relative or missing folder, `/`, the server's data directory, a host with a scheme or path) shows the server's error and saves nothing; removing an entry flags projects that depended on it (PROJ-006).
 - **API / events / tools:** API: `GET`/`PUT /settings/repositories` (`{local_folders, private_hosts}`; a `PUT` may carry just one).
-- **Desktop:** Settings → Git connections → Repositories.
+- **Desktop:** Settings → Connections → Repositories.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### GIT-006 · Repository addresses the server accepts
@@ -730,7 +730,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### NOTIF-001 · Needs you inbox
 
 - **Behaviour:** Everything waiting for you across projects: push/PR approvals (exact commit), ask-mode command/edit requests, questions, skill saves, connected tool calls set to Ask ("Approve Jira: Create an issue" with the approval card, MCP-008), and sign-in items (kind `mcp_auth`: "Jira needs you to sign in again", the reason, **Sign in** and **Dismiss**, MCP-004). A count in the sidebar footer.
-- **Acceptance:** the count matches pending items and answering removes the item on every client; an `mcp_auth` item opens Settings → Git connections and closes itself (`inbox_resolved`) when the server signs in again.
+- **Acceptance:** the count matches pending items and answering removes the item on every client; an `mcp_auth` item opens Settings → Connections and closes itself (`inbox_resolved`) when the server signs in again.
 - **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer` (`always` for a connected tool call; `dismiss` for `mcp_auth`); events: `approval`, `question`, `approval_resolved`, `answer`, `mcp_auth`, `inbox_resolved`.
 - **Desktop:** Ctrl+I; "N needs you" badge.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`inbox`, `approve [--always]`, `deny`, `answer`)
@@ -740,7 +740,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards. A connected tool call has its own card (`action: "mcp_call"`): the server, the tool, every argument exactly, Decline / Approve / Approve and always allow this tool (MCP-008).
 - **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer; a connected tool card shows its outcome from `approval_resolved` (`done`, `failed`, `stale`, `declined`).
 - **Desktop:** transcript.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`watch`; a connected tool call prints without its details)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch`, `log`)
 
 ### NOTIF-003 · Question cards
 
@@ -1207,7 +1207,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-001 · Add and remove tool servers
 
-- **Behaviour:** Settings → Git connections → Connected tools lists every remote MCP server with its status (Connected, Sign in again, Key refused, Can't be reached, Not signed in, Not checked), host, a detail line ("Signed in · 23 tools · used by 2 projects", or the status detail) and its actions. **Add a tool server** offers the catalog (Jira and Confluence, Linear, GitHub) and Other…; Atlassian shows its two endpoints with what each asks for. Servers are global and each is one account. Remove asks for a second click and takes the server out of every project, with its tool choices (the call log stays). Only `https` addresses on the public internet are accepted.
+- **Behaviour:** Settings → Connections → Connected tools lists every remote MCP server with its status (Connected, Sign in again, Key refused, Can't be reached, Not signed in, Not checked), host, a detail line ("Signed in · 23 tools · used by 2 projects", or the status detail) and its actions. **Add a tool server** offers the catalog (Jira and Confluence, Linear, GitHub) and Other…; Atlassian shows its two endpoints with what each asks for. Servers are global and each is one account. Remove asks for a second click and takes the server out of every project, with its tool choices (the call log stays). Only `https` addresses on the public internet are accepted.
 - **Acceptance:**
   - the catalog comes from `GET /mcp/catalog`;
   - an `http://`, user-info, LAN, tailnet or loopback address is refused with the server's error ("This address isn't public…"), checked at save and at every connection;
@@ -1215,7 +1215,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
   - no response ever carries a token, key or client secret (`has_key`, `client_id` only);
   - Remove needs a second click and the server leaves every project.
 - **API / events / tools:** API: `GET /mcp/catalog`, `GET`/`POST /mcp/servers`, `PATCH`/`DELETE /mcp/servers/{id}`, `POST /mcp/servers/{id}/refresh-tools`; events: `mcp_servers`.
-- **Desktop:** Settings → Git connections → Connected tools; Add a tool server.
+- **Desktop:** Settings → Connections → Connected tools; Add a tool server.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `catalog`, `add`, `rm`, `tools`)
 
 ### MCP-002 · Sign in to a server in the browser
@@ -1249,10 +1249,10 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 - **Acceptance:**
   - a failed renewal makes exactly one `mcp_auth` item per project and server, not repeated while open;
   - signing in again closes them (`inbox_resolved`);
-  - **Sign in** on the item opens Settings → Git connections; **Dismiss** answers `dismiss`;
+  - **Sign in** on the item opens Settings → Connections; **Dismiss** answers `dismiss`;
   - a restored backup shows every browser sign-in as "Restored from a backup: sign in again".
 - **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer` (`dismiss`), `GET /mcp/servers` (`status`, `status_detail`); events: `mcp_auth`, `inbox_resolved`, `mcp_servers`.
-- **Desktop:** Needs you; Settings → Git connections → Connected tools.
+- **Desktop:** Needs you; Settings → Connections → Connected tools.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `inbox`, `answer … dismiss`, `mcp connect`)
 
 ### MCP-005 · Attach servers to a project
@@ -1300,7 +1300,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
   - the card renders every string as plain text.
 - **API / events / tools:** API: `POST /inbox/{id}/answer` `{text: "approve" | "deny", always?}`; events: `approval` (`action: "mcp_call"`), `approval_resolved` (`outcome`: done, failed, stale, declined).
 - **Desktop:** the chat's approval card; Needs you ("Approve Jira: Create an issue").
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`inbox`, `approve [--always]`, `deny`; `log` and `watch` don't describe the call)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`inbox`, `approve [--always]`, `deny`; `log` and `watch` print the call with its arguments)
 
 ### MCP-009 · Connected tools follow the network policy
 

@@ -7,7 +7,7 @@ tags: [reference, settings]
 
 This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
-In the app, **Settings** has eight tabs: Models, Git connections, Usage, Server, Machines, Chat, Backups and Web search. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
+In the app, **Settings** has eight tabs: Models, Connections (Git hosts, repositories, connected tools), Usage, Server, Machines, Chat, Backups and Web search. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
 
 <!-- source: clients/desktop/src/Settings.qml:83, clients/desktop/src/ChatPane.qml:155 -->
 
@@ -20,11 +20,11 @@ These apply to every project on the server. They are stored in the server's data
 | Model providers (name, kind, address, API key) | none | Settings → Models → Add a provider | `POST /api/v1/providers`, `sbctl provider add` |
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
-| Git connections (GitHub, GitLab) | none | Settings → Git connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
-| Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
-| Private git hosts | none | Settings → Git connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
+| Git connections (GitHub, GitLab) | none | Settings → Connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
+| Local repository folders | none (your home folder if existing projects used local repositories there) | Settings → Connections → Repositories | `PUT /api/v1/settings/repositories` with `local_folders` |
+| Private git hosts | none | Settings → Connections → Repositories | `PUT /api/v1/settings/repositories` with `private_hosts` |
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
-| Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Git connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
+| Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
 
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
 

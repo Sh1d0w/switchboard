@@ -83,7 +83,7 @@ Sheet {
         Layout.fillWidth: true
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups"), qsTr("Web search")]
+            model: [qsTr("Models"), qsTr("Connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups"), qsTr("Web search")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
