@@ -300,6 +300,35 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 	return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
 }
 
+// MainThread returns the project's main chat (its orchestrator), creating it if needed.
+func (e *Engine) MainThread(projectID string) (*store.Thread, error) {
+	l := e.lock("main:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	p, err := e.st.Project(projectID)
+	if err != nil {
+		return nil, err
+	}
+	threads, err := e.st.Threads(projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range threads {
+		if threads[i].Kind == "orchestrator" && threads[i].ParentID == "" {
+			return &threads[i], nil
+		}
+	}
+	if p.DefaultModel == "" {
+		return nil, fmt.Errorf("pick a default model for the project first")
+	}
+	t := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: p.Name, ModelID: p.DefaultModel}
+	if err := e.st.CreateThread(t); err != nil {
+		return nil, err
+	}
+	e.Emit(p.ID, t.ID, "thread", t, false)
+	return t, nil
+}
+
 // Spawn creates a helper chat under parent and starts it on its task.
 func (e *Engine) Spawn(parent *store.Thread, role, task, modelID string) (*store.Thread, error) {
 	if task == "" {
