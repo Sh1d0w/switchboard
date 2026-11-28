@@ -36,7 +36,22 @@ QVector<DiffModel::Row> DiffModel::parse(const QString &patch) {
         else if (c == '\\')
             out.append({QStringLiteral("meta"), l.mid(2), 0, 0});
     }
+    int oi = 0, ni = 0;
+    for (Row &r : out) {
+        if (r.kind == "ctx" || r.kind == "del")
+            r.oldIndex = oi++;
+        if (r.kind == "ctx" || r.kind == "add")
+            r.newIndex = ni++;
+    }
     return out;
+}
+
+QString DiffModel::sideText(const QString &side) const {
+    QStringList lines;
+    for (const Row &r : m_rows)
+        if (side == "old" ? r.oldIndex >= 0 : r.newIndex >= 0)
+            lines << r.text;
+    return lines.join('\n');
 }
 
 void DiffModel::setPatch(const QString &patch) {
@@ -48,7 +63,8 @@ void DiffModel::setPatch(const QString &patch) {
     m_variant.clear();
     m_variant.reserve(m_rows.size());
     for (const Row &r : m_rows)
-        m_variant.append(QVariantMap{{"kind", r.kind}, {"text", r.text}, {"old", r.oldLine}, {"new", r.newLine}});
+        m_variant.append(QVariantMap{{"kind", r.kind}, {"text", r.text}, {"old", r.oldLine}, {"new", r.newLine},
+                                    {"oi", r.oldIndex}, {"ni", r.newIndex}});
     emit rowsChanged();
 }
 
