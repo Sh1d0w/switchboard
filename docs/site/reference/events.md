@@ -194,7 +194,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. | yes | chat, app (waiting count), sbctl |
 | `agent_message` | One agent messaged another or a helper reported back (sent on both chats), or a helper got its task (sent on the helper's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on a helper's task). | yes | chat, app (waiting count), sbctl |
 | `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat. | `to`: the main chat's id. | yes | chat |
-| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task). | yes | chat (helper card), app, sbctl |
+| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (helper card), app, sbctl |
 | `subagent_finished` | A helper reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
 | `schedule_ran` | A schedule started its run as a helper of the main chat. | `schedule` (its name), `child`. | yes | chat |
 
@@ -222,6 +222,8 @@ These also update the inbox.
 | `artifacts_deleted` | Artifacts were deleted. | `ids`, `titles`, `count`, `reason`, `by` (chat id, or `user`). | yes when an agent deleted them (shown in its chat); no when you deleted them in the app | chat, app, sbctl |
 | `media` | An agent showed you a file (`attach`). | `sha`, `mime`, `name`, `size`, `caption`. | yes | chat, sbctl |
 | `memory_write` | A memory file was saved or deleted. | `path`, `reason` (`deleted` for a delete), `by` (`user`, or `agent ` followed by the chat id). | yes | chat, app (memory view), sbctl |
+| `memory_tidied` | A memory tidy finished (on the project's main chat). Counts are worked out from the memory's history between `before` and `after`. | `child` (the tidy's chat), `added`, `removed` (entry lines in `MEMORY.md`), `notes_added`, `notes_removed`, `notes_changed`, `rules_changed`, `questions`, `changes`, `commits` (the tidy's, newest first), `before`, `after`, `diff` (git diff, cut at 12 KB), `summary` (its report). | yes | chat (one line with Revert), app (memory view), sbctl |
+| `memory_reverted` | Memory commits were undone (a tidy's Revert). | `commits`, `commit` (the new one). | yes | chat (marks the tidy's line), sbctl |
 | `skill_saved` | A project skill was added or changed: by you in the app or API (no chat), or by an agent's `skill_save` after you approved it (on that agent's chat). | `name`, `description`, `by` (`user`, or `agent ` followed by the chat id), `action` (`created`, `updated`), `overrides` (true if it replaces a system skill). | yes | chat, app (skills list), sbctl |
 | `skill_deleted` | You deleted a project skill (project-level, no chat). | `name`. | yes | app (skills list) |
 | `pushed` | A branch was pushed to the real remote. | `repo`, `branch`, `commit`, `url` (the branch on the web, if known). | yes | chat, sbctl |

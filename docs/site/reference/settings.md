@@ -132,6 +132,7 @@ Open **Project settings** from the gear in the project chat's header. With `sbct
 | Fallback model | `fallback_model` | empty (wait and retry) | When its provider keeps limiting requests | `--fallback-model ID` |
 | Scheduled runs | separate route | none | Scheduled runs (only when editing) | `sbctl schedule add` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
+| Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
 <!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml:104-472, cmd/sbctl/main.go:31-51 -->
 

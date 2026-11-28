@@ -28,7 +28,18 @@ make app        # the desktop app
    the real vendor APIs yet (no keys were available while building): tested against stub
    servers that check the key header, that container credentials are dropped and that only
    inference and model-list paths are forwarded.*
-4. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
+4. **OpenRouter**: pick the card, **Connect with OpenRouter**. The browser opens
+   openrouter.ai; sign in and approve (set a credit limit there if you like). The card shows
+   “Waiting for you in the browser…” with **Cancel**, then “Connected · key …, $… used”, and
+   the model chooser opens: search (“claude 5”), filter (Agent-ready, Vision, Reasoning,
+   Free, Chosen), sort (Name, Price, Context, Newest), tick models, **Save**. Models without
+   tool calling, batch-only and image-only ones are greyed out with the reason and can't be
+   ticked. **Paste a key instead** takes a key from openrouter.ai/settings/keys (a wrong one
+   is refused). The provider card's **Choose models** reopens the chooser. Usage shows the
+   cost OpenRouter charged for each request. *Not verified against a real OpenRouter account
+   (the flow was run against a stand-in: `SB_OPENROUTER_API=http://127.0.0.1:<port>/api/v1`
+   on the daemon).*
+5. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
    project and model for today / 7 / 30 days, with costs for priced models.
 
 ## 2. Git connections (Settings → Git connections)
@@ -116,6 +127,12 @@ merge their branches, run the tests.”*
   Once you're happy with the result, it accepts it: the project's base (`sb/main`) moves
   to it, and the next helpers build on it.
 - **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
+- **A helper on another model**: with two or more models set up, ask *“Have a reviewer on
+  Opus 5.5 check it”* (any name from Settings works: “fable 5.2”, “inkling mini”). The helper
+  card reads “Helper · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
+  helpers run on the model of the chat that started them. A name that fits several models
+  (“opus” with two Opus models) or none makes the agent pick from the list it gets back.
+  `sbctl models --resolve "opus 5.5"` shows what a name resolves to.
 
 ## 6. Push and pull requests
 
@@ -234,6 +251,28 @@ an answered card keeps your choice highlighted.
    is gone from Changes of other chats' views and `git show-ref` in the project's mirror.
 3. Project settings → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
    and `docker images switchboard/p-<id>` are gone.
+
+## 8e. Backups and restore
+
+Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine.
+[`disaster-recovery.md`](disaster-recovery.md) has the details.
+
+1. Settings → **Backups** says "Backups are off". Nothing is uploaded yet.
+2. **Set up backups** → fill in the storage → **Test connection** (expect "Connected") →
+   **Continue**. A key `sbk1-…` appears once: copy it, tick **I've saved the key**, then
+   **Turn on backups**. Within a minute, "Last backup just now" appears, and the backup is
+   listed under Stored backups. Press **Verify** on it: expect "all N files check out".
+3. **Change** the destination without the key: refused. With the key: saved, and every
+   connected app shows "Backups now go to …".
+4. Restore on a fresh data directory, as if the server were lost: stop the daemon, then run
+   `switchboardd restore -data /tmp/sb-restored` with the `SB_BACKUP_*` variables set. Start
+   a daemon on it with its own runtime directory, so it never shares chat sockets with
+   another server: `switchboardd -data /tmp/sb-restored -addr 127.0.0.1:7790 -run /tmp/sbr`. The
+   projects, chats, memory and artifacts are there, and chats are stopped. A message starts
+   a chat again from its branch.
+5. App restore: with an empty config (`XDG_CONFIG_HOME=$(mktemp -d)`), the first screen →
+   **Restore from a backup** → this computer or a new server → storage and key → pick →
+   watch it download, check and restart. The app then opens on the restored server.
 
 ## 9. Things that should never happen
 

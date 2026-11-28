@@ -305,12 +305,11 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-006 · Choose a helper's model
 
-- **Status:** shipped for exact ids; choosing **by name** is `in review`.
-- **Behaviour:** `spawn_agent(model=…)` takes a model id, or (in review) a name such as "Fable 5.2", resolved by exact id, then exact name, then the name's words, then all words with the fewest leftovers; version numbers count as whole words; a tie goes to the spawning chat's provider; an ambiguous or unknown model is refused with the candidates. Without `model` the helper inherits its parent's model.
-- **Acceptance:** "Fable 5.2" never resolves to "Fable 5.25"; an ambiguous name returns the candidates instead of starting a helper; the helper card shows the model it runs on.
-- **API / events / tools:** tools: `spawn_agent`; API (in review): `GET /api/v1/models/resolve?q=`; events: `subagent_started` (`model`).
-- **Desktop:** helper cards show the model.
-- **Parity:** Desktop ✅ (shows the model) · Android ☐ · sbctl n/a
+- **Behaviour:** without `model`, a helper inherits its parent's model. `spawn_agent(model=…)` takes an exact id or a name such as "Fable 5.2", among models that call tools and aren't embedding models: exact id; exact name or vendor label; the same words as a name; then every word present with the fewest left over, taken only when the name says enough (a family and a version, or all but one of the name's words). Versions are whole words; a tie between providers goes to the spawning chat's provider; ambiguous, too vague or unknown names are refused with the candidates, never substituted. Agents that can spawn get a "Models you can give helpers" list (at most 12) in their instructions. See [Choose a model for a helper](../how-to/helper-model.md).
+- **Acceptance:** "opus 5" never resolves to Opus 5.5; "fable 5.2" picks `claude-fable-5.2` over its `:batch` twin; "pro", "o3", "5", "gpt" or "mini" alone are refused with candidates; an ambiguous name returns the candidates instead of starting a helper; a model without tool calling is refused with the reason; the helper card shows the model and its price.
+- **API / events / tools:** tools: `spawn_agent` (its result names the model and price); API: `GET /api/v1/models/resolve?q=&prefer=`; events: `subagent_started` (`model`, `price`).
+- **Desktop:** helper cards show "Helper · role · provider · model · $in/$out/M".
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`models --resolve`)
 
 ---
 
@@ -509,11 +508,12 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MEM-004 · Memory hygiene
 
-- **Status:** `in progress`
-- **Behaviour:** Near-duplicate check on writes, a weekly or size-triggered tidy helper, rules never dropped without asking, revertable. See [Memory hygiene](../concepts/memory-hygiene.md).
-- **Acceptance:** a tidy run's changes can be reverted and no rule disappears without a question.
-- **Desktop:** to be defined with the branch.
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Status:** `shipped`
+- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy helper (weekly or monthly, past 8 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
+- **Acceptance:** a tidy's line shows counts and a diff that match the memory's history; Revert restores memory as before the tidy; no tidy write can change, drop or add a rule; answering a rule question changes `MEMORY.md` (as the user) without waking an agent; the card's timetable and model round-trip.
+- **API / events / tools:** API: `GET`/`PUT`/`POST /projects/{id}/memory-tidy`, `POST /projects/{id}/memory/revert`; events: `memory_tidied`, `memory_reverted`; tools: `memory_edit`/`memory_write` (`force`), `memory_delete` (tidy only), the tidy's `ask_user` (`rule`, `found`, `update_to`).
+- **Desktop:** memory view → Housekeeping card; the tidy line in the project's chat (opens the tidy's chat, shows what changed, Revert); rule questions in the inbox.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`memory tidy`, `memory revert`)
 
 
 ---
@@ -600,11 +600,11 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MODEL-005 · OpenRouter
 
-- **Status:** `in review`
-- **Behaviour:** connect OpenRouter by signing in through the browser (OAuth PKCE) or by pasting a key; browse its catalog with search and enable the models you want; usage cost comes from OpenRouter's own `usage.cost` in each response. See [Connect OpenRouter](../how-to/openrouter.md).
-- **Acceptance:** both connection paths end with a working provider; only enabled models appear in the model picker; Settings → Usage shows OpenRouter's reported cost.
-- **Desktop:** Settings → Models → Add a provider → OpenRouter.
-- **Parity:** Desktop ☐ (in review) · Android ☐ · sbctl ☐
+- **Behaviour:** a provider kind (`openrouter`) at OpenRouter's fixed address. Connect by signing in through the browser (OAuth with PKCE: the server keeps the verifier and a one-time nonce; the app's one-shot loopback listener catches `/callback/<nonce>`; the server exchanges the code for the key) or by pasting a key, which is checked with OpenRouter first. Choose models from its catalog (search, filters, sorting; models that can't run agents are shown with the reason and can't be chosen); only chosen models become models. Usage cost is OpenRouter's own `usage.cost`; a 402 tells the chat it lacks credits; in-stream rate limits count like a 429. Requests carry only a chat completion's own fields. See [Connect OpenRouter](../how-to/openrouter.md).
+- **Acceptance:** both connection paths end with a working provider; the browser's return is accepted only on its own nonce path (others get a 404); a cancelled sign-in leaves nothing behind on the server; a wrong pasted key is refused; a provider can't point OpenRouter anywhere else, and a replaced key for any vendor provider goes only to the vendor; only chosen models appear in the model picker; Settings → Usage shows OpenRouter's reported cost.
+- **API / events / tools:** API: `POST /api/v1/openrouter/auth`, `DELETE /api/v1/openrouter/auth/{state}`, `POST /api/v1/openrouter/connect`, `GET /api/v1/providers/{id}/catalog`, `PUT /api/v1/providers/{id}/models`, `GET /api/v1/providers/{id}/account`, `PATCH /api/v1/providers/{id}`; events: `warning` (credits), `rate_limited`.
+- **Desktop:** Settings → Models → Add a provider → OpenRouter (Connect, Paste a key, Choose models, Reconnect, Replace key); the provider card's **Choose models**.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`provider add --kind openrouter`, `provider enable`; no browser sign-in)
 
 ---
 
@@ -806,19 +806,17 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### BACK-001 · Encrypted backups to S3
 
-- **Status:** `in progress`
-- **Behaviour:** Opt-in (off by default); AES-256-GCM archive of the database, memory, mirrors, blobs and machine identities; schedules; retention; verify. See [Back up and restore](../how-to/backup-restore.md).
+- **Behaviour:** Opt-in (off by default). An AES-256-GCM archive of the database, vault key, memory, skills, mirrors, blobs and machine identities, under a recovery key shown once. Daily at a chosen hour, keep the newest N, back up now, verify. Changing the destination needs the key. See [Back up and restore](../how-to/backup-restore.md).
 - **Acceptance:** a backup can be verified and restored on a fresh server.
-- **Desktop:** to be defined with the branch (Settings).
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Desktop:** Settings → Backups.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### BACK-002 · Restore
 
-- **Status:** `in progress`
-- **Behaviour:** From the CLI, or from the app's first-run screen.
+- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused.
 - **Acceptance:** a restored server shows the same projects, chats and secrets.
-- **Desktop:** first-run screen (planned).
-- **Parity:** Desktop ☐ · Android n/a · sbctl ☐
+- **Desktop:** first-run screen → Restore from a backup; Settings → Backups on an empty server.
+- **Parity:** Desktop ✅ · Android n/a · sbctl n/a (switchboardd restore)
 
 
 ---
@@ -1055,7 +1053,7 @@ See [Web search](../how-to/web-search.md) and [Security model → Web search](..
   - Restart and Update to the pinned version recreate the container;
   - a test search shows titles, links, snippets, engines and the time taken.
 - **API / events / tools:** `GET`/`PUT /websearch`, `POST /websearch/test`, `POST /websearch/restart`.
-- **Desktop:** Settings → Web search (the seventh tab).
+- **Desktop:** Settings → Web search (the last tab, after Backups).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (REST only)
 
 ### SEARCH-006 · Limits, cache and outages

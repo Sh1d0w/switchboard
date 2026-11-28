@@ -31,14 +31,20 @@ func main() {
 		runMachine()
 		return
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "restore" || os.Args[1] == "backup-reset") {
+		run := runRestore
+		if os.Args[1] == "backup-reset" {
+			run = runBackupReset
+		}
+		if err := run(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "switchboardd "+os.Args[1]+":", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version") {
 		fmt.Println(core.Build)
 		return
-	}
-	home, _ := os.UserHomeDir()
-	dataDefault := filepath.Join(home, ".local", "share", "switchboard")
-	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
-		dataDefault = filepath.Join(x, "switchboard")
 	}
 	runDefault := filepath.Join(os.TempDir(), "switchboard-"+strconv.Itoa(os.Getuid()))
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
@@ -47,7 +53,7 @@ func main() {
 
 	addr := flag.String("addr", "127.0.0.1:7777", "listen address (loopback only; use tailscale serve for other devices)")
 	public := flag.String("public-url", "", "the address other devices and browsers use, e.g. https://box.tailnet.ts.net (default http://<addr>)")
-	data := flag.String("data", dataDefault, "data directory")
+	data := flag.String("data", dataDefault(), "data directory")
 	run := flag.String("run", runDefault, "runtime directory for sockets (tmpfs, short path)")
 	repo := flag.String("repo", "", "use runner/ and images/ from this Switchboard checkout instead of the built-in ones (development)")
 	idle := flag.Duration("idle-stop", 30*time.Minute, "stop chat containers idle this long")
@@ -64,6 +70,17 @@ func main() {
 			log.Fatal("-public-url must be a base URL like https://box.tailnet.ts.net")
 		}
 		base = strings.TrimRight(*public, "/")
+	}
+	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer unlock()
+	// a restore the app prepared (on this new, empty server) goes in place before anything opens
+	if done, aside, err := core.FinishPendingRestore(*data); err != nil {
+		log.Fatalf("putting the restored backup in place: %v", err)
+	} else if done {
+		log.Printf("restored from a backup (the data from before is in %s)", aside)
 	}
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		log.Fatal(err)
@@ -105,12 +122,16 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	eng.AfterRestore()
 	eng.Restore()
 	go eng.StartWebSearch() // the built-in SearXNG, when it's in use
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunSchedules(ctx)
+	go eng.RunMemoryTidies(ctx)
 	// usage samples for placing new chats, while there's a choice of machines
 	go eng.SampleMachines(ctx)
+	// backups run only once the user turned them on
+	go eng.RunBackups(ctx)
 	go func() { // build the base image early so the first chat starts fast
 		bctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()

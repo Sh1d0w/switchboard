@@ -138,9 +138,53 @@ Rankings are merged with Reciprocal Rank Fusion; without the model, or when it i
 search is BM25 alone. Vectors are keyed by chunk content and model (nothing is embedded
 twice) and searched exactly in Go (memory is small; no vector index needed).
 
+## Memory housekeeping
+
+User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
+
+- **Duplicates are refused when written.** An agent's `memory_edit`/`memory_write` that adds a
+  line to `MEMORY.md` very like an entry already there isn't saved; the error quotes that entry
+  (to update it with old/new), or, for one of the user's rules, says to ask the user; `force:
+  true` saves anyway. Lines are compared without list markers, dates and common words, as sets
+  of stemmed words: Jaccard ≥ 0.7, or ≥ 0.5 when one line's words all occur in the other. Lines
+  that differ in a negation, a number or a name-like token (digits, `-`, `_`, `.`, `/`,
+  backticks) are never duplicates. A new notes file whose title (two or more words, with its
+  name) matches another note's is refused the same way. No agent may empty `MEMORY.md`. The
+  user's own edits are never checked. No model is asked (an embedding comparison was dropped
+  until it can be measured).
+- **The memory tidy** (`internal/core/memtidy.go`, instructions in `prompts/memory-tidy.md`,
+  added to its system prompt): a helper (role `memory`) under the main chat, from the
+  project's base `sb/main`, that merges duplicate facts, checks them against the repositories,
+  moves long facts into `notes/`, deletes notes nothing points to and keeps `MEMORY.md` under
+  6 KB. Its tools: the memory tools (`memory_delete` is its alone), `report`, and an
+  `ask_user` limited to one rule (`rule`, `found`, `update_to`). Agents can't message it.
+- **Rules are guarded in code:** the server refuses a tidy write (force or not) that drops,
+  changes or adds a line under `## Rules`, removes that heading, or grows `MEMORY.md` by more
+  than a tenth (256 bytes for a small one); only exact repeats of a rule may go. The user's
+  answer to a rule question (Keep / Update / Remove) is applied by the server as a commit by
+  the user, without waking any agent.
+- **Triggers:** weekly by default, or monthly, at a minute per project between 01:00 and 05:00
+  (its own sweep, `RunMemoryTidies`; skipped when memory is unchanged since the last tidy);
+  on its own past 8 KB (and past its size after the last tidy or revert) or after 20 agent
+  writes (the user's and its own don't count), at most once a day, and not for a week after a
+  tidy that left it over budget; and by hand ("Tidy memory now", `sbctl memory tidy`,
+  `POST /projects/{id}/memory-tidy`). "Only when I ask" (`off`) turns every automatic start
+  off. It runs on the project's housekeeping model (default: the project's model) and is
+  skipped when there is none.
+- **Result:** its report becomes one `memory_tidied` line in the main chat (it doesn't wake the
+  main chat's agent), with counts worked out by the server from the memory's history (entry
+  lines added and removed, notes added, changed and deleted, a "rules changed" flag) and the
+  git diff, shown when the line is opened. The helper is then marked done and freed (workspace
+  leftovers discarded: it changes memory only). A failed or stopped turn isn't counted as a
+  tidy and isn't freed.
+- **Revert:** the line's Revert (`POST /projects/{id}/memory/revert {commits}`, `sbctl memory
+  revert`) undoes the tidy's commits, ordered by ancestry, with one new commit and keeps later
+  changes by others. When a later change touched the same lines, or memory has uncommitted
+  changes, nothing is reverted and it says so. The next tidy doesn't redo what was undone.
+
 ## Providers
 
-- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's
+- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys), OpenRouter (account or key). OpenCode's
   bundled SDK for each kind talks to the gateway socket; the gateway forwards only inference
   and model-list paths, drops every credential the container sent and adds the real key.
   Verified against stub servers only; no real vendor keys were used while building.
@@ -154,6 +198,41 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   input, cache reads, cache writes and output, per project and model, with the cost fixed at
   the model's prices when used. A 429/529 shows a notice in the chat (OpenCode retries by
   itself); there is no automatic switch to another model yet.
+- OpenRouter (kind `openrouter`): connected in the browser with OAuth + PKCE (S256). The app
+  listens on `localhost` (127.0.0.1, and ::1 on the same port) on a random port; the control
+  plane keeps the verifier under a one-time nonce (10 minutes, oldest dropped past 16) and
+  gives the sign-in page `http://localhost:<port>/callback/<nonce>`, so the browser's return is
+  matched by its path (OpenRouter doesn't document echoing a `state`). Other paths get a 404;
+  the listener closes after one use or five minutes. The server exchanges the code at
+  `/api/v1/auth/keys`: the key and verifier stay on the server. A pasted key works too, and is
+  checked with `GET /key` first. OpenRouter's address is fixed (a provider can't name its
+  own), and a replaced key for any vendor provider goes only to the vendor's own address.
+  The catalog (`GET /models`, ~480 models) is parsed into context, $/M prices, tools,
+  reasoning and vision (names cleaned to one short line, ids of a strict shape); batch-only,
+  non-text and tool-less models are shown as unusable with the reason. Only the models the
+  user ticks become models; their prices follow OpenRouter, and the recorded cost is
+  OpenRouter's own `usage.cost`. Chats use OpenCode's bundled `@openrouter/ai-sdk-provider`
+  (`reasoning: {effort}`, `usage: {include: true}`). The gateway forwards only a chat
+  completion's own fields (model, messages, tools, sampling, reasoning, usage…): routing
+  (`provider`, `models`, `route`, `preset`, `transforms`) and `plugins` are refused on every
+  network; files or audio given by URL, and `:online` models, need full internet. It adds
+  only `X-OpenRouter-Title: Switchboard` (no referer). A 402 tells the chat it lacks credits
+  (once a minute); a limit OpenRouter reports inside a stream (an `error` event under HTTP
+  200) counts like a 429 for the rate-limit notice and the fallback model. Verified against
+  a stand-in in front of the local model (the real catalog; no real account or key).
+  `SB_OPENROUTER_API` points the daemon at such a stand-in (https, or http on loopback only;
+  logged loudly at start).
+- Helper models: `spawn_agent(model=…)` takes an id or a name ("Fable 5.2", "opus 5.5"),
+  resolved in tiers (exact id; exact name or label; the same words; all words with the fewest
+  left over; versions are whole words) among models that call tools and aren't embedding
+  models. The last tier only picks when the name says enough (a family and a version, or all
+  but one of the name's words): "pro", "o3" or "mini" alone are refused with candidates.
+  Ties between providers go to the spawning chat's; otherwise it refuses with the
+  candidates. Without a model a helper inherits its parent's. The result, the
+  `subagent_started` event (`price`) and the helper card give the model's price. Agents that
+  can spawn see a short "Models you can give helpers" list in their instructions.
+  `sbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
+  a chat's model (`PATCH /threads/{id}`) takes exact ids.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
@@ -382,6 +461,18 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   keeps opened attachments two weeks. Usage records stay (they're what was spent).
 - Not removed: Docker's build cache (shared with your other builds; `docker builder prune`).
 
+## Backups and restore
+
+Off by default. Once set up in Settings → Backups, the server backs itself up to
+S3-compatible storage. The backup is encrypted on the server before upload (AES-256-GCM
+STREAM chunks under a random 256-bit recovery key shown once), runs daily with the newest N
+kept, and can be checked on demand. A new server is restored from the app's first screen or
+with `switchboardd restore`. Changing the destination needs the current key. The restore
+checks every file against the manifest and never runs anything from the archive. Chats come
+back stopped. Details, the inventory and the exact steps: [`disaster-recovery.md`](disaster-recovery.md).
+Verified end to end against an S3 server in Docker (Zenko CloudServer): back up, delete the
+data directory, restore with the CLI and through the app's API, and a new chat works.
+
 ## Security model (audited 2026-11-28)
 
 What can reach what:
@@ -439,5 +530,5 @@ Worth knowing:
   subscriptions may not be meant for third-party tools. Use API keys or your own model.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
-  key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
-  key with your backups).
+  key in `vault.key` beside it (a copy of the database alone reveals none of them). Backups
+  (disaster-recovery.md) include `vault.key`, inside their own encryption.
