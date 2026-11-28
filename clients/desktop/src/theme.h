@@ -48,6 +48,8 @@ public:
     QString yellow() const { return color("yellow", "#e0af68"); }
     QString cyan() const { return color("cyan", "#449dab"); }
     QString magenta() const { return color("magenta", "#ad8ee6"); }
+    QString blue() const { return color("blue", "#7aa2f7"); }
+    QString orange() const { return color("orange", yellow()); }
 
     static QString readAccent(const QString &path);
     static QHash<QString, QString> readPalette(const QString &path);
