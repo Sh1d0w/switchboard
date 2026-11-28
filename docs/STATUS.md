@@ -49,7 +49,8 @@ is built and connects to the same daemon.
   Its container runs the plain base image (no project build, no start hook), has no repositories
   mounted and nothing fetched before it starts or before its turns. Its container is up in under
   a second (a new project's used to wait 5–20 s for the image and the clone); OpenCode then takes
-  about 9 s to be ready. It stays up for 24 hours idle
+  about 9 s to be ready, so it starts when an app opens the project, ahead of the first message
+  (which then gets its first event in about 2 s, the model's time). It stays up for 24 hours idle
   (others stop after 30 minutes; a machine leaving the pool still stops it); an idle one holds
   about 600 MB.
   Helpers do all code work, integration (merging helpers' branches, tests, push, PR) included;
