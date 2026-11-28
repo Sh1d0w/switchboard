@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS artifact_versions(
 CREATE TABLE IF NOT EXISTS blobs(
   sha TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL,
   project_id TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS connections(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, base_url TEXT NOT NULL,
+  account TEXT NOT NULL DEFAULT '', secret TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS inbox(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
   body TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0);
@@ -257,6 +260,7 @@ type Repo struct {
 	Name   string `json:"name"`
 	URL    string `json:"url"`
 	Branch string `json:"branch,omitempty"`
+	Conn   string `json:"conn,omitempty"` // connection (GitHub/GitLab) that grants access
 }
 
 type Project struct {
@@ -856,6 +860,71 @@ func (s *Store) Blob(sha string) (*Blob, error) {
 		return nil, ErrNotFound
 	}
 	return &b, err
+}
+
+// ---------- connections (GitHub / GitLab) ----------
+
+// Connection is a git host account. Secret is kind-specific JSON (GitHub App credentials and
+// installations, or a GitLab token); it never leaves the control plane.
+type Connection struct {
+	ID      string          `json:"id"`
+	Kind    string          `json:"kind"` // github | gitlab
+	Name    string          `json:"name"`
+	BaseURL string          `json:"base_url"`
+	Account string          `json:"account"`
+	Secret  json.RawMessage `json:"-"`
+	Created int64           `json:"created"`
+}
+
+func (s *Store) PutConnection(c *Connection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.ID == "" {
+		c.ID = NewID("cn_")
+		c.Created = now()
+	}
+	_, err := s.db.Exec(`INSERT INTO connections(id,kind,name,base_url,account,secret,created) VALUES(?,?,?,?,?,?,?)
+	  ON CONFLICT(id) DO UPDATE SET name=excluded.name, account=excluded.account, secret=excluded.secret`,
+		c.ID, c.Kind, c.Name, c.BaseURL, c.Account, string(c.Secret), c.Created)
+	return err
+}
+
+func (s *Store) Connection(id string) (*Connection, error) {
+	var c Connection
+	var sec string
+	err := s.db.QueryRow(`SELECT id,kind,name,base_url,account,secret,created FROM connections WHERE id=?`, id).
+		Scan(&c.ID, &c.Kind, &c.Name, &c.BaseURL, &c.Account, &sec, &c.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	c.Secret = json.RawMessage(sec)
+	return &c, err
+}
+
+func (s *Store) Connections() ([]Connection, error) {
+	rows, err := s.db.Query(`SELECT id,kind,name,base_url,account,secret,created FROM connections ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Connection
+	for rows.Next() {
+		var c Connection
+		var sec string
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.BaseURL, &c.Account, &sec, &c.Created); err != nil {
+			return nil, err
+		}
+		c.Secret = json.RawMessage(sec)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteConnection(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM connections WHERE id=?`, id)
+	return err
 }
 
 // ---------- inbox ----------

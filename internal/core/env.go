@@ -6,12 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"switchboard/internal/store"
@@ -28,17 +30,48 @@ func docker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-func git(dir string, args ...string) (string, error) {
+func git(dir string, args ...string) (string, error) { return gitEnv(dir, nil, args...) }
+
+// gitEnv runs git non-interactively: the daemon has no terminal, so SSH must neither prompt
+// for passphrases (BatchMode) nor for unknown host keys (accept-new: trust on first use,
+// still refusing a key that changed). extra adds environment, e.g. per-command credentials
+// passed as GIT_CONFIG_* so tokens never appear in process arguments.
+func gitEnv(dir string, extra []string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0",
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=",
 		"GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
 		"GIT_COMMITTER_NAME=Switchboard", "GIT_COMMITTER_EMAIL=switchboard@localhost")
+	if ssh := sshCommand(); ssh != "" {
+		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND="+ssh)
+	}
+	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// sshCommand keeps the user's own SSH setup (GIT_SSH_COMMAND or core.sshCommand) and only
+// adds the non-interactive options when there is none.
+var sshCommand = sync.OnceValue(func() string {
+	if os.Getenv("GIT_SSH_COMMAND") != "" {
+		return ""
+	}
+	if out, err := exec.Command("git", "config", "--global", "--get", "core.sshCommand").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+		return ""
+	}
+	return "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
+})
+
+// redactURL removes credentials from a URL before it is shown or logged.
+func redactURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.User != nil {
+		u.User = nil
+		return u.String()
+	}
+	return raw
 }
 
 // ---------- images ----------
@@ -325,8 +358,12 @@ func (e *Engine) ensureMirrors(p *store.Project) error {
 			continue
 		}
 		if r.URL != "" {
-			if _, err := git(e.reposDir(p.ID), "clone", "--bare", "--quiet", "--", r.URL, m); err != nil {
-				return err
+			env, err := e.gitCredentials(context.Background(), r)
+			if err != nil {
+				return fmt.Errorf("repository %s: %w", r.Name, err)
+			}
+			if _, err := gitEnv(e.reposDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, m); err != nil {
+				return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s", r.Name, redactURL(r.URL), redactURL(err.Error()))
 			}
 			continue
 		}
