@@ -415,6 +415,23 @@ private slots:
         m.apply(ev(3, "artifacts_deleted", {{"ids", QVariantList{"ar3"}}, {"titles", QVariantList{"Spec"}}, {"count", 1}, {"reason", ""}}));
         QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
     }
+
+    // In the tidy view (the default) the line arrives in the middle of a run of steps, and
+    // stays a row of its own: the steps around it fold, it doesn't.
+    void artifactsDeletedStaysVisibleInARun() {
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "in_progress"}}));
+        m.apply(ev(1, "artifacts_deleted", {{"ids", QVariantList{"ar1"}}, {"titles", QVariantList{"Plan"}}, {"count", 1}, {"reason", "asked"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "completed"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "in_progress"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "completed"}}));
+        m.apply(ev(4, "run_finished", {}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "system", "work"}));
+        QCOMPARE(m.items()[1].title, QString("Deleted an artifact: asked"));
+    }
 };
 
 QTEST_MAIN(SwitchboardTests)

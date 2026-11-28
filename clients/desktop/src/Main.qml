@@ -90,6 +90,9 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
+            // A tap in the browser also reaches the tap handlers of whatever lies under it (Qt hands
+            // pointer handlers below an accepted press a passive grab): nothing here acts meanwhile.
+            enabled: !artifactsBrowser.opened
             spacing: 0
             Sidebar {
                 Layout.preferredWidth: 264
