@@ -86,7 +86,7 @@ ColumnLayout {
                 GradientStop { position: 1; color: "transparent" }
             }
             NumberAnimation on x {
-                running: !meter.known
+                running: !meter.known && meter.visible
                 loops: Animation.Infinite
                 from: -track.width * 0.3; to: track.width
                 duration: 1200

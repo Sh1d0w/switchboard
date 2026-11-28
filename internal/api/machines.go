@@ -86,7 +86,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 	// a live snapshot: CPU, memory, disks, Docker and host facts (the app polls it while open)
 	h("GET /api/v1/machines/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
 		u, err := a.e.MachineUsage(r.Context(), r.PathValue("id"))
-		if errors.Is(err, core.ErrMachineOffline) {
+		if errors.Is(err, core.ErrUsageUnavailable) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 			return nil
 		}

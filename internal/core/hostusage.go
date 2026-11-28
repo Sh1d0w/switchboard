@@ -72,31 +72,86 @@ type DockerUsage struct {
 	Root        string `json:"root"`
 }
 
-// ErrMachineOffline: the machine hasn't reported in lately, so it can't be asked.
-var ErrMachineOffline = errors.New("the machine is offline")
+// ErrUsageUnavailable marks usage that can't be read now: the machine is offline, restarting,
+// out of date, or not Linux. (The API answers 503.)
+var ErrUsageUnavailable = errors.New("usage unavailable")
+
+type unavailable string
+
+func (u unavailable) Error() string        { return string(u) }
+func (u unavailable) Is(target error) bool { return target == ErrUsageUnavailable }
+
+// usageFresh: a reading this recent is shared, however many ask (each one costs a quarter
+// second of sampling and a couple of docker calls on the machine).
+const usageFresh = 1500 * time.Millisecond
+
+// usageRead is the latest reading of a machine, and the one under way.
+type usageRead struct {
+	mu   sync.Mutex
+	u    *HostUsage
+	err  error
+	at   time.Time
+	done chan struct{} // while a reading is under way
+}
 
 // MachineUsage is a live snapshot of a machine in the pool: read here for this computer, and
-// by the machine itself for the others.
+// by the machine itself for the others. One reading at a time per machine, shared by everyone
+// who asks while it's under way or for a moment after.
 func (e *Engine) MachineUsage(ctx context.Context, id string) (*HostUsage, error) {
 	if _, err := e.st.Machine(id); err != nil {
 		return nil, err
 	}
+	v, _ := e.usageReads.LoadOrStore(id, &usageRead{})
+	r := v.(*usageRead)
+	r.mu.Lock()
+	if r.done == nil && time.Since(r.at) < usageFresh {
+		defer r.mu.Unlock()
+		return r.u, r.err
+	}
+	if r.done == nil {
+		r.done = make(chan struct{})
+		go func(done chan struct{}) { // not tied to this caller: the others may still want it
+			u, err := e.readUsage(id)
+			r.mu.Lock()
+			r.u, r.err, r.at, r.done = u, err, time.Now(), nil
+			r.mu.Unlock()
+			close(done)
+		}(r.done)
+	}
+	done := r.done
+	r.mu.Unlock()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.u, r.err
+}
+
+func (e *Engine) readUsage(id string) (*HostUsage, error) {
 	if id == store.LocalMachine {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
 		return CollectHostUsage(ctx, e.cfg.DataDir, e.hostLabel())
 	}
 	if !e.machineOnline(id) {
-		return nil, fmt.Errorf("%w: it hasn't reported in for a while", ErrMachineOffline)
+		return nil, unavailable("the machine is offline: it hasn't reported in for a while")
 	}
 	// an online machine answers within a second; one that just went away isn't noticed as
 	// offline for up to a minute
-	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	data, err := e.commandData(qctx, id, "usage", struct{}{})
-	if err != nil && ctx.Err() == nil && qctx.Err() != nil {
-		return nil, fmt.Errorf("%w or busy: it didn't answer within 5 seconds", ErrMachineOffline)
-	}
-	if err != nil {
-		return nil, err
+	data, err := e.commandData(ctx, id, "usage", struct{}{})
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		return nil, unavailable("the machine is offline or busy: it didn't answer within 5 seconds")
+	case strings.Contains(err.Error(), `unknown command "usage"`):
+		return nil, unavailable("update this machine to see its usage: it runs an older Switchboard")
+	default: // it went offline or restarted meanwhile, or couldn't read its own usage
+		return nil, unavailable(err.Error())
 	}
 	var u HostUsage
 	if err := json.Unmarshal(data, &u); err != nil {
@@ -109,20 +164,37 @@ func (e *Engine) MachineUsage(ctx context.Context, id string) (*HostUsage, error
 // tidy bounds what another machine sent before the app shows it.
 func (u *HostUsage) tidy() {
 	u.Hostname, u.OS, u.Kernel, u.Arch = clip(u.Hostname, 100), clip(u.OS, 100), clip(u.Kernel, 100), clip(u.Arch, 20)
+	u.UptimeS = max(0, u.UptimeS)
+	u.CPU.Cores = min(max(0, u.CPU.Cores), 65536)
+	u.CPU.Percent = min(max(0, u.CPU.Percent), 100)
+	for i := range u.CPU.Load {
+		u.CPU.Load[i] = min(max(0, u.CPU.Load[i]), 1e6)
+	}
+	m := &u.Memory
+	m.Used, m.Available = min(m.Used, m.Total), min(m.Available, m.Total)
+	m.SwapUsed = min(m.SwapUsed, m.SwapTotal)
 	u.Disks = u.Disks[:min(len(u.Disks), 8)]
 	for i := range u.Disks {
 		d := &u.Disks[i]
 		d.Mount, d.FS = clip(d.Mount, 300), clip(d.FS, 40)
+		d.Roles = slices.DeleteFunc(d.Roles, func(r string) bool { return r != "system" && r != "docker" && r != "data" })
 		d.Roles = d.Roles[:min(len(d.Roles), 3)]
+		d.Used, d.Free = min(d.Used, d.Total), min(d.Free, d.Total)
+		d.Percent = min(max(0, d.Percent), 100)
 	}
 	if u.Docker != nil {
-		u.Docker.Root = clip(u.Docker.Root, 300)
+		dk := u.Docker
+		dk.Root = clip(dk.Root, 300)
+		dk.Chats, dk.Containers, dk.Images = max(0, dk.Chats), max(0, dk.Containers), max(0, dk.Images)
 	}
 }
 
 // CollectHostUsage reads this computer's usage. dataDir is Switchboard's state; hostLabel
 // marks the chat containers it runs.
 func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsage, error) {
+	if runtime.GOOS != "linux" {
+		return nil, unavailable("Usage can't be read on " + runtime.GOOS + " yet: only Linux machines report it")
+	}
 	// the CPU first, alone: asking Docker meanwhile would show up as load on a small machine
 	first, err := os.ReadFile("/proc/stat")
 	if err != nil {
@@ -344,8 +416,8 @@ func disks(mounts []mount, paths []diskPath, stat func(string) (fsStat, error)) 
 			path = real
 		}
 		m, ok := mountOf(mounts, path)
-		if !ok {
-			m = mount{dev: "?" + path, point: path}
+		if !ok { // (mountinfo unreadable: measured, but its path isn't shown)
+			m = mount{dev: "?" + path}
 		}
 		if i, seen := byDev[m.dev]; seen {
 			if !slices.Contains(out[i].Roles, p.role) {
@@ -380,12 +452,12 @@ var dfCache struct {
 }
 
 // dockerDisk is what Docker's images and build cache take, as last measured. Working that out
-// can take seconds on a busy host, so it's measured in the background, at most every half
-// minute (the first answers have no sizes yet).
+// can take seconds and real work on a busy host, so it's measured in the background, at most
+// every five minutes (the first answers have no sizes yet).
 func dockerDisk() (images, cache uint64) {
 	dfCache.Lock()
 	defer dfCache.Unlock()
-	if !dfCache.busy && time.Since(dfCache.at) > 30*time.Second {
+	if !dfCache.busy && (dfCache.at.IsZero() || time.Since(dfCache.at) > 5*time.Minute) {
 		dfCache.busy = true
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -407,18 +479,33 @@ func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	out, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}\t{{.ContainersRunning}}\t{{.Images}}")
-	f := strings.Split(out, "\t")
-	if err != nil || len(f) != 3 {
+	if err != nil {
 		return nil
 	}
-	d := &DockerUsage{Root: f[0]}
-	d.Containers, _ = strconv.Atoi(f[1])
-	d.Images, _ = strconv.Atoi(f[2])
+	d := parseDockerInfo(out)
+	if d == nil {
+		return nil
+	}
 	if chats, err := runningChats(ctx, hostLabel); err == nil {
 		d.Chats = len(chats)
 	}
 	d.ImagesBytes, d.CacheBytes = dockerDisk()
 	return d
+}
+
+// parseDockerInfo reads `docker info --format '{{.DockerRootDir}}\t{{.ContainersRunning}}\t{{.Images}}'`;
+// nil when the daemon's side is missing (the client prints empty fields without it).
+func parseDockerInfo(s string) *DockerUsage {
+	f := strings.Split(strings.TrimSpace(s), "\t")
+	if len(f) != 3 || f[0] == "" {
+		return nil
+	}
+	running, err1 := strconv.Atoi(f[1])
+	images, err2 := strconv.Atoi(f[2])
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	return &DockerUsage{Root: f[0], Containers: running, Images: images}
 }
 
 // parseDockerDF reads `docker system df --format '{{.Type}}\t{{.Size}}'`.
