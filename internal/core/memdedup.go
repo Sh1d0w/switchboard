@@ -239,30 +239,25 @@ func ruleLines(text string) (rules []string, ok bool) {
 	return rules, ok
 }
 
-// indexEntries splits MEMORY.md's entries into the rules (under "## Rules") and the facts
-// (every other entry: "## Facts", and anything outside a section); ok: there's a Rules
-// heading.
+// indexEntries splits MEMORY.md's entries into the rules (under "## Rules", and any other
+// h1 or h2 that reads as one: memrules.go) and the facts (every other entry: "## Facts", and
+// anything outside a section); ok: there's a Rules heading.
 func indexEntries(text string) (rules, facts []string, ok bool) {
-	in, fenced := false, false
-	for _, l := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if lvl := headingLevel(t); lvl > 0 && !fenced {
-			if lvl <= 2 {
-				in = lvl == 2 && strings.EqualFold(strings.TrimSpace(t[lvl:]), "rules")
+	in := false
+	for _, g := range guardLines(text) {
+		if g.level > 0 {
+			if g.level <= 2 {
+				in = rulesTitle(g.title)
 				ok = ok || in
 			}
 			continue
 		}
 		switch {
-		case t == "" || fenced:
+		case g.text == "" || g.fence || g.level < 0:
 		case in:
-			rules = append(rules, t)
+			rules = append(rules, g.text)
 		default:
-			facts = append(facts, t)
+			facts = append(facts, g.text)
 		}
 	}
 	return rules, facts, ok
@@ -398,11 +393,22 @@ var memoryDeleteTool = ToolDef{"memory_delete", "Delete a notes file from projec
 // or removed) only in a turn the user's own message started, never by a memory tidy, and
 // nothing but rules goes under "## Rules" (checkRules); a memory tidy keeps every fact as it
 // was when it started (checkTidyFacts) and takes nothing out of the notes memory relies on
-// (checkTidyNote). All of that even with force; and unless force, no near-duplicates.
+// (checkTidyNote). No agent writes a control or invisible character (checkOddCharacters),
+// and a note one of the rules points to only grows outside the user's turn (checkRuleNote).
+// All of that even with force; and unless force, no near-duplicates.
 func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, next string, existed, force bool) error {
 	index := memRel(rel) == indexFile
 	if index && strings.TrimSpace(next) == "" {
 		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project. Change its entries with memory_edit")
+	}
+	if err := checkOddCharacters(rel, cur, next); err != nil {
+		return err
+	}
+	if !index && strings.HasPrefix(memRel(rel), "notes/") && (t != nil || !e.st.Grant(threadID).User) {
+		mem, _ := e.MemoryRead(projectID, indexFile)
+		if err := checkRuleNote(mem, rel, cur, next); err != nil {
+			return err
+		}
 	}
 	if index && t == nil {
 		if err := checkRules(cur, next, e.st.Grant(threadID).User, agentRuleHint); err != nil {
@@ -486,6 +492,10 @@ func checkRules(cur, next string, mayChange bool, hint string) error {
 	if mayChange {
 		return nil
 	}
+	if h := newRulesHeadings(cur, next); h != "" {
+		return fmt.Errorf("Not saved: %q would be a new heading that reads as the user's rules. Only the user's own turn adds one "+
+			"(force doesn't change that). Put facts under \"## Facts\" or in notes/. %s", cut(h, 200), hint)
+	}
 	keep := map[string]bool{}
 	for _, r := range was {
 		keep[r] = true
@@ -510,19 +520,14 @@ func checkRules(cur, next string, mayChange bool, hint string) error {
 // headings, code fences and what's between them (trimmed).
 func rulesNonEntries(text string) []string {
 	var out []string
-	in, fenced := false, false
-	for _, l := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(l)
-		fence := strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
-		if lvl := headingLevel(t); lvl > 0 && lvl <= 2 && !fenced {
-			in = lvl == 2 && strings.EqualFold(strings.TrimSpace(t[lvl:]), "rules")
+	in := false
+	for _, g := range guardLines(text) {
+		if g.level > 0 && g.level <= 2 {
+			in = rulesTitle(g.title)
 			continue
 		}
-		if in && t != "" && (fence || fenced || headingLevel(t) > 0) {
-			out = append(out, t)
-		}
-		if fence {
-			fenced = !fenced
+		if in && g.text != "" && (g.fence || g.level != 0) {
+			out = append(out, g.text)
 		}
 	}
 	return out
