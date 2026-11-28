@@ -197,7 +197,7 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         interactive: !dv.dragging
         cacheBuffer: 600
-        bottomMargin: 120 // room above the review bar
+        bottomMargin: Review.drafts.length > 0 ? 160 : 24 // room above the review bar
         ScrollBar.vertical: ScrollBar {}
         onContentYChanged: if (!dv.restoring) Qt.callLater(dv.saveScroll)
         highlightFollowsCurrentItem: false
