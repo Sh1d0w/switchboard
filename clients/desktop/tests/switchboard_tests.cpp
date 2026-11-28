@@ -112,6 +112,15 @@ private slots:
         QVERIFY(!html.contains("background=\"http", Qt::CaseInsensitive)); // shown as text, not markup
         QVERIFY(html.contains("href=\"https://evil.example/t.png\""));
         QVERIFY(html.contains("![kept](as-code)")); // code is left alone
+        // the same through segments(): prose is guarded, code is escaped text
+        for (const QVariant &s : md.segments("![x](https://evil.example/t.png) <img src=\"https://evil.example/u.png\">\n\n"
+                                             "```html\n<img src=\"https://evil.example/c.png\">\n```\n",
+                                             14)) {
+            const QVariantMap m = s.toMap();
+            const QString out = m["kind"] == "code" ? md.highlight(m["code"].toString(), m["lang"].toString())
+                                                    : m["html"].toString();
+            QVERIFY(!out.contains("<img", Qt::CaseInsensitive));
+        }
     }
 
     void markdownHeadingsUsePixelSizes() {
@@ -796,8 +805,11 @@ private slots:
         QElapsedTimer timer;
         timer.start();
         QVERIFY(Highlight::tokenize(line, "js").isEmpty());
-        const QString html = Highlight::toHtml(line + "<script>", "js", Highlight::Palette{});
-        QVERIFY(html.contains("&lt;script&gt;") && !html.contains("<span"));
+        // shown cut short (layout would stall), escaped, with a note of what's left
+        const QString html = Highlight::toHtml("<script>" + line, "js", Highlight::Palette{});
+        QVERIFY(html.contains("&lt;script&gt;"));
+        QVERIFY(html.size() < Highlight::MaxLine * 8);
+        QVERIFY(html.contains("more characters"));
         // a lot of code: only the first MaxChars are tokenized; the rest is plain but escaped
         QString many;
         while (many.size() < 3 * Highlight::MaxChars)

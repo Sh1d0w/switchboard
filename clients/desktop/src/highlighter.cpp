@@ -1,6 +1,7 @@
 #include "highlighter.h"
 
 #include <QHash>
+#include <QLocale>
 #include <QSet>
 #include <QStringList>
 #include <cmath>
@@ -1307,7 +1308,9 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
     int t = 0;
     for (int ln = first; ln < last; ++ln) {
         const int ls = starts[ln];
-        const int le = ln + 1 < starts.size() ? starts[ln + 1] - 1 : code.size();
+        const int full = ln + 1 < starts.size() ? starts[ln + 1] - 1 : code.size();
+        // a minified line would stall layout: show its start (copying stays exact)
+        const int le = qMin(full, ls + MaxLine);
         while (t < tokens.size() && tokens[t].start + tokens[t].length <= ls)
             ++t;
         QString background;
@@ -1343,6 +1346,9 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
         }
         if (pos < le)
             escapeInto(out, QStringView(code).mid(pos, le - pos));
+        if (full > le)
+            out += style[Comment] + QStringLiteral("  … %1 more characters").arg(QLocale().toString(full - le))
+                 + QLatin1String("</span>");
         out += QLatin1String("</p>");
     }
     return out;

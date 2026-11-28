@@ -17,7 +17,7 @@ Item {
     onStreamingChanged: if (!streaming) { throttle.stop(); shown = text; sync() }
     onShownChanged: sync()
     Timer { id: throttle; interval: 120; onTriggered: root.shown = root.text }
-    Connections { target: theme; function onChanged() { root.sync() } } // prose is re-rendered in the new colours
+    Connections { target: markdown; function onChanged() { root.sync() } } // the theme changed: new colours
     Component.onCompleted: sync()
 
     ListModel { id: segments }
