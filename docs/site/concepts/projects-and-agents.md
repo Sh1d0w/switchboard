@@ -48,12 +48,15 @@ The coordinator follows a strict role:
 3. **Delegate planning too.** For non-obvious work the first helper is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
-4. **Track with todos**: one item per helper, plus integrate and report.
+4. **Track with todos** (recommended, not enforced): one item per helper, plus integrate and
+   report. Without a list, the plan panel shows its helpers.
 5. **Wait properly** with `switchboard_wait_for_messages`, never `sleep`.
 6. **Stay your single point of contact**: answer "how's it going?" from
    `switchboard_team_status`, forward your changes to the right helper, keep the team in step.
 7. **Integrate through a helper**, then **accept** verified work into the project's base.
-8. **Report** what changed, what was verified, and what's open.
+8. **Report** what changed, what was verified, and what's open. Screenshots and files its
+   helpers attached are already in your chat, under each helper's name, and it points to
+   them.
 9. **Manage artifacts itself** when you ask about them (search, cite, delete on request).
 10. **Close finished work** with `switchboard_mark_done`, only after you confirm.
 
@@ -75,8 +78,12 @@ parent's published branch. It:
   blocked;
 - tells its parent at once when it changes something others depend on (an API, a schema, a
   shared file);
-- commits, then calls `switchboard_report` as its final action. A report is refused while
-  the workspace has uncommitted or untracked files: the branch is what gets merged. Its
+- attaches the screenshots and files you should see with `switchboard_attach`: they show in
+  its chat and in the main chat, as "Screenshots from <helper>", and it names them in its
+  report;
+- commits, ticks off its todo list, then calls `switchboard_report` as its final action. A
+  report is refused while the workspace has uncommitted or untracked files (the branch is
+  what gets merged), and while its todo list has items pending or in progress. Its
   branch is published just before, and Switchboard records the commits the report was made
   at (what the coordinator's `accept` takes).
 
