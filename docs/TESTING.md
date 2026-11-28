@@ -2,7 +2,7 @@
 
 A walk through everything the app does, in the order you'd use it. Each step says what you
 should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
-`scripts/smoke.sh` (25 checks against a real model, including real pushes).
+`scripts/smoke.sh` (26 checks against a real model, including real pushes).
 
 ## 0. Start
 
@@ -17,10 +17,19 @@ make app        # the desktop app
 
 ## 1. Models (Settings → Models, or Ctrl+Shift+S)
 
-1. Your RTX 5090 endpoint is already registered as `rtx5090`. To add another, enter a name,
-   an OpenAI-compatible URL (e.g. `http://localhost:8000/v1`) and an optional key.
+1. Your RTX 5090 endpoint is already registered as `rtx5090`. To add another, pick
+   **Self-hosted**, enter a name, an OpenAI-compatible URL (e.g. `http://localhost:8000/v1`)
+   and an optional key.
 2. Press **Test** on a model. Expect `tools ✓`, `vision ✕` (your model ignores images; the
    test uses a known-answer image so it can't be fooled) and `reasoning`.
+3. **Anthropic / OpenAI / Google**: pick the card, **Get a key ↗** opens the vendor's key
+   page; paste the key, **Add provider**. The model list comes from the vendor; **Test**
+   makes one short call. Pick a vendor model with Ctrl+K in a chat. *Not verified against
+   the real vendor APIs yet (no keys were available while building): tested against stub
+   servers that check the key header, that container credentials are dropped and that only
+   inference and model-list paths are forwarded.*
+4. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
+   project and model for today / 7 / 30 days, with costs for priced models.
 
 ## 2. Git connections (Settings → Git connections)
 
@@ -60,13 +69,28 @@ from the GitLab list.
 4. Ask for a plan: *“Plan adding rate limiting as a plan artifact.”* A plan card appears;
    **Open** shows it in the side panel. Edit it (✎, Ctrl+S); step through versions (‹ ›).
 
+## 4b. The side panel (Ctrl+B)
+
+- **Changes** (Ctrl+Shift+D): what the open chat committed on its branch, per repository and
+  file, compared with the default branch. It updates after each turn.
+- **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
+  and mermaid diagrams render in a sandbox with no network (`</>` shows the source). If a
+  page tries to open a link you get its address and an **Open in browser** button.
+- **Memory** (Ctrl+Shift+M): the project's memory files. Read, edit (Ctrl+S), add a note,
+  delete a note (MEMORY.md, the index, can't be deleted).
+
 ## 5. Helpers in parallel
 
 Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,
 merge their branches, run the tests.”*
 
-- Helpers appear under the project in the sidebar with live status; click one to open its
-  chat (breadcrumb back at the top). Each has its own container and branch.
+- Helpers appear under the project in the sidebar with a title written from their task and
+  their state: ● working, ◆ needs you, ◌ queued, ○ idle, ✓ done, ■ stopped, ✕ error. The
+  project row counts working agents and ones that need you; › collapses a project.
+- Finished helpers move to **Archived** (collapsed; open it to search). Hover a helper for
+  the archive / restore button; a new message to an archived helper brings it back.
+- Click a helper to open its chat (breadcrumb back at the top). Each has its own container
+  and branch.
 - Their reports arrive in the main chat; the agent merges and reports back.
 - **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
 

@@ -96,6 +96,8 @@ inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && git checkout -q s
 "$SB" artifacts "$PROJ" | grep -q "ar_" && ok "plan artifact created" || bad "artifact created"
 if curl -s -H "Authorization: Bearer $(cat "$XDG_DATA_HOME/switchboard/token")" "$SB_ADDR/api/v1/threads/$O" | grep -q '"todos":\[{'; then ok "todo list recorded"
 else RESULTS+=("WARN  orchestrator did not write a todo list (model's choice)"); printf '\033[33m! orchestrator did not write a todo list (model choice; not a failure)\033[0m\n'; fi
+USAGE=$(curl -s -H "Authorization: Bearer $(cat "$XDG_DATA_HOME/switchboard/token")" "$SB_ADDR/api/v1/usage?days=1")
+grep -q "\"project_id\":\"$PROJ\"" <<<"$USAGE" && grep -q '"output":[1-9]' <<<"$USAGE" && ok "token usage recorded per project" || bad "token usage recorded" "$USAGE"
 
 step "6. Artifact edits never overwrite each other"
 AR=$("$SB" artifacts "$PROJ" | awk '{print $1; exit}')

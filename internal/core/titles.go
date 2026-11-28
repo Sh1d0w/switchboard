@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"strings"
 	"time"
@@ -69,30 +68,14 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if err != nil {
 			return
 		}
-		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
-			"model":       m.Name,
-			"max_tokens":  600, // reasoning models think first
-			"temperature": 0.2,
-			"messages": []map[string]string{
-				{"role": "system", "content": "You write short titles for tasks. Reply with only the title: 3 to 6 words, sentence case, no quotes, no final full stop."},
-				{"role": "user", "content": clip(task, 3000)},
-			},
-		})
+		ans, err := complete(ctx, pv, m.Name,
+			"You write short titles for tasks. Reply with only the title: 3 to 6 words, sentence case, no quotes, no final full stop.",
+			clip(task, 3000))
 		if err != nil {
 			log.Printf("title for %s: %v", t.ID, err)
 			return
 		}
-		var r struct {
-			Choices []struct {
-				Message struct {
-					Content string `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		}
-		if json.Unmarshal(b, &r) != nil || len(r.Choices) == 0 {
-			return
-		}
-		title := cleanTitle(stripThinking(r.Choices[0].Message.Content))
+		title := cleanTitle(stripThinking(ans))
 		if len([]rune(title)) < 3 {
 			return
 		}
