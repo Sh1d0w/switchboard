@@ -17,14 +17,15 @@ const automationUsage = `usage:
   sbctl automation runs <id>
   sbctl automation preview (--cron C | --once T) [--tz Z]
 options: --tz Europe/Berlin  --repo NAME (repeat; default all)  --model ID  --mode helper|chat
-         --notify never|attention|always  --after archive|keep  --allow-push  --allow-pr  --paused`
+         --notify never|attention|always  --after archive|keep  --allow-push  --allow-pr  --paused
+         --allow-mcp-ask  (its runs may use connected tools set to Ask without asking, while running)`
 
 // automationFlags are the flags add and set share; set sends only the ones given.
 type automationFlags struct {
 	fs                                                     *flag.FlagSet
 	name, cron, once, tz, model, mode, notify, after, task *string
 	repos                                                  multi
-	push, pr, paused                                       *bool
+	push, pr, paused, mcpAsk                               *bool
 }
 
 func newAutomationFlags(name string) *automationFlags {
@@ -42,6 +43,7 @@ func newAutomationFlags(name string) *automationFlags {
 	f.push = f.fs.Bool("allow-push", false, "its runs may push their own branch")
 	f.pr = f.fs.Bool("allow-pr", false, "its runs may push and open a pull request")
 	f.paused = f.fs.Bool("paused", false, "add it switched off")
+	f.mcpAsk = f.fs.Bool("allow-mcp-ask", false, "its runs may use connected tools set to Ask without asking (only while running)")
 	return f
 }
 
@@ -78,6 +80,9 @@ func (f *automationFlags) body(all bool) (map[string]any, error) {
 	}
 	if all || given["allow-pr"] {
 		b["allow_pr"] = *f.pr
+	}
+	if all || given["allow-mcp-ask"] {
+		b["allow_mcp_ask"] = *f.mcpAsk
 	}
 	if all {
 		b["enabled"] = !*f.paused

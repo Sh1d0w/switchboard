@@ -73,7 +73,11 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
   sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
-  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
+  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
+                                                     --always: a connected tool's call, and allow that tool from now on
+  sbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
+  sbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
+  sbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
 `
 
 func main() {
@@ -143,6 +147,8 @@ func run(cmd string, args []string) error {
 		return scheduleCmd(args)
 	case "automation", "automations":
 		return automationCmd(args)
+	case "mcp":
+		return mcpCmd(args)
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
@@ -413,10 +419,13 @@ func run(cmd string, args []string) error {
 		}
 		return nil
 	case "approve", "deny":
-		if err := need(args, 1, cmd+" <inbox-id>"); err != nil {
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		always := fs.Bool("always", false, "a connected tool's call: also always allow that tool in the project")
+		pos := parse(fs, args)
+		if err := need(pos, 1, cmd+" <inbox-id> [--always]"); err != nil {
 			return err
 		}
-		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": cmd}, nil)
+		return call("POST", "/inbox/"+pos[0]+"/answer", map[string]any{"text": cmd, "always": *always && cmd == "approve"}, nil)
 	case "answer":
 		if err := need(args, 2, "answer <inbox-id> <text>"); err != nil {
 			return err
@@ -623,6 +632,8 @@ func projectCmd(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
+	case "mcp":
+		return projectMcpCmd(args)
 	case "rm":
 		if err := need(args, 1, "project rm <id>   (deletes it with everything in it)"); err != nil {
 			return err
