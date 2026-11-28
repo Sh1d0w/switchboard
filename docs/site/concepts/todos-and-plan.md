@@ -49,8 +49,8 @@ The open chat's plan floats beside the transcript, at the top right.
 
 ### The team plan fallback
 
-A coordinator that hasn't written a todo list of its own still has a plan: its **helpers**
-stand in for it, under the heading **Helpers**. Each helper is one item, named by its title
+A chat that hasn't written a todo list of its own but has helpers (typically the
+coordinator) still has a plan: its **helpers** stand in for it, under the heading **Helpers**. Each helper is one item, named by its title
 (or role):
 
 | Helper | Shown as |

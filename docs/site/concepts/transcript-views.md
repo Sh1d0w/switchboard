@@ -42,7 +42,7 @@ a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a 
 The setting is kept by the app on this computer, not on the server: another device can
 show the tidy view of the same chat.
 
-<!-- source: clients/desktop/src/Settings.qml:488-500; clients/desktop/src/backend.cpp:97-103 (pref/setPref: QSettings "ui/…") -->
+<!-- source: clients/desktop/src/Settings.qml:488-500; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
 
 ## Other things in the chat
 

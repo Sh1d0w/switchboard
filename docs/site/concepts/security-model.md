@@ -99,7 +99,7 @@ Agent text is shown as plain text. Previews of HTML and mermaid artifacts run in
 with no network. The app fetches only the server's blobs: an image in agent markdown that
 points elsewhere is shown as a link, and nothing is fetched. Agent attachments open directly
 only when inert (images, PDF, text); anything else is saved and its folder shown. Videos load
-on click. Links lose any credentials, and redirects aren't followed.
+on click. Links that carry credentials are refused, and redirects aren't followed.
 
 <!-- source: clients/desktop/src/netguard.h; clients/desktop/src/previewsandbox.cpp; clients/desktop/src/markdown.cpp -->
 
