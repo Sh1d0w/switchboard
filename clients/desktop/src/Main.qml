@@ -95,6 +95,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 onNewProject: projectDlg.openFor(false)
                 onOpenSettings: settings.openTab(0)
+                onOpenServer: settings.openTab(3)
                 onOpenInbox: inbox.open()
             }
             ChatPane {

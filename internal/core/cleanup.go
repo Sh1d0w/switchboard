@@ -95,6 +95,13 @@ func (e *Engine) reclaimIfFinished(id string) {
 	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
 		return
 	}
+	reclaimed := false
+	defer func() { // after the unlock: a message that came during the reclaim found the chat
+		// locked and woke nothing, so start it now
+		if n, _ := e.st.PendingMail(id); reclaimed && n > 0 {
+			e.wake(id)
+		}
+	}()
 	defer l.Unlock()
 	t, err := e.st.Thread(id)
 	if err != nil || !finished(t) {
@@ -113,6 +120,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}
 	if exists(e.threadDir(id)) || e.liveRuntime(id) != nil {
 		e.reclaim(t)
+		reclaimed = true
 	}
 }
 

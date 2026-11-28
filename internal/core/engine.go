@@ -116,7 +116,9 @@ func instanceID(dataDir string) (string, error) {
 }
 
 func (e *Engine) Store() *store.Store { return e.st }
-func (e *Engine) Hub() *Hub           { return e.hub }
+
+func (e *Engine) DataDir() string { return e.cfg.DataDir }
+func (e *Engine) Hub() *Hub       { return e.hub }
 
 func (e *Engine) lock(key string) *sync.Mutex {
 	m, _ := e.locks.LoadOrStore(key, &sync.Mutex{})

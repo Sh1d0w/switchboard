@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "hostsetup.h"
 
 #include <QDesktopServices>
 #include <QCoreApplication>
@@ -6,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -17,15 +19,15 @@
 #include <QUrlQuery>
 #include <algorithm>
 
-Backend::Backend(const QString &baseUrl, const QString &tokenFile, QObject *parent)
-    : QObject(parent), m_base(baseUrl), m_tokenFile(tokenFile) {
-    m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // the token goes to the server only
+Backend::Backend(const QString &baseUrl, QObject *parent)
+    : QObject(parent), m_base(baseUrl) {
+    m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
         if (!m_connected)
-            refresh(); // also re-reads the token in case switchboardd was set up meanwhile
+            refresh();
         else if (!m_stream && !m_streamStarting)
             startStream(); // resumes from the last event seen
     });
@@ -63,18 +65,18 @@ void Backend::runHere(const QJSValue &callback) {
     QJSValue fn = callback;
     auto done = [this, fn](const QString &err) mutable {
         if (!err.isEmpty()) {
-            if (fn.isCallable())
+            if (fn.isCallable() && m_engine)
                 fn.call({QJSValue(err)});
             return;
         }
         if (!markLocal()) {
-            if (fn.isCallable())
+            if (fn.isCallable() && m_engine)
                 fn.call({QJSValue(tr("Couldn't save the choice in %1").arg(configDir()))});
             return;
         }
         emit setupDoneChanged();
         refresh();
-        if (fn.isCallable())
+        if (fn.isCallable() && m_engine)
             fn.call({QJSValue(QString())});
     };
     // Already running here (make start, or set up before)?
@@ -94,6 +96,12 @@ void Backend::runHere(const QJSValue &callback) {
             if (code != 0)
                 return done(tr("Couldn't start it: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()));
             waitForLocal(20, done);
+        });
+        connect(p, &QProcess::errorOccurred, this, [p, done](QProcess::ProcessError e) mutable {
+            if (e != QProcess::FailedToStart)
+                return; // finished() reports the rest
+            p->deleteLater();
+            done(tr("Couldn't run systemctl: this needs a systemd user session."));
         });
         p->start("systemctl", {"--user", "enable", "--now", "switchboardd.service"});
     });
@@ -120,59 +128,58 @@ Backend::Server Backend::chosenServer() {
     if (f.open(QIODevice::ReadOnly)) {
         const QString url = QString::fromUtf8(f.readAll()).trimmed();
         if (url.startsWith("http://") || url.startsWith("https://"))
-            return {url, configDir() + "/server-token", true};
+            return {url, true};
     }
     return localServer();
 }
 
-Backend::Server Backend::localServer() {
-    const QString data = qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share") + "/switchboard";
-    return {"http://127.0.0.1:7777", data + "/token", false};
-}
+Backend::Server Backend::localServer() { return {"http://127.0.0.1:7777", false}; }
 
 static void restartApp() {
     QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
     QCoreApplication::quit();
 }
 
-void Backend::connectTo(const QString &rawUrl, const QString &rawToken, const QJSValue &callback) {
-    const QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
-    const QString token = rawToken.trimmed();
+// Plain http is fine on this computer, the LAN and the tailnet (WireGuard encrypts it);
+// anywhere else the server must be https.
+static bool localAddress(const QUrl &u) {
+    const QString h = u.host();
+    if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa") || h.endsWith(".ts.net") || !h.contains('.'))
+        return true;
+    const QHostAddress a(h);
+    return !a.isNull() && (a.isLoopback() || a.isPrivateUse() || a.isLinkLocal() || a.isInSubnet(QHostAddress("100.64.0.0"), 10));
+}
+
+void Backend::connectTo(const QString &rawUrl, const QJSValue &callback) {
+    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
+    if (!url.contains("://"))
+        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
     QJSValue fn = callback;
-    auto fail = [this, fn](const QString &err) mutable {
+    auto fail = [fn](const QString &err) mutable {
         if (fn.isCallable())
             fn.call({QJSValue(err)});
     };
     const QUrl u(url);
     if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty())
         return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"));
-    if (u.scheme() == "http" && u.host() != "127.0.0.1" && u.host() != "localhost")
-        return fail(tr("Use https for another machine (tailscale serve provides it)."));
-    if (token.isEmpty())
-        return fail(tr("Paste the token from sbctl device add."));
-    QNetworkRequest req(QUrl(url + "/api/v1/whoami"));
-    req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+    if (u.scheme() == "http" && !localAddress(u))
+        return fail(tr("Use https for a server outside your network (tailscale serve provides it)."));
+    QNetworkRequest req(QUrl(url + "/api/v1/health"));
     req.setTransferTimeout(10000);
     QNetworkReply *r = m_net.get(req);
-    connect(r, &QNetworkReply::finished, this, [r, url, token, fail]() mutable {
+    connect(r, &QNetworkReply::finished, this, [r, url, fail]() mutable {
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (status == 401)
-            return fail(tr("The server didn't accept that token."));
+            return fail(tr("That server runs an older Switchboard: set it up again from here (On a server → Set it up)."));
         if (r->error() != QNetworkReply::NoError || status != 200)
             return fail(tr("Couldn't reach %1: %2").arg(url, r->errorString()));
-        // Saved where only the user can read it: the token is a password.
         QDir().mkpath(configDir());
-        QFile::setPermissions(configDir(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-        QSaveFile t(configDir() + "/server-token"), s(configDir() + "/server");
-        if (!t.open(QIODevice::WriteOnly) || !s.open(QIODevice::WriteOnly))
+        QSaveFile s(configDir() + "/server");
+        if (!s.open(QIODevice::WriteOnly) || s.write(url.toUtf8()) < 0 || !s.commit())
             return fail(tr("Couldn't save the server settings."));
-        t.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-        t.write(token.toUtf8());
-        s.write(url.toUtf8());
-        if (!t.commit() || !s.commit())
-            return fail(tr("Couldn't save the server settings."));
-        QFile::setPermissions(configDir() + "/server-token", QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        QFile::remove(configDir() + "/server-token"); // from when servers took one
+        QFile::remove(configDir() + "/local");
         restartApp();
     });
 }
@@ -184,18 +191,10 @@ void Backend::useThisMachine() {
     restartApp();
 }
 
-bool Backend::readToken() {
-    QFile f(m_tokenFile);
-    if (!f.open(QIODevice::ReadOnly))
-        return false;
-    m_token = QString::fromUtf8(f.readAll()).trimmed();
-    return !m_token.isEmpty();
-}
-
-QByteArray Backend::token() {
-    if (m_token.isEmpty())
-        readToken();
-    return m_token.toUtf8();
+void Backend::chooseServer() {
+    for (const char *f : {"/server", "/server-token", "/local"})
+        QFile::remove(configDir() + f);
+    restartApp();
 }
 
 void Backend::setError(const QString &e) {
@@ -217,16 +216,7 @@ void Backend::setConnected(bool c) {
 // ---------- REST ----------
 
 void Backend::call(const QString &method, const QString &path, const QVariant &body, Callback cb) {
-    if (m_token.isEmpty() && !readToken()) {
-        setConnected(false);
-        setError(tr("Switchboard isn't set up yet: start switchboardd (no token at %1).").arg(m_tokenFile));
-        if (cb)
-            cb(m_error, {});
-        m_reconnect.start();
-        return;
-    }
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
-    req.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
     QByteArray data;
@@ -247,8 +237,6 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
             err = json.toMap().value("error").toString();
             if (err.isEmpty())
                 err = reply->errorString();
-            if (status == 401)
-                m_token.clear(); // the daemon may have a new token; re-read next time
         } else if (reply->error() != QNetworkReply::NoError) {
             err = reply->errorString();
         } else {
@@ -268,6 +256,141 @@ void Backend::request(const QString &method, const QString &path, const QVariant
     });
 }
 
+// ---------- the server's version, and updating it ----------
+
+static int buildNumber(const QString &v) {
+    for (const QString &part : v.split('.'))
+        if (part.startsWith('r')) {
+            bool ok = false;
+            const int n = part.mid(1).toInt(&ok);
+            if (ok)
+                return n;
+        }
+    return -1;
+}
+
+QString Backend::compareVersions(const QString &app, const QString &server) {
+    if (app.isEmpty() || server.isEmpty() || app == "dev" || server == "dev")
+        return {};
+    if (app == server)
+        return "same";
+    const int a = buildNumber(app), s = buildNumber(server);
+    if (a < 0 || s < 0 || a == s)
+        return "differs";
+    return a < s ? "app-older" : "server-older";
+}
+
+QString Backend::serverUpdate() const {
+    const QString cmp = compareVersions(appVersion(), m_server.value("version").toString());
+    if (cmp.isEmpty() || cmp == "same")
+        return {};
+    if (cmp == "app-older")
+        return "app-older";
+    if (!remoteServer()) // the package updated it with this app: running it again takes it
+        return m_server.value("restartable").toBool() ? "restart" : "";
+    if (m_server.value("updatable").toBool())
+        return "update";
+    return "package";
+}
+
+void Backend::loadServer() {
+    call("GET", "/whoami", {}, [this](const QString &err, const QVariant &data) {
+        if (err.isEmpty()) {
+            m_server = data.toMap();
+            emit serverChanged();
+        }
+    });
+}
+
+void Backend::upload(const QString &path, const QString &file, std::function<void(const QString &)> done) {
+    auto *f = new QFile(file);
+    if (!f->open(QIODevice::ReadOnly)) {
+        delete f;
+        done(tr("Can't read %1.").arg(file));
+        return;
+    }
+    QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
+    req.setTransferTimeout(600000);
+    QNetworkReply *reply = m_net.put(req, f);
+    f->setParent(reply);
+    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status < 200 || status >= 300) {
+            err = QJsonDocument::fromJson(reply->readAll()).toVariant().toMap().value("error").toString();
+            if (err.isEmpty())
+                err = reply->errorString();
+        }
+        done(err);
+    });
+}
+
+// polls the server until it answers, as `version` when one is given
+void Backend::waitForServer(const QString &version, int tries, std::function<void(const QString &)> done) {
+    QTimer::singleShot(1000, this, [this, version, tries, done] {
+        QNetworkRequest req(QUrl(m_base + "/api/v1/health"));
+        req.setTransferTimeout(3000);
+        QNetworkReply *reply = m_net.get(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, version, tries, done] {
+            reply->deleteLater();
+            const QString got = QJsonDocument::fromJson(reply->readAll()).toVariant().toMap().value("version").toString();
+            if (reply->error() == QNetworkReply::NoError && (version.isEmpty() || got == version))
+                return done({});
+            if (tries <= 1)
+                return done(tr("The server didn't come back in time. On it: journalctl --user -u switchboardd"));
+            waitForServer(version, tries - 1, done);
+        });
+    });
+}
+
+void Backend::updateServer(const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto finish = [this, fn](const QString &err) mutable {
+        setUpdating({});
+        loadServer();
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    };
+    const QString arch = m_server.value("arch").toString();
+    const QString dir = HostSetup::bundleRoot() + "/linux-" + arch;
+    if (HostSetup::bundleRoot().isEmpty() || !QFileInfo::exists(dir + "/switchboardd"))
+        return finish(tr("This app doesn't carry the server for %1 (install it with make install).").arg(arch));
+    setUpdating(tr("Uploading the new version…"));
+    upload("/server/update/switchboardd", dir + "/switchboardd", [this, dir, finish](const QString &err) mutable {
+        if (!err.isEmpty())
+            return finish(err);
+        upload("/server/update/sbctl", dir + "/sbctl", [this, finish](const QString &err) mutable {
+            if (!err.isEmpty())
+                return finish(err);
+            setUpdating(tr("Installing it…"));
+            call("POST", "/server/update", QVariantMap{{"version", appVersion()}}, [this, finish](const QString &err, const QVariant &) mutable {
+                if (!err.isEmpty())
+                    return finish(err);
+                setUpdating(tr("Restarting the server…"));
+                waitForServer(appVersion(), 90, finish);
+            });
+        });
+    });
+}
+
+void Backend::restartServer(const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto finish = [this, fn](const QString &err) mutable {
+        setUpdating({});
+        loadServer();
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
+    };
+    setUpdating(tr("Restarting the server…"));
+    call("POST", "/server/restart", {}, [this, finish](const QString &err, const QVariant &) mutable {
+        if (!err.isEmpty())
+            return finish(err);
+        QTimer::singleShot(1500, this, [this, finish]() mutable { waitForServer({}, 60, finish); });
+    });
+}
+
 // ---------- loading ----------
 
 void Backend::refresh() {
@@ -284,6 +407,7 @@ void Backend::refresh() {
     loadMachines();
     loadInbox();
     loadConnections();
+    loadServer();
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -851,8 +975,7 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
          });
 }
 
-// Blob URLs carry no token: QML's network access goes through GuardedNetworkAccessManager,
-// which adds it as a header and only talks to the daemon.
+// QML's network access goes through GuardedNetworkAccessManager, which only fetches blobs.
 QString Backend::blobUrl(const QString &sha) const { return m_base + "/api/v1/blobs/" + sha; }
 
 // The attachment cache keeps what was opened in the last two weeks (the server has it all).
@@ -864,7 +987,7 @@ void Backend::pruneCache() {
             QFile::remove(f.absoluteFilePath());
 }
 
-// Downloads a blob once into the cache (token in a header, never in a URL).
+// Downloads a blob once into the cache.
 void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
     static const QRegularExpression hex("^[0-9a-f]{64}$");
@@ -882,7 +1005,6 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         return;
     }
     QNetworkRequest req(QUrl(blobUrl(sha)));
-    req.setRawHeader("Authorization", "Bearer " + token());
     QNetworkReply *reply = m_net.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
         reply->deleteLater();
@@ -960,14 +1082,11 @@ QString Backend::modelLabel(const QString &modelId) const {
 
 void Backend::openStream() {
     closeStream();
-    if (m_token.isEmpty() && !readToken())
-        return;
     QUrl url(m_base + "/api/v1/stream");
     QUrlQuery q;
     q.addQueryItem("since", QString::number(m_lastEventId));
     url.setQuery(q);
     QNetworkRequest req(url);
-    req.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
     req.setRawHeader("Accept", "text/event-stream");
     // The server pings every 20 s, so a silent 45 s means the connection is dead.
     req.setTransferTimeout(45000);
@@ -983,11 +1102,8 @@ void Backend::openStream() {
         m_stream = nullptr;
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 401) {
-            m_token.clear();
-        } else if (r->error() == QNetworkReply::ConnectionRefusedError) {
+        if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
-        }
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed
     });
 }

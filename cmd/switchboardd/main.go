@@ -4,10 +4,9 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +29,10 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "machine" {
 		runMachine()
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(core.Build)
 		return
 	}
 	home, _ := os.UserHomeDir()
@@ -77,10 +81,7 @@ func main() {
 	if len(filepath.Join(*run, "t", "t0123456789", "egress.sock")) > 100 {
 		log.Fatalf("runtime dir %q is too long for unix sockets; pass a shorter --run", *run)
 	}
-	token, err := loadToken(filepath.Join(*data, "token"))
-	if err != nil {
-		log.Fatal(err)
-	}
+	_ = os.Remove(filepath.Join(*data, "token")) // from when the API took one
 	st, err := store.Open(filepath.Join(*data, "switchboard.db"))
 	if err != nil {
 		log.Fatal(err)
@@ -115,30 +116,37 @@ func main() {
 		}
 	}()
 
-	srv := &http.Server{Addr: *addr, Handler: api.HostGuard(api.New(eng, token, base), base), ReadHeaderTimeout: 10 * time.Second}
+	// An update restarts the server: it stops as on SIGTERM (chats keep running), then runs
+	// what's installed now in its place.
+	var restarting atomic.Bool
+	restart := func() { restarting.Store(true); stop() }
+	srv := &http.Server{Addr: *addr, Handler: api.HostGuard(api.New(eng, base, restart), base), ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.Printf("switchboard listening on http://%s (data %s, token in %s)", *addr, *data, filepath.Join(*data, "token"))
+	log.Printf("switchboard listening on http://%s (data %s)", *addr, *data)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-stopped // requests in flight finish (5 seconds at most)
 	log.Print("stopped (chat containers keep running and reconnect on next start)")
-}
-
-func loadToken(path string) (string, error) {
-	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) >= 32 {
-		return strings.TrimSpace(string(b)), nil
+	if restarting.Load() {
+		exe, err := os.Executable()
+		if err == nil {
+			exe, err = filepath.EvalSymlinks(exe)
+		}
+		if err == nil {
+			st.Close()
+			log.Printf("restarting %s", exe)
+			err = syscall.Exec(exe, os.Args, os.Environ())
+		}
+		log.Fatalf("restart: %v", err)
 	}
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	tok := hex.EncodeToString(b)
-	return tok, os.WriteFile(path, []byte(tok+"\n"), 0o600)
 }
 
 func tailLines(s string, n int) string {

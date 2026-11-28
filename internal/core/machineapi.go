@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -75,8 +76,12 @@ func (e *Engine) MachineAPI() http.Handler {
 			http.Error(w, "bad hello", http.StatusBadRequest)
 			return
 		}
-		if req.Info.Version != Version {
-			http.Error(w, fmt.Sprintf("this machine runs a different Switchboard (%s; the control plane runs %s)", req.Info.Version, Version), http.StatusConflict)
+		// a machine runs this very build: one that differs replaces itself with this binary (and
+		// restarts). A machine on another kind of CPU can't use it, so only the runner and
+		// protocol have to match there.
+		sameCPU := req.Info.Arch == "" || req.Info.Arch == runtime.GOARCH
+		if req.Info.Version != Version || sameCPU && !SameBuild(req.Info.Build) {
+			http.Error(w, fmt.Sprintf("this machine runs a different Switchboard (%s; the control plane runs %s)", firstNonEmpty(req.Info.Build, req.Info.Version), firstNonEmpty(Build, Version)), http.StatusConflict)
 			return
 		}
 		_ = e.st.MachineSeen(m.ID, req.Info)

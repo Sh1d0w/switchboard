@@ -42,12 +42,8 @@ int main(int argc, char *argv[]) {
 
     // This machine's switchboardd, unless the user connected the app to another server
     // (Backend::connectTo saves that choice).
-    // SB_ADDR (development) points at a daemon on this machine: never send it the token of a
-    // server chosen in Settings.
-    Backend::Server server = Backend::chosenServer();
-    if (qEnvironmentVariableIsSet("SB_ADDR") && server.remote)
-        server = Backend::localServer();
-    Backend backend(qEnvironmentVariable("SB_ADDR", server.url), qEnvironmentVariable("SB_TOKEN_FILE", server.tokenFile));
+    // SB_ADDR (development) points at another daemon.
+    Backend backend(qEnvironmentVariable("SB_ADDR", Backend::chosenServer().url));
 
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
@@ -58,7 +54,7 @@ int main(int argc, char *argv[]) {
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
-    GuardedNetworkFactory netFactory(backend.origin(), [&backend] { return backend.token(); });
+    GuardedNetworkFactory netFactory(backend.origin());
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&netFactory);

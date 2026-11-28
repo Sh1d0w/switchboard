@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/core"
 	"switchboard/internal/store"
@@ -25,7 +27,7 @@ func newTestAPI(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(e, "owner-token", "https://box.example.ts.net")
+	return New(e, "https://box.example.ts.net", nil)
 }
 
 func do(t *testing.T, h http.Handler, method, path, token, body string) (int, map[string]any) {
@@ -39,41 +41,6 @@ func do(t *testing.T, h http.Handler, method, path, token, body string) (int, ma
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
-}
-
-func TestDevices(t *testing.T) {
-	h := newTestAPI(t)
-	if code, _ := do(t, h, "GET", "/api/v1/projects", "", ""); code != 401 {
-		t.Fatalf("no token: %d", code)
-	}
-	code, r := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"phone"}`)
-	if code != 201 || r["url"] != "https://box.example.ts.net" {
-		t.Fatalf("add device: %d %v", code, r)
-	}
-	tok := r["token"].(string)
-	id := r["device"].(map[string]any)["id"].(string)
-
-	if code, _ := do(t, h, "GET", "/api/v1/projects", tok, ""); code != 200 {
-		t.Errorf("device token can't use the API: %d", code)
-	}
-	if code, r := do(t, h, "GET", "/api/v1/whoami", tok, ""); code != 200 || r["owner"] != false {
-		t.Errorf("whoami: %d %v", code, r)
-	}
-	if code, _ := do(t, h, "POST", "/api/v1/devices", tok, `{"name":"more"}`); code == 201 {
-		t.Error("a device minted another device")
-	}
-	if code, _ := do(t, h, "DELETE", "/api/v1/devices/"+id, tok, ""); code == 200 {
-		t.Error("a device revoked a device")
-	}
-	if code, _ := do(t, h, "GET", "/api/v1/projects", tok+"x", ""); code != 401 {
-		t.Errorf("wrong token accepted: %d", code)
-	}
-	if code, _ := do(t, h, "DELETE", "/api/v1/devices/"+id, "owner-token", ""); code != 200 {
-		t.Errorf("revoke: %d", code)
-	}
-	if code, _ := do(t, h, "GET", "/api/v1/projects", tok, ""); code != 401 {
-		t.Errorf("revoked token still works: %d", code)
-	}
 }
 
 func TestHostGuard(t *testing.T) {
@@ -90,27 +57,93 @@ func TestHostGuard(t *testing.T) {
 	}
 }
 
-// The app a server was set up from gets an admin token: it manages the server like the owner,
-// and setting up again from the same computer replaces its earlier token.
-func TestAdminDevice(t *testing.T) {
+// The app uploads a new server; it's checked, put in place and the server restarts. Other
+// files, and an upload of another version, are refused.
+func TestServerUpdate(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := core.New(core.Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan struct{}, 1)
+	a := &API{e: e, st: st, base: "http://x", up: &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "switchboardd")}}
+	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
+	_ = os.WriteFile(a.up.exe, []byte("old"), 0o755)
+	mux := http.NewServeMux()
+	a.updateRoutes(func(p string, fn func(http.ResponseWriter, *http.Request) error) {
+		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
+			if err := fn(w, r); err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+			}
+		})
+	})
+	newServer := "#!/bin/sh\necho 0.1.0.r99.gabcdef0\n"
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/evil", "", "x"); code == 200 {
+		t.Errorf("uploaded another file: %v", r)
+	}
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/switchboardd", "", newServer); code != 200 {
+		t.Fatalf("upload: %d %v", code, r)
+	}
+	if code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.1.0.r98.g0000000"}`); code == 202 || !strings.Contains(fmt.Sprint(r["error"]), "not 0.1.0.r98") {
+		t.Fatalf("installed the wrong version: %d %v", code, r)
+	}
+	// a failed update clears the upload
+	if code, _ := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.1.0.r99.gabcdef0"}`); code == 202 {
+		t.Fatal("updated without an upload")
+	}
+	if code, r := do(t, mux, "PUT", "/api/v1/server/update/switchboardd", "", newServer); code != 200 {
+		t.Fatalf("upload: %d %v", code, r)
+	}
+	if code, r := do(t, mux, "POST", "/api/v1/server/update", "", `{"version":"0.1.0.r99.gabcdef0"}`); code != 202 {
+		t.Fatalf("update: %d %v", code, r)
+	}
+	if b, _ := os.ReadFile(a.up.exe); string(b) != newServer {
+		t.Errorf("the server binary is %q", b)
+	}
+	if b, _ := os.ReadFile(a.up.exe + ".old"); string(b) != "old" {
+		t.Errorf("the previous server wasn't kept: %q", b)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(3 * time.Second):
+		t.Error("it didn't restart")
+	}
+}
+
+// Requests that change something are refused when a web page sent them; the app's (no
+// Origin) and reads are not.
+func TestGuardRefusesWebPages(t *testing.T) {
 	h := newTestAPI(t)
-	_, old := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"laptop"}`)
-	_, r := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"laptop","admin":true,"replace":true}`)
-	admin := r["token"].(string)
-	if code, _ := do(t, h, "GET", "/api/v1/projects", old["token"].(string), ""); code != 401 {
-		t.Errorf("the replaced token still works: %d", code)
+	send := func(method, origin, site string) int {
+		req := httptest.NewRequest(method, "/api/v1/projects", strings.NewReader(`{"name":"x"}`))
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
 	}
-	if code, r := do(t, h, "GET", "/api/v1/whoami", admin, ""); code != 200 || r["owner"] != true {
-		t.Errorf("whoami for an admin: %d %v", code, r)
+	if code := send("POST", "https://evil.example", ""); code != 403 {
+		t.Errorf("a web page's POST: %d", code)
 	}
-	code, r := do(t, h, "POST", "/api/v1/devices", admin, `{"name":"phone"}`)
-	if code != 201 {
-		t.Fatalf("an admin couldn't add a device: %d %v", code, r)
+	if code := send("POST", "", "cross-site"); code != 403 {
+		t.Errorf("a cross-site POST without Origin: %d", code)
 	}
-	if code, _ := do(t, h, "POST", "/api/v1/machines", r["token"].(string), `{"name":"m1"}`); code == 201 {
-		t.Error("a regular device added a machine")
+	if code := send("GET", "", "cross-site"); code == 403 {
+		t.Error("a navigation was refused")
 	}
-	if code, r := do(t, h, "POST", "/api/v1/machines", admin, `{"name":"m1"}`); code != 201 {
-		t.Errorf("an admin couldn't add a machine: %d %v", code, r)
+	if code := send("POST", "https://box.example.ts.net", "same-origin"); code == 403 {
+		t.Error("the server's own page was refused")
+	}
+	if code := send("POST", "", ""); code == 403 {
+		t.Error("the app was refused")
 	}
 }

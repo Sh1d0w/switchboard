@@ -36,10 +36,7 @@ QVariantMap HostSetup::parseLine(const QString &line) {
     return {};
 }
 
-void HostSetup::setupServer(const QString &target, const QString &deviceName) {
-    m_deviceName = deviceName.trimmed().isEmpty() ? tr("Desktop") : deviceName.trimmed();
-    begin("server", target);
-}
+void HostSetup::setupServer(const QString &target) { begin("server", target); }
 
 void HostSetup::setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken) {
     m_serverUrl = serverUrl;
@@ -48,7 +45,7 @@ void HostSetup::setupMachine(const QString &target, const QString &serverUrl, co
 }
 
 void HostSetup::begin(const QString &mode, const QString &target) {
-    cancel();
+    stopProcess();
     m_mode = mode;
     m_target = target.trimmed();
     m_sudo.clear();
@@ -61,7 +58,7 @@ void HostSetup::begin(const QString &mode, const QString &target) {
         {"git", tr("git")}, {"docker", tr("Docker")}, {"docker-access", tr("Docker access")},
         {"tailscale", tr("Tailscale")}, {"linger", tr("Staying up after logout")}};
     if (mode == "server")
-        rows += {{"install", tr("Installing Switchboard")}, {"publish", tr("Publishing on your tailnet")}, {"token", tr("This app's token")}};
+        rows += {{"install", tr("Installing Switchboard")}, {"publish", tr("Publishing on your tailnet")}};
     else
         rows += {{"agent", tr("Installing the machine agent")}};
     m_steps.clear();
@@ -88,7 +85,20 @@ QProcess *HostSetup::spawn(const QString &program, const QStringList &args) {
     p->setProgram(program);
     p->setArguments(args);
     m_proc = p;
+    // finished() never comes for a program that can't start (no ssh installed, say)
+    connect(p, &QProcess::errorOccurred, this, [this, p, program](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart || m_proc != p)
+            return;
+        p->deleteLater();
+        m_proc = nullptr;
+        fail(tr("Couldn't run %1: is OpenSSH installed?").arg(program));
+    });
     return p;
+}
+
+void HostSetup::forgetSecrets() {
+    m_sudo.clear();
+    m_machineToken.clear();
 }
 
 void HostSetup::connectStep() {
@@ -103,7 +113,11 @@ void HostSetup::connectStep() {
             const QString err = QString::fromUtf8(p->readAllStandardError()).trimmed().split('\n').last();
             return fail(tr("Couldn't connect to %1: %2").arg(m_target, err.isEmpty() ? tr("ssh failed") : err));
         }
-        const QString arch = out.split('\n').first() == "aarch64" ? "arm64" : "amd64";
+        // the last line: a login banner may come first
+        const QString machine = out.split('\n').last().trimmed();
+        if (machine != "x86_64" && machine != "aarch64")
+            return fail(tr("%1 has a processor Switchboard doesn't support (%2).").arg(m_target, machine));
+        const QString arch = machine == "aarch64" ? "arm64" : "amd64";
         setStep("connect", "ok", m_target);
         copyStep(arch);
     });
@@ -132,13 +146,9 @@ void HostSetup::copyStep(const QString &arch) {
     p->start();
 }
 
-static QString shellQuote(QString s) { return "'" + s.replace("'", "'\\''") + "'"; }
-
 void HostSetup::runStep() {
     m_buffer.clear();
-    QString cmd = QString("sh %1/setup-host.sh %2").arg(kRemoteDir, m_mode);
-    if (m_mode == "server")
-        cmd += " " + shellQuote(m_deviceName);
+    const QString cmd = QString("sh %1/setup-host.sh %2").arg(kRemoteDir, m_mode);
     auto *p = spawn("ssh", sshOptions() << m_target << cmd);
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
         m_buffer += QString::fromUtf8(p->readAllStandardOutput());
@@ -181,6 +191,7 @@ void HostSetup::runStep() {
                     why = s.toMap().value("detail").toString();
             return fail(why.isEmpty() ? tr("The setup stopped: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed().right(300)) : why);
         }
+        forgetSecrets();
         m_state = "done";
         emit changed();
         emit finished(m_result);
@@ -209,14 +220,19 @@ void HostSetup::retry() {
         begin(m_mode, m_target);
 }
 
-void HostSetup::cancel() {
+void HostSetup::stopProcess() {
     if (m_proc) {
         QProcess *p = m_proc;
         m_proc = nullptr;
         p->kill();
         p->waitForFinished(1000);
     }
-    if (m_state == "running" || m_state == "sudo") {
+}
+
+void HostSetup::cancel() {
+    stopProcess();
+    forgetSecrets();
+    if (m_state != "idle") {
         m_state = "idle";
         emit changed();
     }
@@ -243,6 +259,7 @@ void HostSetup::fail(const QString &message) {
             s = m;
         }
     }
+    m_sudo.clear(); // asked for again; the machine token stays for Try again
     m_error = message;
     m_state = "failed";
     emit changed();

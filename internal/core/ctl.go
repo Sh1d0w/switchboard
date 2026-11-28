@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -258,13 +259,24 @@ func (e *Engine) formatMail(mails []store.Mail) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
-		case "report":
-			parts = append(parts, "[Report from helper "+e.agentLabel(m.FromThread)+"]\n"+m.Body)
+		case "report", "task":
+			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
 		default:
-			parts = append(parts, "[Message from "+e.agentLabel(m.FromThread)+"]\n"+m.Body)
+			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
 	return strings.Join(parts, "\n\n---\n\n")
+}
+
+// agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
+// them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
+var agentFrames = strings.NewReplacer(
+	"<agent-message", "‹agent-message", "</agent-message", "‹/agent-message",
+	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work")
+
+// agentMessage frames what another agent sent, as the prompts describe.
+func agentMessage(from, kind, body string) string {
+	return fmt.Sprintf("<agent-message from=%q kind=%q>\n%s\n</agent-message>", from, kind, agentFrames.Replace(body))
 }
 
 func (e *Engine) agentLabel(threadID string) string {

@@ -7,6 +7,7 @@
 
 #include "chatmodel.h"
 #include "hostsetup.h"
+#include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
 #include "previewsandbox.h"
@@ -23,6 +24,15 @@ class SwitchboardTests : public QObject {
 
 private slots:
     // The setup script's progress lines, and nothing else, become checklist updates.
+    void versionsCompareByCommitCount() {
+        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0", "0.1.0.r56.g1e276b0"), QString("same"));
+        QCOMPARE(Backend::compareVersions("0.1.0.r57.gabcdef0", "0.1.0.r56.g1e276b0"), QString("server-older"));
+        QCOMPARE(Backend::compareVersions("0.1.0.r9.gabcdef0", "0.1.0.r56.g1e276b0"), QString("app-older"));
+        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0.dirty", "0.1.0.r56.g1e276b0"), QString("differs"));
+        QCOMPARE(Backend::compareVersions("dev", "0.1.0.r56.g1e276b0"), QString());
+        QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0", ""), QString());
+    }
+
     void hostSetupParsesProgress() {
         auto s = HostSetup::parseLine("@step docker ok Installed Docker");
         QCOMPARE(s.value("kind").toString(), QString("step"));
@@ -40,7 +50,7 @@ private slots:
 
     // QML may fetch only the daemon's blobs (agent markdown embeds images).
     void networkGuardAllowsOnlyBlobs() {
-        GuardedNetworkAccessManager g(QUrl("http://127.0.0.1:7777"), [] { return QByteArray("t"); });
+        GuardedNetworkAccessManager g(QUrl("http://127.0.0.1:7777"));
         const QString sha(64, 'a');
         QVERIFY(g.allowed(QUrl("http://127.0.0.1:7777/api/v1/blobs/" + sha)));
         QVERIFY(!g.allowed(QUrl("http://127.0.0.1:7777/api/v1/projects")));

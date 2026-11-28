@@ -27,7 +27,10 @@ function interject(): Promise<string> {
 
 export const SwitchboardMessages = async () => ({
   "tool.execute.after": async (_input: unknown, output: { output?: unknown }) => {
+    // Messages are taken (and marked delivered) only when this result can carry them;
+    // otherwise they wait for the next step, or the next turn.
+    if (!output || typeof output.output !== "string") return;
     const text = await interject();
-    if (text && output && typeof output.output === "string") output.output += text;
+    if (text) output.output += text;
   },
 });

@@ -5,7 +5,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,14 +23,16 @@ import (
 )
 
 type API struct {
-	e     *core.Engine
-	st    *store.Store
-	token string
-	base  string // e.g. http://127.0.0.1:7777, for browser redirects
+	e    *core.Engine
+	st   *store.Store
+	base string // e.g. http://127.0.0.1:7777, for browser redirects
+	up   *updater
 }
 
-func New(e *core.Engine, token, base string) http.Handler {
-	a := &API{e: e, st: e.Store(), token: token, base: base}
+// New serves the API. restart, when given, restarts the server into what's installed (an
+// update); nil when it can't.
+func New(e *core.Engine, base string, restart func()) http.Handler {
+	a := &API{e: e, st: e.Store(), base: base, up: &updater{dir: filepath.Join(e.DataDir(), "update"), restart: restart}}
 	mux := http.NewServeMux()
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -46,54 +48,15 @@ func New(e *core.Engine, token, base string) http.Handler {
 			}
 		})
 	}
-	// devices: other desktops and phones, each with its own token
-	h("GET /api/v1/devices", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
-		ds, err := a.st.Devices()
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, ds)
-		return nil
-	})
-	h("POST /api/v1/devices", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
-		var req struct {
-			Name    string `json:"name"`
-			Admin   bool   `json:"admin"`   // may manage the server too
-			Replace bool   `json:"replace"` // the device's earlier tokens stop working
-		}
-		if err := decode(r, &req); err != nil {
-			return err
-		}
-		req.Name = strings.TrimSpace(req.Name)
-		if req.Name == "" || len(req.Name) > 60 {
-			return fmt.Errorf("give the device a name (up to 60 characters)")
-		}
-		d, token, err := a.st.CreateDevice(req.Name, req.Admin, req.Replace)
-		if err != nil {
-			return err
-		}
-		// The token is shown once; only its hash is kept.
-		writeJSON(w, 201, map[string]any{"device": d, "token": token, "url": a.base})
-		return nil
-	})
-	h("DELETE /api/v1/devices/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
-		return ok(w, a.st.DeleteDevice(r.PathValue("id")))
-	})
 	h("GET /api/v1/whoami", func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, 200, map[string]any{"owner": isOwner(r), "url": a.base})
+		out := a.up.info() // the server's version, and whether it can update itself
+		out["url"] = a.base
+		writeJSON(w, 200, out)
 		return nil
 	})
+	a.updateRoutes(h)
 	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
-		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "time": time.Now().UTC()})
+		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "time": time.Now().UTC()})
 		return nil
 	})
 	// providers & models
@@ -616,7 +579,7 @@ func New(e *core.Engine, token, base string) http.Handler {
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
-	root.Handle("/", a.auth(mux))
+	root.Handle("/", a.guard(mux))
 	return root
 }
 
@@ -662,56 +625,24 @@ func (a *API) connectRoutes(mux *http.ServeMux) {
 	})
 }
 
-type ownerKey struct{}
-
-// auth accepts this machine's own token (the owner) or a paired device's token. Devices can
-// do everything except manage the server (devices, machines), so a lost phone can't mint more
-// access; an admin device (the app the server was set up from) counts as the owner.
-func (a *API) auth(next http.Handler) http.Handler {
+// guard: there are no accounts or tokens, since the server is reached on the tailnet (or
+// this computer) only, and everything that reaches it may use and manage it. Agents can't
+// reach it: their containers have no network, and their proxy refuses local and tailnet
+// addresses. A web page in a browser could send it requests (though not read the answers), so
+// one that changes something is refused when a page sent it (browsers mark those with Origin
+// or Sec-Fetch-Site), unless it's one of the server's own pages. Reading stays open to
+// navigations, like GitHub sending the browser back after connecting.
+func (a *API) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Header only: tokens in URLs end up in logs, history and other apps.
-		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		owner := tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) == 1
-		if !owner {
-			d, err := a.st.DeviceByToken(tok)
-			if tok == "" || err != nil {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong token"})
-				return
-			}
-			a.seen(d)
-			owner = d.Admin
+		changes := r.Method != http.MethodGet && r.Method != http.MethodHead
+		site := r.Header.Get("Sec-Fetch-Site")
+		if o := r.Header.Get("Origin"); changes && (o != "" && !strings.EqualFold(strings.TrimRight(o, "/"), a.base) || site == "cross-site" || site == "same-site") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "requests from web pages aren't accepted"})
+			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownerKey{}, owner)))
+		next.ServeHTTP(w, r)
 	})
 }
-
-// seen records when a device was last used, at most once a minute.
-func (a *API) seen(d *store.Device) {
-	if time.Now().UnixMilli()-d.LastSeen > 60_000 {
-		_ = a.st.TouchDevice(d.ID)
-	}
-}
-
-// reposAllowed: other devices may add repositories on Git hosts only; a path on the
-// server's disk (which it would read with its own access) takes the server's own token.
-func reposAllowed(r *http.Request, req projectReq) error {
-	if req.Repos == nil || isOwner(r) {
-		return nil
-	}
-	for _, repo := range *req.Repos {
-		if repo.URL != "" && !core.RemoteRepoURL(repo.URL) {
-			return fmt.Errorf("repository %q: only the server itself can add a repository from its disk; use a Git host URL", repo.Name)
-		}
-		if repo.URL != "" && !core.PublicRepoHost(r.Context(), repo.URL) {
-			return fmt.Errorf("repository %q: only the server itself can add a repository on a private or local address", repo.Name)
-		}
-	}
-	return nil
-}
-
-func isOwner(r *http.Request) bool { v, _ := r.Context().Value(ownerKey{}).(bool); return v }
-
-var errOwnerOnly = errors.New("only the app the server was set up from can manage it (or sbctl on the server)")
 
 // ---------- handlers ----------
 
@@ -856,9 +787,6 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
-	if err := reposAllowed(r, req); err != nil {
-		return err
-	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
@@ -903,9 +831,6 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	permission := p.Permission
 	if err := req.apply(p, a.st); err != nil {
-		return err
-	}
-	if err := reposAllowed(r, req); err != nil {
 		return err
 	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
@@ -1053,13 +978,6 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 		case <-r.Context().Done():
 			return nil
 		case <-ping.C:
-			// a device revoked meanwhile stops receiving (auth only ran when it connected)
-			if !isOwner(r) {
-				tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-				if _, err := a.st.DeviceByToken(tok); err != nil {
-					return nil
-				}
-			}
 			io.WriteString(w, ": ping\n\n")
 			fl.Flush()
 		case ev := <-sub.C:

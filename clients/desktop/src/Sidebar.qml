@@ -11,6 +11,7 @@ Rectangle {
     color: Ui.sidebar
     signal newProject()
     signal openSettings()
+    signal openServer() // the server's version and connection
     signal openInbox()
 
     ColumnLayout {
@@ -89,6 +90,27 @@ Rectangle {
         }
 
         // Footer
+        Rectangle { // the server and this app are different versions, and something can be done
+            visible: ["update", "restart", "app-older"].indexOf(backend.serverUpdate) >= 0
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            implicitHeight: 30
+            radius: Math.max(Ui.smallRadius, 6)
+            color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, updHover.hovered ? 0.24 : 0.14)
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Text {
+                textFormat: Text.PlainText
+                anchors.verticalCenter: parent.verticalCenter
+                x: 10; width: parent.width - 20
+                elide: Text.ElideRight
+                text: backend.serverUpdate === "app-older" ? qsTr("This app is older than the server") : backend.serverUpdate === "restart" ? qsTr("Restart the server to update it") : qsTr("Update the server to this version")
+                color: Ui.accent
+                font.pixelSize: Ui.fontSmall + 1
+                font.weight: Font.DemiBold
+            }
+            HoverHandler { id: updHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: side.openServer() }
+        }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; Layout.topMargin: 6 }
         RowLayout {
             Layout.fillWidth: true
@@ -100,7 +122,7 @@ Rectangle {
                 radius: Math.max(Ui.smallRadius, 6)
                 color: npHover.hovered ? Ui.selection : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; x: 10; text: qsTr("＋  New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
+                Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; x: 10; width: parent.width - 14; elide: Text.ElideRight; text: qsTr("＋  New project"); color: Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: npHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: side.newProject() }
             }
