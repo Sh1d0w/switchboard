@@ -198,6 +198,26 @@ first token and compactions on hover). **Accept when** values update during a tu
 |---|---|---|
 | ✅ | ☐ | n/a |
 
+### CHAT-009 · Unread marks
+
+**Behaviour.** A final answer, a question or a helper's report in a chat that isn't open marks
+it unread (bold in the sidebar); opening it clears the mark. Unread is kept in memory only.
+**Events:** `assistant_text`, `question`, `subagent_finished`. See the
+[client contract](client-contract.md).
+
+| Desktop | Android | sbctl |
+|---|---|---|
+| ✅ | ☐ | n/a |
+
+### CHAT-010 · Search the archive
+
+**Behaviour.** The archive under each project is collapsed; opening it shows a search box over
+archived chats (newest first). **API:** `GET /projects/{id}/threads`.
+
+| Desktop | Android | sbctl |
+|---|---|---|
+| ✅ | ☐ | ◐ (`chats` lists all) |
+
 ---
 
 ## TRANS: transcript
@@ -274,6 +294,26 @@ See the [client contract](client-contract.md).
 | Desktop | Android | sbctl |
 |---|---|---|
 | ◐ (in review) | ☐ | n/a |
+
+### TRANS-008 · Working indicator and activity
+
+**Behaviour.** While a chat works, a footer shows bouncing dots and what the agent is doing now
+(the latest step's stage, "Thinking", or "Working"). The view sticks to the bottom while you
+are near it, and offers a **Latest** pill when you've scrolled up.
+**Events:** `tool_progress`, `reasoning_delta`, `assistant_delta`, `run_finished`, `status`.
+
+| Desktop | Android | sbctl |
+|---|---|---|
+| ✅ | ☐ | n/a |
+
+### TRANS-009 · Suggestions in an empty chat
+
+**Behaviour.** An empty chat (not a helper's) shows four suggested first tasks; tapping one
+puts it in the composer to edit or send. (ChatPane.qml:323-347)
+
+| Desktop | Android | sbctl |
+|---|---|---|
+| ✅ | ☐ | n/a |
 
 ---
 
