@@ -245,6 +245,31 @@ own words. Answers are checked against the options on the server, reach the agen
 message, and the question's card keeps the choice. Agents talk to each other with
 `send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
 
+## Files the user sends
+
+The app uploads each file to the chat (`POST /threads/{id}/attachments?name=`, raw bytes, at
+most 20 MB; the type is sniffed on the server) and sends the message with their refs (`sha`,
+`name`; at most 10 and 50 MB a message). Uploads are recorded per chat (`uploads` table): a
+message may carry only files uploaded to its chat, the server takes type and size from the
+blob and cleans the name to one path element (at most 200 bytes, no control, format or
+line-separator characters). Removing a file in the composer deletes it at once
+(`DELETE /threads/{id}/attachments/{sha}`); one never sent goes after a day. The
+`user_message` event and the mail carry `attachments: [{sha, name, mime, size}]`.
+
+The host never writes into the workspace: the runner (or, for messages mid-turn and in
+`wait_for_messages`, the agent's plugin and MCP bridge) fetches each file over the control
+socket, which serves only files the user sent that chat, and writes
+`/work/.attachments/<sha12>/<name>` (outside every repository; `.attachments` is a reserved
+repo name) before the agent reads the message, which lists the quoted paths. Chats on other
+machines get the files streamed (`GET /machine/v1/t/{id}/attachments/{sha}`), not through the
+call relay. A fresh workspace (after a move, or a cleanup) gets the files sent before. On a
+model with vision the agent config declares image input and images that start a turn
+(png/jpeg/gif/webp sniffed from the bytes, up to 3.5 MB and 8000 px a side, 4 a message) also
+go as ACP image blocks, from the bytes the runner fetched. `store.UnreferencedBlobs` is the
+one check before a blob goes (no upload, event payload or artifact refers to it); deleting
+chats and projects takes their uploads. Verified live with a non-vision model on all three
+delivery paths and the re-delivery; image blocks and remote machines are covered by tests.
+
 ## Disk space
 
 Everything a chat makes lives in places tied to it, and goes with it, wherever it ran:

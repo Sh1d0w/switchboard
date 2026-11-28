@@ -142,6 +142,16 @@ the task on B (verified with a stand-in provider that always answers 429).
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
 
+The other way: drag files onto the chat (it dims under a dashed "Drop to attach"), press the
+paperclip in the composer, or paste an image or copied files with Ctrl+V. They line up above the
+text as thumbnails and file cards, upload at once (a ring or bar shows progress) and show a
+remove button on hover. Files over 20 MB, folders and empty files show in red and must be removed to send;
+Enter while uploads run sends when they finish. Send with or without text: the message shows
+its images as a grid (click for full size) and files as cards (click to open or save), also
+after a restart. The agent finds them in `/work/.attachments/<id>/<name>` (outside the
+repositories) and, on a model with vision, sees the images too. Messages that arrive
+mid-turn or while it waits carry their files the same way.
+
 ## 7b. Ask mode
 
 Project settings → **Commands and edits** → **Ask me first**. From the next chat start,

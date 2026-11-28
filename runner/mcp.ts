@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { ctl } from "./ctl.ts";
+import { ctl, saveFiles } from "./ctl.ts";
 import { publishBranches, uncommitted } from "./git.ts";
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
@@ -65,7 +65,8 @@ async function handle(msg: any) {
           }
         }
         const r = await ctl("POST", "/tool", { name, args });
-        const text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
+        let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
+        if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over
         return reply(id, { content: [{ type: "text", text }], isError: r.status !== 200 || !!r.json?.is_error });
       }
       default:
