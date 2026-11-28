@@ -84,6 +84,28 @@ from the GitLab list.
   Self-hosted provider (`http://localhost:8001/v1`), then Settings → Models → Memory search →
   pick it → **Use**. Memory is embedded in the background ("N of M passages embedded").
 
+## 4c. Code review on the diff
+
+Open a chat that committed something (a helper is the usual case) and open **Changes**.
+
+1. Hover a line: a blue comment button appears next to its number. Click it, or press on a
+   line number and drag over several, to open a comment box under the last line. With the
+   diff focused, the keys work too: Up/Down move a line cursor, Shift+Up/Down select lines,
+   Enter or C comments, N/P jump between comments, Esc clears.
+2. Write (Markdown; the eye icon previews it). **Ctrl+Enter** adds it to your review,
+   **Ctrl+Shift+Enter** sends just this comment now, **Esc** cancels (twice when it has text).
+3. Drafts show as amber threads and gather in a bar at the bottom: "2 comments in your review",
+   an optional overall message, **Send review** (Ctrl+Enter in the message) and **Discard**.
+   They're kept on the server: close the panel or switch chats and they're still there.
+4. After sending, the chat shows a **Code review** card; its file:line chips open Changes at
+   that line. The agent amends, commits and answers each comment: the reply shows in the
+   thread and as a "Replied on" row in the chat. Resolved threads fold to one line.
+5. On a thread: **Reply** (goes to the agent, which answers there), **Resolve** / **Reopen**.
+   When the agent changes the commented lines, the comment moves with its code, or lands in
+   **Outdated comments** at the end of the file, with the code it was about.
+6. In a helper's chat, the coordinator hears one line ("the user sent 2 review comments to your
+   helper … on greet.py"), not the code.
+
 ## 5. Helpers in parallel
 
 Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,

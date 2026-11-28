@@ -56,7 +56,11 @@ FocusScope {
     }
 
     // ---- line selection (drag in the gutter, or Shift+arrows) ----
-    property int hoverRow: -1
+    // the hovered line: from the gutter's handler while the mouse is over the numbers, else
+    // from the lines' own (two sources, so neither clears what the other just set)
+    property int gutterRow: -1
+    property int codeRow: -1
+    readonly property int hoverRow: gutter.containsMouse || gutter.pressed ? gutterRow : codeRow
     property int cursor: -1
     property int selFrom: -1
     property int selTo: -1
@@ -130,7 +134,7 @@ FocusScope {
     property bool restoring: false
     Connections {
         target: dm
-        function onAboutToReset() { dv.restoring = true; dv.hoverRow = -1; dv.clearSelection() }
+        function onAboutToReset() { dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection() }
         function onRowsChanged() { Qt.callLater(dv.restoreScroll) }
     }
     function saveScroll() {
@@ -302,7 +306,7 @@ FocusScope {
                     ToolTip.text: qsTr("Comment on this line (drag for several)")
                 }
 
-                HoverHandler { onHoveredChanged: if (hovered) dv.hoverRow = rowItem.index; else if (dv.hoverRow === rowItem.index) dv.hoverRow = -1 }
+                HoverHandler { onHoveredChanged: if (hovered) dv.codeRow = rowItem.index; else if (dv.codeRow === rowItem.index) dv.codeRow = -1 }
                 TapHandler {
                     onTapped: { list.forceActiveFocus(); if (rowItem.isLine) dv.cursor = rowItem.index }
                 }
@@ -379,11 +383,11 @@ FocusScope {
         }
         onPositionChanged: (m) => {
             const r = rowAt(m.y)
-            if (!pressed) { dv.hoverRow = r; return }
+            dv.gutterRow = r
+            if (!pressed) return
             if (r >= 0) { dv.selTo = r; lastRow = r }
             autoScroll.dir = m.y < 24 ? -1 : m.y > height - 24 ? 1 : 0
         }
-        onExited: if (!pressed) dv.hoverRow = -1
         onPressed: (m) => {
             const r = rowAt(m.y)
             if (r < 0) { m.accepted = false; return }
