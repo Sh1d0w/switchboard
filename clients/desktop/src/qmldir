@@ -1,1 +1,2 @@
 singleton Ui 1.0 Ui.qml
+singleton CodeState 1.0 CodeState.qml
