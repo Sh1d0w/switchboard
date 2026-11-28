@@ -30,9 +30,17 @@ type ArtifactFilter struct {
 // ArtifactSorts are the orders ListArtifacts knows.
 var ArtifactSorts = []string{"updated", "created", "title", "size"}
 
+// MaxArtifactSize bounds one version's content.
+const MaxArtifactSize = 2 << 20
+
+// maxScan bounds how much of each artifact a search reads.
+const maxScan = 256 << 10
+
 // ListArtifacts returns one page of a project's artifacts matching f, without their
 // content (each has a short snippet instead: where the query matched, or its first line),
-// and how many match in all.
+// and how many match in all. Without a query, filtering, counting, sorting and paging are
+// SQL's; a query is matched here (any case, any script) against the title and the first
+// 256 KB of each artifact.
 func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, int, error) {
 	if f.Sort == "" {
 		f.Sort = "updated"
@@ -43,6 +51,7 @@ func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, i
 	if f.Order != "" && f.Order != "asc" && f.Order != "desc" {
 		return nil, 0, fmt.Errorf("order is asc or desc")
 	}
+	desc := f.Order == "desc" || (f.Order == "" && f.Sort != "title")
 	words := strings.Fields(strings.ToLower(f.Query))
 	if len(words) > 32 {
 		words = words[:32]
@@ -65,43 +74,76 @@ func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, i
 		where = append(where, "a.updated<?")
 		args = append(args, f.UpdatedBefore)
 	}
-	// Without a query only the start of the content is read (for the snippet).
-	content := "substr(v.content,1,2000)"
-	if len(words) > 0 {
-		content = "v.content"
+	cond := strings.Join(where, " AND ")
+	sel := func(content string) string {
+		return `SELECT a.id,a.project_id,a.thread_id,a.kind,a.title,a.version,a.created,a.updated,
+			v.author, length(CAST(v.content AS BLOB)) AS size, ` + content + `,
+			(SELECT COUNT(*) FROM artifact_versions c WHERE c.artifact_id=a.id)
+			FROM artifacts a JOIN artifact_versions v ON v.artifact_id=a.id AND v.version=a.version
+			WHERE ` + cond
 	}
-	rows, err := s.db.Query(`SELECT a.id,a.project_id,a.thread_id,a.kind,a.title,a.version,a.created,a.updated,
-		v.author, length(CAST(v.content AS BLOB)), `+content+`,
-		(SELECT COUNT(*) FROM artifact_versions c WHERE c.artifact_id=a.id)
-		FROM artifacts a JOIN artifact_versions v ON v.artifact_id=a.id AND v.version=a.version
-		WHERE `+strings.Join(where, " AND "), args...)
+	scan := func(rows *sql.Rows) (Artifact, string, error) {
+		var a Artifact
+		var body string
+		err := rows.Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated,
+			&a.Author, &a.Size, &body, &a.Versions)
+		return a, body, err
+	}
+
+	if len(words) == 0 {
+		var total int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM artifacts a WHERE `+cond, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		col := map[string]string{"updated": "a.updated", "created": "a.created", "title": "a.title COLLATE NOCASE", "size": "size"}[f.Sort]
+		dir := "ASC"
+		if desc {
+			dir = "DESC"
+		}
+		limit := -1
+		if f.Limit > 0 {
+			limit = f.Limit
+		}
+		// only the start of the content is read, for the snippet
+		rows, err := s.db.Query(sel("substr(v.content,1,2000)")+` ORDER BY `+col+` `+dir+`, a.id LIMIT ? OFFSET ?`,
+			append(args, limit, max(f.Offset, 0))...)
+		if err != nil {
+			return nil, 0, err
+		}
+		defer rows.Close()
+		var out []Artifact
+		for rows.Next() {
+			a, body, err := scan(rows)
+			if err != nil {
+				return nil, 0, err
+			}
+			a.Snippet = firstLine(body, a.Kind)
+			out = append(out, a)
+		}
+		return out, total, rows.Err()
+	}
+
+	rows, err := s.db.Query(sel(fmt.Sprintf("substr(v.content,1,%d)", maxScan)), args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []Artifact
 	for rows.Next() {
-		var a Artifact
-		var body string
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated,
-			&a.Author, &a.Size, &body, &a.Versions); err != nil {
+		a, body, err := scan(rows)
+		if err != nil {
 			return nil, 0, err
 		}
-		if len(words) > 0 {
-			snip, ok := matchArtifact(a.Title, body, a.Kind, words)
-			if !ok {
-				continue
-			}
-			a.Snippet = snip
-		} else {
-			a.Snippet = firstLine(body, a.Kind)
+		snip, ok := matchArtifact(a.Title, body, a.Kind, words)
+		if !ok {
+			continue
 		}
+		a.Snippet = snip
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, 0, err
 	}
-	desc := f.Order == "desc" || (f.Order == "" && f.Sort != "title")
 	sort.SliceStable(out, func(i, j int) bool {
 		x, y := &out[i], &out[j]
 		var less, equal bool
@@ -117,17 +159,13 @@ func (s *Store) ListArtifacts(projectID string, f ArtifactFilter) ([]Artifact, i
 			less, equal = x.Updated < y.Updated, x.Updated == y.Updated
 		}
 		if equal {
-			return x.ID < y.ID // a stable order across pages
+			return x.ID < y.ID // the order SQL uses too
 		}
 		return less != desc
 	})
 	total := len(out)
 	if f.Offset > 0 {
-		if f.Offset >= len(out) {
-			out = nil
-		} else {
-			out = out[f.Offset:]
-		}
+		out = out[min(f.Offset, len(out)):]
 	}
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[:f.Limit]
@@ -302,18 +340,14 @@ func (s *Store) DeleteArtifacts(projectID string, ids []string) (deleted []Artif
 	if _, err := tx.Exec(`DELETE FROM artifacts WHERE id IN `+in+` AND project_id=?`, scoped...); err != nil {
 		return nil, nil, err
 	}
+	shas := make([]string, 0, len(candidates))
 	for sha := range candidates {
-		var one int
-		if tx.QueryRow(`SELECT 1 FROM blobs WHERE sha=?`, sha).Scan(&one) != nil {
-			continue // not a blob (some other id)
-		}
-		if tx.QueryRow(`SELECT 1 FROM events WHERE payload LIKE ? LIMIT 1`, "%"+sha+"%").Scan(&one) == sql.ErrNoRows &&
-			tx.QueryRow(`SELECT 1 FROM artifact_versions WHERE content LIKE ? LIMIT 1`, "%"+sha+"%").Scan(&one) == sql.ErrNoRows {
-			if _, err := tx.Exec(`DELETE FROM blobs WHERE sha=?`, sha); err != nil {
-				return nil, nil, err
-			}
-			orphanBlobs = append(orphanBlobs, sha)
-		}
+		shas = append(shas, sha)
+	}
+	if orphanBlobs, err = unreferencedBlobs(tx, shas); err != nil { // (also kept: unsent uploads)
+		return nil, nil, err
 	}
 	return deleted, orphanBlobs, tx.Commit()
 }
+
+var errTooBig = fmt.Errorf("an artifact holds at most %d MB; split it, or attach a file instead", MaxArtifactSize>>20)

@@ -29,6 +29,26 @@ func artifactFixture(t *testing.T) (*Engine, *store.Thread, *store.Thread) {
 	return e, chats[0], chats[1]
 }
 
+// turn starts a turn the way the runner does: with the chat's waiting mail (from, kind).
+func turn(t *testing.T, e *Engine, th *store.Thread, from, kind string) {
+	t.Helper()
+	e.st.EndGrant(th.ID) // the previous turn ended
+	if err := e.st.PutMail(&store.Mail{ThreadID: th.ID, FromThread: from, Kind: kind, Body: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	mails, err := e.st.TakeMail(th.ID, 10, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, m := range mails {
+		ids = append(ids, m.ID)
+	}
+	if _, err := e.st.ConfirmMail(th.ID, ids); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func tool(t *testing.T, e *Engine, th *store.Thread, name string, args map[string]any) (string, error) {
 	t.Helper()
 	raw, _ := json.Marshal(args)
@@ -65,6 +85,7 @@ func TestArtifactToolsSearchListAndDelete(t *testing.T) {
 		t.Errorf("paging hint missing:\n%s", out)
 	}
 
+	turn(t, e, mine, "user", "user") // the user asked for it
 	if _, err := tool(t, e, mine, "artifact_delete", map[string]any{"ids": []string{notes.ID}}); err == nil {
 		t.Error("delete without a reason")
 	}
@@ -112,6 +133,7 @@ func TestArtifactToolsStayInTheirProject(t *testing.T) {
 	if _, err := tool(t, e, mine, "artifact_create", map[string]any{"title": "My plan", "kind": "plan", "content": "mine"}); err != nil {
 		t.Fatal(err)
 	}
+	turn(t, e, mine, "user", "user") // even when the user asked
 	other, _, _ := e.st.ListArtifacts(theirs.ProjectID, store.ArtifactFilter{})
 	own, _, _ := e.st.ListArtifacts(mine.ProjectID, store.ArtifactFilter{})
 	id, ownID := other[0].ID, own[0].ID
@@ -166,5 +188,76 @@ func TestDeletingAnArtifactRemovesBlobsOnlyItUsed(t *testing.T) {
 	}
 	if _, err := os.Stat(e.BlobPath(shared.SHA)); err != nil {
 		t.Error("a blob the chat still shows was removed")
+	}
+}
+
+// artifact_delete is for the user's own chats, in a turn in which the user wrote: never for a
+// helper, nor a turn another agent, a helper's report, a schedule or an approval started.
+func TestArtifactDeleteNeedsTheUsersRequest(t *testing.T) {
+	e, mine, _ := artifactFixture(t)
+	mk := func() string {
+		ar := &store.Artifact{ProjectID: mine.ProjectID, ThreadID: mine.ID, Kind: "plan", Title: "p", Content: "x", Author: mine.ID}
+		if err := e.st.CreateArtifact(ar); err != nil {
+			t.Fatal(err)
+		}
+		return ar.ID
+	}
+	del := func(th *store.Thread) error {
+		_, err := tool(t, e, th, "artifact_delete", map[string]any{"ids": []string{mk()}, "reason": "cleanup"})
+		return err
+	}
+	if err := del(mine); !errors.Is(err, errNotAskedToDelete) {
+		t.Errorf("no turn: %v", err)
+	}
+	for _, c := range []struct{ from, kind string }{
+		{"t_other", "agent"}, {"t_helper", "report"}, {"system", "system"}, {"user", "system"}, // an agent, a report, the system, an approval's notice
+	} {
+		turn(t, e, mine, c.from, c.kind)
+		if err := del(mine); !errors.Is(err, errNotAskedToDelete) {
+			t.Errorf("turn from %s/%s: %v", c.from, c.kind, err)
+		}
+	}
+	for _, kind := range []string{"user", "answer"} { // the user's message, or their answer to a question
+		turn(t, e, mine, "user", kind)
+		if err := del(mine); err != nil {
+			t.Errorf("user's %s: %v", kind, err)
+		}
+	}
+	e.st.EndGrant(mine.ID) // the turn ended
+	if err := del(mine); !errors.Is(err, errNotAskedToDelete) {
+		t.Errorf("after the turn: %v", err)
+	}
+	// an agent's turn the user then writes into
+	turn(t, e, mine, "t_other", "agent")
+	if err := e.st.PutMail(&store.Mail{ThreadID: mine.ID, FromThread: "user", Kind: "user", Body: "and delete the old plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.InterjectMail(mine.ID, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := del(mine); err != nil {
+		t.Errorf("the user wrote during the turn: %v", err)
+	}
+
+	// helpers never have it
+	helper := &store.Thread{ProjectID: mine.ProjectID, ParentID: mine.ID, Kind: "sub", Role: "cleaner"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range e.toolsFor(helper) {
+		if d.Name == "artifact_delete" {
+			t.Error("a helper is offered artifact_delete")
+		}
+	}
+	turn(t, e, helper, "user", "user")
+	if err := del(helper); err == nil {
+		t.Error("a helper deleted an artifact")
+	}
+	found := false
+	for _, d := range e.toolsFor(mine) {
+		found = found || d.Name == "artifact_delete"
+	}
+	if !found {
+		t.Error("the main chat lacks artifact_delete")
 	}
 }

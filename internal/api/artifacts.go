@@ -13,8 +13,8 @@ import (
 // permanent; the user's deletes show in no transcript, but every app's lists follow the
 // artifacts_deleted event.
 func (a *API) artifactRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
-	// A bare array, as before; with no parameters, every artifact, newest first. The
-	// number matching (before limit and offset) is in X-Total-Count.
+	// A bare array, as before: newest first, 200 at a time unless limit says otherwise (at
+	// most 1000). The number matching (before limit and offset) is in X-Total-Count.
 	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
 		f, err := artifactFilter(r)
 		if err != nil {
@@ -92,6 +92,9 @@ func artifactFilter(r *http.Request) (store.ArtifactFilter, error) {
 		if err := num(name, dst); err != nil {
 			return f, err
 		}
+	}
+	if limit == 0 {
+		limit = 200
 	}
 	if limit > 1000 {
 		limit = 1000

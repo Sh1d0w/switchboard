@@ -65,7 +65,7 @@ var allTools = []ToolDef{
 			"offset":          map[string]any{"type": "integer", "description": "Skip this many (paging)"}})},
 	{"artifact_search", "Search this project's artifacts by words in their title and content (any case). Returns each match's id, title, kind, dates, link and a snippet around the match. Use it to find an artifact the user refers to; then artifact_read it, and cite it to the user as [Title](artifact:<id>).",
 		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
-	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
+	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, a helper's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
 		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
 	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
@@ -99,6 +99,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			}
 		case "spawn_agent":
 			if e.depth(t) >= e.cfg.MaxDepth {
+				continue
+			}
+		case "artifact_delete": // the user's own chats only, never a helper
+			if t.Kind == "sub" {
 				continue
 			}
 		}

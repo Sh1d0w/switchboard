@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -30,7 +31,8 @@ func ArtifactLink(a *store.Artifact) string {
 // DeleteArtifacts deletes artifacts of one project for good, with all their versions and
 // the attachments only they referred to. All or nothing: an id that isn't this project's
 // deletes nothing. by is "user" or the chat that asked; threadID is the chat whose
-// transcript shows it ("" for the user's own deletes, which no transcript shows).
+// transcript shows it ("" for the user's own deletes: no transcript shows them, and their
+// event isn't kept, so the deleted titles aren't either).
 func (e *Engine) DeleteArtifacts(projectID, threadID, by string, ids []string, reason string) ([]store.Artifact, error) {
 	if len(ids) > maxUserDelete {
 		return nil, fmt.Errorf("at most %d artifacts at a time", maxUserDelete)
@@ -46,7 +48,7 @@ func (e *Engine) DeleteArtifacts(projectID, threadID, by string, ids []string, r
 	}
 	e.Emit(projectID, threadID, "artifacts_deleted", map[string]any{
 		"ids": gone, "titles": titles, "count": len(gone), "reason": reason, "by": by,
-	}, false)
+	}, threadID == "")
 	return deleted, nil
 }
 
@@ -69,16 +71,6 @@ func idsArg(v any) []string {
 
 func agentTime(ms int64) string { return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04 UTC") }
 
-func humanSize(n int64) string {
-	switch {
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	case n >= 1<<10:
-		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", n)
-}
-
 // who names a chat (or the user) for an agent.
 func (e *Engine) who(id string) string {
 	if id == "user" || id == "" {
@@ -97,7 +89,7 @@ func (e *Engine) who(id string) string {
 }
 
 // artifactFilterArgs reads the filters artifact_list and artifact_search share.
-func artifactFilterArgs(a map[string]any, defLimit int) (store.ArtifactFilter, error) {
+func artifactFilterArgs(a map[string]any, defLimit int) store.ArtifactFilter {
 	s := func(k string) string { v, _ := a[k].(string); return strings.TrimSpace(v) }
 	n := func(k string) int { v, _ := a[k].(float64); return int(v) }
 	f := store.ArtifactFilter{Query: s("query"), Sort: s("sort"), Order: s("order"), Limit: n("limit"), Offset: n("offset")}
@@ -116,14 +108,11 @@ func artifactFilterArgs(a map[string]any, defLimit int) (store.ArtifactFilter, e
 	if f.Offset < 0 {
 		f.Offset = 0
 	}
-	return f, nil
+	return f
 }
 
 func (e *Engine) toolArtifactList(t *store.Thread, a map[string]any) (string, error) {
-	f, err := artifactFilterArgs(a, 50)
-	if err != nil {
-		return "", err
-	}
+	f := artifactFilterArgs(a, 50)
 	list, total, err := e.st.ListArtifacts(t.ProjectID, f)
 	if err != nil {
 		return "", err
@@ -148,10 +137,7 @@ func (e *Engine) toolArtifactList(t *store.Thread, a map[string]any) (string, er
 }
 
 func (e *Engine) toolArtifactSearch(t *store.Thread, a map[string]any) (string, error) {
-	f, err := artifactFilterArgs(a, 10)
-	if err != nil {
-		return "", err
-	}
+	f := artifactFilterArgs(a, 10)
 	if f.Query == "" {
 		return "", fmt.Errorf("query is required (artifact_list lists everything)")
 	}
@@ -180,7 +166,18 @@ func (e *Engine) toolArtifactSearch(t *store.Thread, a map[string]any) (string, 
 	return out, nil
 }
 
+// errNotAskedToDelete: artifact_delete is only for a turn in which the user spoke (their
+// message started it or arrived during it, or they answered a question), never for one an
+// agent's message, a helper's report, a schedule or an approval started.
+var errNotAskedToDelete = errors.New("deleting artifacts needs the user's request in this turn; nothing was deleted. Ask the user, or tell them which artifacts could go")
+
 func (e *Engine) toolArtifactDelete(t *store.Thread, a map[string]any) (string, error) {
+	if t.Kind == "sub" { // (not in a helper's tools either)
+		return "", fmt.Errorf("helpers can't delete artifacts; tell the agent that started you which ones could go")
+	}
+	if !e.st.Grant(t.ID).User {
+		return "", errNotAskedToDelete
+	}
 	ids := idsArg(a["ids"])
 	reason, _ := a["reason"].(string)
 	reason = strings.TrimSpace(reason)

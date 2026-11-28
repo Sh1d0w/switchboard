@@ -173,14 +173,17 @@ func TestDeleteArtifactsIsScopedAndAllOrNothing(t *testing.T) {
 func TestDeleteArtifactsReturnsOnlyBlobsNothingElseUses(t *testing.T) {
 	s := openTest(t)
 	sha := func(c string) string { return strings.Repeat(c, 64) }
-	only, shared, inChat := sha("a"), sha("b"), sha("c")
-	for _, x := range []string{only, shared, inChat} {
+	only, shared, inChat, uploaded := sha("a"), sha("b"), sha("c"), sha("d")
+	for _, x := range []string{only, shared, inChat, uploaded} {
 		if err := s.PutBlob(&Blob{SHA: x, Mime: "image/png", Size: 1, Name: "x.png", ProjectID: "p"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	doomed := mkArtifact(t, s, "p", "c", "markdown", "doomed", "![a](blob:"+only+")")
-	s.UpdateArtifact(doomed.ID, 1, "![b](blob:"+shared+") ![c](blob:"+inChat+")", "user", "")
+	s.UpdateArtifact(doomed.ID, 1, "![b](blob:"+shared+") ![c](blob:"+inChat+") ![d](blob:"+uploaded+")", "user", "")
+	if err := s.PutUpload("c", uploaded, "d.png"); err != nil { // waiting in the composer, not sent yet
+		t.Fatal(err)
+	}
 	mkArtifact(t, s, "p", "c", "markdown", "keeper", "uses "+shared)
 	if err := s.AppendEvent(&Event{ProjectID: "p", ThreadID: "c", Type: "media", Payload: []byte(`{"sha":"` + inChat + `"}`)}); err != nil {
 		t.Fatal(err)
@@ -195,9 +198,27 @@ func TestDeleteArtifactsReturnsOnlyBlobsNothingElseUses(t *testing.T) {
 	if _, err := s.Blob(only); err == nil {
 		t.Error("orphan blob row kept")
 	}
-	for _, x := range []string{shared, inChat} {
+	for _, x := range []string{shared, inChat, uploaded} {
 		if _, err := s.Blob(x); err != nil {
 			t.Errorf("blob %s… still used was removed", x[:4])
 		}
+	}
+}
+
+func TestArtifactSizeIsCapped(t *testing.T) {
+	s := openTest(t)
+	big := strings.Repeat("x", MaxArtifactSize+1)
+	if err := s.CreateArtifact(&Artifact{ProjectID: "p", ThreadID: "c", Kind: "markdown", Title: "big", Content: big}); err == nil {
+		t.Error("created an artifact over the cap")
+	}
+	a := mkArtifact(t, s, "p", "c", "markdown", "small", "x")
+	if _, err := s.UpdateArtifact(a.ID, 1, big, "user", ""); err == nil {
+		t.Error("updated an artifact over the cap")
+	}
+	// a search reads only the start of a large one
+	far := strings.Repeat("y", maxScan) + " needle"
+	mkArtifact(t, s, "p", "c", "markdown", "large", far)
+	if got, _, _ := s.ListArtifacts("p", ArtifactFilter{Query: "needle"}); len(got) != 0 {
+		t.Error("search read past the scan cap")
 	}
 }

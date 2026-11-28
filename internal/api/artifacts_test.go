@@ -63,6 +63,16 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 	if rows, _ := list("?q=gateway&sort=title"); names(rows) != "Rollout plan,Spec" {
 		t.Errorf("search: %s", names(rows))
 	}
+	for i := 0; i < 205; i++ { // a page is 200 unless asked otherwise
+		mk("p3", "markdown", fmt.Sprintf("n%d", i), "x")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/projects/p3/artifacts", nil))
+	var page []map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &page)
+	if len(page) != 200 || rec.Header().Get("X-Total-Count") != "205" {
+		t.Errorf("default page: %d rows, total %s", len(page), rec.Header().Get("X-Total-Count"))
+	}
 	if rows, total := list("?kind=markdown&sort=title&order=desc&limit=1"); names(rows) != "Spec" || total != "2" {
 		t.Errorf("kind+sort+limit: %s (total %s)", names(rows), total)
 	}
@@ -100,17 +110,11 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 	if code, out := do(t, h, "POST", "/api/v1/projects/p1/artifacts/delete", "", `{"ids":[`+strings.Join(many, ",")+`]}`); code != 200 || len(out["deleted"].([]any)) != 150 {
 		t.Errorf("bulk delete of 150: %d %v", code, out)
 	}
+	// the user's deletes are announced live but not kept (nor the deleted titles with them)
 	evs, _ := st.Events("p1", "", 0, 0)
-	n := 0
 	for _, ev := range evs {
 		if ev.Type == "artifacts_deleted" {
-			n++
-			if !strings.Contains(string(ev.Payload), `"by":"user"`) || ev.ThreadID != "" {
-				t.Errorf("event %s %s", ev.ThreadID, ev.Payload)
-			}
+			t.Errorf("a user's delete was stored: %s", ev.Payload)
 		}
-	}
-	if n != 3 {
-		t.Errorf("%d artifacts_deleted events, want 3", n)
 	}
 }
