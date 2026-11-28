@@ -38,7 +38,8 @@ row and Projects), `Ctrl+Shift+T`, Project settings → Automations → Open Aut
 
 **Behaviour.** An editor with name, instructions, project (only while new), model (project
 default or a tool-capable model), repositories (all, or a subset; hidden for a single-repo
-project; at least one), Allow push / Allow PR toggles (off by default), the timetable and
+project; at least one, with an All button), Allow push / Allow PR toggles (off by default;
+Allow PR switches Allow push on, Allow push off switches Allow PR off), the timetable and
 time zone, run as (helper under the coordinator / own chat), notify (never / only when it
 needs me / every time) and after the run (archive / keep open). Unsaved changes show a footer
 with Discard and Save; switching away while dirty never discards silently. Save sends
@@ -159,7 +160,7 @@ and next runs, repositories, model, mode, notify, the instructions (plain text, 
 Show all) and "It will run on its own, without you present."; buttons Decline, Review in
 editor, Approve. Resolved cards show "Approved · Open automation" or "Declined". Pause and
 delete show in the chat as system rows with Resume and Restore. The inbox lists "Approve
-automation: <Name>".
+automation: <Name>" with Open in chat and Decline (approving happens on the full card).
 **Accept when** approving saves exactly what the card showed; a change made to the automation
 after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told;
 Review in editor opens the proposal as an unsaved draft and saving it answers the approval
