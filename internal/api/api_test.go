@@ -194,6 +194,20 @@ func TestSkillsAPI(t *testing.T) {
 	if code, _ := do(t, h, "DELETE", base+"/bootstrap", "", ""); code != 400 {
 		t.Errorf("deleting a system skill: %d", code)
 	}
+	// an editor's save over a change made meanwhile: 409
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"one","base_version":""}`); code != 200 {
+		t.Fatalf("new with base: %d", code)
+	}
+	_, s := do(t, h, "GET", base+"/ed", "", "")
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"two","base_version":""}`); code != 409 {
+		t.Errorf("second new: %d", code)
+	}
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"two","base_version":"`+s["version"].(string)+`"}`); code != 200 {
+		t.Errorf("fresh base: %d", code)
+	}
+	if code, _ := do(t, h, "PUT", base+"/ed", "", `{"description":"d","body":"three","base_version":"`+s["version"].(string)+`"}`); code != 409 {
+		t.Errorf("stale base: %d", code)
+	}
 	if code, _ := do(t, h, "GET", base+"/nope", "", ""); code != 404 {
 		t.Errorf("missing skill: %d", code)
 	}

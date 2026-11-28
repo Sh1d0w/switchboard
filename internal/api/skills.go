@@ -11,7 +11,7 @@ import (
 //
 //	GET    /api/v1/projects/{id}/skills          list, without instructions
 //	GET    /api/v1/projects/{id}/skills/{name}   one with its instructions (?source=system|project)
-//	PUT    /api/v1/projects/{id}/skills/{name}   {description, arguments, body}: create or replace the project's
+//	PUT    /api/v1/projects/{id}/skills/{name}   {description, arguments, body, base_version?} or {content}: create or replace the project's
 //	DELETE /api/v1/projects/{id}/skills/{name}   the project's (a system skill it replaced comes back)
 func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error)) {
 	h("GET /api/v1/projects/{id}/skills", func(w http.ResponseWriter, r *http.Request) error {
@@ -45,6 +45,9 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 			Arguments   string `json:"arguments"`
 			Body        string `json:"body"`
 			Content     string `json:"content"` // or the whole file: frontmatter and instructions
+			// the version the editor started from ("" for a new skill): a save over a change made
+			// meanwhile is refused (409); absent, the save replaces whatever is there
+			BaseVersion *string `json:"base_version"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -60,7 +63,7 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 			}
 			sk = *parsed
 		}
-		created, err := a.e.SaveSkill(r.PathValue("id"), "", sk, "")
+		created, err := a.e.SaveSkillAt(r.PathValue("id"), "", sk, "", req.BaseVersion)
 		if err != nil {
 			return err
 		}

@@ -10,6 +10,9 @@ Rectangle {
     property bool pending: false
     property string status: "pending"
     property bool expanded: false
+    property bool seenAll: false // opened once: all of the instructions were shown
+    onExpandedChanged: if (expanded) seenAll = true
+    readonly property bool read: !bodyBox.long || seenAll
     readonly property string verb: meta.exists ? qsTr("The agent wants to change a skill")
                                   : meta.overrides ? qsTr("The agent wants to replace a built-in skill")
                                   : qsTr("The agent wants to add a skill")
@@ -59,6 +62,7 @@ Rectangle {
         // the instructions, folded to a few lines until opened
         Rectangle {
             Layout.fillWidth: true
+            id: bodyBox
             readonly property real full: bodyText.implicitHeight + 20
             readonly property bool long: full > 168
             implicitHeight: card.expanded || !long ? full : 168
@@ -114,13 +118,17 @@ Rectangle {
         RowLayout {
             visible: card.pending
             spacing: 8
-            PrimaryButton { text: qsTr("Save skill"); icon: "check"; onClicked: backend.answer(card.meta.id, "approve") }
+            PrimaryButton { // approving what was read: all of it
+                text: qsTr("Save skill"); icon: "check"
+                enabled: card.read
+                onClicked: backend.answer(card.meta.id, "approve")
+            }
             PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(card.meta.id, "deny") }
             Text {
                 Layout.fillWidth: true
                 Layout.leftMargin: 6
                 textFormat: Text.PlainText
-                text: qsTr("Agents follow skills like your own instructions; read it first.")
+                text: card.read ? qsTr("Agents follow skills like your own instructions.") : qsTr("Read it all first (Read all): agents follow skills like your own instructions.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall
                 wrapMode: Text.Wrap
             }

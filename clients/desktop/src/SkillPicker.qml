@@ -42,7 +42,8 @@ Item {
     // "/que" (only the first word, before any space) is what the list filters by
     readonly property var slash: /^\/([a-z0-9-]*)$/.exec(input.text)
     readonly property string query: slash ? slash[1] : ""
-    readonly property bool shown: slash !== null && input.activeFocus && dismissed !== input.text
+    property bool locked: false // a send is waiting (for uploads): the message is fixed until it goes
+    readonly property bool shown: slash !== null && input.activeFocus && dismissed !== input.text && !locked
     onShownChanged: if (shown) { list.currentIndex = 0; load() }
     onQueryChanged: list.currentIndex = 0
 
@@ -64,6 +65,7 @@ Item {
     }
 
     function complete(s) {
+        if (locked) return
         input.text = "/" + s.name + " "
         input.cursorPosition = input.length
         input.forceActiveFocus()
@@ -89,8 +91,9 @@ Item {
         case Qt.Key_Return:
         case Qt.Key_Enter:
             if (e.modifiers & Qt.ShiftModifier) return false
-            // the name typed in full: Enter sends it, as with any message
-            if (!n || matches[list.currentIndex].name === query) return false
+            // the name typed in full sends it, as with any message; and Enter completes only a
+            // skill whose name matches (one found by its description needs Tab or a click)
+            if (!n || matches[list.currentIndex].name === query || matches[list.currentIndex].name.indexOf(query) < 0) return false
             complete(matches[list.currentIndex])
             e.accepted = true
             return true
@@ -237,7 +240,7 @@ Item {
                 width: parent.width - 32
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: sp.skills.length === 0 ? qsTr("This project has no skills yet. Add them in the Skills panel (Ctrl+B).")
+                text: sp.skills.length === 0 ? qsTr("This project has no skills yet. Add them in the Skills panel (Ctrl+Shift+K).")
                                              : qsTr("No skill “/%1”: sent like this, it's an ordinary message.").arg(sp.query)
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1

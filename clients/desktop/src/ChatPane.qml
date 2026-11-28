@@ -531,6 +531,7 @@ Rectangle {
         id: skillPicker
         input: input
         card: card
+        locked: pane.sendQueued
         anchors.fill: parent
     }
 
