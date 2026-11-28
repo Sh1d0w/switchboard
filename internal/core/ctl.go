@@ -374,8 +374,11 @@ func capTodos(items []todoItem) []todoItem {
 }
 
 // taskReminder follows a helper's task: the user follows a helper's progress through its todos.
-const taskReminder = "[Switchboard] This is your task. Your first action: write your todo list with your todo tool " +
-	"(the user follows your progress there), then work through it, keeping it current. Finish with switchboard_report."
+const taskReminder = "[Switchboard] This is your task. Before anything else, write your todo list with your todo tool " +
+	"(todowrite): the user follows your progress only there, and a helper without one looks stuck. " +
+	"Work through it, keeping exactly one item in_progress and marking each completed the moment it's done. " +
+	"Finish with switchboard_report, which is refused while items are still pending or in_progress: " +
+	"mark finished items completed and dropped ones cancelled first."
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.

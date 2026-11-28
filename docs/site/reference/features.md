@@ -266,6 +266,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** under the message bubble.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
+### TRANS-011 · A helper's files in the main chat
+
+- **Behaviour:** Screenshots and other files a helper attaches also appear in the main chat (the top-level chat it belongs to), under the helper's name: "Screenshots from <helper>" over a grid of pictures (tap for full size) and file cards; the heading opens the helper's chat. The helper is told so and names them in its report; the coordinator points to them.
+- **Acceptance:** a helper's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one helper share a row (live, a step streamed between two files can split them, which a reload merges); the files stay while the main chat refers to them, even after the helper is deleted.
+- **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (with `from`); tools: `attach`.
+- **Desktop:** the main chat's transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`▣ attached … by <helper>`)
 
 ---
 
@@ -273,7 +280,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-001 · The lean coordinator
 
-- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included.
+- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included. Its header says "plans and delegates · base sb/main" where other chats show their branch. Its tools may take up to 300 s each (the agent's MCP timeout), above the longest `wait_for_messages` (240 s).
 - **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete).
 - **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
 - **Desktop:** the project's row in the sidebar opens it.
@@ -282,7 +289,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### HELP-002 · Helper cards
 
 - **Behaviour:** In the parent's chat, each helper is a card: title, role, model, task, state, progress bar and current step from its todo list, "Reported back", a **push allowed** chip when the coordinator passed on your grant, and **Mark done** on hover. Tapping opens the helper.
-- **Acceptance:** cards update live from the helper's events.
+- **Acceptance:** cards update live from the helper's events. A helper can't report while its todo list has items pending or in progress ("Update your todo list first: mark finished items completed and dropped ones cancelled"), so a finished helper's card shows its list ticked off; a helper without a list may report.
 - **API / events / tools:** API: `GET /threads/{id}` (each helper's todos); events: `subagent_started`, `subagent_finished`, `todo_update` (helper's), `status`, `thread`.
 - **Desktop:** cards in the parent's transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`chats` tree)
@@ -844,8 +851,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### BACK-002 · Restore
 
-- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused.
-- **Acceptance:** a restored server shows the same projects, chats and secrets.
+- **Behaviour:** From the CLI (`switchboardd restore`), or from the app's first-run screen, into a new, empty server. Chats come back stopped; a backup from a newer version is refused. The restored server has a new instance id: on a Docker it shares with the original (a test restore), it never stops, removes or reuses the original's containers, and prunes only project images it built itself; its own container of a chat is named `sb-<chat>-<suffix>` when the original's has `sb-<chat>` (and the other way round when the original starts a chat second). The two may run on the same project image tag when their bootstrap is the same (same contents); if the original prunes it, the restored server builds it again when it next needs it.
+- **Acceptance:** a restored server shows the same projects, chats and secrets; started beside the original on one Docker, the original's containers keep running.
 - **Desktop:** first-run screen → Restore from a backup; Settings → Backups on an empty server.
 - **Parity:** Desktop ✅ · Android n/a · sbctl n/a (switchboardd restore)
 

@@ -309,8 +309,7 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 		c := e.conn(rt.machine)
 		return c.online() && (c.isRunning(rt.id) || e.awaitingReport(rt))
 	}
-	state, _ := docker(e.bgCtx, "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
-	return state == "running"
+	return chatRunning(e.bgCtx, rt.id, e.hostLabel(), filepath.Join(e.threadDir(rt.id), "work"))
 }
 
 func (e *Engine) fail(threadID string, err error) {
@@ -428,6 +427,7 @@ type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
+	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -462,7 +462,7 @@ func chatCPUs() string { return strconv.Itoa(min(4, runtime.NumCPU())) }
 
 // containerArgs is the docker run command line of a chat.
 func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
-	args := []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
+	args := []string{"run", "-d", "--pull=never", "--name", firstNonEmpty(paths.Container, containerName(spec.ThreadID)), "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
@@ -690,7 +690,11 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
-	_, _ = docker(ctx, "rm", "-f", containerName(t.ID))
+	// this server's container only, and a name another server's doesn't have (containers.go)
+	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+		return err
+	}
+	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel())
 	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
 		return err
 	}
@@ -734,7 +738,7 @@ func (e *Engine) StopContainer(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
 		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
-		_, _ = docker(context.Background(), "rm", "-f", containerName(threadID))
+		_ = removeChatContainer(context.Background(), threadID, e.hostLabel(), filepath.Join(e.threadDir(threadID), "work"))
 	}
 	e.dropRuntime(threadID)
 	_ = e.st.RequeueMail(threadID)
@@ -1217,10 +1221,10 @@ func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 }
 func WriteChatFiles(spec *ChatSpec, paths ChatPaths) error       { return writeChatFiles(spec, paths) }
 func WriteConfigFiles(dir string, files map[string]string) error { return writeConfigFiles(dir, files) }
-func ContainerName(threadID string) string                       { return containerName(threadID) }
 
-// PruneImages removes a repository's images except keep ("": all of them).
-func PruneImages(repo, keep string) { pruneImages(repo, keep) }
+// PruneImages removes a repository's images except keep ("": all of them), only owner's
+// when it's set.
+func PruneImages(repo, keep, owner string) { pruneImages(repo, keep, owner) }
 
 // Git runs git in dir (no dir: the current one), with a timeout from ctx.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {

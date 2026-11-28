@@ -121,7 +121,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.identity, err = core.HostIdentity(a.DataDir); err != nil {
 		return err
 	}
-	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b")}
+	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b"), Owner: a.hostLabel}
 	if b, err := os.ReadFile(filepath.Join(a.DataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
 		a.id = strings.TrimSpace(string(b))
 	}
@@ -165,7 +165,13 @@ func (a *Agent) session(ctx context.Context) error {
 	if !validID(hello.MachineID) {
 		return fmt.Errorf("bad hello")
 	}
-	if a.machineID() != hello.MachineID {
+	if old := a.machineID(); old != hello.MachineID {
+		if old != "" { // paired anew: the old pairing's containers serve no one now
+			if out, err := core.Docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host=machine:"+old); err == nil && out != "" {
+				_, _ = core.Docker(ctx, append([]string{"rm", "-f"}, strings.Fields(out)...)...)
+				log.Printf("removed the containers of this machine's previous pairing (%s)", old)
+			}
+		}
 		a.mu.Lock()
 		a.id = hello.MachineID
 		a.mu.Unlock()
@@ -325,7 +331,7 @@ func (a *Agent) gc(threads, projects []string) {
 			if kind == "threads" {
 				a.stop(id)
 			} else {
-				core.PruneImages("switchboard/p-"+id, "")
+				core.PruneImages("switchboard/p-"+id, "", a.hostLabel())
 			}
 			if err := core.RemoveTree(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
 				log.Printf("removed the copy of %s %s (no longer needed here)", strings.TrimSuffix(kind, "s"), id)

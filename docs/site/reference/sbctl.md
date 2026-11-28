@@ -1081,7 +1081,7 @@ prefix. Events not listed here aren't printed.
 | `status` | `status →` and the new status |
 | `memory_write` | `✎ memory` with the path and reason |
 | `artifact`, `artifacts_deleted` | `▤ artifact ...`, `▤ deleted N artifact(s) ...` |
-| `media` | `▣ attached` with name, type and size |
+| `media` | `▣ attached` with name, type and size; a helper's file in the main chat adds `by <helper id> (<role>)` |
 | `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. |
 | `approval_resolved` | `✓ approved` or `✗ declined` |
 | `pushed`, `pull_request` | `⇡ pushed BRANCH to REPO URL`, `⇡ pull request #N: URL` (or `merge request` on GitLab) |

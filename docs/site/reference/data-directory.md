@@ -78,7 +78,7 @@ On start, both directories must be real directories owned by the user running Sw
 | `switchboard.db` | Providers and models, projects, secrets, chats, every event (transcripts), the mailbox, to-dos, artifacts and their versions, blob and upload records, Git connections, the inbox, usage, schedules, server settings, the recorded tips of `sb/main` and of each chat's published branch, the memory search index and vectors, machines. Mode `0600`. | Control plane | No | **Yes** |
 | `switchboard.db-wal`, `switchboard.db-shm` | SQLite's log and index for the database. Recent writes may still be in the log. | Control plane | No | **Yes**, with the database |
 | `vault.key` | The AES-256 key for provider keys, project secrets and Git connection secrets. Created on first start, mode `0600`. | Control plane, once | No | **Yes**, with the database (see below) |
-| `instance` | A 16-character id. Containers are labelled with it, so a server only manages its own containers on a shared Docker. | Control plane, once | No | Yes |
+| `instance` | A 16-character id. Containers (`switchboard.host=local@<instance>`) and project images are labelled with it, so a server only stops, removes, reuses or prunes its own on a shared Docker. A restored server gets a new one. | Control plane, once | No | Yes |
 | `machine-id` | One machine id for every chat container on this computer, mounted read-only at `/etc/machine-id`. Tools that license per machine (such as Unity) see one machine instead of one per chat. | Control plane, once | No (read-only) | Yes, if you use per-machine licences |
 | `assets/` | This build's runner and base image sources, one folder per version. A version is never changed once written, and old ones go a week after a newer one takes over. | Control plane | No (read-only mount) | No, written again on start |
 | `blobs/` | Attachments you send, images agents make, and other files in messages, media and artifacts. | Control plane | No | **Yes** |
@@ -242,7 +242,7 @@ The packaged app installs the server as `/usr/bin/switchboardd` and `/usr/bin/sb
 
 Docker keeps a few things of Switchboard's in its own storage. None of them need a backup:
 
-- the base image `switchboard/base:<hash>` and each project's image `switchboard/p-<project id>:<hash>`, rebuilt from the bootstrap script when missing. Older ones are removed after a newer build.
-- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project` and `switchboard.host`.
+- the base image `switchboard/base:<hash>` and each project's image `switchboard/p-<project id>:<hash>`, rebuilt from the bootstrap script when missing. A project image is labelled `switchboard.host` with the server (or machine) that built it, and older ones that server built are removed after a newer build. Project images built before images carried that label are never pruned automatically; once no chat uses them, remove them with `docker rmi` (`docker images 'switchboard/p-*' --filter dangling=false` lists them; the label column is in `docker inspect`).
+- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project` and `switchboard.host` (`local@<instance>` or `machine:<id>`). When another server's (or machine's) container on the same Docker already has that name, the new one is `sb-<chat id>-<8 hex>`. A server stops, removes or reuses only containers with its own `switchboard.host`.
 
 <!-- source: internal/core/images.go:35-65, internal/core/images.go:104-106, internal/core/env.go:96-120, internal/core/runtime.go:121, internal/core/runtime.go:445-449 -->
