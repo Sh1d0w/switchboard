@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"switchboard/internal/store"
 )
 
 // RepoChanges is what a chat committed on its branch in one repository, compared with the
@@ -16,7 +18,6 @@ type RepoChanges struct {
 	Base      string       `json:"base"` // the default branch it is compared with
 	Commits   []string     `json:"commits"`
 	Files     []FileChange `json:"files"`
-	Patch     string       `json:"patch"`
 	Truncated bool         `json:"truncated"`
 	Error     string       `json:"error,omitempty"` // e.g. nothing committed yet
 }
@@ -25,6 +26,7 @@ type FileChange struct {
 	Path    string `json:"path"`
 	Added   int    `json:"added"`   // -1 for binary files
 	Removed int    `json:"removed"` // -1 for binary files
+	Patch   string `json:"patch"`   // this file's part of the diff, from its first hunk
 }
 
 const maxPatch = 512 << 10
@@ -52,19 +54,32 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := []RepoChanges{}
-	for _, r := range p.Repos {
-		base := r.Branch
-		if base == "" && r.URL != "" {
-			base = defaultBranch(e.upstreamPath(p.ID, r.Name))
+	for _, r := range ProjectRepos(p) {
+		// The base is the default branch's commit in the host-only upstream copy, so an
+		// agent moving the mirror's branches can't hide its changes. Without an upstream,
+		// the mirror's default branch is all there is.
+		base, baseSHA := r.Branch, ""
+		if r.URL != "" {
+			up := e.upstreamPath(p.ID, r.Name)
+			if base == "" {
+				base = defaultBranch(up)
+			}
+			if base != "" {
+				baseSHA, _ = git(up, "rev-parse", "-q", "--verify", "refs/heads/"+base+"^{commit}")
+			}
 		}
 		if base != "" && (!branchNameRe.MatchString(base) || strings.Contains(base, "..")) {
 			base = ""
 		}
+		if !shaRe.MatchString(baseSHA) {
+			baseSHA = ""
+		}
 		rc := RepoChanges{Repo: r.Name, Branch: t.Branch, Base: base, Commits: []string{}, Files: []FileChange{}}
+		sep := "SB-" + store.NewID("") // a line an agent can't put into a commit or file
 		res, err := docker(ctx, "run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 			"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
 			"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", e.reposDir(p.ID)+":/sb/repos:ro",
-			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, strconv.Itoa(maxPatch))
+			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep)
 		if err != nil {
 			if strings.Contains(err.Error(), "NO_BRANCH") {
 				rc.Error = "Nothing committed yet."
@@ -74,40 +89,59 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 			out = append(out, rc)
 			continue
 		}
-		parseChanges(res, &rc)
+		parseChanges(res, sep, &rc)
 		out = append(out, rc)
 	}
 	return out, nil
 }
 
-// The script prints three sections (commits, numstat, patch) separated by \x1e lines.
+// The script prints three sections (commits, numstat, patch), each after a line holding
+// the separator. Renames show as a deletion and an addition, so every file has one path.
 const changesScript = `set -e
-repo="$1"; ref="$2"; def="$3"; max="$4"
+repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"
 cd "/sb/repos/$repo.git" 2>/dev/null || { echo NO_BRANCH >&2; exit 3; }
 G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c diff.external="
 $G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo NO_BRANCH >&2; exit 3; }
-[ -n "$def" ] || def=$($G symbolic-ref --short HEAD 2>/dev/null || true)
+other=""
+if [ -n "$basesha" ] && $G cat-file -e "$basesha^{commit}" 2>/dev/null; then other="$basesha"
+else
+  [ -n "$def" ] || def=$($G symbolic-ref --short HEAD 2>/dev/null || true)
+  [ -n "$def" ] && other="refs/heads/$def"
+fi
 base=""
-[ -n "$def" ] && base=$($G merge-base "$ref" "refs/heads/$def" 2>/dev/null || true)
+[ -n "$other" ] && base=$($G merge-base "$ref" "$other" 2>/dev/null || true)
 [ -n "$base" ] || base=$($G hash-object -t tree /dev/null)
-$G log --format='%h %s' -n 50 "$base..$ref" 2>/dev/null || $G log --format='%h %s' -n 50 "$ref"
-printf '\036\n'
-$G diff --no-ext-diff --no-textconv --numstat "$base" "$ref" | head -n 2000
-printf '\036\n'
-$G diff --no-ext-diff --no-textconv --no-color "$base" "$ref" | head -c "$max"`
+D="$G diff --no-ext-diff --no-textconv --no-renames"
+echo "$sep"
+{ $G log --format='%h %s' -n 50 "$base..$ref" 2>/dev/null || $G log --format='%h %s' -n 50 "$ref"; } | cut -c1-200
+echo "$sep"
+$D --numstat "$base" "$ref" | head -n 2000
+echo "$sep"
+$D --no-color "$base" "$ref" | head -c "$max"
+echo
+echo "$sep"`
 
-func parseChanges(out string, rc *RepoChanges) {
-	parts := strings.SplitN(out, "\x1e\n", 3)
-	if len(parts) != 3 {
+// parseChanges reads the script's sections; the separator only counts as a whole line.
+func parseChanges(out, sep string, rc *RepoChanges) {
+	lines := strings.Split(out, "\n")
+	var sections [][]string
+	for _, l := range lines {
+		if l == sep {
+			sections = append(sections, nil)
+		} else if len(sections) > 0 {
+			sections[len(sections)-1] = append(sections[len(sections)-1], l)
+		}
+	}
+	if len(sections) != 4 { // three sections and the end marker
 		rc.Error = "Couldn't read the changes."
 		return
 	}
-	for _, l := range strings.Split(strings.TrimSpace(parts[0]), "\n") {
+	for _, l := range sections[0] {
 		if l != "" {
 			rc.Commits = append(rc.Commits, l)
 		}
 	}
-	for _, l := range strings.Split(strings.TrimSpace(parts[1]), "\n") {
+	for _, l := range sections[1] {
 		f := strings.SplitN(l, "\t", 3)
 		if len(f) != 3 {
 			continue
@@ -119,6 +153,23 @@ func parseChanges(out string, rc *RepoChanges) {
 		}
 		rc.Files = append(rc.Files, FileChange{Path: f[2], Added: a, Removed: d})
 	}
-	rc.Patch = strings.ToValidUTF8(parts[2], "�")
-	rc.Truncated = len(parts[2]) >= maxPatch
+	// The patch lists files in the same order as numstat: section i belongs to file i.
+	patch := strings.Join(sections[2], "\n")
+	rc.Truncated = len(patch) >= maxPatch
+	var parts []string
+	for _, p := range strings.Split("\n"+patch, "\ndiff --git ")[1:] {
+		parts = append(parts, p)
+	}
+	for i := range rc.Files {
+		if i >= len(parts) {
+			break
+		}
+		body := parts[i]
+		if at := strings.Index(body, "\n@@"); at >= 0 {
+			body = body[at+1:]
+		} else {
+			body = "" // binary, or a mode change only
+		}
+		rc.Files[i].Patch = strings.ToValidUTF8(strings.TrimRight(body, "\n"), "\uFFFD")
+	}
 }

@@ -20,15 +20,20 @@ class SwitchboardTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void previewSandboxAllowsOnlyBundledFiles() {
-        QVERIFY(PreviewSandbox::allowed(QUrl("qrc:/preview/mermaid.min.js")));
+    void previewSandboxAllowsOnlyItsOwnPages() {
+        QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/0b6c2d1e")));
+        QVERIFY(PreviewSandbox::allowed(QUrl("sbpreview://page/mermaid.min.js")));
         QVERIFY(PreviewSandbox::allowed(QUrl("data:image/png;base64,AAAA")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("sbpreview://other/x")));
         QVERIFY(!PreviewSandbox::allowed(QUrl("qrc:/Main.qml")));
-        QVERIFY(!PreviewSandbox::allowed(QUrl("qrc:/preview/../Main.qml")));
         QVERIFY(!PreviewSandbox::allowed(QUrl("https://example.com/x.png")));
         QVERIFY(!PreviewSandbox::allowed(QUrl("http://127.0.0.1:7777/api/v1/projects")));
         QVERIFY(!PreviewSandbox::allowed(QUrl("file:///etc/passwd")));
-        QVERIFY(!PreviewSandbox::allowed(QUrl("blob:qrc://x")));
+        QVERIFY(!PreviewSandbox::allowed(QUrl("blob:sbpreview://page/x")));
+        // the policy each page gets: nothing remote, no forms, no frames; only diagrams load a script
+        const QByteArray html = PreviewSandbox::csp("html"), diagram = PreviewSandbox::csp("mermaid");
+        QVERIFY(html.startsWith("default-src 'none'") && html.contains("form-action 'none'") && !html.contains("'self'"));
+        QVERIFY(diagram.contains("script-src 'self'") && !diagram.contains("unsafe-eval"));
     }
 
     void markdownNeverLoadsRemoteImages() {

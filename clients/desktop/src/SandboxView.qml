@@ -1,13 +1,15 @@
 import QtQuick
 import QtWebEngine
 
-// Shows an HTML artifact or a mermaid diagram in the preview sandbox: no network, no local
-// files, no storage, no popups, no permissions; links open in the browser only when clicked.
+// Shows an HTML artifact or a mermaid diagram in the preview sandbox (PreviewSandbox): no
+// network, no local files, no storage, no popups, no permissions. A page can't open
+// anything by itself: a link it navigates to is only offered (linkRequested), and the
+// user decides in the app's own UI.
 WebEngineView {
     id: view
     property string kind: "html"   // html | mermaid
     property string source: ""
-    readonly property url base: "qrc:/preview/page.html"
+    signal linkRequested(string url)
 
     profile: preview.profile
     backgroundColor: kind === "mermaid" ? Ui.bg : "white"
@@ -23,22 +25,19 @@ WebEngineView {
     settings.screenCaptureEnabled: false
     settings.webGLEnabled: false
     settings.navigateOnDropEnabled: false
-
-    // A content security policy as the page's first element: it can only be tightened by
-    // the page, never loosened. The request interceptor enforces the same in C++.
-    readonly property string csp: "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
-        + "script-src 'unsafe-inline' 'unsafe-eval' qrc:; style-src 'unsafe-inline'; img-src data:; font-src data:\">"
+    settings.unknownUrlSchemePolicy: WebEngineSettings.DisallowUnknownUrlSchemes
 
     function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") }
 
     function page() {
         if (kind !== "mermaid")
-            return csp + source
+            return source
         const c = (x) => x.toString()
-        return csp + "<style>html,body{margin:0;background:" + c(Ui.bg) + ";color:" + c(Ui.text) + ";font-family:sans-serif}"
-            + "#d{padding:20px}#d pre{margin:0;text-align:center}#d svg{height:auto}#e{color:" + c(Ui.bad) + ";padding:20px;white-space:pre-wrap;font:13px monospace}</style>"
+        return "<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:" + c(Ui.bg) + ";color:" + c(Ui.text) + ";font-family:sans-serif}"
+            + "#d{padding:20px}#d pre{margin:0;text-align:center}#d svg{height:auto}"
+            + "#e{color:" + c(Ui.bad) + ";padding:20px;white-space:pre-wrap;font:13px monospace}</style>"
             + "<div id=d><pre class=mermaid>" + esc(source) + "</pre></div><div id=e></div>"
-            + "<script src=\"qrc:/preview/mermaid.min.js\"></script><script>"
+            + "<script src=\"/mermaid.min.js\"></script><script>"
             + "mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',themeVariables:{"
             + "darkMode:true,background:'" + c(Ui.bg) + "',primaryColor:'" + c(Ui.surface) + "',primaryTextColor:'" + c(Ui.strong)
             + "',primaryBorderColor:'" + c(Ui.accent) + "',lineColor:'" + c(Ui.muted) + "',textColor:'" + c(Ui.text)
@@ -47,24 +46,25 @@ WebEngineView {
             + "</script>"
     }
 
-    function reload() { loadHtml(page(), base) }
-    onSourceChanged: reload()
-    onKindChanged: reload()
-    Component.onCompleted: reload()
-    Connections { target: theme; function onChanged() { if (view.kind === "mermaid") view.reload() } }
+    property url pageUrl
+    function reload() { pageUrl = preview.page(page(), kind); url = pageUrl }
+    // source and kind are set together on creation: render once
+    onSourceChanged: Qt.callLater(reload)
+    onKindChanged: Qt.callLater(reload)
+    Connections { target: theme; function onChanged() { if (view.kind === "mermaid") Qt.callLater(view.reload) } }
 
     onNavigationRequested: (request) => {
-        const u = request.url.toString()
-        if (request.navigationType !== WebEngineNavigationRequest.LinkClickedNavigation
-                && (u === view.base.toString() || u.startsWith("data:")))
-            return // the page itself (loadHtml)
+        if (request.url.toString() === view.pageUrl.toString() && request.navigationType !== WebEngineNavigationRequest.LinkClickedNavigation)
+            return // the page itself
         request.reject()
-        if (request.navigationType === WebEngineNavigationRequest.LinkClickedNavigation)
-            backend.openLink(request.url.toString()) // http(s) only; anything else is refused
+        const u = request.url.toString()
+        if (/^https?:\/\//.test(u) && request.isMainFrame)
+            view.linkRequested(u)
     }
     onNewWindowRequested: (request) => {
-        if (request.userInitiated)
-            backend.openLink(request.requestedUrl.toString())
+        const u = request.requestedUrl.toString()
+        if (/^https?:\/\//.test(u))
+            view.linkRequested(u)
     }
     onPermissionRequested: (permission) => permission.deny()
     onFileDialogRequested: (request) => { request.accepted = true; request.dialogReject() }

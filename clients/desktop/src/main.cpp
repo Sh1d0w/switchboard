@@ -19,7 +19,8 @@
 #include "translator.h"
 
 int main(int argc, char *argv[]) {
-    QtWebEngineQuick::initialize(); // for sandboxed HTML and diagram previews; must precede the app
+    PreviewSandbox::registerScheme(); // for sandboxed HTML and diagram previews; both must precede the app
+    QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
     app.setApplicationName("switchboard");
     app.setApplicationVersion("0.1.0");

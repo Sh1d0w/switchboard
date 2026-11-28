@@ -20,12 +20,24 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool artifactOpen: backend.artifact.id !== undefined
+    // The side panel. An artifact is open only while it shows there: every way of closing
+    // the panel or leaving the tab closes the artifact too.
     property bool inspectorOpen: false
+    function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
+    function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
     function inspect(tab) {
-        if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) inspectorOpen = false
+        if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
     }
-    onArtifactOpenChanged: if (artifactOpen) { inspector.tab = "artifacts"; inspectorOpen = true }
+    Connections {
+        target: backend
+        function onArtifactChanged() { // opened from the chat or the list
+            if (win.artifactOpen && (!win.inspectorOpen || inspector.tab !== "artifacts")) {
+                inspector.tab = "artifacts"
+                win.inspectorOpen = true
+            }
+        }
+    }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
@@ -47,7 +59,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: projectDlg.openFor(true) }
-    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.inspectorOpen = !win.inspectorOpen }
+    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleInspector() }
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
@@ -93,7 +105,7 @@ ApplicationWindow {
                 onOpenImage: (url) => lightbox.show(url)
                 onEditProject: projectDlg.openFor(true)
                 inspectorOpen: win.inspectorOpen
-                onToggleInspector: win.inspectorOpen = !win.inspectorOpen
+                onToggleInspector: win.toggleInspector()
             }
             Inspector {
                 id: inspector
@@ -101,7 +113,8 @@ ApplicationWindow {
                 Layout.preferredWidth: win.inspectorOpen ? Math.min(560, win.width * 0.4) : 0
                 visible: Layout.preferredWidth > 1
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
-                onClose: { backend.closeArtifact(); win.inspectorOpen = false }
+                onClose: win.closeInspector()
+                onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
             }
         }
 
