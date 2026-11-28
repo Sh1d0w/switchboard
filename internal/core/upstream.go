@@ -63,8 +63,9 @@ func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.R
 var upstreamFetched sync.Map // cache path -> time of last successful fetch
 
 // refreshUpstream fetches the latest commits of every upstream repository (at most once a
-// minute each). Failures are reported but don't stop a chat from starting.
-func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
+// minute each). Failures don't stop a chat from starting: they're a warning in the chat
+// (threadID) that is starting or taking a turn, which may then work from older commits.
+func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project, threadID string) {
 	for _, r := range ProjectRepos(p) {
 		if r.URL == "" {
 			continue
@@ -78,7 +79,7 @@ func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
 		err := e.fetchUpstream(ctx, p, r)
 		l.Unlock()
 		if err != nil {
-			e.Emit(p.ID, "", "warning", map[string]string{"message": "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + err.Error()}, false)
+			e.Emit(p.ID, threadID, "warning", map[string]string{"message": "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + err.Error()}, false)
 			continue
 		}
 		upstreamFetched.Store(cache, time.Now())

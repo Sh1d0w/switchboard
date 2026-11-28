@@ -302,12 +302,29 @@ func TestPushAgainAfterTheRemoteHasTheBranch(t *testing.T) {
 	// Next turn: the upstream copy now has sb/t1 too. Staging it again (for a PR, a re-push
 	// or an approval) must still work even though there is nothing new to send.
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(ctx, p)
+	e.refreshUpstream(ctx, p, th.ID)
 	if _, err := e.Push(ctx, th, "app", ""); err != nil {
 		t.Fatalf("re-push of an already-pushed branch failed: %v", err)
 	}
 	if _, err := e.stageBranch(ctx, p, store.Repo{Name: "app", URL: remote}, th.Branch, "ap_test"); err != nil {
 		t.Fatalf("staging an already-pushed branch failed: %v", err)
+	}
+}
+
+// A remote that can't be reached is a warning in the chat that is starting from it.
+func TestRefreshFailureWarnsTheChat(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
+	e.refreshUpstream(context.Background(), p, th.ID)
+	evs, err := e.st.RecentEvents(th.ID, []string{"warning"}, 1)
+	if err != nil || len(evs) != 1 {
+		t.Fatalf("no warning on the chat: %v %v", evs, err)
+	}
+	if !strings.Contains(string(evs[0].Payload), "Couldn't update app") {
+		t.Errorf("warning: %s", evs[0].Payload)
 	}
 }
 
@@ -322,7 +339,7 @@ func TestExportIgnoresHostileMirrorConfig(t *testing.T) {
 	mustGit(t, other, "commit", "-q", "-m", "Upstream moved")
 	mustGit(t, other, "push", "-q", "origin", "main")
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(context.Background(), p)
+	e.refreshUpstream(context.Background(), p, th.ID)
 	m := e.mirrorPath(p.ID, "app")
 	for _, kv := range [][2]string{
 		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "evil"},

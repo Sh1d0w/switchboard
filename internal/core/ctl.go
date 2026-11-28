@@ -82,7 +82,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) {
 					if p, err := e.st.Project(t0.ProjectID); err == nil {
 						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-						e.refreshUpstream(ctx, p)
+						e.refreshUpstream(ctx, p, rt.id)
 						cancel()
 					}
 					if r.Context().Err() != nil {
@@ -231,11 +231,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			return
 		}
 		if len(mails) > 0 {
-			ids := make([]int64, len(mails))
+			ids, kinds := make([]int64, len(mails)), make([]string, len(mails))
 			for i, m := range mails {
-				ids[i] = m.ID
+				ids[i], kinds[i] = m.ID, m.Kind
 			}
-			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids}, true)
+			// (kinds: the apps say so when it was the user's own message)
+			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
 		}
 		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
 		writeJSON(w, 200, map[string]any{"text": e.interjection(mails), "files": files})

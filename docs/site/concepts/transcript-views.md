@@ -21,19 +21,23 @@ view** when you want to see everything.
 - **Helpers appear as cards** with their role, model, task, state and progress, instead of
   their individual steps.
 - What matters stays visible in full: your messages, the agent's answers, artifact cards,
-  attachments, questions, approvals, pushes and pull requests, memory saves, errors, and
+  attachments, questions, approvals, pushes and pull requests, memory saves, errors, warnings
+  (such as a repository that couldn't be updated, so the chat may work from older commits), and
   "Context compacted" lines.
+- When you write to a busy agent, your message reaches it after its current step: the live
+  line then says **Read your message** until its next step.
 
 ![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
 
-<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/Settings.qml:498-503 -->
+<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/Settings.qml:498-503; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
 
 ## The debug view
 
 Turn on **Settings → Chat → Show every tool call and thought**. Every step then shows on
 its own line, with an icon for its kind (file, search, command, edit, web, Switchboard tool),
 a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a collapsed
-"Thought" line.
+"Thought" line. A message you sent while the agent was busy adds a small line, "Your message
+reached the agent mid-task", when it gets there.
 
 ![The debug view of the same chat: every tool call](../assets/transcript-debug.png)
 
