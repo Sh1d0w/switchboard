@@ -1,0 +1,87 @@
+---
+title: Update the server and app
+description: Update the desktop app, then let it update the server; machines follow on their own, and chats keep running.
+sidebar_position: 12
+tags: [how-to, operations, updates]
+---
+
+# Update the server and app
+
+Everything in Switchboard carries **one version**, from git: `<VERSION>.r<commits>.g<commit>`
+(for example `0.1.0.r57.g1e276b0`), with `.dirty` for a build with uncommitted changes. A
+higher `r` is newer. The app, the server it carries, the control plane and the machines all
+compare this version.
+
+```sh
+make version
+switchboardd version
+```
+
+<!-- source: scripts/version.sh; Makefile:13-14; cmd/switchboardd/main.go:33-36 -->
+
+## 1. Update the app
+
+```sh
+git pull
+make install
+```
+
+This rebuilds the package (the app, plus `switchboardd` and `sbctl` for this computer and
+for servers) and installs it.
+
+## 2. Update the server
+
+When you reconnect, the app compares its version with the server's (`GET /api/v1/whoami`)
+and offers what fits, in the sidebar and in **Settings → Server**:
+
+| You see | Meaning | What happens |
+|---|---|---|
+| **Update the server to this version** | The server is older | The app uploads the server it carries for the server's CPU; the server checks the upload runs there and is that version, swaps it in atomically, and restarts into it. |
+| **Restart the server to update it** | A newer version is already installed on this computer (the package updated it) | The server restarts into the installed binary. |
+| "installed there by a package" | The server's binary is where only root can write | Update the package on the server. |
+| **This app is older than the server** | — | Update the app (`make install`). |
+
+<!-- source: clients/desktop/src/Settings.qml:430-445; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-188 -->
+
+**Chats keep running** across the restart and reconnect. The previous server is kept beside
+the new one as `switchboardd.old`, so you can go back by hand.
+
+Over the API: `PUT /api/v1/server/update/{file}` (the binaries), then
+`POST /api/v1/server/update`; or `POST /api/v1/server/restart`.
+
+<!-- source: internal/api/update.go:99-101,163-188 -->
+
+## 3. Machines follow on their own
+
+A pool machine whose build differs from the control plane's downloads the control plane's
+binary when it reconnects and restarts into it, as long as it has the server's kind of CPU.
+Nothing to do.
+
+<!-- source: internal/machine/update.go:19-70; internal/core/machineapi.go:75-95 -->
+
+## By hand
+
+On a server you set up from the app (or with `setup-host.sh`), the binaries are in
+`~/.local/bin` and the service is a systemd user unit:
+
+```sh
+make server-bundle ARCH=amd64
+scp dist/switchboard-server-linux-amd64.tar.gz box:
+ssh box 'tar xzf switchboard-server-linux-amd64.tar.gz && cd linux-amd64 && ./setup-host.sh server'
+```
+
+The setup script keeps an installed server that's newer than the one you're installing.
+
+For a development server: `git pull && make restart`.
+
+<!-- source: scripts/setup-host.sh:131-142; Makefile -->
+
+## What updates don't touch
+
+- **The base image** is rebuilt only when its Dockerfile changes (its tag is a hash of it);
+  then project images are rebuilt on next use.
+- **The runner** inside containers is mounted from the server, so running chats get the new
+  one when their container next starts.
+- **Your data**: the database migrates itself on start.
+
+<!-- source: internal/core/images.go:31-40; cmd/switchboardd/main.go:69-82; internal/store/store.go (migrations) -->
