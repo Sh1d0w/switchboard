@@ -1009,9 +1009,10 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 	e.wake(t.ID)
 }
 
-// relayToCoordinator keeps the project's main chat in the loop when the user talks to a helper
-// directly: it gets the user's words (never a grant), so it can tell other helpers what affects
-// them and save decisions to memory. The helper's chat shows that it was shared.
+// relayToCoordinator keeps the chat that runs a helper's work in the loop when the user talks
+// to the helper directly: it gets the user's words (never a grant), so it can tell other
+// helpers what affects them and save decisions to memory. The helper's chat shows that it was
+// shared.
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
 	if files > 0 {
@@ -1020,32 +1021,32 @@ func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	e.relayMail(t, "relay", body)
 }
 
-// relayMail puts mail from a helper's chat in the project's coordinator (its top-level
-// orchestrator) and wakes it; the helper's chat shows that it was shared. kind is "relay"
-// (the user's words) or "system" (a summary, e.g. of a code review).
+// relayMail puts mail from a helper's chat in the chat that runs its work, its top-level
+// ancestor (the project's main chat for its helpers, the user's own chat for that chat's), and
+// wakes it; the helper's chat shows that it was shared. A helper of a helper relays to the same
+// top-level chat, and one whose chain of parents is broken to none. kind is "relay" (the
+// user's words) or "system" (a summary, e.g. of a code review).
 func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	if t.ParentID == "" {
 		return
 	}
-	threads, err := e.st.Threads(t.ProjectID)
-	if err != nil {
-		return
-	}
-	for _, c := range threads {
-		if c.Kind != "orchestrator" || c.ParentID != "" || c.ID == t.ID {
-			continue
-		}
-		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
-			log.Printf("relay to coordinator %s: %v", c.ID, err)
+	c := t
+	for i := 0; c.ParentID != ""; i++ {
+		p, err := e.st.Thread(c.ParentID)
+		if err != nil || i >= 10 || p.ProjectID != t.ProjectID {
 			return
 		}
-		e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
-		if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
-			e.setStatus(&c, "idle")
-		}
-		e.wake(c.ID)
+		c = p
+	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
+		log.Printf("relay to %s: %v", c.ID, err)
 		return
 	}
+	e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
+	if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
+		e.setStatus(c, "idle")
+	}
+	e.wake(c.ID)
 }
 
 // wake signals a live runtime and starts the container if needed.

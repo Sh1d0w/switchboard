@@ -148,7 +148,11 @@ push permission), so it can save decisions to memory and tell other helpers what
 them. The helper's chat shows "Shared with the coordinator, so it can keep the other
 helpers in step".
 
-<!-- source: internal/core/runtime.go (relayToCoordinator); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
+The copy goes to the chat that runs the helper's work: the coordinator for its helpers,
+and your own chat for the helpers that chat started (and their helpers), never to the
+coordinator for those.
+
+<!-- source: internal/core/runtime.go (relayToCoordinator, relayMail); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
 
 ### Questions for you
 
