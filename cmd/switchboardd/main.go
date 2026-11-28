@@ -124,6 +124,7 @@ func main() {
 	defer stop()
 	eng.AfterRestore()
 	eng.Restore()
+	go eng.StartWebSearch() // the built-in SearXNG, when it's in use
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunAutomations(ctx)
 	go eng.RunMemoryTidies(ctx)

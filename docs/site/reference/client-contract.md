@@ -449,6 +449,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 | `report` | Reporting back |
 | `ask_user` | Asking you |
 | `attach` | Attaching a file |
+| `web_search` | Searching the web |
 | `push_branch` | Pushing the branch |
 | `open_pull_request` | Opening a pull request |
 | `memory_…` | Using project memory |
@@ -459,7 +460,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 (The tool name is the lower-case letters and underscores after `switchboard_`.) Otherwise, with the same guard (the kind is none of the seven above), a title containing `todo` (any case) → "Updating the plan". Then by kind: `read` → Reading, `edit` → Editing, `delete` → Deleting, `move` → Moving files, `search` → Searching the code, `execute` → Running, `fetch` → Browsing the web, `think` → Thinking; anything else → Working.
 
-**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool or a todo tool. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
+**Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool (except `web_search`) or a todo tool. A `switchboard_web_search` step's subject is the `query` from the event's `input` JSON (found in the text when the JSON was clipped), followed by " · " and the `site` when there is one. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
 
 <!-- source: clients/desktop/src/chatmodel.cpp:155-336; clients/desktop/src/backend.cpp:51-52, 59-71; clients/desktop/src/Settings.qml:483-512 -->
 

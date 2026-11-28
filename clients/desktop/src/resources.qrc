@@ -49,6 +49,7 @@
         <file>OpenRouterConnect.qml</file>
         <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
+        <file>WebSearchPane.qml</file>
         <file>MachineUsage.qml</file>
         <file>UsageMeter.qml</file>
         <file>StepItem.qml</file>

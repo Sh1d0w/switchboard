@@ -78,6 +78,7 @@ var allTools = []ToolDef{
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
 	{"accept", "Make one of your helpers' verified work the project's base (sb/main), which new helpers start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
 		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
+	webSearchDef,
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
@@ -119,6 +120,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			}
 		case "automation_list", "automation_save", "automation_pause", "automation_delete":
 			if !automationToolsFor(t) { // the coordinator and the user's own chats only
+				continue
+			}
+		case "web_search": // off, or a project without network: no tool
+			if !e.webSearchAllowed(t) {
 				continue
 			}
 		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)
@@ -356,6 +361,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "push_branch", "open_pull_request":
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
+
+	case "web_search":
+		return e.webSearchTool(ctx, t, a)
 
 	case "review_reply": // (review.go)
 		return e.reviewReply(t, raw)

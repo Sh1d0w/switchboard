@@ -93,6 +93,8 @@ On start, both directories must be real directories owned by the user running Sw
 | `build/<id>/` | The generated `bootstrap.sh` and `Dockerfile` of the project's last image build. | Control plane | No | No |
 | `tmp/` | Bundles and staging folders while repositories are synced, imported or mirrored. Emptied when the server starts. | Control plane | No | No |
 | `update/` | Binaries the app uploads for a server update. Removed when the update finishes. | Control plane | No | No |
+| `searxng/settings.yml` | The built-in SearXNG's settings, rendered from the template (with its secret key) when the container starts. Mode `0600`. | Control plane | No (read-only mount in the SearXNG container, never in chats) | No, written again |
+| `searxng/settings.template.yml` | Optional: your copy of `internal/core/searxng/settings.yml`, used instead of the built-in template. | You | No | Yes, if you made one |
 
 A `token` file left by older versions is deleted when the server starts.
 
@@ -158,6 +160,7 @@ $XDG_RUNTIME_DIR/switchboard/          -run
 | `s/<chat id>.env` | The `--env-file` for `docker run`: project variables, chat-scope secrets and Switchboard's own variables. | No | Deleted right after `docker run` |
 | `b/<project id>/` | Build-scope secrets, handed to `docker build` as BuildKit secrets. | No | Deleted when the build ends |
 | `bundle/` | Git bundles a throwaway container exports when a branch is pushed. | No | Temporary |
+| `sx/searxng.sock` | The built-in SearXNG's only listener, mode `0600`: the control plane searches through it. | No (mounted only in the SearXNG container) | While it runs |
 
 Nothing here needs a backup. Chats that keep running while the server is stopped reconnect when it starts again.
 
