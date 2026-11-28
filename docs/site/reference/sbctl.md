@@ -127,6 +127,8 @@ sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
+  sbctl memory tidy <project-id> [--wait]
+  sbctl memory revert <project-id> <commit>...
   sbctl skills <project-id> [name]                   list a project's skills, or show one
   sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
   sbctl skill rm <project-id> <name>
@@ -720,6 +722,21 @@ file from `GET /api/v1/projects/{id}/memory/{path}`.
 sbctl memory "$PROJ"
 sbctl memory "$PROJ" "$FILE"   # a path from the list above
 ```
+
+### sbctl memory tidy, sbctl memory revert
+
+<!-- source: cmd/sbctl/main.go:1094-1160, internal/api/memtidy.go -->
+
+```text
+sbctl memory tidy <project-id> [--wait]
+sbctl memory revert <project-id> <commit>...
+```
+
+`memory tidy` starts a [memory tidy](../concepts/memory-hygiene.md) now and prints its chat
+id. With `--wait` it follows the tidy's work and ends with its summary line and the diff of
+what changed; it stops with an error if the tidy fails or is stopped. `memory revert` undoes
+memory commits (a tidy's, from its `memory_tidied` event) with one new commit and prints
+it.
 
 ## Skills
 

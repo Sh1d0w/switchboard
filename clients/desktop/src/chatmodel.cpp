@@ -154,6 +154,32 @@ static QString oneLine(const QString &s, int n) {
 
 // ---- the agent's steps, folded into one row per run (tidy mode) ----
 
+// "Memory tidied: 3 lines removed, 1 added, 1 note added, 1 question for you", worked out by
+// the server from the memory's history (not from what the tidy says it did)
+static QString tidyLine(const QVariantMap &p) {
+    auto n = [&](const char *k) { return p.value(k).toInt(); };
+    QStringList parts;
+    if (n("removed") > 0)
+        parts << (n("removed") == 1 ? ChatModel::tr("1 line removed") : ChatModel::tr("%1 lines removed").arg(n("removed")));
+    if (n("added") > 0)
+        parts << ChatModel::tr("%1 added").arg(n("added"));
+    if (n("notes_added") > 0)
+        parts << (n("notes_added") == 1 ? ChatModel::tr("1 note added") : ChatModel::tr("%1 notes added").arg(n("notes_added")));
+    if (n("notes_changed") > 0)
+        parts << (n("notes_changed") == 1 ? ChatModel::tr("1 note changed") : ChatModel::tr("%1 notes changed").arg(n("notes_changed")));
+    if (n("notes_removed") > 0)
+        parts << (n("notes_removed") == 1 ? ChatModel::tr("1 note deleted") : ChatModel::tr("%1 notes deleted").arg(n("notes_removed")));
+    if (parts.isEmpty() && n("changes") > 0) // edits that kept the line count
+        parts << (n("changes") == 1 ? ChatModel::tr("1 change") : ChatModel::tr("%1 changes").arg(n("changes")));
+    if (p.value("rules_changed").toBool())
+        parts << ChatModel::tr("rules changed");
+    if (n("questions") > 0)
+        parts << (n("questions") == 1 ? ChatModel::tr("1 question for you") : ChatModel::tr("%1 questions for you").arg(n("questions")));
+    if (parts.isEmpty())
+        return ChatModel::tr("Memory tidied: nothing needed changing");
+    return ChatModel::tr("Memory tidied: %1").arg(parts.join(QStringLiteral(", ")));
+}
+
 static QString baseName(const QString &path) {
     const QString p = path.trimmed();
     return p.section('/', -1).isEmpty() ? p : p.section('/', -1);
@@ -462,6 +488,24 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
+        it.meta = {{"icon", "memory"}};
+    } else if (type == "memory_tidied") { // the memory tidy's result: links to its chat, can be undone
+        it.kind = "memoryTidy";
+        it.key = text("after");
+        it.title = tidyLine(p);
+        it.detail = text("diff"); // what changed, as git shows it (the tidy's own report is meta.summary)
+        it.status = p.value("commits").toList().isEmpty() ? "empty" : "done";
+        it.meta = p;
+    } else if (type == "memory_reverted") { // its line shows it was undone
+        const QVariant first = p.value("commits").toList().value(0);
+        for (int r = m_items.size() - 1; r >= 0; --r)
+            if (m_items[r].kind == "memoryTidy" && m_items[r].meta.value("commits").toList().value(0) == first) {
+                m_items[r].status = "reverted";
+                update(r, live);
+                return true;
+            }
+        it.kind = "system";
+        it.title = tr("Memory changes reverted");
         it.meta = {{"icon", "memory"}};
     } else if (type == "skill_saved") {
         it.kind = "system";

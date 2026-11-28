@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -57,11 +58,15 @@ type Engine struct {
 	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
 	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
 
+	tidyRetry sync.Map // project id -> no automatic memory tidy before (memtidy.go)
+	clock     func() time.Time
+
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
 	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
 	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
 	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
 	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
+	bk             backupState    // the backup, check or restore under way (backup.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
