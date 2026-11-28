@@ -20,9 +20,12 @@ Item {
     property real columnWidth: 720
     signal openThread(string id)
     signal openImage(string url)
+    signal markDone(string id, string title)
+    property bool working: false // the chat's agent is running (the newest work row is live)
+    readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
 
     width: ListView.view ? ListView.view.width : columnWidth
-    height: loader.item ? loader.item.implicitHeight + (kind === "tool" ? 2 : 10) : 0
+    height: loader.item ? loader.item.implicitHeight + (kind === "tool" || kind === "work" ? 2 : 10) : 0
 
     readonly property real colW: Math.min(columnWidth, width - 48)
     readonly property real colX: (width - colW) / 2
@@ -42,7 +45,7 @@ Item {
         x: msg.colX
         width: msg.colW
         sourceComponent: ({
-            user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, agent: agentC,
+            user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
             approval: approvalC, git: gitC
         })[msg.kind] || systemC
@@ -272,6 +275,276 @@ Item {
         }
     }
 
+    // ---- the agent's steps, folded (tidy view): live activity, then a one-line summary ----
+    Component {
+        id: workC
+        Item {
+            id: wk
+            readonly property bool live: msg.status !== "done" && msg.isLast && msg.working
+            readonly property var m: msg.meta || {}
+            property double now: Date.now()
+            Timer { running: wk.live; repeat: true; interval: 1000; onTriggered: wk.now = Date.now() }
+            function dur(ms) {
+                const s = Math.max(0, Math.round(ms / 1000))
+                return s < 60 ? qsTr("%1s").arg(s) : qsTr("%1m %2s").arg(Math.floor(s / 60)).arg(s % 60)
+            }
+            readonly property string elapsed: (m.start || 0) > 0 ? dur((live ? now : (m.end || 0)) - m.start) : ""
+            function n(k, one, many) { return (k === 1 ? one : many).arg(k) }
+            readonly property string summary: {
+                const parts = []
+                if (m.read) parts.push(n(m.read, qsTr("read %1 file"), qsTr("read %1 files")))
+                if (m.search) parts.push(n(m.search, qsTr("%1 search"), qsTr("%1 searches")))
+                if (m.execute) parts.push(n(m.execute, qsTr("ran %1 command"), qsTr("ran %1 commands")))
+                if (m.edit) parts.push(n(m.edit, qsTr("edited %1 file"), qsTr("edited %1 files")))
+                if (m.fetch) parts.push(n(m.fetch, qsTr("fetched %1 page"), qsTr("fetched %1 pages")))
+                if (m.other) parts.push(parts.length ? n(m.other, qsTr("%1 more step"), qsTr("%1 more steps")) : n(m.other, qsTr("%1 step"), qsTr("%1 steps")))
+                const timed = (m.start || 0) > 0 && (m.end || 0) - m.start >= 1000
+                if (!parts.length)
+                    return timed ? qsTr("Thought for %1").arg(elapsed) : qsTr("Thought")
+                const s = parts.join(" · ")
+                return s.charAt(0).toUpperCase() + s.slice(1) + (timed ? "  ·  " + elapsed : "")
+            }
+            implicitHeight: 30
+
+            // live: what it is doing now, with a soft sweep underneath
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 4
+                width: parent.width - 8
+                spacing: 9
+                opacity: wk.live ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                Spinner { anchors.verticalCenter: parent.verticalCenter; size: 13; running: wk.live }
+                Text {
+                    id: stageText
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: wk.m.stage || qsTr("Working")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.weight: Font.Medium
+                    SequentialAnimation on opacity {
+                        running: wk.live
+                        loops: Animation.Infinite
+                        NumberAnimation { to: 0.55; duration: 900; easing.type: Easing.InOutSine }
+                        NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    width: Math.max(0, parent.width - stageText.implicitWidth - liveMeta.implicitWidth - 50)
+                    text: wk.m.subject || ""
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.family: Ui.mono
+                    elide: Text.ElideRight
+                }
+                Text {
+                    id: liveMeta
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: (wk.m.steps ? wk.n(wk.m.steps, qsTr("%1 step"), qsTr("%1 steps")) + "  ·  " : "") + wk.elapsed
+                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
+                    font.pixelSize: Ui.fontSmall
+                    font.features: { "tnum": 1 }
+                }
+            }
+            Item { // indeterminate sweep
+                anchors.bottom: parent.bottom
+                x: 4; width: parent.width - 8; height: 1.5
+                clip: true
+                opacity: wk.live ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                Rectangle {
+                    width: parent.width * 0.3; height: parent.height
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0; color: "transparent" }
+                        GradientStop { position: 0.5; color: Ui.accent }
+                        GradientStop { position: 1; color: "transparent" }
+                    }
+                    NumberAnimation on x {
+                        running: wk.live
+                        loops: Animation.Infinite
+                        from: -width; to: wk.width
+                        duration: 1600
+                        easing.type: Easing.InOutQuad
+                    }
+                }
+            }
+
+            // done: one quiet line
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 6
+                spacing: 8
+                opacity: wk.live ? 0 : 1
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 5; height: 5; radius: 2.5
+                    color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: wk.summary
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
+    // ---- a helper the agent started: its state and progress, live; opens its chat ----
+    Component {
+        id: helperC
+        Rectangle {
+            id: hc
+            readonly property var info: (backend.helperRev, backend.helper(msg.meta.thread || ""))
+            readonly property bool busy: info.state === "working"
+            readonly property bool needsYou: info.state === "needs"
+            readonly property real progress: info.total > 0 ? info.done / info.total : 0
+            implicitHeight: hcol.implicitHeight + 24
+            radius: 12
+            color: hHover.hovered ? Ui.raised : Ui.surface
+            border.color: needsYou ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.6)
+                        : busy ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.45) : Ui.line
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+
+            Column {
+                id: hcol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                RowLayout {
+                    width: parent.width
+                    spacing: 9
+                    Rectangle { // avatar
+                        implicitWidth: 26; implicitHeight: 26; radius: 8
+                        color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
+                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "◇"; color: Ui.agent; font.pixelSize: 13; font.bold: true }
+                    }
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Text {
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: hc.info.title || msg.title
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            width: parent.width
+                            textFormat: Text.PlainText
+                            text: qsTr("Helper · %1").arg(msg.meta.role || "") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : "")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                    }
+                    AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
+                }
+                Text { // the task, briefly
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    text: msg.detail
+                    visible: text !== ""
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    lineHeight: 1.1
+                }
+                Column { // progress through its todo list
+                    width: parent.width
+                    spacing: 6
+                    visible: hc.info.total > 0
+                    Rectangle {
+                        width: parent.width; height: 4; radius: 2
+                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.18)
+                        Rectangle {
+                            height: parent.height; radius: 2
+                            width: parent.width * hc.progress
+                            color: hc.progress >= 1 ? Ui.ok : Ui.accent
+                            Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                            Behavior on color { ColorAnimation { duration: Ui.slow } }
+                        }
+                    }
+                    RowLayout {
+                        width: parent.width
+                        spacing: 8
+                        Text {
+                            textFormat: Text.PlainText
+                            text: qsTr("%1 / %2").arg(hc.info.done).arg(hc.info.total)
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            font.features: { "tnum": 1 }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: hc.info.current ? "▸ " + hc.info.current : hc.progress >= 1 ? qsTr("All steps done") : ""
+                            color: hc.info.current ? Ui.text : Ui.ok
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+                Row { // what it is doing this moment
+                    width: parent.width
+                    spacing: 7
+                    visible: hc.busy && (hc.info.stage || "") !== ""
+                    Spinner { anchors.verticalCenter: parent.verticalCenter; size: 11; running: parent.visible }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 20
+                        textFormat: Text.PlainText
+                        text: (hc.info.stage || "") + (hc.info.subject ? "  " + hc.info.subject : "")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        elide: Text.ElideRight
+                    }
+                }
+                Text {
+                    visible: (msg.status === "reported" || msg.status === "done") && !hc.busy
+                    textFormat: Text.PlainText
+                    text: msg.status === "done" ? qsTr("✓ Done · container and files freed") : qsTr("✓ Reported back")
+                    color: Ui.ok
+                    font.pixelSize: Ui.fontSmall
+                }
+            }
+            Row { // actions, on hover
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 10
+                spacing: 14
+                opacity: hHover.hovered ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                Text {
+                    visible: !hc.busy && msg.status !== "done"
+                    textFormat: Text.PlainText
+                    text: qsTr("✓ Mark done")
+                    color: doneHover.hovered ? Ui.ok : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    HoverHandler { id: doneHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: msg.markDone(msg.meta.thread, hc.info.title || msg.title) }
+                }
+                Text { textFormat: Text.PlainText; text: qsTr("Open ›"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+            }
+            HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
+        }
+    }
+
     // ---- agent-to-agent message ----
     Component {
         id: agentC
@@ -292,10 +565,12 @@ Item {
                     Text { textFormat: Text.PlainText; text: "⇄"; color: Ui.agent; font.pixelSize: Ui.fontBody }
                     Text {
                         textFormat: Text.PlainText
-                        text: msg.title + (msg.status === "report" ? qsTr("  · report") : "")
+                        // who wrote to whom, by name
+                        text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
+                              + (msg.status === "report" ? qsTr("  ·  report") : "")
                         color: Ui.agent
                         font.pixelSize: Ui.fontSmall
-                        font.family: Ui.mono
+                        font.weight: Font.Medium
                     }
                 }
                 Text {

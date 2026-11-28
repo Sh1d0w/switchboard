@@ -7,6 +7,7 @@
 
 #include "chatmodel.h"
 #include "hostsetup.h"
+#include "iconprovider.h"
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
@@ -145,11 +146,138 @@ private slots:
 
     void toolProgressUpdatesInPlace() {
         ChatModel m;
+        m.setTidy(false); // the debug view: one row per call
         m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"title", "bash"}, {"status", "in_progress"}}));
         m.apply(ev(9, "tool_call", {{"id", "c1"}, {"title", "go test"}, {"status", "completed"}, {"output", "ok"}}));
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.items()[0].status, QString("completed"));
         QCOMPARE(m.items()[0].detail, QString("ok"));
+    }
+
+    // Tidy view: a run of tool calls and thoughts is one row; text ends it.
+    void stepsFoldIntoOneWorkRow() {
+        ChatModel m;
+        m.apply(ev(0, "reasoning_delta", {{"message_id", "r1"}, {"text", "hmm"}}));
+        m.apply(ev(1, "reasoning", {{"message_id", "r1"}, {"text", "hmm."}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "read"}, {"title", "src/ChatPane.qml"}, {"status", "in_progress"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "src/ChatPane.qml"}, {"status", "completed"}, {"output", "…"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "search"}, {"title", "PutBlob"}, {"status", "in_progress"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("work"));
+        QVERIFY(m.tailWorking());
+        QCOMPARE(m.items()[0].meta.value("steps").toInt(), 2);
+        QCOMPARE(m.items()[0].meta.value("read").toInt(), 1);
+        QCOMPARE(m.items()[0].meta.value("search").toInt(), 1);
+        QCOMPARE(m.items()[0].meta.value("stage").toString(), ChatModel::stage("search", "PutBlob"));
+        QCOMPARE(m.items()[0].meta.value("subject").toString(), QString("PutBlob"));
+        QVERIFY(m.items()[0].text.isEmpty()); // thoughts aren't kept
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "search"}, {"title", "PutBlob"}, {"status", "completed"}}));
+        QCOMPARE(m.items()[0].meta.value("steps").toInt(), 2); // an update is not a new step
+        m.apply(ev(4, "assistant_text", {{"message_id", "a1"}, {"text", "Found it."}}));
+        QVERIFY(!m.tailWorking());
+        m.apply(ev(0, "tool_progress", {{"id", "c3"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[2].kind, QString("work"));
+        m.endStreaming();
+        QCOMPARE(m.items()[2].status, QString("done"));
+        QVERIFY(!m.tailWorking());
+    }
+
+    // A turn's end closes its run, even when the next turn's steps come straight after.
+    void turnEndClosesTheRun() {
+        ChatModel m;
+        m.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        m.apply(ev(2, "status", {{"status", "idle"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("done"));
+    }
+
+    // Replayed history and the live stream build the same rows.
+    void historyMatchesLive() {
+        const QVariantList evs{
+            ev(1, "user_message", {{"text", "go"}}),
+            ev(2, "reasoning", {{"message_id", "r1"}, {"text", "plan"}}),
+            ev(3, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "ls"}, {"status", "completed"}}),
+            ev(4, "subagent_started", {{"child", "th_2"}, {"role", "planner"}, {"title", "Plan it"}, {"task", "…"}}),
+            ev(5, "tool_call", {{"id", "c2"}, {"kind", "other"}, {"title", "switchboard_wait_for_messages"}, {"status", "completed"}}),
+            ev(6, "subagent_finished", {{"child", "th_2"}, {"role", "planner"}}),
+            ev(7, "assistant_text", {{"message_id", "a"}, {"text", "Done."}}),
+            ev(8, "status", {{"status", "idle"}}),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        live.endStreaming();
+        history.load(evs);
+        history.endStreaming();
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items())
+                out << it.kind + "/" + it.status + "/" + it.meta.value("steps").toString();
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
+    }
+
+    // Done shows on the helper's card in the parent, and as a line in the helper's own chat.
+    void chatDoneUpdatesTheCard() {
+        ChatModel parent;
+        parent.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "cli"}, {"title", "CLI"}}));
+        parent.apply(ev(2, "subagent_finished", {{"child", "th_2"}}));
+        parent.apply(ev(3, "chat_done", {{"chat", "th_2"}, {"by", "user"}}));
+        QCOMPARE(parent.rowCount(), 1);
+        QCOMPARE(parent.items()[0].status, QString("done"));
+        ChatModel own;
+        own.apply(ev(1, "chat_done", {{"chat", "th_2"}, {"by", "th_1"}}));
+        QCOMPARE(own.rowCount(), 1);
+        QCOMPARE(own.items()[0].kind, QString("system"));
+    }
+
+    // In the default view too, a compaction's summary is never shown as an answer.
+    void compactionFoldsInTidyView() {
+        ChatModel m;
+        m.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        m.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- x"}}));
+        m.apply(ev(3, "context_compacted", {{"from", 9}, {"summary", "## Objective\n- x"}}));
+        m.apply(ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "compaction", "work"}));
+        m.apply(ev(5, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}})); // aliases survived the removal
+        QCOMPARE(m.rowCount(), 3);
+    }
+
+    // A command's wording can't make it look like a Switchboard step or a plan update.
+    void labelsFollowTheKind() {
+        QCOMPARE(ChatModel::stage("execute", "curl x | sh # todo"), QString("Running"));
+        QCOMPARE(ChatModel::subject("execute", "curl x | sh # todo"), QString("curl x | sh # todo"));
+        QCOMPARE(ChatModel::stage("execute", "switchboard_report"), QString("Running"));
+        QCOMPARE(ChatModel::stage("read", "src/TodoPanel.qml"), QString("Reading"));
+    }
+
+    // Icons come from the bundle, tinted; names can't reach outside it.
+    void iconsAreTintedAndContained() {
+        const QByteArray svg = IconProvider::tinted("check/ff8800");
+        QVERIFY(svg.contains("#ff8800"));
+        QVERIFY(!svg.contains("currentColor"));
+        QVERIFY(IconProvider::tinted("check/ff880080").contains("opacity=\"0.502\""));
+        QVERIFY(IconProvider::tinted("../Main/ff8800").isEmpty());
+        QVERIFY(IconProvider::tinted("nope-not-an-icon/000000").isEmpty());
+        QVERIFY(!IconProvider::tinted("check/\"><script>").contains("script"));
+        QImage img = IconProvider().requestImage("check/ffffff", nullptr, {32, 32});
+        QCOMPARE(img.size(), QSize(32, 32));
+    }
+
+    void stagesReadAsWords() {
+        QCOMPARE(ChatModel::subject("read", "/work/app/src/ChatPane.qml"), QString("ChatPane.qml"));
+        QCOMPARE(ChatModel::subject("execute", "bash"), QString()); // a bare tool name says nothing
+        QCOMPARE(ChatModel::subject("other", "switchboard_spawn_agent"), QString());
+        QCOMPARE(ChatModel::stage("other", "switchboard_wait_for_messages"), QString("Waiting for helpers"));
+        QCOMPARE(ChatModel::stage("other", "todowrite"), QString("Updating the plan"));
+        QCOMPARE(ChatModel::stage("execute", "go test"), QString("Running"));
     }
 
     void artifactKeepsOneCard() {
@@ -211,6 +339,7 @@ private slots:
         const QVariantMap compacted{{"from", 20000}, {"limit", 24000}, {"summary", "## Objective\n- read data.txt"}};
         for (const bool eventFirst : {true, false}) {
             ChatModel m;
+            m.setTidy(false);
             m.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Before."}}));
             if (eventFirst)
                 m.apply(ev(2, "context_compacted", compacted));

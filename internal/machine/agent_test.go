@@ -2,9 +2,21 @@ package machine
 
 import (
 	"testing"
+	"time"
 
 	"switchboard/internal/core"
 )
+
+// Usage queries don't pile up behind a slow one: only the newest waits.
+func TestUsageQueueKeepsNewest(t *testing.T) {
+	a := &Agent{queues: map[string][]core.MachineCommand{"usage": {{ID: "old0", Type: "usage"}}}, seen: map[string]time.Time{}}
+	for _, id := range []string{"u1", "u2", "u3"} { // the queue is busy: its worker takes them
+		a.enqueue(t.Context(), core.MachineCommand{ID: id, Type: "usage", Payload: []byte("{}")})
+	}
+	if q := a.queues["usage"]; len(q) != 1 || q[0].ID != "u3" {
+		t.Fatalf("queue: %+v", q)
+	}
+}
 
 func TestCheckSpec(t *testing.T) {
 	good := func() core.ChatSpec {

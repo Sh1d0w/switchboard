@@ -171,6 +171,11 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
 - Drain stops new chats going to a machine; Remove drains it (its idle chats stop at once)
   and deletes it, revoking its token, once its chats are done; Remove now doesn't wait. Resume
   or Keep undoes either. A removed machine's agent exits and its service stays stopped.
+- Usage: Settings → Machines → ⓘ shows a machine's CPU, memory, swap, disks (the root,
+  Docker's data root and Switchboard's data, once per filesystem), Docker and host facts,
+  live while open (`GET /api/v1/machines/{id}/usage`). Read from /proc and statfs by the
+  machine itself (the `usage` command, which takes no arguments), so nothing a caller sends
+  picks a path.
 - Not yet: branch deletions don't propagate between copies, and a removed machine's project
   copies stay on its disk (`~/.local/share/switchboard-machine`).
 
