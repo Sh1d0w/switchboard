@@ -626,6 +626,13 @@ G() {
     -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c 'safe.directory=*' \
     -c log.showSignature=false -c gpg.program=false "$@" 3>&-
 }
+# submodules: the checked-out submodules (git would run status in each, under its own config,
+# filters and all, which neutralize doesn't reach: they're left out of status, and named)
+submodules() {
+  G ls-files -s 2>/dev/null | awk '$1 == "160000" { sub(/^[^\t]*\t/, ""); print }' | while IFS= read -r x; do
+    if [ -e "$x/.git" ]; then echo "$x"; fi
+  done
+}
 neutralize() {
   export GIT_CONFIG_COUNT=0
   n=0
@@ -663,7 +670,11 @@ files() {
   while IFS= read -r x; do nf=$((nf+1)); if [ $nf -le 200 ]; then out file "$1$x"; fi; done
   if [ $nf -gt 200 ]; then out file "$1and $((nf-200)) more"; fi
 }
-status() { G status --porcelain --untracked-files=all > /tmp/s || return 1; files "$1" < /tmp/s; }
+status() {
+  G status --porcelain --untracked-files=all --ignore-submodules=all > /tmp/s || return 1
+  submodules | while IFS= read -r x; do echo "$x: a submodule, not checked"; done >> /tmp/s
+  files "$1" < /tmp/s
+}
 for d in /work/* /work/.[!.]* /work/..?*; do
   [ -e "$d" ] || [ -L "$d" ] || continue
   name=${d#/work/}

@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -68,7 +71,6 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out := []RepoChanges{}
-	reposDir := e.reposDir(p.ID)
 	if strings.Contains(e.projectDir(p.ID), ":") { // (docker run -v can't name it)
 		return nil, fmt.Errorf("the changes can't be read: Switchboard's data directory %s has a ':' in its path, which Docker can't mount", e.cfg.DataDir)
 	}
@@ -98,20 +100,29 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 			baseSHA = ""
 		}
 		rc := RepoChanges{Repo: r.Name, Branch: t.Branch, Base: base, Commits: []string{}, Files: []FileChange{}}
-		if _, err := os.Lstat(e.mirrorPath(p.ID, r.Name)); err != nil {
+		mirror := e.mirrorPath(p.ID, r.Name)
+		want, err := dirID(mirror)
+		if errors.Is(err, fs.ErrNotExist) {
 			rc.Error = "Nothing committed yet."
 			out = append(out, rc)
 			continue
+		} else if err != nil { // (a link an agent left in its place: never followed)
+			rc.Error = "Couldn't read the changes."
+			out = append(out, rc)
+			continue
 		}
-		// The project's mirrors are mounted by their directory, read-only (a mirror an agent
-		// replaced with a link is refused in the container, where a link can't lead to the
-		// host), and the upstream copies too. The separator, a line an agent can't put into a
+		// Only this repository's mirror is mounted, read-only, and only its upstream copy: a
+		// mirror's alternates or commondir can't lead to another repository's. No container
+		// can change the mirror's directory entry (none mounts the mirrors' parent
+		// read-write), and the container says which directory it got (MOUNT dev:ino), which
+		// must be the one looked at here. The separator, a line an agent can't put into a
 		// commit or file, comes on stdin: nothing in the container can read it from the
 		// command line.
 		args := []string{"--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID), "--read-only",
-			"--memory", "2g", "--tmpfs", "/tmp:rw,size=" + changesTmp + ",mode=1777", "-v", reposDir + ":/sb/repos:ro"} // (/tmp counts as memory)
-		if r.URL != "" && exists(e.upstreamPath(p.ID, r.Name)) {
-			args = append(args, "-v", e.upstreamDir(p.ID)+":/sb/up:ro")
+			"--memory", "2g", "--tmpfs", "/tmp:rw,size=" + changesTmp + ",mode=1777", // (/tmp counts as memory)
+			"-v", mirror + ":/sb/repos/" + r.Name + ".git:ro"}
+		if up := e.upstreamPath(p.ID, r.Name); r.URL != "" && exists(up) {
+			args = append(args, "-v", up+":/sb/up/"+r.Name+".git:ro")
 		}
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
@@ -129,6 +140,12 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 				rc.Error = "Couldn't read the changes."
 				log.Printf("changes of %s in %s: %v", t.ID, r.Name, err)
 			}
+			out = append(out, rc)
+			continue
+		}
+		if first, _, _ := strings.Cut(res, "\n"); first != "MOUNT "+want {
+			rc.Error = "Couldn't read the changes."
+			log.Printf("changes of %s in %s: the container got another directory than the mirror (%q)", t.ID, r.Name, first)
 			out = append(out, rc)
 			continue
 		}
@@ -165,6 +182,7 @@ export ` + gitSafeEnv + ` GIT_OPTIONAL_LOCKS=0 GIT_ATTR_NOSYSTEM=1
 m="/sb/repos/$repo.git"
 [ ! -L "$m" ] || { echo LINKED >&2; exit 3; }
 [ -d "$m/objects" ] && [ ! -L "$m/objects" ] || { echo NO_BRANCH >&2; exit 3; }
+echo "MOUNT $(stat -c %d:%i "$m")"
 ` + plainRef + `
 tip=$(plain "$m" "$ref")
 case "$tip" in NOT_PLAIN) echo NOT_PLAIN >&2; exit 3 ;; "") echo NO_BRANCH >&2; exit 3 ;; esac
@@ -300,23 +318,62 @@ func parseChanges(out, sep string, rc *RepoChanges) {
 		}
 		rc.Files = append(rc.Files, FileChange{Path: f[2], Added: a, Removed: d})
 	}
-	// The patch lists files in the same order as numstat: section i belongs to file i.
+	// Each patch section goes to the file its header names, not by position: a type change
+	// (a file becoming a link or a submodule) is one numstat line but two sections, which
+	// would shift every later file's patch onto the wrong file and drop the last one's.
 	patch := strings.Join(sections[2], "\n")
 	rc.Truncated = len(patch) >= maxPatch
-	var parts []string
+	bodies := map[string]string{}
 	for _, p := range strings.Split("\n"+patch, "\ndiff --git ")[1:] {
-		parts = append(parts, p)
+		hdr, rest, _ := strings.Cut(p, "\n")
+		path, ok := patchPath(hdr)
+		if !ok {
+			continue
+		}
+		body := ""
+		if at := strings.Index("\n"+rest, "\n@@"); at >= 0 {
+			body = rest[at:]
+		} // (else binary, or a mode change only)
+		if body = strings.TrimRight(body, "\n"); body != "" {
+			if bodies[path] != "" {
+				body = bodies[path] + "\n" + body
+			}
+			bodies[path] = body
+		}
 	}
 	for i := range rc.Files {
-		if i >= len(parts) {
-			break
-		}
-		body := parts[i]
-		if at := strings.Index(body, "\n@@"); at >= 0 {
-			body = body[at+1:]
-		} else {
-			body = "" // binary, or a mode change only
-		}
-		rc.Files[i].Patch = strings.ToValidUTF8(strings.TrimRight(body, "\n"), "\uFFFD")
+		rc.Files[i].Patch = strings.ToValidUTF8(bodies[rc.Files[i].Path], "\uFFFD")
 	}
+}
+
+// patchPath is the path a "diff --git" header names, spelled as numstat spells it (quoted,
+// "x\ty", when git quotes it). Without renames both sides name the same path.
+func patchPath(hdr string) (string, bool) {
+	if strings.HasPrefix(hdr, `"a/`) { // "a/x" "b/x"
+		half := (len(hdr) - 1) / 2
+		if len(hdr)%2 == 1 && hdr[half] == ' ' && hdr[:half] == `"a/`+hdr[half+4:] && strings.HasPrefix(hdr[half+1:], `"b/`) {
+			return `"` + hdr[3:half], true
+		}
+		return "", false
+	}
+	if strings.HasPrefix(hdr, "a/") { // a/x b/x
+		n := (len(hdr) - 5) / 2
+		if len(hdr) >= 5 && len(hdr)%2 == 1 && hdr[2+n:5+n] == " b/" && hdr[2:2+n] == hdr[5+n:] {
+			return hdr[2 : 2+n], true
+		}
+	}
+	return "", false
+}
+
+// dirID is a directory's "device:inode", Lstat'd: a link is an error, never followed.
+func dirID(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !fi.IsDir() || !ok {
+		return "", fmt.Errorf("%s isn't a directory", path)
+	}
+	return fmt.Sprintf("%d:%d", st.Dev, st.Ino), nil
 }

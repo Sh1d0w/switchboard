@@ -280,8 +280,8 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 	// mirror's files is taken, the same one Changes shows (plainRef).
 	script := `set -e
 repo="$1"; ref="$2"; shift 2
-[ ! -L "/sb/repos/$repo.git" ] || { echo "LINKED" >&2; exit 3; }
 cd "/sb/repos/$repo.git"
+echo "MOUNT $(stat -c %d:%i .)"
 G="` + gitSafe + `"
 ` + plainRef + `
 tip=$(plain . "$ref")
@@ -294,10 +294,16 @@ if ! $G bundle create /out/branch.bundle --stdin < /tmp/revs 2>/tmp/err; then
   grep -q "empty bundle" /tmp/err && { echo "UPTODATE $tip"; exit 0; }
   cat /tmp/err >&2; exit 1
 fi`
+	// The mirror is mounted on its own (a link in its place is refused here, never followed),
+	// and the container says which directory it got.
+	want, err := dirID(e.mirrorPath(p.ID, r.Name))
+	if err != nil {
+		return "", fmt.Errorf("nothing committed on %s in %s yet; commit first", branch, r.Name)
+	}
 	args := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
 		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1",
-		"-v", e.reposDir(p.ID) + ":/sb/repos:ro", "-v", out + ":/out",
+		"-v", e.mirrorPath(p.ID, r.Name) + ":/sb/repos/" + r.Name + ".git:ro", "-v", out + ":/out", // (only this mirror: its alternates can't reach another's)
 		image, "sh", "-c", script, "sh", r.Name, "refs/heads/" + branch}
 	args = append(args, known...)
 	res, err := docker(ctx, args...)
@@ -311,6 +317,10 @@ fi`
 			return "", fmt.Errorf("%s in %s has no commits the remote doesn't already have", branch, r.Name)
 		}
 		return "", fmt.Errorf("couldn't export %s from %s: %v", branch, r.Name, err)
+	}
+	mount, res, _ := strings.Cut(res, "\n")
+	if mount != "MOUNT "+want {
+		return "", fmt.Errorf("couldn't export %s from %s: the export saw another directory than the mirror", branch, r.Name)
 	}
 	ref := "refs/stage/" + key
 	if tip, ok := strings.CutPrefix(strings.TrimSpace(res), "UPTODATE "); ok {
