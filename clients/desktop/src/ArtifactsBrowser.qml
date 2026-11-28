@@ -35,6 +35,7 @@ Popup {
     property real now: Date.now()
     property int seq: 0                 // replies to older requests are dropped
     readonly property int pageSize: 500
+    property string loadedFor: ""       // the project the rows are of
     property alias searchText: search.text
     readonly property string query: search.text.trim()
     readonly property bool filtered: query !== "" || kind !== ""
@@ -92,13 +93,15 @@ Popup {
         if (!backend.projectId) return
         const s = ++seq
         loading = true
-        let path = "/projects/" + backend.projectId + "/artifacts?limit=" + pageSize
+        const project = backend.projectId
+        let path = "/projects/" + project + "/artifacts?limit=" + pageSize
             + "&sort=" + sortKey + "&order=" + (ascending ? "asc" : "desc")
         if (query) path += "&q=" + encodeURIComponent(query)
         if (kind) path += "&kind=" + kind
         backend.request("GET", path, null, (err, data) => {
-            if (s !== br.seq) return
+            if (s !== br.seq || project !== backend.projectId) return
             br.loading = false
+            br.loadedFor = project
             if (err) { br.error = err; return }
             br.error = ""
             br.sync(data || [])
@@ -107,13 +110,13 @@ Popup {
     }
     // Brings the model to the new list with the fewest changes, so only rows that really
     // come, go or move animate.
-    function sync(list) {
+    function sync(items) {
         const want = {}
-        for (const a of list) want[a.id] = true
+        for (const a of items) want[a.id] = true
         for (let i = rows.count - 1; i >= 0; --i)
             if (!want[rows.get(i).aid]) rows.remove(i)
-        for (let i = 0; i < list.length; ++i) {
-            const a = list[i]
+        for (let i = 0; i < items.length; ++i) {
+            const a = items[i]
             const r = { aid: a.id, title: a.title || qsTr("Untitled"), kind: a.kind || "", snippet: a.snippet || "",
                         thread: a.thread_id || "", author: a.author || "", version: a.version || 1,
                         versions: a.versions || 1, bytes: a.size || 0, created: a.created || 0, updated: a.updated || 0 }
@@ -146,10 +149,12 @@ Popup {
     Connections {
         target: backend
         function onArtifactsChanged() { if (br.opened) soon.restart() } // created, updated or deleted anywhere
-        function onProjectChanged() {
+        function onProjectChanged() { // (also fires when the same project's settings change)
+            if (backend.projectId === br.loadedFor) return
             rows.clear()
             br.loaded = false
             br.selected = ({})
+            br.anchorRow = -1
             if (br.opened) br.reload()
         }
     }
@@ -174,9 +179,16 @@ Popup {
     function clicked(row, modifiers) {
         const id = rows.get(row).aid
         list.currentIndex = row
+        list.forceActiveFocus() // Space, Ctrl+A and Delete act on the list from now on
         if ((modifiers & Qt.ShiftModifier) && anchorRow >= 0 && anchorRow < rows.count) selectRange(anchorRow, row)
         else if ((modifiers & Qt.ControlModifier) || selectedCount > 0) { setSelected(id, !selected[id]); anchorRow = row }
         else openRow(row)
+    }
+    // Rows scrolled out of the list's view are only clipped, not gone: they still sit under
+    // the bar and header above it, so a tap there must not reach them.
+    function inView(item, point) {
+        const y = item.mapToItem(list, point.position.x, point.position.y).y
+        return y >= 0 && y <= list.height
     }
     function openRow(row) {
         if (row < 0 || row >= rows.count) return
@@ -394,7 +406,8 @@ Popup {
                 highlightFollowsCurrentItem: true
                 highlight: Rectangle { color: Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.55); radius: Math.max(Ui.smallRadius, 6) }
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                Keys.onSpacePressed: if (currentIndex >= 0) br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid])
+                activeFocusOnTab: true
+                Keys.onSpacePressed: if (currentIndex >= 0) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorRow = currentIndex }
                 Keys.onReturnPressed: br.openRow(currentIndex)
                 Keys.onDeletePressed: if (br.selectedCount > 0) bulkDelete.clicked()
                 Keys.onPressed: (e) => { if (e.key === Qt.Key_A && (e.modifiers & Qt.ControlModifier)) { br.selectAll(); e.accepted = true } }
@@ -445,7 +458,7 @@ Popup {
                         Behavior on border.color { ColorAnimation { duration: Ui.fast } }
                     }
                     HoverHandler { id: rowHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: br.clicked(row.index, point.modifiers) }
+                    TapHandler { onTapped: if (br.inView(row, point)) br.clicked(row.index, point.modifiers) }
 
                     RowLayout {
                         anchors.fill: parent
@@ -471,9 +484,12 @@ Popup {
                             TapHandler {
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: {
+                                    if (!br.inView(row, point)) return
                                     if ((point.modifiers & Qt.ShiftModifier) && br.anchorRow >= 0) br.selectRange(br.anchorRow, row.index)
                                     else br.setSelected(row.aid, !row.checked)
                                     br.anchorRow = row.index
+                                    list.currentIndex = row.index
+                                    list.forceActiveFocus()
                                 }
                             }
                         }
@@ -568,6 +584,7 @@ Popup {
                             TapHandler {
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 onTapped: {
+                                    if (!br.inView(row, point)) return
                                     if (row.armed) { row.armed = false; br.remove([row.aid]) }
                                     else { row.armed = true; disarm.restart() }
                                 }
