@@ -77,50 +77,49 @@ Item {
                     selectionColor: Ui.selection
                 }
             }
+            // copy the message: shown on hover, beside the bubble
+            HoverHandler { id: userHover }
+            CopyButton {
+                anchors.right: bubble.left
+                anchors.rightMargin: 6
+                anchors.bottom: bubble.bottom
+                anchors.bottomMargin: 2
+                text: msg.text
+                tip: qsTr("Copy message")
+                opacity: userHover.hovered || hovered || copied ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+            }
         }
     }
 
-    // ---- assistant (markdown, streams with a caret) ----
+    // ---- assistant (markdown with code blocks, streams with a caret) ----
     Component {
         id: assistantC
         Item {
-            id: assistantItem
-            implicitHeight: body.implicitHeight + 8
-            // While a reply streams, it is re-typeset a few times a second rather than on
-            // every delta (each render parses and lays out the whole message).
-            readonly property string source: msg.text
-            readonly property bool live: msg.streaming
-            property string shown: msg.text
-            onSourceChanged: live ? (throttle.running || throttle.start()) : (shown = source)
-            onLiveChanged: if (!live) { throttle.stop(); shown = source }
-            Timer { id: throttle; interval: 120; onTriggered: assistantItem.shown = assistantItem.source }
-            TextEdit {
-                id: body
+            implicitHeight: answer.implicitHeight + 8
+            RichMessage {
+                id: answer
                 width: parent.width
-                // re-rendered when the theme changes (theme.accent is part of the binding)
-                text: (theme.accent, markdown.render(assistantItem.shown, Ui.fontBody + 1))
-                textFormat: TextEdit.RichText
-                color: Ui.text
-                font.pixelSize: Ui.fontBody + 1
-                wrapMode: Text.Wrap
-                readOnly: true
-                selectByMouse: true
-                selectionColor: Ui.selection
-                onLinkActivated: (link) => backend.openLink(link)
+                text: msg.text
+                streaming: msg.streaming
             }
-            Rectangle {
-                // the caret sits after the last character, not at the widest line
-                readonly property rect end: body.positionToRectangle(body.length)
-                visible: msg.streaming
-                width: 7; height: 15; radius: 1
-                color: Ui.accent
-                x: body.x + Math.min(end.x + 3, body.width - 8)
-                y: body.y + end.y + Math.max(0, end.height - 15)
-                SequentialAnimation on opacity {
-                    running: msg.streaming; loops: Animation.Infinite
-                    NumberAnimation { to: 0.15; duration: 480 }
-                    NumberAnimation { to: 1; duration: 480 }
-                }
+            // Copy the whole answer (its markdown): shown on hover, in the margin beside its
+            // last line when there is room, so nothing moves.
+            Item {
+                width: parent.width + 40
+                height: parent.height
+                HoverHandler { id: answerHover }
+            }
+            CopyButton {
+                readonly property bool inMargin: msg.colX >= width + 10
+                x: inMargin ? parent.width + 6 : parent.width - width
+                y: parent.height - height - (inMargin ? 10 : 0)
+                text: msg.text
+                tip: qsTr("Copy message")
+                opacity: !msg.streaming && (answerHover.hovered || hovered || copied) ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.fast } }
             }
         }
     }
