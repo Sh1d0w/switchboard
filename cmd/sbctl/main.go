@@ -41,8 +41,10 @@ const usage = `sbctl — Switchboard from the terminal
                          [--network M] [--allow LIST] [--repo name=url]...
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
-  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [message]
-  sbctl send <chat-id> <message> [--wait]            --wait: follow until it and its helpers finish
+  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
+  sbctl send <chat-id> <message> [--wait] [--allow push,pr]
+                                                     --wait: follow until it and its helpers finish
+                                                     --allow: your message permits pushing / opening a PR
   sbctl chats <project-id>                           tree of chats and helpers
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -50,7 +52,7 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
   sbctl artifacts <project-id> | artifact <id>
-  sbctl inbox | answer <inbox-id> <text>
+  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
 `
 
 func main() {
@@ -146,6 +148,7 @@ func run(cmd string, args []string) error {
 		model := fs.String("model", "", "")
 		title := fs.String("title", "", "")
 		wait := fs.Bool("wait", false, "")
+		allow := fs.String("allow", "", "")
 		pos := parse(fs, args[1:])
 		if err := need(pos, 1, "chat new <project-id> [message]"); err != nil {
 			return err
@@ -156,7 +159,8 @@ func run(cmd string, args []string) error {
 		}
 		var t map[string]any
 		since := lastEventID(pos[0])
-		body := map[string]string{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " ")}
+		body := map[string]any{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " "),
+			"grant": map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}}
 		if err := call("POST", "/projects/"+pos[0]+"/threads", body, &t); err != nil {
 			return err
 		}
@@ -168,6 +172,7 @@ func run(cmd string, args []string) error {
 	case "send":
 		fs := flag.NewFlagSet("send", flag.ExitOnError)
 		wait := fs.Bool("wait", false, "")
+		allow := fs.String("allow", "", "")
 		pos := parse(fs, args)
 		if err := need(pos, 2, "send <chat-id> <message> [--wait]"); err != nil {
 			return err
@@ -178,7 +183,8 @@ func run(cmd string, args []string) error {
 		}
 		pid := t["project_id"].(string)
 		since := lastEventID(pid)
-		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]string{"text": strings.Join(pos[1:], " ")}, nil); err != nil {
+		grant := map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}
+		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]any{"text": strings.Join(pos[1:], " "), "grant": grant}, nil); err != nil {
 			return err
 		}
 		if *wait {
@@ -278,6 +284,11 @@ func run(cmd string, args []string) error {
 			fmt.Printf("%v  [%v] %v: %v\n", it["id"], it["kind"], it["thread_id"], it["body"])
 		}
 		return nil
+	case "approve", "deny":
+		if err := need(args, 1, cmd+" <inbox-id>"); err != nil {
+			return err
+		}
+		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": cmd}, nil)
 	case "answer":
 		if err := need(args, 2, "answer <inbox-id> <text>"); err != nil {
 			return err
@@ -580,6 +591,21 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
 	case "media":
 		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
+	case "approval":
+		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
+		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
+	case "approval_resolved":
+		if p["approved"] == true {
+			fmt.Printf("%s   %s✓ approved%s\n", who, green, reset)
+		} else {
+			fmt.Printf("%s   %s✗ declined%s\n", who, red, reset)
+		}
+	case "pushed":
+		fmt.Printf("%s   %s⇡ pushed %s to %s %s%s\n", who, green, s("branch"), s("repo"), s("url"), reset)
+	case "pull_request":
+		fmt.Printf("%s   %s⇡ %s #%v: %s%s\n", who, green, strings.ReplaceAll(s("kind"), "_", " "), p["number"], s("url"), reset)
+	case "warning":
+		fmt.Printf("%s   %swarning: %s%s\n", dim+"project"+reset, amber, s("message"), reset)
 	case "question":
 		fmt.Printf("%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
 	case "error":
