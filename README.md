@@ -17,7 +17,7 @@ projects, chats, keys and memory live, and agents run) and connects to it.
 **The app, on your computer** (Omarchy / Arch):
 
 ```sh
-clients/desktop/bin/install      # builds and installs the package: the app, and switchboardd for running here
+make install     # builds and installs the package: the app, and switchboardd for running here
 ```
 
 **The control plane on a server:** in the app choose **On a server**, enter its SSH address
@@ -30,8 +30,12 @@ the pool are added the same way in Settings → Machines.
 
 By hand instead: `make server-bundle ARCH=amd64` (or arm64), copy
 `dist/switchboard-server-linux-amd64.tar.gz` to the server, unpack it and run
-`./setup-host.sh server`; then `~/.local/bin/sbctl device add <name>` there gives the app's
-token. To run it on your own computer, choose **On this computer**.
+`./setup-host.sh server`; then in the app choose **On a server → I already have one running**
+and enter its address. To run it on your own computer, choose **On this computer**.
+
+There are no accounts or tokens: the server is reached on your tailnet (or LAN) only, and every
+app that reaches it can use and manage it, from any computer or, later, a phone. Agents can't:
+their containers have no network, and their proxy refuses local and tailnet addresses.
 
 The server needs to reach your models: give providers addresses it can reach (a model server
 on another tailnet machine, served on its tailnet address, ideally with an API key).
@@ -44,7 +48,7 @@ Requirements: Go 1.24+, Docker (with buildx), and an OpenAI-compatible model end
 make start      # build and start switchboardd in the background (127.0.0.1:7777)
 make app        # run the desktop app
 make stop       # stop the daemon (chat containers keep running and reconnect)
-make help       # everything else: restart, status, logs, test, smoke, install-app
+make help       # everything else: restart, status, logs, test, smoke, install, version
 ```
 
 The first start builds the base image (about a minute). Then, from another terminal:
@@ -64,14 +68,23 @@ Other computers (and later the phone) connect to the same server over your tailn
 Run `./bin/sbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
 stopping, switching models).
 
+### Updating
+
+Everything carries one version, this commit's (`make version`, e.g. `0.1.0.r57.g1e276b0`): the
+app, the server it carries, the control plane and machines. After `git pull`, `make install`
+updates the app; the app then shows **Update the server to this version** in the sidebar when
+the server is older (Settings → Server): it uploads its server, which checks it, swaps it in
+and restarts, with chats running on. Machines follow the control plane on their own. A server
+on this computer (installed with the app) only needs a restart, which the app offers too.
+
 ### Desktop app (Omarchy)
 
 ```sh
 clients/desktop/bin/build && clients/desktop/build/switchboard   # try it
-clients/desktop/bin/install                                      # install into the app launcher
+make install                                                     # install into the app launcher
 ```
 
-It connects to `http://127.0.0.1:7777` with the token in `~/.local/share/switchboard/token`.
+It connects to `http://127.0.0.1:7777` unless you chose a server (Settings → Server → Change server).
 Press F1 for keyboard shortcuts.
 
 ### Verify everything

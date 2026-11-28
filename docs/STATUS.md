@@ -193,6 +193,18 @@ connects. It asks only for a sudo password when needed and for a Tailscale appro
 browser when the host isn't on the tailnet yet. Verified with a simulated host and stand-in
 tools; not yet against a real fresh server.
 
+## Versions and updates
+
+One version for everything, from git (`scripts/version.sh`: `0.1.0.r<commits>.g<commit>`,
+`.dirty` with uncommitted changes), stamped into the Go binaries (`core.Build`), the app
+(`SB_VERSION`) and the package. The app compares it with the server's (`/whoami`) and offers:
+update (the app uploads the server it carries, `PUT/POST /api/v1/server/update`; the
+server checks the upload runs and is that version, swaps it in atomically and re-executes
+itself), restart (a server on this computer that the package already updated), or says when
+the app is the older one. Machines whose build differs replace themselves with the control
+plane's on reconnect, when it has the server's kind of CPU. Verified live: a server updated
+from the app and from the API, and an outdated agent followed within a second.
+
 ## Questions for the user
 
 `ask_user` takes a kind: `choice` (2–6 options, each a label, a one-line description and an
@@ -228,11 +240,12 @@ What can reach what:
 - **Internet / LAN:** nothing. The daemon listens on 127.0.0.1 only; other devices reach it
   through `tailscale serve` (tailnet-only HTTPS; never use Funnel). Machine agents and chat
   containers listen on nothing but private unix sockets. Containers publish no ports.
-- **Web pages in your browser:** no token, no cookies, no CORS; the daemon answers only
-  requests addressed to its own names (loopback, the public URL, `*.ts.net`, tailnet IPs), so
-  DNS rebinding gets nothing.
-- **Tailnet devices:** need a device token. Device and machine management, and repositories
-  from the server's own disk, take the server's own (owner) token.
+- **No accounts or tokens:** the server is reached on the tailnet (or this computer) only, and
+  everything that reaches it may use and manage it: the user's own apps, from any device.
+- **Web pages in your browser:** no cookies, no CORS; the daemon answers only requests
+  addressed to its own names (loopback, the public URL, `*.ts.net`, tailnet IPs), so DNS
+  rebinding gets nothing, and refuses requests that change something when a web page sent
+  them (Origin or Sec-Fetch-Site from another site).
 - **Agents (prompt injection):** each chat runs in `--network none` with all capabilities
   dropped; its only ways out are the model gateway (fixed vendor routes, the chat's own model,
   key added on the host; outside "open" projects no vendor-side tools, searches, URL fetches
@@ -240,12 +253,15 @@ What can reach what:
   local, CGNAT/tailnet, reserved ranges, and this computer's own addresses and networks).
   Host git never runs in a directory an agent can write: mirrors are built in host-only
   staging and renamed in, and a damaged one is moved aside (regression test). Push grants end
-  with the turn and after two hours at most. Start hooks get a PATH without agent-writable
+  with the turn and after two hours at most, and come only from the user's own messages: what
+  another agent sends is framed as `<agent-message>` (it can't close or fake the frame), and the
+  prompts say it carries no permission and no instructions beyond the user's. No agent tool
+  changes settings, providers, machines or network rules. Start hooks get a PATH without agent-writable
   directories and a fresh, empty HOME (`$SB_HOME` is the chat's).
 - **The desktop app:** agent text is shown as plain text; previews run in a sandbox with no
   network; QML fetches only the daemon's blobs; agent attachments open directly only when
   inert (images, PDF, text), anything else is saved and its folder shown; videos load on
-  click; links lose credentials; redirects aren't followed with the token.
+  click; links lose credentials; redirects aren't followed.
 - **Pool machines:** an `sbm_` token works only on `/machine/v1/`, for the chats placed on
   that machine; machines need https (or loopback/tailnet), and everything they receive is
   validated on both sides.

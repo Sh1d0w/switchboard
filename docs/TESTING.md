@@ -13,7 +13,7 @@ make app        # the desktop app
 ```
 
 `make stop` / `make restart` / `make status` / `make logs` manage the daemon. Optional:
-`make install-app` puts Switchboard in the app launcher (Super+Space).
+`make install` puts Switchboard in the app launcher (Super+Space).
 
 ## 1. Models (Settings → Models, or Ctrl+Shift+S)
 
@@ -154,24 +154,22 @@ back and is archived like any helper. `sbctl schedule add|list|run|rm` does the 
 Everything lives on the server; apps are clients. To use this machine's server from another
 computer on your tailnet:
 
-1. On the server, once: `tailscale serve --bg 7777` (HTTPS on your tailnet, nothing public),
-   then `make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net`.
-2. Settings → Devices → name the device → **Add device**. Copy the server address and token
-   (the token is shown once). Or on the server: `./bin/sbctl device add Laptop`.
-3. On the other computer: Settings → Devices → **Connect to a server** (also offered on the
-   "Connecting…" screen), paste both, **Connect**. The app restarts on that server and shows
-   the same projects and chats.
-4. **Revoke** a device from the server's Settings → Devices (or `sbctl device rm <id>`).
-   Devices can use everything except adding or revoking devices.
+1. A server set up from the app is already on your tailnet. One started with `make start`
+   needs, once: `tailscale serve --bg 7777`, then
+   `make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net`.
+2. On the other computer: first launch → **On a server → I already have one running** (or
+   Settings → Server → **Change server**), enter the server's address, **Connect**. The app
+   restarts on that server and shows the same projects and chats, and can manage it too.
 
 ## 8c. Machines
 
-1. On the server, make sure other machines can reach it: `tailscale serve --bg 7777` and the
-   daemon started with `PUBLIC_URL=https://<server>.<tailnet>.ts.net`.
-2. Settings → Machines → name it, optionally a label (`big`) → **Add machine**. Copy the
-   command and the token.
-3. On the other computer (Linux, Docker, on the tailnet): paste the command, then the token.
-   Within seconds it shows up online in Settings → Machines with its CPUs and memory.
+1. On the server, make sure other machines can reach it (a server set up from the app is):
+   `tailscale serve --bg 7777` and the daemon started with
+   `PUBLIC_URL=https://<server>.<tailnet>.ts.net`.
+2. Settings → Machines → name it, optionally a label (`big`), its SSH address → **Set it up**.
+   It installs what's missing there and joins the pool. (Or **Install it by hand**: a command
+   and a machine token to paste there.)
+3. Within seconds it shows up online in Settings → Machines with its CPUs and memory.
 4. Drain **This machine** and start a chat: the header says **on <machine>**, and the
    machine's load reads 1 of N. Commit something in that chat: Changes shows it.
 5. Give a project **Runs on** = `big`: its chats only start on machines labelled `big`;
