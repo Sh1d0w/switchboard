@@ -33,6 +33,11 @@ func (e *Engine) MachineAPI() http.Handler {
 			}
 			m, err := e.st.MachineByToken(tok)
 			switch {
+			case errors.Is(err, store.ErrNotFound) && e.requireEmpty() == nil:
+				// a new control plane, perhaps about to be restored from a backup that knows
+				// this machine: it waits, rather than take this for being removed
+				http.Error(w, "this control plane is new and doesn't know any machines yet", http.StatusServiceUnavailable)
+				return
 			case errors.Is(err, store.ErrNotFound): // a removed machine's agent stops for good on this
 				http.Error(w, "unknown machine (was it removed from the pool?)", http.StatusUnauthorized)
 				return

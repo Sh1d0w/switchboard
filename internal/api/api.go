@@ -57,6 +57,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return nil
 	})
 	a.updateRoutes(h)
+	a.backupRoutes(h)
 	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "time": time.Now().UTC()})
 		return nil
@@ -394,6 +395,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		return ok(w, a.e.MemoryDelete(r.PathValue("id"), r.PathValue("path")))
 	})
+	a.memoryTidyRoutes(h) // memtidy.go
 	// scheduled runs
 	h("GET /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
 		xs, err := a.e.Schedules(r.PathValue("id"))

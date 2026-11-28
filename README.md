@@ -12,6 +12,7 @@ is brief, the docs have the detail.
 
 Build notes, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
 How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).
+Backups and bringing a lost server back: [`docs/disaster-recovery.md`](docs/disaster-recovery.md).
 [`docs/plan.html`](docs/plan.html) and [`docs/architecture-fable-draft1.md`](docs/architecture-fable-draft1.md)
 are the original planning documents, kept for history.
 
