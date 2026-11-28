@@ -140,6 +140,7 @@ type BackupSettings struct {
 	Keep       int    `json:"keep"`
 	Paused     bool   `json:"paused"`
 	KeyID      string `json:"key_id,omitempty"` // a fingerprint of the key, to tell keys apart
+	KeySaved   bool   `json:"key_saved"`        // the setup was finished (else it's under way)
 }
 
 // BackupView is the settings, what happened last, the job under way and a warning.
@@ -185,7 +186,7 @@ func (e *Engine) Backups() (*BackupView, error) {
 		return v, nil
 	}
 	v.Settings = BackupSettings{Configured: true, Enabled: c.Enabled, Endpoint: c.Endpoint, Region: c.Region, Bucket: c.Bucket, Prefix: c.Prefix,
-		AccessKey: c.AccessKey, PathStyle: c.PathStyle, Daily: c.Daily, Hour: c.Hour, Keep: c.Keep, Paused: c.Paused}
+		AccessKey: c.AccessKey, PathStyle: c.PathStyle, Daily: c.Daily, Hour: c.Hour, Keep: c.Keep, Paused: c.Paused, KeySaved: c.KeySaved}
 	if k, err := backup.ParseKey(c.Key); err == nil {
 		v.Settings.KeyID = fmt.Sprintf("%x", backup.KeyID(k)[:4])
 	}
@@ -232,11 +233,11 @@ type BackupRequest struct {
 
 var ErrKeyRequired = errors.New("changing where backups go needs the current backup key")
 
-// SetBackupDestination saves where backups go after testing it. The first time (or after
-// the key was reset) it makes the recovery key and returns it: the only time it is shown.
-// Changing a destination that has a key needs that key: whoever can reach the server
-// must not be able to send its backups (all its secrets) somewhere else. Backups stay off
-// until EnableBackups.
+// SetBackupDestination saves where backups go after testing it. Until the setup is
+// finished (the user saved the key and turned backups on) it makes a new recovery key and
+// returns it: the only time it is shown. After that, changing the destination needs the
+// key: whoever can reach the server must not be able to send its backups (all its
+// secrets) somewhere else. Backups stay off until EnableBackups.
 func (e *Engine) SetBackupDestination(ctx context.Context, req BackupRequest) (newKey string, err error) {
 	cur, err := e.st.BackupConfig()
 	if err != nil {
@@ -249,7 +250,7 @@ func (e *Engine) SetBackupDestination(ctx context.Context, req BackupRequest) (n
 	if err := dest.Normalize(); err != nil {
 		return "", err
 	}
-	if cur != nil && cur.Key != "" && !sameDestination(cur, dest) && !e.backupKeyMatches(cur, req.CurrentKey) {
+	if cur != nil && cur.KeySaved && !sameDestination(cur, dest) && !e.backupKeyMatches(cur, req.CurrentKey) {
 		return "", ErrKeyRequired
 	}
 	cl, err := backup.NewClient(dest)
@@ -268,7 +269,7 @@ func (e *Engine) SetBackupDestination(ctx context.Context, req BackupRequest) (n
 	c.Endpoint, c.Region, c.Bucket, c.Prefix, c.AccessKey, c.SecretKey, c.PathStyle =
 		dest.Endpoint, dest.Region, dest.Bucket, dest.Prefix, dest.AccessKey, dest.SecretKey, dest.PathStyle
 	applySchedule(c, req)
-	if c.Key == "" {
+	if !c.KeySaved { // (a setup left unfinished gets a new key: the old one was never kept)
 		k := backup.NewKey()
 		if req.Key != "" {
 			if k, err = backup.ParseKey(req.Key); err != nil {
@@ -339,7 +340,11 @@ func (e *Engine) EnableBackups(on bool) error {
 	if c == nil {
 		return errors.New("set up backups first")
 	}
+	if on && c.Key == "" {
+		return errors.New("set up backups first")
+	}
 	c.Enabled = on
+	c.KeySaved = c.KeySaved || on
 	c.Paused = false
 	if err := e.st.PutBackupConfig(c); err != nil {
 		return err
@@ -361,7 +366,7 @@ func (e *Engine) ForgetBackups(currentKey string) error {
 	if err != nil || c == nil {
 		return err
 	}
-	if !e.backupKeyMatches(c, currentKey) {
+	if c.KeySaved && !e.backupKeyMatches(c, currentKey) {
 		return errors.New("forgetting the backup settings needs the current backup key")
 	}
 	log.Printf("backups: settings removed")
