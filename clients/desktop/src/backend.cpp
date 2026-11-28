@@ -749,15 +749,26 @@ void Backend::rebuildTree() {
                                 {"count", active.size()}, {"expanded", expanded}, {"unread", main.value("unread")}});
         if (!expanded)
             continue;
+        // what deleting a chat takes with it: its helpers (theirs too), and a workspace that
+        // may hold unsaved work (kept as unsaved, or not checked and freed yet)
+        std::function<int(const QString &)> helpers = [&](const QString &id) {
+            int n = 0;
+            for (const auto &k : kids.value(id))
+                n += 1 + helpers(k.value("id").toString());
+            return n;
+        };
         auto agentRow = [&](const QVariantMap &c, const char *type) {
             const QString id = c.value("id").toString();
+            const QString disk = c.value("disk").toString();
+            const bool unsaved = disk == "kept" || (!c.value("machine_id").toString().isEmpty() && disk != "freed");
             QString title = c.value("title").toString();
             if (title.isEmpty())
                 title = c.value("role").toString();
             // Archived rows have their own keys: moving to the archive is a remove + insert.
             return QVariantMap{{"key", (qstrcmp(type, "archived") == 0 ? "x:" : "t:") + id}, {"rowType", type}, {"projectId", pid}, {"threadId", id}, {"title", title},
                                {"agentState", stateOf(c, attention.value(id))}, {"depth", c.value("depth")}, {"unread", c.value("unread")},
-                               {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")}};
+                               {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
+                               {"helpers", helpers(id)}, {"unsaved", unsaved}};
         };
         for (const auto &c : active)
             rows.append(agentRow(c, "agent"));
@@ -823,6 +834,24 @@ void Backend::deleteThread(const QString &threadId) {
     call("DELETE", "/threads/" + threadId, {}, [this](const QString &err, const QVariant &) {
         emit toast(err.isEmpty() ? tr("Chat deleted") : err);
     });
+}
+
+void Backend::deleteArchived(const QString &projectId, int olderThanDays) {
+    call("POST", "/projects/" + projectId + "/archive/delete", QVariantMap{{"older_than_days", olderThanDays}},
+         [this](const QString &err, const QVariant &res) {
+             if (!err.isEmpty()) {
+                 emit toast(err);
+                 return;
+             }
+             const QVariantMap r = res.toMap();
+             const int deleted = r.value("deleted").toList().size();
+             const QVariantList skipped = r.value("skipped").toList();
+             QString msg = deleted == 0 ? tr("No archived chats to delete") : deleted == 1 ? tr("Deleting 1 archived chat") : tr("Deleting %1 archived chats").arg(deleted);
+             if (!skipped.isEmpty())
+                 msg += " · " + (skipped.size() == 1 ? tr("1 kept: %1").arg(skipped.first().toMap().value("reason").toString())
+                                                     : tr("%1 kept (working, or not archived)").arg(skipped.size()));
+             emit toast(msg);
+         });
 }
 
 void Backend::deleteProject(const QString &projectId) {
