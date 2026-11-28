@@ -1,6 +1,7 @@
 #include "chatmodel.h"
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -246,9 +247,13 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
 static QString searchQuery(const QString &input) {
     const QJsonObject o = QJsonDocument::fromJson(input.toUtf8()).object();
     QString q = o.value("query").toString();
-    if (q.isEmpty()) { // clipped JSON: find the query in the text
+    if (q.isEmpty()) { // clipped JSON: find the query in the text, and decode its escapes
         static const QRegularExpression re(QStringLiteral(R"re("query"\s*:\s*"((?:[^"\\]|\\.)*))re"));
-        q = re.match(input).captured(1);
+        QString raw = re.match(input).captured(1);
+        if (raw.endsWith('\\') && !raw.endsWith(QLatin1String("\\\\")))
+            raw.chop(1); // (cut inside an escape)
+        const QJsonArray a = QJsonDocument::fromJson(QStringLiteral("[\"%1\"]").arg(raw).toUtf8()).array();
+        q = a.isEmpty() ? raw : a.first().toString();
     }
     q = q.simplified();
     const QString site = o.value("site").toString().simplified();

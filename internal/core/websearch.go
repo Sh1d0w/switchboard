@@ -204,17 +204,18 @@ func (e *Engine) SetWebSearch(s WebSearchSettings) error {
 		// the stored password or token was given for another address or sign-in
 		return fmt.Errorf("enter the password or token again: the address or sign-in changed")
 	}
-	for k, v := range map[string]string{webModeKey: s.Mode, webURLKey: s.URL, webAuthKey: s.AuthKind, webUserKey: s.AuthUser, webProxyKey: strings.Join(proxies, ", ")} {
-		if err := e.st.SetSetting(k, v); err != nil {
-			return err
-		}
-	}
+	// the secret first: a search meanwhile never sends the old token to a new address
 	if s.AuthKind == "none" {
 		if err := e.st.SetSealedSetting(webSecretKey, ""); err != nil {
 			return err
 		}
 	} else if s.Secret != "" {
 		if err := e.st.SetSealedSetting(webSecretKey, s.Secret); err != nil {
+			return err
+		}
+	}
+	for k, v := range map[string]string{webModeKey: s.Mode, webURLKey: s.URL, webAuthKey: s.AuthKind, webUserKey: s.AuthUser, webProxyKey: strings.Join(proxies, ", ")} {
+		if err := e.st.SetSetting(k, v); err != nil {
 			return err
 		}
 	}
@@ -228,7 +229,11 @@ func (e *Engine) SetWebSearch(s WebSearchSettings) error {
 		w.sx.stateMu.Lock()
 		w.sx.failErr = nil // a change is worth a new try
 		w.sx.stateMu.Unlock()
-		e.kickSearxng(false)
+		run := e.kickSearxng()
+		go func() { // (a start already under way may have used the old settings)
+			<-run.done
+			e.kickSearxng()
+		}()
 	}
 	return nil
 }
@@ -961,13 +966,13 @@ func (e *Engine) webBackend(ctx context.Context, q webQuery) (*webResults, error
 		}
 		return r, err
 	}
-	if !down.unreachable { // it answered: restarting wouldn't help
+	if !down.unreachable || e.searxngHealthy(ctx) { // it answers: restarting wouldn't help
 		w.sx.setErr(err)
 		return nil, err
 	}
-	// nothing answers: start it (a first search, or after a reboot), or recreate it if it
-	// passes health checks but not searches; one start for everyone waiting
-	run := e.kickSearxng(e.searxngHealthy(ctx))
+	// nothing answers: start it (a first search, or after a reboot; a hung one fails its
+	// health check and is replaced); one start for everyone waiting
+	run := e.kickSearxng()
 	select {
 	case <-run.done:
 		if run.err != nil {

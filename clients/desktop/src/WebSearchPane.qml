@@ -23,14 +23,22 @@ ColumnLayout {
     readonly property bool custom: mode === "custom"
     readonly property bool busyState: st.state === "starting" || acting
 
-    function load() {
+    property bool loading: false
+    // load: the status and the saved settings into the form (on opening); refresh: only the
+    // status (polling never touches what's being typed)
+    function load() { fetch(true) }
+    function refresh() { fetch(false) }
+    function fetch(fill) {
+        if (loading && !fill) return
+        loading = true
         backend.request("GET", "/websearch", null, (e, r) => {
+            pane.loading = false
             if (e) { pane.err = e; return }
-            pane.apply(r)
+            pane.st = r || {}
+            if (fill) pane.fill()
         })
     }
-    function apply(r) {
-        st = r || {}
+    function fill() {
         mode = st.mode || "builtin"
         authKind = st.auth_kind || "none"
         url.text = st.url || ""
@@ -41,11 +49,16 @@ ColumnLayout {
     function save(m) {
         saving = true
         err = ""
-        const body = { mode: m, url: url.text.trim(), auth_kind: authKind, auth_user: authUser.text.trim(), auth_secret: secret.text, proxy: proxy.text.trim() }
+        // only the custom form sends what's typed; the other modes keep the saved sign-in
+        const body = m === "custom"
+            ? { mode: m, url: url.text.trim(), auth_kind: authKind, auth_user: authUser.text.trim(), auth_secret: secret.text, proxy: st.proxy || "" }
+            : { mode: m, url: st.url || "", auth_kind: st.auth_kind || "none", auth_user: st.auth_user || "", auth_secret: "",
+                proxy: m === "builtin" ? proxy.text.trim() : (st.proxy || "") }
         backend.request("PUT", "/websearch", body, (e, r) => {
             pane.saving = false
-            if (e) { pane.err = e; return }
-            pane.apply(r)
+            if (e) { pane.err = e; if (m !== "custom") pane.mode = pane.st.mode || "builtin"; return }
+            pane.st = r
+            pane.fill()
             backend.toast(m === "off" ? qsTr("Web search is off") : m === "custom" ? qsTr("Agents search with your SearXNG") : qsTr("Agents search with the built-in SearXNG"))
         })
     }
@@ -59,8 +72,8 @@ ColumnLayout {
         err = ""
         backend.request("POST", "/websearch/restart", { update: update }, (e, r) => {
             pane.acting = false
-            if (e) { pane.err = e; pane.load(); return }
-            pane.apply(r)
+            if (e) { pane.err = e; pane.refresh(); return }
+            pane.st = r
             backend.toast(update ? qsTr("SearXNG %1 is running").arg(r.pinned_version || "") : qsTr("SearXNG restarted"))
         })
     }
@@ -73,7 +86,7 @@ ColumnLayout {
         backend.request("POST", "/websearch/test", { query: q, category: ["general", "it", "science", "news"][testCat.currentIndex], limit: 6 }, (e, r) => {
             pane.searching = false
             if (e) { pane.err = e } else { pane.found = r }
-            pane.load() // a first search starts the instance
+            pane.refresh() // a first search starts the instance
         })
     }
     function stateText() {
@@ -98,7 +111,7 @@ ColumnLayout {
         interval: 2000
         repeat: true
         running: pane.visible && (pane.st.state === "starting" || pane.searching)
-        onTriggered: pane.load()
+        onTriggered: pane.refresh()
     }
     onVisibleChanged: if (visible) load()
 
@@ -284,7 +297,7 @@ ColumnLayout {
                     icon: "rotate-ccw"
                     tip: pane.builtin ? qsTr("Restart (and apply changed settings)") : qsTr("Check again")
                     enabled: !pane.busyState
-                    onClicked: pane.builtin ? pane.restart(false) : pane.load()
+                    onClicked: pane.builtin ? pane.restart(false) : pane.refresh()
                 }
             }
             RowLayout { // the last error

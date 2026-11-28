@@ -77,7 +77,6 @@ type searxng struct {
 	run       *startRun // the start under way (kickSearxng)
 	failedAt  time.Time // the last start that failed, and why
 	failErr   error
-	recreated time.Time
 }
 
 // startRun is one start of the instance that searches wait for.
@@ -86,10 +85,10 @@ type startRun struct {
 	err  error
 }
 
-// kickSearxng starts (or recreates) the built-in instance in the background, once for all
-// the searches that find it down. A start that failed isn't tried again for a minute, and
-// it's recreated at most every two minutes (a query can't keep it restarting).
-func (e *Engine) kickSearxng(recreate bool) *startRun {
+// kickSearxng makes sure the built-in instance runs (starting it, or replacing one that
+// fails its health check) in the background, once for all the searches that find it down.
+// A start that failed isn't tried again for a minute.
+func (e *Engine) kickSearxng() *startRun {
 	s := &e.web.sx
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
@@ -101,18 +100,12 @@ func (e *Engine) kickSearxng(recreate bool) *startRun {
 		close(r.done)
 		return r
 	}
-	if recreate && time.Since(s.recreated) < 2*time.Minute {
-		recreate = false
-	}
-	if recreate {
-		s.recreated = time.Now()
-	}
 	r := &startRun{done: make(chan struct{})}
 	s.run = r
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 		defer cancel()
-		err := e.ensureSearxng(ctx, recreate, false)
+		err := e.ensureSearxng(ctx, false, false)
 		s.stateMu.Lock()
 		s.run, s.failErr = nil, err
 		if err != nil {
@@ -223,22 +216,22 @@ func (e *Engine) searxngContainer(ctx context.Context) string {
 }
 
 type sxContainer struct {
-	exists, running bool
-	hash, image     string
-	health          string
+	exists, running       bool
+	hash, image, instance string
+	health                string
 }
 
 func inspectSearxng(ctx context.Context, name string) sxContainer {
 	out, err := docker(ctx, "inspect", "-f",
-		`{{.State.Running}}|{{index .Config.Labels "switchboard.searxng.config"}}|{{.Config.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}`, name)
+		`{{.State.Running}}|{{index .Config.Labels "switchboard.searxng.config"}}|{{.Config.Image}}|{{index .Config.Labels "switchboard.instance"}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}`, name)
 	if err != nil {
 		return sxContainer{}
 	}
-	p := strings.SplitN(strings.TrimSpace(out), "|", 4)
-	if len(p) < 4 {
+	p := strings.SplitN(strings.TrimSpace(out), "|", 5)
+	if len(p) < 5 {
 		return sxContainer{}
 	}
-	return sxContainer{exists: true, running: p[0] == "true", hash: p[1], image: p[2], health: p[3]}
+	return sxContainer{exists: true, running: p[0] == "true", hash: p[1], image: p[2], instance: p[3], health: p[4]}
 }
 
 // ensureSearxng makes sure the built-in instance runs with the current image and settings,
@@ -256,13 +249,17 @@ func (e *Engine) ensureSearxng(ctx context.Context, recreate, pull bool) error {
 		s.stateMu.Unlock()
 	}()
 	err := e.ensureSearxngLocked(ctx, recreate, pull)
-	s.setErr(err)
+	if !errors.Is(err, errNotBuiltin) { // (not an error of the instance)
+		s.setErr(err)
+	}
 	return err
 }
 
+var errNotBuiltin = errors.New("web search doesn't use the built-in SearXNG")
+
 func (e *Engine) ensureSearxngLocked(ctx context.Context, recreate, pull bool) error {
 	if e.webMode() != webBuiltin { // (switched while this waited for the lock)
-		return errors.New("web search doesn't use the built-in SearXNG")
+		return errNotBuiltin
 	}
 	settings, err := e.searxngSettings()
 	if err != nil {
@@ -272,6 +269,9 @@ func (e *Engine) ensureSearxngLocked(ctx context.Context, recreate, pull bool) e
 	hash := hex.EncodeToString(sum[:])[:16]
 	name := e.searxngContainer(ctx)
 	c := inspectSearxng(ctx, name)
+	if c.exists && c.instance != e.instance {
+		return fmt.Errorf("the container %s belongs to another Switchboard server", name)
+	}
 	if c.exists && !recreate && !pull && c.hash == hash {
 		if c.running && e.searxngHealthy(ctx) {
 			return nil
@@ -298,6 +298,9 @@ func (e *Engine) ensureSearxngLocked(ctx context.Context, recreate, pull bool) e
 		cancel()
 		if err != nil {
 			return fmt.Errorf("couldn't download SearXNG: %v", err)
+		}
+		if e.webMode() != webBuiltin { // (switched off during the download)
+			return errNotBuiltin
 		}
 	}
 	if c.exists {
@@ -428,16 +431,16 @@ func fetchSearxngConfig(ctx context.Context, c *http.Client, base string, auth f
 
 // stopSearxng removes the built-in instance (web search off, or the user's own instance).
 func (e *Engine) stopSearxng(ctx context.Context) {
+	s := &e.web.sx
+	s.mu.Lock() // (after a download under way: it checks the mode again when done)
+	defer s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	s := &e.web.sx
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if e.webMode() == webBuiltin { // (switched back while this waited for the lock)
 		return
 	}
 	name := e.searxngContainer(ctx)
-	if c := inspectSearxng(ctx, name); c.exists {
+	if c := inspectSearxng(ctx, name); c.exists && c.instance == e.instance {
 		if _, err := docker(ctx, "rm", "-fv", name); err != nil {
 			log.Printf("web search: %v", err)
 		}
