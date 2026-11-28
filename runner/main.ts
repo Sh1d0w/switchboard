@@ -336,13 +336,12 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
   await flush();
   await fetchUpstream();
   // The user's attachments land in /work first; images also go to a model that can see.
-  text += await saveFiles(files);
+  const images = new Map<string, Buffer>();
+  text += await saveFiles(files, images);
   const prompt: any[] = [{ type: "text", text }];
   for (const f of files) {
-    if (!f.image) continue;
-    try {
-      prompt.push({ type: "image", mimeType: f.mime, data: fs.readFileSync(f.path).toString("base64"), uri: `file://${f.path}` });
-    } catch {}
+    const data = f.image ? images.get(f.sha) : undefined;
+    if (data) prompt.push({ type: "image", mimeType: f.mime, data: data.toString("base64"), uri: `file://${f.path}` });
   }
   // While the prompt runs, keep polling for control commands (cancel / restart / reload).
   const ac = new AbortController();
@@ -395,6 +394,9 @@ async function main() {
     await sleep(1000);
   }
   const problems = await prepareWorkspace();
+  // files the user sent before, for a fresh workspace (after a move, or a cleanup)
+  const missing = (await saveFiles(hello.files ?? [])).trim();
+  if (missing) problems.push(missing);
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
   await runStartHook();
   await startAgent(hello.session_id ?? "", hello.brief ?? "");

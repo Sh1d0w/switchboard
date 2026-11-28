@@ -1,7 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -9,7 +13,13 @@ import (
 	"switchboard/internal/store"
 )
 
-var testPNG = append([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), make([]byte, 64)...)
+var testPNG = pngOf(40, 30)
+
+func pngOf(w, h int) []byte {
+	var b bytes.Buffer
+	_ = png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h)))
+	return b.Bytes()
+}
 
 // The runner gets the files of the messages that start a turn: paths in the text, the files
 // to write, and images shown to the model only when it can see.
@@ -34,6 +44,7 @@ func TestPromptCarriesAttachments(t *testing.T) {
 		doc, _ := e.UploadAttachment(th.ID, "notes.txt", []byte("hello"))
 		img.Name = "shot.png" // as the client sends it
 		_ = e.st.PutMail(&store.Mail{ThreadID: th.ID, FromThread: "user", Kind: "user", Body: "look", Attachments: []store.Attachment{*img, *doc}})
+		_ = e.st.MarkSent(th.ID, []string{img.SHA, doc.SHA}) // as PostUserMessage does
 
 		rt := &threadRT{id: th.ID, ch: make(chan struct{})}
 		h := e.ctlHandler(rt)
@@ -50,8 +61,8 @@ func TestPromptCarriesAttachments(t *testing.T) {
 		if vision && cmd.Files[0].Mime != "image/png" {
 			t.Errorf("image mime %q", cmd.Files[0].Mime)
 		}
-		if !strings.HasPrefix(cmd.Text, "look\n\n[The user attached") || !strings.Contains(cmd.Text, imgPath+" (image/png, ") ||
-			!strings.Contains(cmd.Text, "/notes.txt (text/plain, 5 bytes)") || strings.Contains(cmd.Text, "shown to you") != vision {
+		if !strings.HasPrefix(cmd.Text, "look\n\n[The user attached") || !strings.Contains(cmd.Text, fmt.Sprintf("%q (image/png, ", imgPath)) ||
+			!strings.Contains(cmd.Text, `/notes.txt" (text/plain, 5 bytes)`) || strings.Contains(cmd.Text, "shown to you") != vision {
 			t.Errorf("vision=%v: text %q", vision, cmd.Text)
 		}
 

@@ -90,6 +90,19 @@ func TestUserMessageWithAttachments(t *testing.T) {
 	if !a.st.SentAttachment(th.ID, sha) || a.st.SentAttachment("other", sha) {
 		t.Error("the chat (and only it) may fetch what it was sent")
 	}
+
+	// a file removed in the composer is gone from the server at once
+	_, key := upload(t, a, th.ID, "id_ed25519", []byte("-----BEGIN OPENSSH PRIVATE KEY-----"))
+	ksha := key["sha"].(string)
+	if code, out := do(t, h, "DELETE", "/api/v1/threads/"+th.ID+"/attachments/"+ksha, "", ""); code != 200 {
+		t.Fatalf("delete: %d %v", code, out)
+	}
+	if _, err := os.Stat(a.e.BlobPath(ksha)); !os.IsNotExist(err) {
+		t.Error("the removed file is still on the server")
+	}
+	if code, _ := do(t, h, "POST", "/api/v1/threads/"+th.ID+"/messages", "", fmt.Sprintf(`{"attachments":[{"sha":%q,"name":"k"}]}`, ksha)); code != 400 {
+		t.Errorf("sending a removed file: %d", code)
+	}
 }
 
 func TestAttachmentValidation(t *testing.T) {
@@ -126,7 +139,9 @@ func TestCleanAttachmentName(t *testing.T) {
 	for in, want := range map[string]string{
 		"photo.jpg": "photo.jpg", "../../etc/passwd": "passwd", `..\..\win.ini`: "win.ini", "..": "file",
 		"/": "file", ".bashrc": "bashrc", "a\x00b\nc.txt": "abc.txt", "  spaced name.pdf ": "spaced name.pdf",
-		strings.Repeat("x", 200) + ".png": strings.Repeat("x", 116) + ".png",
+		strings.Repeat("x", 300) + ".png": strings.Repeat("x", 196) + ".png",
+		strings.Repeat("é", 150) + ".png": strings.Repeat("é", 98) + ".png", // whole characters, 200 bytes at most
+		"a\u2028b\u202ec\u200b.txt":       "abc.txt",                        // line separator, bidi override, zero width
 	} {
 		if got := core.CleanAttachmentName(in); got != want {
 			t.Errorf("CleanAttachmentName(%q) = %q, want %q", in, got, want)

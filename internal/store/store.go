@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS artifact_versions(
 CREATE TABLE IF NOT EXISTS blobs(
   sha TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL,
   project_id TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS uploads(
+  thread_id TEXT NOT NULL, sha TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(thread_id, sha));
 CREATE TABLE IF NOT EXISTS grants(
   thread_id TEXT PRIMARY KEY, push INTEGER NOT NULL, pr INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
@@ -1130,15 +1133,6 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		}
 	}
 	return out, tx.Commit()
-}
-
-// SentAttachment tells whether the user sent the blob to this chat (its runner may fetch it).
-func (s *Store) SentAttachment(threadID, sha string) bool {
-	if len(sha) != 64 || strings.Trim(sha, "0123456789abcdef") != "" {
-		return false
-	}
-	var one int
-	return s.db.QueryRow(`SELECT 1 FROM mailbox WHERE thread_id=? AND kind='user' AND attachments LIKE ? LIMIT 1`, threadID, `%"`+sha+`"%`).Scan(&one) == nil
 }
 
 func (s *Store) RequeueMail(threadID string) error {
