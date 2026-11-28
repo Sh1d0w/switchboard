@@ -8,11 +8,12 @@ should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
 
 ```sh
 cd ~/Work/tries/2026-11-28-switchboard
-go build -o bin/ ./cmd/... && ./bin/switchboardd        # leave running (Ctrl+C stops it)
-clients/desktop/bin/build && clients/desktop/build/switchboard
+make start      # the daemon, in the background
+make app        # the desktop app
 ```
 
-Optional: `clients/desktop/bin/install` puts Switchboard in the app launcher (Super+Space).
+`make stop` / `make restart` / `make status` / `make logs` manage the daemon. Optional:
+`make install-app` puts Switchboard in the app launcher (Super+Space).
 
 ## 1. Models (Settings → Models, or Ctrl+Shift+S)
 
