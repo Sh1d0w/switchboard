@@ -684,7 +684,7 @@ func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.P
 		if err := e.ensureMirrors(p); err != nil {
 			return err
 		}
-		e.refreshUpstream(ctx, p)
+		e.refreshUpstream(ctx, p, t.ID)
 		if e.parentBranch(t) == mainBranch {
 			if err := e.ensureBase(ctx, p); err != nil { // (without it, the default branch's head)
 				log.Printf("chat %s: %v", t.ID, err)

@@ -26,7 +26,7 @@ Every event has the same JSON shape:
 |---|---|---|
 | `id` | integer | Increasing event id, assigned when the event is stored. `0` for a transient event. |
 | `project_id` | string | The project. Empty for events that aren't about one project (`machines`, `connection`, `project_deleted`). |
-| `thread_id` | string | The chat (the API calls a chat a thread). Empty for project-level events such as `build`, `project` or `warning`. |
+| `thread_id` | string | The chat (the API calls a chat a thread). Empty for project-level events such as `build` or `project`. |
 | `type` | string | The event type (see below). |
 | `payload` | object | Type-specific data. For `machines` it is `null`. |
 | `ts` | integer | Time, in Unix milliseconds. `0` for a transient event. |
@@ -183,7 +183,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `handoff` | The chat switched models: you changed it, or it moved to the project's fallback model after repeated rate limits. | `from`, `to` (model ids), `reason` (empty, or `rate_limited`). | yes | chat, app, sbctl |
 | `chat_done` | A chat was marked done and its container and files were freed. Sent on the chat and on its parent. | `chat`, `by` (`user` or the id of the agent's chat). | yes | chat |
 | `thread_deleted` | A chat was deleted. | `id`. | no | app |
-| `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`. | no | none |
+| `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`, and `kinds`: each message's kind (`user` for yours, `agent`, `report`, `answer`, `relay`, `system`, `task`), in the same order. | no | chat (only yours: the work row says "Read your message"; a line in the detailed view) |
 
 <!-- source: internal/core/runtime.go:209-215, internal/core/runtime.go:655-665, internal/core/runtime.go:892-919, internal/core/machines.go:498-507, internal/core/stats.go:13-23, internal/core/stats.go:78-113, internal/core/usage.go:60-74, internal/core/runtime.go:1041-1070, internal/core/done.go:322-335, internal/core/cleanup.go:293-296, internal/core/ctl.go:170-177, internal/core/ctl.go:228-239, internal/store/store.go:602-620, clients/desktop/src/backend.cpp:1418-1486, clients/desktop/src/chatmodel.cpp:438-555 -->
 
@@ -249,6 +249,6 @@ These also update the inbox.
 |---|---|---|---|---|
 | `error` | Something went wrong in a chat: the agent failed, its container couldn't start, a branch couldn't be published, an approved push failed, an approved skill couldn't be saved, or Done found unsaved work. Also: an archived chat wasn't deleted by retention, because it holds unsaved work or its work isn't in the project base or upstream yet; and, on the main chat, a branch in the project's mirror was changed outside Switchboard (put back, naming the chat that ran last). Some are also sent on the parent chat, prefixed with the helper's name. | `message`, and `kind` (`retention-unsaved` or `retention-unaccepted`) for the retention notices. | yes | chat, sbctl |
 | `egress_blocked` | The network policy refused a host the agent tried to reach. | `host`, `reason`. | yes | chat, sbctl |
-| `warning` | A repository couldn't be updated from its remote (project-level, no chat). | `message`. | yes | sbctl |
+| `warning` | A repository couldn't be updated from its remote when a chat started or began a turn; the chat may work from older commits. Sent on that chat (the main chat has no checkout, so it's a helper's or another chat's). | `message`. | yes | chat, sbctl |
 
 <!-- source: internal/core/runtime.go:311-318, internal/core/done.go:146-165, internal/core/done.go:300-310, internal/core/tools.go:626-635, internal/core/skills.go:697-706, internal/core/retention.go:205-247, internal/core/retention.go:333-348, internal/core/base.go:194-213, internal/core/net.go:237-243, internal/core/upstream.go:76-83, runner/main.ts:372-378, runner/main.ts:397-410, runner/main.ts:427-441, clients/desktop/src/chatmodel.cpp:517-522, cmd/sbctl/main.go:769-778 -->
