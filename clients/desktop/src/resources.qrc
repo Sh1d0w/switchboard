@@ -8,6 +8,15 @@
         <file>ContextGauge.qml</file>
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
+        <file>DiffView.qml</file>
+        <file>OutdatedSection.qml</file>
+        <file>Review.qml</file>
+        <file>ReviewBar.qml</file>
+        <file>ReviewCard.qml</file>
+        <file>ReviewComposer.qml</file>
+        <file>ReviewGrants.qml</file>
+        <file>ReviewReplyCard.qml</file>
+        <file>ReviewThread.qml</file>
         <file>MemoryView.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>

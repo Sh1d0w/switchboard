@@ -47,7 +47,7 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
-            approval: approvalC, git: gitC
+            approval: approvalC, git: gitC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
     }
 
@@ -70,10 +70,18 @@ Item {
                     maxWidth: msg.colW * 0.82
                     onOpenImage: (url) => msg.openImage(url)
                 }
+                ReviewCard { // a code review (it shows its own message), or the comment a reply is on
+                    anchors.right: parent.right
+                    visible: review !== null || replyTo !== null
+                    review: (msg.meta && msg.meta.review) || null
+                    replyTo: (msg.meta && msg.meta.reply_to) || null
+                    text: msg.text
+                    maxWidth: msg.colW * 0.82
+                }
                 Rectangle {
                     id: bubble
                     anchors.right: parent.right
-                    visible: msg.text !== ""
+                    visible: msg.text !== "" && !(msg.meta && msg.meta.review)
                     width: Math.min(userText.implicitWidth + 32, msg.colW * 0.82)
                     height: userText.implicitHeight + 20
                     radius: Math.max(Ui.radius, 16)
@@ -94,6 +102,12 @@ Item {
                 }
             }
         }
+    }
+
+    // ---- the agent answered a review comment ----
+    Component {
+        id: reviewReplyC
+        ReviewReplyCard { meta: msg.meta; text: msg.text }
     }
 
     // ---- assistant (markdown, streams with a caret) ----

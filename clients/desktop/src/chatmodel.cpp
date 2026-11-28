@@ -408,6 +408,14 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.text = text("text");
         if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
             it.meta = QVariantMap{{"attachments", p.value("attachments")}};
+        for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
+            if (p.contains(k))
+                it.meta.insert(k, p.value(k));
+    } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
+        it.kind = "reviewreply";
+        it.key = text("reply");
+        it.text = text("text");
+        it.meta = p;
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 // What the open chat committed on its branch, per repository and file. Read from the
 // branch as last published (after each turn), so it lags a running agent by one turn.
+// Lines take review comments (DiffView); the review being written floats at the bottom.
 Item {
     id: cv
     property var repos: []
@@ -15,7 +16,35 @@ Item {
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
     readonly property var file: files[fileIndex] || null
-    readonly property var fileLines: file ? (file.patch ? file.patch.split("\n") : [qsTr("(no text changes: binary file or mode change)")]) : []
+
+    // A file:line chip in the chat (or the review bar) asked for a line: pick its repository
+    // and file, then let the diff scroll there. Waits for a load in progress.
+    Connections {
+        target: Review
+        function onRevealRequested() { if (cv.repos.length && !cv.loading) cv.applyReveal(); else cv.load() }
+    }
+    function applyReveal() {
+        const r = Review.pendingReveal
+        if (!r) return
+        Review.pendingReveal = null
+        const ri = repos.findIndex(x => x.repo === r.repo)
+        const fi = ri < 0 ? -1 : repos[ri].files.findIndex(f => f.path === r.path)
+        if (fi < 0) { backend.toast(qsTr("%1 is no longer changed on this branch").arg(r.path)); return }
+        repoIndex = ri
+        fileIndex = fi
+        Qt.callLater(() => diff.reveal(r.side, r.line, r.comment))
+    }
+    // comments per file, for the file list: {total, open}
+    readonly property var commentCounts: {
+        const out = {}
+        for (const c of Review.comments) {
+            const k = c.repo + "|" + c.path
+            const o = out[k] || (out[k] = { total: 0, open: 0 })
+            o.total++
+            if (c.state !== "resolved") o.open++
+        }
+        return out
+    }
 
     // Loads are coalesced (a chat switch changes several inputs at once); a reload keeps
     // the selected repository and file.
@@ -32,10 +61,12 @@ Item {
             loading = false
             error = err || ""
             const next = err ? [] : data
-            if (JSON.stringify(next) === JSON.stringify(repos)) return // unchanged: keep the view as it is
-            repos = next
-            repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
-            fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
+            if (JSON.stringify(next) !== JSON.stringify(repos)) { // unchanged: keep the view as it is
+                repos = next
+                repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
+                fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
+            }
+            applyReveal()
         })
     }
 
@@ -135,6 +166,13 @@ Item {
                         font.family: Ui.mono
                         elide: Text.ElideLeft
                     }
+                    Row { // its review comments (accent while any is open)
+                        readonly property var n: cv.commentCounts[(cv.repo ? cv.repo.repo : "") + "|" + modelData.path] || null
+                        visible: n !== null
+                        spacing: 3
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "message-square"; size: 12; color: parent.n && parent.n.open ? Ui.accent : Ui.muted }
+                        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: parent.n ? parent.n.total : ""; color: parent.n && parent.n.open ? Ui.accent : Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                    }
                     Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                     Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
                     Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
@@ -146,48 +184,25 @@ Item {
 
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: cv.files.length > 0; Layout.topMargin: 6 }
 
-        ListView { // the selected file's diff
+        DiffView { // the selected file's diff, with review comments
             id: diff
+            objectName: "diffView"
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: cv.files.length > 0
-            clip: true
-            model: cv.fileLines
-            boundsBehavior: Flickable.StopAtBounds
-            reuseItems: true
-            ScrollBar.vertical: ScrollBar {}
-            delegate: Rectangle {
-                required property string modelData
-                readonly property string k: modelData.charAt(0)
-                width: diff.width
-                height: line.implicitHeight
-                color: k === "+" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.10) : k === "-" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.10)
-                     : k === "@" ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : "transparent"
-                Text {
-                    id: line
-                    width: parent.width
-                    leftPadding: 12
-                    rightPadding: 12
-                    topPadding: k === "@" ? 5 : 1
-                    bottomPadding: k === "@" ? 5 : 1
-                    text: modelData
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
-                    color: k === "+" ? Ui.ok : k === "-" ? Ui.bad : k === "@" ? Ui.accent : Ui.text
-                    font.family: Ui.mono
-                    font.pixelSize: Ui.fontSmall
-                }
-            }
-            footer: Text {
-                textFormat: Text.PlainText
-                visible: cv.repo && cv.repo.truncated
-                width: diff.width
-                padding: 12
-                text: qsTr("The diff is long; it was cut short here.")
-                color: Ui.warn
-                font.pixelSize: Ui.fontSmall
-            }
+            repo: cv.repo ? cv.repo.repo : ""
+            commit: cv.repo ? (cv.repo.head || "") : ""
+            file: cv.file
+            truncated: !!(cv.repo && cv.repo.truncated)
         }
         Item { Layout.fillHeight: true; visible: !diff.visible } // without a diff, the rest sits at the top
+    }
+
+    ReviewBar {
+        objectName: "reviewBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        onJumpTo: (c) => Review.reveal(c.repo, c.path, c.side, c.line_end, c.id)
     }
 }
