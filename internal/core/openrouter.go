@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,17 @@ var (
 	openRouterAuthURL = "https://openrouter.ai/auth"
 	openRouterAPI     = "https://openrouter.ai/api/v1" // the key exchange (tests point it elsewhere)
 )
+
+func init() {
+	// Development: exchange codes with a stand-in for OpenRouter (an http(s) URL ending in
+	// /api/v1), to try the connect flow end to end without an account.
+	if v := os.Getenv("SB_OPENROUTER_API"); strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") {
+		openRouterAPI = strings.TrimRight(v, "/")
+		k := kinds[KindOpenRouter]
+		k.baseURL = openRouterAPI // new accounts use it too
+		kinds[KindOpenRouter] = k
+	}
+}
 
 // CatalogModel is one model in a vendor's catalog, with what it can do, its price, and
 // whether it can drive an agent (Usable; Reason says why not).
