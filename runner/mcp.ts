@@ -42,8 +42,8 @@ async function handle(msg: any) {
       case "tools/call": {
         const name: string = params?.name;
         const args: Record<string, unknown> = { ...(params?.arguments ?? {}) };
-        // Helpers start from, and pushes/PRs carry, our latest commits.
-        if (name === "spawn_agent" || name === "push_branch" || name === "open_pull_request") await publishBranches();
+        // Helpers start from, pushes/PRs carry, and a report points to our latest commits.
+        if (["spawn_agent", "push_branch", "open_pull_request", "report"].includes(name)) await publishBranches();
         if (name === "attach") {
           try {
             args.data_b64 = readAttachment(String(args.path ?? ""));
