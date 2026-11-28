@@ -504,7 +504,6 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	c.running[t.ID] = true
 	c.mu.Unlock()
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "machine": t.MachineID}, false)
-	e.startedLean(t)
 	return nil
 }
 

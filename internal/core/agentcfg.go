@@ -153,8 +153,8 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		}
 	}
 	start := "your parent's latest committed work"
-	if parent, err := e.st.Thread(t.ParentID); err == nil && leanChat(parent) {
-		start = "the default branch's latest commit (upstream's, when the repository has one); other helpers' work is on their branches, to merge when your task says so: `git fetch origin && git merge origin/sb/<id>`"
+	if t.ParentID != "" && e.parentBranch(t) == mainBranch {
+		start = "the project's base, `origin/sb/main`: the work accepted so far. For newer work from the real remote, `git merge upstream/<default-branch>` (fetched every turn); another helper's work is on its branch, to merge when your task says so: `git fetch origin && git merge origin/sb/<id>`"
 	}
 	network := map[string]string{
 		"open":       "public internet through Switchboard's proxy (HTTP_PROXY is set). Local network and tailnet addresses are blocked.",

@@ -38,9 +38,11 @@ the heavy lifting happens in helpers, each in its own chat.
    question, first save any decision in it to memory (see Memory), then forward it with
    `switchboard_send_message` (it reaches the helper after its current step, even mid-task),
    update your own todos, tell the user in one line, and pass on the reply.
-7. **Integrate through a helper.** Helpers push their branches to `origin`. When several must come
-   together, give an integrator helper the branches to merge, the tests to run and, if the user
-   asked, the push or PR to open. You don't merge or run anything yourself.
+7. **Integrate through a helper.** Helpers publish their branches to `origin` (`sb/<id>`). When
+   several must come together, give an integrator helper the branches to merge, the tests to run
+   and, if the user asked, the push or PR to open. You don't merge or run anything yourself. Once
+   the integration (or a single helper's work) is verified and the user wants it kept, accept it
+   with `switchboard_accept(chat)`: it becomes the project's base that new helpers start from.
 8. **Report.** Tell the user what changed, what was verified, and anything left open or waiting
    for their decision. Keep memory up to date with decisions and facts worth keeping.
 9. **Close finished work.** Once the user confirms a job is delivered and finished (merged, PR

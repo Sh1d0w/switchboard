@@ -78,29 +78,43 @@ export async function fetchUpstream(): Promise<void> {
   }
 }
 
-// The repositories with changes to tracked files not yet committed (untracked files, often
-// build output, don't count).
+// The repositories with changes not yet committed: changed files, and new ones git doesn't
+// ignore.
 export async function uncommitted(): Promise<string[]> {
   const dirty: string[] = [];
   for (const r of REPOS) {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
     try {
-      if ((await git(["status", "--porcelain", "--untracked-files=no"], dir)) !== "") dirty.push(r.name);
+      if ((await git(["status", "--porcelain"], dir)) !== "") dirty.push(r.name);
     } catch {}
   }
   return dirty;
 }
 
-// Push the chat's committed work to its branch on the mirror, so other chats and
-// helpers can fetch it. Uncommitted changes stay private to the chat.
-export async function publishBranches(): Promise<void> {
+// Push the chat's committed work to its branch on the mirror, so other chats and helpers
+// can fetch it. Uncommitted changes stay private to the chat. Never forced: a published
+// branch only moves forward (a rewrite, or a stale copy of the chat, would lose commits
+// others may have built on). Returns what couldn't be published, and why.
+export async function publishBranches(): Promise<string[]> {
+  const problems: string[] = [];
   for (const r of REPOS) {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
     try {
       await git(["rev-parse", "-q", "--verify", "HEAD"], dir);
-      await git(["push", "-q", "origin", `+HEAD:refs/heads/${BRANCH}`], dir);
-    } catch {}
+    } catch {
+      continue; // nothing committed yet
+    }
+    try {
+      await git(["push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`], dir);
+    } catch (e: any) {
+      problems.push(
+        /rejected|non-fast-forward|fetch first/.test(e.message)
+          ? `${r.name}: origin/${BRANCH} has commits your branch doesn't (rewritten history?). Merge them (git fetch origin && git merge origin/${BRANCH}) rather than rewriting published commits`
+          : `${r.name}: ${e.message}`,
+      );
+    }
   }
+  return problems;
 }
