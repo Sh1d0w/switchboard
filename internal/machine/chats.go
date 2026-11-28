@@ -114,6 +114,7 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	if err := a.serve(saved, true); err != nil {
 		return err
 	}
+	paths.Container = core.ChatContainerName(ctx, spec.ThreadID, a.hostLabel()) // (another host's may have sb-<thread>)
 	if _, err := core.Docker(ctx, core.ContainerArgs(spec, paths, a.hostLabel(), img.Tag, a.uid, a.gid)...); err != nil {
 		a.stop(spec.ThreadID)
 		return err
@@ -136,13 +137,15 @@ func (a *Agent) stop(threadID string) {
 	ch := a.chats[threadID]
 	delete(a.chats, threadID)
 	a.mu.Unlock()
-	_, _ = core.Docker(context.Background(), "rm", "-f", core.ContainerName(threadID))
+	// this machine's container only: a control plane (or another machine) on the same Docker
+	// keeps its own container of the chat
+	p := a.paths(threadID, "")
+	core.RemoveChatContainer(context.Background(), threadID, a.hostLabel(), p.Work)
 	if ch != nil {
 		for _, s := range ch.servers {
 			s.Close()
 		}
 	}
-	p := a.paths(threadID, "")
 	_ = os.RemoveAll(p.Sock)
 	_ = os.RemoveAll(p.Secrets)
 	_ = os.Remove(a.specPath(threadID))
