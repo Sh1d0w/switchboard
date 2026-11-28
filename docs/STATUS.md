@@ -133,6 +133,35 @@ Rankings are merged with Reciprocal Rank Fusion; without the model, or when it i
 search is BM25 alone. Vectors are keyed by chunk content and model (nothing is embedded
 twice) and searched exactly in Go (memory is small; no vector index needed).
 
+## Memory housekeeping
+
+- **Duplicates are refused when written.** An agent's `memory_edit`/`memory_write` that adds a
+  line to `MEMORY.md` very like an entry already there isn't saved; the error quotes that entry
+  (to update it with old/new) or says to pass `force: true`. Lines are compared without list
+  markers, dates and common words, as sets of stemmed words: Jaccard ≥ 0.7, or ≥ 0.5 when one
+  line's words all occur in the other; with an embedding model also cosine ≥ 0.92 (and some
+  shared words; one short `/embeddings` call, cached, skipped when slow). A new notes file whose
+  title (and name) matches another note's is refused the same way. The user's own edits are
+  never checked. No language model is asked. (The cosine threshold isn't tuned against a real
+  embedding model yet.)
+- **The memory tidy** (`internal/core/memtidy.go`, task in `prompts/memory-tidy.md`): a helper
+  (role `memory`) under the main chat that merges duplicates, checks `## Facts` against the
+  repositories (from `sb/main`), moves detail into `notes/`, deletes notes nothing points to
+  (only it has `memory_delete`) and keeps `MEMORY.md` under 6 KB. It never drops or rewords
+  the meaning of a `## Rules` entry: a doubtful rule becomes a Keep / Update / Remove question.
+  It runs weekly by default (or monthly, or not on a timetable: the memory view's
+  Housekeeping card, `GET/PUT /projects/{id}/memory-tidy`), on its own when `MEMORY.md` passes
+  8 KB or after 20 writes (at most once a day; its own writes don't count), and on request
+  ("Tidy memory now", `sbctl memory tidy <project>`, `POST /projects/{id}/memory-tidy`). It
+  runs on the project's housekeeping model (default: the project's model) and is skipped
+  when there is none. Its report becomes one `memory_tidied` line in the main chat (it doesn't
+  wake the main chat's agent), and it is marked done and freed (workspace leftovers
+  discarded: it changes memory only). An answer to its question brings it back to apply it.
+- **Revert:** every change is a commit by its chat; the line's Revert
+  (`POST /projects/{id}/memory/revert {commits}`, `sbctl memory revert`) undoes the tidy's
+  commits with one new commit, keeping later changes by others. When a later change touched
+  the same lines, nothing is reverted and it says so.
+
 ## Providers
 
 - Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's

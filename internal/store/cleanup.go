@@ -70,7 +70,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?)`, "fresh:"+id, "lean:"+id); err != nil {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?)`, "fresh:"+id, "lean:"+id, "memory_tidy_run:"+id); err != nil {
 			return nil, err
 		}
 	}
@@ -135,6 +135,8 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,
 		`DELETE FROM memory_fts WHERE project_id=?`,
+		// its memory tidy's settings and state (core/memtidy.go)
+		`DELETE FROM settings WHERE key IN ('memory_tidy:' || ?1, 'memory_tidy_schedule:' || ?1, 'memory_tidy_model:' || ?1)`,
 		`DELETE FROM projects WHERE id=?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

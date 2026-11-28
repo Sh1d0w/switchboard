@@ -218,7 +218,11 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		kind = "subagent"
 	}
 	common := strings.Replace(prompt("common"), "{{WORKSPACE}}\n", prompt(workspace), 1) // (before r: it has placeholders)
-	return r.Replace(common + "\n" + prompt(kind))
+	out := r.Replace(common + "\n" + prompt(kind))
+	if e.isTidy(t) { // a memory tidy's role (memtidy.go)
+		out += "\n" + tidyInstructions()
+	}
+	return out
 }
 
 // repoWithBranch names a repository with its default branch, as the project gives it or the
