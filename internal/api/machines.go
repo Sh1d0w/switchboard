@@ -24,9 +24,6 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		return nil
 	})
 	h("POST /api/v1/machines", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
 		var req struct {
 			Name     string   `json:"name"`
 			Labels   []string `json:"labels"`
@@ -49,9 +46,6 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		return nil
 	})
 	h("PATCH /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
 		m, err := a.st.Machine(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -87,9 +81,6 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		return nil
 	})
 	h("DELETE /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if !isOwner(r) {
-			return errOwnerOnly
-		}
 		// ?force=1: now, without waiting for its chats (its token stops working at once)
 		removed, err := a.e.RemoveMachine(r.PathValue("id"), r.URL.Query().Get("force") == "1")
 		if err != nil {

@@ -9,8 +9,11 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // update replaces this binary with the control plane's (they must match) and restarts.
@@ -46,6 +49,15 @@ func (a *Agent) update(ctx context.Context) error {
 	if err == nil && bytes.Equal(h.Sum(nil), fileHash(exe)) {
 		// the control plane serves this very binary, yet says the versions differ
 		err = fmt.Errorf("the control plane's binary is this one; restart the control plane")
+	}
+	if err == nil { // it must run here before it replaces this one
+		vctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if out, verr := exec.CommandContext(vctx, tmp, "version").Output(); verr != nil {
+			err = fmt.Errorf("the control plane's binary doesn't run here: %v", verr)
+		} else {
+			log.Printf("updating to %s", strings.TrimSpace(string(out)))
+		}
+		cancel()
 	}
 	if err == nil {
 		err = os.Rename(tmp, exe)

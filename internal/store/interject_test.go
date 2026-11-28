@@ -45,3 +45,24 @@ func TestInterjectMail(t *testing.T) {
 		t.Fatalf("%d messages still pending", n)
 	}
 }
+
+// A mid-task grant doesn't bring back permission that already expired.
+func TestInterjectGrantExpired(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES('t1',1,0,1,?)`, now()-grantTTL.Milliseconds()-1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutMail(&Mail{ThreadID: "t1", FromThread: "user", Kind: "user", Body: "open a PR", Grant: Grant{PR: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InterjectMail("t1", 10); err != nil {
+		t.Fatal(err)
+	}
+	if g := s.Grant("t1"); g.Push || !g.PR {
+		t.Fatalf("grant = %+v, want pr only", g)
+	}
+}

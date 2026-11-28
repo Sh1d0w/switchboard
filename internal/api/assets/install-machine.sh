@@ -34,6 +34,9 @@ curl -fsSL -H "Authorization: Bearer $TOKEN" "$SERVER/machine/v1/binary" -o "$BI
 chmod 755 "$BIN/switchboardd.new"
 mv "$BIN/switchboardd.new" "$BIN/switchboardd"
 ( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env" )
+# just added to the docker group (SB_SG is sg's path): run through sg until the next login
+RUN="$BIN/switchboardd machine"
+[ -z "${SB_SG:-}" ] || RUN="$SB_SG docker -c 'exec $BIN/switchboardd machine'"
 cat > "$UNIT" <<UNITEOF
 [Unit]
 Description=Switchboard machine (runs chats for $SERVER)
@@ -41,7 +44,7 @@ After=network-online.target
 
 [Service]
 EnvironmentFile=$CONF/env
-ExecStart=$BIN/switchboardd machine
+ExecStart=$RUN
 Restart=always
 RestartSec=5
 # 3: removed from the pool

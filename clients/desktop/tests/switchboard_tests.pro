@@ -5,5 +5,5 @@ TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
-SOURCES += switchboard_tests.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp
+HEADERS += ../src/backend.h ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
+SOURCES += switchboard_tests.cpp ../src/backend.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp

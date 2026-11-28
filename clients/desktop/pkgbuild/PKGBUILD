@@ -1,11 +1,12 @@
 pkgname=switchboard
-pkgver=0.1.0
+# this commit's version (scripts/version.sh), so every build installs as a new package
+pkgver=$("$startdir/../../../scripts/version.sh")
 pkgrel=1
 pkgdesc='Switchboard: agents on any model, in containers on your machines (desktop app, and its server for running here)'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland' 'qt6-webengine')
-optdepends=('docker: to run the control plane on this computer' 'git: to run the control plane on this computer')
+optdepends=('docker: to run the control plane on this computer' 'git: to run the control plane on this computer' 'openssh: to set up servers and machines from the app')
 makedepends=('gcc' 'make' 'go')
 source=()
 sha256sums=()
@@ -15,8 +16,8 @@ build() {
   ./bin/build
   # the server: for running it here, and for setting up others over SSH (both kinds of CPU)
   cd "$startdir/../../.."
-  for arch in amd64 arm64; do
-    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$startdir/../build/server/linux-$arch/" ./cmd/...
+  for goarch in amd64 arm64; do
+    CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go build -trimpath -ldflags "-X switchboard/internal/core.Build=$pkgver" -o "$startdir/../build/server/linux-$goarch/" ./cmd/...
   done
 }
 
@@ -26,8 +27,8 @@ package() {
   local here=amd64; [ "$CARCH" = aarch64 ] && here=arm64
   install -Dm755 build/server/linux-$here/switchboardd "$pkgdir/usr/bin/switchboardd"
   install -Dm755 build/server/linux-$here/sbctl "$pkgdir/usr/bin/sbctl"
-  for arch in amd64 arm64; do
-    install -Dm755 -t "$pkgdir/usr/lib/switchboard/server/linux-$arch" build/server/linux-$arch/switchboardd build/server/linux-$arch/sbctl "$startdir/../../../scripts/setup-host.sh"
+  for goarch in amd64 arm64; do
+    install -Dm755 -t "$pkgdir/usr/lib/switchboard/server/linux-$goarch" build/server/linux-$goarch/switchboardd build/server/linux-$goarch/sbctl "$startdir/../../../scripts/setup-host.sh"
   done
   install -Dm644 "$startdir/switchboardd.service" "$pkgdir/usr/lib/systemd/user/switchboardd.service"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

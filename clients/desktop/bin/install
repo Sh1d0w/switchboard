@@ -8,4 +8,4 @@ cd "$ROOT/pkgbuild"
 makepkg -fs "$@"
 PKG="$(makepkg --packagelist | grep -v -- '-debug-' | head -1)"
 [ -f "$PKG" ] || { echo "The package wasn't built ($PKG)." >&2; exit 1; }
-sudo pacman -U --needed "$PKG"
+sudo pacman -U "$PKG"

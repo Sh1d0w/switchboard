@@ -465,9 +465,9 @@ func (e *Engine) Spawn(parent *store.Thread, role, task, modelID string) (*store
 	e.autoTitle(child, task)
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]string{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task}, false)
-	body := fmt.Sprintf("Task from %s:\n\n%s", e.agentLabel(parent.ID), task)
-	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": body}, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "system", Body: body}); err != nil {
+	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
+	// the task is the parent agent's words: framed like any message from an agent
+	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)

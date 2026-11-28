@@ -26,14 +26,14 @@ public:
     QString error() const { return m_error; }
     QString authUrl() const { return m_authUrl; }
 
-    // a control plane on target ("user@host" or an SSH config name); deviceName names this
-    // app's token there. finished() then carries {url, token}.
-    Q_INVOKABLE void setupServer(const QString &target, const QString &deviceName);
+    // a control plane on target ("user@host" or an SSH config name); finished() then carries
+    // {url}.
+    Q_INVOKABLE void setupServer(const QString &target);
     // target joins the pool of the control plane at serverUrl with machineToken.
     Q_INVOKABLE void setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken);
     Q_INVOKABLE void giveSudoPassword(const QString &password); // when state is "sudo"
     Q_INVOKABLE void retry();
-    Q_INVOKABLE void cancel();
+    Q_INVOKABLE void cancel(); // stops it, and back to idle from any state
 
     // parses one progress line from setup-host.sh into (kind, fields); public for tests
     static QVariantMap parseLine(const QString &line);
@@ -53,8 +53,10 @@ private:
     void fail(const QString &message);
     QStringList sshOptions() const;
     QProcess *spawn(const QString &program, const QStringList &args);
+    void forgetSecrets();
+    void stopProcess();
 
-    QString m_mode, m_target, m_deviceName, m_serverUrl, m_machineToken, m_sudo;
+    QString m_mode, m_target, m_serverUrl, m_machineToken, m_sudo;
     QString m_state = "idle", m_error, m_authUrl, m_buffer;
     QVariantList m_steps;
     QVariantMap m_result;

@@ -1,5 +1,5 @@
 // sbctl drives a local Switchboard from the terminal: providers, projects, chats,
-// and a live view of agent activity. It reads the API token from the data dir.
+// and a live view of agent activity. SB_ADDR is the server (default this computer's).
 package main
 
 import (
@@ -17,10 +17,7 @@ import (
 	"time"
 )
 
-var (
-	base  = envOr("SB_ADDR", "http://127.0.0.1:7777")
-	token string
-)
+var base = envOr("SB_ADDR", "http://127.0.0.1:7777")
 
 func envOr(k, d string) string {
 	if v := os.Getenv(k); v != "" {
@@ -31,7 +28,6 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
-  sbctl device add <name> [--admin] [--replace] [--json] | list | rm <id>  desktops and phones (on the server)
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
@@ -69,28 +65,10 @@ func main() {
 		fmt.Print(usage)
 		return
 	}
-	token = loadToken()
 	if err := run(os.Args[1], os.Args[2:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
-}
-
-func loadToken() string {
-	if t := os.Getenv("SB_TOKEN"); t != "" {
-		return t
-	}
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".local", "share", "switchboard")
-	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
-		dir = filepath.Join(x, "switchboard")
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "token"))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error: no token; is switchboardd running? (", err, ")")
-		os.Exit(1)
-	}
-	return strings.TrimSpace(string(b))
 }
 
 // multi is a repeatable string flag.
@@ -124,8 +102,6 @@ func run(cmd string, args []string) error {
 	switch cmd {
 	case "provider":
 		return providerCmd(args)
-	case "device":
-		return deviceCmd(args)
 	case "machine":
 		return machineCmd(args)
 	case "schedule":
@@ -382,62 +358,6 @@ func scheduleCmd(args []string) error {
 		return call("DELETE", "/schedules/"+args[1], nil, nil)
 	}
 	return usage
-}
-
-func deviceCmd(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("usage: sbctl device add <name> | list | rm <id>")
-	}
-	switch args[0] {
-	case "add":
-		fs := flag.NewFlagSet("device add", flag.ExitOnError)
-		asJSON := fs.Bool("json", false, "print the device, token and address as JSON")
-		admin := fs.Bool("admin", false, "let it manage the server too (devices, machines)")
-		replace := fs.Bool("replace", false, "revoke the device's earlier tokens (devices of the same name)")
-		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "device add <name> [--admin] [--replace] [--json]"); err != nil {
-			return err
-		}
-		var r struct {
-			Device map[string]any `json:"device"`
-			Token  string         `json:"token"`
-			URL    string         `json:"url"`
-		}
-		if err := call("POST", "/devices", map[string]any{"name": strings.Join(pos, " "), "admin": *admin, "replace": *replace}, &r); err != nil {
-			return err
-		}
-		if *asJSON {
-			return json.NewEncoder(os.Stdout).Encode(r)
-		}
-		fmt.Printf("device %v added. In its Switchboard app choose \"Connect to a server\" and enter:\n\n  server  %s\n  token   %s\n\nThe token is shown only now. Revoke it with: sbctl device rm %v\n", r.Device["id"], r.URL, r.Token, r.Device["id"])
-		if strings.Contains(r.URL, "127.0.0.1") || strings.Contains(r.URL, "localhost") {
-			fmt.Println("\nNote: that address only works on this machine. Put tailscale serve in front of the daemon and\nrestart it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) for the right one.")
-		}
-		return nil
-	case "list":
-		var ds []map[string]any
-		if err := call("GET", "/devices", nil, &ds); err != nil {
-			return err
-		}
-		for _, d := range ds {
-			seen := "never"
-			if ms, _ := d["last_seen"].(float64); ms > 0 {
-				seen = time.UnixMilli(int64(ms)).Format("2006-01-02 15:04")
-			}
-			role := ""
-			if a, _ := d["admin"].(bool); a {
-				role = "admin"
-			}
-			fmt.Printf("%-16v %-24v %-6s last used %s\n", d["id"], d["name"], role, seen)
-		}
-		return nil
-	case "rm":
-		if err := need(args[1:], 1, "device rm <id>"); err != nil {
-			return err
-		}
-		return call("DELETE", "/devices/"+args[1], nil, nil)
-	}
-	return fmt.Errorf("usage: sbctl device add <name> | list | rm <id>")
 }
 
 func providerCmd(args []string) error {
@@ -799,7 +719,6 @@ func oneLine(s string, n int) string {
 // all its descendants are no longer working.
 func follow(projectID, root string, since int64, untilDone bool) error {
 	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -880,7 +799,6 @@ func treeIdle(projectID, root string) bool {
 
 func followBuild(projectID string, since int64) error {
 	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -961,7 +879,6 @@ func call(method, path string, body, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	if err != nil {

@@ -9,7 +9,6 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     spacing: 10
-    property bool owner: false
     property var added: null     // the machine just added: its token is shown once
     property string err: ""
     property string editing: ""  // the machine whose labels and capacity are open
@@ -130,13 +129,13 @@ ColumnLayout {
                     spacing: 6
                     ConfirmButton {
                         flat: true
-                        visible: pane.owner && row.m.id !== "local" && !row.m.removing
+                        visible: row.m.id !== "local" && !row.m.removing
                         text: qsTr("Remove")
                         confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
                         onConfirmed: backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() })
                     }
                     PrimaryButton {
-                        visible: pane.owner && !row.m.removing
+                        visible: !row.m.removing
                         quiet: true
                         flat: true
                         text: row.m.state === "draining" ? qsTr("Resume") : qsTr("Drain")
@@ -144,20 +143,19 @@ ColumnLayout {
                     }
                     ConfirmButton {
                         flat: true // its chats stop now; their committed work is safe here
-                        visible: pane.owner && row.m.removing
+                        visible: row.m.removing
                         text: qsTr("Remove now")
                         confirmText: qsTr("Stop its chats?")
                         onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
                     }
                     PrimaryButton {
-                        visible: pane.owner && row.m.removing
+                        visible: row.m.removing
                         quiet: true
                         flat: true
                         text: qsTr("Keep")
                         onClicked: pane.patch(row.m.id, { state: "active" })
                     }
                     PrimaryButton {
-                        visible: pane.owner
                         quiet: true
                         flat: true
                         text: row.open ? qsTr("Close") : qsTr("Edit")
@@ -204,16 +202,9 @@ ColumnLayout {
     }
 
     // ---- add a machine: set up over SSH (or by hand) ----
-    Text {
-        visible: !pane.owner
-        Layout.fillWidth: true
-        text: qsTr("This app can't add or remove machines on this server. Settings → Devices → Manage this server from this app sets that up.")
-        textFormat: Text.PlainText
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-    }
-    FieldLabel { visible: pane.owner && !pane.added && !pane.settingUp; text: qsTr("Add a machine") }
+    FieldLabel { visible: !pane.added && !pane.settingUp; text: qsTr("Add a machine") }
     ColumnLayout {
-        visible: pane.owner && !pane.added && !pane.settingUp
+        visible: !pane.added && !pane.settingUp
         Layout.fillWidth: true
         spacing: 8
         RowLayout {

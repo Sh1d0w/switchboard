@@ -6,7 +6,6 @@ package store
 import (
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -93,9 +92,6 @@ CREATE TABLE IF NOT EXISTS machines(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, labels TEXT NOT NULL DEFAULT '[]',
   capacity INTEGER NOT NULL DEFAULT 4, state TEXT NOT NULL DEFAULT 'active', info TEXT NOT NULL DEFAULT '{}',
   created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS devices(
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
-  created INTEGER NOT NULL, last_seen INTEGER NOT NULL DEFAULT 0);
 `
 
 // Each migration adds a column; its optional follow-up runs once, when the column is new.
@@ -105,7 +101,6 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
 	{`ALTER TABLE projects ADD COLUMN permission TEXT NOT NULL DEFAULT 'auto'`, ""},
 	{`ALTER TABLE schedules ADD COLUMN since INTEGER NOT NULL DEFAULT 0`, ""},
-	{`ALTER TABLE devices ADD COLUMN admin INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE projects ADD COLUMN machine_labels TEXT NOT NULL DEFAULT '[]'`, ""},
 	{`ALTER TABLE projects ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''`, ""},
@@ -142,6 +137,10 @@ func Open(path string) (*Store, error) {
 		if err := migrate(db, m.add, m.then); err != nil {
 			return nil, err
 		}
+	}
+	// Devices and their tokens are gone: whatever reaches the server may use it.
+	if _, err := db.Exec(`DROP TABLE IF EXISTS devices`); err != nil {
+		return nil, err
 	}
 	// Once: usage recorded before costs were (or before the model had prices) is priced at
 	// the model's prices now.
@@ -809,99 +808,6 @@ func (s *Store) DeleteSchedule(id string) error {
 	return err
 }
 
-// ---------- devices ----------
-
-// A device is a desktop or phone allowed to use this server with its own token. Only the
-// token's hash is stored; the token is shown once, when the device is added. An admin device
-// (the app the server was set up from) may also manage the server: devices and machines.
-type Device struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Admin    bool   `json:"admin"`
-	Created  int64  `json:"created"`
-	LastSeen int64  `json:"last_seen"`
-}
-
-func tokenHash(token string) string {
-	h := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(h[:])
-}
-
-// CreateDevice adds a device and returns its token. With replace, the device's earlier
-// tokens (devices of the same name) stop working: setting the server up again from the same
-// computer leaves one token for it.
-func (s *Store) CreateDevice(name string, admin, replace bool) (*Device, string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return nil, "", err
-	}
-	token := "sbd_" + hex.EncodeToString(b)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d := &Device{ID: NewID("dv_"), Name: name, Admin: admin, Created: now()}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, "", err
-	}
-	defer tx.Rollback()
-	if replace {
-		if _, err := tx.Exec(`DELETE FROM devices WHERE name=?`, name); err != nil {
-			return nil, "", err
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO devices(id,name,admin,token_hash,created) VALUES(?,?,?,?,?)`, d.ID, d.Name, d.Admin, tokenHash(token), d.Created); err != nil {
-		return nil, "", err
-	}
-	return d, token, tx.Commit()
-}
-
-// DeviceByToken finds the device a token belongs to (ErrNotFound for none).
-func (s *Store) DeviceByToken(token string) (*Device, error) {
-	var d Device
-	err := s.db.QueryRow(`SELECT id,name,admin,created,last_seen FROM devices WHERE token_hash=?`, tokenHash(token)).Scan(&d.ID, &d.Name, &d.Admin, &d.Created, &d.LastSeen)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return &d, err
-}
-
-func (s *Store) Devices() ([]Device, error) {
-	rows, err := s.db.Query(`SELECT id,name,admin,created,last_seen FROM devices ORDER BY created`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Device{}
-	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.ID, &d.Name, &d.Admin, &d.Created, &d.LastSeen); err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) DeleteDevice(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	res, err := s.db.Exec(`DELETE FROM devices WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) TouchDevice(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE devices SET last_seen=? WHERE id=?`, now(), id)
-	return err
-}
-
 // ---------- usage ----------
 
 // Usage is tokens and cost, per model request when stored and summed per project and model
@@ -1165,19 +1071,33 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		out = append(out, m)
 	}
 	rows.Close()
+	if len(out) == 0 {
+		return nil, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	t := now()
 	for _, m := range out {
-		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), m.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, t, m.ID); err != nil {
 			return nil, err
 		}
 	}
+	// The permission a message gives joins the turn's, if that's still in force: an expired
+	// one stays expired.
 	if push || pr {
-		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)
-			ON CONFLICT(thread_id) DO UPDATE SET push=MAX(push,excluded.push), pr=MAX(pr,excluded.pr), active=1, created=excluded.created`,
-			threadID, b2i(push), b2i(pr), now()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)
+			ON CONFLICT(thread_id) DO UPDATE SET
+				push = CASE WHEN active=1 AND created>? THEN MAX(push,excluded.push) ELSE excluded.push END,
+				pr = CASE WHEN active=1 AND created>? THEN MAX(pr,excluded.pr) ELSE excluded.pr END,
+				active=1, created=excluded.created`,
+			threadID, b2i(push), b2i(pr), t, t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
 			return nil, err
 		}
 	}
-	return out, nil
+	return out, tx.Commit()
 }
 
 func (s *Store) RequeueMail(threadID string) error {

@@ -3,8 +3,8 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings: model providers, Git connections (GitHub App, GitLab token), usage, and the
-// server this app uses with the other devices allowed to use it.
+// Settings: model providers, Git connections (GitHub App, GitLab token), usage, the server
+// this app uses (its version, and changing it), and the machines chats run on.
 Sheet {
     id: dlg
     title: qsTr("Settings")
@@ -31,30 +31,6 @@ Sheet {
                    cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "" }
         priceFor = m.id
     }
-    property bool owner: false     // this app holds the server's own token
-    property var devices: []
-    property var added: null       // the device just added: its token is shown once
-    property bool connecting: false
-    // setting the server up again from here, so this app can manage it
-    property bool adminSetup: false
-    readonly property bool adminSettingUp: adminSetup && hostSetup.state !== "idle"
-    Connections {
-        target: hostSetup
-        function onFinished(result) {
-            if (dlg.adminSetup && result.url) { adminDone.result = result; adminDone.start() }
-        }
-    }
-    Timer { // a moment to see it's done, then the app restarts on its new token
-        id: adminDone
-        property var result: ({})
-        interval: 1400
-        onTriggered: backend.connectTo(result.url, result.token, (e) => { dlg.err = e || ""; hostSetup.cancel(); dlg.adminSetup = false })
-    }
-    // the server's host name, which is usually how SSH reaches it on the tailnet too
-    function serverHost() {
-        const m = backend.serverUrl.match(/^https?:\/\/([^/:]+)/)
-        return m && backend.remoteServer ? m[1] : ""
-    }
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => dlg.memSearch = e ? {} : r) }
@@ -64,13 +40,7 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3 || i === 4) loadDevices(); open() }
-    function loadDevices() {
-        backend.request("GET", "/whoami", null, (e, r) => {
-            dlg.owner = !e && r.owner
-            if (dlg.owner) backend.request("GET", "/devices", null, (e2, ds) => dlg.devices = e2 ? [] : ds)
-        })
-    }
+    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); open() }
     function loadUsage() {
         backend.request("GET", "/usage?days=" + usageDays, null, (e, r) => { dlg.usage = e ? [] : r; if (e) dlg.err = e })
     }
@@ -85,7 +55,7 @@ Sheet {
         spacing: 4
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Devices"), qsTr("Machines")]
+            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -96,7 +66,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3 || index === 4) dlg.loadDevices() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer() } }
             }
         }
     }
@@ -397,7 +367,7 @@ Sheet {
         color: Ui.muted; font.pixelSize: Ui.fontBody
     }
 
-    // ===== Devices =====
+    // ===== Server =====
     Rectangle {
         visible: dlg.tab === 3
         Layout.fillWidth: true
@@ -415,128 +385,63 @@ Sheet {
                 Layout.fillWidth: true
                 Text { textFormat: Text.PlainText; text: backend.remoteServer ? qsTr("Connected to a server") : qsTr("Connected to this machine's server"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Text { textFormat: Text.PlainText; text: backend.serverUrl; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: !!backend.server.version
+                    text: qsTr("Server %1 · this app %2").arg(backend.server.version || "").arg(backend.appVersion)
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                }
             }
-            PrimaryButton { visible: backend.remoteServer; quiet: true; text: qsTr("Use this machine instead"); onClicked: backend.useThisMachine() }
+            ConfirmButton { text: qsTr("Change server"); confirmText: qsTr("Change server?"); onConfirmed: backend.chooseServer() }
         }
     }
-    Text {
-        visible: dlg.tab === 3
+    // the server and this app are different versions: what to do about it
+    Rectangle {
+        visible: dlg.tab === 3 && backend.serverUpdate !== ""
         Layout.fillWidth: true
-        text: qsTr("Everything (projects, chats, memory, settings) lives on the server, so every app connected to it shows the same and you continue where you left off. Other devices reach it over your tailnet; add each one here.")
-        textFormat: Text.PlainText
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-    }
-    FieldLabel { visible: dlg.tab === 3 && dlg.owner; text: qsTr("Devices that can use this server") }
-    Repeater {
-        model: dlg.tab === 3 && dlg.owner ? dlg.devices : []
-        RowLayout {
-            required property var modelData
-            Layout.fillWidth: true
-            spacing: 10
-            Text { textFormat: Text.PlainText; text: "▢"; color: Ui.muted; font.pixelSize: 13 }
-            Text { Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
-            Chip { visible: modelData.admin; text: qsTr("manages the server"); tint: Ui.accent }
-            Text {
-                textFormat: Text.PlainText
-                text: modelData.last_seen ? qsTr("last used %1").arg(new Date(modelData.last_seen).toLocaleString(Qt.locale(), Locale.ShortFormat)) : qsTr("not used yet")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall
-            }
-            ConfirmButton { text: qsTr("Revoke"); confirmText: qsTr("Revoke?"); onConfirmed: backend.request("DELETE", "/devices/" + modelData.id, null, (e) => { dlg.err = e || ""; dlg.loadDevices() }) }
-        }
-    }
-    RowLayout {
-        visible: dlg.tab === 3 && dlg.owner && !dlg.added
-        Layout.fillWidth: true
-        spacing: 8
-        Field { id: dname; Layout.fillWidth: true; placeholderText: qsTr("Device name") }
-        PrimaryButton {
-            text: qsTr("Add device")
-            enabled: dname.text.trim() !== ""
-            onClicked: backend.request("POST", "/devices", { name: dname.text.trim() }, (e, r) => {
-                dlg.err = e || ""
-                if (!e) { dlg.added = r; dname.text = ""; dlg.loadDevices() }
-            })
-        }
-    }
-    Rectangle { // the new device's details, shown once
-        visible: dlg.tab === 3 && dlg.added !== null
-        Layout.fillWidth: true
-        implicitHeight: addedCol.implicitHeight + 24
+        implicitHeight: upd.implicitHeight + 24
         radius: Math.max(Ui.radius, 10)
         color: Ui.accentSoft
         border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
-        ColumnLayout {
-            id: addedCol
+        RowLayout {
+            id: upd
             x: 14; y: 12
             width: parent.width - 28
-            spacing: 8
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("In the Switchboard app on “%1”, open Settings → Devices → Connect to a server, and enter:").arg(dlg.added ? dlg.added.device.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
-            Repeater {
-                model: dlg.added ? [[qsTr("Server"), dlg.added.url], [qsTr("Token"), dlg.added.token]] : []
-                RowLayout {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Text { textFormat: Text.PlainText; Layout.preferredWidth: 60; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
-                    IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
+            spacing: 12
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Ui.strong; font.pixelSize: Ui.fontBody
+                text: backend.updating !== "" ? backend.updating : ({
+                    "update": qsTr("The server runs an older version. Update it to this app's: chats keep running, and machines follow on their own."),
+                    "restart": qsTr("A newer version is installed on this computer. Restart the server to use it: chats keep running."),
+                    "package": qsTr("The server runs an older version, installed there by a package: update the package on the server."),
+                    "app-older": qsTr("This app is older than the server. Update it: make install in the Switchboard checkout.")
+                })[backend.serverUpdate] || ""
+            }
+            PrimaryButton {
+                visible: backend.serverUpdate === "update" || backend.serverUpdate === "restart"
+                text: backend.serverUpdate === "update" ? qsTr("Update server") : qsTr("Restart server")
+                busy: backend.updating !== ""
+                enabled: backend.updating === ""
+                onClicked: {
+                    dlg.err = ""
+                    const done = (e) => dlg.err = e || ""
+                    if (backend.serverUpdate === "update") backend.updateServer(done)
+                    else backend.restartServer(done)
                 }
             }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                visible: dlg.added && dlg.added.url.indexOf("127.0.0.1") >= 0
-                text: qsTr("This server only knows its local address. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) so devices get the tailnet address.")
-                color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-            }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now."); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-            PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: dlg.added = null }
         }
     }
-    TextEdit { id: clip; visible: false }
-    // an app connected with a plain device token can use the server but not manage it
-    FieldLabel { visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp; text: qsTr("Manage this server from this app") }
     Text {
-        visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp
-        Layout.fillWidth: true
-        text: qsTr("This app can use the server but not manage it: add machines, or devices. Set the server up again from here, over SSH: what's already there stays as it is, the server is brought up to date, and this app gets a token that can manage it.")
-        textFormat: Text.PlainText
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-    }
-    RowLayout {
-        visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp
-        Layout.fillWidth: true
-        spacing: 8
-        Field { id: adminSsh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); text: dlg.serverHost() }
-        PrimaryButton {
-            text: qsTr("Set it up")
-            enabled: adminSsh.text.trim() !== "" && hostSetup.state === "idle"
-            onClicked: { dlg.err = ""; dlg.adminSetup = true; hostSetup.setupServer(adminSsh.text.trim(), backend.deviceName()); Qt.callLater(dlg.scrollToEnd) }
-        }
-    }
-    SetupProgress {
-        visible: dlg.tab === 3 && dlg.adminSettingUp
-        Layout.fillWidth: true
-        title: qsTr("Setting up the server again")
-        target: adminSsh.text.trim()
-        onBack: { hostSetup.cancel(); dlg.adminSetup = false }
-    }
-    FieldLabel { visible: dlg.tab === 3; text: qsTr("Connect this app to another server") }
-    RowLayout {
         visible: dlg.tab === 3
         Layout.fillWidth: true
-        spacing: 8
-        Field { id: curl; Layout.fillWidth: true; placeholderText: "https://box.your-tailnet.ts.net" }
-        Field { id: ctok; Layout.preferredWidth: 200; placeholderText: qsTr("Device token"); echoMode: TextInput.Password }
-        PrimaryButton {
-            text: qsTr("Connect")
-            busy: dlg.connecting
-            enabled: curl.text.trim() !== "" && ctok.text.trim() !== ""
-            onClicked: {
-                dlg.connecting = true
-                // on success the app restarts on the new server
-                backend.connectTo(curl.text, ctok.text, (e) => { dlg.connecting = false; dlg.err = e })
-            }
-        }
+        text: backend.remoteServer
+            ? qsTr("Everything (projects, chats, memory, settings) lives on the server, so every app connected to it shows the same and you continue where you left off. To connect another computer or a phone, enter this server's address in its Switchboard app.")
+            : qsTr("Everything (projects, chats, memory, settings) lives on this computer. Change server to move to one on your network.")
+        textFormat: Text.PlainText
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
 
     // ===== Machines =====
@@ -546,7 +451,6 @@ Sheet {
         onSettingUpChanged: if (settingUp) Qt.callLater(dlg.scrollToEnd)
         visible: dlg.tab === 4
         Layout.fillWidth: true
-        owner: dlg.owner
     }
 
     // ===== Git connections =====

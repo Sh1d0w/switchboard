@@ -17,7 +17,7 @@ Rectangle {
     function setUp(target) {
         err = ""
         sshTarget = target.trim()
-        hostSetup.setupServer(sshTarget, backend.deviceName())
+        hostSetup.setupServer(sshTarget)
     }
     Connections {
         target: hostSetup
@@ -32,7 +32,7 @@ Rectangle {
         id: finishTimer
         property var result: ({})
         interval: 1400
-        onTriggered: backend.connectTo(result.url, result.token, (e) => { welcome.err = e || ""; hostSetup.cancel() })
+        onTriggered: backend.connectTo(result.url, (e) => { welcome.err = e || ""; hostSetup.cancel() })
     }
 
     function startHere() {
@@ -42,7 +42,7 @@ Rectangle {
     function connect() {
         busy = true; err = ""
         // on success the app restarts on that server
-        backend.connectTo(url.text, token.text, (e) => { welcome.busy = false; welcome.err = e || "" })
+        backend.connectTo(url.text, (e) => { welcome.busy = false; welcome.err = e || "" })
     }
 
     Flickable {
@@ -162,21 +162,14 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             spacing: 8
-                            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("Server, e.g. https://box.your-tailnet.ts.net"); onAccepted: token.forceActiveFocus() }
-                            Field { id: token; Layout.fillWidth: true; placeholderText: qsTr("Device token"); echoMode: TextInput.Password; onAccepted: if (url.text.trim() && text.trim()) welcome.connect() }
-                            Text {
-                                textFormat: Text.PlainText
-                                Layout.fillWidth: true
-                                text: qsTr("Get a token on the server with: sbctl device add <name>")
-                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-                            }
+                            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net"); onAccepted: if (text.trim()) welcome.connect() }
                             RowLayout {
                                 Layout.topMargin: 2
                                 spacing: 14
                                 PrimaryButton {
                                     text: qsTr("Connect")
                                     busy: welcome.busy
-                                    enabled: url.text.trim() !== "" && token.text.trim() !== ""
+                                    enabled: url.text.trim() !== ""
                                     onClicked: welcome.connect()
                                 }
                                 Text {
@@ -219,7 +212,7 @@ Rectangle {
             Text {
                 textFormat: Text.PlainText
                 Layout.topMargin: 4
-                text: qsTr("You can change this later in Settings → Devices.")
+                text: qsTr("You can change this later in Settings → Server.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
         }

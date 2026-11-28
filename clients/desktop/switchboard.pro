@@ -1,6 +1,12 @@
 QT += core gui network qml quick quickcontrols2 multimedia webenginequick
 
 CONFIG += c++17 release
+# this build's version (the server it carries is the same one), in version.h: rewritten only
+# when it changes, so what includes it is rebuilt then
+SB_VERSION = $$system($$PWD/../../scripts/version.sh)
+VERSION_LINE = "$${LITERAL_HASH}define SB_VERSION \"$$SB_VERSION\""
+!equals(VERSION_LINE, $$cat($$OUT_PWD/version.h, lines)): write_file($$OUT_PWD/version.h, VERSION_LINE)
+INCLUDEPATH += $$OUT_PWD
 TARGET = switchboard
 TEMPLATE = app
 

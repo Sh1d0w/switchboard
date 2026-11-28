@@ -66,9 +66,8 @@ start_daemon
 
 if [ "${SMOKE_MACHINE:-}" = 1 ]; then
   step "0. Machines: a second machine joins and this one drains"
-  TOK=$(cat "$XDG_DATA_HOME/switchboard/token")
-  MTOK=$(curl -s -X POST -H "Authorization: Bearer $TOK" -d '{"name":"smoke-machine","capacity":4}' "$SB_ADDR/api/v1/machines" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-  curl -s -X PATCH -H "Authorization: Bearer $TOK" -d '{"state":"draining"}' "$SB_ADDR/api/v1/machines/local" >/dev/null
+  MTOK=$(curl -s -X POST -d '{"name":"smoke-machine","capacity":4}' "$SB_ADDR/api/v1/machines" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+  curl -s -X PATCH -d '{"state":"draining"}' "$SB_ADDR/api/v1/machines/local" >/dev/null
   start_machine
   for _ in $(seq 50); do grep -q "connected to" "$WORK/machine.log" && break; sleep 0.2; done
   grep -q "connected to" "$WORK/machine.log" && ok "machine connected" || bad "machine connected" "$(tail -2 "$WORK/machine.log")"
@@ -141,17 +140,16 @@ log_has "$O" "\[report\]|helper .* reported" && ok "helpers reported back to the
 inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && git checkout -q sb/$O && grep -q 'func Mul' *.go && grep -q 'func Div' *.go && go test ./... 2>&1" >"$WORK/test2.log" 2>&1 \
   && ok "merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
 "$SB" artifacts "$PROJ" | grep -q "ar_" && ok "plan artifact created" || bad "artifact created"
-if curl -s -H "Authorization: Bearer $(cat "$XDG_DATA_HOME/switchboard/token")" "$SB_ADDR/api/v1/threads/$O" | grep -q '"todos":\[{'; then ok "todo list recorded"
+if curl -s "$SB_ADDR/api/v1/threads/$O" | grep -q '"todos":\[{'; then ok "todo list recorded"
 else RESULTS+=("WARN  orchestrator did not write a todo list (model's choice)"); printf '\033[33m! orchestrator did not write a todo list (model choice; not a failure)\033[0m\n'; fi
-USAGE=$(curl -s -H "Authorization: Bearer $(cat "$XDG_DATA_HOME/switchboard/token")" "$SB_ADDR/api/v1/usage?days=1")
+USAGE=$(curl -s "$SB_ADDR/api/v1/usage?days=1")
 grep -q "\"project_id\":\"$PROJ\"" <<<"$USAGE" && grep -q '"output":[1-9]' <<<"$USAGE" && ok "token usage recorded per project" || bad "token usage recorded" "$USAGE"
 
 step "6. Artifact edits never overwrite each other"
 AR=$("$SB" artifacts "$PROJ" | awk '{print $1; exit}')
-TOK=$(cat "$XDG_DATA_HOME/switchboard/token")
-V=$(curl -s -H "Authorization: Bearer $TOK" "$SB_ADDR/api/v1/artifacts/$AR" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["version"])')
-curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $TOK" -d "{\"content\":\"user edit\",\"base_version\":$V}" "$SB_ADDR/api/v1/artifacts/$AR" | grep -q 200 && ok "user edit saved as v$((V+1))" || bad "user edit"
-curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $TOK" -d "{\"content\":\"stale\",\"base_version\":$V}" "$SB_ADDR/api/v1/artifacts/$AR" | grep -q 409 && ok "stale edit rejected (409)" || bad "stale edit rejected"
+V=$(curl -s "$SB_ADDR/api/v1/artifacts/$AR" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+curl -s -o /dev/null -w '%{http_code}' -X PUT -d "{\"content\":\"user edit\",\"base_version\":$V}" "$SB_ADDR/api/v1/artifacts/$AR" | grep -q 200 && ok "user edit saved as v$((V+1))" || bad "user edit"
+curl -s -o /dev/null -w '%{http_code}' -X PUT -d "{\"content\":\"stale\",\"base_version\":$V}" "$SB_ADDR/api/v1/artifacts/$AR" | grep -q 409 && ok "stale edit rejected (409)" || bad "stale edit rejected"
 
 step "7. Network policy (checked from inside a chat container)"
 CT="sb-$C2"
@@ -207,7 +205,7 @@ fi
 
 if [ "${SMOKE_MACHINE:-}" = 1 ]; then
   step "10. Every chat ran on the machine"
-  WHERE=$(curl -s -H "Authorization: Bearer $TOK" "$SB_ADDR/api/v1/threads" | python3 -I -c 'import json,sys; print(" ".join(sorted({t["machine_id"] for t in json.load(sys.stdin) if t.get("machine_id")})))')
+  WHERE=$(curl -s "$SB_ADDR/api/v1/threads" | python3 -I -c 'import json,sys; print(" ".join(sorted({t["machine_id"] for t in json.load(sys.stdin) if t.get("machine_id")})))')
   [[ "$WHERE" == mc_* && "$WHERE" != *" "* ]] && ok "all chats placed on the machine ($WHERE)" || bad "placement" "machines used: $WHERE"
 fi
 

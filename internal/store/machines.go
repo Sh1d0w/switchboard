@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -31,7 +32,8 @@ type MachineInfo struct {
 	Arch     string `json:"arch,omitempty"`
 	CPUs     int    `json:"cpus,omitempty"`
 	MemoryMB int64  `json:"memory_mb,omitempty"`
-	Version  string `json:"version,omitempty"`
+	Version  string `json:"version,omitempty"` // the runner and protocol (core.Version)
+	Build    string `json:"build,omitempty"`   // the binary's version (core.Build)
 }
 
 const machineCols = `id,name,labels,capacity,state,info,created,last_seen`
@@ -153,4 +155,10 @@ func (s *Store) CreateLocalMachine(capacity int) error {
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO machines(id,name,token_hash,labels,capacity,state,created) VALUES(?,?,?,?,?,?,?)`,
 		LocalMachine, "This machine", "unusable:"+hex.EncodeToString(b), "[]", capacity, "active", now())
 	return err
+}
+
+// tokenHash is how a machine's token is kept: only its hash.
+func tokenHash(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
 }
