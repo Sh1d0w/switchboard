@@ -280,17 +280,32 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 8
                 width: Math.min(800, parent.width - 40)
-                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56
+                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56 + (strip.count > 0 ? strip.implicitHeight + 6 : 0)
                 radius: Math.max(Ui.radius, 16)
                 color: Ui.surface
                 border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75) : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                 Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                AttachmentStrip {
+                    id: strip
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: count > 0 ? 6 : 0
+                    height: implicitHeight
+                    opacity: count > 0 ? 1 : 0
+                    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    onOpenImage: (url) => pane.openImage(url)
+                    onUploadingChanged: if (uploading === 0 && pane.sendQueued) pane.send()
+                }
                 ScrollView {
                     id: inputScroll
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: parent.top
+                    anchors.top: strip.bottom
                     anchors.bottom: tools.top
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
@@ -315,6 +330,10 @@ Rectangle {
                         leftPadding: 0
                         rightPadding: 0
                         Keys.onPressed: (e) => {
+                            if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
+                                e.accepted = true
+                                return
+                            }
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                                 pane.send()
                                 e.accepted = true
@@ -332,6 +351,7 @@ Rectangle {
                     anchors.bottomMargin: 8
                     height: 36
                     spacing: 8
+                    AttachButton { onPicked: (urls) => { strip.addUrls(urls); input.forceActiveFocus() } }
                     Row {
                         spacing: 6
                         visible: pane.mentionsGit || pane.grantPush || pane.grantPR
@@ -358,13 +378,16 @@ Rectangle {
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
-                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus ? 0.9 : 0.5)
+                        text: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
+                            : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
+                            : qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
+                        elide: Text.ElideRight
+                        color: strip.failed > 0 ? Ui.bad : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus || pane.sendQueued ? 0.9 : 0.5)
                         font.pixelSize: Ui.fontSmall - 1
                         Behavior on color { ColorAnimation { duration: Ui.normal } }
                     }
                     SendButton {
-                        hasText: input.text.trim() !== ""
+                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0
                         working: pane.working
                         onSend: pane.send()
                         onStop: backend.stop(true)
@@ -376,18 +399,42 @@ Rectangle {
 
     Connections {
         target: backend
-        // A failed send gives the text back instead of losing it.
-        function onMessageFailed(text, error) { if (input.text.trim() === "") input.text = text }
+        // A failed send gives the text and files back instead of losing them.
+        function onMessageFailed(text, error, attachments) {
+            if (input.text.trim() === "") input.text = text
+            if (attachments && attachments.length > 0 && strip.count === 0) strip.restore(attachments)
+        }
     }
 
+    // Enter while files still upload sends once they're done.
+    property bool sendQueued: false
     function send() {
         const text = input.text.trim()
-        if (text === "")
+        if (text === "" && strip.count === 0)
             return
-        backend.sendMessage(text, grantPush, grantPR)
+        if (strip.failed > 0) {
+            sendQueued = false
+            backend.toast(qsTr("Remove the files that couldn't be attached first"))
+            return
+        }
+        if (strip.uploading > 0) {
+            sendQueued = true
+            return
+        }
+        sendQueued = false
+        backend.sendMessage(text, grantPush, grantPR, strip.refs())
         input.text = ""
+        strip.clear()
         resetGrants()
         list.atEnd = true
+    }
+
+    // Files dragged over the chat attach to the message being written.
+    DropOverlay {
+        anchors.fill: parent
+        z: 50
+        visible: backend.threadId !== ""
+        onDropped: (urls) => { strip.addUrls(urls); input.forceActiveFocus() }
     }
 
     // ---- opening the project's chat (or why it can't) ----
