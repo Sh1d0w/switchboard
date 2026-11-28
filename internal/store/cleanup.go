@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"regexp"
 	"strings"
 )
@@ -28,17 +27,13 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 	}
 	defer tx.Rollback()
 	in, args := inList(ids)
-	uploads := hasTable(tx, "uploads")
-	// blobs these chats refer to, checked again after they're gone
+	// blobs these chats refer to (in their transcripts and artifacts), checked again after
+	// they're gone
 	candidates := map[string]bool{}
-	sources := []string{
+	for _, q := range []string{
 		`SELECT payload FROM events WHERE thread_id IN ` + in + ` AND payload LIKE '%sha%'`,
 		`SELECT content FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
-	}
-	if uploads {
-		sources = append(sources, `SELECT sha FROM uploads WHERE thread_id IN `+in)
-	}
-	for _, q := range sources {
+	} {
 		rows, err := tx.Query(q, args...)
 		if err != nil {
 			return nil, err
@@ -53,7 +48,14 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 		rows.Close()
 	}
-	gone := []string{
+	uploaded, err := forgetUploads(tx, ids) // files sent or about to be (none in a transcript yet)
+	if err != nil {
+		return nil, err
+	}
+	for _, sha := range uploaded {
+		candidates[sha] = true
+	}
+	for _, q := range []string{
 		`DELETE FROM events WHERE thread_id IN ` + in,
 		`DELETE FROM mailbox WHERE thread_id IN ` + in,
 		`DELETE FROM todos WHERE thread_id IN ` + in,
@@ -62,11 +64,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		`DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
 		`DELETE FROM artifacts WHERE thread_id IN ` + in,
 		`DELETE FROM threads WHERE id IN ` + in,
-	}
-	if uploads {
-		gone = append(gone, `DELETE FROM uploads WHERE thread_id IN `+in)
-	}
-	for _, q := range gone {
+	} {
 		if _, err := tx.Exec(q, args...); err != nil {
 			return nil, err
 		}
@@ -76,49 +74,14 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 			return nil, err
 		}
 	}
+	shas := make([]string, 0, len(candidates))
 	for sha := range candidates {
-		var one int
-		err := tx.QueryRow(`SELECT 1 FROM blobs WHERE sha=?`, sha).Scan(&one)
-		if err != nil {
-			continue // not a blob (some other id)
-		}
-		if !referenced(tx, sha, uploads) {
-			if _, err := tx.Exec(`DELETE FROM blobs WHERE sha=?`, sha); err != nil {
-				return nil, err
-			}
-			orphanBlobs = append(orphanBlobs, sha)
-		}
+		shas = append(shas, sha)
+	}
+	if orphanBlobs, err = unreferencedBlobs(tx, shas); err != nil {
+		return nil, err
 	}
 	return orphanBlobs, tx.Commit()
-}
-
-// referenced: something that stays refers to a blob (a transcript, an artifact, a message
-// waiting, a question, an upload).
-func referenced(tx *sql.Tx, sha string, uploads bool) bool {
-	like := "%" + sha + "%"
-	qs := []string{
-		`SELECT 1 FROM events WHERE payload LIKE ? LIMIT 1`,
-		`SELECT 1 FROM artifact_versions WHERE content LIKE ? LIMIT 1`,
-		`SELECT 1 FROM mailbox WHERE body LIKE ? LIMIT 1`,
-		`SELECT 1 FROM inbox WHERE body LIKE ? LIMIT 1`,
-	}
-	args := []any{like, like, like, like}
-	if uploads {
-		qs, args = append(qs, `SELECT 1 FROM uploads WHERE sha=? LIMIT 1`), append(args, sha)
-	}
-	for i, q := range qs {
-		var one int
-		if err := tx.QueryRow(q, args[i]).Scan(&one); err != sql.ErrNoRows {
-			return true // (an error: keep it, to be safe)
-		}
-	}
-	return false
-}
-
-// hasTable: a table that another part of Switchboard may not have made yet.
-func hasTable(tx *sql.Tx, name string) bool {
-	var one int
-	return tx.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&one) == nil
 }
 
 // DeleteProject removes a project and everything in it (its chats with DeleteThreads
@@ -145,12 +108,11 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 	rows.Close()
 	// a file is stored once, under the project that sent it first: one other projects use
 	// stays (no longer owned by any)
-	uploads := hasTable(tx, "uploads")
 	for _, sha := range owned {
 		var one int
 		if tx.QueryRow(`SELECT 1 FROM events WHERE project_id!=? AND payload LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE a.project_id!=? AND v.content LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil ||
-			(uploads && tx.QueryRow(`SELECT 1 FROM uploads u JOIN threads t ON t.id=u.thread_id WHERE t.project_id!=? AND u.sha=? LIMIT 1`, id, sha).Scan(&one) == nil) {
+			tx.QueryRow(`SELECT 1 FROM uploads u JOIN threads t ON t.id=u.thread_id WHERE t.project_id!=? AND u.sha=? LIMIT 1`, id, sha).Scan(&one) == nil ||
+			tx.QueryRow(`SELECT 1 FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE a.project_id!=? AND v.content LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil {
 			if _, err := tx.Exec(`UPDATE blobs SET project_id='' WHERE sha=?`, sha); err != nil {
 				return nil, err
 			}
@@ -158,14 +120,10 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		}
 		blobs = append(blobs, sha)
 	}
-	if uploads {
-		if _, err := tx.Exec(`DELETE FROM uploads WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`, id); err != nil {
-			return nil, err
-		}
-	}
 	for _, q := range []string{
 		// chats made after the caller listed them (whose own rows DeleteThreads didn't see)
 		`DELETE FROM mailbox WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM uploads WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM todos WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM grants WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM threads WHERE project_id=?`,

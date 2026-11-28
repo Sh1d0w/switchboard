@@ -137,7 +137,18 @@ public:
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
-    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
+    // attachments: refs from uploadAttachment ({sha, name, mime, size})
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
+    // Files for the next message: uploads a local file to a chat. progress(fraction),
+    // done(error, ref). The handle cancels it.
+    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelUpload(int handle);
+    // A file removed before sending: the server forgets it at once.
+    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
+    // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
+    Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
+    // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.
+    Q_INVOKABLE QVariantList pasteFiles();
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void toggleProject(const QString &projectId);
     Q_INVOKABLE void toggleArchive(const QString &projectId);
@@ -202,7 +213,7 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error);
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
     void activityChanged();
@@ -286,4 +297,6 @@ private:
     QTimer m_reconnect;
     int m_historyGeneration = 0;
     QJSEngine *m_engine = nullptr;
+    QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
+    int m_uploadSeq = 0;
 };

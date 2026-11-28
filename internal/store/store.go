@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS artifact_versions(
 CREATE TABLE IF NOT EXISTS blobs(
   sha TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL,
   project_id TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS uploads(
+  thread_id TEXT NOT NULL, sha TEXT NOT NULL, name TEXT NOT NULL, created INTEGER NOT NULL,
+  sent INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(thread_id, sha));
 CREATE TABLE IF NOT EXISTS grants(
   thread_id TEXT PRIMARY KEY, push INTEGER NOT NULL, pr INTEGER NOT NULL,
   active INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
@@ -114,6 +117,7 @@ var migrations = []struct{ add, then string }{
 	// existed: they count as freed (the sweep checks the rest before freeing them).
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
 		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -1003,6 +1007,32 @@ type Mail struct {
 	Body       string `json:"body"`
 	Created    int64  `json:"created"`
 	Grant      Grant  `json:"-"` // permission the user's message carries (user mail only)
+	// Files the user sent with the message (user mail only).
+	Attachments []Attachment `json:"attachments,omitempty"`
+}
+
+// Attachment is a file the user sent with a message: a blob, under the name they gave it.
+type Attachment struct {
+	SHA  string `json:"sha"`
+	Name string `json:"name"`
+	Mime string `json:"mime"`
+	Size int64  `json:"size"`
+}
+
+func attachmentsJSON(a []Attachment) string {
+	if len(a) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(a)
+	return string(b)
+}
+
+func parseAttachments(s string) []Attachment {
+	var a []Attachment
+	if s != "" {
+		_ = json.Unmarshal([]byte(s), &a)
+	}
+	return a
 }
 
 func (s *Store) PutMail(m *Mail) error {
@@ -1011,9 +1041,10 @@ func (s *Store) PutMail(m *Mail) error {
 	m.Created = now()
 	if m.Kind != "user" {
 		m.Grant = Grant{} // only the user's own words grant anything
+		m.Attachments = nil
 	}
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr) VALUES(?,?,?,?,?,?,?)`,
-		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR))
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments) VALUES(?,?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments))
 	if err != nil {
 		return err
 	}
@@ -1030,17 +1061,19 @@ const mailInFlight = -2
 func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
 	if err != nil {
 		return nil, err
 	}
 	var out []Mail
 	for rows.Next() {
 		var m Mail
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created); err != nil {
+		var atts string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		m.Attachments = parseAttachments(atts)
 		out = append(out, m)
 	}
 	rows.Close()
@@ -1093,7 +1126,7 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1102,10 +1135,12 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	for rows.Next() {
 		var m Mail
 		var p, r int
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r); err != nil {
+		var atts string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		m.Attachments = parseAttachments(atts)
 		push, pr = push || p == 1, pr || r == 1
 		out = append(out, m)
 	}
