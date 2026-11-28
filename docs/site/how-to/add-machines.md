@@ -1,0 +1,142 @@
+---
+title: Add machines
+description: Add Linux computers with Docker to the pool that runs chats, label them, watch their load, and drain or remove them.
+sidebar_position: 6
+tags: [how-to, machines, operations]
+---
+
+# Add machines
+
+Chats run in Docker on a pool of machines. The control plane's own computer is the first,
+**This machine**. Add more Linux computers on your tailnet to run more chats at once, or to
+give some projects bigger hardware.
+
+![Settings → Machines with three machines, one offline](../assets/machines-pane.png)
+
+<!-- source: internal/core/machines.go; clients/desktop/src/MachinesPane.qml -->
+
+## Before you start
+
+- The machine runs **Linux x86-64** with systemd. Docker, git and Tailscale are installed by
+  the setup if missing.
+- The control plane must be reachable from it over HTTPS on your tailnet. A server set up from
+  the app already is. For one you started with `make start`: `tailscale serve --bg 7777`, and
+  start the daemon with `PUBLIC_URL=https://<server>.<tailnet>.ts.net`.
+
+<!-- source: scripts/setup-host.sh:70-73; docs/TESTING.md 8c -->
+
+## Add a machine from the app
+
+1. **Settings → Machines → Add a machine**: a name, optional labels (for example `gpu`), and
+   its SSH address (`user@host`).
+2. **Set it up.** Over SSH, with your keys, the app installs what's missing there, installs
+   the machine agent (`switchboardd machine`) as a systemd user service, and joins the pool.
+   It asks for a sudo password or a Tailscale approval only if it needs one.
+3. Within seconds the machine shows **online** with its CPUs and memory.
+
+### Or by hand
+
+Press **Install it by hand** (or use `sbctl`). You get a one-time **machine token** and a
+command to run on the machine:
+
+```sh
+sbctl machine add big-box --label gpu --capacity 8
+# prints the token (shown once) and:
+curl -fsSL https://<server>.<tailnet>.ts.net/machine/install.sh | sh -s -- https://<server>.<tailnet>.ts.net
+```
+
+The installer asks for the token, downloads this control plane's own binary, and runs
+`switchboardd machine` as a user service.
+
+<!-- source: internal/api/machines.go:29-49,111-125; cmd/sbctl/main.go:31-32,1004-1025; scripts/setup-host.sh:178-200 -->
+
+## How the pool works
+
+- **Machines dial the control plane**; nothing dials them. Commands (start, stop, config,
+  memory, policy) arrive on a 20-second long poll. A machine that hasn't polled for 45
+  seconds is offline.
+- **Versions must match.** A machine whose build differs replaces itself with the control
+  plane's binary and restarts, when it has the server's kind of CPU.
+- **Keys never leave the control plane.** A machine forwards each chat's model calls to the
+  control plane's gateway. It does receive the **secrets of the chats it runs** (never
+  provider keys or Git credentials).
+- **Repositories:** the control plane's copies stay the source of truth. A machine fetches
+  the branches it lacks before a prompt and sends its chat's branch back after each turn.
+- **The network policy** is enforced on the machine and pushed to it when it changes.
+
+<!-- source: internal/core/machines.go:29-32; internal/core/machineapi.go:75-95; docs/STATUS.md "Machines (a pool to run chats on)" -->
+
+## Where chats go
+
+A new chat goes to the machine with the **most room** among those that have **Runs chats**
+on, are online, and have all of the project's labels: a score of free CPU, memory and disk
+and running chats against capacity, with a bonus where the project's image is already built
+and a small tie-break for cheaper machines. With one candidate, it simply goes there. Then it
+stays there: its workspace, uncommitted work and agent session live on that machine. See
+[Where a chat runs](../concepts/placement.md) for the details.
+
+The chat header shows **on `<machine>`** when a chat runs elsewhere; hover it to see why it
+started there.
+
+## Labels: send projects to the right machines
+
+Give machines labels (`gpu`, `big`, `trusted`), then set a project's **Runs on** to those
+labels. Its chats start only on machines that have **all** of them.
+
+```sh
+sbctl project set <project-id> --machine-label gpu
+```
+
+With no matching machine online, a chat waits a minute, then says so.
+
+Use labels for trust too: a machine receives the secrets of the chats it runs, so give
+sensitive projects a label only trusted machines have.
+
+<!-- source: internal/core/machines.go:320-365; clients/desktop/src/ProjectDialog.qml ("Runs on") -->
+
+## Watch a machine
+
+Press **ⓘ** next to a machine for a live view: CPU and load, memory and swap, disks (the root,
+Docker's data root and Switchboard's data, once per filesystem), Docker (chats and containers
+running, images, build cache) and host facts. The machine reads these itself from `/proc` and
+`statfs`.
+
+![A machine's live usage](../assets/machine-usage.png)
+
+API: `GET /api/v1/machines/{id}/usage`.
+
+<!-- source: internal/core/hostusage.go; internal/api/machines.go:86-97 -->
+
+## Change capacity and labels
+
+**Edit** a machine to rename it, change its labels, its capacity (1–256; new machines
+default to 4) or its price per hour (any currency, the same for every machine; empty means
+free). Capacity is a preference, not a limit: a machine at capacity comes after the ones
+with room. The price only breaks near-ties.
+
+<!-- source: internal/core/machines.go (CreateMachine, UpdateMachine); internal/core/placement.go; internal/api/machines.go (PATCH price) -->
+
+## Take a machine out
+
+| Action | In the app | `sbctl` | What happens |
+|---|---|---|---|
+| Stop new chats | **Runs chats** off | `sbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. |
+| Undo | **Runs chats** on / **Keep** | `sbctl machine resume <id>` | Takes chats again. |
+| Remove when idle | **Remove** | `sbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
+| Remove now | **Remove now** | `sbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
+
+A chat whose machine is drained or removed moves on its next start: it starts from its
+branch on another machine with a hand-off brief. **Uncommitted work stays behind**, and the
+old machine deletes its copy. A removed machine's agent exits and its service stays stopped.
+
+Turn **Runs chats** off on **This machine** to keep the server's CPU and memory for itself.
+
+<!-- source: internal/core/machines.go:380-460; cmd/sbctl/main.go:1045-1059; docs/STATUS.md "Machines" -->
+
+## Known limits
+
+- Pool machines are Linux x86-64 only (no macOS or arm64 machines yet).
+- Branch deletions don't propagate between copies, and a removed machine's project copies
+  stay on its disk (`~/.local/share/switchboard-machine`).
+
+<!-- source: scripts/setup-host.sh:72; docs/STATUS.md "Not yet" -->

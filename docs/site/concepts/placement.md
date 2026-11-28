@@ -1,7 +1,8 @@
 ---
-title: Where a chat runs
+title: Where a chat runs (placement)
 description: How Switchboard picks the machine a new chat starts on, and why a chat stays there.
-order: 40
+sidebar_position: 14
+tags: [concepts, machines]
 ---
 
 # Where a chat runs
@@ -10,6 +11,8 @@ Chats run in Docker containers on the machines in your pool: the server itself (
 machine") and any others you added in **Settings → Machines**. When a chat starts and has
 nowhere to run yet, Switchboard picks the machine with the most room for it. Once a chat
 has started somewhere, that machine is its *home*.
+
+<!-- source: internal/core/placement.go; internal/core/machines.go (placeChat, pickMachine); clients/desktop/src/ChatPane.qml (on <machine> tooltip); clients/desktop/src/MachinesPane.qml (price) -->
 
 ## A chat stays on its home machine
 
@@ -94,9 +97,16 @@ Six chats started together on equal machines split evenly.
 Every placement records its reason: the strongest few factors that set the winner apart.
 For example, "best of 3 machines: CPU 12% busy, its image is built there, 1 of 4 chats".
 
-- **Desktop:** hover over **on <machine>** in the chat's header (it reads **on the server**
+- **Desktop:** hover over **on `<machine>`** in the chat's header (it reads **on the server**
   when the chat runs on the server and there was a choice). A warning icon appears there
   when the chat had to start on a machine short of disk or memory, and the chat shows a
   line with the warning.
 - **API:** `GET /api/v1/threads/{id}` returns `placement` (`machine`, `reason`, `warning`).
   Each placement is also a `placed` event on the chat, with every candidate's scores.
+
+The feature inventory lists each rule with its acceptance criteria as `PLACE-001` to
+`PLACE-008`, in the [feature inventory](../reference/features.md).
+
+## Related
+
+- [Add machines](../how-to/add-machines.md)
