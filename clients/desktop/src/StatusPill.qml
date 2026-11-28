@@ -23,11 +23,17 @@ Rectangle {
         anchors.centerIn: parent
         spacing: 6
         StatusLamp {
-            visible: pill.shown !== "needs"
-            status: pill.working ? "running" : pill.shown === "queued" ? "idle" : pill.shown
+            visible: pill.shown !== "needs" && pill.shown !== "queued"
+            status: pill.working ? "running" : pill.shown
             anchors.verticalCenter: parent.verticalCenter
         }
-        Icon { visible: pill.shown === "needs"; name: "circle-alert"; size: 12; color: pill.tint; anchors.verticalCenter: parent.verticalCenter }
+        Icon { // as in the sidebar
+            visible: pill.shown === "needs" || pill.shown === "queued"
+            name: pill.shown === "needs" ? "circle-alert" : "clock"
+            size: 12
+            color: pill.tint
+            anchors.verticalCenter: parent.verticalCenter
+        }
         Text {
             textFormat: Text.PlainText
             text: pill.working ? (pill.status === "starting" ? qsTr("Starting container") : pill.activity || qsTr("Working"))

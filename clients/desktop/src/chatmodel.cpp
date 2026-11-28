@@ -401,24 +401,22 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         return true;
     }
-    if (type == "interjected") { // (live only) the busy agent got your message with a tool result
-        if (!p.value("kinds").toList().contains(QStringLiteral("user")))
-            return false; // other agents' messages have rows of their own
-        if (m_tidy) { // the work row says so until its next step
-            if (m_items.isEmpty() || m_items.last().kind != "work" || m_items.last().status == "done")
-                return false;
-            m_items.last().meta["stage"] = tr("Read your message");
-            m_items.last().meta["subject"] = QString();
-            m_items.last().meta["thinking"] = false;
-            update(m_items.size() - 1, live);
-            return true;
+    if (type == "interjected") { // (live only) the busy agent got your messages with a tool result:
+        // your newest bubbles not marked yet say so, in both views (other agents' messages have
+        // rows of their own); no row of its own, so a run of steps stays one line
+        int mine = 0;
+        for (const auto &k : p.value("kinds").toList())
+            mine += k.toString() == "user";
+        bool marked = false;
+        for (int r = m_items.size() - 1; r >= 0 && mine > 0; --r) {
+            if (m_items[r].kind != "user" || m_items[r].meta.value("delivered").toBool())
+                continue;
+            m_items[r].meta.insert("delivered", true);
+            update(r, live);
+            --mine;
+            marked = true;
         }
-        Item it;
-        it.ts = ts;
-        it.kind = "system";
-        it.title = tr("Your message reached the agent mid-task");
-        append(std::move(it), live);
-        return true;
+        return marked;
     }
     Item it;
     it.ts = ts;

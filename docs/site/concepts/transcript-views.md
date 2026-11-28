@@ -24,8 +24,9 @@ view** when you want to see everything.
   attachments, questions, approvals, pushes and pull requests, memory saves, errors, warnings
   (such as a repository that couldn't be updated, so the chat may work from older commits), and
   "Context compacted" lines.
-- When you write to a busy agent, your message reaches it after its current step: the live
-  line then says **Read your message** until its next step.
+- When you write to a busy agent, your message reaches it after its current step, and your
+  bubble then says **Reached the agent mid-task** (in both views; the mark isn't kept after a
+  reload).
 
 ![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
 
@@ -36,8 +37,7 @@ view** when you want to see everything.
 Turn on **Settings → Chat → Show every tool call and thought**. Every step then shows on
 its own line, with an icon for its kind (file, search, command, edit, web, Switchboard tool),
 a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a collapsed
-"Thought" line. A message you sent while the agent was busy adds a small line, "Your message
-reached the agent mid-task", when it gets there.
+"Thought" line.
 
 ![The debug view of the same chat: every tool call](../assets/transcript-debug.png)
 
