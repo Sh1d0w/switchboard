@@ -177,6 +177,18 @@ func TestLegacyAndMachineContainers(t *testing.T) {
 		t.Errorf("legacy containers: %+v", fake.state().Boxes)
 	}
 
+	// its workspace reached through a link (a moved data directory): still its own
+	real := filepath.Join(t.TempDir(), "real-work")
+	runAs(t, store.LocalMachine, "t_linked", "pj_x", real, "")
+	_ = os.MkdirAll(e.threadDir("t_linked"), 0o700)
+	if err := os.Symlink(real, work("t_linked")); err != nil {
+		t.Fatal(err)
+	}
+	e.StopContainer("t_linked")
+	if fake.box("sb-t_linked") != nil {
+		t.Error("its own container from before, through a linked workspace, stays")
+	}
+
 	// a machine agent here runs a chat whose old container the control plane still has
 	runAs(t, e.hostLabel(), "t_moved", "pj_x", work("t_moved"), "")
 	machine, mwork := "machine:mc_1", filepath.Join(t.TempDir(), "machine", "threads", "t_moved", "work")

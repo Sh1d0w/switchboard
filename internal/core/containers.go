@@ -53,7 +53,18 @@ func owns(ctx context.Context, b chatBox, host, work string) bool {
 		return false
 	}
 	src, err := docker(ctx, "container", "inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}`, b.ID)
-	return err == nil && src != "" && filepath.Clean(src) == filepath.Clean(work)
+	return err == nil && src != "" && samePath(src, work)
+}
+
+// samePath: two spellings of one directory (links resolved where they exist).
+func samePath(a, b string) bool {
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	return real(a) == real(b)
 }
 
 // ownChatBoxes is host's containers of a chat (one, normally).
@@ -71,16 +82,22 @@ func ownChatBoxes(ctx context.Context, threadID, host, work string) ([]chatBox, 
 	return own, nil
 }
 
-// removeChatContainer removes host's container of a chat, and no other host's.
-func removeChatContainer(ctx context.Context, threadID, host, work string) {
-	own, _ := ownChatBoxes(ctx, threadID, host, work)
+// removeChatContainer removes host's container of a chat, and no other host's. An error
+// means Docker couldn't say which containers there are (a start then stops rather than
+// running a second container beside one it couldn't see).
+func removeChatContainer(ctx context.Context, threadID, host, work string) error {
+	own, err := ownChatBoxes(ctx, threadID, host, work)
+	if err != nil {
+		return err
+	}
 	ids := []string{"rm", "-f"}
 	for _, b := range own {
 		ids = append(ids, b.ID)
 	}
 	if len(ids) > 2 {
-		_, _ = docker(ctx, ids...)
+		_, err = docker(ctx, ids...)
 	}
+	return err
 }
 
 // chatRunning tells whether host's container of a chat runs.
@@ -108,8 +125,8 @@ func chatContainerName(ctx context.Context, threadID, host string) string {
 
 // Exported for the machine agent.
 
-func RemoveChatContainer(ctx context.Context, threadID, host, work string) {
-	removeChatContainer(ctx, threadID, host, work)
+func RemoveChatContainer(ctx context.Context, threadID, host, work string) error {
+	return removeChatContainer(ctx, threadID, host, work)
 }
 func ChatContainerName(ctx context.Context, threadID, host string) string {
 	return chatContainerName(ctx, threadID, host)
