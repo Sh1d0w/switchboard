@@ -56,6 +56,7 @@ Sheet {
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
         fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
         loadSchedules()
+        stackPreview.reset()
         open()
     }
 
@@ -86,15 +87,20 @@ Sheet {
         }
     }
 
-    function save() {
+    // done (optional) keeps the sheet open and hears how it went, e.g. after Apply in
+    // Detect from repos, so the build can be watched
+    function save(done) {
         let b
-        try { b = body() } catch (e) { err = e; return }
+        try { b = body() } catch (e) { err = e; if (done) done(e); return }
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         backend.request(editing ? "PATCH" : "POST", path, b, (e, r) => {
             saving = false
+            if (done) done(e)
             if (e) { err = e; return }
+            err = ""
             backend.refresh()
+            if (done) { backend.reloadProject(); return }
             if (!editing && r && r.id) backend.selectProject(r.id)
             close()
         })
@@ -153,12 +159,35 @@ Sheet {
         }
     }
 
-    FieldLabel { text: qsTr("Bootstrap script") }
+    RowLayout {
+        Layout.fillWidth: true
+        FieldLabel { text: qsTr("Bootstrap script") }
+        Item { Layout.fillWidth: true }
+        PrimaryButton {
+            visible: dlg.editing
+            Layout.alignment: Qt.AlignBottom
+            text: qsTr("✦ Detect from repos")
+            quiet: true
+            implicitHeight: 26
+            enabled: stackPreview.phase !== "loading"
+            onClicked: stackPreview.detect()
+        }
+    }
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
+    StackPreview {
+        id: stackPreview
+        projectId: backend.projectId
+        current: bootstrap.text
+        applying: dlg.saving
+        onApply: (script) => {
+            bootstrap.text = script
+            dlg.save((e) => stackPreview.finished(e))
+        }
     }
     CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
     RowLayout {
