@@ -5,6 +5,8 @@ import (
 	"math"
 	"reflect"
 	"testing"
+
+	"switchboard/internal/store"
 )
 
 func TestCPUPercent(t *testing.T) {
@@ -139,10 +141,72 @@ func TestCollectHostUsage(t *testing.T) {
 }
 
 func TestHostUsageTidy(t *testing.T) {
-	u := HostUsage{Disks: make([]DiskUsage, 20)}
-	u.Disks[0].Roles = []string{"a", "b", "c", "d", "e"}
+	u := HostUsage{Disks: make([]DiskUsage, 20), UptimeS: -5,
+		CPU:    CPUUsage{Cores: -2, Percent: 250, Load: [3]float64{-1, 2, 1e9}},
+		Memory: MemUsage{Total: 100, Used: 500, Available: 900, SwapTotal: 10, SwapUsed: 50},
+		Docker: &DockerUsage{Chats: -1, Containers: -3, Images: 4}}
+	u.Disks[0] = DiskUsage{Roles: []string{"system", "<b>evil</b>", "data", "docker", "system"}, Total: 10, Used: 30, Free: 40, Percent: -7}
 	u.tidy()
-	if len(u.Disks) != 8 || len(u.Disks[0].Roles) != 3 {
-		t.Fatalf("not bounded: %d disks, %d roles", len(u.Disks), len(u.Disks[0].Roles))
+	if len(u.Disks) != 8 || !reflect.DeepEqual(u.Disks[0].Roles, []string{"system", "data", "docker"}) {
+		t.Fatalf("not bounded: %d disks, roles %v", len(u.Disks), u.Disks[0].Roles)
+	}
+	d := u.Disks[0]
+	if u.UptimeS != 0 || u.CPU.Cores != 0 || u.CPU.Percent != 100 || u.CPU.Load != [3]float64{0, 2, 1e6} ||
+		u.Memory.Used != 100 || u.Memory.Available != 100 || u.Memory.SwapUsed != 10 ||
+		d.Used != 10 || d.Free != 10 || d.Percent != 0 || *u.Docker != (DockerUsage{Images: 4}) {
+		t.Fatalf("not clamped: %+v %+v", u, *u.Docker)
+	}
+}
+
+func TestParseDockerInfo(t *testing.T) {
+	if d := parseDockerInfo("/var/lib/docker\t3\t12\n"); d == nil || *d != (DockerUsage{Root: "/var/lib/docker", Containers: 3, Images: 12}) {
+		t.Fatalf("got %+v", d)
+	}
+	for _, s := range []string{"\t\t\n", "", "/x\t\t", "/x\t1"} { // the daemon didn't answer
+		if d := parseDockerInfo(s); d != nil {
+			t.Errorf("%q: %+v", s, d)
+		}
+	}
+}
+
+// Without mountinfo a disk is still measured, but no path is shown.
+func TestDisksWithoutMountinfo(t *testing.T) {
+	got := disks(nil, []diskPath{{"/srv/secret/state", "data"}}, func(string) (fsStat, error) { return fsStat{total: 10, free: 5, avail: 5}, nil })
+	if len(got) != 1 || got[0].Mount != "" || got[0].Total != 10 {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// Many asking at once share one reading, and a reading is reused for a moment after.
+func TestMachineUsageShared(t *testing.T) {
+	e := newTestEngine(t)
+	got := make(chan *HostUsage, 5)
+	for range 5 {
+		go func() {
+			u, err := e.MachineUsage(t.Context(), store.LocalMachine)
+			if err != nil {
+				t.Error(err)
+			}
+			got <- u
+		}()
+	}
+	first := <-got
+	for range 4 {
+		if u := <-got; u != first {
+			t.Fatal("concurrent requests read the machine separately")
+		}
+	}
+	if u, _ := e.MachineUsage(t.Context(), store.LocalMachine); u != first {
+		t.Fatal("a fresh reading wasn't reused")
+	}
+	if _, err := e.MachineUsage(t.Context(), "nope"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown machine: %v", err)
+	}
+	m, _, err := e.CreateMachine("away", nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.MachineUsage(t.Context(), m.ID); !errors.Is(err, ErrUsageUnavailable) {
+		t.Fatalf("offline machine: %v", err)
 	}
 }

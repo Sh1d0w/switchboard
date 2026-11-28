@@ -269,6 +269,9 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	a.seen[c.ID] = now
 	q, busy := a.queues[key]
+	if c.Type == "usage" { // only the newest waiting one: whoever asked before has stopped waiting
+		q = q[:0]
+	}
 	a.queues[key] = append(q, c)
 	if busy {
 		return // its worker takes it in turn
