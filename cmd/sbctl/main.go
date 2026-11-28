@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var base = envOr("SB_ADDR", "http://127.0.0.1:7777")
@@ -747,8 +748,8 @@ func render(e event, live bool) {
 			break
 		}
 		if s("action") == "skill_save" {
-			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, s("name"), s("description"), s("id"), reset)
-			for _, l := range strings.Split(strings.TrimRight(s("body"), "\n"), "\n") {
+			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
 				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
 			}
 			break
@@ -790,6 +791,18 @@ func oneLine(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
+}
+
+// visible drops what a terminal wouldn't show as it is (escape sequences, other controls,
+// bidi and zero-width characters, Unicode tags), so a preview to approve is what's there.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) ||
+			(r >= 0xE0000 && r <= 0xE007F) || r == ' ' || r == ' ' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // follow streams project events. With root set and untilDone, it returns once root and

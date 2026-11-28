@@ -65,7 +65,10 @@ Item {
         if (!canSave) return
         const name = nameField.text, pid = backend.projectId
         saving = true
-        backend.request("PUT", url(name), { description: descField.text.trim(), arguments: argsField.text.trim(), body: bodyArea.text }, (e) => {
+        // the version this edit started from ("" for a new one): a change made meanwhile (an
+        // agent's approved save, another app) is reported instead of overwritten
+        const base = isNew || !open ? "" : (open.version || "")
+        backend.request("PUT", url(name), { description: descField.text.trim(), arguments: argsField.text.trim(), body: bodyArea.text, base_version: base }, (e) => {
             if (pid !== backend.projectId) return
             saving = false
             if (e) { err = e; return }

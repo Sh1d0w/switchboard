@@ -26,9 +26,19 @@ ApplicationWindow {
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
     // start a message in the open chat (a skill's /name), ready for the user to finish and send
-    function compose(text) {
-        if (backend.threadId === "") return
-        chat.composer.text = text
+    // Starts a message with text (a skill's "/name "), keeping what the user had written: it
+    // follows as the skill's words (a skill already there gives way). toMain: in the project's
+    // chat, opened first if another (or none) is open.
+    property string pendingCompose: ""
+    function compose(text, toMain) {
+        if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
+            pendingCompose = text
+            backend.openMain()
+            return
+        }
+        if (backend.threadId === "" || chat.sendQueued) return
+        const draft = chat.composer.text.replace(/^\s*\/[a-z0-9-]*\s*/, "")
+        chat.composer.text = text + draft
         chat.composer.cursorPosition = chat.composer.length
         chat.composer.forceActiveFocus()
     }
@@ -88,7 +98,10 @@ ApplicationWindow {
         target: backend
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
-        function onThreadSelected() { if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus()) }
+        function onThreadSelected() {
+            if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
+            else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
+        }
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -193,7 +206,7 @@ ApplicationWindow {
 
     ModelPicker { id: picker; objectName: "picker" }
     Settings { id: settings; objectName: "settings" }
-    ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text) }
+    ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
 
