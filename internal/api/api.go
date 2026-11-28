@@ -84,11 +84,17 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if strings.TrimSpace(req.APIKey) == "" {
 			return fmt.Errorf("an API key is required")
 		}
-		if err := a.st.SetProviderKey(r.PathValue("id"), strings.TrimSpace(req.APIKey)); err != nil {
-			return err
-		}
 		p, err := a.st.Provider(r.PathValue("id"))
 		if err != nil {
+			return err
+		}
+		if err := core.CheckProviderKey(r.Context(), p.Kind, p.BaseURL, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if p, err = a.st.Provider(p.ID); err != nil {
 			return err
 		}
 		models, _ := a.e.RefreshModels(r.Context(), p.ID)
@@ -856,6 +862,9 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	}
 	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
 	if err != nil {
+		return err
+	}
+	if err := core.CheckProviderKey(r.Context(), kind, base, strings.TrimSpace(req.APIKey)); err != nil {
 		return err
 	}
 	p, err := a.st.CreateProvider(req.Name, kind, base, strings.TrimSpace(req.APIKey))

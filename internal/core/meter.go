@@ -35,6 +35,9 @@ type meter struct {
 	once        sync.Once
 	t           timing
 	clock       func() time.Time // time.Now when nil (tests set it)
+	// errCode is the code of an error the vendor sent inside a response that had already
+	// started (OpenRouter streams {"error": {"code": 429, …}} with HTTP 200), 0 when none
+	errCode int
 }
 
 // timing is when a stream's request started and its first and last output tokens arrived
@@ -207,6 +210,11 @@ func (m *meter) walk(v any) {
 	x, ok := v.(map[string]any)
 	if !ok {
 		return
+	}
+	if e, ok := x["error"].(map[string]any); ok { // an error after the response began
+		if c, ok := e["code"].(float64); ok && c >= 400 && c < 600 {
+			m.errCode = int(c)
+		}
 	}
 	for _, k := range []string{"usage", "usageMetadata"} {
 		if u, ok := x[k].(map[string]any); ok {
