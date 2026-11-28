@@ -133,6 +133,8 @@ func (s *Store) stopRestored() error {
 	}{
 		{`UPDATE threads SET status='stopped' WHERE status IN ('running','starting')`, nil},
 		{`UPDATE threads SET session_id='' WHERE session_id != ''`, nil},
+		// a workspace kept for unsaved work on this computer isn't in a backup
+		{`UPDATE threads SET disk='freed' WHERE disk='kept' AND machine_id IN ('', ?)`, []any{LocalMachine}},
 		{`UPDATE mailbox SET delivered=0 WHERE delivered=?`, []any{mailInFlight}},
 		{`DELETE FROM grants`, nil},
 		{`UPDATE inbox SET answer='deny', answered=? WHERE answered=0 AND kind='approval'`, []any{now()}},

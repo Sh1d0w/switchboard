@@ -82,15 +82,13 @@ func runRestore(args []string) error {
 	if err != nil {
 		return err
 	}
-	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 {
-		if !*force {
-			return fmt.Errorf("%s isn't empty: restore into a new data directory, or add -force to move it aside (to %s.before-restore-<time>) and restore in its place", dir, dir)
-		}
-		unlock, err := core.LockDataDir(dir)
-		if err != nil {
-			return err
-		}
-		defer unlock()
+	unlock, err := core.LockDataDir(dir) // no server runs on it meanwhile
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if ents, err := os.ReadDir(dir); err == nil && len(ents) > 0 && !*force {
+		return fmt.Errorf("%s isn't empty: restore into a new data directory, or add -force to move it aside (to %s.before-restore-<time>) and restore in its place", dir, dir)
 	}
 
 	if keyText == "" {

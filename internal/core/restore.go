@@ -145,9 +145,15 @@ func FinishPendingRestore(dataDir string) (done bool, aside string, err error) {
 }
 
 // LockDataDir holds a lock on the data directory while a server (or a restore) uses it,
-// so a restore never swaps out the directory of a running server.
+// so a restore never swaps out the directory of a running server, and two servers never
+// share one. The lock file is beside the directory (<dir>.lock), so it stays the same file
+// when a restore swaps the directory.
 func LockDataDir(dataDir string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(dataDir, "daemon.lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	dataDir = filepath.Clean(dataDir)
+	if err := os.MkdirAll(filepath.Dir(dataDir), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(dataDir+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -168,11 +174,27 @@ func (e *Engine) AfterRestore() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if out, err := docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host="+e.hostLabel()); err == nil {
-		if ids := strings.Fields(out); len(ids) > 0 {
-			_, _ = docker(ctx, append([]string{"rm", "-f"}, ids...)...)
-			log.Printf("restored from a backup: removed %d chat containers left from before", len(ids))
+	out, err := docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host="+e.hostLabel())
+	var stale []string
+	for _, id := range strings.Fields(out) {
+		if err != nil {
+			break
 		}
+		// A container whose workspace still exists elsewhere is another control plane's
+		// (the original, when this is a test restore on the same computer): left alone.
+		src, ierr := docker(ctx, "inspect", "-f", `{{range .Mounts}}{{if eq .Destination "/work"}}{{.Source}}{{end}}{{end}}`, id)
+		if ierr != nil {
+			continue
+		}
+		if _, serr := os.Stat(src); src == "" || serr != nil || strings.HasPrefix(src, filepath.Clean(e.cfg.DataDir)+string(filepath.Separator)) {
+			stale = append(stale, id)
+		} else {
+			log.Printf("restored from a backup: container %s belongs to another Switchboard (its workspace is %s): left alone", id, src)
+		}
+	}
+	if len(stale) > 0 {
+		_, _ = docker(ctx, append([]string{"rm", "-f"}, stale...)...)
+		log.Printf("restored from a backup: removed %d chat containers left from before", len(stale))
 	}
 	log.Print("restored from a backup: chats start again from their branches; scheduled backups are paused until you resume them")
 	_ = os.Remove(marker)

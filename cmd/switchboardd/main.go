@@ -71,6 +71,11 @@ func main() {
 		}
 		base = strings.TrimRight(*public, "/")
 	}
+	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer unlock()
 	// a restore the app prepared (on this new, empty server) goes in place before anything opens
 	if done, aside, err := core.FinishPendingRestore(*data); err != nil {
 		log.Fatalf("putting the restored backup in place: %v", err)
@@ -80,11 +85,6 @@ func main() {
 	if err := os.MkdirAll(*data, 0o700); err != nil {
 		log.Fatal(err)
 	}
-	unlock, err := core.LockDataDir(*data)
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer unlock()
 	runnerDir, imagesDir, err := core.WriteAssets(filepath.Join(*data, "assets"))
 	if err != nil {
 		log.Fatal(err)

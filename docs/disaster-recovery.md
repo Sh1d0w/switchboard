@@ -72,6 +72,12 @@ new as anything the database refers to. Shared repositories are written by agent
 A test backs up in a loop while another process commits, pushes and runs `git gc`. Every
 copy passes `git fsck --strict`.
 
+Agents can also leave things in a shared repository that a copy must not trust: links,
+FIFOs, names an archive can't hold, or a repository directory swapped for a link. Files
+are opened without following links and without waiting, and only plain files are taken.
+A repository that still can't be copied is left out and named. The rest of the backup goes
+ahead, and the app warns which repositories were left out.
+
 ## Format and encryption
 
 `switchboard-<UTC time>-s<schema>-<version>.sbbk` in the bucket. The name says when the
@@ -105,7 +111,11 @@ backup was made and by which version, without downloading it.
   current backup key** once the setup is finished. So does forgetting the settings.
   Changing the schedule, turning backups off and on, and testing don't need the key:
   they can't send a backup anywhere new. Testing uses the saved secret only for the saved
-  destination.
+  destination. Turning backups on to finish a setup names the key the user was shown, so a
+  setup someone restarted meanwhile isn't turned on with a key nobody saved.
+- **What the key gate doesn't cover:** whoever reaches the server can still lower how many
+  backups are kept and press Back up now, which prunes older backups at the same
+  destination. Retention removes only Switchboard's own backups, never other objects.
 - Every connected app shows a notice when backups are set up, turned on or off, or sent to a
   new destination.
 - **Lost the key?** Old backups can't be opened without it. On the server, run
@@ -165,8 +175,9 @@ systemctl --user start switchboardd
   the process list.
 - **The data directory must be empty.**
   - With `-force`, what's there is moved to `<dir>.before-restore-<time>`, never deleted.
-  - Restore refuses to run while a server uses the directory (the server holds a lock on
-    it).
+  - Restore refuses to run while a server uses the directory. The server holds a lock on
+    `<dir>.lock`, beside the directory, so the lock is the same file when a restore swaps
+    the directory.
 
 ### After a restore
 
@@ -179,7 +190,11 @@ systemctl --user start switchboardd
   - Messages that were being handed over are queued again, and push permissions are
     ended. Pending push approvals are denied, so ask again.
   - Containers left running from before on the same Docker host are removed at the first
-    start.
+    start. A container whose workspace still exists elsewhere is left alone: it belongs
+    to another Switchboard, such as the original during a test restore on the same
+    computer.
+  - A chat whose workspace was kept because it had unsaved work loses that work: the
+    workspace isn't in the backup.
 - **Scheduled backups are paused** until you press **Resume backups** in Settings →
   Backups. A test restore then can't prune the backups of the server it came from. Don't run
   two servers restored from the same backup with backups on: they share a folder and its

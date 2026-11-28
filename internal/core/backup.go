@@ -51,6 +51,9 @@ type BackupRun struct {
 	Files   int     `json:"files,omitempty"`
 	Seconds float64 `json:"seconds,omitempty"`
 	Error   string  `json:"error,omitempty"`
+	// Skipped: shared repositories that couldn't be copied (agents write them; one left
+	// unreadable mustn't stop every backup), each with why
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // BackupStatus is what happened last (kept in the database).
@@ -188,9 +191,7 @@ func (e *Engine) Backups() (*BackupView, error) {
 	}
 	v.Settings = BackupSettings{Configured: true, Enabled: c.Enabled, Endpoint: c.Endpoint, Region: c.Region, Bucket: c.Bucket, Prefix: c.Prefix,
 		AccessKey: c.AccessKey, PathStyle: c.PathStyle, Daily: c.Daily, Hour: c.Hour, Keep: c.Keep, Paused: c.Paused, KeySaved: c.KeySaved}
-	if k, err := backup.ParseKey(c.Key); err == nil {
-		v.Settings.KeyID = fmt.Sprintf("%x", backup.KeyID(k)[:4])
-	}
+	v.Settings.KeyID = keyIDOf(c.Key)
 	if c.Enabled && c.Daily && !c.Paused {
 		v.Next = nextBackup(c, v.Status, time.Now()).UnixMilli()
 	}
@@ -208,6 +209,9 @@ func backupWarning(c *store.BackupConfig, s BackupStatus, now time.Time) string 
 	}
 	if s.LastFailure != nil && (s.LastSuccess == nil || s.LastFailure.At > s.LastSuccess.At) {
 		return "The last backup failed: " + s.LastFailure.Error
+	}
+	if s.LastSuccess != nil && len(s.LastSuccess.Skipped) > 0 {
+		return fmt.Sprintf("The last backup left out %d shared repositories it couldn't copy: %s", len(s.LastSuccess.Skipped), strings.Join(s.LastSuccess.Skipped, "; "))
 	}
 	since := c.Since
 	if s.LastSuccess != nil {
@@ -282,7 +286,6 @@ func (e *Engine) SetBackupDestination(ctx context.Context, req BackupRequest) (n
 		c.Enabled = false // on once the user says the key is saved
 	}
 	c.Since = time.Now().UnixMilli()
-	c.Paused = false
 	if err := e.st.PutBackupConfig(c); err != nil {
 		return "", err
 	}
@@ -290,6 +293,17 @@ func (e *Engine) SetBackupDestination(ctx context.Context, req BackupRequest) (n
 	log.Printf("backups: destination set to %s", where)
 	e.Emit("", "", "backup_config", map[string]string{"change": "destination", "where": where}, false)
 	return newKey, nil
+}
+
+// KeyIDOf is a key's public fingerprint ("" for no key).
+func KeyIDOf(text string) string { return keyIDOf(text) }
+
+func keyIDOf(text string) string {
+	k, err := backup.ParseKey(text)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", backup.KeyID(k)[:4])
 }
 
 func sameDestination(c *store.BackupConfig, d backup.S3Config) bool {
@@ -332,8 +346,10 @@ func (e *Engine) SetBackupSchedule(req BackupRequest) error {
 }
 
 // EnableBackups turns backups on (the user saved the key) or off. Off keeps the
-// destination, its key and the backups already stored.
-func (e *Engine) EnableBackups(on bool) error {
+// destination, its key and the backups already stored. Finishing the setup names the key
+// the user saw (keyID, from SetBackupDestination's answer), so a setup someone else
+// restarted meanwhile isn't turned on with a key the user never saw.
+func (e *Engine) EnableBackups(on bool, keyID string) error {
 	c, err := e.st.BackupConfig()
 	if err != nil {
 		return err
@@ -343,6 +359,9 @@ func (e *Engine) EnableBackups(on bool) error {
 	}
 	if on && c.Key == "" {
 		return errors.New("set up backups first")
+	}
+	if on && !c.KeySaved && keyID != keyIDOf(c.Key) {
+		return errors.New("the backup settings changed since this key was shown: set backups up again")
 	}
 	c.Enabled = on
 	c.KeySaved = c.KeySaved || on
@@ -403,6 +422,9 @@ func (e *Engine) BackupNow() error {
 	if c == nil || !c.Enabled {
 		return errors.New("backups are off: set them up in Settings → Backups first")
 	}
+	if c.Paused {
+		return errors.New("backups are paused since this server was restored: resume them first (Settings → Backups)")
+	}
 	job, err := e.bk.start("backup", "")
 	if err != nil {
 		return err
@@ -430,7 +452,10 @@ func (e *Engine) runBackup(ctx context.Context, c *store.BackupConfig, job *Back
 	st.LastSuccess = run
 	e.saveBackupStatus(st)
 	log.Printf("backup %s: %d files, %d bytes in %.1fs", run.Name, run.Files, run.Size, run.Seconds)
-	e.bk.finish(nil, map[string]any{"name": run.Name, "size": run.Size, "files": run.Files, "seconds": run.Seconds})
+	if len(run.Skipped) > 0 {
+		log.Printf("backup %s left out: %s", run.Name, strings.Join(run.Skipped, "; "))
+	}
+	e.bk.finish(nil, map[string]any{"name": run.Name, "size": run.Size, "files": run.Files, "seconds": run.Seconds, "skipped": run.Skipped})
 	e.Emit("", "", "backup", map[string]any{"ok": true, "name": run.Name}, true)
 }
 
@@ -446,23 +471,24 @@ func (e *Engine) uploadBackup(ctx context.Context, c *store.BackupConfig) (*Back
 	now := time.Now()
 	name := backup.ObjectName(now, store.SchemaVersion(), Build)
 	pr, pw := io.Pipe()
-	var files int
+	var res BackupContents
 	done := make(chan error, 1)
 	go func() {
-		n, err := e.WriteBackup(ctx, pw, key, now, func(phase string, d, t int64) {
+		r, err := e.WriteBackup(ctx, pw, key, now, func(phase string, d, t int64) {
 			e.bk.update(func(j *BackupJob) { j.Phase, j.Done, j.Total, j.Name = phase, d, t, name })
 		})
-		files = n
+		res = r
 		pw.CloseWithError(err)
 		done <- err
 	}()
 	size, err := cl.Put(ctx, cl.Config().Prefix+name, pr, nil)
 	pr.CloseWithError(errors.New("upload stopped"))
-	if werr := <-done; werr != nil {
-		return nil, werr
-	}
-	if err != nil {
+	werr := <-done
+	if err != nil { // (when the writer failed, this is its error)
 		return nil, err
+	}
+	if werr != nil {
+		return nil, werr
 	}
 	e.bk.update(func(j *BackupJob) { j.Phase = "finishing" })
 	// retention, only after a backup is safely stored, only of our own backups
@@ -479,41 +505,50 @@ func (e *Engine) uploadBackup(ctx context.Context, c *store.BackupConfig) (*Back
 			}
 		}
 	}
-	return &BackupRun{At: time.Now().UnixMilli(), Name: name, Size: size, Files: files}, nil
+	return &BackupRun{At: time.Now().UnixMilli(), Name: name, Size: size, Files: res.Files, Skipped: res.Skipped}, nil
 }
 
-// WriteBackup writes a backup of this control plane to w, encrypted with key, and returns
-// how many files it holds. progress (may be nil) hears the phase and bytes so far.
-func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, created time.Time, progress func(phase string, done, total int64)) (int, error) {
+// BackupContents is what a backup holds: how many files, and the shared repositories it
+// had to leave out.
+type BackupContents struct {
+	Files   int
+	Skipped []string
+}
+
+// WriteBackup writes a backup of this control plane to w, encrypted with key. progress
+// (may be nil) hears the phase and bytes so far.
+func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, created time.Time, progress func(phase string, done, total int64)) (res BackupContents, err error) {
 	if progress == nil {
 		progress = func(string, int64, int64) {}
 	}
 	progress("preparing", 0, 0)
 	stage, err := os.MkdirTemp(e.spoolDir(), "backup-")
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	defer os.RemoveAll(stage)
 	if err := os.Chmod(stage, 0o700); err != nil {
-		return 0, err
+		return res, err
 	}
 	// the database first: files are taken after it, so they're at least as new as what it
 	// refers to
 	if err := e.st.SnapshotTo(filepath.Join(stage, "switchboard.db")); err != nil {
-		return 0, fmt.Errorf("copying the database: %w", err)
+		return res, fmt.Errorf("copying the database: %w", err)
 	}
 	projects, err := e.st.Projects()
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	counts, _ := e.st.Counts()
 	for _, p := range projects {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return res, err
 		}
-		if err := e.snapshotProject(p.ID, filepath.Join(stage, "projects", p.ID)); err != nil {
-			return 0, err
+		skipped, err := e.snapshotProject(p.ID, filepath.Join(stage, "projects", p.ID))
+		if err != nil {
+			return res, err
 		}
+		res.Skipped = append(res.Skipped, skipped...)
 	}
 	// the list of what goes in, to know the total
 	type item struct {
@@ -550,30 +585,30 @@ func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, creat
 	aw, err := backup.NewWriter(w, key, backup.Meta{Created: created.UTC(), Build: Build, Schema: store.SchemaVersion(), Hostname: hostname,
 		Projects: counts.Projects, Chats: counts.Chats})
 	if err != nil {
-		return 0, err
+		return res, err
 	}
 	var done int64
 	progress("uploading", 0, total)
 	for _, it := range items {
 		if err := ctx.Err(); err != nil {
-			return 0, err
+			return res, err
 		}
 		f, err := os.Open(it.path)
 		if errors.Is(err, fs.ErrNotExist) && strings.HasPrefix(it.rel, "blobs/") {
 			continue // deleted meanwhile (its chat was)
 		}
 		if err != nil {
-			return 0, err
+			return res, err
 		}
 		fi, err := f.Stat()
 		if err != nil {
 			f.Close()
-			return 0, err
+			return res, err
 		}
 		err = aw.Add(it.rel, f, fi.Size(), fi.ModTime())
 		f.Close()
 		if err != nil {
-			return 0, err
+			return res, err
 		}
 		done += fi.Size()
 		progress("uploading", done, total)
@@ -581,15 +616,16 @@ func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, creat
 	if len(aw.Short) > 0 {
 		log.Printf("backup: %d files changed while being read (kept as they were): %s", len(aw.Short), strings.Join(aw.Short[:min(5, len(aw.Short))], ", "))
 	}
-	n, _ := aw.Files()
-	return n, aw.Close()
+	res.Files, _ = aw.Files()
+	return res, aw.Close()
 }
 
 var mirrorNameRe = regexp.MustCompile(`^([A-Za-z0-9._-]{1,64})\.git$`)
 
 // snapshotProject copies a project's memory and skills (each under its lock) and shared
-// repositories into dst, without running git in them.
-func (e *Engine) snapshotProject(id, dst string) error {
+// repositories into dst, without running git in them. A shared repository that can't be
+// copied (agents write them) is left out and named in skipped; the backup goes on.
+func (e *Engine) snapshotProject(id, dst string) (skipped []string, err error) {
 	for _, d := range []string{"memory", "skills"} { // host-only git work trees
 		src := filepath.Join(e.projectDir(id), d)
 		if !exists(src) {
@@ -600,15 +636,20 @@ func (e *Engine) snapshotProject(id, dst string) error {
 		err := backup.SnapshotTree(src, filepath.Join(dst, d))
 		l.Unlock()
 		if err != nil {
-			return fmt.Errorf("project %s: %s: %w", id, d, err)
+			return nil, fmt.Errorf("project %s: %s: %w", id, d, err)
 		}
 	}
-	ents, err := os.ReadDir(e.reposDir(id))
+	repos, err := os.OpenRoot(e.reposDir(id))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
+	}
+	defer repos.Close()
+	ents, err := repos.FS().(fs.ReadDirFS).ReadDir(".")
+	if err != nil {
+		return nil, err
 	}
 	names := []string{}
 	for _, d := range ents {
@@ -620,13 +661,13 @@ func (e *Engine) snapshotProject(id, dst string) error {
 	for _, name := range names {
 		l := e.lock("mirror:" + id + "/" + name) // a machine's branch being taken in
 		l.Lock()
-		err := backup.SnapshotRepo(e.mirrorPath(id, name), filepath.Join(dst, "repos", name+".git"))
+		err := backup.SnapshotRepoIn(repos, name+".git", filepath.Join(dst, "repos", name+".git"))
 		l.Unlock()
 		if err != nil {
-			return fmt.Errorf("project %s: %w", id, err)
+			skipped = append(skipped, fmt.Sprintf("project %s, %s: %v", id, name, err))
 		}
 	}
-	return nil
+	return skipped, nil
 }
 
 // ---------- schedule ----------
