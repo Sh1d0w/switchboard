@@ -1532,6 +1532,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
             closeArtifact();
     } else if (type == "memory_write") {
         emit memoryChanged();
+    } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
+        emit skillsChanged();
     } else if (type == "handoff") {
         loadThreads();
     } else if (type == "connection") {

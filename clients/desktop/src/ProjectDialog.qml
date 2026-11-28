@@ -10,6 +10,7 @@ Sheet {
     property bool editing: false
     property string err: ""
     property bool saving: false
+    signal compose(string text) // start a message in the project's chat (/bootstrap)
     readonly property var p: editing ? backend.project : ({})
     readonly property var presets: ["@npm", "@pypi", "@go", "@crates", "@pub", "@docker", "@github", "@gitlab", "@debian", "@unity"]
     title: editing ? qsTr("Project settings") : qsTr("New project")
@@ -165,6 +166,37 @@ Sheet {
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
     CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
+    // an agent reads the repositories and writes the script (the built-in bootstrap skill)
+    Rectangle {
+        Layout.fillWidth: true
+        visible: dlg.editing && (dlg.p.repos || []).length > 0
+        implicitHeight: bsRow.implicitHeight + 18
+        radius: Math.max(Ui.smallRadius, 8)
+        color: Ui.accentSoft
+        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
+        RowLayout {
+            id: bsRow
+            x: 12; y: 9
+            width: parent.width - 24
+            spacing: 10
+            Icon { name: "wand-sparkles"; size: 16; color: Ui.accent }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
+                color: Ui.text
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            PrimaryButton {
+                text: qsTr("Ask the agent")
+                icon: "sparkles"
+                quiet: true
+                implicitHeight: 30
+                onClicked: { dlg.close(); dlg.compose("/bootstrap ") }
+            }
+        }
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: dlg.editing

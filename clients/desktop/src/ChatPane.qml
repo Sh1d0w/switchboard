@@ -14,6 +14,7 @@ Rectangle {
     signal toggleInspector()
     property bool inspectorOpen: false
     property alias composer: input
+    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     readonly property bool working: t.status === "running" || t.status === "starting"
@@ -432,6 +433,7 @@ Rectangle {
                         leftPadding: 0
                         rightPadding: 0
                         Keys.onPressed: (e) => {
+                            if (skillPicker.handleKey(e)) return // "/" opens the project's skills
                             if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
                                 e.accepted = true
                                 return
@@ -522,6 +524,15 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
+    SkillPicker {
+        id: skillPicker
+        input: input
+        card: card
+        locked: pane.sendQueued
+        anchors.fill: parent
     }
 
     // The plan floats at the transcript's top right: beside the text when there's room,

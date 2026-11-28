@@ -127,7 +127,9 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		"disabled_providers": []string{"opencode"},
 		"autoupdate":         false,
 		"share":              "disabled",
-		"permission":         map[string]string{"edit": perm, "bash": perm, "webfetch": "allow"},
+		// skill: OpenCode's own skills come from files an agent can write (the workspace, its
+		// home); Switchboard's skill tool serves the project's instead
+		"permission": map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny"},
 		// summarise the conversation as it fills the context; old tool output is pruned first
 		"compaction": map[string]bool{"auto": true, "prune": true},
 		// messages that arrive mid-turn are handed over after each tool call
@@ -206,7 +208,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	r := strings.NewReplacer(
 		"{{ROLE}}", role, "{{PROJECT}}", p.Name, "{{REPOS}}", strings.Join(repos, ", "),
 		"{{BRANCH}}", t.Branch, "{{NETWORK}}", network, "{{VISION}}", vision,
-		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos,
+		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos, "{{SKILLS}}", e.skillIndex(p.ID),
 		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", t.Role,
 		"{{START}}", start,
 	)

@@ -6,8 +6,9 @@ import QtQuick.Layouts
 // opens here) and its memory.
 Rectangle {
     id: ins
-    property string tab: "changes" // changes | artifacts | memory
+    property string tab: "changes" // changes | artifacts | memory | skills
     signal close()
+    signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
     color: Ui.sidebar
     clip: true
@@ -34,7 +35,8 @@ Rectangle {
                     model: [
                         { key: "changes", label: qsTr("Changes"), keys: "Ctrl+Shift+D" },
                         { key: "artifacts", label: qsTr("Artifacts"), keys: "Ctrl+Shift+A" },
-                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" }
+                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" },
+                        { key: "skills", label: qsTr("Skills"), keys: "Ctrl+Shift+K" }
                     ]
                     Rectangle {
                         required property var modelData
@@ -69,7 +71,7 @@ Rectangle {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: ["changes", "artifacts", "memory"].indexOf(ins.tab)
+            currentIndex: ["changes", "artifacts", "memory", "skills"].indexOf(ins.tab)
             ChangesView { visible: ins.visible && ins.tab === "changes" }
             Item {
                 // the project's artifacts, newest first; one opens in place
@@ -160,6 +162,7 @@ Rectangle {
                 ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen }
             }
             MemoryView { visible: ins.visible && ins.tab === "memory" }
+            SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
         }
     }
 }
