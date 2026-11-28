@@ -55,38 +55,52 @@ Item {
     Component {
         id: userC
         Item {
-            implicitHeight: bubble.height + 6
-            Rectangle {
-                id: bubble
+            id: userRow
+            // files sent with it: [{sha, name, mime, size}]
+            readonly property var attachments: (msg.meta && msg.meta.attachments) || []
+            implicitHeight: userCol.height + 6
+            Column {
+                id: userCol
                 anchors.right: parent.right
-                width: Math.min(userText.implicitWidth + 32, parent.width * 0.82)
-                height: userText.implicitHeight + 20
-                radius: Math.max(Ui.radius, 16)
-                color: Ui.accentSoft
-                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
-                TextEdit {
-                    id: userText
-                    x: 16; y: 10
-                    width: parent.width - 32
-                    text: msg.text
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    selectionColor: Ui.selection
+                spacing: 6
+                AttachmentGrid {
+                    anchors.right: parent.right
+                    visible: userRow.attachments.length > 0
+                    items: userRow.attachments
+                    maxWidth: msg.colW * 0.82
+                    onOpenImage: (url) => msg.openImage(url)
+                }
+                Rectangle {
+                    id: bubble
+                    anchors.right: parent.right
+                    visible: msg.text !== ""
+                    width: Math.min(userText.implicitWidth + 32, msg.colW * 0.82)
+                    height: userText.implicitHeight + 20
+                    radius: Math.max(Ui.radius, 16)
+                    color: Ui.accentSoft
+                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                    TextEdit {
+                        id: userText
+                        x: 16; y: 10
+                        width: parent.width - 32
+                        text: msg.text
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontBody
+                        wrapMode: Text.Wrap
+                        readOnly: true
+                        selectByMouse: true
+                        selectionColor: Ui.selection
+                    }
                 }
             }
             // copy the message: shown on hover, beside the bubble
             HoverHandler { id: userHover }
             CopyButton {
-                anchors.right: bubble.left
-                anchors.rightMargin: 6
-                anchors.bottom: bubble.bottom
-                anchors.bottomMargin: 2
+                x: userCol.x + bubble.x - width - 6
+                y: userCol.y + bubble.y + bubble.height - height - 2
                 text: msg.text
                 tip: qsTr("Copy message")
-                opacity: userHover.hovered || hovered || copied ? 1 : 0
+                opacity: msg.text !== "" && (userHover.hovered || hovered || copied) ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
             }
