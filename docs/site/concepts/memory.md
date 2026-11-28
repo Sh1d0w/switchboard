@@ -49,7 +49,9 @@ A new project's `MEMORY.md` starts with two sections and nothing else:
 - **Facts** are what future chats will need: how to build and test, gotchas, architectural
   decisions and their reasons.
 - When the reason matters for applying a rule later, the agent adds `notes/<topic>.md` with
-  **Why** (your words) and **How to apply**, and points to it from the line.
+  **Why** (your words) and **How to apply**, and points to it from the line. Outside a turn
+  of yours, agents only add to the end of a note a rule points to (see
+  [Memory hygiene](memory-hygiene.md#your-rules-stay-yours)).
 
 <!-- source: internal/core/env.go:511-514 (memoryTemplate); internal/core/prompts/common.md "Memory" -->
 

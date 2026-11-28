@@ -642,7 +642,8 @@ func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 		if r := e.tidyRunOf(threadID); r != nil {
 			base = r.Base
 		}
-		if e.keptNote(projectID, threadID, base, rel) {
+		mem, _ := os.ReadFile(filepath.Join(e.memoryDir(projectID), indexFile))
+		if e.keptNote(projectID, threadID, base, rel) || slicesContains(ruleNotes(string(mem)), memRel(rel)) {
 			return fmt.Errorf("%s isn't deleted: MEMORY.md points to it, or you moved facts into it this run. "+
 				"Delete only notes nothing in memory points to", memRel(rel))
 		}

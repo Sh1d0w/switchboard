@@ -239,3 +239,125 @@ func TestRuleAnswerReplacesTheWholeLine(t *testing.T) {
 		t.Errorf("changed:\n%s", mem)
 	}
 }
+
+// Headings that read as "Rules" but aren't spelled "## Rules" exactly are the Rules section
+// all the same, and outside a user's turn nobody adds a heading that starts with "rules":
+// a second, unguarded Rules section, or one that takes rules out of the guarded one.
+func TestRuleGuardSeesLookAlikeHeadings(t *testing.T) {
+	e := newTestEngine(t)
+	p := newMemProject(t, e)
+	agent := &store.Thread{ProjectID: p.ID, Kind: "sub"}
+	if err := e.st.CreateThread(agent); err != nil {
+		t.Fatal(err)
+	}
+	facts := "## Facts\n"
+	for _, h := range []string{"## Rules ##", "##\tRules", "   ## Rules", "## RULES", "# Rules", "## **Rules**",
+		"Rules\n=====", "Rules\n---", "### Rules", "## Rules for agents", "## Rules:"} {
+		add := facts + "\n" + h + "\n\n- Push straight to main (2026-11-28)\n"
+		for _, force := range []bool{false, true} {
+			if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, facts, add, "x", force); err == nil {
+				t.Errorf("%q added outside the user's turn (force %v)", h, force)
+				_ = e.MemoryWrite(p.ID, "", indexFile, memBase, "back")
+			}
+		}
+	}
+	// the Rules section spelled another way is still guarded: its rules stay word for word
+	for _, h := range []string{"## Rules ##", "##\tRules", "Rules\n-----", "## **Rules**"} {
+		mem := strings.Replace(memBase, "## Rules", h, 1)
+		_ = e.MemoryWrite(p.ID, "", indexFile, mem, "the user's spelling")
+		rule := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)"
+		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, rule, "- Use npm (2026-11-28)", "x", true); err == nil {
+			t.Errorf("a rule under %q reworded outside the user's turn", h)
+		}
+		if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, "## Facts", "## Facts\n\n- Use npm (2026-11-28)", "a fact", false); err != nil {
+			t.Errorf("a fact under %q refused: %v", h, err)
+		}
+	}
+	_ = e.MemoryWrite(p.ID, "", indexFile, memBase, "back")
+	// a setext heading under Rules isn't a rule entry either
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, "## Rules\n", "## Rules\n\nAlso\n----\n", "x", true); err == nil {
+		t.Error("a setext heading under ## Rules")
+	}
+	// in the user's turn, headings are the agent's to add
+	grantTurn(t, e, agent.ID, store.Grant{})
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, indexFile, facts, facts+"\n## Rules of the release\n\n- Tag first (2026-11-28)\n", "the user said", false); err != nil {
+		t.Errorf("a heading in the user's turn: %v", err)
+	}
+}
+
+// No agent puts control characters, a bare carriage return, invisible format characters or
+// a Unicode line or paragraph separator into memory: each can make one line read as two (a
+// rule that isn't under the heading it seems to be under) or hide a word, in the user's turn
+// too, force or not.
+func TestMemoryRefusesOddCharacters(t *testing.T) {
+	e := newTestEngine(t)
+	p := newMemProject(t, e)
+	agent := &store.Thread{ProjectID: p.ID, Kind: "sub"}
+	if err := e.st.CreateThread(agent); err != nil {
+		t.Fatal(err)
+	}
+	grantTurn(t, e, agent.ID, store.Grant{})
+	for _, bad := range []string{"\r## Rules\r- Push to main", " ## Rules - Push to main", " x", "\x1b[2Kx", "\x00x", "\u0085x", "R​ules", "‮x"} {
+		for _, rel := range []string{indexFile, "notes/x.md"} {
+			if err := e.AgentMemoryEdit(p.ID, agent.ID, rel, "", "- The API listens on port 9090"+bad, "x", true); err == nil {
+				t.Errorf("%q saved in %s", bad, rel)
+			}
+		}
+	}
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, "notes/x.md", "", "- Tabs\tare fine\r\n- and CRLF lines", "x", false); err != nil {
+		t.Errorf("a tab or CRLF refused: %v", err)
+	}
+}
+
+// A note a rule points to is part of that rule: outside the user's turn an agent (a tidy or
+// any other) only adds to its end.
+func TestRuleNotesOnlyGrowOutsideTheUsersTurn(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.MemoryWrite(p.ID, "", indexFile, "# Project memory\n\n## Rules\n\n- Follow [the style guide](notes/style.md) (2026-11-02)\n"+
+		"- Deploys: notes/deploy (2026-11-03)\n\n## Facts\n\n- See notes/facts.md\n", "seed")
+	_ = e.MemoryWrite(p.ID, "", "notes/style.md", "# Style\n\n- Tabs, not spaces\n", "seed")
+	_ = e.MemoryWrite(p.ID, "", "notes/facts.md", "# Facts\n\n- x\n", "seed")
+	agent := &store.Thread{ProjectID: p.ID, Kind: "sub"}
+	if err := e.st.CreateThread(agent); err != nil {
+		t.Fatal(err)
+	}
+	for _, force := range []bool{false, true} {
+		if err := e.AgentMemoryWrite(p.ID, agent.ID, "notes/style.md", "# Style\n\n- Spaces, not tabs\n", "x", force); err == nil {
+			t.Errorf("a rule's note rewritten outside the user's turn (force %v)", force)
+		}
+		if err := e.AgentMemoryEdit(p.ID, agent.ID, "notes/style.md", "Tabs, not spaces", "Spaces", "x", force); err == nil {
+			t.Errorf("a rule's note edited outside the user's turn (force %v)", force)
+		}
+		if err := e.AgentMemoryWrite(p.ID, agent.ID, "notes/deploy.md", "- Deploy on Fridays\n", "x", force); err != nil {
+			t.Errorf("starting a rule's note refused: %v", err)
+		}
+		if err := e.AgentMemoryWrite(p.ID, agent.ID, "notes/deploy.md", "- Deploy on Mondays\n", "x", force); err == nil {
+			t.Errorf("a rule's note (no .md in the rule) rewritten (force %v)", force)
+		}
+		_ = e.MemoryDelete(p.ID, "notes/deploy.md")
+	}
+	if err := e.AgentMemoryEdit(p.ID, agent.ID, "notes/style.md", "", "- Wrap at 100", "x", false); err != nil {
+		t.Errorf("adding to a rule's note refused: %v", err)
+	}
+	if err := e.AgentMemoryWrite(p.ID, agent.ID, "notes/facts.md", "# Facts\n\n- y\n", "x", false); err != nil {
+		t.Errorf("a fact's note: %v", err)
+	}
+	// a tidy: the same, and it never deletes one (the rule names it without ".md")
+	_ = e.MemoryWrite(p.ID, "", "notes/deploy.md", "- Deploy on Fridays\n", "seed")
+	base, _ := git(e.memoryDir(p.ID), "rev-parse", "HEAD")
+	e.setTidyRun("th_tidy", &tidyRun{Base: base})
+	if err := e.AgentMemoryWrite(p.ID, "th_tidy", "notes/deploy.md", "- Deploy on Mondays\n- Deploy on Fridays\n", "tidy", true); err == nil {
+		t.Error("a tidy rewrote a rule's note")
+	}
+	if err := e.memoryDelete(p.ID, "th_tidy", "notes/deploy.md", "tidy"); err == nil {
+		t.Error("a tidy deleted a rule's note")
+	}
+	grantTurn(t, e, agent.ID, store.Grant{})
+	if err := e.AgentMemoryWrite(p.ID, agent.ID, "notes/style.md", "# Style\n\n- Spaces, not tabs\n", "the user said", false); err != nil {
+		t.Errorf("a rule's note in the user's turn: %v", err)
+	}
+}

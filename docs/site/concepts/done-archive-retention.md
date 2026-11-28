@@ -46,8 +46,8 @@ stateDiagram-v2
 Before freeing a workspace, Switchboard checks it for anything its copies don't have:
 
 - changed or untracked files, in any worktree;
-- commits that no branch of the project's copies (mirror or upstream) has, so a failed
-  publish counts;
+- commits that no branch or tag of the project's copies (mirror or upstream) has, so a
+  failed publish counts (and an upstream release tag on a commit no branch has doesn't);
 - stashes;
 - anything in `/work` outside the repositories.
 

@@ -124,6 +124,25 @@ For everyone, `## Rules` holds only rule lines: a heading, a code block or anyth
 that isn't an entry under it is refused (it would read as a rule without being guarded as
 one), and the heading itself stays.
 
+<!-- source: internal/core/memrules.go -->
+
+The guard reads `MEMORY.md` the way an agent does, as text. Any first- or second-level
+heading whose words start with "rules" is a Rules section, however it is written: `## Rules ##`,
+a tab after the `#`s, an indent, upper case, `**Rules**`, or a line of `===` or `---` under
+the word. Every such section is guarded the same way. Outside a turn of yours, no agent adds a
+heading of any level that starts with "rules", even with `force`: that would be a second
+Rules section only the agent wrote.
+
+No agent writes a line with a control character into memory (a tab, and the line end of a
+Windows-style file, are fine), nor a bare carriage return, a Unicode line or paragraph
+separator (U+2028, U+2029), an invisible formatting character (a zero-width space, a
+direction override) or text that isn't valid UTF-8. Each can make one line read as two, or
+a word read as another. This holds in your turns too, with or without `force`.
+
+A note a rule points to (`notes/style.md`, a link to it, or `notes/style` without the
+`.md`) is part of that rule. Outside a turn of yours, an agent may only add to the end of
+it: what it holds stays, byte for byte. The memory tidy never deletes one.
+
 The memory tidy is held to more: it never changes a rule, even in a turn of yours. The
 server refuses any tidy write that would:
 
