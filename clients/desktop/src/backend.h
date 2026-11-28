@@ -4,6 +4,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
@@ -80,6 +81,10 @@ public:
     // push/pr: permission given by this message ("push it", "open a PR").
     Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
+    Q_INVOKABLE void toggleProject(const QString &projectId);
+    Q_INVOKABLE void toggleArchive(const QString &projectId);
+    Q_INVOKABLE void setArchiveQuery(const QString &projectId, const QString &query);
+    Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
@@ -129,6 +134,9 @@ private:
     void onStreamData();
     void handleEvent(const QVariantMap &ev);
     void loadThreads();
+    void startStream();
+    QString mainOf(const QString &projectId) const;
+    QString stateOf(const QVariantMap &thread, int attention) const;
     void scheduleTree();
     void rebuildTree();
     void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
@@ -155,7 +163,9 @@ private:
     QVariantList m_connections;
     QString m_activity;
     QString m_mainError;
-    QString m_mainId; // the project's main chat (root of the sidebar tree)
+    QSet<QString> m_collapsed, m_archiveOpen; // sidebar state per project
+    QHash<QString, QString> m_archiveQuery;
+    bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
     QString m_buildLog;
     QTimer m_buildLogTimer;

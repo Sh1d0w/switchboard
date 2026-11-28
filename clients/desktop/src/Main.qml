@@ -24,10 +24,11 @@ ApplicationWindow {
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
     function cycleThread(step) {
-        const ts = backend.threads
+        // every chat visible in the sidebar: project chats, agents and opened archives
+        const ts = backend.threads.filter(r => r.threadId && (r.rowType === "project" || r.rowType === "agent" || r.rowType === "archived"))
         if (!ts.length) return
-        const i = ts.findIndex(t => t.id === backend.threadId)
-        backend.selectThread(ts[(i + step + ts.length) % ts.length].id)
+        const i = ts.findIndex(r => r.threadId === backend.threadId)
+        backend.selectThread(ts[(i + step + ts.length) % ts.length].threadId)
     }
 
     Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
