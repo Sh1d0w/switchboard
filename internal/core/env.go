@@ -342,6 +342,9 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 // and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
 // repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
+	l := e.lock("mirrors:" + p.ID) // chats starting together would each make the first copy
+	l.Lock()
+	defer l.Unlock()
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
 		return err
 	}
