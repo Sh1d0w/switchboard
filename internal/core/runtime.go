@@ -48,6 +48,8 @@ type threadRT struct {
 	machine string       // where the container runs: store.LocalMachine or a machine id
 	started time.Time    // when its runtime was made (a machine may take a while to report it)
 	ctl, gw http.Handler // the chat's control and model APIs (served on local sockets, or for a machine)
+
+	oldRunner, renewing bool // its container runs an older runner; a restart for that is due (runnerrenew.go)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -237,7 +239,7 @@ func (e *Engine) startChat(threadID string, warm bool) {
 		return
 	}
 	defer l.Unlock()
-	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) {
+	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) && !rt.renewDue() {
 		return
 	}
 	t, err := e.st.Thread(threadID)
@@ -255,7 +257,7 @@ func (e *Engine) startChat(threadID string, warm bool) {
 		return
 	}
 	if rt := e.liveRuntime(threadID); rt != nil {
-		if rt.machine == machine && e.containerRunning(rt) {
+		if rt.machine == machine && e.containerRunning(rt) && !rt.renewDue() {
 			return // its machine came back with it
 		}
 		if rt.machine != machine { // left over from elsewhere
@@ -465,6 +467,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 	args := []string{"run", "-d", "--pull=never", "--name", firstNonEmpty(paths.Container, containerName(spec.ThreadID)), "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
+		"--label", "switchboard.runner=" + RunnerVersion, // (an older one is restarted: ctl.go)
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "2048", "--memory", "8g", "--cpus", chatCPUs(),
@@ -671,6 +674,7 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 		if err := e.startRemote(ctx, t, p, spec); err != nil {
 			return err
 		}
+		e.renewedRunner(t.ID)
 		return e.st.SetSetting("fresh:"+t.ID, "")
 	}
 	image, err := e.chatImage(ctx, t, p)
@@ -713,6 +717,7 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	if err := VerifyChatMounts(ctx, paths.Container, want); err != nil {
 		return err
 	}
+	e.renewedRunner(t.ID)
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
 	return e.st.SetSetting("fresh:"+t.ID, "")
 }
@@ -767,25 +772,20 @@ func (e *Engine) hostLabel() string { return store.LocalMachine + "@" + e.instan
 
 // runningContainers lists the chat containers this control plane runs.
 func (e *Engine) runningContainers(ctx context.Context) (map[string]bool, error) {
-	return runningChats(ctx, e.hostLabel())
+	return runningChats(ctx, e.hostLabel(), e.cfg.DataDir)
 }
 
 // runningChats lists the chat containers a host (a control plane, or a machine agent) runs;
-// containers carry their host in a label. A control plane also counts containers from before
-// it labelled them per instance ("local", or none) as its own while they run (they're never
-// removed as strays: they might be another instance's).
-func runningChats(ctx context.Context, host string) (map[string]bool, error) {
-	out, err := docker(ctx, "ps", "--filter", "label=switchboard=1", "--format", `{{.Label "switchboard.thread"}} {{.Label "switchboard.host"}}`)
+// containers carry their host in a label. One from before hosts labelled them per instance
+// counts as the host's only when it mounts its chat's workspace in dataDir (hostChats).
+func runningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	boxes, err := hostChats(ctx, host, dataDir, false)
 	if err != nil {
 		return nil, err
 	}
-	legacy := strings.HasPrefix(host, store.LocalMachine+"@")
 	running := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		id, h, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if id != "" && (h == host || (legacy && (h == "" || h == store.LocalMachine))) {
-			running[id] = true
-		}
+	for _, b := range boxes {
+		running[b.Thread] = true
 	}
 	return running, nil
 }
@@ -793,7 +793,7 @@ func runningChats(ctx context.Context, host string) (map[string]bool, error) {
 // Restore re-attaches sockets for containers that survived a daemon restart.
 func (e *Engine) Restore() {
 	e.expireOrphanedPermissions()
-	running, err := e.runningContainers(context.Background())
+	running, old, err := e.localChats(context.Background())
 	if err != nil {
 		log.Printf("restore: %v", err)
 		return
@@ -824,6 +824,7 @@ func (e *Engine) Restore() {
 				log.Printf("restore %s: %v", t.ID, err)
 			} else {
 				rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
+				rt.setOldRunner(old[t.ID])                // (restarted when it is next given work: runnerrenew.go)
 			}
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)
@@ -1229,8 +1230,22 @@ func (e *Engine) writeChatConfig(rt *threadRT, p *store.Project, t *store.Thread
 // Exported for the machine agent, which starts chats the same way.
 
 func Docker(ctx context.Context, args ...string) (string, error) { return docker(ctx, args...) }
-func RunningChats(ctx context.Context, host string) (map[string]bool, error) {
-	return runningChats(ctx, host)
+func RunningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	return runningChats(ctx, host, dataDir)
+}
+
+// HostContainers lists host's chat containers, stopped ones too (hostChats): container id ->
+// chat id.
+func HostContainers(ctx context.Context, host, dataDir string) (map[string]string, error) {
+	boxes, err := hostChats(ctx, host, dataDir, true)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, b := range boxes {
+		out[b.ID] = b.Thread
+	}
+	return out, nil
 }
 func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
 	return containerArgs(spec, paths, host, image, uid, gid)

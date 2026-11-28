@@ -75,7 +75,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				writeJSON(w, 200, c)
 				return
 			}
-			if idle {
+			if idle && !e.renewRunner(rt) { // (an older runner: its container is restarted for the mail first)
 				// The turn starts from the remote's latest commits (at most one fetch a minute),
 				// refreshed before any mail is taken so nothing is stranded if this request dies.
 				// (A lean chat has no checkout to refresh.)

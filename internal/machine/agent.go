@@ -45,7 +45,8 @@ type Agent struct {
 	identity  string // the machine-id file all chat containers here share
 	uid, gid  int
 
-	boot string // this process, for the control plane
+	boot     string // this process, for the control plane
+	instance string // this data directory's own id: with the machine id, it labels the containers
 
 	mu       sync.Mutex
 	id       string                           // this machine's id (persisted: it labels the containers)
@@ -121,6 +122,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.identity, err = core.HostIdentity(a.DataDir); err != nil {
 		return err
 	}
+	if a.instance, err = pairingInstance(a.DataDir); err != nil {
+		return err
+	}
 	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b"), Owner: a.hostLabel}
 	if b, err := os.ReadFile(filepath.Join(a.DataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
 		a.id = strings.TrimSpace(string(b))
@@ -167,8 +171,13 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 	if old := a.machineID(); old != hello.MachineID {
 		if old != "" { // paired anew: the old pairing's containers serve no one now
-			if out, err := core.Docker(ctx, "ps", "-aq", "--filter", "label=switchboard.host=machine:"+old); err == nil && out != "" {
-				_, _ = core.Docker(ctx, append([]string{"rm", "-f"}, strings.Fields(out)...)...)
+			// (this agent's: a twin with the same old id, from a copied data directory, keeps its own)
+			if boxes, err := core.HostContainers(ctx, a.labelFor(old), a.DataDir); err == nil && len(boxes) > 0 {
+				ids := []string{"rm", "-f"}
+				for id := range boxes {
+					ids = append(ids, id)
+				}
+				_, _ = core.Docker(ctx, ids...)
 				log.Printf("removed the containers of this machine's previous pairing (%s)", old)
 			}
 		}
@@ -180,7 +189,7 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 	}
 	log.Printf("connected to %s as %q (%s)", a.Server, hello.Name, hello.MachineID)
-	running, err := core.RunningChats(ctx, a.hostLabel())
+	running, err := core.RunningChats(ctx, a.hostLabel(), a.DataDir)
 	if err != nil {
 		return fmt.Errorf("docker: %v", err)
 	}
@@ -188,13 +197,17 @@ func (a *Agent) session(ctx context.Context) error {
 	var acked []string
 	for ctx.Err() == nil {
 		served := a.served() // before listing containers: one that starts meanwhile isn't a death
-		running, err := core.RunningChats(ctx, a.hostLabel())
+		running, old, err := core.ChatsRunning(ctx, a.hostLabel(), a.DataDir)
 		if err != nil {
 			return fmt.Errorf("docker: %v", err)
 		}
+		var oldRunner []string // (the control plane restarts them when they're next given work)
+		for id := range old {
+			oldRunner = append(oldRunner, id)
+		}
 		var cmds []core.MachineCommand
 		pctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked}, &cmds)
+		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked, "old_runner": oldRunner}, &cmds)
 		cancel()
 		if err != nil {
 			return err
@@ -359,7 +372,7 @@ func (a *Agent) inUse(id string) bool {
 // removeAll clears this machine once it has left the pool: its chats' containers stop and
 // their sockets and secrets go (workspaces stay on disk).
 func (a *Agent) removeAll() {
-	running, err := core.RunningChats(context.Background(), a.hostLabel())
+	running, err := core.RunningChats(context.Background(), a.hostLabel(), a.DataDir)
 	if err != nil {
 		running = map[string]bool{}
 	}
@@ -385,8 +398,39 @@ func (a *Agent) machineID() string {
 	return a.id
 }
 
-// hostLabel marks this machine's containers (a control plane may share the Docker).
-func (a *Agent) hostLabel() string { return "machine:" + a.machineID() }
+// hostLabel marks this machine's containers (a control plane may share the Docker):
+// "machine:<id>@<instance>". The instance tells apart two agents with the same machine id on
+// one Docker (a data directory copied elsewhere). Containers labelled "machine:<id>", from
+// before, are this agent's when they mount its workspace of their chat (core's owns).
+func (a *Agent) hostLabel() string { return a.labelFor(a.machineID()) }
+
+func (a *Agent) labelFor(machineID string) string {
+	if a.instance == "" {
+		return "machine:" + machineID
+	}
+	return "machine:" + machineID + "@" + a.instance
+}
+
+// pairingInstance is this data directory's instance id, made once and kept in it with the
+// directory's path: a copy of the directory somewhere else makes its own.
+func pairingInstance(dataDir string) (string, error) {
+	abs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dataDir, "instance")
+	if b, err := os.ReadFile(path); err == nil {
+		if id, at, ok := strings.Cut(strings.TrimSpace(string(b)), " "); ok && at == abs && len(id) == 16 && validID(id) {
+			return id, nil
+		}
+	}
+	id := make([]byte, 8)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
+	s := hex.EncodeToString(id)
+	return s, os.WriteFile(path, []byte(s+" "+abs+"\n"), 0o600)
+}
 
 func (a *Agent) lock(key string) *sync.Mutex {
 	v, _ := a.locks.LoadOrStore(key, &sync.Mutex{})
