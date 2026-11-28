@@ -26,7 +26,7 @@ Every event has the same JSON shape:
 |---|---|---|
 | `id` | integer | Increasing event id, assigned when the event is stored. `0` for a transient event. |
 | `project_id` | string | The project. Empty for events that aren't about one project (`machines`, `connection`, `project_deleted`). |
-| `thread_id` | string | The chat (the API calls a chat a thread). Empty for project-level events such as `build`, `project` or `warning`. |
+| `thread_id` | string | The chat (the API calls a chat a thread). Empty for project-level events such as `build` or `project`. |
 | `type` | string | The event type (see below). |
 | `payload` | object | Type-specific data. For `machines` it is `null`. |
 | `ts` | integer | Time, in Unix milliseconds. `0` for a transient event. |
@@ -183,7 +183,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `handoff` | The chat switched models: you changed it, or it moved to the project's fallback model after repeated rate limits. | `from`, `to` (model ids), `reason` (empty, or `rate_limited`). | yes | chat, app, sbctl |
 | `chat_done` | A chat was marked done and its container and files were freed. Sent on the chat and on its parent. | `chat`, `by` (`user` or the id of the agent's chat). | yes | chat |
 | `thread_deleted` | A chat was deleted. | `id`. | no | app |
-| `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`. | no | none |
+| `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`, and `kinds`: each message's kind (`user` for yours, `agent`, `report`, `answer`, `relay`, `system`, `task`), in the same order. | no | chat (only yours: a "Reached the agent mid-task" mark under your message) |
 
 <!-- source: internal/core/runtime.go:209-215, internal/core/runtime.go:655-665, internal/core/runtime.go:892-919, internal/core/machines.go:498-507, internal/core/stats.go:13-23, internal/core/stats.go:78-113, internal/core/usage.go:60-74, internal/core/runtime.go:1041-1070, internal/core/done.go:322-335, internal/core/cleanup.go:293-296, internal/core/ctl.go:170-177, internal/core/ctl.go:228-239, internal/store/store.go:602-620, clients/desktop/src/backend.cpp:1418-1486, clients/desktop/src/chatmodel.cpp:438-555 -->
 
@@ -191,9 +191,11 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
-| `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. | yes | chat, app (waiting count), sbctl |
+| `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. A code review adds `review`: `{id, comments: [{id, repo, path, side, line_start, line_end, body, snippet}]}` (`text` is its overall message); a reply in a review thread adds `reply_to`: `{comment, repo, path, side, line_start, line_end}`. | yes | chat, app (waiting count, review reload), sbctl |
+| `review_reply` | The agent answered a review comment (`switchboard_review_reply`). | `comment`, `reply` (ids), `repo`, `path`, `side`, `line_start`, `line_end`, `text`, `resolved`, `about` (the comment's first lines). | yes | chat, app (review reload), sbctl |
+| `review_changed` | A chat's review comments changed: a draft added, edited or deleted, drafts discarded, a comment resolved or reopened, or comments re-anchored when the branch moved. | Any of `comment`, `state`, `deleted`, `discarded`, `reanchored`. | no | app (review reload) |
 | `agent_message` | One agent messaged another or a helper reported back (sent on both chats), or a helper got its task (sent on the helper's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on a helper's task). | yes | chat, app (waiting count), sbctl |
-| `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat. | `to`: the main chat's id. | yes | chat |
+| `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat (for a code review, a one-line summary instead). | `to`: the main chat's id. | yes | chat |
 | `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (helper card), app, sbctl |
 | `subagent_finished` | A helper reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
 | `schedule_ran` | A schedule started its run as a helper of the main chat. | `schedule` (its name), `child`. | yes | chat |
@@ -251,6 +253,6 @@ These also update the inbox.
 |---|---|---|---|---|
 | `error` | Something went wrong in a chat: the agent failed, its container couldn't start, a branch couldn't be published, an approved push failed, an approved skill couldn't be saved, or Done found unsaved work. Also: an archived chat wasn't deleted by retention, because it holds unsaved work or its work isn't in the project base or upstream yet; and, on the main chat, a branch in the project's mirror was changed outside Switchboard (put back, naming the chat that ran last). Some are also sent on the parent chat, prefixed with the helper's name. | `message`, and `kind` (`retention-unsaved` or `retention-unaccepted`) for the retention notices. | yes | chat, sbctl |
 | `egress_blocked` | The network policy refused a host the agent tried to reach. | `host`, `reason`. | yes | chat, sbctl |
-| `warning` | A repository couldn't be updated from its remote (project-level, no chat). | `message`. | yes | sbctl |
+| `warning` | A notice on a chat: a repository couldn't be updated from its remote when the chat started or began a turn, so it may work from older commits (once per chat until the remote answers again; the main chat has no checkout, so it's a helper's or another chat's); or OpenRouter refused a request for lack of credits (at most once a minute). | `message`. | yes | chat, sbctl |
 
 <!-- source: internal/core/runtime.go:311-318, internal/core/done.go:146-165, internal/core/done.go:300-310, internal/core/tools.go:626-635, internal/core/skills.go:697-706, internal/core/retention.go:205-247, internal/core/retention.go:333-348, internal/core/base.go:194-213, internal/core/net.go:237-243, internal/core/upstream.go:76-83, runner/main.ts:372-378, runner/main.ts:397-410, runner/main.ts:427-441, clients/desktop/src/chatmodel.cpp:517-522, cmd/sbctl/main.go:769-778 -->

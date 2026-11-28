@@ -349,6 +349,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "push_branch", "open_pull_request":
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
 
+	case "review_reply": // (review.go)
+		return e.reviewReply(t, raw)
+
 	case "ask_user":
 		q, ask, err := parseAsk(raw)
 		if err != nil {

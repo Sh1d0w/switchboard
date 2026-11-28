@@ -26,7 +26,12 @@ Every conversation is a **chat** (a "thread" in the API). There are three kinds:
 | **Helper** (sub-agent) | `sub` | `subagent.md` | Started by another agent to do one task in its own container and branch, then reports. |
 | **Plain chat** | `chat` | `chat.md` | A chat you start yourself that works directly in its own checkout, and can start helpers too. |
 
-<!-- source: internal/core/tools.go:446 (leanChat); internal/api/api.go:965-995; internal/core/prompts/*.md -->
+You start a plain chat (or a second coordinator) through the API, for example with
+`sbctl chat new`; the desktop app doesn't create them. It lists them under their project
+after the main chat's helpers, with a muted title, since they're outside the coordinator's
+team.
+
+<!-- source: internal/core/tools.go:446 (leanChat); internal/api/api.go:965-995; internal/core/prompts/*.md; clients/desktop/src/backend.cpp (rebuildTree) -->
 
 ## The coordinator
 

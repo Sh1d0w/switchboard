@@ -97,7 +97,22 @@ func TestInterjectedAttachments(t *testing.T) {
 
 	rt := &threadRT{id: th.ID, ch: make(chan struct{}), busy: true}
 	rec := httptest.NewRecorder()
+	sub := e.hub.Subscribe(th.ProjectID)
+	defer e.hub.Unsubscribe(sub)
 	e.ctlHandler(rt).ServeHTTP(rec, httptest.NewRequest("POST", "/interject", nil))
+	for done := false; !done; { // the apps hear it was the user's message
+		select {
+		case ev := <-sub.C:
+			if ev.Type == "interjected" {
+				if !strings.Contains(string(ev.Payload), `"kinds":["user"]`) {
+					t.Errorf("interjected: %s", ev.Payload)
+				}
+				done = true
+			}
+		default:
+			t.Fatal("no interjected event")
+		}
+	}
 	var out struct {
 		Text  string       `json:"text"`
 		Files []PromptFile `json:"files"`

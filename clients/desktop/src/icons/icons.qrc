@@ -41,6 +41,7 @@
         <file>container.svg</file>
         <file>copy.svg</file>
         <file>corner-down-left.svg</file>
+        <file>corner-down-right.svg</file>
         <file>cpu.svg</file>
         <file>database.svg</file>
         <file>diamond.svg</file>
@@ -93,6 +94,10 @@
         <file>memory-stick.svg</file>
         <file>menu.svg</file>
         <file>message-square.svg</file>
+        <file>message-square-diff.svg</file>
+        <file>message-square-plus.svg</file>
+        <file>message-square-reply.svg</file>
+        <file>message-square-text.svg</file>
         <file>messages-square.svg</file>
         <file>mic.svg</file>
         <file>minimize-2.svg</file>
