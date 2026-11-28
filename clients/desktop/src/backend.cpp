@@ -24,6 +24,7 @@
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
+#include <memory>
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
@@ -1137,57 +1138,78 @@ void Backend::connectGitHub() {
     });
 }
 
+namespace {
+// One OpenRouter sign-in: the server's nonce for it once known, whether it has ended, and
+// whom to tell.
+struct OpenRouterSignIn {
+    QString nonce;
+    bool ended = false;
+    QJSValue callback;
+};
+}
+
 void Backend::connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback) {
-    cancelOpenRouter();
+    cancelOpenRouter(); // a sign-in already under way ends (its callback hears "cancelled")
     auto *auth = new LoopbackAuth(this);
     m_orAuth = auth;
-    QJSValue fn = callback;
-    // the end of this sign-in, whichever way it ends (once; a newer one supersedes it)
-    auto finish = [this, auth, fn](const QString &err, const QVariant &data) mutable {
-        if (m_orAuth != auth)
+    auto si = std::make_shared<OpenRouterSignIn>();
+    si->callback = callback;
+    // The end of this sign-in, whichever way it ends, once: the server forgets its verifier
+    // (unless the code was handed over), the listener goes, and the caller hears.
+    auto finish = [this, auth, si](const QString &err, const QVariant &data) {
+        if (si->ended)
             return;
-        m_orAuth = nullptr;
+        si->ended = true;
+        if (!err.isEmpty() && !si->nonce.isEmpty())
+            call("DELETE", "/openrouter/auth/" + si->nonce, {});
+        if (m_orAuth == auth) {
+            m_orAuth = nullptr;
+            setOrStep("");
+        }
         auth->deleteLater();
-        setOrStep("");
-        if (fn.isCallable() && m_engine)
-            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+        if (si->callback.isCallable() && m_engine)
+            si->callback.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
     };
+    // connected before it listens: a timeout or cancel can't go unheard
+    connect(auth, &LoopbackAuth::failed, this, [finish](const QString &why) { finish(why, {}); });
+    connect(auth, &LoopbackAuth::received, this, [this, finish, si, providerId, name](const QString &code) {
+        if (si->ended)
+            return;
+        setOrStep("finishing");
+        call("POST", "/openrouter/connect", QVariantMap{{"state", si->nonce}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+             [this, finish](const QString &err, const QVariant &data) {
+            finish(err, data);
+            if (err.isEmpty())
+                refresh();
+        });
+    });
     if (!auth->listen()) {
         finish(tr("Couldn't open a local port for the browser to come back to."), {});
         return;
     }
     setOrStep("starting");
-    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackUrl()}},
-         [this, auth, finish, providerId, name](const QString &err, const QVariant &data) mutable {
-        if (m_orAuth != auth)
+    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackBase()}},
+         [this, auth, si, finish](const QString &err, const QVariant &data) {
+        const QVariantMap m = data.toMap();
+        const QString nonce = m.value("state").toString();
+        if (si->ended) { // cancelled or superseded meanwhile: the server forgets this one too
+            if (!nonce.isEmpty())
+                call("DELETE", "/openrouter/auth/" + nonce, {});
             return;
+        }
         if (!err.isEmpty()) {
             finish(err, {});
             return;
         }
-        const QVariantMap m = data.toMap();
+        si->nonce = nonce;
         const QUrl page(m.value("url").toString());
-        const QString state = m.value("state").toString();
-        if (page.scheme() != "https" || page.host() != "openrouter.ai" || state.isEmpty()) { // only OpenRouter's own page
+        const QString back = m.value("callback_url").toString();
+        // only OpenRouter's own page, sending the browser back to this listener's path
+        if (page.scheme() != "https" || page.host() != "openrouter.ai" || nonce.isEmpty() || back != auth->callbackBase() + "/" + nonce) {
             finish(tr("The server sent an unexpected sign-in address."), {});
             return;
         }
-        auth->expectState(state);
-        connect(auth, &LoopbackAuth::received, this, [this, auth, finish, state, providerId, name](const QString &code) mutable {
-            if (m_orAuth != auth)
-                return;
-            setOrStep("finishing");
-            call("POST", "/openrouter/connect", QVariantMap{{"state", state}, {"code", code}, {"provider_id", providerId}, {"name", name}},
-                 [this, finish](const QString &err, const QVariant &data) mutable {
-                finish(err, data);
-                if (err.isEmpty())
-                    refresh();
-            });
-        });
-        connect(auth, &LoopbackAuth::failed, this, [this, finish, state](const QString &why) mutable {
-            call("DELETE", "/openrouter/auth/" + state, {}); // the server forgets the verifier
-            finish(why, {});
-        });
+        auth->expectPath("/callback/" + nonce);
         setOrStep("browser");
         if (!QDesktopServices::openUrl(page))
             emit toast(tr("Couldn't open the browser."));
@@ -1196,7 +1218,7 @@ void Backend::connectOpenRouter(const QString &providerId, const QString &name, 
 
 void Backend::cancelOpenRouter() {
     if (m_orAuth)
-        m_orAuth->cancel(); // reports "cancelled" through its sign-in's callback
+        m_orAuth->cancel(); // ends it through its own finish: callback, server state, listener
 }
 
 void Backend::stop(bool tree) {
