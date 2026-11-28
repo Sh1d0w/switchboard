@@ -119,8 +119,17 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 		a.stop(spec.ThreadID)
 		return err
 	}
+	want, err := core.ChatMountWants(spec, paths)
+	if err != nil {
+		a.stop(spec.ThreadID)
+		return err
+	}
 	paths.Container = core.ChatContainerName(ctx, spec.ThreadID, a.hostLabel()) // (another host's may have sb-<thread>)
 	if _, err := core.Docker(ctx, core.ContainerArgs(spec, paths, a.hostLabel(), img.Tag, a.uid, a.gid)...); err != nil {
+		a.stop(spec.ThreadID)
+		return err
+	}
+	if err := core.VerifyChatMounts(ctx, paths.Container, want); err != nil { // (mountcheck.go)
 		a.stop(spec.ThreadID)
 		return err
 	}
