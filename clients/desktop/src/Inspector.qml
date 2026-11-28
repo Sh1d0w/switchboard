@@ -1,0 +1,132 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// The panel beside the chat: the open chat's changes, the project's artifacts (an artifact
+// opens here) and its memory.
+Rectangle {
+    id: ins
+    property string tab: "changes" // changes | artifacts | memory
+    signal close()
+    color: Ui.sidebar
+    clip: true
+    readonly property bool artifactOpen: backend.artifact.id !== undefined
+
+    Rectangle { width: 1; height: parent.height; color: Ui.line }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 1
+        spacing: 0
+
+        Rectangle { // tabs
+            Layout.fillWidth: true
+            implicitHeight: 52
+            color: "transparent"
+            visible: !(ins.tab === "artifacts" && ins.artifactOpen)
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 8
+                spacing: 2
+                Repeater {
+                    model: [
+                        { key: "changes", label: qsTr("Changes"), keys: "Ctrl+Shift+D" },
+                        { key: "artifacts", label: qsTr("Artifacts"), keys: "Ctrl+Shift+A" },
+                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" }
+                    ]
+                    Rectangle {
+                        required property var modelData
+                        readonly property bool on: ins.tab === modelData.key
+                        implicitWidth: tl.implicitWidth + 24
+                        implicitHeight: 30
+                        radius: Math.max(Ui.smallRadius, 6)
+                        color: on ? Ui.selection : th.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Text {
+                            id: tl
+                            anchors.centerIn: parent
+                            text: modelData.label + (modelData.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length : "")
+                            color: on ? Ui.strong : Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.weight: on ? Font.DemiBold : Font.Normal
+                        }
+                        HoverHandler { id: th; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: ins.tab = modelData.key }
+                        ToolTip.visible: th.hovered
+                        ToolTip.text: modelData.keys
+                        ToolTip.delay: 600
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                IconButton { glyph: "✕"; tip: qsTr("Close panel (Ctrl+B)"); onClicked: ins.close() }
+            }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
+        }
+
+        StackLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            currentIndex: ["changes", "artifacts", "memory"].indexOf(ins.tab)
+            ChangesView { visible: ins.visible && ins.tab === "changes" }
+            Item {
+                // the project's artifacts, newest first; one opens in place
+                ListView {
+                    id: arts
+                    anchors.fill: parent
+                    visible: !ins.artifactOpen
+                    clip: true
+                    topMargin: 6
+                    model: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
+                    delegate: Rectangle {
+                        required property var modelData
+                        width: arts.width
+                        height: 52
+                        color: ah.hovered ? Ui.selection : "transparent"
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            spacing: 10
+                            Rectangle {
+                                implicitWidth: 30; implicitHeight: 30
+                                radius: Math.max(Ui.smallRadius, 7)
+                                color: Ui.accentSoft
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: ({ plan: "☰", markdown: "¶", code: "</>", html: "◱", mermaid: "⟡" })[modelData.kind] || "▤"
+                                    color: Ui.accent
+                                    font.pixelSize: modelData.kind === "code" ? 10 : 14
+                                }
+                            }
+                            Column {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text { width: parent.width; text: modelData.title; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
+                                Text {
+                                    text: qsTr("%1 · v%2").arg(modelData.kind).arg(modelData.version)
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                }
+                            }
+                        }
+                        HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: backend.openArtifact(modelData.id) }
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        width: parent.width - 48
+                        visible: arts.count === 0
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: qsTr("No artifacts yet. Agents create them for plans, docs and diagrams; ask for one, e.g. “write the plan as an artifact”.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
+                    }
+                }
+                ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen }
+            }
+            MemoryView { visible: ins.visible && ins.tab === "memory" }
+        }
+    }
+}

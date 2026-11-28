@@ -33,6 +33,8 @@ Rectangle {
                     ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New project")],
                     ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+.", qsTr("Stop chat and its helpers")],
                     ["Ctrl+I", qsTr("Inbox")], ["Ctrl+↑ / Ctrl+↓", qsTr("Previous / next chat")],
+                    ["Ctrl+B", qsTr("Show or hide the side panel")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
+                    ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+M", qsTr("Project memory")],
                     ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
                     ["Esc", qsTr("Close panel or dialog")], ["F1", qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
                 ]

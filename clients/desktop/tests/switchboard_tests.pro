@@ -1,9 +1,9 @@
-QT += core gui network qml quick quickcontrols2 testlib
+QT += core gui network qml quick quickcontrols2 testlib webenginequick
 CONFIG += c++17 testcase
 TARGET = switchboard_tests
 TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/chatmodel.h ../src/theme.h ../src/threadmodel.h
-SOURCES += switchboard_tests.cpp ../src/chatmodel.cpp ../src/theme.cpp ../src/threadmodel.cpp
+HEADERS += ../src/chatmodel.h ../src/markdown.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
+SOURCES += switchboard_tests.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp

@@ -1,4 +1,4 @@
-QT += core gui network qml quick quickcontrols2 multimedia
+QT += core gui network qml quick quickcontrols2 multimedia webenginequick
 
 CONFIG += c++17 release
 TARGET = switchboard
@@ -9,6 +9,7 @@ HEADERS += \
     src/chatmodel.h \
     src/markdown.h \
     src/netguard.h \
+    src/previewsandbox.h \
     src/threadmodel.h \
     src/theme.h \
     src/translator.h
@@ -18,8 +19,9 @@ SOURCES += \
     src/backend.cpp \
     src/chatmodel.cpp \
     src/markdown.cpp \
+    src/previewsandbox.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
     src/translator.cpp
 
-RESOURCES += src/resources.qrc
+RESOURCES += src/resources.qrc src/preview/preview.qrc
