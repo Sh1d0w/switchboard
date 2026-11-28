@@ -1,0 +1,798 @@
+// sbctl drives a local Switchboard from the terminal: providers, projects, chats,
+// and a live view of agent activity. It reads the API token from the data dir.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+var (
+	base  = envOr("SB_ADDR", "http://127.0.0.1:7777")
+	token string
+)
+
+func envOr(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+const usage = `sbctl — Switchboard from the terminal
+
+  sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
+  sbctl provider list | rm <id>
+  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
+                       [--network open|restricted|none] [--allow host,*.host,@npm]
+  sbctl project list | show <id>
+  sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
+                         [--network M] [--allow LIST] [--repo name=url]...
+  sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
+  sbctl project build <id> [--force]
+  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [message]
+  sbctl send <chat-id> <message> [--wait]            --wait: follow until it and its helpers finish
+  sbctl chats <project-id>                           tree of chats and helpers
+  sbctl log <chat-id>                                transcript
+  sbctl watch <project-id>                           live activity of the whole project
+  sbctl stop <chat-id> [--tree]
+  sbctl model <chat-id> <model-id>                   switch a chat to another model
+  sbctl memory <project-id> [path]
+  sbctl artifacts <project-id> | artifact <id>
+  sbctl inbox | answer <inbox-id> <text>
+`
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] == "-h" || os.Args[1] == "--help" || os.Args[1] == "help" {
+		fmt.Print(usage)
+		return
+	}
+	token = loadToken()
+	if err := run(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func loadToken() string {
+	if t := os.Getenv("SB_TOKEN"); t != "" {
+		return t
+	}
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".local", "share", "switchboard")
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		dir = filepath.Join(x, "switchboard")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "token"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: no token; is switchboardd running? (", err, ")")
+		os.Exit(1)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// multi is a repeatable string flag.
+type multi []string
+
+func (m *multi) String() string     { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
+
+// parse lets flags appear anywhere among positional args.
+func parse(fs *flag.FlagSet, args []string) []string {
+	var pos []string
+	for len(args) > 0 {
+		_ = fs.Parse(args)
+		args = fs.Args()
+		if len(args) > 0 {
+			pos = append(pos, args[0])
+			args = args[1:]
+		}
+	}
+	return pos
+}
+
+func need(pos []string, n int, what string) error {
+	if len(pos) < n {
+		return fmt.Errorf("usage: sbctl %s", what)
+	}
+	return nil
+}
+
+func run(cmd string, args []string) error {
+	switch cmd {
+	case "provider":
+		return providerCmd(args)
+	case "models":
+		fs := flag.NewFlagSet("models", flag.ExitOnError)
+		test := fs.String("test", "", "model id to test")
+		parse(fs, args)
+		if *test != "" {
+			fmt.Println("testing", *test, "(tool calls ×3, vision with a known-answer image)…")
+			var m map[string]any
+			if err := call("POST", "/models/test", map[string]string{"id": *test}, &m); err != nil {
+				return err
+			}
+			printJSON(m)
+			return nil
+		}
+		var ms []map[string]any
+		if err := call("GET", "/models", nil, &ms); err != nil {
+			return err
+		}
+		for _, m := range ms {
+			c, _ := json.Marshal(m["caps"])
+			fmt.Printf("%-40v %s\n", m["id"], c)
+		}
+		return nil
+	case "project":
+		return projectCmd(args)
+	case "chat":
+		if len(args) == 0 || args[0] != "new" {
+			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [message]")
+		}
+		fs := flag.NewFlagSet("chat", flag.ExitOnError)
+		orch := fs.Bool("orchestrator", false, "")
+		model := fs.String("model", "", "")
+		title := fs.String("title", "", "")
+		wait := fs.Bool("wait", false, "")
+		pos := parse(fs, args[1:])
+		if err := need(pos, 1, "chat new <project-id> [message]"); err != nil {
+			return err
+		}
+		kind := "chat"
+		if *orch {
+			kind = "orchestrator"
+		}
+		var t map[string]any
+		since := lastEventID(pos[0])
+		body := map[string]string{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " ")}
+		if err := call("POST", "/projects/"+pos[0]+"/threads", body, &t); err != nil {
+			return err
+		}
+		fmt.Println(t["id"])
+		if *wait && len(pos) > 1 {
+			return follow(pos[0], t["id"].(string), since, true)
+		}
+		return nil
+	case "send":
+		fs := flag.NewFlagSet("send", flag.ExitOnError)
+		wait := fs.Bool("wait", false, "")
+		pos := parse(fs, args)
+		if err := need(pos, 2, "send <chat-id> <message> [--wait]"); err != nil {
+			return err
+		}
+		t, err := getThread(pos[0])
+		if err != nil {
+			return err
+		}
+		pid := t["project_id"].(string)
+		since := lastEventID(pid)
+		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]string{"text": strings.Join(pos[1:], " ")}, nil); err != nil {
+			return err
+		}
+		if *wait {
+			return follow(pid, pos[0], since, true)
+		}
+		return nil
+	case "chats":
+		if err := need(args, 1, "chats <project-id>"); err != nil {
+			return err
+		}
+		var ts []map[string]any
+		if err := call("GET", "/projects/"+args[0]+"/threads", nil, &ts); err != nil {
+			return err
+		}
+		printTree(ts, "", 0)
+		return nil
+	case "log":
+		if err := need(args, 1, "log <chat-id>"); err != nil {
+			return err
+		}
+		var evs []event
+		if err := call("GET", "/threads/"+args[0]+"/events", nil, &evs); err != nil {
+			return err
+		}
+		for _, e := range evs {
+			render(e, false)
+		}
+		return nil
+	case "watch":
+		if err := need(args, 1, "watch <project-id>"); err != nil {
+			return err
+		}
+		return follow(args[0], "", lastEventID(args[0]), false)
+	case "stop":
+		fs := flag.NewFlagSet("stop", flag.ExitOnError)
+		tree := fs.Bool("tree", false, "")
+		pos := parse(fs, args)
+		if err := need(pos, 1, "stop <chat-id> [--tree]"); err != nil {
+			return err
+		}
+		q := ""
+		if *tree {
+			q = "?tree=1"
+		}
+		return call("POST", "/threads/"+pos[0]+"/stop"+q, nil, nil)
+	case "model":
+		if err := need(args, 2, "model <chat-id> <model-id>"); err != nil {
+			return err
+		}
+		return call("PATCH", "/threads/"+args[0], map[string]string{"model_id": args[1]}, nil)
+	case "memory":
+		if err := need(args, 1, "memory <project-id> [path]"); err != nil {
+			return err
+		}
+		if len(args) == 1 {
+			var files []string
+			if err := call("GET", "/projects/"+args[0]+"/memory", nil, &files); err != nil {
+				return err
+			}
+			fmt.Println(strings.Join(files, "\n"))
+			return nil
+		}
+		var m map[string]string
+		if err := call("GET", "/projects/"+args[0]+"/memory/"+args[1], nil, &m); err != nil {
+			return err
+		}
+		fmt.Print(m["content"])
+		return nil
+	case "artifacts":
+		if err := need(args, 1, "artifacts <project-id>"); err != nil {
+			return err
+		}
+		var as []map[string]any
+		if err := call("GET", "/projects/"+args[0]+"/artifacts", nil, &as); err != nil {
+			return err
+		}
+		for _, a := range as {
+			fmt.Printf("%v  v%v  [%v]  %v\n", a["id"], a["version"], a["kind"], a["title"])
+		}
+		return nil
+	case "artifact":
+		if err := need(args, 1, "artifact <id>"); err != nil {
+			return err
+		}
+		var a map[string]any
+		if err := call("GET", "/artifacts/"+args[0], nil, &a); err != nil {
+			return err
+		}
+		fmt.Printf("# %v (v%v, %v, by %v)\n\n%v\n", a["title"], a["version"], a["kind"], a["author"], a["content"])
+		return nil
+	case "inbox":
+		var items []map[string]any
+		if err := call("GET", "/inbox", nil, &items); err != nil {
+			return err
+		}
+		for _, it := range items {
+			fmt.Printf("%v  [%v] %v: %v\n", it["id"], it["kind"], it["thread_id"], it["body"])
+		}
+		return nil
+	case "answer":
+		if err := need(args, 2, "answer <inbox-id> <text>"); err != nil {
+			return err
+		}
+		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": strings.Join(args[1:], " ")}, nil)
+	}
+	return fmt.Errorf("unknown command %q (sbctl help)", cmd)
+}
+
+func providerCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: sbctl provider add|list|rm")
+	}
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("provider", flag.ExitOnError)
+		key := fs.String("key", "", "")
+		pos := parse(fs, args[1:])
+		if err := need(pos, 2, "provider add <name> <base-url> [--key KEY]"); err != nil {
+			return err
+		}
+		var r map[string]any
+		if err := call("POST", "/providers", map[string]string{"name": pos[0], "base_url": pos[1], "api_key": *key}, &r); err != nil {
+			return err
+		}
+		p := r["provider"].(map[string]any)
+		fmt.Printf("provider %v added\n", p["id"])
+		if w, ok := r["warning"]; ok {
+			fmt.Println("warning:", w)
+		}
+		for _, m := range r["models"].([]any) {
+			fmt.Printf("  model %v\n", m.(map[string]any)["id"])
+		}
+		return nil
+	case "list":
+		var ps []map[string]any
+		if err := call("GET", "/providers", nil, &ps); err != nil {
+			return err
+		}
+		for _, p := range ps {
+			fmt.Printf("%v  %v  %v  key=%v\n", p["id"], p["name"], p["base_url"], p["has_key"])
+		}
+		return nil
+	case "rm":
+		if err := need(args, 2, "provider rm <id>"); err != nil {
+			return err
+		}
+		return call("DELETE", "/providers/"+args[1], nil, nil)
+	}
+	return fmt.Errorf("unknown provider command %q", args[0])
+}
+
+func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *string, env, repos *multi) {
+	bootstrap = fs.String("bootstrap-file", "", "")
+	hook = fs.String("start-hook-file", "", "")
+	model = fs.String("model", "", "")
+	network = fs.String("network", "", "")
+	allow = fs.String("allow", "", "")
+	env, repos = &multi{}, &multi{}
+	fs.Var(env, "env", "")
+	fs.Var(repos, "repo", "")
+	return
+}
+
+func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *string, env, repos *multi) (map[string]any, error) {
+	body := map[string]any{}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	readFile := func(p string) (string, error) {
+		b, err := os.ReadFile(p)
+		return string(b), err
+	}
+	if set["bootstrap-file"] {
+		s, err := readFile(*bootstrap)
+		if err != nil {
+			return nil, err
+		}
+		body["bootstrap"] = s
+	}
+	if set["start-hook-file"] {
+		s, err := readFile(*hook)
+		if err != nil {
+			return nil, err
+		}
+		body["start_hook"] = s
+	}
+	if set["model"] {
+		body["default_model"] = *model
+	}
+	if set["network"] {
+		body["network"] = *network
+	}
+	if set["allow"] {
+		var list []string
+		for _, a := range strings.Split(*allow, ",") {
+			if a = strings.TrimSpace(a); a != "" {
+				list = append(list, a)
+			}
+		}
+		body["allow"] = list
+	}
+	if len(*env) > 0 {
+		m := map[string]string{}
+		for _, kv := range *env {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				return nil, fmt.Errorf("--env wants K=V, got %q", kv)
+			}
+			m[k] = v
+		}
+		body["env"] = m
+	}
+	if len(*repos) > 0 {
+		var list []map[string]string
+		for _, r := range *repos {
+			name, url, ok := strings.Cut(r, "=")
+			if !ok {
+				name, url = strings.TrimSuffix(filepath.Base(r), ".git"), r
+			}
+			list = append(list, map[string]string{"name": name, "url": url})
+		}
+		body["repos"] = list
+	}
+	return body, nil
+}
+
+func projectCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: sbctl project create|list|show|set|secret|build")
+	}
+	sub, args := args[0], args[1:]
+	switch sub {
+	case "create", "set":
+		fs := flag.NewFlagSet("project", flag.ExitOnError)
+		b, h, m, n, a, env, repos := projectFlags(fs)
+		pos := parse(fs, args)
+		if err := need(pos, 1, "project "+sub+" <name|id> [flags]"); err != nil {
+			return err
+		}
+		body, err := projectBody(fs, b, h, m, n, a, env, repos)
+		if err != nil {
+			return err
+		}
+		var p map[string]any
+		if sub == "create" {
+			body["name"] = strings.Join(pos, " ")
+			if err := call("POST", "/projects", body, &p); err != nil {
+				return err
+			}
+			fmt.Println(p["id"])
+			return nil
+		}
+		if err := call("PATCH", "/projects/"+pos[0], body, &p); err != nil {
+			return err
+		}
+		fmt.Println("updated", p["id"])
+		return nil
+	case "list":
+		var ps []map[string]any
+		if err := call("GET", "/projects", nil, &ps); err != nil {
+			return err
+		}
+		for _, p := range ps {
+			fmt.Printf("%v  %-24v  model=%v  network=%v  image=%v\n", p["id"], p["name"], p["default_model"], p["network"], p["build_status"])
+		}
+		return nil
+	case "show":
+		if err := need(args, 1, "project show <id>"); err != nil {
+			return err
+		}
+		var r map[string]any
+		if err := call("GET", "/projects/"+args[0], nil, &r); err != nil {
+			return err
+		}
+		printJSON(r)
+		return nil
+	case "secret":
+		fs := flag.NewFlagSet("secret", flag.ExitOnError)
+		scope := fs.String("scope", "chat", "")
+		pos := parse(fs, args)
+		if err := need(pos, 3, "project secret <id> <NAME> <value> [--scope chat|start|build]"); err != nil {
+			return err
+		}
+		return call("PUT", "/projects/"+pos[0]+"/secrets/"+pos[1], map[string]string{"value": pos[2], "scope": *scope}, nil)
+	case "build":
+		fs := flag.NewFlagSet("build", flag.ExitOnError)
+		force := fs.Bool("force", false, "")
+		pos := parse(fs, args)
+		if err := need(pos, 1, "project build <id>"); err != nil {
+			return err
+		}
+		q := ""
+		if *force {
+			q = "?force=1"
+		}
+		since := lastEventID(pos[0])
+		var r map[string]string
+		if err := call("POST", "/projects/"+pos[0]+"/build"+q, nil, &r); err != nil {
+			return err
+		}
+		if r["status"] == "ready" {
+			fmt.Println("image ready (up to date, nothing to build)")
+			return nil
+		}
+		return followBuild(pos[0], since)
+	}
+	return fmt.Errorf("unknown project command %q", sub)
+}
+
+// ---------- events ----------
+
+type event struct {
+	ID        int64           `json:"id"`
+	ProjectID string          `json:"project_id"`
+	ThreadID  string          `json:"thread_id"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+	TS        int64           `json:"ts"`
+	Ephemeral bool            `json:"ephemeral"`
+}
+
+const (
+	dim   = "\033[2m"
+	bold  = "\033[1m"
+	cyan  = "\033[36m"
+	amber = "\033[33m"
+	red   = "\033[31m"
+	green = "\033[32m"
+	reset = "\033[0m"
+)
+
+var lastDeltaThread string
+
+func render(e event, live bool) {
+	var p map[string]any
+	_ = json.Unmarshal(e.Payload, &p)
+	s := func(k string) string { v, _ := p[k].(string); return v }
+	who := dim + e.ThreadID + reset
+	if e.Ephemeral {
+		if e.Type == "assistant_delta" && live {
+			if lastDeltaThread != e.ThreadID {
+				fmt.Printf("\n%s %s", who, bold)
+				lastDeltaThread = e.ThreadID
+			}
+			fmt.Print(s("text"))
+		}
+		if e.Type == "build_log" {
+			fmt.Println(dim + s("text") + reset)
+		}
+		return
+	}
+	if lastDeltaThread != "" {
+		fmt.Print(reset + "\n")
+		lastDeltaThread = ""
+	}
+	switch e.Type {
+	case "user_message":
+		fmt.Printf("%s %syou:%s %s\n", who, bold, reset, s("text"))
+	case "assistant_text":
+		if !live {
+			fmt.Printf("%s %s\n", who, s("text"))
+		}
+	case "reasoning":
+		fmt.Printf("%s %s… %s%s\n", who, dim, oneLine(s("text"), 140), reset)
+	case "tool_call":
+		mark := green + "✓" + reset
+		if s("status") == "failed" {
+			mark = red + "✗" + reset
+		}
+		fmt.Printf("%s   %s %s%s%s\n", who, mark, cyan, oneLine(s("title"), 120), reset)
+		if out := s("output"); out != "" && !live {
+			fmt.Printf("%s     %s%s%s\n", who, dim, oneLine(out, 160), reset)
+		}
+	case "todo_update":
+		items, _ := p["items"].([]any)
+		var parts []string
+		for _, it := range items {
+			m, _ := it.(map[string]any)
+			box := "☐"
+			switch m["status"] {
+			case "completed":
+				box = "☑"
+			case "in_progress":
+				box = "▶"
+			}
+			parts = append(parts, fmt.Sprintf("%s %v", box, m["content"]))
+		}
+		fmt.Printf("%s   %stodos: %s%s\n", who, amber, strings.Join(parts, " · "), reset)
+	case "agent_message":
+		fmt.Printf("%s   %s⇄ %s → %s [%s]: %s%s\n", who, cyan, s("from"), s("to"), s("kind"), oneLine(s("text"), 200), reset)
+	case "subagent_started":
+		fmt.Printf("%s   %s+ spawned %s (%s) on %s%s\n", who, amber, s("child"), s("role"), s("model"), reset)
+	case "subagent_finished":
+		fmt.Printf("%s   %s✓ helper %s (%s) reported%s\n", who, green, s("child"), s("role"), reset)
+	case "status":
+		fmt.Printf("%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
+	case "memory_write":
+		fmt.Printf("%s   %s✎ memory %s — %s%s\n", who, amber, s("path"), s("reason"), reset)
+	case "artifact":
+		fmt.Printf("%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
+	case "media":
+		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
+	case "question":
+		fmt.Printf("%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
+	case "error":
+		fmt.Printf("%s   %serror: %s%s\n", who, red, s("message"), reset)
+	case "egress_blocked":
+		fmt.Printf("%s   %snetwork blocked: %s — %s%s\n", who, red, s("host"), s("reason"), reset)
+	case "build":
+		fmt.Printf("%s   image build: %s %s %s\n", dim+"project"+reset, s("status"), s("hash"), s("error"))
+	case "run_finished":
+		fmt.Printf("%s   %sturn finished (%v)%s\n", who, dim, p["stop_reason"], reset)
+	case "start_hook":
+		fmt.Printf("%s   %sstart hook ok=%v%s\n", who, dim, p["ok"], reset)
+	case "handoff":
+		fmt.Printf("%s   %s⇆ model %s → %s%s\n", who, amber, s("from"), s("to"), reset)
+	}
+}
+
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+// follow streams project events. With root set and untilDone, it returns once root and
+// all its descendants are no longer working.
+func follow(projectID, root string, since int64, untilDone bool) error {
+	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	tree := map[string]bool{root: true}
+	status := map[string]string{}
+	sawWork := false
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	lastCheck := time.Now()
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		var e event
+		if json.Unmarshal([]byte(line[6:]), &e) != nil || e.Type == "" {
+			continue
+		}
+		if root != "" {
+			var p map[string]any
+			_ = json.Unmarshal(e.Payload, &p)
+			if e.Type == "thread" && tree[fmt.Sprint(p["parent_id"])] {
+				tree[e.ThreadID] = true
+			}
+			if !tree[e.ThreadID] {
+				continue
+			}
+			if e.Type == "status" {
+				status[e.ThreadID] = fmt.Sprint(p["status"])
+				if status[e.ThreadID] == "running" || status[e.ThreadID] == "starting" {
+					sawWork = true
+				}
+			}
+		}
+		render(e, true)
+		if untilDone && sawWork && (e.Type == "status" || time.Since(lastCheck) > 5*time.Second) {
+			lastCheck = time.Now()
+			if treeIdle(projectID, root) {
+				fmt.Println(reset + "— done")
+				return nil
+			}
+		}
+	}
+	return sc.Err()
+}
+
+// treeIdle asks the server whether root and every descendant are at rest with no mail.
+func treeIdle(projectID, root string) bool {
+	var ts []map[string]any
+	if err := call("GET", "/projects/"+projectID+"/threads", nil, &ts); err != nil {
+		return false
+	}
+	in := map[string]bool{root: true}
+	for changed := true; changed; {
+		changed = false
+		for _, t := range ts {
+			if in[fmt.Sprint(t["parent_id"])] && !in[fmt.Sprint(t["id"])] {
+				in[fmt.Sprint(t["id"])] = true
+				changed = true
+			}
+		}
+	}
+	for _, t := range ts {
+		if !in[fmt.Sprint(t["id"])] {
+			continue
+		}
+		if n, _ := t["pending"].(float64); n > 0 {
+			return false // a message (e.g. a helper's report) is about to start a turn
+		}
+		if t["status"] == "running" || t["status"] == "starting" {
+			return false
+		}
+	}
+	return true
+}
+
+func followBuild(projectID string, since int64) error {
+	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, projectID, since), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	deadline := time.Now().Add(2 * time.Second)
+	for sc.Scan() {
+		line := sc.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			if time.Now().After(deadline) && strings.HasPrefix(line, ": ping") {
+				var r map[string]any
+				if call("GET", "/projects/"+projectID, nil, &r) == nil {
+					if p, _ := r["project"].(map[string]any); p["build_status"] == "ready" {
+						fmt.Println("image ready:", p["image"])
+						return nil
+					}
+				}
+			}
+			continue
+		}
+		var e event
+		if json.Unmarshal([]byte(line[6:]), &e) != nil {
+			continue
+		}
+		render(e, true)
+		if e.Type == "build" {
+			var p map[string]any
+			_ = json.Unmarshal(e.Payload, &p)
+			if p["status"] == "ready" || p["status"] == "failed" {
+				return nil
+			}
+		}
+	}
+	return sc.Err()
+}
+
+func lastEventID(projectID string) int64 {
+	var r map[string]int64
+	if call("GET", "/projects/"+projectID+"/last_event", nil, &r) != nil {
+		return 0
+	}
+	return r["id"]
+}
+
+func printTree(ts []map[string]any, parent string, depth int) {
+	sort.SliceStable(ts, func(i, j int) bool { return fmt.Sprint(ts[i]["created"]) < fmt.Sprint(ts[j]["created"]) })
+	for _, t := range ts {
+		if fmt.Sprint(t["parent_id"]) != parent {
+			continue
+		}
+		label := t["title"]
+		if t["kind"] == "sub" {
+			label = t["role"]
+		}
+		fmt.Printf("%s%v  %-14v %-10v %v\n", strings.Repeat("  ", depth), t["id"], label, t["status"], t["model_id"])
+		printTree(ts, fmt.Sprint(t["id"]), depth+1)
+	}
+}
+
+func getThread(id string) (map[string]any, error) {
+	var r map[string]any
+	if err := call("GET", "/threads/"+id, nil, &r); err != nil {
+		return nil, err
+	}
+	t, _ := r["thread"].(map[string]any)
+	return t, nil
+}
+
+func call(method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, base+"/api/v1"+path, rd)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot reach switchboardd at %s: %v", base, err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		var e map[string]string
+		if json.Unmarshal(b, &e) == nil && e["error"] != "" {
+			return fmt.Errorf("%s", e["error"])
+		}
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+	}
+	if out != nil && len(b) > 0 {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+func printJSON(v any) {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(b))
+}
