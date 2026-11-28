@@ -536,7 +536,8 @@ func (e *Engine) skillSaveTool(t *store.Thread, a map[string]any) (string, error
 	}
 	_, system := systemSkills[s.Name]
 	body, _ := json.Marshal(map[string]string{"action": "skill_save", "name": s.Name, "description": s.Description,
-		"arguments": s.Arguments, "body": s.Body, "reason": clip(strings.TrimSpace(get("reason")), 200)})
+		"arguments": s.Arguments, "body": s.Body, "reason": clip(strings.TrimSpace(get("reason")), 200),
+		"exists": map[bool]string{true: "1"}[exists], "overrides": map[bool]string{true: "1"}[system && !exists]})
 	it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "approval", Body: string(body)}
 	if err := e.st.PutInbox(it); err != nil {
 		return "", err

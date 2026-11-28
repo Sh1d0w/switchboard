@@ -247,13 +247,16 @@ Instructions for a kind of task, used by any agent of a project and run by the u
 - **Security:** names can't be paths; files that aren't regular files are ignored; a skill
   containing a project secret's value is refused; text from agents can't open or close a
   `<skill>` frame; a skill never grants a push or PR (only the user's message does); OpenCode's
-  own skill tool, which reads files an agent can write, is denied in its config.
+  own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
+  in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
+  model gets no `skill` tool and no planted description; without it, it gets both.
+- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill.
 - **App:** `/` in the composer lists the skills; Inspector → Skills (Ctrl+Shift+K) to view,
   create, edit, delete, and copy a built-in one to the project; Project settings → Bootstrap
   script → **Ask the agent** starts `/bootstrap`.
 - **`bootstrap`:** the agent reads the repositories broadly (docs, CI, containers, version pins,
   build files, tests), writes a pinned, checksum-verified, idempotent script for the base image
-  (Debian 12, Node 24, Python 3.11 without pip…), checks what it can without root (syntax,
+  (Debian 12, Node 24, Python 3.11 without pip or venv…), checks what it can without root (syntax,
   each download and checksum into a scratch dir and the tool's version, Debian package names
   with a user-level apt), and delivers one bash block plus an artifact. Live run against
   `inkling-2-mini` on a small Go repository: the script built the image in 22 s and the tools
