@@ -1,0 +1,99 @@
+---
+title: Set up an automation
+description: Put recurring work on a timetable, from the app, from a chat, or from the terminal, and follow its runs.
+order: 12
+---
+
+# Set up an automation
+
+An automation starts an agent with your instructions on a timetable. This page shows how to
+make one, check its runs and let agents manage them for you. For how runs work, see
+[Automations](../concepts/automations.md).
+
+## In the app
+
+1. Open **Automations**: the row under the Switchboard name in the sidebar, or
+   `Ctrl+Shift+T` from anywhere. (From a project's settings: **Automations → Open
+   Automations**.)
+2. Press **New** (`Ctrl+N`).
+3. **What runs**
+   - **Name**, such as *Nightly dependency check*.
+   - **Instructions**: everything the agent needs. Each run starts fresh and sees only this
+     text plus the project's memory and skills.
+   - **Project**, **Model** (the project's default unless you pick one) and
+     **Repositories** (all of them, or only some: a run checks out only those).
+   - **Allow push** / **Allow PR**, if its runs may push their own branch or open a pull
+     request without asking.
+4. **When**: pick **Once**, **Hourly**, **Daily**, **Weekdays**, **Weekly**, **Monthly** or
+   **Cron**, set the time, and check the time zone. The preview under it says the timetable
+   in words and lists the next three runs.
+5. **What happens**: run it as a **helper under the coordinator** (it reports to the
+   project's main chat) or in its **own chat**; choose when to be notified and whether a
+   finished run's chat is archived or kept open.
+6. **Save** (`Ctrl+S`).
+
+To try it at once, press **Run now** (`Ctrl+Enter`). The **Runs** tab lists every run with
+its outcome and a link to its chat.
+
+### Keyboard
+
+| Keys | Does |
+|---|---|
+| `Ctrl+Shift+T` | Open or close Automations |
+| `Ctrl+N` | New automation |
+| `Ctrl+S` | Save |
+| `Ctrl+Enter` | Run now |
+| `Ctrl+D` | Duplicate |
+| `Ctrl+F` | Search |
+| `Up` / `Down` | Move through the list |
+| `Space` | Switch the focused automation on or off |
+| `Delete` | Arm delete (press again to confirm) |
+| `Esc` | Close (with unsaved changes, the first `Esc` asks to discard) |
+
+## From a chat
+
+Ask the project's coordinator, or one of your own chats:
+
+> every weekday at 9 summarise the repo's recent commits
+
+The agent proposes an automation, and an approval card appears in the chat (and in the
+inbox) with exactly what would be saved. **Approve** saves it; **Decline** doesn't;
+**Review in editor** opens it in Automations as a draft you can change and save yourself.
+You can also ask an agent to list, pause ("pause the nightly check while I'm away") or
+delete automations; pausing and deleting happen at once and the chat shows **Resume** or
+**Restore**.
+
+Agents can't switch on pushes or pull requests for an automation, and helpers and runs
+can't touch automations at all.
+
+## From the terminal
+
+```sh
+# every weekday at 09:00 Berlin time, as its own chat, only the web repository
+sbctl automation add <project> --name "Morning summary" --cron "0 9 * * 1-5" \
+  --tz Europe/Berlin --repo web --mode chat "Summarise yesterday's merged PRs in three bullets."
+
+# once, on a given day
+sbctl automation add <project> --name "Release check" --once "2026-12-04 16:00" "Check the release branch builds."
+
+sbctl automation list [project]
+sbctl automation preview --cron "30 */4 * * *" --tz Europe/Berlin
+sbctl automation set <id> --cron "0 8 * * 1-5"
+sbctl automation run <id>          # start a run now
+sbctl automation runs <id>         # the run history
+sbctl automation pause <id>        # resume <id> switches it back on
+sbctl automation rm <id>
+```
+
+`sbctl schedule …` still works for the older form.
+
+## Troubleshooting
+
+- **"automations can run at most every 15 minutes"**: the timetable would start runs closer
+  together than that. Use a longer interval.
+- **A run "couldn't start"**: the run history and the inbox say why (often: no default model
+  for the project, or the project's helper limit reached). It's tried again every 5 minutes.
+- **"Skipped: previous run still going"**: the previous run was still working when the next
+  came due. Give it a longer interval, or check why runs take long.
+- **The run waits for approvals**: in a project that asks before commands and edits, each
+  command waits for you. Switch the project's permission mode if runs should work unattended.
