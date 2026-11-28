@@ -568,6 +568,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** Project settings → Delete project.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project rm`)
 
+### PROJ-006 · Repositories the policy doesn't allow
+
+- **Behaviour:** A project's repository that the server's repository policy doesn't allow (saved before the policy, or since a folder or host was removed) is flagged, never changed or deleted: project settings shows the message on that repository's row, and the project's chats refuse to start with the same message. A host found to resolve to a private address when a chat starts is flagged too, until it passes again or the server restarts.
+- **Acceptance:** a flagged repository shows "This repository is outside the allowed folders / hosts: add it in Settings or change it" (with the reason) on its row; starting a chat shows that message as the chat's error; the project's other settings still save; allowing the folder or host (or changing the address) clears the flag and chats start again.
+- **API / events / tools:** API: `GET /projects/{id}` (`repo_problems`: repository name → message), `PATCH /projects/{id}` (checks only new or changed repositories); events: `error` (the chat's start refused), `status`.
+- **Desktop:** Project settings → Repositories (a warning under the repository).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (chat start shows the error; `project show` doesn't list the flags)
+
 
 ---
 
@@ -648,6 +656,22 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **API / events / tools:** events: `pushed`, `pull_request`; tools: `push_branch`, `open_pull_request`.
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### GIT-005 · Repository policy settings
+
+- **Behaviour:** Two server-wide lists: **Local repository folders** (where local repositories may live) and **Private git hosts** (your own git servers, reachable without a connection). Each entry has a remove button; an add field adds one (several hosts at once, separated by commas). Both start empty, except that on the server's first start with the policy the folders start as the home folder when existing projects used local repositories there. An empty folder list explains that local repositories can't be used until one is added.
+- **Acceptance:** nothing can be added before the lists have loaded; saving one list leaves the other as it is; entries round-trip as the server saved them (cleaned, lower-cased hosts); an invalid entry (relative or missing folder, `/`, the server's data directory, a host with a scheme or path) shows the server's error and saves nothing; removing an entry flags projects that depended on it (PROJ-006).
+- **API / events / tools:** API: `GET`/`PUT /settings/repositories` (`{local_folders, private_hosts}`; a `PUT` may carry just one).
+- **Desktop:** Settings → Git connections → Repositories.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### GIT-006 · Repository addresses the server accepts
+
+- **Behaviour:** A repository URL may be a local path (plain or `file://`) inside a local folder, symlinks resolved and no `..`; or `https://`, `ssh://` or `user@host:path` (no `#`, `?`, `%` or `\`) on a public host (no loopback, private, link-local, CGNAT/tailnet or reserved address, no `.local`/`.internal`-style, single-label or numeric name) or on a private git host. Anything else is refused. Clones, fetches and pushes check again, resolve the host and pin git to the checked address, allow only the `https` and `ssh` protocols (`file` only for an allowed local path), follow no redirects, fetch no submodules, and never use the server user's SSH agent or keys, SSH or git config, credential helpers or `.netrc`: authenticated access is only through a connection, whose token goes to its own host.
+- **Acceptance:** saving a project with a refused URL shows the server's error naming the repository and the reason (ending with what to do when a folder or host would allow it); a public `https://` URL and a local path inside a folder are accepted; an `ssh://` URL that needs a key fails to clone with a message saying keys aren't used.
+- **API / events / tools:** API: `POST /projects`, `PATCH /projects/{id}` (errors), `GET`/`PUT /settings/repositories`; events: `warning` (a fetch that failed).
+- **Desktop:** Project settings → Add repository → Git URL (the hint says what's accepted).
+- **Parity:** Desktop ✅ · Android ☐ (the Git URL hint) · sbctl ✅
 
 
 ---

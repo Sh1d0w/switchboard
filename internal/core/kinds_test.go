@@ -385,16 +385,3 @@ func TestGatewayReportsCompactions(t *testing.T) {
 		t.Errorf("summaries %q", got)
 	}
 }
-
-func TestRemoteRepoURL(t *testing.T) {
-	for u, want := range map[string]bool{
-		"https://github.com/a/b.git": true, "ssh://git@host/a.git": true, "git@github.com:a/b.git": true,
-		"http://gitlab.local/a.git": true, "file:///etc": false, "/home/me/repo": false, "../repo": false,
-		"./repo": false, "C:/x": true, "ext::sh -c x": false, "-u:x": false, "git://host/a": false,
-		"file://%zz/home/u/repo": false, "file://[x/home/u/repo": false, "https://%zz/x": false,
-	} {
-		if RemoteRepoURL(u) != want {
-			t.Errorf("RemoteRepoURL(%q) = %v", u, !want)
-		}
-	}
-}

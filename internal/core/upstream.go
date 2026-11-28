@@ -36,28 +36,52 @@ func (e *Engine) upstreamPath(projectID, name string) string {
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
-// ensureUpstream creates the host-only copy of a repository (clone with credentials).
+// ensureUpstream creates the host-only copy of a repository (cloned under the repository
+// policy, with the connection's credentials if it has one). The policy is checked even when
+// the copy exists: everything that reads the repository comes through here.
 func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.Repo) error {
 	if err := ValidateRepos([]store.Repo{r}); err != nil { // also covers rows saved before the check
 		return err
 	}
 	cache := e.upstreamPath(p.ID, r.Name)
 	if exists(filepath.Join(cache, "HEAD")) {
-		return nil
+		_, err := e.checkRepo(ctx, r, checkLenient) // (a fetch resolves and pins; this only gates)
+		return err
 	}
 	if err := os.MkdirAll(e.upstreamDir(p.ID), 0o700); err != nil {
 		return err
 	}
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
-		return fmt.Errorf("repository %s: %w", r.Name, err)
+		return err
 	}
-	if _, err := gitEnvCtx(ctx, e.upstreamDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, cache); err != nil {
+	// --no-local: a local repository is read through git's transport, never hard-linked
+	if _, err := g.run(ctx, e.upstreamDir(p.ID), "clone", "--bare", "--quiet", "--no-local", "--no-recurse-submodules", "--", g.url(), cache); err != nil {
 		_ = os.RemoveAll(cache)
-		return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s",
-			r.Name, redactURL(r.URL), redactURL(err.Error()))
+		return fmt.Errorf("could not clone %s (%s). %s: %s", r.Name, redactURL(r.URL), cloneHint(g), redactURL(gitReason(err)))
 	}
 	return nil
+}
+
+// cloneHint says how to reach a repository that wouldn't clone.
+func cloneHint(g *remoteGit) string {
+	if g.acc.scheme == "ssh" {
+		return "SSH addresses are reached without this computer's SSH keys or agent: use the https:// address, or connect GitHub or GitLab in Settings → Git connections and pick the repository from there"
+	}
+	return "For private repositories, connect GitHub or GitLab in Settings → Git connections and pick the repository from there"
+}
+
+// remoteGit checks r against the repository policy now and prepares git to reach it, with
+// the connection's credentials if it has one.
+func (e *Engine) remoteGit(ctx context.Context, r store.Repo) (*remoteGit, error) {
+	if _, err := e.checkRepo(ctx, r, checkStatic); err != nil {
+		return nil, err // (before asking a connection for a token)
+	}
+	creds, err := e.gitCredentials(ctx, r)
+	if err != nil {
+		return nil, fmt.Errorf("repository %s: %w", r.Name, err)
+	}
+	return e.remoteGitFor(ctx, r, creds)
 }
 
 var (
@@ -137,18 +161,18 @@ func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Re
 		return err
 	}
 	cache := e.upstreamPath(p.ID, r.Name)
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
 		return err
 	}
-	if _, err := git(cache, "remote", "set-url", "origin", r.URL); err != nil {
+	if _, err := git(cache, "remote", "set-url", "origin", g.url()); err != nil {
 		return err
 	}
-	if _, err := gitEnvCtx(ctx, cache, env, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+	if _, err := g.run(ctx, cache, "fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
 		return err
 	}
 	// Follow the remote's default branch if it changed.
-	if out, err := gitEnvCtx(ctx, cache, env, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
+	if out, err := g.run(ctx, cache, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			if rest, ok := strings.CutPrefix(line, "ref: "); ok {
 				if ref, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
@@ -334,7 +358,7 @@ func (e *Engine) pushStaged(ctx context.Context, t *store.Thread, p *store.Proje
 	if err != nil {
 		return nil, errors.New("the staged commit is gone; ask the agent to push again")
 	}
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +366,7 @@ func (e *Engine) pushStaged(ctx context.Context, t *store.Thread, p *store.Proje
 	if target == t.Branch {
 		refspec = "+" + refspec
 	}
-	if _, err := gitEnv(stage, env, "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--", r.URL, refspec); err != nil {
+	if _, err := g.run(ctx, stage, "push", "--quiet", "--recurse-submodules=no", "--", g.url(), refspec); err != nil {
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first"):

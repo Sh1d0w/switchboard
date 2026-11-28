@@ -79,6 +79,32 @@ flowchart LR
 
 <!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1404-1436; internal/core/artifacts.go:169-172 -->
 
+## What the server clones
+
+A project's repositories are cloned by the server itself, as its user, and a chat sees what
+came back, so a repository address is a way to make the server read something. The server
+limits what it may name:
+
+- **Local paths** only inside the **Local repository folders** setting (empty by default),
+  after resolving symlinks, with no `..`, and never Switchboard's own data.
+- **`https://` and `ssh://` addresses** only to public hosts (no loopback, private,
+  link-local, tailnet or reserved address, no local network names), resolved again each time
+  and pinned to the address checked, unless the host is in **Private git hosts**.
+- **No ambient credentials.** Git that reaches a typed-in address never uses the server
+  user's SSH agent or keys, SSH or git config, credential helpers or `.netrc`. Only the
+  `https` and `ssh` protocols are allowed (and `file` for an allowed local path), redirects
+  aren't followed and submodules aren't fetched. Authenticated access is only through a
+  GitHub or GitLab connection, whose token goes to its own host and nowhere else.
+
+The API refuses an address that doesn't pass when a project is saved, and the clone, fetch
+and push paths check it again. The two lists are server settings: like everything else, they
+can be changed by whoever can use the server (your tailnet is the lock), so the policy keeps
+a project's address to what you allowed rather than locking out someone you let in. A project saved before the policy that no longer passes is
+flagged, and its chats don't start until the folder or host is allowed or the address
+changed. See [Repository addresses](../how-to/secrets-and-network.md#repository-addresses).
+
+<!-- source: internal/core/repopolicy.go; internal/core/upstream.go:39-90 -->
+
 ## Keys and secrets
 
 - **Provider API keys, project secrets and Git connection secrets** are encrypted in SQLite
@@ -122,6 +148,14 @@ plane, and everything exchanged is validated on both sides.
   write inline in the script is. Don't inline secrets there.
 - **"Allowlist" limits destinations, not what's sent.** Preset hosts such as GitHub or npm
   accept uploads.
+- **A local repository folder or private git host is trust you grant.** Everything git can
+  read under a local folder, and everything on a private host that answers without
+  credentials, can become a project's repository. Keep the folders to where your code lives
+  (not your whole home if you can help it) and the hosts to your git servers. A repository
+  inside an allowed folder can still point git elsewhere (a `.git` file, `objects/info/alternates`):
+  only allow folders whose contents you trust.
+- **A server that reaches the internet through an HTTPS proxy** leaves name resolution to the
+  proxy, so the address pinning doesn't apply there.
 - **Chats of one project share its repositories' mirror.** An agent could change another
   chat's branch there; Switchboard puts back `sb/main` and any published branch that lost
   commits (every 10 minutes and before a chat starts), but work in between can be disturbed.

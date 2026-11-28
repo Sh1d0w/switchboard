@@ -61,6 +61,8 @@ On start, both directories must be real directories owned by the user running Sw
 │                                      .gitignore, shadow/ (read-only stand-ins)
 ├── build/
 │   └── <project id>/                  bootstrap.sh and Dockerfile of the last image build
+├── git-home/                          empty home for git reaching repositories (none of yours)
+├── known_hosts                        SSH host keys of repository hosts, trusted on first use
 ├── tmp/                               scratch space for git bundles, emptied on start
 └── update/                            uploaded binaries during a server update
 ```

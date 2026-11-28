@@ -288,7 +288,7 @@ words, they're joined.
 When the project has a default model, the server also creates its main chat (the orchestrator).
 
 ```sh
-sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
+sbctl project create myproj --repo api=https://github.com/me/api.git --bootstrap-file bootstrap.sh
 sbctl project create smoke-calc --bootstrap-file bootstrap.sh --env SMOKE_VAR=hello-from-env
 ```
 

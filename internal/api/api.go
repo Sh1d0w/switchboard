@@ -634,6 +634,35 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
 		return nil
 	})
+	// The repository policy: where local repositories may live, and the user's own git
+	// servers (core/repopolicy.go). PUT replaces the lists it's given (a list left out stays)
+	// and answers both as saved.
+	h("GET /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, a.e.RepoPolicy())
+		return nil
+	})
+	h("PUT /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			LocalFolders *[]string `json:"local_folders"`
+			PrivateHosts *[]string `json:"private_hosts"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		pol := a.e.RepoPolicy()
+		if req.LocalFolders != nil {
+			pol.LocalFolders = *req.LocalFolders
+		}
+		if req.PrivateHosts != nil {
+			pol.PrivateHosts = *req.PrivateHosts
+		}
+		saved, err := a.e.SetRepoPolicy(pol)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, saved)
+		return nil
+	})
 	h("PUT /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Days int `json:"days"`
@@ -996,6 +1025,9 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
+	if err := a.e.CheckNewRepos(r.Context(), p.Repos, nil); err != nil {
+		return err
+	}
 	if p.DefaultModel == "" { // pick the first tool-capable model
 		ms, _ := a.st.Models()
 		for _, m := range ms {
@@ -1022,7 +1054,9 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	secs, _ := a.st.Secrets(p.ID)
-	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs)})
+	// repo_problems: the repositories the repository policy doesn't allow (name → message);
+	// the project's chats won't start until they're allowed or changed
+	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs), "repo_problems": a.e.RepoProblems(r.Context(), p)})
 	return nil
 }
 
@@ -1036,10 +1070,14 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	permission := p.Permission
+	before := p.Repos
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
+		return err
+	}
+	if err := a.e.CheckNewRepos(r.Context(), p.Repos, before); err != nil {
 		return err
 	}
 	if err := a.st.UpdateProject(p); err != nil {
