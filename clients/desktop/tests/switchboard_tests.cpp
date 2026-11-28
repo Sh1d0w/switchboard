@@ -149,6 +149,36 @@ private slots:
         QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
     }
 
+    // A destructive button that asks again: a double click only arms it; a second click
+    // after a moment does it.
+    void confirmButtonIgnoresADoubleClick() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ConfirmButton.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(220, 40);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *button = view.rootObject();
+        QSignalSpy confirmed(button, SIGNAL(confirmed()));
+        const QPoint at(110, 20);
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QTest::qWait(120);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at); // the second click of a double click
+        QCOMPARE(confirmed.count(), 0);
+        QVERIFY(button->property("armed").toBool());
+        QTest::qWait(600);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QCOMPARE(confirmed.count(), 1);
+    }
+
     // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
     // (and opens nothing); the message sends the server's refs.
     void attachmentStripTapAndRemove() {
