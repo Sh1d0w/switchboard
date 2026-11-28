@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,9 +73,14 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 // and its report. A report is the agent_message (kind "report") the report tool sends on the
 // helper's own chat as well as its parent's; messages the helper received are left out.
 func (e *Engine) latestSteps(id string, n int) []string {
-	evs, err := e.st.RecentEvents(id, []string{"tool_call", "assistant_text", "agent_message"}, 30) // (some are skipped)
+	evs, err := e.st.RecentEvents(id, []string{"tool_call", "assistant_text"}, n)
 	if err != nil {
 		return nil
+	}
+	// its report: among its last few messages (most it received; a helper reports once)
+	if msgs, err := e.st.RecentEvents(id, []string{"agent_message"}, 10); err == nil {
+		evs = append(evs, msgs...)
+		sort.Slice(evs, func(i, j int) bool { return evs[i].ID < evs[j].ID })
 	}
 	var out []string
 	for _, ev := range evs {
