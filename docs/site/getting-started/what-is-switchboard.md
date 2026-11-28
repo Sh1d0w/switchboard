@@ -49,7 +49,7 @@ flowchart TB
   gw --> llm[Model endpoints]
   eg --> net[Public internet, per policy]
 ```
-<!-- source: README.md:115-127; internal/core/net.go:21-25; internal/core/runtime.go:445-470 -->
+<!-- source: README.md "How it fits together"; internal/core/net.go:21-25; internal/core/runtime.go:445-470 -->
 
 A chat container has no network at all. It talks to the outside through three unix sockets
 in a per-chat folder:

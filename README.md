@@ -1,13 +1,36 @@
 # Switchboard
 
 A self-hosted agentic coding platform for your own machines. You chat with agents on any
-model (local or hosted). Every chat runs in its own Docker container with its own git
-branch, an orchestrator can start helper agents that work in parallel, and projects keep
-persistent memory, artifacts and todos that survive switching models.
+model (local or hosted). Each project has a coordinator that plans and delegates: helper
+agents do the work in parallel, each in its own Docker container on its own git branch, and
+projects keep persistent memory, artifacts and todos that survive switching models.
 
-The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as an artifact).
-Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
-**How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).**
+**The documentation is [`docs/site/`](docs/site/index.md)**: concepts, how-tos and the
+reference (REST API, events, `sbctl`, the client contract and the
+[feature inventory](docs/site/reference/features.md)). It follows the code; where this README
+is brief, the docs have the detail.
+
+Build notes, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
+How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).
+[`docs/plan.html`](docs/plan.html) and [`docs/architecture-fable-draft1.md`](docs/architecture-fable-draft1.md)
+are the original planning documents, kept for history.
+
+## What it does
+
+- **A lean coordinator per project.** The main chat has no checkout: it plans, starts helpers,
+  integrates their results and reports. Helpers branch from the project base `sb/main`, and
+  the coordinator **accepts** a helper's reported work into it
+  ([branches and the base](docs/site/concepts/branches-and-base.md)).
+- **Skills**: written instructions every agent in a project can use; run one with `/name`
+  ([skills](docs/site/concepts/skills.md)).
+- **Artifacts**: versioned documents agents write, with a browser to search and clean them up
+  ([artifacts](docs/site/concepts/artifacts.md)).
+- **Done, archive and retention**: a finished chat frees its container and files, and old
+  archived chats go on their own, never with unsaved work
+  ([done, archive, retention](docs/site/concepts/done-archive-retention.md)).
+- **Schedules**, **push and PR grants**, **memory**, **machines** and **attachments**: see the docs.
+- Coming on separate branches: OpenRouter ([design](docs/site/how-to/openrouter.md)) and
+  automations.
 
 ## Install
 
@@ -23,7 +46,7 @@ make install     # builds and installs the package: the app, and switchboardd fo
 **The control plane on a server:** in the app choose **On a server**, enter its SSH address
 (`user@host`, or a name from your SSH config) and press **Set it up**. Over SSH, with your own
 keys, it installs what's missing (git, Docker, Tailscale), installs Switchboard as a service,
-publishes it on your tailnet only (`tailscale serve`), creates this app's token and connects.
+publishes it on your tailnet only (`tailscale serve`) and connects.
 It asks only for what it can't do itself: your sudo password if the server needs one, and,
 if the server isn't on your tailnet yet, an approval in the browser tab it opens. Machines for
 the pool are added the same way in Settings → Machines.
@@ -33,16 +56,18 @@ By hand instead: `make server-bundle ARCH=amd64` (or arm64), copy
 `./setup-host.sh server`; then in the app choose **On a server → I already have one running**
 and enter its address. To run it on your own computer, choose **On this computer**.
 
-There are no accounts or tokens: the server is reached on your tailnet (or LAN) only, and every
-app that reaches it can use and manage it, from any computer or, later, a phone. Agents can't:
-their containers have no network, and their proxy refuses local and tailnet addresses.
+There are no accounts or app tokens: the server listens on 127.0.0.1 and is reached from other
+devices on your tailnet only (through `tailscale serve`), and every app that reaches it can use
+and manage it, from any computer or, later, a phone. (Pool machines are the exception: each has
+its own token.) Agents can't reach it: their containers have no network, and their proxy
+refuses local and tailnet addresses.
 
 The server needs to reach your models: give providers addresses it can reach (a model server
 on another tailnet machine, served on its tailnet address, ideally with an API key).
 
 ## Run it (development)
 
-Requirements: Go 1.24+, Docker (with buildx), and an OpenAI-compatible model endpoint.
+Requirements: Go 1.26+, Docker (with buildx), and an OpenAI-compatible model endpoint.
 
 ```sh
 make start      # build and start switchboardd in the background (127.0.0.1:7777)
@@ -57,8 +82,8 @@ The first start builds the base image (about a minute). Then, from another termi
 ./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
 ./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
-./bin/sbctl chat new <project-id> --orchestrator --wait "Add rate limiting to the API, with tests"
-./bin/sbctl chats <project-id>                                 # the chat/helper tree
+./bin/sbctl chats <project-id>                                 # the main chat (first) and its helpers
+./bin/sbctl send <main-chat-id> --wait "Add rate limiting to the API, with tests"
 ./bin/sbctl watch <project-id>                                 # live activity
 ```
 
@@ -118,7 +143,7 @@ to the least busy machine that fits. Turn a machine's **Runs chats** off, or rem
 ```
 desktop app / sbctl ──REST + SSE──▶ switchboardd (127.0.0.1:7777)
                                       ├─ SQLite: projects, chats, events, mailbox, artifacts
-                                      ├─ memory/<project> (markdown + git history)
+                                      ├─ projects/<id>/memory (markdown + git history)
                                       └─ per chat: 3 unix sockets ──▶ container (--network none)
                                            gw.sock      LLM gateway (adds the API key)
                                            ctl.sock     runner control (work, events, tools)
