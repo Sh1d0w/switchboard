@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -334,6 +336,33 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 // ChatPaths is where a chat's files are on the machine that runs it.
 type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
+	Identity                                                                 string // the host's machine-id file (HostIdentity)
+}
+
+// HostIdentity is a machine-id shared by every chat container on a host (with a fixed
+// hostname), so tools that license per machine, like Unity, see one machine rather than a
+// new one per chat. Made once in dataDir.
+func HostIdentity(dataDir string) (string, error) {
+	path := filepath.Join(dataDir, "machine-id")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return path, nil // made concurrently
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(hex.EncodeToString(id) + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return path, err
 }
 
 // containerArgs is the docker run command line of a chat.
@@ -356,6 +385,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Repos + ":/sb/repos",
 		"-v", paths.Upstream + ":/sb/upstream:ro",
 		"-v", paths.Secrets + ":/sb/secrets",
+		"--hostname", "switchboard", "-v", paths.Identity + ":/etc/machine-id:ro",
 		"-w", "/work", image, "node", "/sb/runner/main.ts"}
 }
 
@@ -419,6 +449,9 @@ func (e *Engine) startContainer(threadID string) error {
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
 		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
+	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
+		return err
+	}
 	if err := writeChatFiles(spec, paths); err != nil {
 		return err
 	}
