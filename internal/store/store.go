@@ -716,6 +716,7 @@ func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var archived int
 	var repos string
 	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos)
+	t.Role = CleanRole(t.Role) // (stored as an agent wrote it, before roles were cleaned)
 	t.Archived = archived == 1
 	if repos != "" {
 		_ = json.Unmarshal([]byte(repos), &t.Repos)

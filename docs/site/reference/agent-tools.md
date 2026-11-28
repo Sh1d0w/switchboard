@@ -87,7 +87,7 @@ Starts a helper with its own container and git branch to do one self-contained t
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `helper` if empty. |
+| `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `helper` if empty. Kept as one line of at most 40 letters, digits, spaces and `_ . -` (anything else becomes `-`): it appears in other agents' messages and lists. |
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
 | `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give helpers" list in the agent's instructions. Without it, the helper runs on the caller's model. |
 
