@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -114,6 +115,25 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 	})
 
+	// POST /published: the tips the runner just published to its branch, per repository
+	// (base.go: the branch must keep containing them).
+	mux.HandleFunc("POST /published", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Tips map[string]string `json:"tips"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		e.published(t, req.Tips)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) {
 		t, err := thread()
 		if err != nil {
@@ -133,6 +153,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if !runnerEventTypes[ev.Type] {
 				continue
 			}
+			if cur, err := thread(); err == nil { // (an earlier event in the batch may have changed it)
+				t = cur
+			}
 			switch ev.Type {
 			case "run_started":
 				var p struct {
@@ -145,6 +168,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				e.setStatus(t, "running")
+				// new work: unsaved work found before, or the user's choice to discard what
+				// was there, says nothing about it
+				if ok, _ := e.st.ForgetDiskOnTurn(t.ID); ok {
+					if cur, err := thread(); err == nil {
+						e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
+					}
+				}
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
 				rt.mu.Lock()
@@ -308,7 +338,11 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
-	return strings.Join(parts, "\n\n---\n\n")
+	out := strings.Join(parts, "\n\n---\n\n")
+	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
+		out = "[Switchboard] The user's message:\n" + out
+	}
+	return out
 }
 
 type todoItem struct {
@@ -344,9 +378,7 @@ const taskReminder = "[Switchboard] This is your task. Your first action: write 
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
-var agentFrames = strings.NewReplacer(
-	"<agent-message", "‹agent-message", "</agent-message", "‹/agent-message",
-	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work")
+var agentFrames = frames("agent-message", "messages-while-you-work", "skill") // nor pass its text off as a skill
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {

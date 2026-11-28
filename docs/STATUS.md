@@ -65,7 +65,12 @@ is built and connects to the same daemon.
   head (upstream's) when first needed, and only moves forward: the orchestrator's `accept` tool
   fast-forwards it to a helper's verified branch, and refuses otherwise (an integrator helper,
   starting from the base, merges instead). Helpers take newer upstream work with
-  `git merge upstream/<default>`. Deleting chats never touches it.
+  `git merge upstream/<default>`. Deleting chats never touches it. `accept` takes the commits a
+  helper's report was made at (or a named commit on its branch), from the orchestrator's own
+  helpers only, and moves every repository or none. The mirrors are agent-writable, so the
+  base's tip and each chat's last published tip are recorded outside them: before a helper
+  starts, on accept and every 10 minutes, a base that differs or a branch that lost published
+  commits is put back, and the orchestrator's chat says so.
 - **Orchestrators from before** come up lean on their next start, keeping their session. Their
   branch, holding the work they merged, becomes the base when it fast-forwards it (or there's
   none yet), and they get a one-time note saying how things work now. Their checkouts move to
@@ -200,9 +205,23 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
   downloads the control plane's binary and restarts itself.
-- Placement: a chat starts on the least busy (running ÷ capacity) active, online machine
-  that has all of its project's labels, and stays there (its workspace, uncommitted work and
-  agent session live there). If that machine is offline the chat waits for it (a minute,
+- Placement: a chat starts on the best scored active, online machine that has all of its
+  project's labels, and stays there (its workspace, uncommitted work and agent session live
+  there); running chats are never moved to rebalance. The score (`internal/core/placement.go`)
+  weighs headroom from usage samples taken every 30 s while there's a choice of machines:
+  CPU 0.35 (busy, smoothed, and 1-minute load per core), memory 0.25, disk on Docker's data
+  root 0.10, chats against capacity 0.30; plus 0.10 where the project's current image is
+  built and 0.03 where its repositories are, and up to 0.03 for the cheaper machine (an
+  optional price per hour; unset is free). Machines under 5 GiB disk or 1 GiB memory are
+  skipped, full ones come after ones with room; if every one is short, the least short is
+  used and the chat shows a warning. Chats placed moments ago count against a machine (a
+  chat each, one core and 1 GiB until sampled), so a burst of helpers spreads out. A single
+  candidate is used without reading anything. Each placement's reason is a `placed` event,
+  shown as the chat header's "on <machine>" tooltip. Verified live with two machine agents
+  on this computer (same /proc, so the spread came from chats, pending placements, locality
+  and price): a burst of six went 3/2/1 (the server, which always has the image, took 3),
+  and a later chat went to the machine with the fewest chats, its reason naming that and
+  its lower price; price as a tie-breaker is covered by the unit tests. If that machine is offline the chat waits for it (a minute,
   then says so); it moves only when its machine is drained or removed, or loses the
   project's labels, and then starts from its branch with a hand-off brief (uncommitted work
   stays behind and the old machine deletes its copy).
@@ -274,6 +293,59 @@ own words. Answers are checked against the options on the server, reach the agen
 message, and the question's card keeps the choice. Agents talk to each other with
 `send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
 
+## Skills
+
+Instructions for a kind of task, used by any agent of a project and run by the user with
+`/name` (`internal/core/skills.go`):
+
+- **Format:** markdown with a frontmatter of `name` (a slug, `[a-z0-9-]`, at most 40),
+  `description` (one line, at most 200 characters) and optional `arguments` (a one-line hint);
+  the instructions follow, at most 32 KB.
+- **Where:** system skills are embedded in the binary (`internal/core/skills/*.md`, read-only;
+  `bootstrap` so far). Project skills are files on the control plane,
+  `projects/<id>/skills/<name>.md`, in their own git repository (history, authors), at most
+  100 a project; one with a system skill's name replaces it. They are never read from the
+  repositories, and the directory is never mounted into a container.
+- **Lazy:** agents' instructions carry only an index (name, arguments, description; 6 KB at
+  most, then "…and N more"). `switchboard_skill(name)` returns a skill's text, framed as
+  `<skill name source>`; with no name, the current list (the index is written when a chat
+  starts). The prompt says to load a skill when a task matches it.
+- **`/name`:** the server expands a user message starting with a known skill's name when it
+  arrives (any app, sbctl): the agent gets a `[Switchboard]` note, the message as typed and the
+  skill; the transcript keeps the message with a `skill` field (the app shows a chip). An
+  unknown `/word` stays plain text. No prompt handed to OpenCode starts with `/` (it would take
+  it for one of its own commands and skip the model).
+- **Agents saving skills** (`switchboard_skill_save`): only when the user asks (prompt), and
+  never without the user's approval: an approval card shows the whole skill, and it's saved
+  (git author: the agent's chat) only when approved.
+- **Security:** names can't be paths; files that aren't regular files are ignored; a skill
+  containing a project secret's value is refused; text from agents can't open or close a
+  `<skill>` frame; a skill never grants a push or PR (only the user's message does); OpenCode's
+  own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
+  in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
+  model gets no `skill` tool and no planted description; without it, it gets both.
+- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill;
+  Save stays off until a long one was read in full; skills can't hold control or invisible
+  characters; an approval saves nothing if the skill changed after the agent asked.
+- **OpenCode's own configuration** (`internal/core/shadow.go`): OpenCode reads config,
+  commands, plugins, skills and instructions from the workspace and the agent's home (a
+  planted `/work/opencode.json` turned ask mode into allow). `~/.config/opencode` is now the
+  chat's cfg dir, read-only, and read-only stand-ins cover `/work/opencode.json(c)`,
+  `/work/.opencode`, `/work/AGENTS.md|CLAUDE.md|CONTEXT.md`, `~/.opencode`, `~/.claude/skills`,
+  `~/.claude/CLAUDE.md` and `~/.agents/skills`; repository names can't start with a dot.
+  Verified with `opencode debug config`/`debug skill` and a live chat. The repositories' own
+  `AGENTS.md` files still reach the agent when it reads files there (the project's convention).
+- **App:** `/` in the composer lists the skills; Inspector → Skills (Ctrl+Shift+K) to view,
+  create, edit, delete, and copy a built-in one to the project; Project settings → Bootstrap
+  script → **Ask the agent** starts `/bootstrap`.
+- **`bootstrap`:** the agent reads the repositories broadly (docs, CI, containers, version pins,
+  build files, tests), writes a pinned, checksum-verified, idempotent script for the base image
+  (Debian 12, Node 24, Python 3.11 without pip or venv…), checks what it can without root (syntax,
+  each download and checksum into a scratch dir and the tool's version, Debian package names
+  with a user-level apt), and delivers one bash block plus an artifact. Live run against
+  `inkling-2-mini` on a small Go repository: the script built the image in 22 s and the tools
+  ran as the agent user. An orchestrator hands the work to a helper, which loads the skill.
+
 ## Files the user sends
 
 The app uploads each file to the chat (`POST /threads/{id}/attachments?name=`, raw bytes, at
@@ -327,8 +399,9 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   nothing else uses (in messages, media, artifacts and uploads).
 - **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
   archived chats are deleted this many days after they were archived or last active. Only
-  chats whose workspace was checked and freed go; one holding unsaved work stays and says
-  so once; never the main chat, an active chat or a working one.
+  chats whose workspace was checked and freed go; one holding unsaved work, or committed
+  work that isn't in the project base (`sb/main`), its parent's branch or upstream yet,
+  stays and says so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
