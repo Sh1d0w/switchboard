@@ -438,7 +438,8 @@ var fenceLangs = map[string]string{".go": "go", ".ts": "ts", ".tsx": "tsx", ".js
 	".sql": "sql", ".html": "html", ".css": "css", ".scss": "scss", ".vue": "vue", ".svelte": "svelte", ".dart": "dart"}
 
 const reviewInstructions = "Address each comment, amend and commit, and reply per comment with what you did; ask if something is unclear.\n" +
-	"Reply with `switchboard_review_reply(comment_id, text, resolved)` once per comment: what you changed (or your answer or question), " +
+	"Commit the changes as new commits on your branch (don't rewrite commits already published: no `--amend` or rebase of them). " +
+	"Then reply with `switchboard_review_reply(comment_id, text, resolved)` once per comment: what you changed and in which commit (or your answer or question), " +
 	"with resolved true once the comment is fully addressed. The user sees each reply on the comment, in the diff."
 
 // formatReview is the review as the agent reads it.
