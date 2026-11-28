@@ -306,9 +306,10 @@ async function runPrompt(text: string, mailIds: number[]) {
   emit("run_started", { mail_ids: mailIds });
   await flush();
   await fetchUpstream();
-  // While the prompt runs, keep polling for control commands (cancel / restart).
+  // While the prompt runs, keep polling for control commands (cancel / restart / reload).
   const ac = new AbortController();
   let restartWith: string | null = null;
+  let reload = false; // new settings: applied once this turn ends, not by cutting it short
   const controlLoop = (async () => {
     while (!ac.signal.aborted) {
       try {
@@ -318,7 +319,7 @@ async function runPrompt(text: string, mailIds: number[]) {
         if (cmd.type === "cancel" || cmd.type === "restart") {
           acp.notify("session/cancel", { sessionId });
           if (cmd.type === "restart") restartWith = cmd.preface ?? "";
-        }
+        } else if (cmd.type === "reload") reload = true;
       } catch {
         if (!ac.signal.aborted) await sleep(500);
       }
@@ -340,7 +341,7 @@ async function runPrompt(text: string, mailIds: number[]) {
   emit("run_finished", { stop_reason: stopReason, usage });
   await flush();
   if (restartWith !== null) await restartAgent(restartWith);
-  else if (acp.dead) await restartAgent(null);
+  else if (acp.dead || reload) await restartAgent(null); // null: resume the same session
 }
 
 async function main() {
@@ -372,6 +373,7 @@ async function main() {
     try {
       if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? []);
       else if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
+      else if (cmd.type === "reload") await restartAgent(null);
     } catch (e: any) {
       emit("error", { message: `runner: ${e?.message ?? e}` });
       await flush();

@@ -43,7 +43,7 @@ Item {
         width: msg.colW
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, agent: agentC,
-            system: systemC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
+            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
             approval: approvalC, git: gitC
         })[msg.kind] || systemC
     }
@@ -318,6 +318,49 @@ Item {
             }
             HoverHandler { id: sysHover; cursorShape: msg.meta.thread ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { onTapped: if (msg.meta.thread) msg.openThread(msg.meta.thread) }
+        }
+    }
+
+    // ---- compaction: the agent summarised the conversation to free context ----
+    Component {
+        id: compactionC
+        Column {
+            id: cc
+            property bool open: false
+            spacing: 6
+            Item {
+                width: parent.width
+                implicitHeight: crow.implicitHeight + 4
+                Row {
+                    id: crow
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    spacing: 8
+                    Text { text: "⇣"; color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                    Text { text: msg.title; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.underline: ch.hovered }
+                    Text { visible: !!msg.detail; text: cc.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                }
+                HoverHandler { id: ch; cursorShape: msg.detail ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                TapHandler { onTapped: cc.open = !cc.open }
+            }
+            Rectangle {
+                visible: cc.open && !!msg.detail
+                width: parent.width
+                implicitHeight: sumText.implicitHeight + 24
+                radius: Math.max(Ui.radius, 10)
+                color: Ui.surface
+                border.color: Ui.line
+                Text {
+                    id: sumText
+                    x: 14; y: 12
+                    width: parent.width - 28
+                    text: cc.open ? (theme.accent, markdown.render(msg.detail || "", Ui.fontSmall + 1)) : ""
+                    textFormat: Text.RichText
+                    wrapMode: Text.Wrap
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    onLinkActivated: (link) => backend.openLink(link)
+                }
+            }
         }
     }
 

@@ -59,6 +59,8 @@ void ChatModel::clear() {
     m_items.clear();
     m_index.clear();
     m_maxId = 0;
+    m_compactionKey.clear();
+    m_summaryRow.clear();
     endResetModel();
     emit countChanged();
 }
@@ -70,6 +72,8 @@ void ChatModel::load(const QVariantList &events) {
     m_items.clear();
     m_index.clear();
     m_maxId = 0;
+    m_compactionKey.clear();
+    m_summaryRow.clear();
     for (const auto &e : events)
         applyInto(e.toMap(), false);
     // Anything still marked streaming in stored history was interrupted.
@@ -121,6 +125,23 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 ts = e.value("ts").toLongLong();
     auto text = [&](const char *k) { return p.value(k).toString(); };
 
+    if (type == "assistant_delta" || type == "reasoning_delta" || type == "assistant_text" || type == "reasoning") {
+        // the summary written by a compaction goes into the compaction's row
+        const QString key = text("message_id");
+        if (!m_compactionKey.isEmpty() && !key.isEmpty() && find("assistant", key) < 0 && find("reasoning", key) < 0) {
+            if (const int row = find("compaction", m_compactionKey); row >= 0)
+                m_summaryRow.insert(key, row);
+            m_compactionKey.clear();
+        }
+        if (const auto it = m_summaryRow.constFind(key); it != m_summaryRow.constEnd()) {
+            if (type == "assistant_delta" || type == "assistant_text") {
+                Item &c = m_items[*it];
+                c.detail = type == "assistant_text" ? text("text") : c.detail + text("text");
+                update(*it, live);
+            }
+            return true;
+        }
+    }
     if (type == "assistant_delta" || type == "reasoning_delta") {
         const QString kind = type == "assistant_delta" ? "assistant" : "reasoning";
         const QString key = text("message_id");
@@ -235,6 +256,13 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "egress_blocked") {
         it.kind = "error";
         it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
+    } else if (type == "context_compacted") {
+        it.kind = "compaction";
+        it.key = QString::number(id);
+        const qint64 from = p.value("from").toLongLong();
+        it.title = from > 0 ? tr("Context compacted at %1 tokens: the conversation so far was summarised").arg(QLocale().toString(from))
+                            : tr("Context compacted: the conversation so far was summarised");
+        m_compactionKey = it.key; // the next new message is its summary
     } else if (type == "schedule_ran") {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));

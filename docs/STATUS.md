@@ -83,6 +83,18 @@ were not re-reviewed.
 - **PR/MR**: GitHub pull requests and GitLab merge requests via their APIs, including the
   "already open" case.
 
+## Context and compaction
+
+OpenCode compacts a conversation only when it knows the model's context size, so every
+model now has one (endpoint-reported, user-set, or a 128k default) with room for the reply
+(a quarter of the context, at most 32k). Compaction is explicit in the agent config (auto,
+with old tool output pruned first). The gateway recognises OpenCode's compaction request
+(its "anchored summary" prompt) and tells the chat, which folds the summary into a
+"Context compacted" line. Verified live with a 24k limit: the agent compacted and finished
+its task. Per-chat stats (context used, tokens/s, time to first token) come from the
+gateway; changes to a model's context or a project's ask mode reload running chats' agents
+after their turn, resuming the same session.
+
 ## Memory search
 
 Hybrid: BM25 over heading-sized chunks of the memory files (SQLite FTS5, Porter stemming,

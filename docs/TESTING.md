@@ -113,6 +113,17 @@ merge their branches, run the tests.”*
 Click the model chip (or Ctrl+K), pick another model. A “Switched model” line appears; the
 next answer continues with the conversation's context.
 
+## 7c. Context and compaction
+
+- The chat header shows a gauge: context used / the model's context size, and the last
+  answer's tokens per second (hover for time to first token and compactions so far).
+- Every model has a context size: what the endpoint reports, or yours (Settings → Models →
+  the `ctx` chip). Unknown sizes default to 128k and show `ctx ?` / `128k?`.
+- When the conversation nears the limit (context + room for the reply), the agent
+  summarises it and carries on; the chat shows "Context compacted …", which expands to the
+  summary. Changing a context size or a project's ask mode applies to running chats after
+  their current turn, keeping the conversation.
+
 ## 8. Attachments
 
 Ask the agent to create an image or video in the repo and attach it with its attach tool.

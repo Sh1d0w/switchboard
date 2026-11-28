@@ -28,7 +28,7 @@ Sheet {
     function editPrices(m) {
         if (priceFor === m.id) { priceFor = ""; return }
         prices = { in: m.caps.price_in ? String(m.caps.price_in) : "", out: m.caps.price_out ? String(m.caps.price_out) : "",
-                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "" }
+                   cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "" }
         priceFor = m.id
     }
     property bool owner: false     // this app holds the server's own token
@@ -114,6 +114,13 @@ Sheet {
                         Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools ✓") : qsTr("tools ✕"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
                         Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision ✓") : qsTr("vision ✕"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
                         Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning") }
+                        Chip { // context size: what agents work within before compacting
+                            readonly property int ctx: modelData.caps.context_user || modelData.caps.context || 0
+                            text: ctx ? qsTr("%1 ctx").arg(ctx >= 1e6 ? (ctx / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(ctx / 1000) + "k") : qsTr("ctx ?")
+                            tint: ctx ? Ui.muted : Ui.warn
+                            clickable: true
+                            onClicked: dlg.editPrices(modelData)
+                        }
                         IconButton {
                             glyph: "$"
                             active: dlg.priceFor === modelData.id || (modelData.caps.price_in || 0) + (modelData.caps.price_out || 0) > 0
@@ -138,7 +145,18 @@ Sheet {
                     visible: dlg.priceModel !== null && dlg.priceModel.provider_id === card.modelData.id
                     Layout.fillWidth: true
                     spacing: 8
-                    Text { text: qsTr("%1, USD per million tokens:").arg(dlg.priceModel ? dlg.priceModel.name : ""); color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; elide: Text.ElideRight }
+                    Text { text: dlg.priceModel ? dlg.priceModel.name : ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; elide: Text.ElideRight }
+                    TextField {
+                        Layout.preferredWidth: 110
+                        placeholderText: dlg.priceModel && dlg.priceModel.caps.context ? qsTr("ctx %1").arg(dlg.priceModel.caps.context) : qsTr("context size")
+                        text: dlg.prices.ctx || ""
+                        onTextEdited: dlg.prices.ctx = text
+                        validator: RegularExpressionValidator { regularExpression: /^\d{0,8}$/ }
+                        Material.roundedScale: theme.radius
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Context size in tokens; empty uses what the endpoint reports. Agents summarise the conversation before reaching it.")
+                    }
+                    Text { text: qsTr("$ / M tokens:"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Repeater {
                         model: [[qsTr("input"), "in"], [qsTr("cached"), "cached"], [qsTr("output"), "out"]]
                         TextField {
@@ -156,7 +174,8 @@ Sheet {
                         quiet: true
                         onClicked: {
                             const n = (v) => Number(String(v || "0").replace(",", ".")) || 0
-                            backend.request("PATCH", "/models/" + dlg.priceFor, { price_in: n(dlg.prices.in), price_out: n(dlg.prices.out), price_cached: n(dlg.prices.cached) },
+                            backend.request("PATCH", "/models/" + dlg.priceFor, { price_in: n(dlg.prices.in), price_out: n(dlg.prices.out), price_cached: n(dlg.prices.cached),
+                                                                                 context: Math.round(n(dlg.prices.ctx)) },
                                             (e) => { dlg.err = e || ""; if (!e) { dlg.priceFor = ""; backend.refresh() } })
                         }
                     }

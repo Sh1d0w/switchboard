@@ -30,6 +30,9 @@ func (e *Engine) cfgDir(threadID string) string { return filepath.Join(e.threadD
 
 // writeAgentConfig writes the per-chat OpenCode config and AGENTS.md (role prompt +
 // memory preamble). They are bind-mounted read-only over ~/.config/opencode/ files.
+// outputLimit is the room kept for a reply: a quarter of the context, at most 32k tokens.
+func outputLimit(context int) int { return min(32768, context/4) }
+
 func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 	cfgDir := e.cfgDir(t.ID)
 	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
@@ -49,9 +52,10 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		if x.Caps.Reason != nil && *x.Caps.Reason {
 			entry["reasoning"] = true
 		}
-		if x.Caps.Context > 0 {
-			entry["limit"] = map[string]int{"context": x.Caps.Context, "output": min(32768, x.Caps.Context/4)}
-		}
+		// Always a limit: OpenCode compacts the conversation only when it knows one (it
+		// starts when context + the reply's room would pass it).
+		ctx, _ := x.Caps.ContextLimit()
+		entry["limit"] = map[string]int{"context": ctx, "output": outputLimit(ctx)}
 		ocModels[x.Name] = entry
 	}
 	pv, err := e.st.Provider(m.ProviderID)
@@ -83,6 +87,8 @@ func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 		"autoupdate":         false,
 		"share":              "disabled",
 		"permission":         map[string]string{"edit": perm, "bash": perm, "webfetch": "allow"},
+		// summarise the conversation as it fills the context; old tool output is pruned first
+		"compaction": map[string]bool{"auto": true, "prune": true},
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	// Rewrite in place (not rename): file bind mounts pin the inode.

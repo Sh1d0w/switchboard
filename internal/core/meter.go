@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"sync"
+	"time"
 )
 
 // tokenUsage is one model response's tokens: input not served from cache, cache reads,
@@ -22,14 +23,21 @@ type meter struct {
 	sse        bool
 	line, body bytes.Buffer
 	raw        tokenUsage // as the vendor counts
-	done       func(tokenUsage)
+	done       func(tokenUsage, timing)
 	once       sync.Once
+	t          timing
 }
+
+// timing is when a response's first bytes and its end arrived.
+type timing struct{ start, first, end time.Time }
 
 const meterBodyCap = 4 << 20
 
 func (m *meter) Read(p []byte) (int, error) {
 	n, err := m.ReadCloser.Read(p)
+	if n > 0 && m.t.first.IsZero() {
+		m.t.first = time.Now()
+	}
 	m.feed(p[:n])
 	if err == io.EOF {
 		m.finish()
@@ -129,7 +137,8 @@ func (m *meter) finish() {
 		} else {
 			m.parse(m.body.Bytes())
 		}
-		m.done(m.raw)
+		m.t.end = time.Now()
+		m.done(m.raw, m.t)
 	})
 }
 

@@ -523,6 +523,8 @@ void Backend::selectThread(const QString &id) {
     m_threadId = id;
     m_chat.clear();
     m_todos.clear();
+    m_stats.clear();
+    emit statsChanged();
     setActivity({});
     if (m_threads.contains(id) && m_threads.value(id).toMap().value("unread").toBool()) {
         QVariantMap t = m_threads.value(id).toMap();
@@ -537,6 +539,8 @@ void Backend::selectThread(const QString &id) {
         if (err.isEmpty() && id == m_threadId) {
             m_todos = data.toMap().value("todos").toList();
             emit todosChanged();
+            m_stats = data.toMap().value("stats").toMap();
+            emit statsChanged();
         }
     });
     m_historyLoading = true;
@@ -947,6 +951,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadThreads();
     } else if (type == "connection") {
         loadConnections();
+    } else if (type == "chat_stats" && tid == m_threadId) {
+        m_stats = p;
+        emit statsChanged();
     } else if (type == "todo_update" && tid == m_threadId) {
         m_todos = p.value("items").toList();
         emit todosChanged();

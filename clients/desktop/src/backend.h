@@ -31,6 +31,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString threadId READ threadId NOTIFY threadSelected)
     Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
     Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
+    Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged) // the open chat's context and speed
     Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
@@ -56,6 +57,7 @@ public:
     ThreadModel *threadModel() { return &m_threadModel; }
     QString threadId() const { return m_threadId; }
     QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
+    QVariantMap stats() const { return m_stats; }
     QVariantList todos() const { return m_todos; }
     QVariantList models() const { return m_models; }
     QVariantList providers() const { return m_providers; }
@@ -124,6 +126,7 @@ signals:
     void projectChanged();
     void threadsChanged();
     void memoryChanged(); // the open project's memory was written
+    void statsChanged();
     void threadSelected(); // a different chat was opened
     void threadChanged();  // the open chat's data changed (status, model)
     void todosChanged();
@@ -177,6 +180,7 @@ private:
     QTimer m_treeTimer;
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts;
+    QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_connections;
     QString m_activity;
