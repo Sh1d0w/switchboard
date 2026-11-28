@@ -47,7 +47,7 @@ Item {
         width: msg.colW
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
-            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
+            system: systemC, compaction: compactionC, media: mediaC, helperMedia: helperMediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
             approval: msg.meta.action === "skill_save" ? skillApprovalC : msg.meta.action === "automation_save" ? automationApprovalC : approvalC,
             git: gitC, automation: automationC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
@@ -927,6 +927,64 @@ Item {
                 font.pixelSize: Ui.fontSmall
                 width: msg.colW
                 wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // ---- a helper's files, shown in the main chat: "Screenshots from <helper>" over a grid ----
+    // Pictures (PNG, JPEG, GIF, WebP, BMP) tile and open in the lightbox; anything else (SVG and
+    // video included) is a file card that opens it. The helper's own chat shows them as usual.
+    Component {
+        id: helperMediaC
+        Column {
+            id: hm
+            readonly property var files: msg.meta.items || []
+            readonly property string from: msg.meta.from || ""
+            readonly property var info: (backend.helperRev, backend.helper(from))
+            readonly property string who: info.title || msg.meta.title || msg.meta.role || from
+            readonly property bool allPictures: files.every((f) => Ui.isImage(f.mime))
+            readonly property var captions: files.filter((f) => (f.caption || "") !== "")
+            spacing: 8
+            Row {
+                spacing: 7
+                Rectangle { // the helper's avatar, as on its card
+                    width: 20; height: 20; radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
+                    Icon { anchors.centerIn: parent; name: "bot"; size: 13; color: Ui.agent }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: (hm.allPictures ? (hm.files.length === 1 ? qsTr("Screenshot from %1") : qsTr("Screenshots from %1"))
+                                          : (hm.files.length === 1 ? qsTr("File from %1") : qsTr("Files from %1"))).arg(hm.who)
+                    color: whoHover.hovered ? Ui.link : Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, msg.colW - 60)
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    HoverHandler { id: whoHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: if (hm.from) msg.openThread(hm.from) }
+                }
+            }
+            AttachmentGrid {
+                alignLeft: true
+                items: hm.files
+                maxWidth: Math.min(msg.colW, 520)
+                onOpenImage: (url) => msg.openImage(url)
+            }
+            Repeater { // what the helper said about each file
+                model: hm.captions
+                delegate: Text {
+                    required property var modelData
+                    textFormat: Text.PlainText
+                    text: hm.files.length > 1 ? modelData.name + ": " + modelData.caption : modelData.caption
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    width: msg.colW
+                    wrapMode: Text.Wrap
+                }
             }
         }
     }

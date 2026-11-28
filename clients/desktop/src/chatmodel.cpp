@@ -589,6 +589,22 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                 update(row, live);
             }
         }
+    } else if (type == "media" && !text("from").isEmpty()) {
+        // a helper's file, shown in the main chat too: one row per run of files from the same
+        // helper, attributed to it (a replay groups them the same way: the events are stored)
+        const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
+                               {"size", p.value("size")}, {"caption", text("caption")}};
+        if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {
+            const int row = m_items.size() - 1;
+            QVariantList files = m_items[row].meta.value("items").toList();
+            files.append(file);
+            m_items[row].meta.insert("items", files);
+            update(row, live);
+            return true;
+        }
+        it.kind = "helperMedia";
+        it.title = text("title").isEmpty() ? text("role") : text("title");
+        it.meta = {{"from", text("from")}, {"role", text("role")}, {"title", text("title")}, {"items", QVariantList{file}}};
     } else if (type == "media") {
         it.kind = "media";
         it.title = text("name");
