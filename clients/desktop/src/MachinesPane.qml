@@ -99,7 +99,8 @@ ColumnLayout {
                                 Layout.preferredWidth: 22
                                 Layout.preferredHeight: 22
                                 Layout.leftMargin: -4
-                                glyph: "ⓘ"
+                                icon: "activity"
+                                iconSize: 14
                                 tint: Ui.muted
                                 tip: qsTr("CPU, memory and disks")
                                 onClicked: usageSheet.show(row.m)
@@ -285,7 +286,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
-                    IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
+                    IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
                 }
             }
             Text {

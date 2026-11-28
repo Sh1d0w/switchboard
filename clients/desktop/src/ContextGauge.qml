@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 // How full the chat's context is, and how fast the model decodes (over its recent answers),
-// e.g. "▰▰▱▱ 42k / 128k · 58 tok/s". The agent compacts the conversation before it's full.
+// e.g. a short bar, then "42k / 128k · 58 tok/s". The agent compacts the conversation before it's full.
 Row {
     id: g
     property var stats: ({})
