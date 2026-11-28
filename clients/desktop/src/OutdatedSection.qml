@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // under one header. Each shows the code it was about.
 Column {
     id: os
-    property var comments: []
+    property var comments: [] // ids
     property string fileKey: ""
     readonly property bool open: (Review.rev, !!Review.outdatedOpen[fileKey])
     visible: comments.length > 0
@@ -60,7 +60,7 @@ Column {
         ReviewThread {
             required property var modelData
             width: os.width
-            comment: modelData
+            commentId: modelData
             showSnippet: true
         }
     }

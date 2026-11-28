@@ -123,7 +123,7 @@ Item {
         if (!anchor || !anchor.side) return
         const keep = composer && composer.repo === repo && composer.path === path ? composer.text : ""
         composer = { repo: repo, path: path, commit: commit, side: anchor.side, line_start: anchor.line_start,
-                     line_end: anchor.line_end, snippet: anchor.snippet, text: keep }
+                     line_end: anchor.line_end, snippet: anchor.snippet, text: keep, fresh: true }
     }
     function closeComposer() { composer = null }
     function composerInput(text) {

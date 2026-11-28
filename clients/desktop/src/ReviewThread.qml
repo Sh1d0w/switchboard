@@ -7,7 +7,8 @@ import QtQuick.Layouts
 // draft: edit, delete). Resolved and outdated threads fold to one line until opened.
 Item {
     id: th
-    property var comment: ({})
+    property string commentId: ""
+    readonly property var comment: Review.comments.find(c => c.id === commentId) || ({ id: commentId, replies: [] })
     property bool showSnippet: false // outdated: the code it was about, since the diff no longer shows it
     readonly property bool draft: comment.state === "draft"
     readonly property bool open: (Review.rev, Review.isExpanded(comment))
