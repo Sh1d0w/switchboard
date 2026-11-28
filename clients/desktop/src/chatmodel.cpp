@@ -422,6 +422,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("title").isEmpty() ? text("role") : text("title");
         it.detail = oneLine(text("task"), 400);
         it.meta = {{"thread", text("child")}, {"role", text("role")}, {"model", text("model")}};
+        const QVariantMap grant = p.value("grant").toMap(); // the user's permission, passed on
+        if (grant.value("push").toBool() || grant.value("pr").toBool())
+            it.meta.insert("grant", grant.value("pr").toBool() ? (grant.value("push").toBool() ? "push, PR" : "PR") : "push");
     } else if (type == "subagent_finished") {
         const int row = find("helper", text("child"));
         if (row >= 0) {
