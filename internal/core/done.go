@@ -278,7 +278,7 @@ func (e *Engine) finishDone(id string) {
 		}
 	}()
 	defer l.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 	defer cancel()
 	freed = e.completeDone(ctx, id, checkNow)
 }
@@ -548,11 +548,23 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 		defer rcancel()
 		_ = exec.CommandContext(rctx, "docker", "rm", "-f", name).Run()
 	}()
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
+	// Created first, and not cut short with the check: a "docker run" killed while Docker is
+	// still creating its container leaves one that appears only after the removal above has
+	// looked for it (a busy Docker takes seconds to create one).
+	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	_, err := docker(cctx, "create", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
 		"--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
 		"--label", "switchboard=1", "--label", "switchboard.check="+checkTag, "-e", "HOME=/tmp", "-v", work+":/work:ro",
 		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
+	ccancel()
+	if err != nil {
+		return nil, fmt.Errorf("checking the workspace: %v", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("checking the workspace: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
 	cmd.Stdin = strings.NewReader(in.String())
 	out := &capped{max: 8 << 20}
 	errs := &capped{max: 4 << 10}
