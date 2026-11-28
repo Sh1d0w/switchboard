@@ -62,6 +62,43 @@ func TestRulesNeedTheUsersTurn(t *testing.T) {
 	}
 }
 
+// What a refused agent is told to do works: it asks, the user's answer starts a turn of the
+// user's, and in that turn the rule changes.
+func TestRuleChangeAfterAskingTheUser(t *testing.T) {
+	e := newTestEngine(t)
+	th := chatOn(t, e, KindOpenAI, "https://api.openai.com/v1", "k")
+	if err := e.MemoryWrite(th.ProjectID, "", indexFile, memBase, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	rule, to := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use bun for JavaScript packages (2026-11-28)"
+	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, indexFile, rule, to, "x", true); err == nil {
+		t.Fatal("changed outside the user's turn")
+	}
+	out, err := call(t, e, th, "ask_user", `{"question":"Switch the rule from pnpm to bun?","kind":"confirm"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _ := e.st.Inbox(true)
+	for _, it := range items {
+		if strings.Contains(out, it.ID) {
+			if err := e.AnswerInbox(it.ID, "Yes"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m, _ := e.st.TakeMail(th.ID, 10, true) // (the answer starts the agent's next turn)
+	var ids []int64
+	for _, x := range m {
+		ids = append(ids, x.ID)
+	}
+	if _, err := e.st.ConfirmMail(th.ID, ids); err != nil || len(ids) == 0 {
+		t.Fatalf("no answer to take: %v", err)
+	}
+	if err := e.AgentMemoryEdit(th.ProjectID, th.ID, indexFile, rule, to, "the user agreed", false); err != nil {
+		t.Errorf("refused in the turn the user's answer started: %v", err)
+	}
+}
+
 // A tidy's updates are measured against the fact as it was when the tidy started: a run of
 // small rewrites, each close to the one before, can't wear a fact away.
 func TestTidyFactsCantBeWhittled(t *testing.T) {

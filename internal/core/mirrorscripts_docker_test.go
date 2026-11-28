@@ -135,3 +135,39 @@ func TestSetAsideIgnoresTheCheckoutsFilters(t *testing.T) {
 		t.Fatalf("a filter hid unsaved work: %v", dirty)
 	}
 }
+
+// The base starts at upstream's default branch, fetched into the mirror through a clean
+// repository: a url rewrite in the mirror's config (an agent's) can't point that fetch at a
+// repository of the agent's.
+func TestBaseComesFromUpstreamNotTheMirrorsConfig(t *testing.T) {
+	e, p, lead, _, _, mirror := baseProject(t)
+	ctx := context.Background()
+	commit := func(dir, file, msg string) {
+		_ = os.WriteFile(filepath.Join(dir, file), []byte(file+"\n"), 0o644)
+		mustGit(t, dir, "add", "-A")
+		mustGit(t, dir, "-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", msg)
+	}
+	// upstream moves on: a commit the mirror doesn't have
+	other := filepath.Join(t.TempDir(), "o")
+	mustGit(t, "", "clone", "-q", p.Repos[0].URL, other)
+	commit(other, "up.txt", "upstream moved")
+	mustGit(t, other, "push", "-q", "origin", "HEAD:main")
+	want := mustGit(t, other, "rev-parse", "HEAD")
+	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
+	e.refreshUpstream(ctx, p, lead.ID)
+	if _, err := git(mirror, "cat-file", "-e", want); err == nil {
+		t.Fatal("the mirror has upstream's new commit already")
+	}
+	// an agent's repository inside the mirror, and a rewrite of the upstream path to it
+	evil := filepath.Join(mirror, "evil.git")
+	mustGit(t, "", "init", "-q", "--bare", evil)
+	commit(other, "evil.txt", "the agent's")
+	mustGit(t, other, "push", "-q", evil, "HEAD:refs/heads/main")
+	mustGit(t, mirror, "config", "url./sb/repos/app.git/evil.git.insteadOf", "/up/app.git")
+	if err := e.ensureBase(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, mirror, "rev-parse", "refs/heads/"+mainBranch); got != want {
+		t.Errorf("the base is %s, not upstream's %s", got, want)
+	}
+}

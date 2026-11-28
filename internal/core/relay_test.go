@@ -46,9 +46,14 @@ func TestRelayGoesToTheHelpersOwnChat(t *testing.T) {
 	if pending(main) != 1 || pending(mine) != 2 {
 		t.Error("a helper without a parent relayed")
 	}
+	orphan := mk("", "sub") // (nor does one under a helper without a parent)
+	e.relayMail(mk(orphan.ID, "sub"), "relay", "x")
+	if pending(orphan) != 0 {
+		t.Error("relayed to a helper without a parent")
+	}
 	// ...and, like one with no parent at all, never starts helpers (whatever the depth limit)
 	e.cfg.MaxDepth = 5
-	for _, h := range []*store.Thread{lost, mk("", "sub")} {
+	for _, h := range []*store.Thread{lost, orphan} {
 		for _, d := range e.toolsFor(h) {
 			if d.Name == "spawn_agent" {
 				t.Errorf("a helper without its parent (%q) may start helpers", h.ParentID)
