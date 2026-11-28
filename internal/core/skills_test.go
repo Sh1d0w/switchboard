@@ -204,7 +204,7 @@ func TestSlashExpansion(t *testing.T) {
 	p, _ := skillProject(t, e)
 
 	body, name := e.expandSlash(p.ID, "/bootstrap only the api repo")
-	if name != "bootstrap" || !strings.HasPrefix(body, "/bootstrap only the api repo\n\n[Switchboard] The user invoked the skill \"bootstrap\"") ||
+	if name != "bootstrap" || !strings.HasPrefix(body, "[Switchboard] The user invoked the skill \"bootstrap\"") || !strings.Contains(body, "\n\n/bootstrap only the api repo\n\n<skill") ||
 		!strings.Contains(body, `with: "only the api repo"`) || !strings.Contains(body, "<skill name=\"bootstrap\" source=\"system\">") || !strings.HasSuffix(body, "</skill>") {
 		t.Errorf("known skill:\n%s", body[:min(len(body), 400)])
 	}
@@ -315,5 +315,25 @@ func TestAgentConfigDeniesHarnessSkills(t *testing.T) {
 	}
 	if !strings.Contains(files["AGENTS.md"], "- `bootstrap` (arguments:") {
 		t.Errorf("no skill index in AGENTS.md")
+	}
+}
+
+// OpenCode takes a prompt starting with "/" for one of its own commands and ends the turn
+// without the model: no prompt Switchboard hands over starts with one.
+func TestPromptNeverStartsWithSlash(t *testing.T) {
+	e := newTestEngine(t)
+	p, _ := skillProject(t, e)
+	body, _ := e.expandSlash(p.ID, "/bootstrap")
+	for _, mails := range [][]store.Mail{
+		{{Kind: "user", Body: "/nope do it"}},
+		{{Kind: "user", Body: body}},
+		{{Kind: "user", Body: "/x"}, {Kind: "user", Body: "/y"}},
+	} {
+		if out := e.formatMail(mails); strings.HasPrefix(out, "/") || !strings.Contains(out, mails[0].Body) {
+			t.Errorf("prompt %q", out[:min(len(out), 80)])
+		}
+	}
+	if out := e.formatMail([]store.Mail{{Kind: "user", Body: "hello /x"}}); out != "hello /x" {
+		t.Errorf("an ordinary message changed: %q", out)
 	}
 }
