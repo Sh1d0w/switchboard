@@ -134,6 +134,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM blobs WHERE project_id=?`,
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,
+		`DELETE FROM automation_runs WHERE project_id=?`,
 		`DELETE FROM memory_fts WHERE project_id=?`,
 		`DELETE FROM settings WHERE substr(key, 1, length('base:' || ? || '/')) = 'base:' || ?1 || '/'`, // (its base's recorded tips)
 		`DELETE FROM projects WHERE id=?`,
