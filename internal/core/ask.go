@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Questions for the user come in a few shapes, so the apps can offer the right control:
@@ -75,6 +77,9 @@ func parseAsk(raw json.RawMessage) (string, Ask, error) {
 			if o.Label == "" || seen[strings.ToLower(o.Label)] {
 				return "", Ask{}, fmt.Errorf("each option needs a label of its own")
 			}
+			if strings.Contains(o.Label, ";") { // it separates several choices in the answer
+				return "", Ask{}, fmt.Errorf("option labels can't contain ';'")
+			}
 			seen[strings.ToLower(o.Label)] = true
 			o.Recommended = o.Recommended && !recommended
 			recommended = recommended || o.Recommended
@@ -127,11 +132,21 @@ func (a Ask) answer(raw string) (string, error) {
 	return "", fmt.Errorf("pick one of the options")
 }
 
-// oneLine trims s to one line of at most n bytes.
+// oneLine makes s one line of at most n bytes (whole characters), without control
+// characters.
 func oneLine(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 	if len(s) > n {
-		s = strings.TrimSpace(s[:n])
+		cut := n
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut])
 	}
 	return s
 }

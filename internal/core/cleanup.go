@@ -92,7 +92,9 @@ func (e *Engine) sweepFinished() {
 // finished and idle (it may have been reopened meanwhile).
 func (e *Engine) reclaimIfFinished(id string) {
 	l := e.lock("start:" + id)
-	l.Lock()
+	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
+		return
+	}
 	defer l.Unlock()
 	t, err := e.st.Thread(id)
 	if err != nil || !finished(t) {
@@ -152,6 +154,16 @@ func (e *Engine) DeleteChat(id string) error {
 		return err
 	}
 	e.removeBlobs(blobs)
+	// helpers started while this was under way (their parent row is gone now) go too
+	for _, c := range all {
+		if kids, err := e.st.Children(c.ID); err == nil {
+			for _, k := range kids {
+				if err := e.DeleteChat(k.ID); err != nil {
+					log.Printf("deleting chat %s: %v", k.ID, err)
+				}
+			}
+		}
+	}
 	for _, c := range all {
 		e.locks.Delete("fallback:" + c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
@@ -159,8 +171,24 @@ func (e *Engine) DeleteChat(id string) error {
 	return nil
 }
 
+// DeleteChatLogged and DeleteProjectLogged delete in the background, logging failures.
+func (e *Engine) DeleteChatLogged(id string) {
+	if err := e.DeleteChat(id); err != nil {
+		log.Printf("deleting chat %s: %v", id, err)
+	}
+}
+
+func (e *Engine) DeleteProjectLogged(id string) {
+	if err := e.DeleteProject(id); err != nil {
+		log.Printf("deleting project %s: %v", id, err)
+	}
+}
+
 // DeleteProject deletes a project with everything in it, here and on every machine.
 func (e *Engine) DeleteProject(id string) error {
+	l := e.lock("main:" + id) // no main chat is made for it meanwhile
+	l.Lock()
+	defer l.Unlock()
 	p, err := e.st.Project(id)
 	if err != nil {
 		return err
@@ -185,6 +213,12 @@ func (e *Engine) DeleteProject(id string) error {
 	blobs, err := e.st.DeleteThreads(ids)
 	if err != nil {
 		return err
+	}
+	if late, err := e.st.Threads(id); err == nil { // started meanwhile: their files go too
+		for i := range late {
+			_ = e.Stop(late[i].ID, false)
+			e.reclaim(&late[i])
+		}
 	}
 	more, err := e.st.DeleteProject(id)
 	if err != nil {

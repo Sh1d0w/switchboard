@@ -114,6 +114,11 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		blobs = append(blobs, sha)
 	}
 	for _, q := range []string{
+		// chats made after the caller listed them (whose own rows DeleteThreads didn't see)
+		`DELETE FROM mailbox WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM todos WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM grants WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM threads WHERE project_id=?`,
 		`DELETE FROM events WHERE project_id=?`,
 		`DELETE FROM inbox WHERE project_id=?`,
 		`DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id=?)`,

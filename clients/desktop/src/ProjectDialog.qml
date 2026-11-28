@@ -199,6 +199,12 @@ Sheet {
 
     FieldLabel { text: qsTr("Start hook (optional)") }
     CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick per-chat steps, before the agent starts\nflutter pub get") }
+    Text {
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        text: qsTr("Runs in /work with start secrets as variables, and a home of its own: files for the agent go in $SB_HOME.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    }
 
     FieldLabel { text: qsTr("Environment variables") }
     CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NODE_ENV=development\nFLUTTER_SUPPRESS_ANALYTICS=true" }

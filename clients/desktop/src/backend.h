@@ -2,6 +2,7 @@
 
 #include <QJSValue>
 #include <QNetworkAccessManager>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -130,6 +131,9 @@ public:
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // what the user has picked or typed on a question so far (kept while its card is rebuilt)
+    Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
+    Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
     Q_INVOKABLE void loadMachines();
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
     // Generic call for dialogs: callback(error, data).
@@ -196,6 +200,7 @@ private:
     QString m_projectId;
     QVariantMap m_project;
     QVariantMap m_threads; // id -> thread map
+    QHash<QString, QVariantMap> m_drafts; // inbox id -> a question's unsent answer
     ThreadModel m_threadModel;
     QTimer m_treeTimer;
     QString m_threadId;

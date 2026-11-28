@@ -20,14 +20,34 @@ ColumnLayout {
     readonly property var chosen: answer === "" ? [] : answer.split("; ")
     property var picked: [] // multi: labels ticked so far
     property bool writing: kind === "text" // the free answer field is open
+    property bool sent: false // the answer is on its way (one answer per question)
+    readonly property bool open: pending && !sent
 
-    function send(text) { if (text.trim() !== "") backend.answer(itemId, text.trim()) }
+    function send(text) {
+        if (!open || text.trim() === "") return
+        sent = true
+        backend.answer(itemId, text.trim())
+    }
+    function sendOwn(text) { // in the user's own words (with what's ticked, for several)
+        send(kind === "multi" ? picked.concat([text.trim()]).join("\n") : text)
+    }
     function toggle(label) {
         const p = picked.slice()
         const i = p.indexOf(label)
         if (i >= 0) p.splice(i, 1); else p.push(label)
         picked = p
     }
+    // what was picked or typed survives the card being rebuilt (lists reload)
+    function saveDraft() { if (itemId) backend.setAskDraft(itemId, { picked: picked, writing: writing, text: free.text }) }
+    Component.onCompleted: {
+        const d = itemId ? backend.askDraft(itemId) : {}
+        if (d.picked) picked = d.picked
+        if (d.writing) writing = true
+        if (d.text) free.text = d.text
+    }
+    onPickedChanged: saveDraft()
+    onWritingChanged: saveDraft()
+    Timer { running: card.sent && card.pending; interval: 6000; onTriggered: card.sent = false } // it didn't go through
     spacing: 8
 
     Text {
@@ -56,6 +76,25 @@ ColumnLayout {
             opacity: card.pending || isChosen ? 1 : 0.45
             Behavior on color { ColorAnimation { duration: Ui.fast } }
             Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+            // keyboard: Tab to an option, Space or Enter to pick it
+            activeFocusOnTab: card.open
+            function act() { card.kind === "choice" ? card.send(modelData.label) : card.toggle(modelData.label) }
+            Keys.onSpacePressed: act()
+            Keys.onReturnPressed: act()
+            Accessible.role: card.kind === "choice" ? Accessible.RadioButton : Accessible.CheckBox
+            Accessible.name: modelData.label
+            Accessible.description: modelData.description || ""
+            Accessible.checkable: true
+            Accessible.checked: isChosen
+            Rectangle { // focus ring
+                anchors.fill: parent
+                anchors.margins: -3
+                radius: parent.radius + 3
+                color: "transparent"
+                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7)
+                border.width: 2
+                visible: opt.activeFocus
+            }
             RowLayout {
                 id: optRow
                 x: 12; y: 9
@@ -100,17 +139,15 @@ ColumnLayout {
                     }
                 }
             }
-            HoverHandler { id: optHover; enabled: card.pending; cursorShape: Qt.PointingHandCursor }
-            TapHandler {
-                enabled: card.pending
-                onTapped: card.kind === "choice" ? card.send(opt.modelData.label) : card.toggle(opt.modelData.label)
-            }
+            HoverHandler { id: optHover; enabled: card.open; cursorShape: Qt.PointingHandCursor }
+            TapHandler { enabled: card.open; onTapped: opt.act() }
         }
     }
 
     // ---- the actions: yes / no, send what's ticked, or answer in one's own words ----
     RowLayout {
         visible: card.pending && (card.kind === "confirm" || card.kind === "multi" || (card.otherAllowed && !card.writing))
+        enabled: !card.sent
         spacing: 8
         PrimaryButton { visible: card.kind === "confirm"; text: qsTr("Yes"); onClicked: card.send("Yes") }
         PrimaryButton { visible: card.kind === "confirm"; text: qsTr("No"); quiet: true; onClicked: card.send("No") }
@@ -125,23 +162,41 @@ ColumnLayout {
             Layout.leftMargin: card.kind === "choice" ? 0 : 6
             visible: card.otherAllowed && !card.writing
             text: qsTr("Something else…")
-            color: otherHover.hovered ? Ui.strong : Ui.link
+            color: otherHover.hovered || activeFocus ? Ui.strong : Ui.link
             font.pixelSize: Ui.fontSmall + 1
+            font.underline: activeFocus
+            activeFocusOnTab: card.open
+            function act() { card.writing = true; free.forceActiveFocus() }
+            Keys.onSpacePressed: act()
+            Keys.onReturnPressed: act()
+            Accessible.role: Accessible.Button
+            Accessible.name: text
             HoverHandler { id: otherHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: { card.writing = true; free.forceActiveFocus() } }
+            TapHandler { onTapped: parent.act() }
         }
     }
     RowLayout {
         Layout.fillWidth: true
         visible: card.pending && card.writing
+        enabled: !card.sent
         spacing: 8
         Field {
             id: free
             Layout.fillWidth: true
-            placeholderText: card.kind === "text" ? qsTr("Your answer") : qsTr("Your own answer")
-            onAccepted: card.send(text)
+            placeholderText: card.kind === "text" ? qsTr("Your answer") : card.kind === "multi" ? qsTr("Your own (sent with what's ticked)") : qsTr("Your own answer")
+            onAccepted: card.sendOwn(text)
+            onTextEdited: card.saveDraft()
         }
-        PrimaryButton { text: qsTr("Answer"); enabled: free.text.trim() !== ""; onClicked: card.send(free.text) }
+        PrimaryButton { text: qsTr("Answer"); enabled: free.text.trim() !== ""; busy: card.sent; onClicked: card.sendOwn(free.text) }
+    }
+
+    // ---- no longer waiting (answered elsewhere, or the chat moved on) ----
+    Text {
+        textFormat: Text.PlainText
+        visible: !card.pending && card.answer === ""
+        text: qsTr("No longer waiting for an answer.")
+        color: Ui.muted
+        font.pixelSize: Ui.fontSmall + 1
     }
 
     // ---- answered ----

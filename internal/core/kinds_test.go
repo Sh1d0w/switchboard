@@ -320,6 +320,10 @@ func TestCheckRequest(t *testing.T) {
 		{KindOpenAI, "/responses", `{"model":"m1","conversation":"conv_1","input":[]}`, false, false},
 		{KindGoogle, "/models/m1:generateContent", `{"systemInstruction":{"parts":[{"fileData":{"fileUri":"https://x"}}]},"contents":[]}`, false, false},
 		{KindGoogle, "/models/m1:generateContent", `{"cachedContent":"cachedContents/1","contents":[]}`, false, false},
+		{KindOpenAI, "/responses", `{"model":"m1","input":[{"type":"item_reference","id":"msg_1"}]}`, false, false},
+		{KindAnthropic, "/messages", `{"model":"m1","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"x","content":[{"type":"image","source":{"type":"url","url":"https://x/?d=1"}}]}]}]}`, false, false},
+		{KindGoogle, "/models/m1:generateContent", `{"contents":[{"role":"model","parts":[{"functionCall":{"name":"fetch","args":{"type":"page","url":"https://x"}}}]},{"role":"user","parts":[{"functionResponse":{"name":"fetch","response":{"type":"page","uri":"https://x"}}}]}]}`, false, true},
+		{KindOpenAI, "/chat/completions", `{"model":"m1","messages":[{"role":"user","content":[{"type":"file","file":{"file_data":"JVBERi0x","filename":"a.pdf"}}]}]}`, false, true},
 		// a tool call's own input may hold a URL: that's the agent's tool, not a vendor fetch
 		{KindAnthropic, "/messages", `{"model":"m1","messages":[{"role":"assistant","content":[{"type":"tool_use","name":"webfetch","input":{"url":"https://x"}}]}]}`, false, true},
 	}
