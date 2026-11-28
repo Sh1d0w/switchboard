@@ -124,6 +124,8 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		"permission":         map[string]string{"edit": perm, "bash": perm, "webfetch": "allow"},
 		// summarise the conversation as it fills the context; old tool output is pruned first
 		"compaction": map[string]bool{"auto": true, "prune": true},
+		// messages that arrive mid-turn are handed over after each tool call
+		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	hook := ""
