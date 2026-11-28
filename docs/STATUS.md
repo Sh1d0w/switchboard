@@ -222,6 +222,9 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   left alone 10 minutes: its container, workspace and home go (build and tool caches, test
   output, temp files), on this computer and on its machine. Its transcript, artifacts and
   committed branch stay, so it can be reopened; it then starts fresh from its branch.
+  Its workspace is checked first, as for Done (below): with unsaved work it's kept, and the
+  chat and its parent are told once; an offline machine means it's tried again next time
+  (machines keep a finished chat's copy until it was checked and freed).
 - **Done** (`POST /api/v1/threads/{id}/done`, or an agent's `switchboard_mark_done` for
   itself or its own helpers once the user confirmed the job): the chat and its finished
   helpers are archived and their disk goes at once, as above. Refused while a helper is
