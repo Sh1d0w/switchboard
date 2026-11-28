@@ -46,6 +46,7 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

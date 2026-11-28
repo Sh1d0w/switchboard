@@ -188,7 +188,7 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 y: 12
-                glyph: "–"
+                icon: "minimize-2"
                 tip: qsTr("Collapse")
                 onClicked: panel.toggle()
             }
@@ -295,7 +295,7 @@ Item {
                         opacity: row.finished ? 1 : 0
                         Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutBack; easing.overshoot: 2.2 } }
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "✓"; color: Ui.bg; font.pixelSize: 10; font.bold: true }
+                        Icon { anchors.centerIn: parent; name: "check"; size: 12; color: Ui.bg }
                     }
                 }
                 Text {

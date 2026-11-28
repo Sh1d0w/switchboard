@@ -63,7 +63,7 @@ Rectangle {
                 width: 44; height: 44
                 radius: Math.max(Ui.radius, 10)
                 color: Ui.accent
-                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
+                Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 24; color: Ui.accentText }
             }
             Text {
                 textFormat: Text.PlainText
