@@ -340,6 +340,9 @@ type ChatSpec struct {
 	Fresh bool `json:"fresh,omitempty"`
 	// Lean: a project's orchestrator: no repositories, no checkout (leanChat)
 	Lean bool `json:"lean,omitempty"`
+	// Only: the chat sees just Repos (an automation's choice): each one's mirror is mounted on
+	// its own instead of the project's whole repositories directory
+	Only bool `json:"only,omitempty"`
 }
 
 // chatSpec prepares what a chat's container needs: its branch, agent config, environment
@@ -383,7 +386,15 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 	repos := []repoSpec{}
 	if !lean {
 		base := e.parentBranch(t)
+		only, err := runRepos(t, p) // (an automation's run: the repositories it chose)
+		if err != nil {
+			return nil, err
+		}
+		spec.Only = only != nil
 		for _, r := range ProjectRepos(p) {
+			if only != nil && !only[r.Name] {
+				continue
+			}
 			spec.Repos = append(spec.Repos, r.Name)
 			repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
 		}
@@ -458,7 +469,16 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Memory + ":/sb/memory:ro"}
 	// OpenCode's config: Switchboard's, read-only (shadow.go)
 	args = append(args, shadowArgs(paths)...)
-	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
+	switch {
+	case spec.Lean: // (a lean chat has no checkout and sees no repositories)
+	case spec.Only: // only its own repositories' mirrors and upstream copies
+		for _, r := range spec.Repos {
+			args = append(args, "-v", filepath.Join(paths.Repos, r+".git")+":/sb/repos/"+r+".git")
+			if fi, err := os.Stat(filepath.Join(paths.Upstream, r+".git")); err == nil && fi.IsDir() {
+				args = append(args, "-v", filepath.Join(paths.Upstream, r+".git")+":/sb/upstream/"+r+".git:ro")
+			}
+		}
+	default:
 		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
 	}
 	return append(args, "-v", paths.Secrets+":/sb/secrets",

@@ -107,7 +107,7 @@ func main() {
 	defer stop()
 	eng.Restore()
 	go eng.Reconcile(ctx, *idle)
-	go eng.RunSchedules(ctx)
+	go eng.RunAutomations(ctx)
 	go func() { // build the base image early so the first chat starts fast
 		bctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()

@@ -86,6 +86,12 @@ CREATE TABLE IF NOT EXISTS schedules(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, cron TEXT NOT NULL,
   task TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run INTEGER NOT NULL DEFAULT 0,
   last_thread TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS automation_runs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, automation_id TEXT NOT NULL, project_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL DEFAULT '', trigger TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0, answered INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS automation_runs_auto ON automation_runs(automation_id, id);
+CREATE INDEX IF NOT EXISTS automation_runs_thread ON automation_runs(thread_id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
   project_id UNINDEXED, path UNINDEXED, line UNINDEXED, hash UNINDEXED, heading, body, tokenize='porter unicode61');
@@ -119,6 +125,26 @@ var migrations = []struct{ add, then string }{
 		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
 	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE grants ADD COLUMN user_turn INTEGER NOT NULL DEFAULT 0`, ""},
+	// schedules became automations (automations.go): the defaults keep what a schedule did
+	{`ALTER TABLE schedules ADD COLUMN tz TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE schedules ADD COLUMN repos TEXT NOT NULL DEFAULT '[]'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN model TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE schedules ADD COLUMN mode TEXT NOT NULL DEFAULT 'helper'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN notify TEXT NOT NULL DEFAULT 'attention'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN after TEXT NOT NULL DEFAULT 'archive'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN created_by TEXT NOT NULL DEFAULT 'user'`, ""},
+	{`ALTER TABLE schedules ADD COLUMN rev INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE schedules ADD COLUMN once_at INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE schedules ADD COLUMN allow_push INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE schedules ADD COLUMN allow_pr INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE schedules ADD COLUMN approved_at INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE schedules ADD COLUMN updated INTEGER NOT NULL DEFAULT 0`, ""},
+	// rows from before automations: the app shows a one-time note where they went
+	{`ALTER TABLE schedules ADD COLUMN legacy INTEGER NOT NULL DEFAULT 1`, ""},
+	// a chat an automation started (it never gets the automation tools) and the repositories
+	// it checks out ("" all; a JSON list of names otherwise)
+	{`ALTER TABLE threads ADD COLUMN automation TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE threads ADD COLUMN repos TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -614,15 +640,27 @@ type Thread struct {
 	DoneBy    string `json:"done_by"`    // marked done (and its disk freed) by "user" or an agent's chat id; "" when not
 	Disk      string `json:"disk"`       // an archived chat's disk: "", "done:<by>"/"discard:<by>" (Done waits for its turn), "kept", "freed"
 	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
+	// Automation: the automation that started this chat (automations.go), "" for any other.
+	// Set when it's made, never changed: such a chat never gets the automation tools.
+	Automation string `json:"automation,omitempty"`
+	// Repos: the only repositories its workspace checks out (an automation's choice); nil: all.
+	Repos []string `json:"repos,omitempty"`
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk)
+	var repos string
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos)
 	t.Archived = archived == 1
+	if repos != "" {
+		_ = json.Unmarshal([]byte(repos), &t.Repos)
+		if t.Repos == nil { // a subset recorded empty still means none of the others
+			t.Repos = []string{}
+		}
+	}
 	return &t, err
 }
 
@@ -636,8 +674,13 @@ func (s *Store) CreateThread(t *Thread) error {
 	if t.Status == "" {
 		t.Status = "idle"
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk)
+	repos := ""
+	if t.Repos != nil {
+		b, _ := json.Marshal(t.Repos)
+		repos = string(b)
+	}
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos)
 	return err
 }
 
@@ -745,110 +788,6 @@ func (s *Store) SetThreadField(id, field, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE threads SET `+field+`=?, updated=? WHERE id=?`, value, now(), id)
-	return err
-}
-
-// ---------- schedules ----------
-
-// A Schedule starts a helper with a task on a cron timetable.
-type Schedule struct {
-	ID         string `json:"id"`
-	ProjectID  string `json:"project_id"`
-	Name       string `json:"name"`
-	Cron       string `json:"cron"`
-	Task       string `json:"task"`
-	Enabled    bool   `json:"enabled"`
-	LastRun    int64  `json:"last_run"`
-	LastThread string `json:"last_thread"`
-	LastError  string `json:"last_error"`
-	Created    int64  `json:"created"`
-	Since      int64  `json:"-"`              // when its timetable last changed or it was switched on: runs count from here
-	Next       int64  `json:"next,omitempty"` // filled by the engine
-}
-
-const scheduleCols = `id,project_id,name,cron,task,enabled,last_run,last_thread,last_error,created,since`
-
-func scanSchedule(sc interface{ Scan(...any) error }) (*Schedule, error) {
-	var x Schedule
-	var en int
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Cron, &x.Task, &en, &x.LastRun, &x.LastThread, &x.LastError, &x.Created, &x.Since)
-	x.Enabled = en == 1
-	return &x, err
-}
-
-// PutSchedule creates (no ID) or updates a schedule's name, timetable, task and switch.
-func (s *Store) PutSchedule(x *Schedule) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if x.ID == "" {
-		x.ID, x.Created = NewID("sc_"), now()
-		x.Since = x.Created
-		_, err := s.db.Exec(`INSERT INTO schedules(`+scheduleCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			x.ID, x.ProjectID, x.Name, x.Cron, x.Task, b2i(x.Enabled), x.LastRun, x.LastThread, x.LastError, x.Created, x.Since)
-		return err
-	}
-	// A new timetable, or switching it on, counts from now: no catch-up run for times that
-	// passed under the old timetable or while it was off.
-	res, err := s.db.Exec(`UPDATE schedules SET since = CASE WHEN cron != ? OR (enabled = 0 AND ? = 1) THEN ? ELSE since END,
-		name=?, cron=?, task=?, enabled=? WHERE id=?`, x.Cron, b2i(x.Enabled), now(), x.Name, x.Cron, x.Task, b2i(x.Enabled), x.ID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) Schedule(id string) (*Schedule, error) {
-	x, err := scanSchedule(s.db.QueryRow(`SELECT `+scheduleCols+` FROM schedules WHERE id=?`, id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	return x, err
-}
-
-// Schedules lists a project's schedules, or every project's for "".
-func (s *Store) Schedules(projectID string) ([]Schedule, error) {
-	q, args := `SELECT `+scheduleCols+` FROM schedules ORDER BY created`, []any{}
-	if projectID != "" {
-		q, args = `SELECT `+scheduleCols+` FROM schedules WHERE project_id=? ORDER BY created`, []any{projectID}
-	}
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Schedule{}
-	for rows.Next() {
-		x, err := scanSchedule(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *x)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) ScheduleRan(id string, at int64, threadID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE schedules SET last_run=?, last_thread=?, last_error='' WHERE id=?`, at, threadID, id)
-	return err
-}
-
-// ScheduleFailed records why a run couldn't start; it is tried again (last_run stays).
-func (s *Store) ScheduleFailed(id, errText string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`UPDATE schedules SET last_error=? WHERE id=?`, errText, id)
-	return err
-}
-
-func (s *Store) DeleteSchedule(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_, err := s.db.Exec(`DELETE FROM schedules WHERE id=?`, id)
 	return err
 }
 
