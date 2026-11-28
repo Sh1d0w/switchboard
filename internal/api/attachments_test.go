@@ -29,6 +29,7 @@ func attachmentAPI(t *testing.T) (*API, *store.Thread) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	p := &store.Project{Name: "p"}
 	if err := st.CreateProject(p); err != nil {
 		t.Fatal(err)

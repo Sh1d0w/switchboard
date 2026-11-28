@@ -23,6 +23,7 @@ func TestProviderKeysStayWithTheirVendor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	h := New(e, "http://127.0.0.1:7777", nil)
 
 	if code, out := do(t, h, "POST", "/api/v1/providers", "", `{"name":"OR","kind":"openrouter","base_url":"https://evil.example/api/v1","api_key":"k"}`); code != 400 {

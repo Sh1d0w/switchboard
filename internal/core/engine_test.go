@@ -27,6 +27,9 @@ func newTestEngine(t *testing.T) *Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cleanups run last-registered first: the engine's background work (chat starts after a
+	// wake, sweeps, titles…) ends before the store closes and the directory goes.
+	t.Cleanup(e.Close)
 	return e
 }
 
