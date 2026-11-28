@@ -45,5 +45,7 @@ Rectangle {
     }
     Spinner { anchors.centerIn: parent; running: b.busy; size: 14; tint: b.quiet ? Ui.accent : Ui.accentText }
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { id: press; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
+    // ReleaseWithinBounds takes the tap (an exclusive grab), so handlers under the button,
+    // in a row around it or behind a popup, don't act on it too
+    TapHandler { id: press; gesturePolicy: TapHandler.ReleaseWithinBounds; enabled: b.enabled && !b.busy; onTapped: b.clicked() }
 }

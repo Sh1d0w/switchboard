@@ -308,6 +308,13 @@ void Backend::setConnected(bool c) {
 // ---------- REST ----------
 
 void Backend::call(const QString &method, const QString &path, const QVariant &body, Callback cb) {
+    callStatus(method, path, body, [cb](int, const QString &err, const QVariant &data) {
+        if (cb)
+            cb(err, data);
+    });
+}
+
+void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
@@ -335,7 +342,7 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
             setConnected(true);
         }
         if (cb)
-            cb(err, json);
+            cb(status, err, json);
     });
 }
 
@@ -604,7 +611,7 @@ void Backend::loadArtifacts() {
     if (m_projectId.isEmpty())
         return;
     const QString pid = m_projectId;
-    call("GET", "/projects/" + pid + "/artifacts", {}, [this, pid](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + pid + "/artifacts?limit=1000", {}, [this, pid](const QString &err, const QVariant &data) {
         if (!err.isEmpty() || pid != m_projectId)
             return;
         m_artifacts = data.toList();
@@ -1128,17 +1135,21 @@ void Backend::answer(const QString &inboxId, const QString &text) {
     });
 }
 
-void Backend::openArtifact(const QString &id, int version) {
+void Backend::openArtifact(const QString &id, int version, bool fromLink) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    call("GET", path, {}, [this, id](const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink](int status, const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
-            if (err == QLatin1String("not found")) { // an old card or link: it was deleted
+            if (status == 404) { // an old card or link: it was deleted
                 emit toast(tr("This artifact was deleted."));
                 if (m_artifact.value("id") == id)
                     closeArtifact();
             } else {
                 emit toast(err);
             }
+            return;
+        }
+        if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
+            emit toast(tr("That artifact belongs to another project."));
             return;
         }
         const QVariantMap prev = m_artifact;
@@ -1262,7 +1273,7 @@ bool Backend::openLink(const QString &url) {
             emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
             return false;
         }
-        openArtifact(id);
+        openArtifact(id, 0, true);
         return true;
     }
     QUrl u(url);

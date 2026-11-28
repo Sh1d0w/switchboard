@@ -67,6 +67,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened
+    // (also while one animates in or out)
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -90,9 +92,10 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
-            // A tap in the browser also reaches the tap handlers of whatever lies under it (Qt hands
-            // pointer handlers below an accepted press a passive grab): nothing here acts meanwhile.
-            enabled: !artifactsBrowser.visible
+            // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
+            // pointer handlers under an accepted press a passive grab, and empty popup areas
+            // accept nothing): nothing here acts while a popup shows.
+            enabled: !win.popupShown
             spacing: 0
             Sidebar {
                 Layout.preferredWidth: 264

@@ -160,7 +160,8 @@ public:
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
-    Q_INVOKABLE void openArtifact(const QString &id, int version = 0);
+    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
     Q_INVOKABLE void closeArtifact();
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
@@ -227,6 +228,9 @@ signals:
 private:
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
+    // the same, with the HTTP status (0 when the server wasn't reached)
+    using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
+    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
