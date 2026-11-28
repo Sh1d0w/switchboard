@@ -43,6 +43,7 @@ func plane(t *testing.T, dir string) (*Engine, *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directories go)
 	return e, st
 }
 
@@ -441,8 +442,9 @@ func TestFreshServerNeverBacksUp(t *testing.T) {
 	backupTick = 5 * time.Millisecond
 	t.Cleanup(func() { backupTick = time.Minute })
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go e.RunBackups(ctx)
+	stopped := make(chan struct{})
+	go func() { e.RunBackups(ctx); close(stopped) }()
+	defer func() { cancel(); <-stopped }() // (before backupTick is put back)
 	time.Sleep(60 * time.Millisecond)
 	if err := e.BackupNow(); err == nil {
 		t.Fatal("backed up with backups off")

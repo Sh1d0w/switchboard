@@ -27,6 +27,7 @@ func newTestAPI(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	return New(e, "https://box.example.ts.net", nil)
 }
 
@@ -89,6 +90,7 @@ func TestServerUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	restarted := make(chan struct{}, 1)
 	a := &API{e: e, st: st, base: "http://x", up: &updater{dir: filepath.Join(dir, "update"), restart: func() { restarted <- struct{}{} }, exe: filepath.Join(dir, "bin", "switchboardd")}}
 	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)

@@ -21,6 +21,7 @@ func TestDoneRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	h := New(e, "http://127.0.0.1:7777", nil)
 	p := &store.Project{Name: "demo"}
 	if err := st.CreateProject(p); err != nil {
@@ -63,6 +64,7 @@ func TestArchiveDeleteAndRetentionRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	h := New(e, "http://127.0.0.1:7777", nil)
 	p := &store.Project{Name: "demo"}
 	_ = st.CreateProject(p)
