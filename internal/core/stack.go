@@ -1,9 +1,14 @@
 package core
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -11,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -18,11 +24,12 @@ import (
 // fixed rules (no model), and a bootstrap script that installs it on the base image
 // (stackscript.go). Files are read from the host-only upstream copy of each repository
 // (never the agent-writable mirror), on its default branch: the root and two levels of
-// directories below it, for monorepos.
+// directories below it, for monorepos. All of it is bounded: one git process per
+// repository, a cap on directories, entries, files per stack and bytes read.
 
 // Stack is one toolchain a repository needs.
 type Stack struct {
-	Kind     string   `json:"kind"`               // go, node, python, rust, jvm, ruby, php, dotnet, cpp, qt
+	Kind     string   `json:"kind"`               // go, node, python, rust, jvm, ruby, php, cpp, qt
 	Name     string   `json:"name"`               // what the chip says, e.g. "Go 1.24.3" or "Node 20 · pnpm 9"
 	Version  string   `json:"version,omitempty"`  // the version the image gets
 	Tools    []string `json:"tools,omitempty"`    // package managers and build tools, e.g. pnpm@9.1.0, gradle
@@ -39,12 +46,10 @@ type Stack struct {
 
 // StackReport is what Detect from repos shows: the stacks, and a script that sets them up.
 type StackReport struct {
-	Repos   []RepoScan `json:"repos"`
-	Stacks  []Stack    `json:"stacks"`
-	Notes   []string   `json:"notes"`
-	Script  string     `json:"script"`  // "" when nothing was recognised
-	Current string     `json:"current"` // the saved bootstrap script
-	Differs bool       `json:"differs"` // the saved script doesn't contain Script yet
+	Repos  []RepoScan `json:"repos"`
+	Stacks []Stack    `json:"stacks"`
+	Notes  []string   `json:"notes"`
+	Script string     `json:"script"` // "" when nothing was recognised
 }
 
 // RepoScan says what was read of one repository.
@@ -55,8 +60,55 @@ type RepoScan struct {
 	Error  string `json:"error,omitempty"`
 }
 
+const (
+	maxScanDepth   = 2         // directories below the root that are looked at (apps/web/package.json)
+	maxScanDirs    = 200       // directories read per repository
+	maxTreeEntries = 2000      // entries looked at per directory
+	maxPerKind     = 50        // files one detector reads
+	maxScanFile    = 256 << 10 // bigger files aren't read (lockfiles only count by name)
+	maxScanBytes   = 8 << 20   // read per repository, all files together
+	maxNotes       = 12
+	maxNoteLen     = 240
+)
+
+// One detection per project at a time; callers meanwhile share its result.
+type stackFlight struct {
+	done chan struct{}
+	rep  *StackReport
+	err  error
+}
+
+var (
+	stackFlightsMu sync.Mutex
+	stackFlights   = map[string]*stackFlight{}
+)
+
 // DetectStack reads the project's repositories and proposes a bootstrap script.
 func (e *Engine) DetectStack(ctx context.Context, projectID string) (*StackReport, error) {
+	stackFlightsMu.Lock()
+	if f, ok := stackFlights[projectID]; ok {
+		stackFlightsMu.Unlock()
+		select {
+		case <-f.done:
+			return f.rep, f.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f := &stackFlight{done: make(chan struct{})}
+	stackFlights[projectID] = f
+	stackFlightsMu.Unlock()
+	defer func() {
+		stackFlightsMu.Lock()
+		delete(stackFlights, projectID)
+		stackFlightsMu.Unlock()
+		close(f.done)
+	}()
+	f.rep, f.err = e.detectStack(ctx, projectID)
+	return f.rep, f.err
+}
+
+func (e *Engine) detectStack(ctx context.Context, projectID string) (*StackReport, error) {
 	p, err := e.st.Project(projectID)
 	if err != nil {
 		return nil, err
@@ -64,13 +116,13 @@ func (e *Engine) DetectStack(ctx context.Context, projectID string) (*StackRepor
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
 	e.refreshUpstream(ctx, p) // the latest commits; failures show as the project's warnings
-	rep := &StackReport{Repos: []RepoScan{}, Stacks: []Stack{}, Notes: []string{}, Current: p.Bootstrap}
+	rep := &StackReport{Repos: []RepoScan{}, Stacks: []Stack{}, Notes: []string{}}
 	for _, r := range ProjectRepos(p) {
 		scan := RepoScan{Name: r.Name}
 		up := e.upstreamPath(p.ID, r.Name)
 		branch := r.Branch
-		if r.URL != "" && branch == "" {
-			branch = defaultBranch(up)
+		if r.URL != "" && branch == "" && exists(filepath.Join(up, "HEAD")) {
+			branch, _ = gitEnvCtx(ctx, up, nil, "symbolic-ref", "--short", "HEAD")
 		}
 		commit := ""
 		switch {
@@ -81,29 +133,46 @@ func (e *Engine) DetectStack(ctx context.Context, projectID string) (*StackRepor
 		case !branchNameRe.MatchString(branch) || strings.Contains(branch, ".."):
 			scan.Error = "No default branch."
 		default:
-			commit, _ = git(up, "rev-parse", "-q", "--verify", "refs/heads/"+branch+"^{commit}")
+			commit, _ = gitEnvCtx(ctx, up, nil, "rev-parse", "-q", "--verify", "refs/heads/"+branch+"^{commit}")
 			if !shaRe.MatchString(commit) {
 				scan.Error, commit = "Branch "+branch+" has no commits.", ""
 			}
 		}
 		if commit != "" {
-			tree, err := readGitTree(up, commit)
+			tree, err := readGitTree(ctx, up, commit)
 			if err != nil {
 				scan.Error = "Couldn't read its files."
 			} else {
 				scan.Branch, scan.Commit = branch, commit
 				st, notes := detectStacks(r.Name, tree)
+				tree.Close()
 				rep.Stacks = append(rep.Stacks, st...)
 				rep.Notes = append(rep.Notes, notes...)
 			}
 		}
 		rep.Repos = append(rep.Repos, scan)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("reading the repositories took too long: %w", err)
+	}
 	script, notes := bootstrapScript(rep.Stacks)
 	rep.Script = script
-	rep.Notes = append(rep.Notes, notes...)
-	rep.Differs = script != "" && !strings.Contains(p.Bootstrap, strings.TrimSpace(script))
+	rep.Notes = capNotes(append(rep.Notes, notes...))
 	return rep, nil
+}
+
+// capNotes keeps a readable number of distinct, short notes.
+func capNotes(notes []string) []string {
+	out := []string{}
+	for _, n := range notes {
+		if r := []rune(n); len(r) > maxNoteLen {
+			n = string(r[:maxNoteLen-1]) + "…"
+		}
+		if !slices.Contains(out, n) && len(out) < maxNotes {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // ---------- reading a repository ----------
@@ -114,75 +183,184 @@ type repoFiles interface {
 	Read(path string) string // "" when missing or too big
 }
 
-const (
-	maxScanDepth = 2         // directories below the root that are looked at (apps/web/package.json)
-	maxScanFile  = 256 << 10 // bigger files aren't read (lockfiles only count by name)
-)
-
-type gitTree struct {
-	dir, commit string
-	sizes       map[string]int64
+// gitObjects reads objects through one `git cat-file --batch-command`. Only object ids are
+// ever written to it, so no path from the repository reaches its command line or stdin.
+type gitObjects struct {
+	cmd *exec.Cmd
+	in  io.WriteCloser
+	out *bufio.Reader
 }
 
-func readGitTree(dir, commit string) (*gitTree, error) {
-	out, err := git(dir, "ls-tree", "-r", "-l", "-z", commit)
+func openGitObjects(ctx context.Context, dir string) (*gitObjects, error) {
+	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch-command")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = time.Second
+	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
 	}
-	t := &gitTree{dir: dir, commit: commit, sizes: map[string]int64{}}
-	for _, rec := range strings.Split(out, "\x00") {
-		meta, p, ok := strings.Cut(rec, "\t")
-		f := strings.Fields(meta) // mode type object size
-		if !ok || len(f) != 4 || f[1] != "blob" || f[0] == "120000" || strings.Count(p, "/") > maxScanDepth {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &gitObjects{cmd: cmd, in: in, out: bufio.NewReader(out)}, nil
+}
+
+func (g *gitObjects) Close() {
+	_ = g.in.Close()
+	_ = g.cmd.Wait()
+}
+
+// info is an object's type and size ("" when it's missing).
+func (g *gitObjects) info(rev string) (string, int64, error) {
+	if _, err := fmt.Fprintf(g.in, "info %s\n", rev); err != nil {
+		return "", 0, err
+	}
+	line, err := g.out.ReadString('\n')
+	if err != nil {
+		return "", 0, err
+	}
+	f := strings.Fields(line)
+	if len(f) == 2 && f[1] == "missing" {
+		return "", 0, nil
+	}
+	if len(f) != 3 {
+		return "", 0, fmt.Errorf("cat-file: %q", line)
+	}
+	size, err := strconv.ParseInt(f[2], 10, 64)
+	return f[1], size, err
+}
+
+func (g *gitObjects) contents(rev string, size int64) ([]byte, error) {
+	if _, err := fmt.Fprintf(g.in, "contents %s\n", rev); err != nil {
+		return nil, err
+	}
+	if _, err := g.out.ReadString('\n'); err != nil { // the header, as for info
+		return nil, err
+	}
+	buf := make([]byte, size+1) // and a newline
+	if _, err := io.ReadFull(g.out, buf); err != nil {
+		return nil, err
+	}
+	return buf[:size], nil
+}
+
+type gitTree struct {
+	objs   *gitObjects
+	blobs  map[string]string // path → object id
+	cache  map[string]string
+	budget int64
+}
+
+// readGitTree lists a commit's files, the root first and two levels of directories below.
+func readGitTree(ctx context.Context, dir, commit string) (*gitTree, error) {
+	objs, err := openGitObjects(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	t := &gitTree{objs: objs, blobs: map[string]string{}, cache: map[string]string{}, budget: maxScanBytes}
+	type todo struct {
+		path, rev string
+		depth     int
+	}
+	queue := []todo{{"", commit + "^{tree}", 0}}
+	for dirs := 0; len(queue) > 0 && dirs < maxScanDirs; dirs++ {
+		d := queue[0]
+		queue = queue[1:]
+		typ, size, err := objs.info(d.rev)
+		if err != nil {
+			objs.Close()
+			return nil, err
+		}
+		if typ != "tree" || size > maxScanFile {
 			continue
 		}
-		size, _ := strconv.ParseInt(f[3], 10, 64)
-		t.sizes[p] = size
+		body, err := objs.contents(d.rev, size)
+		if err != nil {
+			objs.Close()
+			return nil, err
+		}
+		for _, e := range parseTree(body, len(commit)/2) {
+			p := path.Join(d.path, e.name)
+			switch {
+			case e.mode == "40000" && d.depth < maxScanDepth && !skipDir(e.name):
+				queue = append(queue, todo{p, e.oid, d.depth + 1})
+			case e.mode == "100644" || e.mode == "100755":
+				t.blobs[p] = e.oid
+			}
+		}
 	}
 	return t, nil
 }
 
+type treeEntry struct{ mode, name, oid string }
+
+// parseTree reads a git tree object: "<mode> <name>\0<id>" repeated (at most maxTreeEntries).
+func parseTree(b []byte, idLen int) []treeEntry {
+	var out []treeEntry
+	for len(b) > 0 && len(out) < maxTreeEntries {
+		sp := bytes.IndexByte(b, ' ')
+		nul := bytes.IndexByte(b, 0)
+		if sp < 0 || nul < sp || len(b) < nul+1+idLen {
+			break
+		}
+		out = append(out, treeEntry{string(b[:sp]), string(b[sp+1 : nul]), fmt.Sprintf("%x", b[nul+1:nul+1+idLen])})
+		b = b[nul+1+idLen:]
+	}
+	return out
+}
+
+func (t *gitTree) Close() { t.objs.Close() }
+
 func (t *gitTree) Paths() []string {
-	out := make([]string, 0, len(t.sizes))
-	for p := range t.sizes {
+	out := make([]string, 0, len(t.blobs))
+	for p := range t.blobs {
 		out = append(out, p)
 	}
 	return out
 }
 
 func (t *gitTree) Read(p string) string {
-	if size, ok := t.sizes[p]; !ok || size > maxScanFile {
+	if s, ok := t.cache[p]; ok {
+		return s
+	}
+	oid, ok := t.blobs[p]
+	if !ok {
 		return ""
 	}
-	out, err := git(t.dir, "cat-file", "blob", t.commit+":"+p)
+	t.cache[p] = ""
+	typ, size, err := t.objs.info(oid)
+	if err != nil || typ != "blob" || size > maxScanFile || size > t.budget {
+		return ""
+	}
+	b, err := t.objs.contents(oid, size)
 	if err != nil {
 		return ""
 	}
-	return out
+	t.budget -= size
+	t.cache[p] = string(b)
+	return t.cache[p]
 }
 
 // skipDirs hold code that isn't the project's own build.
 var skipDirs = map[string]bool{"node_modules": true, "vendor": true, "third_party": true, "testdata": true,
 	"fixtures": true, "examples": true, "example": true, "docs": true, "dist": true, "build": true, "target": true}
 
+func skipDir(name string) bool { return skipDirs[name] || strings.HasPrefix(name, ".") }
+
 // scanPaths keeps the files detection looks at, the root's first.
 func scanPaths(all []string) []string {
 	var out []string
 	for _, p := range all {
 		parts := strings.Split(p, "/")
-		if len(parts) > maxScanDepth+1 {
+		if len(parts) > maxScanDepth+1 || slices.ContainsFunc(parts[:len(parts)-1], skipDir) {
 			continue
 		}
-		ok := true
-		for _, d := range parts[:len(parts)-1] {
-			if skipDirs[d] || strings.HasPrefix(d, ".") {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			out = append(out, p)
-		}
+		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		di, dj := strings.Count(out[i], "/"), strings.Count(out[j], "/")
@@ -195,6 +373,31 @@ func scanPaths(all []string) []string {
 }
 
 // ---------- detection ----------
+
+var (
+	goLineRe       = map[string]*regexp.Regexp{"go": regexp.MustCompile(`(?m)^\s*go\s+(?:go)?([0-9][0-9.]*)\s*(?://.*)?$`), "toolchain": regexp.MustCompile(`(?m)^\s*toolchain\s+(?:go)?([0-9][0-9.]*)\s*(?://.*)?$`)}
+	pnpmLockRe     = regexp.MustCompile(`(?m)^lockfileVersion:\s*'?([0-9.]+)`)
+	sdkmanJavaRe   = regexp.MustCompile(`(?m)^\s*java\s*=\s*(\S+)`)
+	javaMajorRe    = regexp.MustCompile(`(?:^|[^0-9.])(1\.[5-8]|[0-9]{1,2})(?:[^0-9]|$)`)
+	gemfileRubyRe  = regexp.MustCompile(`(?m)^\s*ruby\s+["']([^"']+)["']`)
+	lockRubyRe     = regexp.MustCompile(`(?m)^RUBY VERSION\s*\n\s+ruby ([0-9]+\.[0-9]+\.[0-9]+)`)
+	lockBundlerRe  = regexp.MustCompile(`(?m)^BUNDLED WITH\s*\n\s+([0-9][0-9.]*)`)
+	findPackageRe  = regexp.MustCompile(`(?i)find_package\s*\(\s*([A-Za-z0-9_+.-]+)`)
+	cmakeMinRe     = regexp.MustCompile(`(?i)cmake_minimum_required\s*\(\s*VERSION\s+([0-9.]+)`)
+	findQt6Re      = regexp.MustCompile(`(?is)find_package\s*\(\s*Qt6\b([^)]*)\)`)
+	qt6TargetRe    = regexp.MustCompile(`\bQt6::([A-Za-z0-9]+)`)
+	qtComponentRe  = regexp.MustCompile(`^[A-Z][A-Za-z0-9]+$`)
+	qmakeQtRe      = regexp.MustCompile(`(?m)^\s*QT\s*[+*]?=\s*((?:[^\n\\]*\\\n)*[^\n]*)`)
+	miseVersionRe  = regexp.MustCompile(`version\s*=\s*["']([^"']+)`)
+	tomlStringRe   = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	rustChannelRe  = regexp.MustCompile(`^(stable|beta|nightly|[0-9]+\.[0-9]+(\.[0-9]+)?)(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$`)
+	javaVersionRes = []*regexp.Regexp{
+		regexp.MustCompile(`<(?:maven\.compiler\.(?:release|source|target)|java\.version|release)>\s*([0-9.]+)\s*<`),
+		regexp.MustCompile(`JavaLanguageVersion\.of\(\s*([0-9]+)\s*\)`),
+		regexp.MustCompile(`jvmToolchain\(\s*([0-9]+)\s*\)`),
+		regexp.MustCompile(`(?:source|target)Compatibility\s*=\s*(?:JavaVersion\.VERSION_)?['"]?([0-9_.]+)`),
+	}
+)
 
 type pin struct{ ver, file string }
 
@@ -213,7 +416,7 @@ func detectStacks(repo string, f repoFiles) ([]Stack, []string) {
 	}
 	d.readToolPins()
 	var out []Stack
-	for _, fn := range []func() *Stack{d.golang, d.node, d.python, d.rust, d.jvm, d.ruby, d.php, d.dotnet, d.cpp, d.qt} {
+	for _, fn := range []func() *Stack{d.golang, d.node, d.python, d.rust, d.jvm, d.ruby, d.php, d.cpp, d.qt} {
 		if s := fn(); s != nil {
 			s.Repo = repo
 			slices.Sort(s.Evidence)
@@ -228,23 +431,23 @@ func detectStacks(repo string, f repoFiles) ([]Stack, []string) {
 	return out, notes
 }
 
-// find returns the paths whose file name is one of names (root first).
+// find returns the paths whose file name is one of names (root first, at most maxPerKind).
 func (d *detector) find(names ...string) []string {
-	var out []string
-	for _, p := range d.paths {
-		if slices.Contains(names, path.Base(p)) {
-			out = append(out, p)
-		}
-	}
-	return out
+	return d.match(func(p string) bool { return slices.Contains(names, path.Base(p)) })
 }
 
 // findExt returns the paths with one of these extensions.
 func (d *detector) findExt(exts ...string) []string {
+	return d.match(func(p string) bool { return slices.Contains(exts, path.Ext(p)) })
+}
+
+func (d *detector) match(keep func(string) bool) []string {
 	var out []string
 	for _, p := range d.paths {
-		if slices.Contains(exts, path.Ext(p)) {
-			out = append(out, p)
+		if keep(p) {
+			if out = append(out, p); len(out) == maxPerKind {
+				break
+			}
 		}
 	}
 	return out
@@ -261,8 +464,7 @@ func (d *detector) near(dir, name string) string {
 }
 
 var toolKinds = map[string]string{"golang": "go", "go": "go", "nodejs": "node", "node": "node", "python": "python",
-	"ruby": "ruby", "java": "jvm", "rust": "rust", "php": "php", "dotnet": "dotnet", "dotnet-core": "dotnet",
-	"pnpm": "pnpm", "yarn": "yarn", "bun": "bun"}
+	"ruby": "ruby", "java": "jvm", "rust": "rust", "php": "php", "pnpm": "pnpm", "yarn": "yarn", "bun": "bun"}
 
 // readToolPins reads the root's .tool-versions (asdf) and mise.toml.
 func (d *detector) readToolPins() {
@@ -304,7 +506,7 @@ func (d *detector) readToolPins() {
 			if s := tomlStrings(v); len(s) > 0 { // ["20", "18"] or { version = "20" }
 				v = s[0]
 			}
-			if m := regexp.MustCompile(`version\s*=\s*["']([^"']+)`).FindStringSubmatch(vals[k]); m != nil {
+			if m := miseVersionRe.FindStringSubmatch(vals[k]); m != nil {
 				v = m[1]
 			}
 			set(tool, v, file)
@@ -344,7 +546,7 @@ func (d *detector) golang() *Stack {
 }
 
 func goDirective(modfile, key string) string {
-	m := regexp.MustCompile(`(?m)^\s*` + key + `\s+(?:go)?([0-9][0-9.]*)\s*(?://.*)?$`).FindStringSubmatch(modfile)
+	m := goLineRe[key].FindStringSubmatch(modfile)
 	if m == nil {
 		return ""
 	}
@@ -367,7 +569,7 @@ func (d *detector) node() *Stack {
 		s.Evidence = append(s.Evidence, p.file)
 	}
 	engines := ""
-	tools := map[string]string{} // pnpm, yarn, bun → version ("" any)
+	tools := map[string]string{} // pnpm, yarn, bun → version ("" any, "berry" Yarn 2+)
 	setTool := func(name, ver string) {
 		if _, ok := tools[name]; !ok || (tools[name] == "" && ver != "") {
 			tools[name] = ver
@@ -426,19 +628,14 @@ func (d *detector) node() *Stack {
 			s.want = p.ver
 		}
 	} else if engines != "" {
-		want, ok := pick(engines, baseNode, []string{"22", "20", "18", "16"})
+		want, ok := pick(engines, baseNode, []string{"22", "20", "18", "16"}, "npm")
 		s.want = want
 		if !ok {
-			d.notes = append(d.notes, "no Node version matches engines.node "+strconv.Quote(engines)+"; Node 24 it is.")
+			d.notes = append(d.notes, "no Node version matches engines.node "+quoteShort(engines)+"; Node 24 it is.")
 		}
 	}
 	for _, name := range []string{"pnpm", "yarn", "bun"} {
 		if v, ok := tools[name]; ok {
-			if name == "yarn" && v == "berry" {
-				v = ""
-				s.Tools = append(s.Tools, "yarn@berry")
-				continue
-			}
 			s.Tools = append(s.Tools, tool(name, v))
 		}
 	}
@@ -461,7 +658,7 @@ func nodeAlias(v string) string {
 
 // pnpmFromLock: the pnpm that wrote a lockfile, from its version ("" for the current one).
 func pnpmFromLock(lock string) string {
-	m := regexp.MustCompile(`(?m)^lockfileVersion:\s*'?([0-9.]+)`).FindStringSubmatch(lock)
+	m := pnpmLockRe.FindStringSubmatch(lock)
 	if m == nil {
 		return ""
 	}
@@ -477,14 +674,11 @@ func pnpmFromLock(lock string) string {
 const basePython = "3.11" // Debian 12's
 
 func (d *detector) python() *Stack {
-	var ev []string
-	for _, p := range d.paths {
+	ev := d.match(func(p string) bool {
 		b := path.Base(p)
-		if slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock", "pdm.lock", ".python-version"}, b) ||
-			(strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt")) {
-			ev = append(ev, p)
-		}
-	}
+		return slices.Contains([]string{"pyproject.toml", "setup.py", "setup.cfg", "Pipfile", "uv.lock", "poetry.lock", "pdm.lock", ".python-version"}, b) ||
+			(strings.HasPrefix(b, "requirements") && strings.HasSuffix(b, ".txt"))
+	})
 	p := d.pins["python"]
 	if len(ev) == 0 && p.ver == "" {
 		return nil
@@ -514,28 +708,27 @@ func (d *detector) python() *Stack {
 				p = pin{v, f}
 			}
 		case "pyproject.toml":
-			vals, _ := tomlValues(d.f.Read(f))
+			vals, keys := tomlValues(d.f.Read(f))
 			if spec == "" {
 				spec = or(vals["project.requires-python"], vals["tool.poetry.dependencies.python"])
 			}
-			for _, t := range []string{"uv", "poetry", "pdm"} {
-				for k := range vals {
-					if strings.HasPrefix(k, "tool."+t+".") {
-						tools[t] = true
-					}
+			for _, k := range keys {
+				for _, t := range []string{"uv", "poetry", "pdm"} {
+					tools[t] = tools[t] || strings.HasPrefix(k, "tool."+t+".")
 				}
 			}
 		}
 	}
 	if p.ver != "" {
-		if majorMinor(p.ver) != basePython {
-			s.want = p.ver
+		s.want = pythonVersion(p.ver)
+		if s.want == "" && majorMinor(p.ver) != basePython && strings.Contains(p.ver, ".") {
+			d.notes = append(d.notes, p.file+" asks for Python "+p.ver+", which uv doesn't install; Python 3.11 it is.")
 		}
 	} else if spec != "" {
-		want, ok := pick(spec, basePython, []string{"3.12", "3.13", "3.10", "3.9", "3.8", "3.14"})
+		want, ok := pick(spec, basePython, []string{"3.12", "3.13", "3.10", "3.9", "3.8", "3.14"}, "pep")
 		s.want = want
 		if !ok {
-			d.notes = append(d.notes, "no Python version matches requires-python "+strconv.Quote(spec)+"; Python 3.11 it is.")
+			d.notes = append(d.notes, "no Python version matches requires-python "+quoteShort(spec)+"; Python 3.11 it is.")
 		}
 	}
 	s.Tools = []string{"uv"}
@@ -549,7 +742,15 @@ func (d *detector) python() *Stack {
 	return s
 }
 
-var rustChannelRe = regexp.MustCompile(`^(stable|beta|nightly|[0-9]+\.[0-9]+(\.[0-9]+)?)(-[0-9]{4}-[0-9]{2}-[0-9]{2})?$`)
+// pythonVersion: a pin uv can install beside the base image's ("" for the base's own, a
+// bare major, or anything before 3.8).
+func pythonVersion(v string) string {
+	pv := parseVer(v)
+	if pv.n < 2 || pv.p[0] != 3 || pv.p[1] < 8 || majorMinor(v) == basePython {
+		return ""
+	}
+	return v
+}
 
 func (d *detector) rust() *Stack {
 	cargo := d.find("Cargo.toml")
@@ -599,7 +800,7 @@ func (d *detector) jvm() *Stack {
 		if d.has[f] && p.ver == "" {
 			txt := d.f.Read(f)
 			if f == ".sdkmanrc" {
-				m := regexp.MustCompile(`(?m)^\s*java\s*=\s*(\S+)`).FindStringSubmatch(txt)
+				m := sdkmanJavaRe.FindStringSubmatch(txt)
 				if m == nil {
 					continue
 				}
@@ -612,16 +813,10 @@ func (d *detector) jvm() *Stack {
 		}
 	}
 	kotlin, found := false, ""
-	pats := []*regexp.Regexp{
-		regexp.MustCompile(`<(?:maven\.compiler\.(?:release|source|target)|java\.version|release)>\s*([0-9.]+)\s*<`),
-		regexp.MustCompile(`JavaLanguageVersion\.of\(\s*([0-9]+)\s*\)`),
-		regexp.MustCompile(`jvmToolchain\(\s*([0-9]+)\s*\)`),
-		regexp.MustCompile(`(?:source|target)Compatibility\s*=\s*(?:JavaVersion\.VERSION_)?['"]?([0-9_.]+)`),
-	}
 	for _, f := range s.Evidence {
 		txt := d.f.Read(f)
 		kotlin = kotlin || strings.Contains(txt, "kotlin")
-		for _, re := range pats {
+		for _, re := range javaVersionRes {
 			for _, m := range re.FindAllStringSubmatch(txt, -1) {
 				if v := javaMajor(strings.ReplaceAll(m[1], "_", ".")); verNewer(v, found) {
 					found = v
@@ -629,7 +824,11 @@ func (d *detector) jvm() *Stack {
 			}
 		}
 	}
-	s.want = or(p.ver, found, "21")
+	asked := or(p.ver, found, "21")
+	s.want = adoptiumJDK(asked)
+	if s.want != asked {
+		s.Notes = append(s.Notes, "Java "+asked+" isn't packaged for Debian 12 by Adoptium: the image gets Java "+s.want+".")
+	}
 	for _, b := range maven {
 		if d.near(path.Dir(b), "mvnw") == "" && !slices.Contains(s.Tools, "maven") {
 			s.Tools = append(s.Tools, "maven")
@@ -657,7 +856,7 @@ func (d *detector) jvm() *Stack {
 
 // javaMajor: "21", "1.8", "temurin-21.0.2+13.0.LTS", "17.0.9-tem" → the major version.
 func javaMajor(v string) string {
-	m := regexp.MustCompile(`(?:^|[^0-9.])(1\.[5-8]|[0-9]{1,2})(?:[^0-9]|$)`).FindStringSubmatch(v)
+	m := javaMajorRe.FindStringSubmatch(v)
 	if m == nil {
 		return ""
 	}
@@ -666,6 +865,18 @@ func javaMajor(v string) string {
 		return ""
 	}
 	return strconv.Itoa(n)
+}
+
+// adoptiumJDK: the nearest JDK at or above major that Adoptium's Debian 12 repository has
+// (8, 11, 17, and 20 onwards).
+func adoptiumJDK(major string) string {
+	n, _ := strconv.Atoi(major)
+	for _, have := range []int{8, 11, 17, 20} {
+		if n <= have {
+			return strconv.Itoa(have)
+		}
+	}
+	return major
 }
 
 const baseRuby = "3.1" // Debian 12's
@@ -687,40 +898,35 @@ func (d *detector) ruby() *Stack {
 			p = pin{cleanVer(firstLine(d.f.Read(q))), q}
 			s.Evidence = append(s.Evidence, q)
 		}
-		if m := regexp.MustCompile(`(?m)^\s*ruby\s+["']([^"']+)["']`).FindStringSubmatch(d.f.Read(g)); m != nil && spec == "" {
+		if m := gemfileRubyRe.FindStringSubmatch(d.f.Read(g)); m != nil && spec == "" {
 			spec = m[1]
 		}
 		if q := d.near(dir, "Gemfile.lock"); q != "" {
 			s.Evidence = append(s.Evidence, q)
 			lock := d.f.Read(q)
-			if m := regexp.MustCompile(`(?m)^RUBY VERSION\s*\n\s+ruby ([0-9]+\.[0-9]+\.[0-9]+)`).FindStringSubmatch(lock); m != nil && p.ver == "" {
+			if m := lockRubyRe.FindStringSubmatch(lock); m != nil && p.ver == "" {
 				p = pin{m[1], q}
 			}
-			if m := regexp.MustCompile(`(?m)^BUNDLED WITH\s*\n\s+([0-9][0-9.]*)`).FindStringSubmatch(lock); m != nil && bundler == "" {
+			if m := lockBundlerRe.FindStringSubmatch(lock); m != nil && bundler == "" {
 				bundler = cleanVer(m[1])
 			}
 		}
 	}
-	if p.ver == "" && cleanVer(spec) != "" { // ruby "3.3.0": a pin
-		p.ver = cleanVer(spec)
+	if p.ver == "" {
+		p.ver = cleanVer(spec) // ruby "3.3.0": a pin
 	}
-	if p.ver != "" {
-		if majorMinor(p.ver) != baseRuby {
-			s.want = p.ver
-		}
-	} else if spec != "" {
-		want, ok := pick(spec, baseRuby, []string{"3.3", "3.4", "3.2", "3.0", "2.7"})
-		s.want = want
-		if !ok {
-			d.notes = append(d.notes, "no Ruby version matches "+strconv.Quote(spec)+"; Ruby 3.1 it is.")
-		}
+	asked := ""
+	if p.ver != "" && majorMinor(p.ver) != baseRuby {
+		asked = p.ver
+	} else if p.ver == "" && spec != "" && !satisfies(spec, baseRuby, "gem") {
+		asked = quoteShort(spec)
+	}
+	if asked != "" {
+		s.Notes = append(s.Notes, "The project asks for Ruby "+asked+"; the image has Debian's Ruby 3.1. Install another with a version manager (rbenv, mise) if 3.1 won't do.")
 	}
 	s.Tools = []string{tool("bundler", bundler)}
-	s.Version = or(s.want, baseRuby)
-	s.Name = label("Ruby", s.Version)
-	if s.want != "" {
-		s.Notes = append(s.Notes, "Ruby "+s.want+" is built from source with ruby-build: the first build takes a few minutes.")
-	}
+	s.Version = baseRuby
+	s.Name = label("Ruby", baseRuby)
 	return s
 }
 
@@ -767,27 +973,25 @@ func (d *detector) php() *Stack {
 		}
 	}
 	slices.Sort(s.exts)
-	if p.ver != "" {
-		if mm := majorMinor(p.ver); mm != basePHP && strings.Contains(mm, ".") {
-			s.want = mm
-		}
-	} else if spec != "" {
-		want, ok := pick(spec, basePHP, []string{"8.3", "8.4", "8.1", "8.0", "7.4"})
-		s.want = want
-		if !ok {
-			d.notes = append(d.notes, "no PHP version matches "+strconv.Quote(spec)+"; PHP 8.2 it is.")
-		}
+	asked := ""
+	if p.ver != "" && majorMinor(p.ver) != basePHP {
+		asked = majorMinor(p.ver)
+	} else if p.ver == "" && spec != "" && !satisfies(spec, basePHP, "composer") {
+		asked = quoteShort(spec)
 	}
-	s.Version = or(s.want, basePHP)
-	s.Packages = phpPackages(s.Version, s.exts)
-	s.Name = label("PHP", s.Version, "composer")
+	if asked != "" {
+		s.Notes = append(s.Notes, "The project needs PHP "+asked+"; the base has 8.2.")
+	}
+	s.Version = basePHP
+	s.Packages = phpPackages(s.exts)
+	s.Name = label("PHP", basePHP, "composer")
 	return s
 }
 
-func phpPackages(ver string, exts []string) []string {
-	out := []string{"php" + ver + "-cli"}
+func phpPackages(exts []string) []string {
+	out := []string{"php" + basePHP + "-cli"}
 	for _, e := range append([]string{"curl", "mbstring", "xml", "zip"}, exts...) {
-		if p := "php" + ver + "-" + e; !slices.Contains(out, p) {
+		if p := "php" + basePHP + "-" + e; !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
@@ -795,102 +999,38 @@ func phpPackages(ver string, exts []string) []string {
 	return out
 }
 
-func (d *detector) dotnet() *Stack {
-	projects := d.findExt(".csproj", ".fsproj", ".vbproj", ".sln")
-	extra := d.find("global.json", "Directory.Build.props")
-	p := d.pins["dotnet"]
-	if len(projects) == 0 && p.ver == "" {
-		return nil
-	}
-	s := &Stack{Kind: "dotnet", Evidence: append(slices.Clone(projects), extra...)}
-	if p.file != "" {
-		s.Evidence = append(s.Evidence, p.file)
-	}
-	if d.has["global.json"] && p.ver == "" {
-		var g struct {
-			SDK struct {
-				Version string `json:"version"`
-			} `json:"sdk"`
-		}
-		_ = json.Unmarshal([]byte(d.f.Read("global.json")), &g)
-		if v := cleanVer(g.SDK.Version); strings.Count(v, ".") == 2 {
-			p = pin{v, "global.json"}
-		}
-	}
-	channel := ""
-	tfm := regexp.MustCompile(`<TargetFrameworks?>([^<]+)<`)
-	for _, f := range s.Evidence {
-		for _, m := range tfm.FindAllStringSubmatch(d.f.Read(f), -1) {
-			for _, t := range strings.Split(m[1], ";") {
-				if v, ok := strings.CutPrefix(strings.TrimSpace(t), "net"); ok {
-					v = strings.TrimPrefix(v, "coreapp")
-					if strings.Count(v, ".") == 1 && cleanVer(v) != "" && verNewer(v, channel) {
-						channel = v
-					}
-				}
-			}
-		}
-	}
-	s.want = or(p.ver, channel)
-	s.Version = or(s.want, "LTS")
-	s.Name = label(".NET", s.Version)
-	return s
-}
-
-// cLibs: Debian packages for libraries a CMake find_package or a Meson dependency names.
+// cLibs: Debian packages for libraries a CMake find_package names.
 var cLibs = map[string][]string{"openssl": {"libssl-dev"}, "zlib": {"zlib1g-dev"}, "curl": {"libcurl4-openssl-dev"},
-	"libcurl": {"libcurl4-openssl-dev"}, "boost": {"libboost-all-dev"}, "sqlite3": {"libsqlite3-dev"}, "gtest": {"libgtest-dev"},
-	"googletest": {"libgtest-dev"}, "fmt": {"libfmt-dev"}, "spdlog": {"libspdlog-dev"}, "nlohmann_json": {"nlohmann-json3-dev"},
-	"protobuf": {"libprotobuf-dev", "protobuf-compiler"}, "sdl2": {"libsdl2-dev"}, "glfw3": {"libglfw3-dev"}, "opengl": {"libgl-dev"},
-	"gl": {"libgl-dev"}, "vulkan": {"libvulkan-dev"}, "pkgconfig": {"pkg-config"}, "eigen3": {"libeigen3-dev"},
-	"opencv": {"libopencv-dev"}, "x11": {"libx11-dev"}, "gtk3": {"libgtk-3-dev"}, "gtk+-3.0": {"libgtk-3-dev"},
-	"glib-2.0": {"libglib2.0-dev"}, "postgresql": {"libpq-dev"}, "libpq": {"libpq-dev"}}
+	"boost": {"libboost-all-dev"}, "sqlite3": {"libsqlite3-dev"}, "gtest": {"libgtest-dev"}, "googletest": {"libgtest-dev"},
+	"fmt": {"libfmt-dev"}, "spdlog": {"libspdlog-dev"}, "nlohmann_json": {"nlohmann-json3-dev"},
+	"protobuf": {"libprotobuf-dev", "protobuf-compiler"}, "sdl2": {"libsdl2-dev"}, "glfw3": {"libglfw3-dev"},
+	"opengl": {"libgl-dev"}, "vulkan": {"libvulkan-dev"}, "pkgconfig": {"pkg-config"}, "eigen3": {"libeigen3-dev"},
+	"opencv": {"libopencv-dev"}, "x11": {"libx11-dev"}, "gtk3": {"libgtk-3-dev"}, "postgresql": {"libpq-dev"}}
 
 const baseCMake = "3.25" // Debian 12's
 
 func (d *detector) cpp() *Stack {
-	cmake, meson, autoconf := d.find("CMakeLists.txt"), d.find("meson.build"), d.find("configure.ac")
-	if len(cmake)+len(meson)+len(autoconf) == 0 {
+	cmake := d.find("CMakeLists.txt")
+	if len(cmake) == 0 {
 		return nil
 	}
-	s := &Stack{Kind: "cpp", Evidence: slices.Concat(cmake, meson, autoconf)}
-	pkgs := map[string]bool{"pkg-config": true}
-	if len(cmake) > 0 {
-		s.Tools = append(s.Tools, "cmake")
-		pkgs["ninja-build"] = true
-	}
-	if len(meson) > 0 {
-		s.Tools = append(s.Tools, "meson")
-		pkgs["meson"], pkgs["ninja-build"] = true, true
-	}
-	if len(autoconf) > 0 {
-		s.Tools = append(s.Tools, "autotools")
-		pkgs["autoconf"], pkgs["automake"], pkgs["libtool"] = true, true, true
-	}
-	libRe := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)find_package\s*\(\s*([A-Za-z0-9_+.-]+)`),
-		regexp.MustCompile(`dependency\s*\(\s*'([A-Za-z0-9_+.-]+)'`),
-	}
-	minRe := regexp.MustCompile(`(?i)cmake_minimum_required\s*\(\s*VERSION\s+([0-9.]+)`)
-	for _, f := range s.Evidence {
+	s := &Stack{Kind: "cpp", Evidence: cmake, Tools: []string{"cmake"}}
+	pkgs := map[string]bool{"pkg-config": true, "ninja-build": true}
+	for _, f := range cmake {
 		txt := d.f.Read(f)
-		if m := minRe.FindStringSubmatch(txt); m != nil && verNewer(majorMinor(m[1]), s.cmakeMin) {
-			s.cmakeMin = majorMinor(m[1])
+		if m := cmakeMinRe.FindStringSubmatch(txt); m != nil && verNewer(majorMinor(cleanVer(m[1])), s.cmakeMin) {
+			s.cmakeMin = majorMinor(cleanVer(m[1]))
 		}
-		for _, re := range libRe {
-			for _, m := range re.FindAllStringSubmatch(txt, -1) {
-				for _, p := range cLibs[strings.ToLower(m[1])] {
-					pkgs[p] = true
-				}
+		for _, m := range findPackageRe.FindAllStringSubmatch(txt, -1) {
+			for _, p := range cLibs[strings.ToLower(m[1])] {
+				pkgs[p] = true
 			}
 		}
 	}
-	if len(cmake) > 0 {
-		if verNewer(s.cmakeMin, baseCMake) {
-			s.Notes = append(s.Notes, "CMake "+s.cmakeMin+" or newer comes from PyPI (Debian 12 has 3.25).")
-		} else {
-			pkgs["cmake"] = true
-		}
+	if verNewer(s.cmakeMin, baseCMake) {
+		s.Notes = append(s.Notes, "CMake "+s.cmakeMin+" or newer comes from PyPI (Debian 12 has 3.25).")
+	} else {
+		pkgs["cmake"] = true
 	}
 	s.Packages = sortedKeys(pkgs)
 	s.Name = label("C/C++", "", s.Tools...)
@@ -899,44 +1039,59 @@ func (d *detector) cpp() *Stack {
 
 // qtModules: Debian packages for Qt 6 modules (CMake component or qmake QT name, lowercased).
 var qtModules = map[string][]string{
-	"qml":            {"qt6-declarative-dev", "qml6-module-qtquick", "qml6-module-qtqml-workerscript"},
-	"quick":          {"qt6-declarative-dev", "qml6-module-qtquick", "qml6-module-qtquick-window", "qml6-module-qtqml-workerscript"},
-	"quickcontrols2": {"qt6-declarative-dev", "qml6-module-qtquick-controls", "qml6-module-qtquick-templates", "qml6-module-qtquick-layouts"},
-	"quicklayouts":   {"qt6-declarative-dev", "qml6-module-qtquick-layouts"}, "quickwidgets": {"qt6-declarative-dev"},
-	"quicktest": {"qt6-declarative-dev"}, "webenginequick": {"qt6-webengine-dev", "qml6-module-qtwebengine"},
-	"webenginecore": {"qt6-webengine-dev"}, "webenginewidgets": {"qt6-webengine-dev"}, "webchannel": {"qt6-webchannel-dev"},
-	"svg": {"qt6-svg-dev"}, "svgwidgets": {"qt6-svg-dev"}, "multimedia": {"qt6-multimedia-dev"},
-	"multimediawidgets": {"qt6-multimedia-dev"}, "websockets": {"qt6-websockets-dev"},
-	"linguisttools": {"qt6-l10n-tools", "qt6-tools-dev-tools"}, "tools": {"qt6-tools-dev"}, "uitools": {"qt6-tools-dev"},
-	"designer": {"qt6-tools-dev"}, "help": {"qt6-tools-dev"}, "shadertools": {"qt6-shadertools-dev"},
-	"core5compat": {"qt6-5compat-dev"}, "charts": {"qt6-charts-dev"}, "positioning": {"qt6-positioning-dev"},
-	"serialport": {"qt6-serialport-dev"}, "waylandclient": {"qt6-wayland-dev"}, "waylandcompositor": {"qt6-wayland-dev"},
+	"qml":               {"qt6-declarative-dev", "qml6-module-qtquick", "qml6-module-qtqml-workerscript"},
+	"quick":             {"qt6-declarative-dev", "qml6-module-qtquick", "qml6-module-qtquick-window", "qml6-module-qtqml-workerscript"},
+	"quickcontrols2":    {"qt6-declarative-dev", "qml6-module-qtquick-controls", "qml6-module-qtquick-templates", "qml6-module-qtquick-layouts"},
+	"quicklayouts":      {"qt6-declarative-dev", "qml6-module-qtquick-layouts"},
+	"quickwidgets":      {"qt6-declarative-dev"},
+	"quicktest":         {"qt6-declarative-dev"},
+	"webenginequick":    {"qt6-webengine-dev", "qml6-module-qtwebengine"},
+	"webenginecore":     {"qt6-webengine-dev"},
+	"webenginewidgets":  {"qt6-webengine-dev"},
+	"webchannel":        {"qt6-webchannel-dev"},
+	"svg":               {"qt6-svg-dev"},
+	"svgwidgets":        {"qt6-svg-dev"},
+	"multimedia":        {"qt6-multimedia-dev"},
+	"multimediawidgets": {"qt6-multimedia-dev"},
+	"websockets":        {"qt6-websockets-dev"},
+	"linguisttools":     {"qt6-l10n-tools", "qt6-tools-dev-tools"},
+	"tools":             {"qt6-tools-dev"},
+	"uitools":           {"qt6-tools-dev"},
+	"designer":          {"qt6-tools-dev"},
+	"help":              {"qt6-tools-dev"},
+	"shadertools":       {"qt6-shadertools-dev"},
+	"core5compat":       {"qt6-5compat-dev"},
+	"charts":            {"qt6-charts-dev"},
+	"positioning":       {"qt6-positioning-dev"},
+	"serialport":        {"qt6-serialport-dev"},
+	"waylandclient":     {"qt6-wayland-dev"},
+	"waylandcompositor": {"qt6-wayland-dev"},
 }
 
 const baseQt = "6.4" // Debian 12's
+
+var qtFindWords = []string{"REQUIRED", "COMPONENTS", "OPTIONAL_COMPONENTS", "CONFIG", "QUIET"}
 
 func (d *detector) qt() *Stack {
 	pros := d.findExt(".pro")
 	modules := map[string]bool{}
 	s := &Stack{Kind: "qt"}
 	newer := false // than Debian's
-	findQt := regexp.MustCompile(`(?is)find_package\s*\(\s*Qt6\b([^)]*)\)`)
-	target := regexp.MustCompile(`\bQt6::([A-Za-z0-9]+)`)
 	for _, f := range d.find("CMakeLists.txt") {
 		txt := d.f.Read(f)
 		found := false
-		for _, m := range findQt.FindAllStringSubmatch(txt, -1) {
+		for _, m := range findQt6Re.FindAllStringSubmatch(txt, -1) {
 			found = true
 			for _, w := range strings.Fields(m[1]) {
 				if v := cleanVer(w); v != "" && verNewer(majorMinor(v), baseQt) && !newer {
 					newer = true
 					s.Notes = append(s.Notes, "The project asks for Qt "+v+"; Debian 12 has Qt 6.4.")
-				} else if regexp.MustCompile(`^[A-Z][A-Za-z0-9]+$`).MatchString(w) && !slices.Contains([]string{"REQUIRED", "COMPONENTS", "OPTIONAL_COMPONENTS", "CONFIG", "QUIET"}, w) {
+				} else if qtComponentRe.MatchString(w) && !slices.Contains(qtFindWords, w) {
 					modules[strings.ToLower(w)] = true
 				}
 			}
 		}
-		for _, m := range target.FindAllStringSubmatch(txt, -1) {
+		for _, m := range qt6TargetRe.FindAllStringSubmatch(txt, -1) {
 			found = true
 			modules[strings.ToLower(m[1])] = true
 		}
@@ -947,10 +1102,9 @@ func (d *detector) qt() *Stack {
 			s.Evidence = append(s.Evidence, f)
 		}
 	}
-	qtLine := regexp.MustCompile(`(?m)^\s*QT\s*[+*]?=\s*((?:[^\n\\]*\\\n)*[^\n]*)`)
 	for _, f := range pros {
 		s.Evidence = append(s.Evidence, f)
-		for _, m := range qtLine.FindAllStringSubmatch(d.f.Read(f), -1) {
+		for _, m := range qmakeQtRe.FindAllStringSubmatch(d.f.Read(f), -1) {
 			for _, w := range strings.Fields(strings.ReplaceAll(m[1], "\\", " ")) {
 				modules[strings.ToLower(w)] = true
 			}
@@ -970,7 +1124,7 @@ func (d *detector) qt() *Stack {
 		}
 	}
 	s.Packages = sortedKeys(pkgs)
-	s.Version = "6.4"
+	s.Version = baseQt
 	s.Name = label("Qt", "6", s.Tools...)
 	s.Notes = append(s.Notes, "Containers have no display: run Qt tests with QT_QPA_PLATFORM=offscreen.")
 	return s
@@ -1047,9 +1201,9 @@ func verNewer(a, b string) bool {
 var cmpRe = regexp.MustCompile(`(\^|~>|~=|~|>=|<=|>|<|===|==|=|!=)?\s*v?(\*|[xX]|[0-9]+(?:\.(?:[0-9]+|[xX*]))*)(?:[-+][0-9A-Za-z.-]+)?`)
 
 // satisfies: does version have (as precise as it's given, e.g. "24" or "3.11") fit spec?
-// Specs are npm ranges ("^20 || >=22"), PEP 440 (">=3.10,<3.13"), Poetry ("^3.10"),
-// Composer ("^8.1|^8.2") and RubyGems ("~> 3.2").
-func satisfies(spec, have string) bool {
+// dialect is npm or pep (Poetry too), where ~1.2 lets only the patch rise, or composer
+// or gem, where ~1.2 (Composer) and ~> 1.2 (RubyGems) let the last given part rise.
+func satisfies(spec, have, dialect string) bool {
 	h := parseVer(have)
 	spec = strings.ReplaceAll(strings.ReplaceAll(spec, "||", "|"), "|", "||")
 	for _, alt := range strings.Split(spec, "||") {
@@ -1058,7 +1212,11 @@ func satisfies(spec, have string) bool {
 		}
 		all := true
 		for _, m := range cmpRe.FindAllStringSubmatch(alt, -1) {
-			if !matchVer(m[1], parseVer(m[2]), h) {
+			op := m[1]
+			if op == "~" && dialect == "composer" {
+				op = "~="
+			}
+			if !matchVer(op, parseVer(m[2]), h) {
 				all = false
 				break
 			}
@@ -1096,12 +1254,12 @@ func matchVer(op string, want, have ver) bool {
 
 // pick: "" when the base image's version fits spec, else the first candidate that does.
 // ok is false when nothing fits (the base image's version is used).
-func pick(spec, base string, candidates []string) (string, bool) {
-	if satisfies(spec, base) {
+func pick(spec, base string, candidates []string, dialect string) (string, bool) {
+	if satisfies(spec, base, dialect) {
 		return "", true
 	}
 	for _, c := range candidates {
-		if satisfies(spec, c) {
+		if satisfies(spec, c, dialect) {
 			return c, true
 		}
 	}
@@ -1128,6 +1286,14 @@ func or(vals ...string) string {
 	return ""
 }
 
+// quoteShort quotes a value from a repository for a note, cut short.
+func quoteShort(s string) string {
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40]) + "…"
+	}
+	return strconv.Quote(s)
+}
+
 var safeWordRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,40}$`)
 
 func safeWord(s string) bool { return safeWordRe.MatchString(s) }
@@ -1139,6 +1305,9 @@ func tool(name, ver string) string {
 	}
 	return name + "@" + ver
 }
+
+var toolNames = map[string]string{"cmake": "CMake", "maven": "Maven", "gradle": "Gradle", "composer": "Composer",
+	"poetry": "Poetry", "pdm": "PDM", "pipenv": "Pipenv"}
 
 // label makes a chip's text: "Node 20 · pnpm 9.1.0".
 func label(name, ver string, tools ...string) string {
@@ -1152,9 +1321,6 @@ func label(name, ver string, tools ...string) string {
 	}
 	return out
 }
-
-var toolNames = map[string]string{"cmake": "CMake", "meson": "Meson", "autotools": "Autotools", "maven": "Maven",
-	"gradle": "Gradle", "composer": "Composer", "poetry": "Poetry", "pdm": "PDM", "pipenv": "Pipenv"}
 
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
@@ -1214,7 +1380,7 @@ func tomlValues(txt string) (map[string]string, []string) {
 // tomlStrings: the quoted strings in a TOML value.
 func tomlStrings(v string) []string {
 	var out []string
-	for _, m := range regexp.MustCompile(`"([^"]*)"|'([^']*)'`).FindAllStringSubmatch(v, -1) {
+	for _, m := range tomlStringRe.FindAllStringSubmatch(v, -1) {
 		out = append(out, m[1]+m[2])
 	}
 	return out

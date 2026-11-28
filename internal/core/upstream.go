@@ -52,7 +52,7 @@ func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.R
 	if err != nil {
 		return fmt.Errorf("repository %s: %w", r.Name, err)
 	}
-	if _, err := gitEnv(e.upstreamDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, cache); err != nil {
+	if _, err := gitEnvCtx(ctx, e.upstreamDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, cache); err != nil {
 		_ = os.RemoveAll(cache)
 		return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s",
 			r.Name, redactURL(r.URL), redactURL(err.Error()))
@@ -101,7 +101,7 @@ func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Re
 		return err
 	}
 	// Follow the remote's default branch if it changed.
-	if out, err := gitEnv(cache, env, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
+	if out, err := gitEnvCtx(ctx, cache, env, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			if rest, ok := strings.CutPrefix(line, "ref: "); ok {
 				if ref, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
