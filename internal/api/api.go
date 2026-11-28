@@ -309,12 +309,6 @@ func New(e *core.Engine, token string) http.Handler {
 		http.ServeContent(w, r, b.Name, time.Time{}, f) // supports Range for video seeking
 		return nil
 	})
-	// machines (local mode: just this one)
-	h("GET /api/v1/machines", func(w http.ResponseWriter, r *http.Request) error {
-		host, _ := os.Hostname()
-		writeJSON(w, 200, []map[string]any{{"id": "local", "name": host, "status": "online", "approved": true, "mode": "local"}})
-		return nil
-	})
 	h("GET /api/v1/presets", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, core.Presets)
 		return nil
