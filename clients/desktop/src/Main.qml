@@ -25,6 +25,13 @@ ApplicationWindow {
     property bool inspectorOpen: false
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
+    // start a message in the open chat (a skill's /name), ready for the user to finish and send
+    function compose(text) {
+        if (backend.threadId === "") return
+        chat.composer.text = text
+        chat.composer.cursorPosition = chat.composer.length
+        chat.composer.forceActiveFocus()
+    }
     function inspect(tab) {
         if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
@@ -63,6 +70,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened
@@ -116,6 +124,7 @@ ApplicationWindow {
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 onClose: win.closeInspector()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
+                onUseSkill: (name) => win.compose("/" + name + " ")
             }
         }
 
@@ -176,7 +185,7 @@ ApplicationWindow {
 
     ModelPicker { id: picker; objectName: "picker" }
     Settings { id: settings; objectName: "settings" }
-    ProjectDialog { id: projectDlg; objectName: "projectDlg" }
+    ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text) }
     InboxPopup { id: inbox; objectName: "inbox" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.

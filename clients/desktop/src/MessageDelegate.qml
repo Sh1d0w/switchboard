@@ -47,7 +47,7 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
-            approval: approvalC, git: gitC
+            approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC
         })[msg.kind] || systemC
     }
 
@@ -56,17 +56,19 @@ Item {
         id: userC
         Item {
             implicitHeight: bubble.height + 6
+            readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             Rectangle {
                 id: bubble
                 anchors.right: parent.right
-                width: Math.min(userText.implicitWidth + 32, parent.width * 0.82)
-                height: userText.implicitHeight + 20
+                width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, parent.width * 0.82)
+                height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
                 radius: Math.max(Ui.radius, 16)
                 color: Ui.accentSoft
                 border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                SkillChip { id: skillChip; x: 14; y: 9; name: parent.parent.skill; visible: name !== "" }
                 TextEdit {
                     id: userText
-                    x: 16; y: 10
+                    x: 16; y: skillChip.visible ? skillChip.height + 15 : 10
                     width: parent.width - 32
                     text: msg.text
                     color: Ui.strong
@@ -584,7 +586,9 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(implicitWidth, parent.width)
                 spacing: 8
+                Icon { visible: msg.meta.icon === "skill"; name: "wand-sparkles"; size: 12; color: Ui.accent }
                 Text {
+                    visible: msg.meta.icon !== "skill"
                     textFormat: Text.PlainText
                     text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩", warning: "!" })[msg.meta.icon] || "·"
                     color: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
@@ -799,6 +803,16 @@ Item {
                     answer: msg.meta.answer || ""
                 }
             }
+        }
+    }
+
+    // ---- approval: the agent wants to save a skill (SkillApproval.qml) ----
+    Component {
+        id: skillApprovalC
+        SkillApproval {
+            meta: msg.meta
+            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            status: msg.status
         }
     }
 

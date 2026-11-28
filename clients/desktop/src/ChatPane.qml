@@ -402,6 +402,7 @@ Rectangle {
                         leftPadding: 0
                         rightPadding: 0
                         Keys.onPressed: (e) => {
+                            if (skillPicker.handleKey(e)) return // "/" opens the project's skills
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                                 pane.send()
                                 e.accepted = true
@@ -459,6 +460,14 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
+    SkillPicker {
+        id: skillPicker
+        input: input
+        card: card
+        anchors.fill: parent
     }
 
     // The plan floats at the transcript's top right: beside the text when there's room,
