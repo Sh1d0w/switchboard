@@ -179,6 +179,13 @@ computer on your tailnet:
 6. **Remove** the machine while a chat runs there: it shows "removing when idle", takes no
    new chats, and disappears once its chats stop (its token stops working).
 
+## 8b2. Talking to the coordinator while helpers work
+
+Ask the main chat for something that needs a helper or two. While they work, ask it "how's it
+going?": it answers at once from their todo lists and latest steps. Then tell it something for
+a helper ("tell the tester to also cover empty input"): it says it forwarded it, and the
+helper's chat shows the message arriving mid-task and acted on.
+
 ## 8c2. Questions with choices
 
 Ask a chat: "Before you start, ask me which database to use (PostgreSQL, SQLite or in-memory),
