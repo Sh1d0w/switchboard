@@ -1,0 +1,28 @@
+<RCC>
+    <qresource prefix="/">
+        <file>qmldir</file>
+        <file>Ui.qml</file>
+        <file>Main.qml</file>
+        <file>Sidebar.qml</file>
+        <file>ChatPane.qml</file>
+        <file>MessageDelegate.qml</file>
+        <file>TodoBar.qml</file>
+        <file>ArtifactPanel.qml</file>
+        <file>ModelPicker.qml</file>
+        <file>ProviderDialog.qml</file>
+        <file>ProjectDialog.qml</file>
+        <file>InboxPopup.qml</file>
+        <file>Sheet.qml</file>
+        <file>FieldLabel.qml</file>
+        <file>CodeArea.qml</file>
+        <file>StatusLamp.qml</file>
+        <file>Chip.qml</file>
+        <file>IconButton.qml</file>
+        <file>PrimaryButton.qml</file>
+        <file>Spinner.qml</file>
+        <file>Toast.qml</file>
+        <file>Lightbox.qml</file>
+        <file>HelpOverlay.qml</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+    </qresource>
+</RCC>

@@ -1,0 +1,60 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// A modal sheet with a title, scrollable content and a footer row.
+Popup {
+    id: sheet
+    property string title: ""
+    property string subtitle: ""
+    default property alias content: body.data
+    property alias footer: foot.data
+    anchors.centerIn: Overlay.overlay
+    width: Math.min(640, (parent ? parent.width : 800) - 60)
+    height: Math.min(implicitContentHeight, (parent ? parent.height : 700) - 60)
+    modal: true
+    padding: 0
+    closePolicy: Popup.CloseOnEscape
+    Material.roundedScale: theme.radius
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 8); border.color: Ui.line }
+
+    contentItem: ColumnLayout {
+        spacing: 0
+        Column {
+            Layout.fillWidth: true
+            Layout.margins: 22
+            Layout.bottomMargin: 10
+            spacing: 4
+            Text { text: sheet.title; color: Ui.strong; font.pixelSize: Ui.fontTitle; font.weight: Font.DemiBold }
+            Text { visible: text !== ""; text: sheet.subtitle; color: Ui.muted; font.pixelSize: Ui.fontBody; width: parent.width; wrapMode: Text.Wrap }
+        }
+        ScrollView {
+            id: scroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: body.implicitHeight
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                id: body
+                width: scroll.availableWidth - 44
+                x: 22
+                spacing: 12
+            }
+        }
+        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line }
+        RowLayout {
+            id: foot
+            Layout.fillWidth: true
+            Layout.margins: 14
+            spacing: 8
+        }
+    }
+}

@@ -1,0 +1,72 @@
+#pragma once
+
+#include <QFileSystemWatcher>
+#include <QHash>
+#include <QObject>
+#include <QProcess>
+#include <QTimer>
+
+// Follows the Omarchy theme live: the accent plus the full palette from
+// colors.toml, so the app sits in the desktop's own colours, and Hyprland's
+// window rounding as `radius`.
+class Theme : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString accent READ accent NOTIFY changed)
+    Q_PROPERTY(QString accentForeground READ accentForeground NOTIFY changed)
+    Q_PROPERTY(int radius READ radius NOTIFY changed)
+    Q_PROPERTY(QString background READ background NOTIFY changed)
+    Q_PROPERTY(QString surface READ surface NOTIFY changed)
+    Q_PROPERTY(QString sunken READ sunken NOTIFY changed)
+    Q_PROPERTY(QString selection READ selection NOTIFY changed)
+    Q_PROPERTY(QString line READ line NOTIFY changed)
+    Q_PROPERTY(QString foreground READ foreground NOTIFY changed)
+    Q_PROPERTY(QString strong READ strong NOTIFY changed)
+    Q_PROPERTY(QString muted READ muted NOTIFY changed)
+    Q_PROPERTY(QString red READ red NOTIFY changed)
+    Q_PROPERTY(QString green READ green NOTIFY changed)
+    Q_PROPERTY(QString yellow READ yellow NOTIFY changed)
+    Q_PROPERTY(QString cyan READ cyan NOTIFY changed)
+    Q_PROPERTY(QString magenta READ magenta NOTIFY changed)
+
+public:
+    explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {});
+    ~Theme() override;
+
+    QString accent() const { return m_accent; }
+    QString accentForeground() const;
+    int radius() const { return m_radius; }
+    QString background() const { return color("background", "#1a1b26"); }
+    QString surface() const { return color("lighter_background", "#24283b"); }
+    QString sunken() const { return color("dark_background", "#13141c"); }
+    QString selection() const { return color("selection", "#292e42"); }
+    QString line() const { return color("muted", "#414868"); }
+    QString foreground() const { return color("foreground", "#a9b1d6"); }
+    QString strong() const { return color("bright_foreground", "#c0caf5"); }
+    QString muted() const { return color("dark_foreground", "#565f89"); }
+    QString red() const { return color("red", "#f7768e"); }
+    QString green() const { return color("green", "#9ece6a"); }
+    QString yellow() const { return color("yellow", "#e0af68"); }
+    QString cyan() const { return color("cyan", "#449dab"); }
+    QString magenta() const { return color("magenta", "#ad8ee6"); }
+
+    static QString readAccent(const QString &path);
+    static QHash<QString, QString> readPalette(const QString &path);
+
+signals:
+    void changed();
+
+private:
+    QString color(const QString &key, const QString &fallback) const { return m_palette.value(key, fallback); }
+    void reload();
+    void refreshRounding();
+
+    QString m_directory;
+    QString m_accent = "#FFD60A";
+    QHash<QString, QString> m_palette;
+    QFileSystemWatcher m_watcher;
+    QTimer m_debounce;
+    QString m_hyprctl;
+    int m_radius = 0;
+    QProcess m_roundingProcess;
+    QTimer m_roundingPoll, m_roundingTimeout;
+};

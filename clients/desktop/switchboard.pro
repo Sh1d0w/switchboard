@@ -1,0 +1,23 @@
+QT += core gui network qml quick quickcontrols2 multimedia
+
+CONFIG += c++17 release
+TARGET = switchboard
+TEMPLATE = app
+
+HEADERS += \
+    src/backend.h \
+    src/chatmodel.h \
+    src/netguard.h \
+    src/threadmodel.h \
+    src/theme.h \
+    src/translator.h
+
+SOURCES += \
+    src/main.cpp \
+    src/backend.cpp \
+    src/chatmodel.cpp \
+    src/threadmodel.cpp \
+    src/theme.cpp \
+    src/translator.cpp
+
+RESOURCES += src/resources.qrc

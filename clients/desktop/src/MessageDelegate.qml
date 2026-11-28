@@ -1,0 +1,459 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import QtMultimedia
+
+// One transcript row. Each kind has its own look; all share the column width so
+// the conversation reads as one calm column.
+Item {
+    id: msg
+    required property int index
+    required property string kind
+    required property string text
+    required property string title
+    required property string status
+    required property string detail
+    required property bool streaming
+    required property var meta
+    property real columnWidth: 720
+    signal openThread(string id)
+    signal openImage(string url)
+
+    width: ListView.view ? ListView.view.width : columnWidth
+    height: loader.item ? loader.item.implicitHeight + (kind === "tool" ? 2 : 10) : 0
+
+    readonly property real colW: Math.min(columnWidth, width - 48)
+    readonly property real colX: (width - colW) / 2
+
+    Loader {
+        id: loader
+        x: msg.colX
+        width: msg.colW
+        sourceComponent: ({
+            user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, agent: agentC,
+            system: systemC, media: mediaC, artifact: artifactC, question: questionC, error: errorC
+        })[msg.kind] || systemC
+    }
+
+    // ---- user ----
+    Component {
+        id: userC
+        Item {
+            implicitHeight: bubble.height + 6
+            Rectangle {
+                id: bubble
+                anchors.right: parent.right
+                width: Math.min(userText.implicitWidth + 28, parent.width * 0.82)
+                height: userText.implicitHeight + 18
+                radius: Math.max(Ui.radius, 8)
+                color: Ui.accentSoft
+                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                TextEdit {
+                    id: userText
+                    x: 14; y: 9
+                    width: parent.width - 28
+                    text: msg.text
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    wrapMode: Text.Wrap
+                    readOnly: true
+                    selectByMouse: true
+                    selectionColor: Ui.selection
+                }
+            }
+        }
+    }
+
+    // ---- assistant (markdown, streams with a caret) ----
+    Component {
+        id: assistantC
+        Item {
+            implicitHeight: body.implicitHeight + 8
+            TextEdit {
+                id: body
+                width: parent.width
+                text: Ui.safeMarkdown(msg.text)
+                textFormat: TextEdit.MarkdownText
+                color: Ui.text
+                font.pixelSize: Ui.fontBody + 1
+                wrapMode: Text.Wrap
+                readOnly: true
+                selectByMouse: true
+                selectionColor: Ui.selection
+                onLinkActivated: (link) => backend.openLink(link)
+            }
+            Rectangle {
+                // the caret sits after the last character, not at the widest line
+                readonly property rect end: body.positionToRectangle(body.length)
+                visible: msg.streaming
+                width: 7; height: 15; radius: 1
+                color: Ui.accent
+                x: body.x + Math.min(end.x + 3, body.width - 8)
+                y: body.y + end.y + Math.max(0, end.height - 15)
+                SequentialAnimation on opacity {
+                    running: msg.streaming; loops: Animation.Infinite
+                    NumberAnimation { to: 0.15; duration: 480 }
+                    NumberAnimation { to: 1; duration: 480 }
+                }
+            }
+        }
+    }
+
+    // ---- reasoning (collapsed by default) ----
+    Component {
+        id: reasoningC
+        Item {
+            id: rz
+            property bool open: false
+            implicitHeight: col.implicitHeight + 4
+            Column {
+                id: col
+                width: parent.width
+                spacing: 4
+                Row {
+                    spacing: 6
+                    Text { text: rz.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Text {
+                        text: msg.streaming ? qsTr("Thinking…") : qsTr("Thought")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.italic: true
+                    }
+                    Text {
+                        visible: !rz.open
+                        width: col.width - 120
+                        text: msg.text.replace(/\s+/g, " ").slice(0, 140)
+                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
+                        font.pixelSize: Ui.fontSmall; font.italic: true
+                        elide: Text.ElideRight
+                    }
+                }
+                Text {
+                    visible: rz.open
+                    width: parent.width
+                    leftPadding: 14
+                    text: msg.text
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.italic: true
+                    wrapMode: Text.Wrap
+                }
+            }
+            TapHandler { onTapped: rz.open = !rz.open }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+        }
+    }
+
+    // ---- tool call (one line, expandable) ----
+    Component {
+        id: toolC
+        Item {
+            id: tc
+            property bool open: false
+            implicitHeight: tcol.implicitHeight
+            Column {
+                id: tcol
+                width: parent.width
+                spacing: 4
+                Rectangle {
+                    width: parent.width
+                    height: 26
+                    radius: Ui.smallRadius
+                    color: tcHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        spacing: 8
+                        Item {
+                            readonly property bool busy: msg.status === "running" || msg.status === "pending" || msg.status === "in_progress"
+                            implicitWidth: 14; implicitHeight: 14
+                            Loader { anchors.centerIn: parent; active: parent.busy; sourceComponent: Spinner { size: 12 } }
+                            Text {
+                                anchors.centerIn: parent
+                                visible: !parent.busy
+                                text: msg.status === "failed" ? "✕" : "✓"
+                                color: msg.status === "failed" ? Ui.bad : Ui.ok
+                                font.pixelSize: 11
+                            }
+                        }
+                        Text {
+                            text: ({ execute: "›_", edit: "✎", read: "◱", search: "⌕", fetch: "⇣", delete: "⌫" })[msg.meta.toolKind] || "◇"
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            font.family: Ui.mono
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: msg.title.replace(/^switchboard_/, "switchboard · ").replace(/\s*\n\s*/g, " ⏎ ")
+                            color: Ui.text
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.family: Ui.mono
+                            maximumLineCount: 1
+                            elide: Text.ElideRight
+                        }
+                        Text { text: tc.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall; visible: msg.detail !== "" }
+                    }
+                    HoverHandler { id: tcHover; cursorShape: msg.detail !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler { onTapped: if (msg.detail !== "") tc.open = !tc.open }
+                }
+                Rectangle {
+                    visible: tc.open
+                    width: parent.width
+                    height: Math.min(out.implicitHeight + 16, 320)
+                    radius: Ui.smallRadius
+                    color: Ui.sidebar
+                    border.color: Ui.line
+                    clip: true
+                    Flickable {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        contentHeight: out.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        ScrollBar.vertical: ScrollBar {}
+                        TextEdit {
+                            id: out
+                            width: parent.width
+                            text: msg.detail
+                            color: Ui.text
+                            font.pixelSize: Ui.fontSmall
+                            font.family: Ui.mono
+                            wrapMode: Text.WrapAnywhere
+                            readOnly: true
+                            selectByMouse: true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- agent-to-agent message ----
+    Component {
+        id: agentC
+        Rectangle {
+            id: ac
+            property bool open: msg.text.length < 400
+            implicitHeight: acol.implicitHeight + 18
+            radius: Ui.radius
+            color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.07)
+            border.color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.35)
+            Column {
+                id: acol
+                x: 12; y: 9
+                width: parent.width - 24
+                spacing: 4
+                Row {
+                    spacing: 8
+                    Text { text: "⇄"; color: Ui.agent; font.pixelSize: Ui.fontBody }
+                    Text {
+                        text: msg.title + (msg.status === "report" ? qsTr("  · report") : "")
+                        color: Ui.agent
+                        font.pixelSize: Ui.fontSmall
+                        font.family: Ui.mono
+                    }
+                }
+                Text {
+                    width: parent.width
+                    text: Ui.safeMarkdown(msg.text)
+                    color: Ui.text
+                    font.pixelSize: Ui.fontBody
+                    wrapMode: Text.Wrap
+                    maximumLineCount: ac.open ? 10000 : 4
+                    elide: Text.ElideRight
+                    textFormat: Text.MarkdownText
+                    onLinkActivated: (link) => backend.openLink(link)
+                }
+            }
+            TapHandler { onTapped: ac.open = !ac.open }
+        }
+    }
+
+    // ---- system line ----
+    Component {
+        id: systemC
+        Item {
+            implicitHeight: srow.implicitHeight + 4
+            RowLayout {
+                id: srow
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(implicitWidth, parent.width)
+                spacing: 8
+                Text {
+                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩" })[msg.meta.icon] || "·"
+                    color: msg.meta.icon === "done" ? Ui.ok : Ui.accent
+                    font.pixelSize: Ui.fontSmall
+                }
+                Text {
+                    text: msg.title + (msg.detail ? " — " + msg.detail : "")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: msg.colW - 40
+                    font.underline: sysHover.hovered && msg.meta.thread !== undefined
+                }
+            }
+            HoverHandler { id: sysHover; cursorShape: msg.meta.thread ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            TapHandler { onTapped: if (msg.meta.thread) msg.openThread(msg.meta.thread) }
+        }
+    }
+
+    // ---- media: images inline, video with a player, anything else as a file chip ----
+    Component {
+        id: mediaC
+        Column {
+            spacing: 6
+            readonly property string url: backend.blobUrl(msg.meta.sha)
+            readonly property string mime: msg.meta.mime || ""
+            Loader {
+                active: mime.startsWith("image/")
+                visible: active
+                sourceComponent: Rectangle {
+                    width: Math.min(img.implicitWidth > 0 ? img.implicitWidth : 480, msg.colW, 640)
+                    height: img.status === Image.Ready ? width * img.implicitHeight / Math.max(1, img.implicitWidth) : 160
+                    radius: Ui.radius
+                    color: Ui.surface
+                    clip: true
+                    Image {
+                        id: img
+                        anchors.fill: parent
+                        source: url
+                        // decode big raster screenshots at display size; vectors keep their own size
+                        sourceSize.width: mime === "image/svg+xml" ? 0 : 1600
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        opacity: status === Image.Ready ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.slow } }
+                    }
+                    Spinner { anchors.centerIn: parent; running: img.status === Image.Loading }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: msg.openImage(url) }
+                }
+            }
+            Loader {
+                active: mime.startsWith("video/")
+                visible: active
+                sourceComponent: Rectangle {
+                    width: Math.min(560, msg.colW)
+                    height: width * 9 / 16
+                    radius: Ui.radius
+                    color: "black"
+                    clip: true
+                    MediaPlayer { id: player; source: url; videoOutput: vo; audioOutput: AudioOutput {} }
+                    VideoOutput { id: vo; anchors.fill: parent }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 52; height: 52; radius: 26
+                        color: Qt.rgba(0, 0, 0, 0.55)
+                        visible: player.playbackState !== MediaPlayer.PlayingState
+                        Text { anchors.centerIn: parent; text: "▶"; color: "white"; font.pixelSize: 20 }
+                    }
+                    TapHandler { onTapped: player.playbackState === MediaPlayer.PlayingState ? player.pause() : player.play() }
+                }
+            }
+            Chip {
+                visible: !mime.startsWith("image/") && !mime.startsWith("video/")
+                text: "▣ " + msg.title
+                tint: Ui.link
+                filled: true
+                clickable: true
+                onClicked: backend.openBlob(msg.meta.sha, msg.title)
+            }
+            Text {
+                visible: msg.text !== ""
+                text: msg.text
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
+                width: msg.colW
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // ---- artifact card ----
+    Component {
+        id: artifactC
+        Rectangle {
+            implicitHeight: 54
+            radius: Ui.radius
+            color: arHover.hovered ? Ui.raised : Ui.surface
+            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered ? 0.6 : 0.3)
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 12
+                Rectangle {
+                    implicitWidth: 30; implicitHeight: 30
+                    radius: Ui.smallRadius
+                    color: Ui.accentSoft
+                    Text { anchors.centerIn: parent; text: msg.meta.kind === "plan" ? "☰" : msg.meta.kind === "mermaid" ? "◇" : "▤"; color: Ui.accent; font.pixelSize: 15 }
+                }
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text { text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
+                    Text {
+                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "created" ? qsTr("new") : qsTr("updated"))
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Text { text: qsTr("Open ›"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+            }
+            HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: backend.openArtifact(msg.meta.id) }
+        }
+    }
+
+    // ---- question for the user ----
+    Component {
+        id: questionC
+        Rectangle {
+            implicitHeight: qcol.implicitHeight + 24
+            radius: Ui.radius
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.45)
+            ColumnLayout {
+                id: qcol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                Text { text: qsTr("The agent asks"); color: Ui.warn; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+                Text { Layout.fillWidth: true; text: msg.text; color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: backend.inbox.some(i => i.id === msg.meta.id)
+                    TextField {
+                        id: ans
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Your answer")
+                        Material.roundedScale: theme.radius
+                        onAccepted: if (text.trim()) backend.answer(msg.meta.id, text)
+                    }
+                    PrimaryButton { text: qsTr("Answer"); enabled: ans.text.trim() !== ""; onClicked: backend.answer(msg.meta.id, ans.text) }
+                }
+            }
+        }
+    }
+
+    // ---- error ----
+    Component {
+        id: errorC
+        Rectangle {
+            implicitHeight: et.implicitHeight + 16
+            radius: Ui.smallRadius
+            color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
+            border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
+            Text {
+                id: et
+                x: 12; y: 8
+                width: parent.width - 24
+                text: msg.text
+                color: Ui.bad
+                font.pixelSize: Ui.fontSmall + 1
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+}

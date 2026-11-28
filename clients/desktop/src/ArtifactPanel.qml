@@ -1,0 +1,157 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// An artifact opened beside the chat: read it, step through versions, edit and save.
+// Markdown and plans render natively; code, mermaid and HTML show as source in this
+// first build (HTML runs only in a sandboxed web view, which comes later).
+Rectangle {
+    id: panel
+    readonly property var a: backend.artifact
+    readonly property bool hasArtifact: a.id !== undefined
+    property bool editing: false
+    property bool saving: false
+    property string editingId: ""  // the artifact being edited
+    property int baseVersion: 0    // the version the edit started from (conflict check)
+    color: Ui.sidebar
+    clip: true
+
+    // A different artifact (or none) leaves edit mode, so its text can never be saved
+    // into another artifact.
+    onAChanged: {
+        if (editing && a.id !== editingId) {
+            editing = false
+            saving = false
+        }
+        if (!editing)
+            editor.text = a.content || ""
+    }
+
+    Connections {
+        target: backend
+        function onArtifactSaved(version) { panel.saving = false; panel.editing = false }
+        function onArtifactSaveFailed(error, latest) {
+            panel.saving = false
+            if (latest > panel.baseVersion) {
+                panel.baseVersion = latest
+                toastHint.show(qsTr("The agent saved v%1 while you were editing. Your text is kept: save again to keep yours.").arg(latest))
+            } else {
+                toastHint.show(qsTr("Not saved: %1").arg(error))
+            }
+        }
+    }
+
+    Rectangle { width: 1; height: parent.height; color: Ui.line }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 1
+        spacing: 0
+        visible: panel.hasArtifact
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 52
+            color: "transparent"
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 8
+                spacing: 6
+                Column {
+                    Layout.fillWidth: true
+                    Text { width: parent.width; text: panel.a.title || ""; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                    Text {
+                        text: qsTr("%1 · edited by %2").arg(panel.a.kind || "").arg(panel.a.author === "user" ? qsTr("you") : (panel.a.author || ""))
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall
+                    }
+                }
+                IconButton { glyph: "‹"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
+                Text { text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                IconButton { glyph: "›"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton {
+                    glyph: panel.saving ? "…" : panel.editing ? "✓" : "✎"
+                    tip: panel.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
+                    active: panel.editing
+                    onClicked: panel.toggleEdit()
+                }
+                IconButton { glyph: "✕"; tip: qsTr("Close (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
+            }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
+        }
+
+        // read view
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: !panel.editing
+            contentWidth: availableWidth
+            TextEdit {
+                width: parent.width
+                padding: 18
+                text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Ui.safeMarkdown(panel.a.content) : (panel.a.content || "")
+                textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.MarkdownText : TextEdit.PlainText
+                font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
+                font.pixelSize: Ui.fontBody
+                color: Ui.text
+                wrapMode: Text.Wrap
+                readOnly: true
+                selectByMouse: true
+                selectionColor: Ui.selection
+                onLinkActivated: (link) => backend.openLink(link)
+            }
+        }
+
+        // edit view
+        ScrollView {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: panel.editing
+            TextArea {
+                id: editor
+                padding: 18
+                font.family: Ui.mono
+                font.pixelSize: Ui.fontBody
+                color: Ui.strong
+                wrapMode: TextEdit.Wrap
+                background: Rectangle { color: Ui.bg }
+                selectionColor: Ui.selection
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 34
+            visible: panel.a.version < panel.a.latest && !panel.editing
+            color: Ui.accentSoft
+            Text { anchors.centerIn: parent; text: qsTr("Viewing an older version — newest is v%1").arg(panel.a.latest); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+            TapHandler { onTapped: backend.openArtifact(panel.a.id) }
+        }
+    }
+
+    Shortcut { sequence: "Ctrl+S"; enabled: panel.editing; onActivated: panel.toggleEdit() }
+
+    Toast { id: toastHint }
+
+    // Stays in edit mode until the server confirms the save; a failed save keeps the text.
+    function toggleEdit() {
+        if (saving)
+            return
+        if (editing) {
+            if (editor.text === (a.content || "") && baseVersion === a.version) {
+                editing = false
+                return
+            }
+            saving = true
+            backend.saveArtifact(editor.text, baseVersion)
+        } else {
+            if (a.version < a.latest) { backend.openArtifact(a.id); return }
+            editor.text = a.content || ""
+            editingId = a.id
+            baseVersion = a.version
+            editing = true
+            editor.forceActiveFocus()
+        }
+    }
+}

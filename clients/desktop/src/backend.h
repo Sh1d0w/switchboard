@@ -1,0 +1,149 @@
+#pragma once
+
+#include <QJSValue>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QPointer>
+#include <QTimer>
+#include <QUrl>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+
+#include "chatmodel.h"
+#include "threadmodel.h"
+
+class QNetworkReply;
+class QJSEngine;
+
+// The app's connection to switchboardd: REST for commands, one SSE stream per open
+// project for live events. Holds the state the window shows; QML only lays it out.
+class Backend : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(QVariantList projects READ projects NOTIFY projectsChanged)
+    Q_PROPERTY(QString projectId READ projectId NOTIFY projectChanged)
+    Q_PROPERTY(QVariantMap project READ project NOTIFY projectChanged)
+    Q_PROPERTY(QVariantList threads READ threads NOTIFY threadsChanged)
+    Q_PROPERTY(ThreadModel *threadModel READ threadModel CONSTANT)
+    Q_PROPERTY(QString threadId READ threadId NOTIFY threadSelected)
+    Q_PROPERTY(QVariantMap thread READ thread NOTIFY threadChanged)
+    Q_PROPERTY(QVariantList todos READ todos NOTIFY todosChanged)
+    Q_PROPERTY(QVariantList models READ models NOTIFY modelsChanged)
+    Q_PROPERTY(QVariantList providers READ providers NOTIFY modelsChanged)
+    Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
+    Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
+    Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
+    Q_PROPERTY(QString buildLog READ buildLog NOTIFY buildLogChanged)
+    Q_PROPERTY(ChatModel *chat READ chat CONSTANT)
+
+public:
+    explicit Backend(const QString &baseUrl, const QString &tokenFile, QObject *parent = nullptr);
+
+    bool connected() const { return m_connected; }
+    QString error() const { return m_error; }
+    QVariantList projects() const { return m_projects; }
+    QString projectId() const { return m_projectId; }
+    QVariantMap project() const { return m_project; }
+    QVariantList threads() const { return m_threadModel.rows(); }
+    ThreadModel *threadModel() { return &m_threadModel; }
+    QString threadId() const { return m_threadId; }
+    QVariantMap thread() const { return m_threads.value(m_threadId).toMap(); }
+    QVariantList todos() const { return m_todos; }
+    QVariantList models() const { return m_models; }
+    QVariantList providers() const { return m_providers; }
+    QVariantList inbox() const { return m_inbox; }
+    QVariantList artifacts() const { return m_artifacts; }
+    QVariantMap artifact() const { return m_artifact; }
+    QString buildLog() const { return m_buildLog; }
+    ChatModel *chat() { return &m_chat; }
+    QUrl origin() const { return QUrl(m_base); }
+    QByteArray token();
+    void setEngine(QJSEngine *engine) { m_engine = engine; }
+
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void reloadProject() { loadProject(); }
+    Q_INVOKABLE void selectProject(const QString &id);
+    Q_INVOKABLE void selectThread(const QString &id);
+    Q_INVOKABLE void sendMessage(const QString &text);
+    Q_INVOKABLE void newChat(const QString &kind, const QString &text);
+    Q_INVOKABLE void stop(bool tree);
+    Q_INVOKABLE void setModel(const QString &modelId);
+    Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0);
+    Q_INVOKABLE void closeArtifact();
+    Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
+    Q_INVOKABLE QString blobUrl(const QString &sha) const;
+    Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
+    Q_INVOKABLE bool openLink(const QString &url);
+    Q_INVOKABLE QString modelLabel(const QString &modelId) const;
+    Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
+    // Generic call for dialogs: callback(error, data).
+    Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+
+signals:
+    void connectedChanged();
+    void errorChanged();
+    void projectsChanged();
+    void projectChanged();
+    void threadsChanged();
+    void threadSelected(); // a different chat was opened
+    void threadChanged();  // the open chat's data changed (status, model)
+    void todosChanged();
+    void modelsChanged();
+    void inboxChanged();
+    void artifactsChanged();
+    void artifactChanged();
+    void artifactSaved(int version);
+    void artifactSaveFailed(const QString &error, int latestVersion);
+    void messageFailed(const QString &text, const QString &error);
+    void buildLogChanged();
+    void toast(const QString &message);
+
+private:
+    using Callback = std::function<void(const QString &error, const QVariant &data)>;
+    void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
+    void setError(const QString &e);
+    void setConnected(bool c);
+    void openStream();
+    void closeStream();
+    void onStreamData();
+    void handleEvent(const QVariantMap &ev);
+    void loadThreads();
+    void scheduleTree();
+    void rebuildTree();
+    void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
+    void loadModels();
+    void loadInbox();
+    void loadArtifacts();
+    void loadProject();
+    bool readToken();
+
+    QNetworkAccessManager m_net;
+    QString m_base, m_tokenFile, m_token;
+    bool m_connected = false;
+    QString m_error;
+    QVariantList m_projects;
+    QString m_projectId;
+    QVariantMap m_project;
+    QVariantMap m_threads; // id -> thread map
+    ThreadModel m_threadModel;
+    QTimer m_treeTimer;
+    QString m_threadId;
+    QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts;
+    QVariantMap m_artifact;
+    QString m_buildLog;
+    QTimer m_buildLogTimer;
+    ChatModel m_chat;
+    bool m_historyLoading = false;
+    QVariantList m_historyBuffer; // live events for the open chat while its history loads
+
+    QPointer<QNetworkReply> m_stream;
+    QByteArray m_streamBuf;
+    qint64 m_lastEventId = 0;
+    int m_streamGeneration = 0;
+    QTimer m_reconnect;
+    int m_historyGeneration = 0;
+    QJSEngine *m_engine = nullptr;
+};

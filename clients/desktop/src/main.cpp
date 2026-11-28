@@ -1,0 +1,61 @@
+// switchboard — the desktop app for Switchboard: chat with agents on any model,
+// watch the orchestrator and its helpers, and keep project memory and artifacts.
+
+#include <QDir>
+#include <QGuiApplication>
+#include <QIcon>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+#include <QUrl>
+
+#include "backend.h"
+#include "chatmodel.h"
+#include "netguard.h"
+#include "theme.h"
+#include "translator.h"
+
+int main(int argc, char *argv[]) {
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("switchboard");
+    app.setApplicationVersion("0.1.0");
+
+    // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)
+    // and the launcher pick up the installed icon.
+    app.setDesktopFileName("switchboard");
+    app.setWindowIcon(QIcon::fromTheme("switchboard"));
+
+    QQuickStyle::setStyle("Material");
+
+    // Installed before anything is translated, and every qsTr() binding is
+    // re-evaluated when the Omarchy language changes.
+    Translator translator;
+    app.installTranslator(&translator);
+
+    Theme theme;
+
+    const QString dataDir = qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share") + "/switchboard";
+    Backend backend(qEnvironmentVariable("SB_ADDR", "http://127.0.0.1:7777"),
+                    qEnvironmentVariable("SB_TOKEN_FILE", dataDir + "/token"));
+
+    qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
+    qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
+
+    // All QML network access (images, markdown resources) may reach only the daemon.
+    // Declared before the engine so it outlives it.
+    GuardedNetworkFactory netFactory(backend.origin(), [&backend] { return backend.token(); });
+    QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&netFactory);
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    engine.rootContext()->setContextProperty("translator", &translator);
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("backend", &backend);
+    // Backend::request() hands JSON to QML callbacks through this engine.
+    backend.setEngine(&engine);
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    backend.refresh();
+
+    return app.exec();
+}

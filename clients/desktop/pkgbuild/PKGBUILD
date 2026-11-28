@@ -1,0 +1,23 @@
+pkgname=switchboard
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Desktop app for Switchboard: agents on any model, in containers on your machines'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-multimedia' 'qt6-wayland')
+makedepends=('gcc' 'make')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/switchboard "$pkgdir/usr/bin/switchboard"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$startdir/switchboard.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/switchboard.svg"
+  install -Dm644 "$startdir/switchboard.desktop" "$pkgdir/usr/share/applications/switchboard.desktop"
+}
