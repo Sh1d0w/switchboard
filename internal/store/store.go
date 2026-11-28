@@ -105,6 +105,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE providers ADD COLUMN kind TEXT NOT NULL DEFAULT 'openai-compatible'`, ""},
 	{`ALTER TABLE projects ADD COLUMN permission TEXT NOT NULL DEFAULT 'auto'`, ""},
 	{`ALTER TABLE schedules ADD COLUMN since INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE devices ADD COLUMN admin INTEGER NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE projects ADD COLUMN machine_labels TEXT NOT NULL DEFAULT '[]'`, ""},
 	{`ALTER TABLE projects ADD COLUMN fallback_model TEXT NOT NULL DEFAULT ''`, ""},
@@ -811,10 +812,12 @@ func (s *Store) DeleteSchedule(id string) error {
 // ---------- devices ----------
 
 // A device is a desktop or phone allowed to use this server with its own token. Only the
-// token's hash is stored; the token is shown once, when the device is added.
+// token's hash is stored; the token is shown once, when the device is added. An admin device
+// (the app the server was set up from) may also manage the server: devices and machines.
 type Device struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
+	Admin    bool   `json:"admin"`
 	Created  int64  `json:"created"`
 	LastSeen int64  `json:"last_seen"`
 }
@@ -824,7 +827,10 @@ func tokenHash(token string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (s *Store) CreateDevice(name string) (*Device, string, error) {
+// CreateDevice adds a device and returns its token. With replace, the device's earlier
+// tokens (devices of the same name) stop working: setting the server up again from the same
+// computer leaves one token for it.
+func (s *Store) CreateDevice(name string, admin, replace bool) (*Device, string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return nil, "", err
@@ -832,15 +838,27 @@ func (s *Store) CreateDevice(name string) (*Device, string, error) {
 	token := "sbd_" + hex.EncodeToString(b)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	d := &Device{ID: NewID("dv_"), Name: name, Created: now()}
-	_, err := s.db.Exec(`INSERT INTO devices(id,name,token_hash,created) VALUES(?,?,?,?)`, d.ID, d.Name, tokenHash(token), d.Created)
-	return d, token, err
+	d := &Device{ID: NewID("dv_"), Name: name, Admin: admin, Created: now()}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	if replace {
+		if _, err := tx.Exec(`DELETE FROM devices WHERE name=?`, name); err != nil {
+			return nil, "", err
+		}
+	}
+	if _, err := tx.Exec(`INSERT INTO devices(id,name,admin,token_hash,created) VALUES(?,?,?,?,?)`, d.ID, d.Name, d.Admin, tokenHash(token), d.Created); err != nil {
+		return nil, "", err
+	}
+	return d, token, tx.Commit()
 }
 
 // DeviceByToken finds the device a token belongs to (ErrNotFound for none).
 func (s *Store) DeviceByToken(token string) (*Device, error) {
 	var d Device
-	err := s.db.QueryRow(`SELECT id,name,created,last_seen FROM devices WHERE token_hash=?`, tokenHash(token)).Scan(&d.ID, &d.Name, &d.Created, &d.LastSeen)
+	err := s.db.QueryRow(`SELECT id,name,admin,created,last_seen FROM devices WHERE token_hash=?`, tokenHash(token)).Scan(&d.ID, &d.Name, &d.Admin, &d.Created, &d.LastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -848,7 +866,7 @@ func (s *Store) DeviceByToken(token string) (*Device, error) {
 }
 
 func (s *Store) Devices() ([]Device, error) {
-	rows, err := s.db.Query(`SELECT id,name,created,last_seen FROM devices ORDER BY created`)
+	rows, err := s.db.Query(`SELECT id,name,admin,created,last_seen FROM devices ORDER BY created`)
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +874,7 @@ func (s *Store) Devices() ([]Device, error) {
 	out := []Device{}
 	for rows.Next() {
 		var d Device
-		if err := rows.Scan(&d.ID, &d.Name, &d.Created, &d.LastSeen); err != nil {
+		if err := rows.Scan(&d.ID, &d.Name, &d.Admin, &d.Created, &d.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, d)

@@ -63,7 +63,9 @@ func New(e *core.Engine, token, base string) http.Handler {
 			return errOwnerOnly
 		}
 		var req struct {
-			Name string `json:"name"`
+			Name    string `json:"name"`
+			Admin   bool   `json:"admin"`   // may manage the server too
+			Replace bool   `json:"replace"` // the device's earlier tokens stop working
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -72,7 +74,7 @@ func New(e *core.Engine, token, base string) http.Handler {
 		if req.Name == "" || len(req.Name) > 60 {
 			return fmt.Errorf("give the device a name (up to 60 characters)")
 		}
-		d, token, err := a.st.CreateDevice(req.Name)
+		d, token, err := a.st.CreateDevice(req.Name, req.Admin, req.Replace)
 		if err != nil {
 			return err
 		}
@@ -663,7 +665,8 @@ func (a *API) connectRoutes(mux *http.ServeMux) {
 type ownerKey struct{}
 
 // auth accepts this machine's own token (the owner) or a paired device's token. Devices can
-// do everything except manage devices, so a lost phone can't mint more access.
+// do everything except manage the server (devices, machines), so a lost phone can't mint more
+// access; an admin device (the app the server was set up from) counts as the owner.
 func (a *API) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Header only: tokens in URLs end up in logs, history and other apps.
@@ -676,6 +679,7 @@ func (a *API) auth(next http.Handler) http.Handler {
 				return
 			}
 			a.seen(d)
+			owner = d.Admin
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ownerKey{}, owner)))
 	})
@@ -707,7 +711,7 @@ func reposAllowed(r *http.Request, req projectReq) error {
 
 func isOwner(r *http.Request) bool { v, _ := r.Context().Value(ownerKey{}).(bool); return v }
 
-var errOwnerOnly = errors.New("only the server's own token can manage devices (use sbctl on the server)")
+var errOwnerOnly = errors.New("only the app the server was set up from can manage it (or sbctl on the server)")
 
 // ---------- handlers ----------
 

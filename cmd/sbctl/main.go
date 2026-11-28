@@ -31,7 +31,7 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
-  sbctl device add <name> [--json] | list | rm <id>  other desktops and phones (on the server)
+  sbctl device add <name> [--admin] [--replace] [--json] | list | rm <id>  desktops and phones (on the server)
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
@@ -392,8 +392,10 @@ func deviceCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("device add", flag.ExitOnError)
 		asJSON := fs.Bool("json", false, "print the device, token and address as JSON")
+		admin := fs.Bool("admin", false, "let it manage the server too (devices, machines)")
+		replace := fs.Bool("replace", false, "revoke the device's earlier tokens (devices of the same name)")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "device add <name> [--json]"); err != nil {
+		if err := need(pos, 1, "device add <name> [--admin] [--replace] [--json]"); err != nil {
 			return err
 		}
 		var r struct {
@@ -401,7 +403,7 @@ func deviceCmd(args []string) error {
 			Token  string         `json:"token"`
 			URL    string         `json:"url"`
 		}
-		if err := call("POST", "/devices", map[string]string{"name": strings.Join(pos, " ")}, &r); err != nil {
+		if err := call("POST", "/devices", map[string]any{"name": strings.Join(pos, " "), "admin": *admin, "replace": *replace}, &r); err != nil {
 			return err
 		}
 		if *asJSON {
@@ -422,7 +424,11 @@ func deviceCmd(args []string) error {
 			if ms, _ := d["last_seen"].(float64); ms > 0 {
 				seen = time.UnixMilli(int64(ms)).Format("2006-01-02 15:04")
 			}
-			fmt.Printf("%-16v %-24v last used %s\n", d["id"], d["name"], seen)
+			role := ""
+			if a, _ := d["admin"].(bool); a {
+				role = "admin"
+			}
+			fmt.Printf("%-16v %-24v %-6s last used %s\n", d["id"], d["name"], role, seen)
 		}
 		return nil
 	case "rm":
