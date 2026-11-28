@@ -442,6 +442,15 @@ Item {
                             elide: Text.ElideRight
                         }
                     }
+                    Chip { // it was given the user's permission with its task
+                        visible: !!msg.meta.grant
+                        text: qsTr("%1 allowed").arg(msg.meta.grant || "")
+                        icon: "git-branch"
+                        tint: Ui.warn
+                        tip: qsTr("Your message allowed this, so it happens without asking (on this helper's own branch only)")
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 4
+                    }
                     AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
                 }
                 Text { // the task, briefly
@@ -608,11 +617,13 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: Math.min(implicitWidth, parent.width)
                 spacing: 8
-                Text {
-                    textFormat: Text.PlainText
-                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩", warning: "!" })[msg.meta.icon] || "·"
-                    color: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
-                    font.pixelSize: Ui.fontSmall
+                Item { // the line's icon, or a small dot
+                    implicitWidth: 13; implicitHeight: 13
+                    readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
+                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split" })[msg.meta.icon] || ""
+                    readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
+                    Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
+                    Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }
                 }
                 Text {
                     textFormat: Text.PlainText
@@ -775,6 +786,7 @@ Item {
         Rectangle {
             implicitHeight: 54
             radius: Ui.radius
+            opacity: msg.status === "deleted" ? 0.55 : 1
             color: arHover.hovered ? Ui.raised : Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered ? 0.6 : 0.3)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -795,7 +807,7 @@ Item {
                     Text { textFormat: Text.PlainText; text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
                     Text {
                         textFormat: Text.PlainText
-                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "created" ? qsTr("new") : qsTr("updated"))
+                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "deleted" ? qsTr("deleted") : msg.status === "created" ? qsTr("new") : qsTr("updated"))
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }

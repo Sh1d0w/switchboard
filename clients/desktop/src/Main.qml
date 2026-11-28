@@ -63,9 +63,12 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened
+    // (also while one animates in or out)
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -89,6 +92,10 @@ ApplicationWindow {
 
         RowLayout {
             anchors.fill: parent
+            // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
+            // pointer handlers under an accepted press a passive grab, and empty popup areas
+            // accept nothing): nothing here acts while a popup shows.
+            enabled: !win.popupShown
             spacing: 0
             Sidebar {
                 Layout.preferredWidth: 264
@@ -110,6 +117,7 @@ ApplicationWindow {
             }
             Inspector {
                 id: inspector
+                onBrowseArtifacts: artifactsBrowser.open()
                 Layout.fillHeight: true
                 Layout.preferredWidth: win.inspectorOpen ? Math.min(560, win.width * 0.4) : 0
                 visible: Layout.preferredWidth > 1
@@ -178,6 +186,7 @@ ApplicationWindow {
     Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg" }
     InboxPopup { id: inbox; objectName: "inbox" }
+    ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

@@ -162,7 +162,8 @@ public:
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
-    Q_INVOKABLE void openArtifact(const QString &id, int version = 0);
+    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
     Q_INVOKABLE void closeArtifact();
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
@@ -170,7 +171,11 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // Web and mail links open in the browser; artifact:<id> links (what agents write for an
+    // artifact) open it in the side panel.
     Q_INVOKABLE bool openLink(const QString &url);
+    // the artifact id an artifact: link names, "" when it isn't one
+    static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
@@ -225,6 +230,9 @@ signals:
 private:
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
+    // the same, with the HTTP status (0 when the server wasn't reached)
+    using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
+    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
