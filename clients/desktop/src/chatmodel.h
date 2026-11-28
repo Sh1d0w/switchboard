@@ -61,7 +61,7 @@ public:
 
     // What a tool call does, in words ("Searching the code"), and what it acts on.
     static QString stage(const QString &kind, const QString &title);
-    static QString subject(const QString &kind, const QString &title);
+    static QString subject(const QString &kind, const QString &title, const QString &input = QString());
 
 signals:
     void countChanged();
