@@ -33,10 +33,10 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		e.st.EndGrant(t.ID)
 		// its container started: the workspace is in use again (a Done request still waits)
 		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
-			_ = e.st.ResetThreadDisk(t.ID)
-			if t.DoneBy != "" {
-				t.DoneBy = ""
-				e.Emit(t.ProjectID, t.ID, "thread", t, false)
+			if e.st.ResetThreadDisk(t.ID) == nil {
+				if x, err := e.st.Thread(t.ID); err == nil {
+					e.Emit(x.ProjectID, x.ID, "thread", x, false)
+				}
 			}
 		}
 		if t.Status == "starting" {

@@ -607,7 +607,7 @@ type Thread struct {
 	Archived  bool   `json:"archived"`
 	MachineID string `json:"machine_id"` // where its container runs (or last ran)
 	DoneBy    string `json:"done_by"`    // marked done (and its disk freed) by "user" or an agent's chat id; "" when not
-	Disk      string `json:"-"`          // an archived chat's disk: "", "done:<by>"/"discard:<by>" (Done waits for its turn), "kept", "freed"
+	Disk      string `json:"disk"`       // an archived chat's disk: "", "done:<by>"/"discard:<by>" (Done waits for its turn), "kept", "freed"
 	Pending   int    `json:"pending"`    // undelivered mailbox messages (filled by the API, not stored)
 }
 

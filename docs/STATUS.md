@@ -241,8 +241,14 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   turn, once its branch is published, and nothing is freed that changed while it was being
   checked. The user can choose to discard unsaved work (`?discard=1`). A message brings it
   back.
-- **Deleted** (an archived chat's ×, or `sbctl rm`): the chat and its helpers with all of
-  that plus their branches, transcripts, artifacts and the attachments nothing else uses.
+- **Deleted** (a chat's trash button, "Delete archived…" for a project's archive with
+  `POST /api/v1/projects/{id}/archive/delete`, or `sbctl rm`): the chat and its helpers with
+  all of that plus their branches, transcripts, artifacts and the attachments and images
+  nothing else uses (in messages, media, artifacts and uploads).
+- **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
+  archived chats are deleted this many days after they were archived or last active. Only
+  chats whose workspace was checked and freed go; one holding unsaved work stays and says
+  so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.

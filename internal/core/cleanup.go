@@ -35,8 +35,11 @@ import (
 //     at (its machine is offline), unless the user chose to discard it. A chat in a turn is
 //     freed only once the turn ended and its branch was published. Nothing is freed that
 //     changed while it was being looked at. A message brings it back like any archived chat.
-//   - deleted: all of it, with its helpers: also the branch, transcript, artifacts and the
-//     attachments nothing else refers to.
+//   - deleted (one chat, archived chats in bulk, or on their own after the retention
+//     setting's days in the archive: retention.go): all of it, with its helpers: also the
+//     branch, transcript, artifacts it made and the attachments and images (in messages,
+//     media, artifacts, uploads) nothing else refers to. The retention setting only takes
+//     archived chats whose disk was checked and freed, never one holding unsaved work.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
 //     build files, here and on every machine.
 //
@@ -114,6 +117,7 @@ func (e *Engine) sweepFinished() {
 				e.reclaimIfFinished(threads[i].ID)
 			}
 		}
+		e.applyRetention() // archived chats past the retention setting
 	}()
 }
 
@@ -147,7 +151,10 @@ func (e *Engine) reclaimIfFinished(id string) {
 	home := e.homeMachine(t)
 	remote := home != "" && home != store.LocalMachine && t.Disk != diskFreed
 	if !exists(e.threadDir(id)) && e.liveRuntime(id) == nil && !remote {
-		return // nothing left to free
+		if t.Disk == "" { // nothing left to free (it never ran, or was freed before disk states)
+			e.setDisk(t.ID, diskFreed)
+		}
+		return
 	}
 	mark := e.turnMark(id)
 	work, err := e.unsaved(ctx, t)
@@ -162,7 +169,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	}
 	disk := t.Disk
 	if _, ok := e.freeIfUnchanged(id, mark, func(x *store.Thread) bool { return finished(x) && x.Disk == disk }); ok {
-		_, _ = e.st.SetThreadDisk(id, diskFreed)
+		e.setDisk(id, diskFreed)
 		reclaimed = true
 	}
 }
@@ -174,23 +181,57 @@ func finished(t *store.Thread) bool {
 
 // DeleteChat deletes a chat and its helpers, with everything they made.
 func (e *Engine) DeleteChat(id string) error {
-	t, err := e.st.Thread(id)
-	if err != nil {
-		return err
-	}
+	_, _, err := e.deleteTree(id, nil)
+	return err
+}
+
+// subtree is a chat and all its helpers (theirs too), the chat first.
+func (e *Engine) subtree(t *store.Thread) ([]*store.Thread, error) {
 	all := []*store.Thread{t}
-	for i := 0; i < len(all); i++ { // the whole tree
+	for i := 0; i < len(all); i++ {
 		kids, err := e.st.Children(all[i].ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for k := range kids {
 			all = append(all, &kids[k])
 		}
 	}
+	return all, nil
+}
+
+// deleteTree deletes a chat and its helpers, and returns their ids. guard, when given, looks
+// at all of them once more, read again under their start locks just before anything goes
+// (what was decided earlier may no longer hold): a reason not to skips the deletion.
+func (e *Engine) deleteTree(id string, guard func(all []*store.Thread) string) (deleted []string, skipped string, err error) {
+	t, err := e.st.Thread(id)
+	if err != nil {
+		return nil, "", err
+	}
+	all, err := e.subtree(t)
+	if err != nil {
+		return nil, "", err
+	}
 	ids := make([]string, len(all))
 	unlock := e.lockStarts(all) // nothing starts them again meanwhile
 	defer unlock()
+	if guard != nil {
+		fresh := make([]*store.Thread, 0, len(all))
+		for _, c := range all {
+			if x, err := e.st.Thread(c.ID); err == nil {
+				fresh = append(fresh, x)
+			}
+		}
+		if len(fresh) == 0 || fresh[0].ID != id {
+			return nil, "it's gone", nil
+		}
+		if why := guard(fresh); why != "" {
+			return nil, why, nil
+		}
+		all = fresh
+		ids = ids[:len(all)]
+		t = all[0]
+	}
 	for i, c := range all {
 		_ = e.Stop(c.ID, false)
 		e.reclaim(c)
@@ -202,16 +243,18 @@ func (e *Engine) DeleteChat(id string) error {
 	}
 	blobs, err := e.st.DeleteThreads(ids)
 	if err != nil {
-		return err
+		return nil, "", err
 	}
 	e.removeBlobs(blobs)
 	// helpers started while this was under way (their parent row is gone now) go too
 	for _, c := range all {
 		if kids, err := e.st.Children(c.ID); err == nil {
 			for _, k := range kids {
-				if err := e.DeleteChat(k.ID); err != nil {
+				more, _, err := e.deleteTree(k.ID, nil)
+				if err != nil {
 					log.Printf("deleting chat %s: %v", k.ID, err)
 				}
+				ids = append(ids, more...)
 			}
 		}
 	}
@@ -219,7 +262,7 @@ func (e *Engine) DeleteChat(id string) error {
 		e.locks.Delete("fallback:" + c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
-	return nil
+	return ids, "", nil
 }
 
 // DeleteChatLogged and DeleteProjectLogged delete in the background, logging failures.
