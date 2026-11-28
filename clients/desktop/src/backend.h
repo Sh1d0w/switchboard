@@ -36,6 +36,11 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
     Q_PROPERTY(QString buildLog READ buildLog NOTIFY buildLogChanged)
+    Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
+    // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
+    Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
+    // Why the project's main chat can't open (e.g. no default model), or empty.
+    Q_PROPERTY(QString mainError READ mainError NOTIFY mainErrorChanged)
     Q_PROPERTY(ChatModel *chat READ chat CONSTANT)
 
 public:
@@ -57,17 +62,23 @@ public:
     QVariantList artifacts() const { return m_artifacts; }
     QVariantMap artifact() const { return m_artifact; }
     QString buildLog() const { return m_buildLog; }
+    QVariantList connections() const { return m_connections; }
+    QString activity() const { return m_activity; }
+    QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
     QUrl origin() const { return QUrl(m_base); }
     QByteArray token();
     void setEngine(QJSEngine *engine) { m_engine = engine; }
 
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE void loadConnections();
+    // Opens the browser to create and install the Switchboard GitHub App.
+    Q_INVOKABLE void connectGitHub();
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
     Q_INVOKABLE void sendMessage(const QString &text);
-    Q_INVOKABLE void newChat(const QString &kind, const QString &text);
+    Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
@@ -102,6 +113,9 @@ signals:
     void artifactSaveFailed(const QString &error, int latestVersion);
     void messageFailed(const QString &text, const QString &error);
     void buildLogChanged();
+    void connectionsChanged();
+    void activityChanged();
+    void mainErrorChanged();
     void toast(const QString &message);
 
 private:
@@ -137,6 +151,11 @@ private:
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts;
     QVariantMap m_artifact;
+    QVariantList m_connections;
+    QString m_activity;
+    QString m_mainError;
+    QString m_mainId; // the project's main chat (root of the sidebar tree)
+    void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
     QString m_buildLog;
     QTimer m_buildLogTimer;
     ChatModel m_chat;

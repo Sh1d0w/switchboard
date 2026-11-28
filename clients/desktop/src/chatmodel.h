@@ -15,7 +15,7 @@ class ChatModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { KindRole = Qt::UserRole + 1, TextRole, TitleRole, StatusRole, DetailRole, StreamingRole, TimeRole, MetaRole };
+    enum Role { KindRole = Qt::UserRole + 1, TextRole, TitleRole, StatusRole, DetailRole, StreamingRole, TimeRole, MetaRole, FreshRole };
 
     struct Item {
         QString kind;   // user | assistant | reasoning | tool | agent | system | media | artifact | question | error
@@ -25,6 +25,7 @@ public:
         QString status;
         QString detail;
         bool streaming = false;
+        qint64 arrived = 0; // ms since epoch when it arrived live; 0 = loaded from history
         qint64 ts = 0;
         QVariantMap meta;
     };

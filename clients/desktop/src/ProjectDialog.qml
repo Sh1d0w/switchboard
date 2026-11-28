@@ -25,7 +25,7 @@ Sheet {
         repoRows.clear()
         const src = edit ? backend.project : {}
         name.text = src.name || ""
-        for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "" })
+        for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "", conn: r.conn || "" })
         bootstrap.text = src.bootstrap || ""
         hook.text = src.start_hook || ""
         env.text = Object.entries(src.env || {}).map(([k, v]) => k + "=" + v).join("\n")
@@ -50,7 +50,7 @@ Sheet {
         for (let i = 0; i < repoRows.count; i++) {
             const r = repoRows.get(i)
             if (r.rname.trim() || r.url.trim())
-                repos.push({ name: r.rname.trim() || r.url.trim().split("/").pop().replace(/\.git$/, ""), url: r.url.trim() })
+                repos.push({ name: r.rname.trim() || r.url.trim().split("/").pop().replace(/\.git$/, ""), url: r.url.trim(), conn: r.conn })
         }
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
         return {
@@ -80,23 +80,51 @@ Sheet {
     FieldLabel { text: qsTr("REPOSITORIES") }
     Text {
         Layout.fillWidth: true
-        text: qsTr("Cloned under /work/<name> in every chat. A git URL or a local path; cloned with your own git credentials on this machine, never inside containers. Leave empty for a fresh repository.")
+        text: qsTr("Each chat gets its own copy under /work/<name>, on its own branch. Leave empty for a fresh repository.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
     Repeater {
         model: repoRows
-        delegate: RowLayout {
+        delegate: Rectangle {
             required property int index
             required property string rname
             required property string url
+            required property string conn
+            readonly property var connection: backend.connections.find(c => c.id === conn)
             Layout.fillWidth: true
-            spacing: 8
-            TextField { Layout.preferredWidth: 140; text: rname; placeholderText: qsTr("name"); onTextEdited: repoRows.setProperty(index, "rname", text); Material.roundedScale: theme.radius }
-            TextField { Layout.fillWidth: true; text: url; placeholderText: "git@github.com:me/api.git"; onTextEdited: repoRows.setProperty(index, "url", text); Material.roundedScale: theme.radius }
-            IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
+            implicitHeight: 48
+            radius: Math.max(Ui.radius, 10)
+            color: Ui.surface
+            border.color: Ui.line
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 6
+                spacing: 10
+                Rectangle {
+                    implicitWidth: 26; implicitHeight: 26; radius: 7
+                    color: !connection ? Ui.selection : connection.kind === "github" ? "#24292f" : "#fc6d26"
+                    Text { anchors.centerIn: parent; text: !connection ? "⎇" : connection.kind === "github" ? "GH" : "GL"; color: "white"; font.pixelSize: 10; font.bold: true }
+                }
+                Column {
+                    Layout.fillWidth: true
+                    Text { text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text { width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
+                }
+                IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
+            }
         }
     }
-    PrimaryButton { text: qsTr("+ Add repository"); quiet: true; onClicked: repoRows.append({ rname: "", url: "" }) }
+    PrimaryButton { text: qsTr("＋ Add repository"); quiet: true; onClicked: repoPicker.open() }
+    RepoPicker {
+        id: repoPicker
+        onPicked: (name, url, conn) => {
+            let n = name, i = 2
+            const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }
+            while (taken()) n = name + "-" + i++
+            repoRows.append({ rname: n, url: url, conn: conn })
+        }
+    }
 
     FieldLabel { text: qsTr("BOOTSTRAP SCRIPT") }
     Text {

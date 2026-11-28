@@ -34,15 +34,15 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== ""; onActivated: picker.open() }
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: backend.newChat("chat", "") }
-    Shortcut { sequence: "Ctrl+Shift+N"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: backend.newChat("orchestrator", "") }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; onActivated: projectDlg.openFor(false) }
+    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
     Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
     Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: projectDlg.openFor(true) }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
-    readonly property bool popupOpen: picker.opened || providers.opened || projectDlg.opened || inbox.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -68,11 +68,10 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
             Sidebar {
-                Layout.preferredWidth: 268
+                Layout.preferredWidth: 264
                 Layout.fillHeight: true
                 onNewProject: projectDlg.openFor(false)
-                onEditProject: projectDlg.openFor(true)
-                onOpenProviders: providers.open()
+                onOpenSettings: settings.openTab(0)
                 onOpenInbox: inbox.open()
             }
             ChatPane {
@@ -81,6 +80,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 onPickModel: picker.open()
                 onOpenImage: (url) => lightbox.show(url)
+                onEditProject: projectDlg.openFor(true)
             }
             ArtifactPanel {
                 Layout.fillHeight: true
@@ -126,7 +126,7 @@ ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: backend.connected
                     text: win.needsProvider ? qsTr("Add a model provider") : qsTr("Create a project")
-                    onClicked: win.needsProvider ? providers.open() : projectDlg.openFor(false)
+                    onClicked: win.needsProvider ? settings.openTab(0) : projectDlg.openFor(false)
                 }
             }
         }
@@ -137,7 +137,7 @@ ApplicationWindow {
     }
 
     ModelPicker { id: picker; objectName: "picker" }
-    ProviderDialog { id: providers; objectName: "providers" }
+    Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg" }
     InboxPopup { id: inbox; objectName: "inbox" }
 }

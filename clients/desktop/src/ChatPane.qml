@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Effects
 import QtQuick.Layouts
 
 // The open chat: header, live todos, the transcript, and the composer.
@@ -9,8 +10,10 @@ Rectangle {
     color: Ui.bg
     signal pickModel()
     signal openImage(string url)
+    signal editProject()
     property alias composer: input
     readonly property var t: backend.thread
+    readonly property bool isHelper: (t.parent_id || "") !== ""
     readonly property bool working: t.status === "running" || t.status === "starting"
 
     ColumnLayout {
@@ -19,59 +22,60 @@ Rectangle {
         visible: backend.threadId !== ""
 
         // ---- header ----
-        Rectangle {
+        Item {
             Layout.fillWidth: true
-            implicitHeight: 52
-            color: Ui.bg
+            implicitHeight: 60
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 20
-                anchors.rightMargin: 14
-                spacing: 10
-                // back to parent for helpers
-                Chip {
-                    visible: (pane.t.parent_id || "") !== ""
-                    text: "‹ " + qsTr("parent")
-                    tint: Ui.link
-                    filled: true
-                    clickable: true
-                    onClicked: backend.selectThread(pane.t.parent_id)
-                }
-                Column {
-                    Layout.fillWidth: true
-                    spacing: 1
-                    Text {
-                        width: parent.width
-                        text: pane.t.kind === "sub" ? qsTr("Helper · %1").arg(pane.t.role) : (pane.t.title || "")
-                        color: Ui.strong
-                        font.pixelSize: Ui.fontLarge
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
+                anchors.leftMargin: 24
+                anchors.rightMargin: 16
+                spacing: 12
+                ColumnLayout {
+                    spacing: 3
                     Row {
                         spacing: 6
-                        StatusLamp { status: pane.t.status || "idle"; anchors.verticalCenter: parent.verticalCenter }
                         Text {
-                            text: ({ running: qsTr("working"), starting: qsTr("starting container…"), idle: qsTr("ready"),
-                                     done: qsTr("finished"), stopped: qsTr("stopped"), error: qsTr("error") })[pane.t.status] || ""
+                            visible: pane.isHelper
+                            text: (backend.project.name || "") + "  ›"
+                            color: crumbHover.hovered ? Ui.accent : Ui.muted
+                            font.pixelSize: Ui.fontLarge
+                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: backend.openMain() }
+                        }
+                        Text {
+                            text: pane.isHelper ? pane.t.role : (backend.project.name || "")
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontLarge
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Row {
+                        spacing: 8
+                        StatusPill { status: pane.t.status || "idle" }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: pane.t.branch || ""
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
+                            font.family: Ui.mono
                         }
-                        Text { text: "·  " + (pane.t.branch || ""); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; visible: !!pane.t.branch }
                     }
                 }
-                // model chip → picker
-                Rectangle {
-                    implicitWidth: modelLabel.implicitWidth + 30
-                    implicitHeight: 30
-                    radius: Math.max(Ui.smallRadius, 4)
+                Item { Layout.fillWidth: true } // a layout caps a ColumnLayout at its content width
+                Rectangle { // model chip
+                    implicitWidth: mrow.implicitWidth + 24
+                    implicitHeight: 32
+                    radius: 16
                     color: mHover.hovered ? Ui.selection : Ui.surface
                     border.color: Ui.line
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     Row {
+                        id: mrow
                         anchors.centerIn: parent
-                        spacing: 6
-                        Text { id: modelLabel; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        spacing: 7
+                        Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
+                        Text { text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
                         Text { text: "⌄"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
@@ -82,13 +86,14 @@ Rectangle {
                 }
                 IconButton {
                     glyph: "■"
-                    tip: qsTr("Stop this chat and its helpers (Ctrl+Shift+.)")
                     tint: Ui.bad
+                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
                     visible: pane.working
-                    onClicked: backend.stop(true)
+                    onClicked: backend.stop(!pane.isHelper)
                 }
+                IconButton { glyph: "⚙"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
         TodoBar { Layout.fillWidth: true }
@@ -100,10 +105,12 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             model: backend.chat
-            spacing: 4
-            topMargin: 18
-            bottomMargin: 18
+            spacing: 6
+            topMargin: 20
+            bottomMargin: 12
             boundsBehavior: Flickable.StopAtBounds
+            flickDeceleration: 2600
+            maximumFlickVelocity: 5000
             cacheBuffer: 1600
             ScrollBar.vertical: ScrollBar { id: vbar; policy: ScrollBar.AsNeeded }
             // Stick to the bottom while the user is there; leave them alone when they
@@ -116,13 +123,15 @@ Rectangle {
                 target: backend
                 function onThreadSelected() { list.atEnd = true; Qt.callLater(() => list.positionViewAtEnd()) }
             }
-            add: Transition {
-                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
-            }
             delegate: MessageDelegate {
                 columnWidth: 760
                 onOpenThread: (id) => backend.selectThread(id)
                 onOpenImage: (url) => pane.openImage(url)
+            }
+            footer: WorkingIndicator {
+                width: list.width
+                columnWidth: 760
+                active: pane.working
             }
 
             // jump-to-latest pill
@@ -131,37 +140,80 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: list.atEnd ? -40 : 14
                 opacity: list.atEnd ? 0 : 1
-                width: jl.implicitWidth + 24; height: 28
-                radius: 14
+                width: jl.implicitWidth + 28; height: 30
+                radius: 15
                 color: Ui.raised
                 border.color: Ui.line
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Text { id: jl; anchors.centerIn: parent; text: qsTr("↓ Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                Text { id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
                 TapHandler { onTapped: { list.atEnd = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
 
-            // empty transcript
+            // empty chat: a calm welcome with ways to start
             Column {
                 anchors.centerIn: parent
-                spacing: 8
-                visible: list.count === 0
+                width: Math.min(560, parent.width - 48)
+                spacing: 14
+                visible: list.count === 0 && !pane.working
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.slow } }
-                Text {
+                Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: pane.t.kind === "orchestrator" ? qsTr("Tell the orchestrator what you want built.") : qsTr("What should we work on?")
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontTitle
+                    width: 52; height: 52; radius: 16
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
+                        GradientStop { position: 1; color: Ui.accent }
+                    }
+                    Text { anchors.centerIn: parent; text: pane.isHelper ? "◇" : "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
                 }
                 Text {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: pane.t.kind === "orchestrator"
-                          ? qsTr("It plans, starts helpers in their own containers, and merges their work.")
-                          : qsTr("Runs in its own container on branch %1.").arg(pane.t.branch || "sb/…")
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : (backend.project.name || "")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontTitle + 4
+                    font.weight: Font.DemiBold
+                }
+                Text {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    text: pane.isHelper
+                          ? qsTr("A helper started by the project's agent. It works in its own container on branch %1 and reports back when done; you can message it here.").arg(pane.t.branch || "sb/…")
+                          : qsTr("Your project's agent. It works in its own container on branch %1, keeps project memory, and starts helpers for work that can run in parallel.").arg(pane.t.branch || "sb/…")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
+                    lineHeight: 1.2
+                }
+                Flow {
+                    width: parent.width
+                    spacing: 8
+                    visible: !pane.isHelper
+                    Repeater {
+                        model: [
+                            qsTr("Explain how this codebase is organised"),
+                            qsTr("Find and fix failing tests"),
+                            qsTr("Plan a new feature as a plan artifact"),
+                            qsTr("Review recent changes for bugs")
+                        ]
+                        delegate: Rectangle {
+                            required property string modelData
+                            width: sugg.implicitWidth + 26
+                            height: 34
+                            radius: 17
+                            color: sHover.hovered ? Ui.selection : Ui.surface
+                            border.color: sHover.hovered ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5) : Ui.line
+                            scale: sTap.pressed ? 0.97 : 1
+                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                            Behavior on scale { NumberAnimation { duration: Ui.fast } }
+                            Text { id: sugg; anchors.centerIn: parent; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
+                            HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { id: sTap; onTapped: { input.text = modelData; input.forceActiveFocus(); input.cursorPosition = input.length } }
+                        }
+                    }
                 }
             }
         }
@@ -169,33 +221,66 @@ Rectangle {
         // ---- composer ----
         Item {
             Layout.fillWidth: true
-            implicitHeight: box.height + 24
+            implicitHeight: card.height + 30
             Rectangle {
-                id: box
+                id: glow // focus halo behind the card
+                anchors.fill: card
+                anchors.margins: -3
+                radius: card.radius + 3
+                color: "transparent"
+                border.width: 3
+                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.22)
+                opacity: input.activeFocus ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+            }
+            // A real soft shadow, drawn behind the card (no offscreen layer).
+            RectangularShadow {
+                anchors.fill: card
+                radius: card.radius
+                offset.y: 6
+                blur: input.activeFocus ? 28 : 18
+                spread: 0
+                color: Qt.rgba(0, 0, 0, input.activeFocus ? 0.5 : 0.35)
+                Behavior on blur { NumberAnimation { duration: Ui.normal } }
+            }
+            Rectangle {
+                id: card
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 6
-                width: Math.min(784, parent.width - 32)
-                height: Math.min(Math.max(input.implicitHeight + 20, 52), 220)
-                radius: Math.max(Ui.radius, 10)
+                y: 8
+                width: Math.min(800, parent.width - 40)
+                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56
+                radius: Math.max(Ui.radius, 16)
                 color: Ui.surface
-                border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
+                border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75) : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.normal } }
-                Behavior on height { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 ScrollView {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 48
-                    anchors.topMargin: 4
-                    anchors.bottomMargin: 4
+                    id: inputScroll
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: tools.top
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    anchors.topMargin: 8
                     TextArea {
                         id: input
-                        placeholderText: pane.working ? qsTr("Message — delivered when the agent finishes its step") : qsTr("Message  (Enter to send, Shift+Enter for a new line)")
-                        placeholderTextColor: Ui.muted
+                        // Material hides its own placeholder in a background-less field; draw ours.
+                        Text {
+                            visible: input.text === "" && !input.preeditText
+                            y: input.topPadding
+                            text: pane.working ? qsTr("Add to the conversation — delivered after the current step")
+                                               : pane.isHelper ? qsTr("Message this helper") : qsTr("What should we work on?")
+                            color: Ui.muted
+                            font: input.font
+                        }
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody + 1
                         wrapMode: TextEdit.Wrap
                         background: null
                         selectionColor: Ui.selection
+                        leftPadding: 0
+                        rightPadding: 0
                         Keys.onPressed: (e) => {
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                                 pane.send()
@@ -204,19 +289,29 @@ Rectangle {
                         }
                     }
                 }
-                Rectangle {
+                RowLayout {
+                    id: tools
+                    anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.margins: 9
-                    width: 32; height: 32
-                    radius: 16
-                    color: input.text.trim() !== "" ? Ui.accent : Ui.selection
-                    scale: sendTap.pressed ? 0.92 : 1
-                    Behavior on color { ColorAnimation { duration: Ui.normal } }
-                    Behavior on scale { NumberAnimation { duration: Ui.fast } }
-                    Text { anchors.centerIn: parent; text: "↑"; color: input.text.trim() !== "" ? Ui.accentText : Ui.muted; font.pixelSize: 16; font.bold: true }
-                    TapHandler { id: sendTap; onTapped: pane.send() }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 8
+                    anchors.bottomMargin: 8
+                    height: 36
+                    spacing: 8
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
+                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus ? 0.9 : 0.5)
+                        font.pixelSize: Ui.fontSmall - 1
+                        Behavior on color { ColorAnimation { duration: Ui.normal } }
+                    }
+                    SendButton {
+                        hasText: input.text.trim() !== ""
+                        working: pane.working
+                        onSend: pane.send()
+                        onStop: backend.stop(true)
+                    }
                 }
             }
         }
@@ -237,18 +332,27 @@ Rectangle {
         list.atEnd = true
     }
 
-    // ---- no chat selected ----
+    // ---- opening the project's chat (or why it can't) ----
     Column {
         anchors.centerIn: parent
+        width: Math.min(440, parent.width - 48)
         spacing: 12
         visible: backend.threadId === "" && backend.projectId !== ""
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: backend.project.name || ""; color: Ui.strong; font.pixelSize: Ui.fontTitle + 4; font.weight: Font.DemiBold }
-        Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Start a chat, or an orchestrator that runs helpers for you."); color: Ui.muted; font.pixelSize: Ui.fontBody }
-        Row {
+        Spinner { anchors.horizontalCenter: parent.horizontalCenter; size: 18; running: backend.mainError === "" }
+        Text {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: backend.mainError === "" ? qsTr("Opening %1…").arg(backend.project.name || "")
+                                           : qsTr("This project can't start its agent yet: %1").arg(backend.mainError)
+            color: backend.mainError === "" ? Ui.muted : Ui.text
+            font.pixelSize: Ui.fontBody
+        }
+        PrimaryButton {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 10
-            PrimaryButton { text: qsTr("New chat"); quiet: true; onClicked: backend.newChat("chat", "") }
-            PrimaryButton { text: qsTr("Start orchestrator"); onClicked: backend.newChat("orchestrator", "") }
+            visible: backend.mainError !== ""
+            text: qsTr("Open project settings")
+            onClicked: pane.editProject()
         }
     }
 }

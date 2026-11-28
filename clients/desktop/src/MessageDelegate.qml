@@ -16,6 +16,7 @@ Item {
     required property string detail
     required property bool streaming
     required property var meta
+    required property bool fresh
     property real columnWidth: 720
     signal openThread(string id)
     signal openImage(string url)
@@ -25,6 +26,16 @@ Item {
 
     readonly property real colW: Math.min(columnWidth, width - 48)
     readonly property real colX: (width - colW) / 2
+
+    // Messages that arrive live rise in gently; history appears at rest.
+    opacity: fresh ? 0 : 1
+    transform: Translate { id: lift; y: msg.fresh ? 10 : 0 }
+    Component.onCompleted: if (fresh) entrance.start()
+    ParallelAnimation {
+        id: entrance
+        NumberAnimation { target: msg; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+        NumberAnimation { target: lift; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
+    }
 
     Loader {
         id: loader
@@ -44,15 +55,15 @@ Item {
             Rectangle {
                 id: bubble
                 anchors.right: parent.right
-                width: Math.min(userText.implicitWidth + 28, parent.width * 0.82)
-                height: userText.implicitHeight + 18
-                radius: Math.max(Ui.radius, 8)
+                width: Math.min(userText.implicitWidth + 32, parent.width * 0.82)
+                height: userText.implicitHeight + 20
+                radius: Math.max(Ui.radius, 16)
                 color: Ui.accentSoft
                 border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
                 TextEdit {
                     id: userText
-                    x: 14; y: 9
-                    width: parent.width - 28
+                    x: 16; y: 10
+                    width: parent.width - 32
                     text: msg.text
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
