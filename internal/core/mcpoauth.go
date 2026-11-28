@@ -333,6 +333,8 @@ type mcpPendingAuth struct {
 	scopes                                         []string
 	issSupported                                   bool
 	started                                        time.Time
+	client                                         mcpClientReg // registered for this sign-in; saved when it completes
+	priorClient                                    string       // the stored registration when it began
 }
 
 var mcpAuths = struct {
@@ -427,7 +429,7 @@ func (e *Engine) StartMcpAuth(ctx context.Context, serverID, callback string) (*
 		delete(mcpAuths.m, oldest)
 	}
 	mcpAuths.m[state] = &mcpPendingAuth{serverID: srv.ID, verifier: verifier, issuer: info.AS.Issuer, redirect: callback, resource: srv.URL,
-		scopes: scopes, issSupported: info.AS.IssSupported, started: time.Now()}
+		scopes: scopes, issSupported: info.AS.IssSupported, started: time.Now(), client: *client, priorClient: srv.Client}
 	mcpAuths.Unlock()
 	if scopes == nil {
 		scopes = []string{}
@@ -444,7 +446,9 @@ func (e *Engine) CancelMcpAuth(state string) {
 
 // mcpClientFor is the client to sign in with: the stored one when it still fits (same issuer;
 // a DCR client for this exact callback), else a new registration. A pre-registered or
-// user-given client whose issuer changed is an error, not reused.
+// user-given client whose issuer changed is an error, not reused. Nothing is stored here: the
+// client is saved with the tokens when the sign-in completes, so one that is abandoned never
+// replaces the client the current sign-in's refresh token belongs to.
 func (e *Engine) mcpClientFor(ctx context.Context, srv *store.McpServer, info *mcpAuthInfo, callback string) (*mcpClientReg, error) {
 	c := readClient(srv)
 	if c.ClientID != "" && c.Issuer != "" && c.Issuer != info.AS.Issuer {
@@ -457,12 +461,7 @@ func (e *Engine) mcpClientFor(ctx context.Context, srv *store.McpServer, info *m
 		if u, _ := url.Parse(callback); u == nil || u.Port() != strconv.Itoa(McpPreferredCallbackPort) {
 			return nil, fmt.Errorf("Port %d is in use: close what uses it and try again (a client ID is registered for http://127.0.0.1:%d/callback)", McpPreferredCallbackPort, McpPreferredCallbackPort)
 		}
-		if c.Issuer == "" || c.RedirectURI != callback {
-			c.Issuer, c.RedirectURI = info.AS.Issuer, callback
-			if _, err := e.st.UpdateMcpServer(srv.ID, func(x *store.McpServer) error { x.Client = jsonString(c); return nil }); err != nil {
-				return nil, err
-			}
-		}
+		c.Issuer, c.RedirectURI = info.AS.Issuer, callback
 		return &c, nil
 	}
 	if c.ClientID != "" && c.How == "dcr" && c.RedirectURI == callback {
@@ -506,9 +505,6 @@ func (e *Engine) mcpClientFor(ctx context.Context, srv *store.McpServer, info *m
 		}
 	}
 	c = mcpClientReg{ClientID: reg.ClientID, Secret: reg.ClientSecret, AuthMethod: method, RedirectURI: callback, How: "dcr", Issuer: info.AS.Issuer}
-	if _, err := e.st.UpdateMcpServer(srv.ID, func(x *store.McpServer) error { x.Client = jsonString(c); return nil }); err != nil {
-		return nil, err
-	}
 	return &c, nil
 }
 
@@ -579,7 +575,10 @@ func (e *Engine) CompleteMcpAuth(ctx context.Context, in McpAuthReturn) (*store.
 	if srv.URL != a.resource {
 		return nil, errors.New("the server's address changed during the sign-in; sign in again")
 	}
-	client := readClient(srv)
+	if srv.Client != a.priorClient {
+		return nil, errors.New("the server's registration changed during the sign-in; sign in again")
+	}
+	client := a.client
 	if client.ClientID == "" || client.Issuer != a.issuer {
 		return nil, errors.New("the server's registration changed during the sign-in; sign in again")
 	}
@@ -605,11 +604,17 @@ func (e *Engine) CompleteMcpAuth(ctx context.Context, in McpAuthReturn) (*store.
 		scope = strings.Join(a.scopes, " ")
 	}
 	forgetPeer(srv.ID)
+	l := e.lock("mcp:" + srv.ID) // (not while a refresh, a change of address or a disconnect is under way)
+	l.Lock()
 	srv, err = e.st.UpdateMcpServer(srv.ID, func(x *store.McpServer) error {
-		x.Credential, x.Issuer, x.Scope = jsonString(cred), a.issuer, cleanLabel(scope, 1000)
+		if x.URL != a.resource || x.Client != a.priorClient {
+			return errors.New("the server changed during the sign-in; sign in again")
+		}
+		x.Client, x.Credential, x.Issuer, x.Scope = jsonString(client), jsonString(cred), a.issuer, cleanLabel(scope, 1000)
 		x.Status, x.StatusDetail, x.LastRefresh = "connected", "", time.Now().UnixMilli()
 		return nil
 	})
+	l.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -711,6 +716,9 @@ func (e *Engine) mcpAuthFor(ctx context.Context, srv *store.McpServer, failed st
 	if srv.Status == "needs_auth" || c.Access == "" {
 		return nil, "", errNeedsAuth{srv.Name}
 	}
+	if srv.Status != "connected" && srv.Status != "error" { // (new: being signed in, or just changed)
+		return nil, "", fmt.Errorf("%s isn't signed in", srv.Name)
+	}
 	tok := c.Access
 	if failed != "" || (c.Expires > 0 && time.Now().UnixMilli() > c.Expires-60_000) {
 		var err error
@@ -733,6 +741,10 @@ func onlyTo(serverURL, name, value string) func(http.Header) {
 // trouble and 5xx are retried, and the server stays connected. background: the weekly
 // keep-alive (longer retries).
 func (e *Engine) mcpRefresh(ctx context.Context, id, failed string, background bool) (string, error) {
+	// its own time: a rotated refresh token the issuer already sent must not be lost because
+	// the call that asked for it was cancelled
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+	defer cancel()
 	l := e.lock("mcp:" + id)
 	l.Lock()
 	defer l.Unlock()
@@ -758,6 +770,10 @@ func (e *Engine) mcpRefresh(ctx context.Context, id, failed string, background b
 		return c.Access, nil
 	}
 	client := readClient(srv)
+	if client.ClientID == "" || client.Issuer != srv.Issuer { // its secret goes to its own issuer only
+		e.mcpNeedsAuth(srv.ID, "The sign-in's registration changed")
+		return "", errNeedsAuth{srv.Name}
+	}
 	waits := []time.Duration{time.Second, 5 * time.Second}
 	if background {
 		waits = append(waits, 30*time.Second)
@@ -772,8 +788,8 @@ func (e *Engine) mcpRefresh(ctx context.Context, id, failed string, background b
 		if err == nil {
 			break
 		}
-		var oe *oauthError
-		if errors.As(err, &oe) && oe.Status < 500 && oe.Status != 429 {
+		var oe *oauthError // only a definite refusal means signing in again; anything else is retried
+		if errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_client" || oe.Code == "unauthorized_client") {
 			e.mcpNeedsAuth(srv.ID, "The sign-in expired or was revoked")
 			return "", errNeedsAuth{srv.Name}
 		}
@@ -798,6 +814,10 @@ func (e *Engine) mcpRefresh(ctx context.Context, id, failed string, background b
 		nc.Expires = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).UnixMilli()
 	}
 	if _, err := e.st.UpdateMcpServer(id, func(x *store.McpServer) error {
+		// (the lock keeps address changes and disconnects out; this is a last guard)
+		if x.URL != srv.URL || x.Issuer != srv.Issuer || readCred(x).Refresh != c.Refresh {
+			return errors.New("the sign-in changed meanwhile")
+		}
 		x.Credential, x.LastRefresh = jsonString(nc), time.Now().UnixMilli()
 		if tok.Scope != "" {
 			x.Scope = cleanLabel(tok.Scope, 1000)
@@ -841,7 +861,7 @@ func (e *Engine) mcpRevoke(ctx context.Context, srv *store.McpServer) {
 		return
 	}
 	c, client := readCred(srv), readClient(srv)
-	if c.Access == "" && c.Refresh == "" {
+	if c.Access == "" && c.Refresh == "" || client.Issuer != srv.Issuer {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)

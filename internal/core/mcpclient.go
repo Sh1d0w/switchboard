@@ -252,10 +252,26 @@ const (
 type httpStatusError struct {
 	Status int
 	Header http.Header
+	RPC    *rpcError // the JSON-RPC error that came with it, if any
 }
 
 func (e *httpStatusError) Error() string {
+	if e.RPC != nil {
+		return fmt.Sprintf("%s (HTTP %d)", e.RPC.Error(), e.Status)
+	}
 	return fmt.Sprintf("the server answered HTTP %d", e.Status)
+}
+
+// errLegacyOnly: the server supports only protocol versions that need initialize.
+var errLegacyOnly = errors.New("the server supports only the protocol from before 2026-07-28")
+
+// statusErr is an HTTP error answer, with its JSON-RPC error when it carried one.
+func statusErr(x *mcpExchange) *httpStatusError {
+	e := &httpStatusError{Status: x.status, Header: x.header}
+	if x.resp != nil {
+		e.RPC = x.resp.Error
+	}
+	return e
 }
 
 // errOutcomeUnknown: the request was sent but no answer came in time. It is never resent.
@@ -447,7 +463,7 @@ func (p *mcpPeer) call(ctx context.Context, rq mcpRequest, eraFound func(string)
 			}
 			return res, err
 		}
-		if era == "modern" && err != nil { // a server known to be modern turned the request down
+		if era == "modern" && !errors.Is(err, errLegacyOnly) { // a server known to be modern turned the request down
 			return nil, err
 		}
 		p.setEra("legacy", eraFound) // (re-probed when legacy fails the same way)
@@ -539,7 +555,7 @@ func (p *mcpPeer) modern(ctx context.Context, rq mcpRequest) (json.RawMessage, b
 					version = next
 					continue
 				}
-				return nil, true, nil // only versions from before: the legacy handshake
+				return nil, true, errLegacyOnly // only versions from before: the legacy handshake
 			case rpcHeaderMismatch, rpcMissingCapability, rpcMethodNotFound:
 				return nil, false, x.resp.Error
 			}
@@ -547,17 +563,14 @@ func (p *mcpPeer) modern(ctx context.Context, rq mcpRequest) (json.RawMessage, b
 				return nil, false, x.resp.Error
 			}
 		}
-		if x.status >= 400 && x.status < 500 {
-			if x.resp != nil && x.resp.Error != nil {
-				return nil, true, x.resp.Error
-			}
-			return nil, true, nil
+		if x.status == 429 { // busy, not a different protocol
+			return nil, false, statusErr(x)
+		}
+		if x.status >= 400 && x.status < 500 { // (the caller falls back only when the era isn't known)
+			return nil, true, statusErr(x)
 		}
 		if x.status >= 500 {
-			if x.resp != nil && x.resp.Error != nil {
-				return nil, false, x.resp.Error
-			}
-			return nil, false, &httpStatusError{Status: x.status, Header: x.header}
+			return nil, false, statusErr(x)
 		}
 		if x.resp == nil {
 			return nil, false, errors.New("the server's answer wasn't a JSON-RPC response")
@@ -567,7 +580,7 @@ func (p *mcpPeer) modern(ctx context.Context, rq mcpRequest) (json.RawMessage, b
 		p.mu.Unlock()
 		return x.resp.Result, false, nil
 	}
-	return nil, true, nil
+	return nil, true, errLegacyOnly
 }
 
 // legacy sends rq in the protocol from before 2026-07-28, initialising a session first when
@@ -609,14 +622,14 @@ func (p *mcpPeer) legacy(ctx context.Context, rq mcpRequest, fresh bool) (json.R
 			p.mu.Unlock()
 			continue
 		}
-		if x.resp != nil && x.resp.Error != nil {
-			return nil, x.resp.Error
+		if x.status >= 300 { // (a 401 first of all: whatever its body, the credential was refused)
+			return nil, statusErr(x)
 		}
-		if x.status >= 300 || x.resp == nil {
-			if x.status < 300 {
-				return nil, errors.New("the server's answer wasn't a JSON-RPC response")
-			}
-			return nil, &httpStatusError{Status: x.status, Header: x.header}
+		if x.resp == nil {
+			return nil, errors.New("the server's answer wasn't a JSON-RPC response")
+		}
+		if x.resp.Error != nil {
+			return nil, x.resp.Error
 		}
 		return x.resp.Result, nil
 	}
@@ -638,11 +651,14 @@ func (p *mcpPeer) initialize(ctx context.Context, rq mcpRequest) error {
 	if err != nil {
 		return err
 	}
-	if x.resp != nil && x.resp.Error != nil {
-		return x.resp.Error
+	if x.status >= 300 {
+		return statusErr(x)
 	}
-	if x.status >= 300 || x.resp == nil {
-		return &httpStatusError{Status: x.status, Header: x.header}
+	if x.resp == nil {
+		return errors.New("the server's answer to initialize wasn't a JSON-RPC response")
+	}
+	if x.resp.Error != nil {
+		return x.resp.Error
 	}
 	var res struct {
 		ProtocolVersion string `json:"protocolVersion"`

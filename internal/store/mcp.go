@@ -416,3 +416,12 @@ func (s *Store) PendingMcpApprovals(threadID string) ([]InboxItem, error) {
 	}
 	return out, rows.Err()
 }
+
+// ClearMcpPolicies forgets every project's choices for a server's tools (its address
+// changed: they were made for another server's tools). Attachments stay.
+func (s *Store) ClearMcpPolicies(serverID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM mcp_tool_policy WHERE server_id=?`, serverID)
+	return err
+}
