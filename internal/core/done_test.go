@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -213,10 +215,9 @@ func TestMarkDoneNeedsThePublishedBranch(t *testing.T) {
 	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "isn't published") {
 		t.Fatalf("unpublished commit: %v", err)
 	}
-	_ = os.Remove(ref) // never published, with commits of its own
-	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Head: head, Unpushed: 2, Files: []string{}})
-	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "2 commit(s) not published") {
-		t.Fatalf("unpublished commits: %v", err)
+	_ = os.Remove(ref) // never reached Switchboard (a machine's publish failed)
+	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "has no copy") {
+		t.Fatalf("branch not on the control plane: %v", err)
 	}
 	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Head: head, Stashes: 1, Files: []string{}})
 	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "stash") {
@@ -309,6 +310,63 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 	if len(evs) == 0 || !strings.Contains(string(evs[0].Payload), "late.go") {
 		t.Error("no error event explaining why")
 	}
+	// Archived and long idle, it would be swept: the kept workspace stays (here and on machines).
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(d.e.cfg.DataDir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE threads SET updated=0 WHERE id=?`, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !finished(d.thread(t, s.ID)) || !d.e.holdsWork(s.ID) {
+		t.Fatal("test setup: should be finished and kept")
+	}
+	d.e.reclaimIfFinished(s.ID)
+	if !exists(d.e.threadDir(s.ID)) {
+		t.Error("the sweep freed a workspace Done refused to free")
+	}
+	_ = d.e.SetArchived(s.ID, false) // brought back: the usual rules again
+	if d.e.holdsWork(s.ID) {
+		t.Error("still kept after coming back")
+	}
+}
+
+// A chat reopened after its workspace was freed continues from its own published branch
+// (the runner's prepareWorkspace, run in the base image), not from its parent's.
+func TestReopenedChatStartsFromItsBranch(t *testing.T) {
+	needDocker(t)
+	e := newTestEngine(t)
+	image, _, err := e.EnsureBaseImage(context.Background(), func(string) {})
+	if err != nil {
+		t.Skip("no base image: ", err)
+	}
+	runner, _ := filepath.Abs("../../runner")
+	repos := t.TempDir()
+	if err := seedRepo(t.TempDir(), filepath.Join(repos, "app.git"), "app"); err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(t.TempDir(), "seed")
+	mustGit(t, "", "clone", "-q", filepath.Join(repos, "app.git"), seed)
+	for _, b := range []string{"sb/parent", "sb/x"} {
+		mustGit(t, seed, "checkout", "-q", "-B", b, "origin/main")
+		mustGit(t, seed, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "on "+b)
+		mustGit(t, seed, "push", "-q", "origin", b)
+	}
+	tips := map[string]string{"sb/x": mustGit(t, seed, "rev-parse", "sb/x"), "sb/parent": mustGit(t, seed, "rev-parse", "sb/parent")}
+	for branch, want := range map[string]string{"sb/x": tips["sb/x"], "sb/new": tips["sb/parent"]} {
+		work := t.TempDir()
+		_, err := docker(context.Background(), "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+			"-e", "HOME=/tmp", "-e", "SB_THREAD=x", "-e", "SB_BRANCH="+branch, "-e", `SB_REPOS=[{"name":"app","base":"sb/parent"}]`,
+			"-v", repos+":/sb/repos", "-v", work+":/work", "-v", runner+":/sb/runner:ro", "-w", "/work", image,
+			"node", "-e", `import("/sb/runner/git.ts").then(m => m.prepareWorkspace()).then(p => { if (p.length) { console.error(p); process.exit(1) } })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := mustGit(t, filepath.Join(work, "app"), "rev-parse", "HEAD"); got != want {
+			t.Errorf("%s starts at %s, want %s", branch, got, want)
+		}
+	}
 }
 
 // Marking itself done with uncommitted work is refused at once, with the files.
@@ -328,12 +386,12 @@ func TestMarkDoneSelfRefusesUncommitted(t *testing.T) {
 func TestParseWorkspace(t *testing.T) {
 	sep := "SB-x"
 	sha := strings.Repeat("c", 40)
-	out := sep + " app\n" + sha + "\n1\n0\n2\n M main.go\n?? new file.txt\n" + sep + " empty\n\n0\n0\n0\n" + sep + "\n"
+	out := sep + " app\n" + sha + "\n1\n2\n M main.go\n?? new file.txt\n" + sep + " empty\n\n0\n0\n" + sep + "\n"
 	got, err := parseWorkspace(out, sep)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	if a := got[0]; a.Repo != "app" || a.Head != sha || a.Unpushed != 1 || a.Stashes != 2 || strings.Join(a.Files, "|") != "M main.go|?? new file.txt" {
+	if a := got[0]; a.Repo != "app" || a.Head != sha || a.Others != 1 || a.Stashes != 2 || strings.Join(a.Files, "|") != "M main.go|?? new file.txt" {
 		t.Errorf("%+v", a)
 	}
 	if b := got[1]; b.Repo != "empty" || b.Head != "" || len(b.Files) != 0 {
@@ -365,14 +423,16 @@ func TestWorkspaceStatus(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(repo, "node_modules"), 0o755)
 	_ = os.WriteFile(filepath.Join(repo, "node_modules", "x.js"), []byte("x"), 0o644) // ignored: fine
 	got, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), work)
-	if err != nil || len(got) != 1 || got[0].Unpushed != 0 || len(got[0].Files) != 0 || !ValidSHA(got[0].Head) {
+	if err != nil || len(got) != 1 || got[0].Others != 0 || got[0].Stashes != 0 || len(got[0].Files) != 0 || !ValidSHA(got[0].Head) {
 		t.Fatalf("clean: %+v %v", got, err)
 	}
 	_ = os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("x"), 0o644)
 	_ = os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("node_modules/\nmore\n"), 0o644)
+	mustGit(t, repo, "checkout", "-q", "-b", "side")
 	mustGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two")
+	mustGit(t, repo, "checkout", "-q", "sb/x")
 	got, err = WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), work)
-	if err != nil || len(got) != 1 || got[0].Unpushed != 1 || strings.Join(got[0].Files, "|") != "M .gitignore|?? notes.txt" {
+	if err != nil || len(got) != 1 || got[0].Others != 1 || strings.Join(got[0].Files, "|") != "M .gitignore|?? notes.txt" {
 		t.Fatalf("dirty: %+v %v", got, err)
 	}
 	if got, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), filepath.Join(work, "missing")); err != nil || got != nil {

@@ -129,6 +129,9 @@ func (e *Engine) reclaimIfFinished(id string) {
 			return
 		}
 	}
+	if e.st.Setting(keepKey(id)) != "" { // Done found unsaved work in it
+		return
+	}
 	if e.doneRequest(id) != nil { // marked done but never freed (its turn didn't end well)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -343,7 +346,7 @@ func (e *Engine) machineGC(machineID string) {
 			continue
 		}
 		keepProjects[t.ProjectID] = true
-		if !finished(&t) || e.liveRuntime(t.ID) != nil {
+		if !finished(&t) || e.liveRuntime(t.ID) != nil || e.holdsWork(t.ID) {
 			keepThreads = append(keepThreads, t.ID)
 		}
 	}
