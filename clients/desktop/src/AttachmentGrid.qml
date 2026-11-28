@@ -1,11 +1,13 @@
 import QtQuick
 
 // The files of a message in the transcript: images as a tidy grid (click for full size),
-// other files as cards (click to open or save). Aligned to the right, like the bubble.
+// other files as cards (click to open or save). Aligned to the right, like the bubble (or to
+// the left, for an agent's files: alignLeft).
 Column {
     id: grid
     property var items: []
     property real maxWidth: 480
+    property bool alignLeft: false
     signal openImage(string url)
     spacing: 6
 
@@ -16,7 +18,7 @@ Column {
                                                       : Math.min(cols === 2 ? 160 : 124, (maxWidth - (cols - 1) * 6) / cols)
 
     Grid {
-        anchors.right: parent.right
+        anchors.right: grid.alignLeft ? undefined : parent.right
         visible: grid.images.length > 0
         columns: grid.cols
         spacing: 6
@@ -69,7 +71,7 @@ Column {
 
     Flow { // cards side by side, wrapping within the column, as wide as they need
         id: cards
-        anchors.right: parent.right
+        anchors.right: grid.alignLeft ? undefined : parent.right
         visible: grid.others.length > 0
         spacing: 6
         width: {

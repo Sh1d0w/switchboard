@@ -832,7 +832,14 @@ func render(e event, live bool) {
 	case "artifacts_deleted":
 		fmt.Printf("%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
 	case "media":
-		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
+		by := "" // a helper's file, shown in the main chat too
+		if s("from") != "" {
+			by = " by " + s("from")
+			if s("role") != "" {
+				by += " (" + s("role") + ")"
+			}
+		}
+		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
 	case "approval":
 		if s("action") == "tool" {
 			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)

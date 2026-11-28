@@ -70,7 +70,7 @@ var allTools = []ToolDef{
 		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
 	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, a helper's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
 		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
-	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work.",
+	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A helper's files also appear in the user's main chat.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
@@ -186,9 +186,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "wait_for_messages":
 		timeout := n("timeout_seconds")
 		if timeout <= 0 {
-			timeout = 90
+			timeout = defaultWaitSeconds
 		}
-		timeout = min(timeout, 240)
+		timeout = min(timeout, maxWaitSeconds) // (below the MCP client's timeout: helperwork.go)
 		deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 		defer deadline.Stop()
 		gen := rt.generation()
@@ -237,6 +237,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		parent, err := e.st.Thread(t.ParentID)
 		if err != nil {
 			return "", fmt.Errorf("no parent to report to")
+		}
+		if !e.isTidy(t) {
+			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
+				return "", err
+			}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
@@ -351,8 +356,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
-		return "Shown to the user: " + blob.Name, nil
+		return e.showMedia(t, blob, s("caption")), nil // (a helper's: in the main chat too)
 
 	case "automation_list", "automation_save", "automation_pause", "automation_delete":
 		return e.automationTool(t, name, a)

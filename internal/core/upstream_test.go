@@ -494,7 +494,7 @@ func TestPruneImagesKeepsCurrentAndForeignTags(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _, _ = docker(ctx, "rmi", keep, old, other) })
-	pruneImages(repo, keep)
+	pruneImages(repo, keep, "")
 	if imageID(ctx, keep) == "" || imageID(ctx, other) == "" {
 		t.Error("removed an image it should keep")
 	}
