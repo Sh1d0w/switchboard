@@ -31,18 +31,21 @@ type meter struct {
 	done        func(tokenUsage, timing)
 	once        sync.Once
 	t           timing
+	clock       func() time.Time // time.Now when nil (tests set it)
 }
 
-// timing is when a response's first bytes and its end arrived.
-type timing struct{ start, first, end time.Time }
+// timing is when a stream's request started and its first and last output tokens arrived
+// (text, reasoning or a tool call: not the role chunk a server may send before prefill),
+// and how many events carried output, to count tokens by when a vendor reports no usage.
+type timing struct {
+	start, first, last time.Time
+	chunks             int64
+}
 
 const meterBodyCap = 4 << 20
 
 func (m *meter) Read(p []byte) (int, error) {
 	n, err := m.ReadCloser.Read(p)
-	if n > 0 && m.t.first.IsZero() {
-		m.t.first = time.Now()
-	}
 	m.feed(p[:n])
 	if err == io.EOF {
 		m.finish()
@@ -81,9 +84,7 @@ func (m *meter) feed(b []byte) {
 }
 
 func (m *meter) event(line []byte) {
-	// most events are text deltas: only parse the ones that can carry usage (or, when the
-	// text is wanted, all of them)
-	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok && (m.captureText || bytes.Contains(data, []byte("sage"))) {
+	if data, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte("data:")); ok {
 		m.parse(data)
 	}
 }
@@ -95,7 +96,49 @@ func (m *meter) parse(b []byte) {
 		if m.captureText && m.text.Len() < 256<<10 {
 			m.text.WriteString(modelText(v, m.sse))
 		}
+		if m.sse && hasOutput(v) {
+			now := m.now()
+			if m.t.first.IsZero() {
+				m.t.first = now
+			}
+			m.t.last = now
+			m.t.chunks++
+		}
 	}
+}
+
+func (m *meter) now() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
+}
+
+// hasOutput is whether a stream event carries tokens the model wrote: text, reasoning or a
+// tool call's arguments, in any of the vendors' formats.
+func hasOutput(v any) bool {
+	x, _ := v.(map[string]any)
+	list := func(v any) []any { l, _ := v.([]any); return l }
+	obj := func(v any) map[string]any { o, _ := v.(map[string]any); return o }
+	for _, c := range list(x["choices"]) { // OpenAI-style chat completions
+		d := obj(obj(c)["delta"])
+		for _, k := range []string{"content", "reasoning_content", "reasoning", "refusal"} {
+			if s, _ := d[k].(string); s != "" {
+				return true
+			}
+		}
+		if len(list(d["tool_calls"])) > 0 {
+			return true
+		}
+	}
+	for _, c := range list(x["candidates"]) { // Google
+		if len(list(obj(obj(c)["content"])["parts"])) > 0 {
+			return true
+		}
+	}
+	typ, _ := x["type"].(string)
+	return typ == "content_block_delta" || // Anthropic
+		strings.HasPrefix(typ, "response.") && strings.HasSuffix(typ, ".delta") // OpenAI Responses
 }
 
 // modelText is the text a model wrote in one response (or, streaming, one event), in any
@@ -193,7 +236,6 @@ func (m *meter) finish() {
 		} else if !m.overflow {
 			m.parse(m.body.Bytes())
 		}
-		m.t.end = time.Now()
 		m.done(m.raw, m.t)
 	})
 }
