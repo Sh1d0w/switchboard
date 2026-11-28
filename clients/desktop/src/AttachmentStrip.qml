@@ -33,8 +33,8 @@ Item {
             if (f.error !== "") bad++
             else if (f.sha === "") up++
         }
+        failed = bad // first: a send waiting for the uploads checks it
         uploading = up
-        failed = bad
     }
 
     // urls: local file URLs (a drop, the file dialog)
