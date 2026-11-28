@@ -86,7 +86,7 @@ func main() {
 		}
 	}()
 
-	srv := &http.Server{Addr: *addr, Handler: api.New(eng, token), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: api.New(eng, token, "http://"+*addr), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

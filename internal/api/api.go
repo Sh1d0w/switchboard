@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -24,10 +26,11 @@ type API struct {
 	e     *core.Engine
 	st    *store.Store
 	token string
+	base  string // e.g. http://127.0.0.1:7777, for browser redirects
 }
 
-func New(e *core.Engine, token string) http.Handler {
-	a := &API{e: e, st: e.Store(), token: token}
+func New(e *core.Engine, token, base string) http.Handler {
+	a := &API{e: e, st: e.Store(), token: token, base: base}
 	mux := http.NewServeMux()
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -314,7 +317,102 @@ func New(e *core.Engine, token string) http.Handler {
 		return nil
 	})
 	h("GET /api/v1/stream", a.stream)
-	return a.auth(mux)
+	// connections (GitHub / GitLab)
+	h("GET /api/v1/connections", func(w http.ResponseWriter, r *http.Request) error {
+		v, err := a.e.ConnectionViews(r.Context())
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, v)
+		return nil
+	})
+	h("POST /api/v1/connections/gitlab", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			BaseURL string `json:"base_url"`
+			Token   string `json:"token"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		c, err := a.e.ConnectGitLab(r.Context(), req.BaseURL, strings.TrimSpace(req.Token))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 201, c)
+		return nil
+	})
+	h("POST /api/v1/connections/github", func(w http.ResponseWriter, r *http.Request) error {
+		// The user's browser finishes the setup on github.com; see connectRoutes.
+		writeJSON(w, 200, map[string]string{"url": a.base + "/connect/github/start?state=" + a.e.NewGitHubSetup()})
+		return nil
+	})
+	h("GET /api/v1/connections/{id}/repos", func(w http.ResponseWriter, r *http.Request) error {
+		repos, err := a.e.Repos(r.Context(), r.PathValue("id"), r.URL.Query().Get("q"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(repos))
+		return nil
+	})
+	h("DELETE /api/v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		a.e.ForgetConnection(r.PathValue("id"))
+		return ok(w, a.st.DeleteConnection(r.PathValue("id")))
+	})
+	// The project's one main chat: its orchestrator (created on first use).
+	h("POST /api/v1/projects/{id}/main", func(w http.ResponseWriter, r *http.Request) error {
+		t, err := a.e.MainThread(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, t)
+		return nil
+	})
+	root := http.NewServeMux()
+	a.connectRoutes(root)
+	root.Handle("/", a.auth(mux))
+	return root
+}
+
+// connectRoutes serve the browser side of the GitHub App setup. They carry no bearer token
+// (the browser can't); each step is authorised by a single-use random state instead.
+func (a *API) connectRoutes(mux *http.ServeMux) {
+	page := func(w http.ResponseWriter, title, body string) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action https://github.com; script-src 'unsafe-inline'")
+		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>%s</title><body style="font:16px system-ui;background:#1a1b26;color:#c0caf5;display:grid;place-items:center;height:90vh"><div style="max-width:520px;text-align:center"><h2>%s</h2>%s</div>`, html.EscapeString(title), html.EscapeString(title), body)
+	}
+	mux.HandleFunc("GET /connect/github/start", func(w http.ResponseWriter, r *http.Request) {
+		state := r.URL.Query().Get("state")
+		if !a.e.TakeGitHubState(state) {
+			page(w, "Link expired", "<p>Start again from Switchboard's settings.</p>")
+			return
+		}
+		next := a.e.NewGitHubSetup() // the callback step gets its own state
+		manifest, _ := json.Marshal(core.GitHubManifest(a.base))
+		page(w, "Creating your Switchboard GitHub App…", fmt.Sprintf(`<p>GitHub will ask you to confirm. The app is private to your account.</p>
+<form id="f" method="post" action="https://github.com/settings/apps/new?state=%s"><input type="hidden" name="manifest" value="%s"><button>Continue to GitHub</button></form>
+<script>document.getElementById("f").submit()</script>`, url.QueryEscape(next), html.EscapeString(string(manifest))))
+	})
+	mux.HandleFunc("GET /connect/github/callback", func(w http.ResponseWriter, r *http.Request) {
+		if !a.e.TakeGitHubState(r.URL.Query().Get("state")) {
+			page(w, "Link expired", "<p>Start again from Switchboard's settings.</p>")
+			return
+		}
+		c, slug, err := a.e.CompleteGitHubApp(r.Context(), r.URL.Query().Get("code"))
+		if err != nil {
+			page(w, "GitHub setup failed", "<p>"+html.EscapeString(err.Error())+"</p>")
+			return
+		}
+		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": "github"}, true)
+		http.Redirect(w, r, "https://github.com/apps/"+url.PathEscape(slug)+"/installations/new", http.StatusFound)
+	})
+	mux.HandleFunc("GET /connect/github/installed", func(w http.ResponseWriter, r *http.Request) {
+		// Installing (or changing repositories) on github.com lands here. Nothing is recorded:
+		// installations are read live from GitHub with the app's key, so this only refreshes.
+		a.e.ForgetConnection("")
+		a.e.Emit("", "", "connection", map[string]string{"kind": "github"}, true)
+		page(w, "GitHub is connected", "<p>You can close this tab. Your repositories are now available in Switchboard.</p>")
+	})
 }
 
 func (a *API) auth(next http.Handler) http.Handler {
@@ -446,6 +544,9 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
+	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
+		return err
+	}
 	if p.DefaultModel == "" { // pick the first tool-capable model
 		ms, _ := a.st.Models()
 		for _, m := range ms {
@@ -459,6 +560,9 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
+	if p.DefaultModel != "" {
+		_, _ = a.e.MainThread(p.ID) // every project has one main chat
+	}
 	writeJSON(w, 201, p)
 	return nil
 }
@@ -483,6 +587,9 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := req.apply(p, a.st); err != nil {
+		return err
+	}
+	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
 	if err := a.st.UpdateProject(p); err != nil {

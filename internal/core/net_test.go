@@ -47,3 +47,20 @@ func TestPolicyDialRefusals(t *testing.T) {
 		t.Errorf("open to LAN: want policy error, got %v", err)
 	}
 }
+
+func TestConnectionServesOnlyItsHost(t *testing.T) {
+	gl := &store.Connection{Kind: "gitlab", BaseURL: "https://gitlab.example.com"}
+	gh := &store.Connection{Kind: "github", BaseURL: "https://github.com"}
+	for _, c := range []struct {
+		conn *store.Connection
+		host string
+		want bool
+	}{
+		{gl, "gitlab.example.com", true}, {gl, "evil.example", false}, {gl, "gitlab.com", false},
+		{gh, "github.com", true}, {gh, "gist.github.com", false}, {gh, "evil.example", false},
+	} {
+		if got := connectionServes(c.conn, c.host); got != c.want {
+			t.Errorf("%s serves %s = %v, want %v", c.conn.Kind, c.host, got, c.want)
+		}
+	}
+}

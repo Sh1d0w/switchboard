@@ -217,8 +217,8 @@ func (h *Hub) Publish(ev *store.Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for s := range h.subs {
-		if s.project != "" && s.project != ev.ProjectID {
-			continue
+		if s.project != "" && ev.ProjectID != "" && s.project != ev.ProjectID {
+			continue // events without a project (connections) go to everyone
 		}
 		select {
 		case s.C <- ev:
