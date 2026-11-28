@@ -1,0 +1,490 @@
+---
+title: Agent Tools
+description: Every Switchboard tool an agent can call, its parameters, what it returns, and who may use it.
+sidebar_position: 4
+tags: [reference, agents]
+---
+
+Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start helpers, message other agents, keep project memory, write artifacts, load the project's skills, show you files, push branches and ask you questions. This page lists all 25 tools, the rules the server enforces on each one, and what agents deliberately can't do.
+
+## How the tools reach an agent
+
+The tools are defined and run by the control plane (`switchboardd`). Inside the container, a small stdio MCP server (`runner/mcp.ts`) only bridges them:
+
+- On `tools/list` it asks the control plane, over the chat's control socket (`/sb/sock/ctl.sock`), for the tools this chat may use (`GET /tools`). Each chat gets its own list, so a tool that isn't allowed is simply missing.
+- On `tools/call` it forwards the name and arguments (`POST /tool`). The control plane checks again that the tool is allowed for this chat, runs it, and returns text. A failure comes back as text starting with `Error:` and is flagged as an error to the agent.
+
+The runner registers the server under the name `switchboard`, and OpenCode prefixes MCP tools with the server name. So the agent sees `spawn_agent` as `switchboard_spawn_agent`, `report` as `switchboard_report`, and so on. The role prompts use these prefixed names. The desktop app also uses the prefix: it shows a step whose title starts with `switchboard_` as a Switchboard action.
+
+The socket is the only credential. It exists only in that chat's socket directory, so a tool call always acts as the chat that made it, inside that chat's project.
+
+<!-- source: runner/mcp.ts:1-71, runner/main.ts:270, internal/core/ctl.go:22-24, internal/core/ctl.go:249-280, internal/core/tools.go:122-139, internal/core/prompts/common.md:16, clients/desktop/src/chatmodel.cpp:175 -->
+
+### Checks the runner makes first
+
+Some calls are checked inside the container before they reach the control plane, because only the container can see the workspace:
+
+| Tool | What happens first |
+|---|---|
+| `report` | Refused if any repository in `/work` has uncommitted changes, including new files git doesn't ignore. A repository whose `git status` fails counts as not clean. Your branch is what gets merged, so uncommitted work would be lost. |
+| `spawn_agent`, `push_branch`, `open_pull_request`, `report`, `mark_done` | The chat's committed work is published to its branch on the project mirror first, so the helper, push, PR, report or Done check sees the latest commits. The runner then tells the control plane which commits it published, so a branch another agent rewrites can be put back. If publishing fails, the call is refused (except `spawn_agent`, which goes ahead; the new helper just doesn't see the unpublished commits). |
+| `attach` | The runner reads the file itself (the control plane can't see inside the container) and sends it along, base64-encoded. The path must resolve, after symlinks, to a regular file under `/work`, at most 50 MB. |
+
+<!-- source: runner/mcp.ts:42-66, runner/git.ts:82-131, internal/core/ctl.go:118-135, internal/core/base.go:228-239 -->
+
+## Who can use which tool
+
+There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent) is the project's coordinator. It is lean: no checkout and no branch of its own, so it hands all code work to helpers. A **plain chat** (kind `chat`) works directly with you in its own workspace. A **helper** (kind `sub`) is a sub-chat started with `spawn_agent`, with its own container and branch `sb/<chat id>`.
+
+| Tool | Main chat | Plain chat | Helper | Helper's helper |
+|---|---|---|---|---|
+| `spawn_agent` | yes | yes | yes | no (too deep) |
+| `send_message`, `wait_for_messages`, `list_agents`, `team_status` | yes | yes | yes | yes |
+| `report` | no | no | yes | yes |
+| `mark_done` | its helpers only | its helpers only | itself or its helpers | itself |
+| `memory_read`, `memory_write`, `memory_edit`, `memory_search`, `memory_list` | yes | yes | yes | yes |
+| `artifact_create`, `artifact_update`, `artifact_read`, `artifact_list`, `artifact_search` | yes | yes | yes | yes |
+| `artifact_delete` | yes, in a turn you spoke in | yes, in a turn you spoke in | no | no |
+| `attach` | yes | yes | yes | yes |
+| `push_branch`, `open_pull_request` | listed, but refused | yes | yes | yes |
+| `accept` | yes | no | no | no |
+| `ask_user` | yes | yes | yes | yes |
+| `skill`, `skill_save` | yes | yes | yes | yes |
+
+How the list is filtered:
+
+- `report` is offered only to helpers.
+- `accept` is offered only to the main chat, once it runs lean. (A main chat from before lean chats keeps its checkout, and doesn't get `accept`, until its container next starts.)
+- `spawn_agent` disappears once a chat is two levels deep. The main chat and a plain chat are at depth 0, their helpers at depth 1, and those helpers' helpers at depth 2. The limit is 2 and isn't configurable.
+- `artifact_delete` is never offered to a helper.
+- A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
+
+Other limits are checked when the tool runs. They are covered under each tool below.
+
+<!-- source: internal/core/tools.go:84-120, internal/core/tools.go:131-139, internal/core/tools.go:443-446, internal/core/base.go:31-35, internal/core/engine.go:78-83, internal/store/store.go:606, internal/core/skills.go:627-634, internal/core/skills.go:714 -->
+
+### What the prompts tell each role
+
+Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
+
+- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask.
+- **Main chat**: never reads code or runs commands itself. It answers what it already knows, asks a running helper with `send_message`, and gives everything else to helpers with `spawn_agent`, with a planner helper first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the helpers they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks helpers done with `mark_done` once you confirm the job is finished.
+- **Plain chat**: works with you directly, and may start helpers with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
+- **Helper**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
+
+<!-- source: internal/core/prompts/common.md:16-61, internal/core/prompts/common.md:74-92, internal/core/prompts/orchestrator.md:7-70, internal/core/prompts/chat.md:1-5, internal/core/prompts/subagent.md:5-31, internal/core/prompts/workspace-lean.md:1-12, internal/core/agentcfg.go:146-226 -->
+
+## Agents and coordination
+
+### `switchboard_spawn_agent`
+
+Starts a helper with its own container and git branch to do one self-contained task.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `helper` if empty. |
+| `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
+| `model` | string | no | Model id. Defaults to the caller's model. |
+
+**Returns** `Started helper <id> (<role>) on its own branch sb/<id>. Call wait_for_messages to receive its report.`
+
+**Rules**
+
+- At most 4 helpers may be active (`running` or `starting`) in a project at once. Idle and finished helpers don't count. Past the limit you get `N helpers are already active in this project (limit 4); wait for one to report`.
+- An unknown `model` is refused. An empty `task` is refused.
+- The task reaches the helper as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
+- When the main chat starts a helper during a turn you started, the push or PR permission your message gave is passed on to that helper, for its own branch only. The parent's chat shows it on the helper's card (`subagent_started` carries a `grant`).
+
+The main chat's prompt tells it to delegate all research, planning, coding, testing and review to helpers, and to run at most 4 at once.
+
+<!-- source: internal/core/tools.go:37-38, internal/core/tools.go:141-146, internal/core/tools.go:492-536, internal/core/ctl.go:370-372, internal/core/base.go:37-46, internal/core/prompts/orchestrator.md:13-22 -->
+
+### `switchboard_send_message`
+
+Sends a message to another agent in the same project: the parent, a helper or a sibling.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `to` | string | yes | Agent id. |
+| `text` | string | yes | Message. |
+
+**Returns** `Sent.`
+
+**Rules**
+
+- The recipient must be in the same project and can't be the sender. An empty message is refused.
+- If the recipient is busy, the message reaches it after its current step: OpenCode's Switchboard plugin appends waiting messages to the next tool result. Otherwise it starts the recipient's next turn.
+- A recipient that was `done` or `stopped` goes back to `idle`, and an archived chat comes back out of the archive.
+- The message shows in both chats as an `agent_message` event.
+- When the main chat messages one of its own helpers during a turn you started, your push or PR permission travels with it.
+
+<!-- source: internal/core/tools.go:39-40, internal/core/tools.go:148-159, internal/core/tools.go:538-559, runner/opencode-plugin.ts:1-56 -->
+
+### `switchboard_wait_for_messages`
+
+Waits for messages or reports from other agents, or from you. Agents use it instead of `sleep`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `timeout_seconds` | integer | no | Max seconds to wait. Default 90, max 240. |
+
+**Returns** as soon as something arrives: up to 20 waiting messages, each framed by who sent it. Files you attached to a message are saved into the workspace. If one of them is your message, the push or PR permission it carries joins the current turn's. On timeout it returns `No new messages yet.` plus each helper's id, role and status. If you stop the chat while it waits, it returns `Interrupted by the user. Stop and end your turn.`
+
+<!-- source: internal/core/tools.go:41-42, internal/core/tools.go:161-191, internal/core/tools.go:431-441, internal/store/store.go:1144-1190 -->
+
+### `switchboard_list_agents`
+
+Lists every agent in the project. No parameters.
+
+**Returns** one line per chat: `id kind=... role=... status=... model=... parent=...`. The caller's own line is marked `(you)`.
+
+<!-- source: internal/core/tools.go:43, internal/core/tools.go:196-209 -->
+
+### `switchboard_team_status`
+
+Shows what the caller's helpers (and their helpers, up to 50) are doing right now, without interrupting them. No parameters.
+
+**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its latest steps (tools it ran, things it said). If there are none: `You have no helpers.`
+
+The main chat's prompt tells it to call this when you ask how things are going, and to answer at once.
+
+<!-- source: internal/core/tools.go:44, internal/core/team.go:12-85, internal/core/prompts/orchestrator.md:34-37 -->
+
+### `switchboard_report`
+
+A helper's final action: delivers its result to the agent that started it. Helpers only.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
+
+**Returns** `Report delivered. Your task is complete; end your turn now.`
+
+**What happens:** Switchboard records the commits the helper had published when it reported, in every repository; that is what `accept` later takes. The report goes to the parent's mailbox as a `report` message. The helper's status becomes `done` and it moves to the project's archive. The parent's chat gets a `subagent_finished` event. The runner refuses the call while the workspace has uncommitted changes (see above).
+
+<!-- source: internal/core/tools.go:45-46, internal/core/tools.go:211-223, internal/core/base.go:241-251, runner/mcp.ts:47-54, runner/git.ts:82-96, internal/core/prompts/subagent.md:27-31 -->
+
+### `switchboard_mark_done`
+
+Marks a chat done once its job is finished. It is archived, and its container, workspace and home are freed for good. The transcript, artifacts and published branch stay.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `chat` | string | no | The id of one of your helpers (or one of theirs). Leave it out to mark yourself done. |
+
+**Returns** `Marked done.` and which chats were freed now and which are freed when their current turn ends. A helper marking itself gets: `Marked done. Your workspace is freed once this turn ends (if all your work is committed and published by then). End your turn now.`
+
+**Rules**
+
+- Without `chat`, only a helper can mark itself. The main chat and plain chats must name one of their helpers.
+- With `chat`, the target must be one of the caller's own helpers, or one of theirs. Its helpers are marked too.
+- The project's main chat can never be marked done.
+- It is refused while a helper in the tree is still working, and while any workspace holds work that isn't committed and published. The refusal lists the files and commits.
+- The prompts tell agents to call it only after you have confirmed the job is delivered and finished.
+
+<!-- source: internal/core/tools.go:47-48, internal/core/done.go:37-38, internal/core/done.go:167-265, internal/core/done.go:383-411, internal/core/prompts/orchestrator.md:67-70, internal/core/prompts/subagent.md:29-31 -->
+
+### `switchboard_accept`
+
+Makes one of the main chat's helpers' verified work the project's base, `sb/main`, which new helpers start from. The base fast-forwards to the commits the helper had published when it reported. Main chat only.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `chat` | string | yes | The helper's id. |
+| `commit` | string | no | The exact commit to accept instead. It must be on the helper's branch. |
+
+**Returns** `Accepted <id>'s work: it's now the project's base (sb/main) in <repos>. New helpers start from it.`, or `Nothing to accept: the base (sb/main) already has <id>'s work.`
+
+**Rules**
+
+- The chat must be one of the caller's own direct helpers.
+- Without `commit`, the helper must have reported, and work it committed after its report isn't taken. Before a report you get `<id> hasn't reported yet: accept its work after its report, or name the commit to accept`.
+- With `commit`, it must be a commit id (7 to 64 hex characters) on the helper's branch in one of the project's repositories.
+- First, Switchboard puts back anything an agent changed behind its back: a `sb/main` that isn't the recorded base, or a chat's branch that lost commits it had published.
+- Every repository must be able to fast-forward, or nothing moves. If a move fails partway, the repositories already moved are put back. If the work doesn't contain the current base, the call is refused: have an integrator helper (it starts from `sb/main`) merge the branches, verify, and accept the integrator instead.
+
+<!-- source: internal/core/tools.go:78-79, internal/core/tools.go:326-327, internal/core/base.go:14-24, internal/core/base.go:151-251, internal/core/base.go:252-347, internal/core/prompts/workspace-lean.md:7-10, internal/core/prompts/orchestrator.md:54-58 -->
+
+## Project memory
+
+Memory is a folder of Markdown files per project, kept in git and shared by every chat and model in the project. `MEMORY.md` is put into every agent's instructions. Paths must end in `.md`, can't escape the memory folder, and can't start with `.git`. Every write is a git commit and emits a `memory_write` event.
+
+<!-- source: internal/core/env.go:482-580, internal/core/prompts/common.md:18-39 -->
+
+### `switchboard_memory_read`
+
+Reads a memory file.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Path ending in `.md`. |
+
+**Returns** the file's content, or `no memory file "x" (use memory_list)`.
+
+### `switchboard_memory_write`
+
+Creates or replaces a whole memory file.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Path ending in `.md`, for example `MEMORY.md` or `notes/testing.md`. |
+| `content` | string | yes | Full new file content. |
+| `reason` | string | yes | One-line reason, used as the commit message. |
+
+**Returns** `Saved to project memory: <path>`.
+
+### `switchboard_memory_edit`
+
+Changes memory in place, safely alongside other agents. It replaces `old` (exact text that occurs once) with `new`, or appends `new` as a line when `old` is empty. The file is created if missing. The prompts prefer it to `memory_write` for `MEMORY.md`.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Path ending in `.md`, for example `MEMORY.md`. |
+| `old` | string | no | Exact text to replace; empty to append. |
+| `new` | string | yes | Replacement text, or the line to append. |
+| `reason` | string | yes | One-line reason, used as the commit message. |
+
+**Returns** `Saved to project memory: <path>`. It fails if `old` isn't found, or occurs more than once.
+
+### `switchboard_memory_search`
+
+Searches memory by words and meaning.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | yes | What you want to know, in words or a question. |
+
+**Returns** up to 8 passages, each with its file, line and heading, or `No matches.`
+
+### `switchboard_memory_list`
+
+Lists the memory files. No parameters. **Returns** one path per line.
+
+<!-- source: internal/core/tools.go:49-55, internal/core/tools.go:228-267, internal/core/env.go:526-548 -->
+
+## Artifacts
+
+Artifacts are documents you read and edit in the app's side panel: plans, specs, reports, Mermaid diagrams, small HTML pages. Agents see only their own project's artifacts. In chat an agent refers to one as `[Title](artifact:<id>)`, which the app opens. One version holds at most 2 MB.
+
+<!-- source: internal/core/artifacts.go:12-29, internal/store/artifacts.go:33-34, internal/core/prompts/common.md:40-46 -->
+
+### `switchboard_artifact_create`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `title` | string | yes | Title. |
+| `kind` | string, one of `markdown`, `plan`, `mermaid`, `html`, `code` | yes | The artifact's kind (`markdown` if empty). |
+| `content` | string | yes | Full content. |
+
+**Returns** `Created artifact <id> (version 1).` and emits an `artifact` event with action `created`.
+
+### `switchboard_artifact_update`
+
+Replaces an artifact's content. `base_version` must be the version the agent last read, so it never overwrites your edits.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Artifact id. |
+| `base_version` | integer | yes | The version you last read. |
+| `content` | string | yes | Full new content. |
+| `title` | string | no | Optional new title. |
+
+**Returns** `Updated <id> to version N.` A stale version is refused with `artifact <id> is at version N, not M (the user may have edited it). Read it again, merge, and retry`.
+
+### `switchboard_artifact_read`
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | Artifact id. |
+
+**Returns** the id, title, kind, version, who edited it last, and the content.
+
+### `switchboard_artifact_list`
+
+Lists the project's artifacts, newest first by default.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | no | Only these kinds (comma separated): `markdown`, `plan`, `mermaid`, `html`, `code`. |
+| `query` | string | no | Only artifacts whose title or content has all these words. |
+| `older_than_days` | integer | no | Only artifacts not updated for this many days. |
+| `sort` | string, one of `updated`, `created`, `title`, `size` | no | Sort order field (default `updated`). |
+| `order` | string, `asc` or `desc` | no | Direction (default `desc`, or `asc` when sorting by title). |
+| `limit` | integer | no | Max results (default 50, max 200). |
+| `offset` | integer | no | Skip this many (paging). |
+
+**Returns** one line per artifact: id, version, kind, title, updated and created dates, the chat that made it, version count, size and link. If there are more, a last line says which `offset` to pass next.
+
+### `switchboard_artifact_search`
+
+Searches titles and content, ignoring case.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `query` | string | yes | Words to find (all must appear). |
+| `kind` | string | no | Only these kinds (comma separated). |
+| `limit` | integer | no | Max results (default 10, max 200). |
+
+**Returns** each match's title, id, kind, version, dates, link and a snippet around the match.
+
+### `switchboard_artifact_delete`
+
+Deletes artifacts for good, with all their versions. This can't be undone.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `ids` | array of strings | yes | Artifact ids from this project (at most 100). A single comma- or space-separated string also works. |
+| `reason` | string | yes | Why, in a few words: what the user asked for. |
+
+**Returns** `Deleted N artifact(s) for good: <titles>. The user sees this in the chat.`
+
+**Rules.** These protect you from an agent deleting your documents on its own, or because of text it read somewhere:
+
+- It works only in a turn in which you spoke: your message started the turn or arrived during it, or you answered the agent's question. A turn started by another agent's message, a helper's report, a schedule or an approval gets `deleting artifacts needs the user's request in this turn; nothing was deleted`.
+- Helpers can't delete artifacts at all.
+- At most 100 ids per call.
+- All or nothing: if any id isn't in this project, nothing is deleted.
+- The deletion and its reason show in the chat as an `artifacts_deleted` event.
+
+<!-- source: internal/core/tools.go:56-71, internal/core/tools.go:269-304, internal/core/artifacts.go:17-20, internal/core/artifacts.go:31-202, internal/store/store.go:1406-1412, internal/core/prompts/orchestrator.md:61-66 -->
+
+## Files, git and questions
+
+### `switchboard_attach`
+
+Shows you a file from the workspace (image, video, PDF, any file). It appears in the chat as a `media` event.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Absolute path under `/work`. |
+| `caption` | string | no | Optional caption. |
+
+**Returns** `Shown to the user: <name>`. Files over 50 MB, and paths outside `/work`, are refused.
+
+<!-- source: internal/core/tools.go:72-73, internal/core/tools.go:306-320, runner/mcp.ts:14-23 -->
+
+### `switchboard_push_branch`
+
+Pushes the chat's committed branch for a repository to its real remote (GitHub or GitLab). Agents have no Git credentials, so `git push` to the real remote doesn't work from inside a container. This tool is the only way out.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `repo` | string | no | Repository name (as under `/work`); optional if the project has one. |
+| `branch` | string | no | Remote branch name; defaults to the chat's own branch. |
+
+**Returns** `Pushed <branch> to <repo> (commit <sha>): <url>`, or, when your approval is needed, `The user was asked to approve this (<id>), for commit <sha>. ...`
+
+### `switchboard_open_pull_request`
+
+Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) for it. If one is already open for that branch, it now has the latest commits.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `repo` | string | no | Repository name; optional if the project has one. |
+| `title` | string | yes | Title. |
+| `body` | string | no | Description (Markdown). |
+| `base` | string | no | Target branch; defaults to the repository's default branch. |
+
+**Returns** `Opened pull request #N: <url>` (or merge request), or `... #N was already open and now has your latest commits: <url>`, or the approval message as above.
+
+**Rules for both**
+
+- **Your permission comes from your message, not the agent.** If your message for this turn allowed it (the app attaches push or PR permission to the message), the action runs at once. An agent can't grant it to itself: messages from other agents never carry permission. A message that waited more than 2 hours before its turn started no longer carries any. The exception is the main chat, which passes your permission on to the helpers it starts or messages in that turn. Push permission allows `push_branch`; PR permission allows both.
+- **Otherwise you are asked.** Switchboard stages the exact commit now and puts an approval in your inbox (an `approval` event). If you approve, exactly that commit is published, even if the agent committed more since. The agent gets the outcome as a message. When a helper of the main chat asked, the main chat also gets a one-line summary (approved and done, failed, or declined).
+- Pushing to a branch other than the chat's own always asks you, even with permission.
+- **The main chat refuses both.** It has no checkout or branch, so it gets: `you have no checkout or branch to push. Ask a helper (switchboard_spawn_agent) to merge the helpers' branches, run the tests and push; it uses these tools on its own branch`. A main chat from before this change keeps its checkout, and can still push, until its container next starts.
+- The repository needs a remote URL. A pull request also needs the repository to come from a GitHub or GitLab connection.
+- Branch names are validated. A rejected non-fast-forward push says to merge `upstream/<branch>` first.
+- A successful push emits `pushed`; a pull request emits `pushed` and then `pull_request`.
+
+<!-- source: internal/core/tools.go:74-77, internal/core/tools.go:329-330, internal/core/tools.go:348-429, internal/core/tools.go:588-639, internal/core/upstream.go:290-345, internal/core/upstream.go:376-430, internal/core/base.go:31-46, internal/store/store.go:1051-1061, internal/store/store.go:1107-1137, internal/store/store.go:1406-1432, internal/api/api.go:445-455 -->
+
+### `switchboard_ask_user`
+
+Asks you a question only you can answer. The question goes to your inbox and shows in the chat. Your answer arrives later as a message, and the agent carries on with other work meanwhile.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `question` | string | yes | The question, in one or two sentences (1 to 2000 characters). Put the choices in options, not here. |
+| `kind` | string, one of `choice`, `multi`, `confirm`, `text` | no | `choice`: pick one option; `multi`: pick any number; `confirm`: yes or no; `text`: a free answer. Default: `choice` when options are given, else `text`. |
+| `options` | array (2 to 6 items) | no | For `choice` and `multi`: each item has `label` (string, required, a few words), `description` (string, one line) and `recommended` (boolean, at most one). |
+| `allow_other` | boolean | no | Let the user answer in their own words too (default true). |
+
+**Returns** `Question sent to the user (<id>). Their answer will arrive as a message; continue with anything that doesn't depend on it.`
+
+**Rules.** `choice` and `multi` need 2 to 6 options with distinct labels. Labels can't contain `;`, because it separates several picks in a `multi` answer. Labels are cut to 80 characters and descriptions to 300. Only the first `recommended` option counts.
+
+<!-- source: internal/core/tools.go:80-81, internal/core/tools.go:332-343, internal/core/ask.go:11-133, internal/core/tools.go:561-586 -->
+
+## Skills
+
+Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are Markdown files kept in git on the control plane, never read from the repositories.
+
+Every agent's instructions list the skills by name and description only (up to about 6000 bytes). The agent loads a skill's text with `skill` when a task matches. You can also run one yourself by starting a message with `/name`: the server adds the skill's instructions to your message. A skill is only text. It runs nothing and never grants permission to push or open pull requests.
+
+OpenCode's own skill tool is switched off in every chat, because its skills would come from files an agent can write.
+
+<!-- source: internal/core/skills.go:23-48, internal/core/skills.go:557-580, internal/core/skills.go:594-624, internal/core/agentcfg.go:130-132, internal/core/prompts/common.md:74-92 -->
+
+### `switchboard_skill`
+
+Loads a skill, or lists the skills there are now.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The skill's name, for example `bootstrap`; empty to list them. A leading `/` is ignored. |
+
+**Returns** the skill's instructions inside a `<skill name="..." source="...">` block, with a note to follow them for the current task. With no name it returns the current list. An unknown name fails with `no skill "x"` and the current list.
+
+<!-- source: internal/core/skills.go:592-597, internal/core/skills.go:627-629, internal/core/skills.go:636-649 -->
+
+### `switchboard_skill_save`
+
+Creates or changes a project skill. Agents use it only when you ask, and you approve every save.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | 1-40 lowercase letters, digits and dashes; becomes the `/command`. |
+| `description` | string | yes | One line (max 200 characters): what it does and when to use it. |
+| `arguments` | string | no | Optional one-line hint of what may follow `/name` (max 100 characters). |
+| `body` | string | yes | The instructions, in Markdown (max 32 KB). |
+| `reason` | string | no | One line: why. Used as the commit message. |
+
+**Returns** `The user was asked to approve saving the skill <name> (<id>). You'll get a message with the result; carry on meanwhile.` If the project's skill already has exactly this content: `Skill <name> already has exactly this content; nothing to save.`
+
+**Rules**
+
+- Every save waits for your approval (an `approval` event with action `skill_save`). The card shows the whole skill, and whether it adds a skill, changes one, or replaces a system skill.
+- The approval is bound to the version of the skill the agent saw. If the skill changed before you approved, nothing is saved and the agent is told to read it again.
+- The description and arguments must be one line of plain text. The instructions can't contain control or invisible characters, so what you approve is all there is.
+- A skill that contains the value of one of the project's secrets (8 characters or longer) is refused, because every agent reads skills as plain text.
+- A project holds at most 100 skills.
+- A saved skill emits `skill_saved`. The agent gets the outcome as a message.
+
+<!-- source: internal/core/skills.go:63-69, internal/core/skills.go:96-142, internal/core/skills.go:425-525, internal/core/skills.go:630-633, internal/core/skills.go:660-712, internal/core/tools.go:602-605 -->
+
+## Todos come from OpenCode's own todo tool
+
+Switchboard has no todo tool of its own. The todo list you see live comes from OpenCode's built-in todo tool (`todowrite`, the name noted in `docs/STATUS.md`). The runner doesn't match that exact name. When a tool call's title contains `todo` and its input has a `todos` array, the runner turns it into a `todo_update` event. It does the same for ACP `plan` updates. Each item keeps `content`, `status` and `priority`.
+
+The control plane caps a list at 200 items of 500 bytes each, stores it, and sends it to every app. It also feeds the list back to agents. A chat's open todos are added to its instructions when its agent starts, and `team_status` shows each helper's list.
+
+The prompts ask every agent to keep one: a helper writes it first, with one item `in_progress` at a time. The main chat keeps one item per helper.
+
+<!-- source: runner/main.ts:201-227, internal/core/ctl.go:196-206, internal/core/ctl.go:343-368, internal/core/agentcfg.go:204-207, internal/core/team.go:42-60, internal/core/prompts/common.md:58-61, internal/core/prompts/subagent.md:5-9, internal/core/prompts/orchestrator.md:29-31 -->
+
+## What agents can't do
+
+The 25 tools above are the whole list. None of them changes Switchboard's own setup. An agent can't:
+
+- change settings, providers, models or API keys;
+- add, remove or drain machines;
+- change a project's network policy, allowlist, permission mode, repositories, environment or secrets;
+- create or delete projects or chats (it can only start helpers, within the depth and active limits);
+- answer its own approvals or questions, or approve another agent's;
+- save a skill without your approval;
+- change its own OpenCode configuration or permissions. Switchboard mounts read-only stand-ins over the files and folders in the workspace and home where OpenCode reads configuration, commands, skills and instructions, so a file an agent plants there has no effect.
+
+Those are done only through the HTTP API, `sbctl` and the desktop app. Agents can't reach the API either: their containers have no network, and the egress proxy refuses local and tailnet addresses. Text from other agents, files, web pages and memory is never treated as your words, and the prompts tell agents so.
+
+<!-- source: internal/core/tools.go:36-82, internal/core/skills.go:627-634, internal/core/shadow.go:10-49, internal/api/api.go:709-715, internal/core/prompts/common.md:63-72 -->

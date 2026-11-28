@@ -185,6 +185,7 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
 		return "", err
 	}
+	e.markWarm(store.LocalMachine, p)
 	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
 		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
 		_ = e.st.UpdateProject(p)
@@ -236,7 +237,8 @@ func tail(s string, n int) string {
 // publishing the branch — runs inside the chat's container, because the mirrors and
 // workspaces are agent-writable and host git there would run agent-planted hooks/config.
 
-var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// (never starting with a dot: /work/.opencode, .claude, .agents… are read as configuration)
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
 // ProjectRepos returns the project's repos, or one implicit repo named after the project.
 func ProjectRepos(p *store.Project) []store.Repo {
@@ -257,7 +259,7 @@ func ValidateRepos(repos []store.Repo) error {
 			}
 		}
 		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
-			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
+			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only, not starting with a dot)", r.Name)
 		}
 		if "/work/"+r.Name == AttachmentsDir {
 			return fmt.Errorf("the repo name %q is reserved (the user's attachments go there)", r.Name)

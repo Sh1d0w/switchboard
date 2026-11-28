@@ -1,11 +1,16 @@
 package core
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"switchboard/internal/store"
@@ -19,9 +24,10 @@ import (
 
 // ArchiveDeletion: what a bulk delete takes (with helpers) and what it leaves, and why.
 type ArchiveDeletion struct {
-	Deleted []string        `json:"deleted"`
-	Skipped []SkippedDelete `json:"skipped"`
-	roots   []string        // the chats deleted with their helpers
+	Deleted   []string        `json:"deleted"`
+	Skipped   []SkippedDelete `json:"skipped"`
+	roots     []string        // the chats deleted with their helpers
+	projectID string
 }
 
 type SkippedDelete struct {
@@ -44,7 +50,7 @@ func (e *Engine) PlanArchiveDelete(projectID string, ids []string, olderThan tim
 	for i := range threads {
 		byID[threads[i].ID] = &threads[i]
 	}
-	res := &ArchiveDeletion{Deleted: []string{}, Skipped: []SkippedDelete{}}
+	res := &ArchiveDeletion{Deleted: []string{}, Skipped: []SkippedDelete{}, projectID: projectID}
 	if len(ids) == 0 {
 		cut := time.Now().Add(-olderThan)
 		for i := range threads {
@@ -103,23 +109,33 @@ func (e *Engine) bulkGuard(all []*store.Thread) string {
 		if working(c) || e.busy(c.ID) {
 			return e.agentLabel(c.ID) + " is working"
 		}
+		if !c.Archived { // (a helper brought back works on)
+			return e.agentLabel(c.ID) + " isn't archived"
+		}
 	}
 	return ""
 }
 
 // DeleteArchived deletes what PlanArchiveDelete decided, checking each chat again first.
+// What it couldn't delete after all, and why, the apps hear as archive_deleted.
 func (e *Engine) DeleteArchived(plan *ArchiveDeletion) {
+	left := []SkippedDelete{}
+	n := 0
 	for _, id := range plan.roots {
 		deleted, skipped, err := e.deleteTree(id, e.bulkGuard)
 		switch {
 		case err != nil:
 			log.Printf("deleting archived chat %s: %v", id, err)
+			left = append(left, SkippedDelete{id, "failed: " + err.Error()})
 		case skipped != "":
 			log.Printf("archived chat %s not deleted after all: %s", id, skipped)
+			left = append(left, SkippedDelete{id, skipped})
 		default:
+			n += len(deleted)
 			log.Printf("deleted archived chat %s (with %d helpers)", id, len(deleted)-1)
 		}
 	}
+	e.Emit(plan.projectID, "", "archive_deleted", map[string]any{"deleted": n, "skipped": left}, true)
 }
 
 // ---- retention ----
@@ -192,11 +208,15 @@ func (e *Engine) applyRetention() {
 			continue
 		}
 		if t.Disk == diskKept {
-			e.retentionNotice(t, days)
+			e.retentionNotice(t, "retention-unsaved", fmt.Sprintf("Not deleted after %d days in the archive: its workspace holds unsaved work. Bring the chat back to save it, or delete it yourself.", days))
 			continue
 		}
-		if all, err := e.subtree(t); err != nil || guard(all) != "" {
+		all, err := e.subtree(t)
+		if err != nil || guard(all) != "" {
 			continue // (looked at without locks first: a chat starting holds its lock a while)
+		}
+		if e.holdsUnaccepted(all, days) {
+			continue
 		}
 		deleted, skipped, err := e.deleteTree(t.ID, guard)
 		if err != nil || skipped != "" {
@@ -209,21 +229,120 @@ func (e *Engine) applyRetention() {
 	}
 }
 
-// retentionNotice says, once (until the chat changes), that a chat wasn't deleted because
-// it holds unsaved work.
-func (e *Engine) retentionNotice(t *store.Thread, days int) {
+// holdsUnaccepted: a chat (or one of its helpers) committed work that isn't in the project's
+// base, its parent's branch or upstream yet; deleting it would lose that work, so retention
+// keeps it (saying so once). A user's own delete doesn't ask.
+func (e *Engine) holdsUnaccepted(all []*store.Thread, days int) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	for _, c := range all {
+		repos, err := e.unaccepted(ctx, c)
+		if err != nil {
+			log.Printf("retention: chat %s kept, can't check its branch: %v", c.ID, err)
+			return true
+		}
+		if len(repos) > 0 {
+			e.retentionNotice(c, "retention-unaccepted", fmt.Sprintf("Not deleted after %d days in the archive: its work isn't in the project base or upstream yet (%s). Accept or merge it, or delete the chat yourself.", days, strings.Join(repos, ", ")))
+			return true
+		}
+	}
+	return false
+}
+
+// unaccepted lists the repositories where a chat's committed branch has commits that neither
+// the project's base (sb/main), its parent's branch nor any upstream branch or tag contains.
+// Results are remembered while none of those tips moves.
+func (e *Engine) unaccepted(ctx context.Context, t *store.Thread) ([]string, error) {
+	if t.Branch == "" || !ValidRef("refs/heads/"+t.Branch) {
+		return nil, nil // it never had a branch
+	}
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	parent := e.parentBranch(t)
+	var out []string
+	for _, r := range ProjectRepos(p) {
+		refs := ReadRefs(e.mirrorPath(p.ID, r.Name))
+		tip := refs["refs/heads/"+t.Branch]
+		if tip == "" {
+			continue // nothing committed here
+		}
+		var ancestors []string
+		for _, b := range []string{mainBranch, parent} {
+			if sha := refs["refs/heads/"+b]; b != "" && sha != "" {
+				ancestors = append(ancestors, sha)
+			}
+		}
+		var up []string
+		for _, sha := range ReadRefs(e.upstreamPath(p.ID, r.Name)) {
+			up = append(up, sha)
+		}
+		if slices.Contains(ancestors, tip) || slices.Contains(up, tip) {
+			continue
+		}
+		slices.Sort(up)
+		sum := sha256.Sum256([]byte(tip + " " + strings.Join(ancestors, ",") + " " + strings.Join(up, ",")))
+		key, fp := t.ID+"/"+r.Name, hex.EncodeToString(sum[:])
+		if v, ok := e.acceptedChecks.Load(key); ok && v.(acceptedCheck).fp == fp {
+			if !v.(acceptedCheck).in {
+				out = append(out, r.Name)
+			}
+			continue
+		}
+		image, _, err := e.EnsureBaseImage(ctx, func(string) {})
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(e.upstreamDir(p.ID), 0o700); err != nil { // (mounted: Docker would make it as root)
+			return nil, err
+		}
+		res, err := GitContainer(ctx, image, e.cfg.UID, e.cfg.GID, e.reposDir(p.ID), false, e.upstreamDir(p.ID), "/up:ro",
+			acceptedScript, append([]string{r.Name, tip}, ancestors...)...)
+		if err != nil {
+			return nil, err
+		}
+		in := strings.TrimSpace(res) == "IN"
+		e.acceptedChecks.Store(key, acceptedCheck{fp, in})
+		if !in {
+			out = append(out, r.Name)
+		}
+	}
+	return out, nil
+}
+
+type acceptedCheck struct {
+	fp string
+	in bool
+}
+
+// acceptedScript: IN when tip is in one of the given commits (in the mirror) or in a branch
+// or tag of the upstream copy; OUT otherwise (also when anything is odd).
+const acceptedScript = `repo="$1"; tip="$2"; shift 2
+G="` + gitSafe + `"
+if cd "/sb/repos/$repo.git" 2>/dev/null; then
+  for anc in "$@"; do
+    if $G merge-base --is-ancestor "$tip" "$anc" 2>/dev/null; then echo IN; exit 0; fi
+  done
+fi
+if cd "/up/$repo.git" 2>/dev/null && $G cat-file -e "$tip^{commit}" 2>/dev/null; then
+  if [ -n "$($G for-each-ref --contains "$tip" --count=1 --format=x refs/heads refs/tags 2>/dev/null)" ]; then echo IN; exit 0; fi
+fi
+echo OUT`
+
+// retentionNotice says once (until the chat changes) why retention kept a chat.
+func (e *Engine) retentionNotice(t *store.Thread, kind, why string) {
 	evs, _ := e.st.RecentEvents(t.ID, []string{"error"}, 20)
 	for _, ev := range evs {
 		var p map[string]string
-		if json.Unmarshal(ev.Payload, &p) == nil && p["kind"] == "retention" && ev.TS >= t.Updated {
+		if json.Unmarshal(ev.Payload, &p) == nil && p["kind"] == kind && ev.TS >= t.Updated {
 			return
 		}
 	}
-	why := fmt.Sprintf("Not deleted after %d days in the archive: its workspace holds unsaved work. Bring the chat back to save it, or delete it yourself.", days)
-	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why, "kind": "retention"}, false)
+	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why, "kind": kind}, false)
 	if t.ParentID != "" {
 		if p, err := e.st.Thread(t.ParentID); err == nil {
-			e.Emit(p.ProjectID, p.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why, "kind": "retention"}, false)
+			e.Emit(p.ProjectID, p.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why, "kind": kind}, false)
 		}
 	}
 }

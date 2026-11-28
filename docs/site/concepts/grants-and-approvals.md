@@ -1,0 +1,120 @@
+---
+title: Grants and approvals
+description: How your own message permits a push or pull request, how approvals bind to an exact commit, and how ask mode works.
+sidebar_position: 11
+tags: [concepts, security, git]
+---
+
+# Grants and approvals
+
+Agents work freely inside their containers, but publishing code to GitHub or GitLab leaves
+the sandbox. Switchboard lets that happen in exactly two ways: **your message granted it**,
+or **you approved the exact commit**.
+
+## Why permission comes from your message, not the agent
+
+When you say "push it and open a PR", the agent should just do it. But Switchboard can't let
+the agent decide that you said so: a prompt-injected agent (for example one that read a
+hostile README) would claim exactly that. So the permission travels **with your message**,
+set by the app, never inferred from words.
+
+<!-- source: docs/plan.html "Grants travel with your message"; internal/store/store.go:1404-1416 -->
+
+## Grants
+
+As soon as your text mentions pushing, publishing, a pull request or a merge request, the
+composer shows two chips: **Allow: push** and **open PR/MR**. They start **off**. Click them
+to grant that permission with this message; "open PR/MR" turns push on too, since a pull
+request needs a push. Words alone never grant anything ("don't push yet" mentions push too).
+
+![The Allow: push and open PR/MR chips in the composer](../assets/attachments-composer-full.png)
+
+From the terminal: `sbctl send <chat> --allow push,pr "Push it and open a PR"`. Over the API:
+`"grant": {"push": true, "pr": true}` on `POST /api/v1/threads/{id}/messages`.
+
+<!-- source: clients/desktop/src/ChatPane.qml:22-28,461-478; cmd/sbctl/main.go:160,183; internal/api/api.go:445-454 -->
+
+A grant:
+
+- holds for **the turn your message starts**, and at most **two hours** (the turn's end is
+  reported from inside the container, which a hijacked agent could hold back);
+- ends when the turn ends, the chat is stopped, or its runner restarts;
+- is dropped if your message waited more than two hours before a turn took it;
+- covers only the chat's **own branch**: `push_branch` with a push or PR grant,
+  `open_pull_request` with a PR grant;
+- comes only from your own messages and answers. Mail from other agents, the system,
+  schedules or relays carries none.
+
+<!-- source: internal/store/store.go:1418-1436,1049-1056; internal/core/tools.go:371-375 -->
+
+### Grants and the coordinator
+
+The coordinator has no branch, so it can't push. When your message to it carries a grant, it
+**passes your permission on** to the helpers it starts or messages during that turn. Each
+helper still uses it only for its own branch, and its card in the coordinator's chat shows
+a chip such as **push allowed** ("Your message allowed this, so it happens without asking,
+on this helper's own branch only"). If an approval is needed for one of those helpers, the
+card appears in the coordinator's tree and the coordinator gets a short summary of the
+result.
+
+Copies of what you tell a helper directly, relayed to the coordinator, never carry a grant.
+
+<!-- source: internal/core/base.go:37-46 (passOn); internal/core/tools.go (deliver, resolveApproval); internal/core/runtime.go (relayToCoordinator); clients/desktop/src/MessageDelegate.qml:450-456 -->
+
+## Approvals
+
+Without a grant, or for any branch other than the chat's own, the agent's request becomes
+an **approval card**:
+
+1. Switchboard **stages** the branch's current commit first.
+2. The card shows the action (push, or open a PR/MR), the repository and branch, and the
+   exact commit: "exactly this commit is published if you approve".
+3. It appears in the chat and under **Needs you** (Ctrl+I, and the badge at the bottom of
+   the sidebar).
+4. **Approve** publishes exactly the staged commit, even if the agent committed more since.
+   **Deny** refuses. Either way the agent is told.
+
+The agent carries on with other work meanwhile.
+
+![An approval card for a push, denied, and later push and PR cards](../assets/transcript-tidy.png)
+
+*Demo data from before the coordinator went lean: here the main chat reads a file and pushes
+its own branch; today a helper does both.*
+<!-- screenshot needed: a helper's push approval card and the Pushed / Opened pull request cards -->
+
+From the terminal: `sbctl inbox`, then `sbctl approve <inbox-id>` or `sbctl deny <inbox-id>`.
+
+<!-- source: internal/core/tools.go:376-393 (stage and inbox), 404-420 (approved: publish the staged commit); cmd/sbctl/main.go:338-368 -->
+
+```mermaid
+flowchart TD
+  a[Agent calls push_branch / open_pull_request] --> lean{Coordinator?}
+  lean -- yes --> refuse[Refused: ask a helper]
+  lean -- no --> own{Own branch and<br/>a live grant?}
+  own -- yes --> run[Switchboard pushes / opens the PR]
+  own -- no --> stage[Stage the exact commit]
+  stage --> card[Approval card: chat + Needs you]
+  card -- Approve --> pub[Publish exactly that commit]
+  card -- Deny --> told[Agent is told]
+```
+
+## Ask mode: approving commands and edits
+
+By default agents **run freely** inside their container. For a project where you want to
+see everything first, set **Project settings → Commands and edits → Ask me first**. From the
+next chat start, every command and file edit the agent wants waits as a card (in the chat
+and under **Needs you**) showing the exact command or file: **Allow** or **Deny**.
+
+- Unanswered requests are denied after **30 minutes**, and when you stop the chat or the
+  server restarts.
+- OpenCode sometimes asks twice for one command.
+- A scheduled helper in such a project waits for you at each step.
+
+<!-- source: internal/core/permissions.go:11-40; clients/desktop/src/ProjectDialog.qml ("Commands and edits") -->
+
+## Other things that need you
+
+**Needs you** also collects agents' **questions** (`ask_user`). Answer them there or in the
+chat. See [Projects, the coordinator and helpers](projects-and-agents.md#questions-for-you).
+
+![Needs you: everything waiting for you, across projects](../assets/sidebar-archive-needs-you.png)
