@@ -9,11 +9,8 @@ Column {
     signal openImage(string url)
     spacing: 6
 
-    function isImage(mime) {
-        return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"].indexOf(String(mime).split(";")[0]) >= 0
-    }
-    readonly property var images: items.filter((a) => isImage(a.mime))
-    readonly property var others: items.filter((a) => !isImage(a.mime))
+    readonly property var images: items.filter((a) => Ui.isImage(a.mime))
+    readonly property var others: items.filter((a) => !Ui.isImage(a.mime))
     readonly property int cols: images.length <= 1 ? 1 : images.length === 2 || images.length === 4 ? 2 : 3
     readonly property real tile: images.length === 1 ? Math.min(300, maxWidth)
                                                       : Math.min(cols === 2 ? 160 : 124, (maxWidth - (cols - 1) * 6) / cols)

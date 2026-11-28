@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Shapes
 
 // The files waiting to go with the next message, above the composer's text: image
@@ -7,24 +8,37 @@ import QtQuick.Shapes
 // until the message is sent.
 Item {
     id: strip
+    property string chatId: "" // each chat keeps its own files, uploaded to it
     signal openImage(string url)
-    readonly property int count: files.count
+    readonly property int count: files ? files.count : 0
     property int uploading: 0 // still on their way to the server
     property int failed: 0
     readonly property int maxFiles: 10
     readonly property real maxSize: 20 * 1024 * 1024
     implicitHeight: count > 0 ? 72 : 0
 
-    ListModel { id: files }
+    // one list of files per chat; uploads finish into the list they were added to
+    Component { id: modelC; ListModel {} }
+    property var models: ({})
+    property var files: null
     property int seq: 0
-
-    function isImage(mime) {
-        return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/svg+xml"].indexOf(String(mime).split(";")[0]) >= 0
+    onChatIdChanged: show()
+    Component.onCompleted: show()
+    function show() {
+        if (!models[chatId]) models[chatId] = modelC.createObject(strip)
+        files = models[chatId]
+        recount()
     }
-    function indexOf(uid) {
-        for (let i = 0; i < files.count; i++)
-            if (files.get(i).uid === uid) return i
+
+    function indexIn(m, uid) {
+        for (let i = 0; i < m.count; i++)
+            if (m.get(i).uid === uid) return i
         return -1
+    }
+    function chatOf(m) {
+        for (const id in models)
+            if (models[id] === m) return id
+        return ""
     }
     function recount() {
         let up = 0, bad = 0
@@ -61,36 +75,41 @@ Item {
         else if (f.size > maxSize) error = qsTr("Too large (max 20 MB)")
         else if (f.size === 0) error = qsTr("The file is empty")
         const uid = ++seq
-        files.append({ uid: uid, url: f.url, name: f.name, size: f.size, mime: f.mime || "", image: error === "" && isImage(f.mime),
+        files.append({ uid: uid, url: f.url, name: f.name, size: f.size, mime: f.mime || "", image: error === "" && Ui.isImage(f.mime),
                        progress: 0, sha: "", error: error, handle: 0 })
-        if (error === "") upload(uid)
+        if (error === "") upload(files, uid)
         recount()
         Qt.callLater(() => list.positionViewAtEnd())
     }
-    function upload(uid) {
-        const i = indexOf(uid)
-        const h = backend.uploadAttachment(files.get(i).url, files.get(i).name,
-            (p) => { const j = indexOf(uid); if (j >= 0) files.setProperty(j, "progress", p) },
+    function upload(m, uid) {
+        const i = indexIn(m, uid)
+        const h = backend.uploadAttachment(chatId, m.get(i).url, m.get(i).name,
+            (p) => { const j = indexIn(m, uid); if (j >= 0) m.setProperty(j, "progress", p) },
             (err, ref) => {
-                const j = indexOf(uid)
-                if (j < 0) return
-                files.setProperty(j, "handle", 0)
-                if (err) files.setProperty(j, "error", err)
-                else { files.setProperty(j, "sha", ref.sha); files.setProperty(j, "progress", 1) }
-                recount()
+                const j = indexIn(m, uid)
+                if (j < 0) { // removed meanwhile: the server forgets it too
+                    if (!err && ref) backend.deleteAttachment(chatOf(m), ref.sha)
+                    return
+                }
+                m.setProperty(j, "handle", 0)
+                if (err) m.setProperty(j, "error", err)
+                else { m.setProperty(j, "sha", ref.sha); m.setProperty(j, "progress", 1) }
+                if (m === files) recount()
             })
-        files.setProperty(i, "handle", h)
+        m.setProperty(i, "handle", h)
     }
+    // removed: gone from the server at once (a file dropped by mistake)
     function remove(uid) {
-        const i = indexOf(uid)
+        const i = indexIn(files, uid)
         if (i < 0) return
-        if (files.get(i).handle) backend.cancelUpload(files.get(i).handle)
+        const f = files.get(i)
+        if (f.handle) backend.cancelUpload(f.handle)
+        if (f.sha !== "") backend.deleteAttachment(chatId, f.sha)
         files.remove(i)
         recount()
     }
+    // after sending: the files are the message's now
     function clear() {
-        for (let i = 0; i < files.count; i++)
-            if (files.get(i).handle) backend.cancelUpload(files.get(i).handle)
         files.clear()
         recount()
     }
@@ -107,7 +126,7 @@ Item {
     function restore(refs) {
         for (let i = 0; i < refs.length; i++) {
             const r = refs[i]
-            const image = isImage(r.mime)
+            const image = Ui.isImage(r.mime)
             files.append({ uid: ++seq, url: image ? backend.blobUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
                            image: image, progress: 1, sha: r.sha, error: "", handle: 0 })
         }
@@ -227,9 +246,13 @@ Item {
                 height: 64
             }
 
-            ToolTip.visible: tile.hovered && (tile.image || tile.error !== "")
-            ToolTip.delay: 500
-            ToolTip.text: tile.error !== "" ? tile.name + " — " + tile.error : tile.name + " · " + Ui.fileSize(tile.size)
+            ToolTip { // plain text: a file's name is never markup
+                id: tip
+                visible: tile.hovered && (tile.image || tile.error !== "")
+                delay: 500
+                text: tile.error !== "" ? tile.name + " — " + tile.error : tile.name + " · " + Ui.fileSize(tile.size)
+                contentItem: Text { text: tip.text; textFormat: Text.PlainText; font: tip.font; wrapMode: Text.Wrap; color: tip.Material.foreground }
+            }
 
             // ---- remove ----
             Rectangle {

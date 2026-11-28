@@ -947,7 +947,7 @@ void Backend::sendMessage(const QString &text, bool push, bool pr, const QVarian
 
 // ---------- attachments ----------
 
-int Backend::uploadAttachment(const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
+int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done) {
     const int handle = ++m_uploadSeq;
     QJSValue onDone = done, onProgress = progress;
     auto finish = [this, onDone](const QString &err, const QVariant &ref) mutable {
@@ -955,12 +955,12 @@ int Backend::uploadAttachment(const QString &fileUrl, const QString &name, const
             onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
     };
     auto *f = new QFile(QUrl(fileUrl).toLocalFile());
-    if (m_threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
+    if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
         delete f;
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
         return handle;
     }
-    QUrl url(m_base + "/api/v1/threads/" + m_threadId + "/attachments");
+    QUrl url(m_base + "/api/v1/threads/" + threadId + "/attachments");
     url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
@@ -975,8 +975,10 @@ int Backend::uploadAttachment(const QString &fileUrl, const QString &name, const
     connect(reply, &QNetworkReply::finished, this, [this, reply, handle, finish]() mutable {
         reply->deleteLater();
         m_uploads.remove(handle);
-        if (reply->error() == QNetworkReply::OperationCanceledError)
+        if (reply->property("sbCancelled").toBool())
             return; // removed before it finished
+        if (reply->error() == QNetworkReply::OperationCanceledError) // the transfer timed out
+            return finish(tr("The upload timed out."), {});
         const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString err;
@@ -991,8 +993,16 @@ int Backend::uploadAttachment(const QString &fileUrl, const QString &name, const
 }
 
 void Backend::cancelUpload(int handle) {
-    if (QNetworkReply *r = m_uploads.take(handle))
+    if (QNetworkReply *r = m_uploads.take(handle)) {
+        r->setProperty("sbCancelled", true);
         r->abort();
+    }
+}
+
+void Backend::deleteAttachment(const QString &threadId, const QString &sha) {
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!threadId.isEmpty() && hex.match(sha).hasMatch())
+        call("DELETE", "/threads/" + threadId + "/attachments/" + sha, {});
 }
 
 QVariantMap Backend::localFile(const QString &fileUrl) const {
