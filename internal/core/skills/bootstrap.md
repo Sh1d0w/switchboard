@@ -28,7 +28,8 @@ The image is built `FROM switchboard/base`, which is `node:24-bookworm-slim`:
 
 - Debian 12 (bookworm), on amd64 or arm64 (`dpkg --print-architecture`).
 - Node.js 24 with npm and corepack.
-- Python 3.11 (`python3`, with `venv`) but **no pip** (`python3-pip` isn't installed).
+- Python 3.11 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
+  aren't installed: `python3 -m venv` fails).
 - git, ca-certificates, curl, jq, ripgrep (`rg`), unzip, xz-utils, procps, less, make, g++/gcc.
 
 Your own container is built from the same image (plus the project's current bootstrap script,
@@ -142,7 +143,7 @@ Patterns for common tools:
   `/usr/local/bin/node<major>`, or over `node`/`npm`/`npx` only if the project can't run on 24.
 - **pnpm, yarn and other npm tools**: `npm install -g pnpm@X.Y.Z` (npm checks the package's
   integrity), then `npm cache clean --force`.
-- **Python tools** (no pip in the image): `apt-get install python3-pip python3-venv` for
+- **Python tools** (no pip or venv in the image): `apt-get install python3-pip python3-venv` for
   Debian's, or uv: its release binary from GitHub (a `.sha256` file sits next to each asset)
   in `/usr/local/bin`, with `UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin
   UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin` exported in the script so

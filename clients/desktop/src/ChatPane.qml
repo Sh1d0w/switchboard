@@ -14,6 +14,7 @@ Rectangle {
     signal toggleInspector()
     property bool inspectorOpen: false
     property alias composer: input
+    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     readonly property bool working: t.status === "running" || t.status === "starting"

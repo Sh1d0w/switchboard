@@ -30,12 +30,14 @@ Item {
         })
     }
     Component.onCompleted: load()
+    readonly property string pid: backend.projectId
+    onPidChanged: { skills = []; load() } // another project: its skills, never the last one's
     Connections {
         target: backend
-        function onProjectChanged() { if (backend.projectId !== sp.loadedFor) { sp.loadedFor = backend.projectId; sp.load() } }
         function onSkillsChanged() { sp.load() }
     }
-    property string loadedFor: backend.projectId
+    // Esc closes the list for the text as it was; any edit after that may open it again
+    Connections { target: sp.input; function onTextChanged() { if (sp.input.text !== sp.dismissed) sp.dismissed = "" } }
 
     // "/que" (only the first word, before any space) is what the list filters by
     readonly property var slash: /^\/([a-z0-9-]*)$/.exec(input.text)
@@ -138,11 +140,11 @@ Item {
                 Icon { name: "wand-sparkles"; size: 13; color: Ui.accent }
                 Text { textFormat: Text.PlainText; text: qsTr("Skills"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
                 Item { Layout.fillWidth: true }
-                Text { textFormat: Text.PlainText; text: qsTr("Tab"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                KeyCap { text: qsTr("Tab"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
                 Text { textFormat: Text.PlainText; text: qsTr("complete"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                Icon { name: "corner-down-left"; size: 11; color: Ui.muted }
+                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
                 Text { textFormat: Text.PlainText; text: qsTr("choose"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
-                Text { textFormat: Text.PlainText; text: qsTr("Esc"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; font.family: Ui.mono }
+                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
                 Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
             }
 

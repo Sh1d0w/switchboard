@@ -727,7 +727,10 @@ func render(e event, live bool) {
 			break
 		}
 		if s("action") == "skill_save" {
-			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — sbctl approve %s (or deny)%s\n", who, amber, s("name"), s("description"), s("id"), reset)
+			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, s("name"), s("description"), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(s("body"), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
 			break
 		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
