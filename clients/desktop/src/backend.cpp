@@ -1,5 +1,6 @@
 #include "backend.h"
 #include "hostsetup.h"
+#include "loopbackauth.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -1120,6 +1121,68 @@ void Backend::connectGitHub() {
     });
 }
 
+void Backend::connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback) {
+    cancelOpenRouter();
+    auto *auth = new LoopbackAuth(this);
+    m_orAuth = auth;
+    QJSValue fn = callback;
+    // the end of this sign-in, whichever way it ends (once; a newer one supersedes it)
+    auto finish = [this, auth, fn](const QString &err, const QVariant &data) mutable {
+        if (m_orAuth != auth)
+            return;
+        m_orAuth = nullptr;
+        auth->deleteLater();
+        setOrStep("");
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    if (!auth->listen()) {
+        finish(tr("Couldn't open a local port for the browser to come back to."), {});
+        return;
+    }
+    setOrStep("starting");
+    call("POST", "/openrouter/auth", QVariantMap{{"callback_url", auth->callbackUrl()}},
+         [this, auth, finish, providerId, name](const QString &err, const QVariant &data) mutable {
+        if (m_orAuth != auth)
+            return;
+        if (!err.isEmpty()) {
+            finish(err, {});
+            return;
+        }
+        const QVariantMap m = data.toMap();
+        const QUrl page(m.value("url").toString());
+        const QString state = m.value("state").toString();
+        if (page.scheme() != "https" || page.host() != "openrouter.ai" || state.isEmpty()) { // only OpenRouter's own page
+            finish(tr("The server sent an unexpected sign-in address."), {});
+            return;
+        }
+        auth->expectState(state);
+        connect(auth, &LoopbackAuth::received, this, [this, auth, finish, state, providerId, name](const QString &code) mutable {
+            if (m_orAuth != auth)
+                return;
+            setOrStep("finishing");
+            call("POST", "/openrouter/connect", QVariantMap{{"state", state}, {"code", code}, {"provider_id", providerId}, {"name", name}},
+                 [this, finish](const QString &err, const QVariant &data) mutable {
+                finish(err, data);
+                if (err.isEmpty())
+                    refresh();
+            });
+        });
+        connect(auth, &LoopbackAuth::failed, this, [this, finish, state](const QString &why) mutable {
+            call("DELETE", "/openrouter/auth/" + state, {}); // the server forgets the verifier
+            finish(why, {});
+        });
+        setOrStep("browser");
+        if (!QDesktopServices::openUrl(page))
+            emit toast(tr("Couldn't open the browser."));
+    });
+}
+
+void Backend::cancelOpenRouter() {
+    if (m_orAuth)
+        m_orAuth->cancel(); // reports "cancelled" through its sign-in's callback
+}
+
 void Backend::stop(bool tree) {
     if (m_threadId.isEmpty())
         return;
@@ -1301,11 +1364,17 @@ QString Backend::modelLabel(const QString &modelId) const {
     const QVariantMap m = modelInfo(modelId);
     if (m.isEmpty())
         return modelId.section('/', -1);
-    QString provider;
+    QString provider, name = m.value("name").toString();
     for (const auto &p : m_providers)
-        if (p.toMap().value("id") == m.value("provider_id"))
+        if (p.toMap().value("id") == m.value("provider_id")) {
             provider = p.toMap().value("name").toString();
-    return provider.isEmpty() ? m.value("name").toString() : provider + QStringLiteral(" · ") + m.value("name").toString();
+            // OpenRouter's ids say little ("anthropic/claude-opus-5.5"): its label, without
+            // the vendor ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+            const QString label = m.value("caps").toMap().value("label").toString();
+            if (p.toMap().value("kind") == "openrouter" && !label.isEmpty())
+                name = label.section(QStringLiteral(": "), -1);
+        }
+    return provider.isEmpty() ? name : provider + QStringLiteral(" · ") + name;
 }
 
 // ---------- live events (SSE) ----------

@@ -18,6 +18,7 @@
 
 class QNetworkReply;
 class QJSEngine;
+class LoopbackAuth;
 
 // The app's connection to switchboardd: REST for commands, one SSE stream (all projects)
 // for live events. Holds the state the window shows; QML only lays it out.
@@ -133,6 +134,15 @@ public:
     Q_INVOKABLE void loadConnections();
     // Opens the browser to create and install the Switchboard GitHub App.
     Q_INVOKABLE void connectGitHub();
+    // Connects an OpenRouter account in the browser (OAuth with PKCE): a one-shot loopback
+    // listener catches the browser's return and the server exchanges the code for a key.
+    // providerId reconnects that provider (a new key); empty adds one named name.
+    // callback(error, {provider, models}); error "cancelled" when the user gave up.
+    Q_INVOKABLE void connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback);
+    Q_INVOKABLE void cancelOpenRouter();
+    // "" | "starting" | "browser" (waiting for the user there) | "finishing"
+    Q_PROPERTY(QString openRouterStep READ openRouterStep NOTIFY openRouterStepChanged)
+    QString openRouterStep() const { return m_orStep; }
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -216,6 +226,7 @@ signals:
     void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
+    void openRouterStepChanged();
     void activityChanged();
     void showDetailsChanged();
     void helpersChanged();
@@ -265,6 +276,9 @@ private:
     QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_connections;
+    QPointer<LoopbackAuth> m_orAuth; // the OpenRouter sign-in under way, if any
+    QString m_orStep;
+    void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
     QString m_activity;
     QVariantMap m_server; // GET /whoami
     QString m_updating;
