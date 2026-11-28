@@ -1,5 +1,7 @@
 // Client for the chat's control socket (/sb/sock/ctl.sock), served by switchboardd.
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 
 export const SOCK_DIR = "/sb/sock";
 
@@ -44,3 +46,55 @@ export function ctl(method: string, path: string, body?: unknown, signal?: Abort
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Files the user sent with a message, as switchboardd hands them over with it.
+export interface PromptFile {
+  sha: string;
+  path: string;
+  mime?: string;
+  image?: boolean;
+}
+
+const ATTACHMENTS = "/work/.attachments/";
+
+function ctlBytes(p: string): Promise<{ status: number; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: `${SOCK_DIR}/ctl.sock`, path: p, method: "GET" }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) }));
+      res.on("error", reject);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+// saveFiles writes the user's attachments into the workspace before the agent reads about
+// them. It returns a note for the agent about any that couldn't be saved (the message
+// itself still goes through).
+export async function saveFiles(files: PromptFile[] | undefined): Promise<string> {
+  const failed: string[] = [];
+  for (const f of files ?? []) {
+    const p = String(f.path ?? "");
+    if (!p.startsWith(ATTACHMENTS) || path.posix.normalize(p) !== p || !/^[0-9a-f]{64}$/.test(f.sha)) {
+      failed.push(p);
+      continue;
+    }
+    try {
+      if (fs.existsSync(p)) continue; // the same file, sent before
+      let r = { status: 0, body: Buffer.alloc(0) };
+      for (let i = 0; i < 3 && r.status !== 200; i++) {
+        if (i) await sleep(1000);
+        r = await ctlBytes(`/attachments/${f.sha}`).catch(() => r);
+      }
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p + ".part", r.body);
+      fs.renameSync(p + ".part", p);
+    } catch (e: any) {
+      failed.push(`${p} (${e?.message ?? e})`);
+    }
+  }
+  return failed.length ? `\n\n[These attached files could not be saved: ${failed.join(", ")}]` : "";
+}

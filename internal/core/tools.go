@@ -152,7 +152,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				return "", err
 			}
 			if len(mails) > 0 {
-				return e.formatMail(mails), nil
+				files, _ := e.mailFiles(t, mails, false)
+				addFiles(ctx, files)
+				return e.formatMail(mails, nil), nil
 			}
 			select {
 			case <-ch:
