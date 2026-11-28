@@ -447,6 +447,15 @@ Item {
                             elide: Text.ElideRight
                         }
                     }
+                    Chip { // it was given the user's permission with its task
+                        visible: !!msg.meta.grant
+                        text: qsTr("%1 allowed").arg(msg.meta.grant || "")
+                        icon: "git-branch"
+                        tint: Ui.warn
+                        tip: qsTr("Your message allowed this, so it happens without asking (on this helper's own branch only)")
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 4
+                    }
                     AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
                 }
                 Text { // the task, briefly

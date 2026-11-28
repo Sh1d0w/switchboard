@@ -65,7 +65,12 @@ is built and connects to the same daemon.
   head (upstream's) when first needed, and only moves forward: the orchestrator's `accept` tool
   fast-forwards it to a helper's verified branch, and refuses otherwise (an integrator helper,
   starting from the base, merges instead). Helpers take newer upstream work with
-  `git merge upstream/<default>`. Deleting chats never touches it.
+  `git merge upstream/<default>`. Deleting chats never touches it. `accept` takes the commits a
+  helper's report was made at (or a named commit on its branch), from the orchestrator's own
+  helpers only, and moves every repository or none. The mirrors are agent-writable, so the
+  base's tip and each chat's last published tip are recorded outside them: before a helper
+  starts, on accept and every 10 minutes, a base that differs or a branch that lost published
+  commits is put back, and the orchestrator's chat says so.
 - **Orchestrators from before** come up lean on their next start, keeping their session. Their
   branch, holding the work they merged, becomes the base when it fast-forwards it (or there's
   none yet), and they get a one-time note saying how things work now. Their checkouts move to
