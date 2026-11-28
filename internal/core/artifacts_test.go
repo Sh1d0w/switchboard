@@ -68,6 +68,13 @@ func TestArtifactToolsSearchListAndDelete(t *testing.T) {
 	if _, err := tool(t, e, mine, "artifact_delete", map[string]any{"ids": []string{notes.ID}}); err == nil {
 		t.Error("delete without a reason")
 	}
+	tooMany := make([]string, 101)
+	for i := range tooMany {
+		tooMany[i] = notes.ID
+	}
+	if _, err := tool(t, e, mine, "artifact_delete", map[string]any{"ids": tooMany, "reason": "x"}); err == nil {
+		t.Error("an agent deleted more than 100 at once")
+	}
 	out, err = tool(t, e, mine, "artifact_delete", map[string]any{"ids": []string{notes.ID}, "reason": "user asked to clean up notes"})
 	if err != nil || !strings.Contains(out, "Deleted 1") {
 		t.Fatalf("delete: %v %s", err, out)

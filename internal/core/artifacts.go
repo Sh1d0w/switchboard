@@ -13,7 +13,10 @@ import (
 // In chat, an artifact is referenced as a markdown link [Title](artifact:<id>), which the
 // app opens in its side panel.
 
-const maxDeleteBatch = 100
+const (
+	maxAgentDelete = 100  // ids per artifact_delete call
+	maxUserDelete  = 1000 // ids per delete from the app (a page of the browser)
+)
 
 // ArtifactLink is how agents (and their messages) refer to an artifact.
 func ArtifactLink(a *store.Artifact) string {
@@ -29,8 +32,8 @@ func ArtifactLink(a *store.Artifact) string {
 // deletes nothing. by is "user" or the chat that asked; threadID is the chat whose
 // transcript shows it ("" for the user's own deletes, which no transcript shows).
 func (e *Engine) DeleteArtifacts(projectID, threadID, by string, ids []string, reason string) ([]store.Artifact, error) {
-	if len(ids) > maxDeleteBatch {
-		return nil, fmt.Errorf("at most %d artifacts at a time", maxDeleteBatch)
+	if len(ids) > maxUserDelete {
+		return nil, fmt.Errorf("at most %d artifacts at a time", maxUserDelete)
 	}
 	deleted, blobs, err := e.st.DeleteArtifacts(projectID, ids)
 	if err != nil {
@@ -186,6 +189,9 @@ func (e *Engine) toolArtifactDelete(t *store.Thread, a map[string]any) (string, 
 	}
 	if reason == "" {
 		return "", fmt.Errorf("reason is required: say why, e.g. what the user asked for")
+	}
+	if len(ids) > maxAgentDelete {
+		return "", fmt.Errorf("at most %d artifacts per call; nothing was deleted", maxAgentDelete)
 	}
 	deleted, err := e.DeleteArtifacts(t.ProjectID, t.ID, t.ID, ids, reason)
 	if err != nil {

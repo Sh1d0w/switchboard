@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -91,6 +92,14 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 	if _, err := st.Artifact(foreign, 0); err != nil {
 		t.Error("another project's artifact was deleted")
 	}
+	// the browser deletes a whole page at once (more than an agent may)
+	var many []string
+	for i := 0; i < 150; i++ {
+		many = append(many, `"`+mk("p1", "markdown", fmt.Sprintf("bulk %d", i), "x")+`"`)
+	}
+	if code, out := do(t, h, "POST", "/api/v1/projects/p1/artifacts/delete", "", `{"ids":[`+strings.Join(many, ",")+`]}`); code != 200 || len(out["deleted"].([]any)) != 150 {
+		t.Errorf("bulk delete of 150: %d %v", code, out)
+	}
 	evs, _ := st.Events("p1", "", 0, 0)
 	n := 0
 	for _, ev := range evs {
@@ -101,7 +110,7 @@ func TestArtifactBrowseAndDelete(t *testing.T) {
 			}
 		}
 	}
-	if n != 2 {
-		t.Errorf("%d artifacts_deleted events, want 2", n)
+	if n != 3 {
+		t.Errorf("%d artifacts_deleted events, want 3", n)
 	}
 }
