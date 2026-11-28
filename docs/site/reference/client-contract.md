@@ -286,7 +286,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `pushed` | yes | `repo`, `branch`, `commit`, `url` | A Git card "Pushed branch to repo"; **Open** goes to `url`. |
 | `question` | yes | `id`, `text`, `ask`: `{kind, options, allow_other}` | Reloads the inbox. A question card (section 4). In another chat: marks it unread. |
 | `rate_limited` | yes | `provider`, `retry_after` (seconds) | A warning line "provider is limiting requests; retrying in N s". |
-| `relayed` | yes | `to` | In a helper's chat: "Shared with the coordinator, so it can keep the other helpers in step". |
+| `relayed` | yes | `to` | In a helper's chat: "Shared with the chat that started this helper, so it can keep the other helpers in step". |
 | `schedule_ran` | yes | `schedule`, `child` | (Older transcripts.) In the main chat: "Scheduled run started: name"; tap opens the new chat. |
 | `automation_ran` | yes | `automation`, `name`, `child`, `run` | In the main chat: a calendar-clock row "<name> started" + **Open chat**; the name opens the automation. |
 | `automation` | yes | `action`, `automation`, `by`, `reason`, `run`, `notify` | Updates the automations list. `notify: true`: a toast with the name and the run's outcome. In an agent's chat, `paused` shows "Paused <name>" + **Resume** and `deleted` "Deleted <name>" + **Restore** (`POST /automations/restore` with the event's `automation`). All text plain. |
