@@ -1,0 +1,198 @@
+---
+name: bootstrap
+description: Analyse the project's repositories and write the bootstrap script (Project settings → Bootstrap script) that installs the tools they need
+arguments: optional notes, e.g. "only the api repo" or "tests need Postgres 16"
+---
+
+# Write the project's bootstrap script
+
+The goal: one bash script the user pastes into **Project settings → Bootstrap script**.
+Switchboard runs it once to build this project's image, and every chat of the project then
+starts from that image. You never apply it yourself; the user reviews and pastes it. Notes the
+user added after `/bootstrap` come first.
+
+## 0. Who does the work
+
+If you are the project's orchestrator (its lead), or `/work` has no repositories: don't
+analyse anything yourself. Start one helper with `switchboard_spawn_agent` (role `bootstrap`)
+with this task: "Load the `bootstrap` skill with `switchboard_skill` and follow it: write this
+project's bootstrap script. Report the whole script, unshortened, with your notes." Add the
+user's notes. When it reports, give the user its script and notes exactly as reported (never
+shorten or retype the script), then stop.
+
+Otherwise do it yourself, starting with a todo list: investigate, write, verify, deliver.
+
+## 1. What the image already has
+
+The image is built `FROM switchboard/base`, which is `node:24-bookworm-slim`:
+
+- Debian 12 (bookworm), on amd64 or arm64 (`dpkg --print-architecture`).
+- Node.js 24 with npm and corepack.
+- Python 3.11 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
+  aren't installed: `python3 -m venv` fails).
+- git, ca-certificates, curl, jq, ripgrep (`rg`), unzip, xz-utils, procps, less, make, g++/gcc.
+
+Your own container is built from the same image (plus the project's current bootstrap script,
+if it has one: tools you find beyond this list came from it, and the new script replaces it, so
+keep what is still needed). Don't reinstall what's there.
+
+## 2. How the script runs
+
+- As **root**, at image build time (`docker build`), with internet access. Switchboard puts
+  `#!/usr/bin/env bash` and `set -euo pipefail` above it: any failing command fails the build.
+  Don't add a shebang.
+- It doesn't see the repositories: it can't install the projects' own dependencies (npm, pip,
+  Go modules). Install the toolchains and package managers those need; the agents fetch the
+  dependencies themselves.
+- Non-interactive: `export DEBIAN_FRONTEND=noninteractive`, `apt-get install -y`, no prompts.
+- **No secrets in the script**: it ends up in the image and the build log. Something that needs
+  a credential (a private registry, a licence) uses a **build secret**: the user adds it in
+  Project settings → Secrets with scope "build", and the script reads it from
+  `/run/secrets/<NAME>`, which exists only during the build.
+- Agents later run as an ordinary user (not root, no sudo) with their own HOME (`/home/sb`,
+  replaced when a chat starts). So:
+  - install system-wide, in `/usr/local` or `/opt/<tool>`, never under `/root` or `$HOME`;
+  - put every command on PATH with a link in `/usr/local/bin` (`export PATH=…` in the script
+    doesn't reach the agents);
+  - leave files readable (and runnable) by every user;
+  - variables the agents need (`JAVA_HOME`, `RUSTUP_HOME`…) go in Project settings →
+    Environment variables: list them in your notes.
+- The image is rebuilt only when the script changes, so make it deterministic.
+
+## 3. Investigate the repositories, broadly
+
+For each repository under `/work` (`ls /work`), read rather than guess:
+
+- **Docs**: README, CONTRIBUTING, `docs/` (look for "Getting started", "Prerequisites",
+  "Development", "Building", "Testing").
+- **CI**: `.github/workflows/*.yml`, `.gitlab-ci.yml`, `.circleci/`, `Jenkinsfile`,
+  `azure-pipelines.yml`, `bitbucket-pipelines.yml`. Usually the most reliable list of what a
+  build and test run needs: `setup-*` actions and their versions, apt installs, services.
+- **Containers and dev environments**: `Dockerfile*`, `docker-compose*.yml` (services the tests
+  use), `.devcontainer/devcontainer.json`, `flake.nix`, `shell.nix`, `Vagrantfile`.
+- **Version pins**: `.tool-versions`, `mise.toml`/`.mise.toml`, `.nvmrc`, `.node-version`,
+  `package.json` (`engines`, `packageManager`), `.python-version`, `pyproject.toml`
+  (`requires-python`, build system), `go.mod` (`go`, `toolchain`), `rust-toolchain(.toml)`,
+  `.ruby-version`, `.java-version`, `pom.xml`/`build.gradle*` (toolchains), `global.json`,
+  `composer.json`.
+- **Build files and scripts**: `Makefile`, `CMakeLists.txt`, `*.pro`, `meson.build`,
+  `justfile`, `Taskfile.yml`, `scripts/`, `bin/`. Note native dependencies: Qt, CMake,
+  pkg-config libraries, protobuf, database client libraries, OpenSSL headers, browsers.
+- **Tests**: the exact commands (`make test`, `npm test`, `go test ./...`, `pytest`…) and what
+  they need: a database or service (Postgres, Redis…), browsers (Playwright), a display
+  (Xvfb, or `QT_QPA_PLATFORM=offscreen`), the linters and formatters CI runs.
+
+Search across all of them, for example
+`rg -n --hidden "apt-get install|brew install|setup-(go|node|python|java)|version" /work -g '!**/node_modules/**'`.
+For each tool, note the version wanted and the file that says so. When files disagree (README
+says Node 18, CI uses 20), trust CI and mention it.
+
+## 4. Write the script
+
+Rules:
+
+- **Pinned versions**: the one the repositories ask for; for a range, the newest release in it,
+  pinned exactly.
+- **Every download verified** with a checksum the vendor publishes. Have the script fetch the
+  vendor's checksum file or API at build time (`SHASUMS256.txt`, `*.sha256`, `checksums.txt`,
+  Go's `https://go.dev/dl/?mode=json&include=all`), or paste a value you fetched from the
+  vendor in this session. **Never write a checksum from memory**: an invented one fails the
+  build, or worse. If a vendor publishes none, say so in a comment.
+- **Idempotent**: running it twice works (check before installing, `mkdir -p`, `ln -sf`,
+  remove an old copy before extracting).
+- Debian packages in one `apt-get update` / `apt-get install -y --no-install-recommends`, ending
+  with `rm -rf /var/lib/apt/lists/*`. Prefer Debian's package when its version fits; a vendor
+  release otherwise. A third-party apt repository gets its key in `/etc/apt/keyrings` and
+  `signed-by=` on that source only.
+- Both architectures where the vendor ships both (`arch="$(dpkg --print-architecture)"`), or a
+  clear error for the other.
+- **A short comment above each step**: what, which version, and why (the file that asks for it).
+- Don't start services (there's no init system in the image). If the tests need Postgres or
+  Redis, install them and say in your notes how a chat starts them (for example a start hook).
+- Remove downloads from `/tmp` when done.
+
+Skeleton (adapt it; the Go step shows the checksum pattern):
+
+```bash
+export DEBIAN_FRONTEND=noninteractive
+arch="$(dpkg --print-architecture)" # amd64 or arm64
+# fetch URL FILE SHA256: download a file and check it
+fetch() { curl -fsSL --retry 3 "$1" -o "$2" && echo "$3  $2" | sha256sum -c --quiet -; }
+
+# System packages: pkg-config and libpq for the api's Postgres driver (api/README.md)
+apt-get update
+apt-get install -y --no-install-recommends pkg-config libpq-dev
+rm -rf /var/lib/apt/lists/*
+
+# Go 1.23.4 (api/go.mod), checksum from go.dev's release list
+go_version=1.23.4
+if [ "$(/usr/local/go/bin/go env GOVERSION 2>/dev/null)" != "go$go_version" ]; then
+  go_file="go$go_version.linux-$arch.tar.gz"
+  go_sha="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$go_file" '.[].files[] | select(.filename == $f) | .sha256')"
+  fetch "https://go.dev/dl/$go_file" /tmp/go.tgz "${go_sha:?no checksum for $go_file}"
+  rm -rf /usr/local/go && tar -xzf /tmp/go.tgz -C /usr/local && rm /tmp/go.tgz
+fi
+ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+```
+
+Patterns for common tools:
+
+- **Another Node.js major** (the base `node` is 24): the official tarball from
+  `https://nodejs.org/dist/vX.Y.Z/node-vX.Y.Z-linux-<x64|arm64>.tar.xz` into `/opt/node<major>`,
+  its checksum from `https://nodejs.org/dist/vX.Y.Z/SHASUMS256.txt`; link it as
+  `/usr/local/bin/node<major>`, or over `node`/`npm`/`npx` only if the project can't run on 24.
+- **pnpm, yarn and other npm tools**: `npm install -g pnpm@X.Y.Z` (npm checks the package's
+  integrity), then `npm cache clean --force`.
+- **Python tools** (no pip or venv in the image): `apt-get install python3-pip python3-venv` for
+  Debian's, or uv: its release binary from GitHub (a `.sha256` file sits next to each asset)
+  in `/usr/local/bin`, with `UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin
+  UV_PYTHON_INSTALL_DIR=/opt/uv/python UV_PYTHON_BIN_DIR=/usr/local/bin` exported in the script so
+  tools and Pythons land system-wide (and `UV_PYTHON_INSTALL_DIR=/opt/uv/python` in the
+  project's environment variables, so agents' uv finds them).
+- **Rust**: `rustup-init` from `https://static.rust-lang.org/rustup/archive/<ver>/<target>/rustup-init`
+  (checksum at the same address plus `.sha256`), run with `RUSTUP_HOME=/opt/rustup
+  CARGO_HOME=/opt/cargo` and `-y --no-modify-path --profile minimal --default-toolchain <ver>`;
+  link `/opt/cargo/bin/*` into `/usr/local/bin`, and ask for `RUSTUP_HOME=/opt/rustup` in the
+  project's environment variables.
+- **Java**: Debian's `openjdk-17-jdk-headless`; other versions from Adoptium's apt repository.
+  Maven or Gradle only when the repository has no wrapper (`mvnw`, `gradlew`).
+- **Binaries from GitHub releases**: most publish `checksums.txt` or `<asset>.sha256`; fetch it
+  and take the line for your file.
+
+## 5. Verify before handing it over
+
+You can't run the script as root here: you aren't root, there's no sudo and no Docker. Check
+what you can, and say exactly what you checked:
+
+1. Save it to a file and run `bash -n` on it (and `shellcheck` if it's installed).
+2. Run each download step yourself into a scratch directory: the same URLs and checksum
+   lookups, extracted under `$HOME/bootstrap-check/`, then the tool's version command from
+   there (for example `$HOME/bootstrap-check/go/bin/go version`). That proves the URLs,
+   checksums and archive layouts. The project's network policy may block a host: say so.
+3. Check the Debian package names exist in bookworm, without root:
+
+   ```bash
+   mkdir -p ~/apt/lists/partial ~/apt/cache/archives/partial
+   o="-o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache=$HOME/apt/cache -o Debug::NoLocking=1"
+   apt-get $o update -qq 2>/dev/null; apt-cache $o policy <package>…   # "Candidate: (none)": no such package
+   ```
+
+4. Read the script once more as root would run it: absolute paths, nothing that depends on your
+   HOME or the repositories, no step that fails on a second run.
+5. After the user rebuilds the image, a new chat can confirm each tool's version as the agent
+   user (`go version`…). Offer that.
+
+## 6. Deliver
+
+Your reply:
+
+1. The **whole script in one fenced `bash` code block**, nothing elided and no placeholders,
+   ready to paste into Project settings → Bootstrap script (it replaces the current script).
+2. A short list: what it installs, which version, and why (the file that asks for it).
+3. What the user should add: build secrets (name and purpose), environment variables for
+   chats, private registries, services the tests need and how to start them.
+4. What you verified and what you couldn't, honestly ("package names checked, not installed").
+
+Also save the script as an artifact (`switchboard_artifact_create`, kind `code`, title
+"Bootstrap script") and mention it. A helper reports all of this, script in full, with
+`switchboard_report`.

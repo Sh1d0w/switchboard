@@ -137,7 +137,18 @@ public:
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
-    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
+    // attachments: refs from uploadAttachment ({sha, name, mime, size})
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
+    // Files for the next message: uploads a local file to a chat. progress(fraction),
+    // done(error, ref). The handle cancels it.
+    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelUpload(int handle);
+    // A file removed before sending: the server forgets it at once.
+    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
+    // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
+    Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
+    // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.
+    Q_INVOKABLE QVariantList pasteFiles();
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void toggleProject(const QString &projectId);
     Q_INVOKABLE void toggleArchive(const QString &projectId);
@@ -145,11 +156,14 @@ public:
     Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
     // for good, with everything they made (on the server and its machines)
     Q_INVOKABLE void deleteThread(const QString &threadId);
+    // a project's archived chats (with their helpers): all (0), or archived over N days ago
+    Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
     Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
-    Q_INVOKABLE void openArtifact(const QString &id, int version = 0);
+    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
     Q_INVOKABLE void closeArtifact();
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
@@ -157,7 +171,11 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // Web and mail links open in the browser; artifact:<id> links (what agents write for an
+    // artifact) open it in the side panel.
     Q_INVOKABLE bool openLink(const QString &url);
+    // the artifact id an artifact: link names, "" when it isn't one
+    static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
@@ -168,6 +186,9 @@ public:
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;
+    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
+    Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
@@ -186,6 +207,7 @@ signals:
     void projectChanged();
     void threadsChanged();
     void memoryChanged(); // the open project's memory was written
+    void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();
     void threadSelected(); // a different chat was opened
     void threadChanged();  // the open chat's data changed (status, model)
@@ -197,7 +219,7 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error);
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
     void activityChanged();
@@ -209,6 +231,9 @@ signals:
 private:
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
+    // the same, with the HTTP status (0 when the server wasn't reached)
+    using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
+    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
@@ -281,4 +306,6 @@ private:
     QTimer m_reconnect;
     int m_historyGeneration = 0;
     QJSEngine *m_engine = nullptr;
+    QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
+    int m_uploadSeq = 0;
 };

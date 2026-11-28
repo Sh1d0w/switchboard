@@ -390,16 +390,17 @@ func (a *Agent) lock(key string) *sync.Mutex {
 // handle runs one command and reports its result. Commands for one chat run one at a time.
 func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 	var p struct {
-		ThreadID  string            `json:"thread_id"`
-		ProjectID string            `json:"project_id"`
-		Files     map[string]string `json:"files"`
-		Policy    core.NetPolicy    `json:"policy"`
+		ThreadID  string              `json:"thread_id"`
+		ProjectID string              `json:"project_id"`
+		Files     map[string]string   `json:"files"`
+		Policy    core.NetPolicy      `json:"policy"`
+		Tips      map[string][]string `json:"tips"`
 	}
 	var data any // what a query answers
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
-		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config") && !validID(p.ThreadID):
+		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace") && !validID(p.ThreadID):
 			err = fmt.Errorf("bad chat id")
 		case (c.Type == "memory" || c.Type == "policy") && !validID(p.ProjectID):
 			err = fmt.Errorf("bad project id")
@@ -445,6 +446,14 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			l.Lock()
 			err = core.WriteConfigFiles(a.paths(p.ThreadID, "").Cfg, p.Files)
 			l.Unlock()
+		case "workspace": // what a chat's workspace holds that its published branch doesn't
+			var image string
+			if image, err = a.baseImage(ctx); err == nil {
+				l := a.lock("chat:" + p.ThreadID)
+				l.Lock()
+				data, err = core.WorkspaceStatus(ctx, image, a.uid, a.gid, a.paths(p.ThreadID, "").Work, p.Tips)
+				l.Unlock()
+			}
 		case "memory":
 			err = a.syncMemory(ctx, p.ProjectID)
 		case "policy":

@@ -15,6 +15,11 @@
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
+#include <QJSValue>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
 
 static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload) {
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
@@ -124,6 +129,105 @@ private slots:
         QCOMPARE(m.rowCount(), 3);
     }
 
+    // A message's files come with it, from history as from the stream; one without files has none.
+    void userMessageCarriesAttachments() {
+        const QString sha = QString(64, 'a');
+        const QVariantList atts{QVariantMap{{"sha", sha}, {"name", "shot.png"}, {"mime", "image/png"}, {"size", 2048}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "notes.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        ChatModel m;
+        m.load({ev(1, "user_message", {{"text", ""}, {"attachments", atts}}), ev(2, "user_message", {{"text", "plain"}})});
+        m.apply(ev(3, "user_message", {{"text", "live"}, {"attachments", atts}}));
+        QCOMPARE(m.rowCount(), 3);
+        for (int row : {0, 2}) {
+            QCOMPARE(m.items()[row].kind, QString("user"));
+            const QVariantList got = m.items()[row].meta.value("attachments").toList();
+            QCOMPARE(got.size(), 2);
+            QCOMPARE(got[0].toMap().value("sha").toString(), sha);
+            QCOMPARE(got[1].toMap().value("name").toString(), QString("notes.txt"));
+            QCOMPARE(m.data(m.index(row), m.roleNames().key("meta")).toMap().value("attachments").toList().size(), 2);
+        }
+        QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
+    }
+
+    // A destructive button that asks again: a double click only arms it; a second click
+    // after a moment does it.
+    void confirmButtonIgnoresADoubleClick() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ConfirmButton.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(220, 40);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *button = view.rootObject();
+        QSignalSpy confirmed(button, SIGNAL(confirmed()));
+        const QPoint at(110, 20);
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QTest::qWait(120);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at); // the second click of a double click
+        QCOMPARE(confirmed.count(), 0);
+        QVERIFY(button->property("armed").toBool());
+        QTest::qWait(600);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QCOMPARE(confirmed.count(), 1);
+    }
+
+    // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
+    // (and opens nothing); the message sends the server's refs.
+    void attachmentStripTapAndRemove() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/AttachmentStrip.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 72);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *strip = view.rootObject();
+        QSignalSpy opened(strip, SIGNAL(openImage(QString)));
+        const QVariantList refs{QVariantMap{{"sha", QString(64, 'a')}, {"name", "a.png"}, {"mime", "image/png"}, {"size", 10}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "b.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        QMetaObject::invokeMethod(strip, "restore", Q_ARG(QVariant, QVariant(refs)));
+        QTRY_COMPARE(strip->property("count").toInt(), 2);
+        strip->setProperty("chatId", "another"); // each chat keeps its own files
+        QCOMPARE(strip->property("count").toInt(), 0);
+        strip->setProperty("chatId", "");
+        QCOMPARE(strip->property("count").toInt(), 2);
+        QTest::qWait(400); // the add transition
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(30, 44)); // the thumbnail
+        QTRY_COMPARE(opened.count(), 1);
+        QVERIFY(opened.at(0).at(0).toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+
+        // hovering shows its remove button (clicked before the tile's tooltip shows: in this
+        // short window it would cover the button)
+        QTest::mouseMove(&view, QPoint(400, 40), 50);
+        QTest::qWait(200);
+        QTest::mouseMove(&view, QPoint(59, 12), 20);
+        QTest::qWait(250);
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(59, 12));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(59, 12), 80);
+        QTRY_COMPARE(strip->property("count").toInt(), 1);
+        QCOMPARE(opened.count(), 1);
+        QVariant out;
+        QMetaObject::invokeMethod(strip, "refs", Q_RETURN_ARG(QVariant, out));
+        const QVariantList left = out.value<QJSValue>().toVariant().toList();
+        QCOMPARE(left.size(), 1);
+        QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
+    }
+
     void toolProgressUpdatesInPlace() {
         ChatModel m;
         m.setTidy(false); // the debug view: one row per call
@@ -201,6 +305,15 @@ private slots:
         QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
     }
 
+    // A helper started with the user's push/PR permission says so on its card.
+    void helperCardShowsPassedOnGrant() {
+        ChatModel m;
+        m.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "integrator"}, {"grant", QVariantMap{{"push", true}, {"pr", true}}}}));
+        m.apply(ev(2, "subagent_started", {{"child", "th_3"}, {"role", "tester"}, {"grant", QVariantMap{{"push", false}, {"pr", false}}}}));
+        QCOMPARE(m.items()[0].meta.value("grant").toString(), QString("push, PR"));
+        QVERIFY(!m.items()[1].meta.contains("grant"));
+    }
+
     // Done shows on the helper's card in the parent, and as a line in the helper's own chat.
     void chatDoneUpdatesTheCard() {
         ChatModel parent;
@@ -213,6 +326,26 @@ private slots:
         own.apply(ev(1, "chat_done", {{"chat", "th_2"}, {"by", "th_1"}}));
         QCOMPARE(own.rowCount(), 1);
         QCOMPARE(own.items()[0].kind, QString("system"));
+    }
+
+    // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
+    // saved with the user's approval, shows as a line; its approval card resolves in place.
+    void skillsInTheTranscript() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "/bootstrap only api"}, {"skill", "bootstrap"}}));
+        m.apply(ev(2, "user_message", {{"text", "/nope x"}}));
+        m.apply(ev(3, "approval", {{"id", "in_1"}, {"action", "skill_save"}, {"name", "lint"}, {"body", "Run make lint."}}));
+        m.apply(ev(4, "approval_resolved", {{"id", "in_1"}, {"approved", true}, {"action", "skill_save"}}));
+        m.apply(ev(5, "skill_saved", {{"name", "lint"}, {"action", "created"}, {"description", "Run the linters"}}));
+        QCOMPARE(m.rowCount(), 4);
+        QCOMPARE(m.items()[0].text, QString("/bootstrap only api"));
+        QCOMPARE(m.items()[0].meta.value("skill").toString(), QString("bootstrap"));
+        QVERIFY(!m.items()[1].meta.contains("skill"));
+        QCOMPARE(m.items()[2].status, QString("approved"));
+        QCOMPARE(m.items()[2].meta.value("action").toString(), QString("skill_save"));
+        QCOMPARE(m.items()[3].kind, QString("system"));
+        QCOMPARE(m.items()[3].meta.value("icon").toString(), QString("skill"));
+        QVERIFY(m.items()[3].title.contains("/lint"));
     }
 
     // In the default view too, a compaction's summary is never shown as an answer.
@@ -307,6 +440,9 @@ private slots:
         QCOMPARE(reset.count(), 0);
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
+        // what deleting takes along: typed too, so the sidebar's required properties fit
+        QCOMPARE(m.data(m.index(0), ThreadModel::HelpersRole).typeId(), QMetaType::Int);
+        QCOMPARE(m.data(m.index(0), ThreadModel::UnsavedRole).typeId(), QMetaType::Bool);
         m.update({row("b"), row("a")});
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
@@ -383,6 +519,57 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    // What agents write for an artifact, [Title](artifact:<id>), stays a link and names it.
+    void artifactLinksOpenOnlyArtifactIds() {
+        QCOMPARE(Backend::artifactLinkId("artifact:ar_0123456789"), QString("ar_0123456789"));
+        QCOMPARE(Backend::artifactLinkId("artifact://ar_abcdef0123/"), QString("ar_abcdef0123"));
+        QCOMPARE(Backend::artifactLinkId("ARTIFACT:AR_ABCDEF0123"), QString("ar_abcdef0123"));
+        for (const char *bad : {"artifact:", "artifact:ar_xyz", "artifact:ar_0123456789?x=1", "artifact:../ar_0123456789",
+                                "artifact:ar_0123456789/../../etc", "https://ar_0123456789", "artifact:t0123456789"})
+            QCOMPARE(Backend::artifactLinkId(bad), QString());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QVERIFY(md.render("See [the plan](artifact:ar_0123456789).", 14).contains("href=\"artifact:ar_0123456789\""));
+    }
+
+    // An agent's delete is one system line with the reason, and the cards of what it deleted
+    // stay, marked deleted.
+    void artifactsDeletedIsOneSystemLine() {
+        ChatModel m;
+        m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
+        m.apply(ev(2, "artifacts_deleted", {{"ids", QVariantList{"ar1", "ar2"}}, {"titles", QVariantList{"Plan", "Notes"}},
+                                            {"count", 2}, {"reason", "the user asked to clean up"}, {"by", "t1"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("deleted"));
+        const auto &line = m.items()[1];
+        QCOMPARE(line.kind, QString("system"));
+        QCOMPARE(line.title, QString("Deleted 2 artifacts: the user asked to clean up"));
+        QCOMPARE(line.detail, QString("Plan, Notes"));
+        QCOMPARE(line.meta.value("icon").toString(), QString("delete"));
+        m.apply(ev(3, "artifacts_deleted", {{"ids", QVariantList{"ar3"}}, {"titles", QVariantList{"Spec"}}, {"count", 1}, {"reason", ""}}));
+        QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
+    }
+
+    // In the tidy view (the default) the line arrives in the middle of a run of steps, and
+    // stays a row of its own: the steps around it fold, it doesn't.
+    void artifactsDeletedStaysVisibleInARun() {
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "in_progress"}}));
+        m.apply(ev(1, "artifacts_deleted", {{"ids", QVariantList{"ar1"}}, {"titles", QVariantList{"Plan"}}, {"count", 1}, {"reason", "asked"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "completed"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "in_progress"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "completed"}}));
+        m.apply(ev(4, "run_finished", {}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "system", "work"}));
+        QCOMPARE(m.items()[1].title, QString("Deleted an artifact: asked"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
     }
 };
 

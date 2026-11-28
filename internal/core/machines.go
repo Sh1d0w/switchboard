@@ -45,7 +45,7 @@ var commandSeq atomic.Int64
 type commandResult struct {
 	OK    bool            `json:"ok"`
 	Error string          `json:"error,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"` // a query's answer (usage)
+	Data  json.RawMessage `json:"data,omitempty"` // what the command answers, if anything (usage, a workspace check)
 }
 
 // machineConn is what the control plane knows of a connected machine.
@@ -489,11 +489,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if err != nil {
 		return err
 	}
-	if err := e.ensureMirrors(p); err != nil { // the source of truth the machine syncs from
-		return err
-	}
-	e.refreshUpstream(ctx, p)
-	if err := e.ensureMemory(p.ID); err != nil {
+	if err := e.prepareProject(ctx, t, p); err != nil { // the source of truth the machine syncs from
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID)

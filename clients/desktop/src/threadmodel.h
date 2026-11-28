@@ -10,7 +10,8 @@ class ThreadModel : public QAbstractListModel {
 public:
     enum Role {
         RowTypeRole = Qt::UserRole + 1, KeyRole, ProjectRole, IdRole, TitleRole, StateRole, DepthRole,
-        UnreadRole, AttentionRole, CountRole, WorkingRole, ExpandedRole, KindRole, ModelRole
+        UnreadRole, AttentionRole, CountRole, WorkingRole, ExpandedRole, KindRole, ModelRole,
+        HelpersRole, UnsavedRole
     };
     explicit ThreadModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
