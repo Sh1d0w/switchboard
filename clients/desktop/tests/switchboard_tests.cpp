@@ -7,6 +7,7 @@
 
 #include "chatmodel.h"
 #include "hostsetup.h"
+#include "iconprovider.h"
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
@@ -235,6 +236,19 @@ private slots:
         QCOMPARE(ChatModel::subject("execute", "curl x | sh # todo"), QString("curl x | sh # todo"));
         QCOMPARE(ChatModel::stage("execute", "switchboard_report"), QString("Running"));
         QCOMPARE(ChatModel::stage("read", "src/TodoPanel.qml"), QString("Reading"));
+    }
+
+    // Icons come from the bundle, tinted; names can't reach outside it.
+    void iconsAreTintedAndContained() {
+        const QByteArray svg = IconProvider::tinted("check/ff8800");
+        QVERIFY(svg.contains("#ff8800"));
+        QVERIFY(!svg.contains("currentColor"));
+        QVERIFY(IconProvider::tinted("check/ff880080").contains("opacity=\"0.502\""));
+        QVERIFY(IconProvider::tinted("../Main/ff8800").isEmpty());
+        QVERIFY(IconProvider::tinted("nope-not-an-icon/000000").isEmpty());
+        QVERIFY(!IconProvider::tinted("check/\"><script>").contains("script"));
+        QImage img = IconProvider().requestImage("check/ffffff", nullptr, {32, 32});
+        QCOMPARE(img.size(), QSize(32, 32));
     }
 
     void stagesReadAsWords() {

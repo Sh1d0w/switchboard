@@ -13,6 +13,7 @@
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
         <file>TodoPanel.qml</file>
+        <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
