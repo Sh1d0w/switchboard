@@ -264,7 +264,8 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		for _, a := range as {
-			fmt.Printf("%v  v%v  [%v]  %v — %v\n", a["id"], a["version"], a["kind"], a["title"], a["snippet"])
+			snip, _ := a["snippet"].(string)
+			fmt.Printf("%v  v%v  [%v]  %v  %s\n", a["id"], a["version"], a["kind"], a["title"], snip)
 		}
 		return nil
 	case "artifact":
