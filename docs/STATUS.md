@@ -298,8 +298,9 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   nothing else uses (in messages, media, artifacts and uploads).
 - **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
   archived chats are deleted this many days after they were archived or last active. Only
-  chats whose workspace was checked and freed go; one holding unsaved work stays and says
-  so once; never the main chat, an active chat or a working one.
+  chats whose workspace was checked and freed go; one holding unsaved work, or committed
+  work that isn't in the project base (`sb/main`), its parent's branch or upstream yet,
+  stays and says so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.

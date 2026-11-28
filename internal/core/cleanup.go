@@ -39,7 +39,8 @@ import (
 //     setting's days in the archive: retention.go): all of it, with its helpers: also the
 //     branch, transcript, artifacts it made and the attachments and images (in messages,
 //     media, artifacts, uploads) nothing else refers to. The retention setting only takes
-//     archived chats whose disk was checked and freed, never one holding unsaved work.
+//     archived chats whose disk was checked and freed, never one holding unsaved work or
+//     committed work that isn't in the project base, its parent's branch or upstream yet.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
 //     build files, here and on every machine.
 //
