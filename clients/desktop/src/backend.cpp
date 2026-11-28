@@ -43,6 +43,85 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
         m_collapsed.insert(id);
+    m_showDetails = QSettings().value("chat/showDetails", false).toBool();
+    m_chat.setTidy(!m_showDetails);
+    m_helperTimer.setSingleShot(true);
+    m_helperTimer.setInterval(200);
+    connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
+    connect(this, &Backend::threadsChanged, this, &Backend::helpersTouched); // statuses
+}
+
+void Backend::setShowDetails(bool on) {
+    if (on == m_showDetails)
+        return;
+    m_showDetails = on;
+    QSettings().setValue("chat/showDetails", on);
+    m_chat.setTidy(!on);
+    emit showDetailsChanged();
+    if (!m_threadId.isEmpty()) { // replay the open chat in the other view
+        m_historyLoading = true;
+        m_historyBuffer.clear();
+        loadThreadHistory(m_threadId, 0, {}, ++m_historyGeneration);
+    }
+}
+
+QVariantMap Backend::helper(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    const QVariantList todos = m_todosOf.value(threadId);
+    int done = 0;
+    QString current;
+    for (const auto &v : todos) {
+        const QVariantMap i = v.toMap();
+        const QString st = i.value("status").toString();
+        if (st == "completed" || st == "cancelled")
+            ++done;
+        else if (st == "in_progress" && current.isEmpty())
+            current = i.value("content").toString();
+    }
+    int attention = 0;
+    for (const auto &i : m_inbox)
+        if (i.toMap().value("thread_id") == threadId)
+            ++attention;
+    const QString state = stateOf(t, attention);
+    const bool working = state == "working";
+    return {{"state", state}, {"title", t.value("title")}, {"done", done}, {"total", todos.size()},
+            {"current", current}, {"stage", working ? m_stageOf.value(threadId).first : QString()},
+            {"subject", working ? m_stageOf.value(threadId).second : QString()}};
+}
+
+QVariantList Backend::teamPlan() const {
+    QVariantList out;
+    for (const auto &[id, card] : m_chat.currentHelpers()) {
+        const QVariantMap t = m_threads.value(id).toMap();
+        int attention = 0;
+        for (const auto &i : m_inbox)
+            if (i.toMap().value("thread_id") == id)
+                ++attention;
+        const QString st = stateOf(t, attention);
+        const QString status = card == "reported" || card == "done" ? "completed"
+                             : st == "error" || st == "stopped"     ? "cancelled"
+                             : st == "idle"                         ? "pending" // waiting, not reported back
+                                                                    : "in_progress";
+        const QString title = t.value("title").toString();
+        out.append(QVariantMap{{"content", title.isEmpty() ? t.value("role").toString() : title}, {"status", status}});
+    }
+    return out;
+}
+
+// The open chat's helpers' todo lists (later changes arrive as events).
+void Backend::loadHelperTodos(const QString &parentId) {
+    for (const auto &v : std::as_const(m_threads)) {
+        const QVariantMap t = v.toMap();
+        const QString id = t.value("id").toString();
+        if (t.value("parent_id") != parentId || t.value("archived").toBool() || m_todosOf.contains(id))
+            continue; // (an archived helper's card shows done; its list isn't needed)
+        call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
+            if (!err.isEmpty() || m_todosOf.contains(id))
+                return;
+            m_todosOf.insert(id, data.toMap().value("todos").toList());
+            helpersTouched();
+        });
+    }
 }
 
 static QString configDir() {
@@ -557,6 +636,8 @@ void Backend::loadThreads(std::function<void(bool ok)> done) {
             }
             scheduleTree();
             emit threadChanged();
+            if (!m_threadId.isEmpty())
+                loadHelperTodos(m_threadId); // helpers the list didn't know at selection
         }
         if (done)
             done(err.isEmpty());
@@ -795,6 +876,7 @@ void Backend::selectThread(const QString &id) {
     call("GET", "/threads/" + id, {}, [this, id](const QString &err, const QVariant &data) {
         if (err.isEmpty() && id == m_threadId) {
             m_todos = data.toMap().value("todos").toList();
+            m_todosOf.insert(id, m_todos);
             emit todosChanged();
             m_stats = data.toMap().value("stats").toMap();
             emit statsChanged();
@@ -803,6 +885,7 @@ void Backend::selectThread(const QString &id) {
     m_historyLoading = true;
     m_historyBuffer.clear();
     loadThreadHistory(id, 0, {}, ++m_historyGeneration);
+    loadHelperTodos(id);
 }
 
 // History is paged (the server returns up to 5000 events per call). Live events for
@@ -812,6 +895,13 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
          [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
              if (id != m_threadId || gen != m_historyGeneration)
                  return;
+             if (!err.isEmpty() && acc.isEmpty() && m_chat.rowCount() > 0) { // keep what's shown
+                 m_historyLoading = false;
+                 for (const auto &ev : std::as_const(m_historyBuffer))
+                     m_chat.apply(ev.toMap());
+                 m_historyBuffer.clear();
+                 return;
+             }
              const QVariantList page = err.isEmpty() ? data.toList() : QVariantList{};
              acc += page;
              if (page.size() >= 5000) {
@@ -1158,6 +1248,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
+        m_todosOf.remove(id);
+        m_stageOf.remove(id);
         if (m_threads.remove(id) > 0) {
             emit threadsChanged();
             scheduleTree();
@@ -1270,18 +1362,39 @@ void Backend::handleEvent(const QVariantMap &ev) {
     } else if (type == "chat_stats" && tid == m_threadId) {
         m_stats = p;
         emit statsChanged();
-    } else if (type == "todo_update" && tid == m_threadId) {
-        m_todos = p.value("items").toList();
-        emit todosChanged();
+    } else if (type == "todo_update" && !tid.isEmpty()) {
+        m_todosOf.insert(tid, p.value("items").toList());
+        helpersTouched();
+        if (tid == m_threadId) {
+            m_todos = p.value("items").toList();
+            emit todosChanged();
+        }
+    } else if (type == "subagent_started") {
+        m_todosOf.insert(p.value("child").toString(), {}); // new: nothing to load
+    }
+    if (!tid.isEmpty() && type == "tool_progress") {
+        const QString kind = p.value("kind").toString(), title = p.value("title").toString();
+        const QPair<QString, QString> st{ChatModel::stage(kind, title), ChatModel::subject(kind, title)};
+        if (m_stageOf.value(tid) != st) {
+            m_stageOf.insert(tid, st);
+            helpersTouched();
+        }
+    } else if (!tid.isEmpty() && type == "reasoning_delta" && m_stageOf.value(tid).first != ChatModel::tr("Thinking")) {
+        m_stageOf.insert(tid, {ChatModel::tr("Thinking"), {}});
+        helpersTouched();
+    } else if (!tid.isEmpty() && m_stageOf.contains(tid)
+               && (type == "assistant_delta" || type == "run_started" || type == "run_finished" || type == "status")) {
+        m_stageOf.remove(tid); // writing its answer, or between runs: no step to show
+        helpersTouched();
     }
 
     if (tid.isEmpty())
         return;
     if (tid == m_threadId) {
         if (type == "tool_progress")
-            setActivity(p.value("title").toString().replace("switchboard_", "").section('\n', 0, 0).left(80));
+            setActivity(ChatModel::stage(p.value("kind").toString(), p.value("title").toString()));
         else if (type == "reasoning_delta")
-            setActivity(tr("Thinking"));
+            setActivity(ChatModel::tr("Thinking"));
         else if (type == "assistant_delta" || type == "run_finished")
             setActivity({});
         else if (type == "status" && p.value("status") != "running")
