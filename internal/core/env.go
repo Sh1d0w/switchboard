@@ -474,6 +474,9 @@ func (e *Engine) ensureMemory(projectID string) error {
 	return err
 }
 
+// memRel is a memory path as MemoryList reports it (cleaned, relative).
+func memRel(rel string) string { return strings.TrimPrefix(filepath.Clean("/"+rel), "/") }
+
 // safeMemPath resolves a memory path, refusing anything that escapes the memory dir.
 func (e *Engine) safeMemPath(projectID, rel string) (string, error) {
 	rel = strings.TrimPrefix(filepath.Clean("/"+rel), "/")
@@ -532,6 +535,7 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author+" <"+strings.ReplaceAll(author, " ", "-")+"@switchboard.local>"); err != nil && !strings.Contains(out, "nothing to commit") {
 		return err
 	}
+	e.indexMemoryFile(projectID, memRel(rel))
 	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": author}, false)
 	return nil
 }
@@ -564,6 +568,7 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 	if _, err := git(d, "commit", "-q", "-m", "delete "+rel, "--author", "user <user@switchboard.local>"); err != nil {
 		return err
 	}
+	e.indexMemoryFile(projectID, memRel(rel))
 	e.Emit(projectID, "", "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": "user"}, false)
 	return nil
 }
@@ -588,49 +593,4 @@ func (e *Engine) MemoryList(projectID string) ([]string, error) {
 		return nil
 	})
 	return out, err
-}
-
-// MemorySearch is a case-insensitive keyword search: lines matching any word (or a
-// file whose name matches), best matches first. FTS/vector search comes in phase 3.
-func (e *Engine) MemorySearch(projectID, q string) ([]map[string]string, error) {
-	files, err := e.MemoryList(projectID)
-	if err != nil {
-		return nil, err
-	}
-	var words []string
-	for _, w := range strings.Fields(strings.ToLower(q)) {
-		if w = strings.Trim(w, ".,;:!?\"'()"); len(w) >= 3 {
-			words = append(words, strings.TrimSuffix(w, "s"))
-		}
-	}
-	type hit struct {
-		score int
-		m     map[string]string
-	}
-	var hits []hit
-	for _, f := range files {
-		b, _ := os.ReadFile(filepath.Join(e.memoryDir(projectID), f))
-		name := strings.ToLower(f)
-		for i, line := range strings.Split(string(b), "\n") {
-			l := strings.ToLower(line)
-			score := 0
-			for _, w := range words {
-				if strings.Contains(l, w) {
-					score += 2
-				}
-				if strings.Contains(name, w) {
-					score++
-				}
-			}
-			if score > 0 && strings.TrimSpace(line) != "" {
-				hits = append(hits, hit{score, map[string]string{"path": f, "line": fmt.Sprint(i + 1), "text": strings.TrimSpace(line)}})
-			}
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
-	out := make([]map[string]string, 0, min(len(hits), 30))
-	for i := 0; i < len(hits) && i < 30; i++ {
-		out = append(out, hits[i].m)
-	}
-	return out, nil
 }

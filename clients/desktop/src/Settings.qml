@@ -35,7 +35,10 @@ Sheet {
     property var devices: []
     property var added: null       // the device just added: its token is shown once
     property bool connecting: false
-    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 2) loadUsage(); if (i === 3) loadDevices(); open() }
+    property var memSearch: ({})
+    property bool memBusy: false
+    function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => dlg.memSearch = e ? {} : r) }
+    function openTab(i) { tab = i; err = ""; added = null; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) loadDevices(); open() }
     function loadDevices() {
         backend.request("GET", "/whoami", null, (e, r) => {
             dlg.owner = !e && r.owner
@@ -65,7 +68,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 2) dlg.loadUsage(); if (index === 3) dlg.loadDevices() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) dlg.loadDevices() } }
             }
         }
     }
@@ -160,6 +163,45 @@ Sheet {
                 }
             }
         }
+    }
+    FieldLabel { visible: dlg.tab === 0; text: qsTr("MEMORY SEARCH") }
+    Text {
+        visible: dlg.tab === 0
+        Layout.fillWidth: true
+        text: qsTr("Agents search project memory by keywords, always. Pick an embedding model to also search by meaning, e.g. Qwen3-Embedding-0.6B served next to your model (vLLM: --runner pooling; llama.cpp: --embeddings).")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    }
+    RowLayout {
+        visible: dlg.tab === 0
+        Layout.fillWidth: true
+        spacing: 8
+        ComboBox {
+            id: embModel
+            Layout.fillWidth: true
+            readonly property var ids: [""].concat(backend.models.map(m => m.id))
+            model: [qsTr("Keywords only")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+            currentIndex: Math.max(0, ids.indexOf(dlg.memSearch.embedding_model || ""))
+            Material.roundedScale: theme.radius
+        }
+        PrimaryButton {
+            text: qsTr("Use")
+            quiet: true
+            busy: dlg.memBusy
+            enabled: embModel.ids[embModel.currentIndex] !== (dlg.memSearch.embedding_model || "")
+            onClicked: {
+                dlg.memBusy = true
+                backend.request("PUT", "/memory-search", { embedding_model: embModel.ids[embModel.currentIndex] }, (e) => {
+                    dlg.memBusy = false
+                    dlg.err = e || ""
+                    dlg.loadMemSearch()
+                })
+            }
+        }
+    }
+    Text {
+        visible: dlg.tab === 0 && !!dlg.memSearch.embedding_model
+        text: qsTr("%1 of %2 memory passages embedded").arg(dlg.memSearch.embedded || 0).arg(dlg.memSearch.chunks || 0)
+        color: Ui.muted; font.pixelSize: Ui.fontSmall
     }
     FieldLabel { visible: dlg.tab === 0; text: qsTr("ADD A PROVIDER") }
     RowLayout { // what kind

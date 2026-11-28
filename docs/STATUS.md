@@ -83,6 +83,15 @@ were not re-reviewed.
 - **PR/MR**: GitHub pull requests and GitLab merge requests via their APIs, including the
   "already open" case.
 
+## Memory search
+
+Hybrid: BM25 over heading-sized chunks of the memory files (SQLite FTS5, Porter stemming,
+always on), plus cosine similarity over embeddings when an embedding model is chosen
+(OpenAI-compatible `/embeddings` or Google; recommended: Qwen3-Embedding-0.6B, Apache-2.0).
+Rankings are merged with Reciprocal Rank Fusion; without the model, or when it is down,
+search is BM25 alone. Vectors are keyed by chunk content and model (nothing is embedded
+twice) and searched exactly in Go (memory is small; no vector index needed).
+
 ## Providers
 
 - Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's
@@ -110,7 +119,7 @@ were not re-reviewed.
 - Ask mode (per project): commands and edits wait for the user's approval; the default stays
   auto (the container is the sandbox).
 - Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
-  Android, vector memory search.
+  Android.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
   key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the

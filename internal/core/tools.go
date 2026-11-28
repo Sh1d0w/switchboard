@@ -45,7 +45,7 @@ var allTools = []ToolDef{
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
 		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message")}, "path", "content", "reason")},
-	{"memory_search", "Keyword search across project memory.", obj(map[string]any{"query": str("Words to find")}, "query")},
+	{"memory_search", "Search project memory by words and meaning; returns the best matching passages with their file and line.", obj(map[string]any{"query": str("What you want to know, in words or a question")}, "query")},
 	{"memory_list", "List project memory files.", obj(map[string]any{})},
 	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page.",
 		obj(map[string]any{"title": str("Title"), "kind": map[string]any{"type": "string", "enum": []string{"markdown", "plan", "mermaid", "html", "code"}}, "content": str("Full content")}, "title", "kind", "content")},
@@ -206,18 +206,22 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		}
 		return "Saved to project memory: " + s("path"), nil
 	case "memory_search":
-		hits, err := e.MemorySearch(t.ProjectID, s("query"))
+		hits, err := e.MemorySearch(ctx, t.ProjectID, s("query"), 8)
 		if err != nil {
 			return "", err
 		}
 		if len(hits) == 0 {
 			return "No matches.", nil
 		}
-		var lines []string
+		var parts []string
 		for _, h := range hits {
-			lines = append(lines, h["path"]+":"+h["line"]+": "+h["text"])
+			where := fmt.Sprintf("%s:%d", h.Path, h.Line)
+			if h.Heading != "" {
+				where += " (" + h.Heading + ")"
+			}
+			parts = append(parts, where+"\n"+h.Text)
 		}
-		return strings.Join(lines, "\n"), nil
+		return strings.Join(parts, "\n\n---\n\n"), nil
 	case "memory_list":
 		files, err := e.MemoryList(t.ProjectID)
 		return strings.Join(files, "\n"), err

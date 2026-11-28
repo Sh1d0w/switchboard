@@ -231,6 +231,35 @@ func New(e *core.Engine, token, base string) http.Handler {
 		}
 		return ok(w, a.e.MemoryWrite(r.PathValue("id"), "", r.PathValue("path"), req.Content, "edited by user"))
 	})
+	h("GET /api/v1/projects/{id}/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		hits, err := a.e.MemorySearch(r.Context(), r.PathValue("id"), r.URL.Query().Get("q"), 20)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, hits)
+		return nil
+	})
+	// how memory is searched: keyword (always) plus an optional embedding model
+	h("GET /api/v1/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+		st, err := a.e.MemorySearchStatus()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, st)
+		return nil
+	})
+	h("PUT /api/v1/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			EmbeddingModel string `json:"embedding_model"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.SetEmbeddingModel(r.Context(), req.EmbeddingModel))
+	})
 	h("DELETE /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
