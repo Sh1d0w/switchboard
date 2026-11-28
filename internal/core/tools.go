@@ -409,6 +409,15 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 // nothing fetched or built before it starts, and it stays up between messages.
 func leanChat(t *store.Thread) bool { return t.Kind == "orchestrator" && t.ParentID == "" }
 
+// WarmUp starts a lean chat's container ahead of the user's message (apps ask for a project's
+// main chat when it's opened), so the message doesn't wait for its agent to start. One that
+// failed to start waits for the user's next message (a failure shows once, not on every open).
+func (e *Engine) WarmUp(t *store.Thread) {
+	if leanChat(t) && !t.Archived && t.Status != "error" {
+		go e.ensureRunning(t.ID)
+	}
+}
+
 // MainThread returns the project's main chat (its orchestrator), creating it if needed.
 func (e *Engine) MainThread(projectID string) (*store.Thread, error) {
 	l := e.lock("main:" + projectID)

@@ -573,6 +573,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		a.e.WarmUp(t) // the project was opened: its next message shouldn't wait
 		writeJSON(w, 200, t)
 		return nil
 	})
