@@ -309,8 +309,7 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 		c := e.conn(rt.machine)
 		return c.online() && (c.isRunning(rt.id) || e.awaitingReport(rt))
 	}
-	state, _ := docker(e.bgCtx, "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
-	return state == "running"
+	return chatRunning(e.bgCtx, rt.id, e.hostLabel(), filepath.Join(e.threadDir(rt.id), "work"))
 }
 
 func (e *Engine) fail(threadID string, err error) {
@@ -428,6 +427,7 @@ type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
+	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -462,7 +462,7 @@ func chatCPUs() string { return strconv.Itoa(min(4, runtime.NumCPU())) }
 
 // containerArgs is the docker run command line of a chat.
 func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
-	args := []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
+	args := []string{"run", "-d", "--pull=never", "--name", firstNonEmpty(paths.Container, containerName(spec.ThreadID)), "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
@@ -625,14 +625,16 @@ func unsavedCheckouts(dir string, names []string, image string) []string {
 	return strings.Fields(out)
 }
 
-const unsavedScript = `set -f # (no globbing: safe.directory=*)
-for n in "$@"; do
-  G="git -c safe.directory=* -c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks -C /x/$n"
-  out=$($G status --porcelain 2>/dev/null) || { echo "$n"; continue; }
-  [ -n "$out" ] && { echo "$n"; continue; }
-  b=$($G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$n"; continue; }
-  $G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
-  $G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$n"
+// (the checkouts' own config is the agent's: checkoutGit keeps it from running anything)
+const unsavedScript = checkoutGit + `
+for c in "$@"; do
+  cd "/x/$c" 2>/dev/null || { echo "$c"; continue; }
+  neutralize
+  out=$(G status --porcelain 2>/dev/null) || { echo "$c"; continue; }
+  [ -n "$out" ] && { echo "$c"; continue; }
+  b=$(G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$c"; continue; }
+  G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
+  G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$c"
 done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.
@@ -688,7 +690,11 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
-	_, _ = docker(ctx, "rm", "-f", containerName(t.ID))
+	// this server's container only, and a name another server's doesn't have (containers.go)
+	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+		return err
+	}
+	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel())
 	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
 		return err
 	}
@@ -732,7 +738,7 @@ func (e *Engine) StopContainer(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
 		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
-		_, _ = docker(context.Background(), "rm", "-f", containerName(threadID))
+		_ = removeChatContainer(context.Background(), threadID, e.hostLabel(), filepath.Join(e.threadDir(threadID), "work"))
 	}
 	e.dropRuntime(threadID)
 	_ = e.st.RequeueMail(threadID)
@@ -1007,9 +1013,11 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 	e.wake(t.ID)
 }
 
-// relayToCoordinator keeps the project's main chat in the loop when the user talks to a helper
-// directly: it gets the user's words (never a grant), so it can tell other helpers what affects
-// them and save decisions to memory. The helper's chat shows that it was shared.
+// relayToCoordinator keeps the chat that runs a helper's work in the loop when the user talks
+// to the helper directly: it gets the user's words (never a grant, and its turn isn't the
+// user's), so it can tell other helpers what affects them. The helper the user told saves
+// their decisions to memory (that turn is the user's). The helper's chat shows that it was
+// shared.
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
 	if files > 0 {
@@ -1018,32 +1026,35 @@ func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	e.relayMail(t, "relay", body)
 }
 
-// relayMail puts mail from a helper's chat in the project's coordinator (its top-level
-// orchestrator) and wakes it; the helper's chat shows that it was shared. kind is "relay"
-// (the user's words) or "system" (a summary, e.g. of a code review).
+// relayMail puts mail from a helper's chat in the chat that runs its work, its top-level
+// ancestor (the project's main chat for its helpers, the user's own chat for that chat's), and
+// wakes it; the helper's chat shows that it was shared. A helper of a helper relays to the same
+// top-level chat, and one whose chain of parents is broken to none. kind is "relay" (the
+// user's words) or "system" (a summary, e.g. of a code review).
 func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	if t.ParentID == "" {
 		return
 	}
-	threads, err := e.st.Threads(t.ProjectID)
-	if err != nil {
-		return
-	}
-	for _, c := range threads {
-		if c.Kind != "orchestrator" || c.ParentID != "" || c.ID == t.ID {
-			continue
-		}
-		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
-			log.Printf("relay to coordinator %s: %v", c.ID, err)
+	c := t
+	for i := 0; c.ParentID != ""; i++ {
+		p, err := e.st.Thread(c.ParentID)
+		if err != nil || i >= 10 || p.ProjectID != t.ProjectID {
 			return
 		}
-		e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
-		if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
-			e.setStatus(&c, "idle")
-		}
-		e.wake(c.ID)
+		c = p
+	}
+	if c.Kind == "sub" { // (a helper without a parent runs nobody's work)
 		return
 	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
+		log.Printf("relay to %s: %v", c.ID, err)
+		return
+	}
+	e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
+	if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
+		e.setStatus(c, "idle")
+	}
+	e.wake(c.ID)
 }
 
 // wake signals a live runtime and starts the container if needed.
@@ -1211,10 +1222,10 @@ func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 }
 func WriteChatFiles(spec *ChatSpec, paths ChatPaths) error       { return writeChatFiles(spec, paths) }
 func WriteConfigFiles(dir string, files map[string]string) error { return writeConfigFiles(dir, files) }
-func ContainerName(threadID string) string                       { return containerName(threadID) }
 
-// PruneImages removes a repository's images except keep ("": all of them).
-func PruneImages(repo, keep string) { pruneImages(repo, keep) }
+// PruneImages removes a repository's images except keep ("": all of them), only owner's
+// when it's set.
+func PruneImages(repo, keep, owner string) { pruneImages(repo, keep, owner) }
 
 // Git runs git in dir (no dir: the current one), with a timeout from ctx.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {

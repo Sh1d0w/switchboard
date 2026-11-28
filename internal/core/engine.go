@@ -106,6 +106,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	}
 	images := &ImageBuilder{ImagesDir: cfg.ImagesDir, WorkDir: filepath.Join(cfg.DataDir, "build"), SecretDir: filepath.Join(cfg.RunDir, "b")}
 	e := &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, images: images, stats: map[string]ChatStats{}}
+	images.Owner = e.hostLabel // (the instance is read below)
 	e.bgCtx, e.bgStop = context.WithCancel(context.Background())
 	if err := e.ensureLocalMachine(); err != nil {
 		return nil, err

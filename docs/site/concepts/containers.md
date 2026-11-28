@@ -51,7 +51,14 @@ skills from the agent's next start. Covering those paths read-only means only Sw
 configuration counts. (Your repositories' own `AGENTS.md` files are untouched: they're the
 project's convention.)
 
-<!-- source: internal/core/runtime.go:444-470 (containerArgs); internal/core/shadow.go:10-60 (shadowMounts, shadowArgs); internal/core/runtime.go:408-438 (HostIdentity) -->
+The directories holding them (`~/.config`, `~/.claude`, `~/.agents`) are mount points too
+(the same folders of the chat's home, still writable), so the agent can't move one away and
+put a config of its own in its place. And before every start of OpenCode the runner checks
+that each config path is still the very file or folder Switchboard mounted there (by device
+and inode, from a list in `/sb/cfg/mounts.json`); if one isn't, OpenCode isn't started and
+the chat shows why. Stop the chat and send it a message to start it in a fresh container.
+
+<!-- source: internal/core/runtime.go:444-470 (containerArgs); internal/core/shadow.go (shadowMounts, homeParents, shadowArgs, configMounts); runner/mounts.ts (checkConfigMounts); internal/core/runtime.go:408-438 (HostIdentity) -->
 
 The container runs with:
 

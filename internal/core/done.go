@@ -541,41 +541,52 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	out, err := checkContainer(ctx, 90*time.Second, name, in.String(), 8<<20, "--user", fmt.Sprintf("%d:%d", uid, gid),
+		"--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777", "-v", work+":/work:ro",
+		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
+	if err != nil {
+		return nil, fmt.Errorf("checking the workspace: %w", err)
+	}
+	return parseWorkspace(out, sep)
+}
+
+// checkContainer runs a throwaway check container (no network, no capabilities; args are the
+// rest of its docker create command, ending with the image and its command) with stdin as its
+// input, and returns its output (at most max bytes, or an error). Created first, and not cut
+// short with the check: a "docker run" killed while Docker is still creating its container
+// leaves one that appears only after the removal has looked for it (a busy Docker takes
+// seconds to create one). It's removed however the check ends.
+func checkContainer(ctx context.Context, timeout time.Duration, name, stdin string, max int, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	defer func() { // a check cut short leaves no container behind
 		rctx, rcancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer rcancel()
 		_ = exec.CommandContext(rctx, "docker", "rm", "-f", name).Run()
 	}()
-	// Created first, and not cut short with the check: a "docker run" killed while Docker is
-	// still creating its container leaves one that appears only after the removal above has
-	// looked for it (a busy Docker takes seconds to create one).
 	cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	_, err := docker(cctx, "create", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
-		"--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
-		"--label", "switchboard=1", "--label", "switchboard.check="+checkTag, "-e", "HOME=/tmp", "-v", work+":/work:ro",
-		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
+	_, err := docker(cctx, append([]string{"create", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
+		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
+		"--label", "switchboard=1", "--label", "switchboard.check=" + checkTag, "-e", "HOME=/tmp"}, args...)...)
 	ccancel()
 	if err != nil {
-		return nil, fmt.Errorf("checking the workspace: %v", err)
+		return "", err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("checking the workspace: %w", err)
+		return "", err
 	}
 	cmd := exec.CommandContext(ctx, "docker", "start", "-a", "-i", name)
-	cmd.Stdin = strings.NewReader(in.String())
-	out := &capped{max: 8 << 20}
+	cmd.Stdin = strings.NewReader(stdin)
+	out := &capped{max: max}
 	errs := &capped{max: 4 << 10}
 	cmd.Stdout, cmd.Stderr = out, errs
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("checking the workspace: %v: %s", err, strings.TrimSpace(errs.b.String()))
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(errs.b.String()))
 	}
 	if out.over {
-		return nil, fmt.Errorf("checking the workspace: too much output")
+		return "", fmt.Errorf("too much output")
 	}
-	return parseWorkspace(out.b.String(), sep)
+	return out.b.String(), nil
 }
 
 // checkTag labels check containers (tests find their own by it).
@@ -596,6 +607,29 @@ func (c *capped) Write(p []byte) (int, error) {
 	return c.b.Write(p)
 }
 
+// checkoutGit is for scripts that look at agent-written checkouts: G is git with nothing
+// their config names running (no system or user config; hooks, fsmonitor, signatures and
+// every protocol off) and its output going nowhere but its own stdout (descriptor 3 closed),
+// and neutralize switches off the filters the current worktree's config names (they'd run
+// during status). Both need a writable /tmp.
+const checkoutGit = `export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+G() {
+  git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+    -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c 'safe.directory=*' \
+    -c log.showSignature=false -c gpg.program=false "$@" 3>&-
+}
+neutralize() {
+  export GIT_CONFIG_COUNT=0
+  n=0
+  G config --name-only --get-regexp '^filter\.' > /tmp/f 2>/dev/null || :
+  while IFS= read -r k; do
+    f=${k#filter.}; f=${f%.*}
+    for v in clean smudge process; do export "GIT_CONFIG_KEY_$n=filter.$f.$v" "GIT_CONFIG_VALUE_$n="; n=$((n+1)); done
+    export "GIT_CONFIG_KEY_$n=filter.$f.required" "GIT_CONFIG_VALUE_$n=false"; n=$((n+1))
+  done < /tmp/f
+  export GIT_CONFIG_COUNT=$n
+}`
+
 // Every line the script prints starts with the separator (read from stdin, unknown to the
 // agent), then a kind: "repo NAME" opens a repository, followed by "commits N",
 // "stashes N" and "file LINE" (git status lines, other worktrees' prefixed with their
@@ -613,26 +647,9 @@ IFS= read -r sep
 cat > /tmp/tips
 exec 3>&1 >/dev/null
 out() { printf '%s %s\n' "$sep" "$*" >&3; }
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
-G() {
-  git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
-    -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c safe.directory=* \
-    -c log.showSignature=false -c gpg.program=false "$@" 3>&-
-}
+` + checkoutGit + `
 hex() { v=$1; case "$v" in *[!0-9a-f]*) return 1 ;; esac; [ ${#v} -eq 40 ] || [ ${#v} -eq 64 ]; }
 shown() { printf %s "$1" | tr '\n\r' '??'; }
-# switch off the filters this worktree's config names (they'd run during status)
-neutralize() {
-  export GIT_CONFIG_COUNT=0
-  n=0
-  G config --name-only --get-regexp '^filter\.' > /tmp/f 2>/dev/null || :
-  while IFS= read -r k; do
-    f=${k#filter.}; f=${f%.*}
-    for v in clean smudge process; do export "GIT_CONFIG_KEY_$n=filter.$f.$v" "GIT_CONFIG_VALUE_$n="; n=$((n+1)); done
-    export "GIT_CONFIG_KEY_$n=filter.$f.required" "GIT_CONFIG_VALUE_$n=false"; n=$((n+1))
-  done < /tmp/f
-  export GIT_CONFIG_COUNT=$n
-}
 files() {
   nf=0
   while IFS= read -r x; do nf=$((nf+1)); if [ $nf -le 200 ]; then out file "$1$x"; fi; done

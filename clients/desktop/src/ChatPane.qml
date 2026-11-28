@@ -110,10 +110,12 @@ Rectangle {
                         Text {
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
-                            text: pane.t.branch || ""
+                            // a coordinator has no checkout: its old branch (kept for the
+                            // server's hand-over) isn't where any work happens
+                            text: pane.isLean ? qsTr("plans and delegates · base sb/main") : (pane.t.branch || "")
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
-                            font.family: Ui.mono
+                            font.family: pane.isLean ? Qt.application.font.family : Ui.mono
                         }
                         Row { // where it runs: when that isn't the server itself, or there was a choice
                             readonly property string machine: (backend.machines, backend.machineName(pane.t.machine_id || ""))

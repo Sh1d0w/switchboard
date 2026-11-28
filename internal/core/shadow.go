@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
@@ -47,15 +48,44 @@ var shadowMounts = []struct {
 	{"/home/sb/.agents/skills", shadowEmpty, true},
 }
 
+// homeParents are the home's directories that hold mounted config: each is mounted over
+// itself (the same directory of the chat's home, still writable), so it is a mount point the
+// agent can't rename away to put a config of its own in its place. (/work and the home are
+// mount points already.)
+var homeParents = []string{".config", ".claude", ".agents"}
+
+// mountsFile, in the cfg dir, lists for the runner each config path and the file or
+// directory of the cfg dir mounted there: before it starts OpenCode, the runner checks that
+// each is that very one (runner/mounts.ts).
+const mountsFile = "mounts.json"
+
 // shadowArgs are the docker run arguments for the config directory and the stand-ins.
 func shadowArgs(paths ChatPaths) []string {
-	args := []string{"-v", paths.Cfg + ":/home/sb/.config/opencode:ro",
+	var args []string
+	for _, d := range homeParents {
+		args = append(args, "-v", filepath.Join(paths.Home, d)+":/home/sb/"+d)
+	}
+	args = append(args, "-v", paths.Cfg+":/home/sb/.config/opencode:ro",
 		// what OpenCode reads from agent-writable places: nothing (see above)
-		"-e", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1", "-e", "OPENCODE_DISABLE_EXTERNAL_SKILLS=1"}
+		"-e", "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1", "-e", "OPENCODE_DISABLE_EXTERNAL_SKILLS=1")
 	for _, m := range shadowMounts {
 		args = append(args, "-v", filepath.Join(paths.Cfg, m.src)+":"+m.path+":ro")
 	}
 	return args
+}
+
+// configMounts is mountsFile's content: container path -> what of the cfg dir is there.
+func configMounts() []byte {
+	type mount struct {
+		Path string `json:"path"`
+		Src  string `json:"src"`
+	}
+	ms := []mount{{"/home/sb/.config/opencode", "."}}
+	for _, m := range shadowMounts {
+		ms = append(ms, mount{m.path, m.src})
+	}
+	b, _ := json.Marshal(ms)
+	return b
 }
 
 // prepareShadows writes the stand-ins into the cfg dir and makes their mount points in the
@@ -68,9 +98,14 @@ func prepareShadows(paths ChatPaths) error {
 		return err
 	}
 	for name, content := range map[string]string{".gitignore": opencodeIgnore, shadowEmpty + "/.gitignore": opencodeIgnore,
-		shadowObj: "{}\n", shadowBlank: ""} {
+		shadowObj: "{}\n", shadowBlank: "", mountsFile: string(configMounts())} {
 		if err := os.WriteFile(filepath.Join(paths.Cfg, name), []byte(content), 0o644); err != nil {
 			return err
+		}
+	}
+	for _, d := range homeParents { // (mounted over themselves: real directories, never links)
+		if err := mountPoint(paths.Home, d, true); err != nil {
+			return fmt.Errorf("the chat's ~/%s: %v", d, err)
 		}
 	}
 	for _, m := range shadowMounts {

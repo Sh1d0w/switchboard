@@ -160,6 +160,11 @@ func main() {
 	}
 	<-stopped // requests in flight finish (5 seconds at most)
 	log.Print("stopped (chat containers keep running and reconnect on next start)")
+	// eng.Close (stop background work, wait for it, close the chats' sockets) isn't called
+	// here on purpose: it waits for every background job, and some (a container start, a
+	// workspace check, git on a slow remote) take minutes or don't stop with their context,
+	// so a stop or an update's restart could hang. Exiting ends them as it always has; the
+	// containers reconnect on the next start. Wire it in only with a bound on the wait.
 	if restarting.Load() {
 		exe, err := os.Executable()
 		if err == nil {

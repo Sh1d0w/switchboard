@@ -118,6 +118,8 @@ No value may contain a line break: a chat with such a variable or secret doesn't
 docker exec sb-t0123456789 printenv SB_BRANCH SB_KIND
 ```
 
+(The container is `sb-<chat id>`, or `sb-<chat id>-<8 hex>` when another server on the same Docker has that name: `docker ps --filter label=switchboard.thread=<chat id>` finds it.)
+
 <!-- source: internal/core/runtime.go:383-405, internal/core/shadow.go:50-59, images/base/Dockerfile:18-19, runner/main.ts:15-28, internal/core/agentcfg.go:115-122, internal/core/runtime.go:121 -->
 
 ### In the start hook

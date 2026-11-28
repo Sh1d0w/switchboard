@@ -134,6 +134,11 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		"compaction": map[string]bool{"auto": true, "prune": true},
 		// messages that arrive mid-turn are handed over after each tool call
 		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
+		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages
+		"experimental": map[string]any{"mcp_timeout": mcpRequestTimeout.Milliseconds()},
+	}
+	if perm == "ask" { // formatters and language servers run the repositories' programs unasked
+		cfg["formatter"], cfg["lsp"] = false, false
 	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	hook := ""
