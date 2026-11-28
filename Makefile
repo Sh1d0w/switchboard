@@ -4,6 +4,9 @@ STATE   := $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/switchboard
 PIDFILE := $(STATE)/switchboardd.pid
 LOGFILE := $(STATE)/switchboardd.log
 ADDR    := 127.0.0.1:7777
+# The address other devices use (with tailscale serve in front), e.g.
+#   make start PUBLIC_URL=https://box.your-tailnet.ts.net
+PUBLIC_URL ?=
 
 .DEFAULT_GOAL := help
 .PHONY: help build start stop restart status logs app install-app test smoke
@@ -20,7 +23,7 @@ start: ## Start the daemon in the background (builds it first)
 	@mkdir -p $(STATE)
 	@if [ -f $(PIDFILE) ] && kill -0 $$(cat $(PIDFILE)) 2>/dev/null; then \
 		echo "switchboardd is already running (pid $$(cat $(PIDFILE)))"; exit 0; fi; \
-	nohup ./bin/switchboardd -addr $(ADDR) >>$(LOGFILE) 2>&1 & echo $$! >$(PIDFILE); \
+	nohup ./bin/switchboardd -addr $(ADDR) $(if $(PUBLIC_URL),-public-url $(PUBLIC_URL)) >>$(LOGFILE) 2>&1 & echo $$! >$(PIDFILE); \
 	for i in $$(seq 50); do \
 		curl -s -o /dev/null http://$(ADDR)/api/v1/health && break; sleep 0.1; \
 		kill -0 $$(cat $(PIDFILE)) 2>/dev/null || { echo "switchboardd failed to start; see $(LOGFILE)"; tail -5 $(LOGFILE); exit 1; }; \

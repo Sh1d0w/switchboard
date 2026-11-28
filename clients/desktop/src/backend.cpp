@@ -1,6 +1,8 @@
 #include "backend.h"
 
 #include <QDesktopServices>
+#include <QCoreApplication>
+#include <QProcess>
 #include <QDir>
 #include <QFile>
 #include <QJSEngine>
@@ -36,6 +38,74 @@ Backend::Backend(const QString &baseUrl, const QString &tokenFile, QObject *pare
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
         m_collapsed.insert(id);
+}
+
+static QString configDir() {
+    return qEnvironmentVariable("XDG_CONFIG_HOME", QDir::homePath() + "/.config") + "/switchboard";
+}
+
+Backend::Server Backend::chosenServer() {
+    QFile f(configDir() + "/server");
+    if (f.open(QIODevice::ReadOnly)) {
+        const QString url = QString::fromUtf8(f.readAll()).trimmed();
+        if (url.startsWith("http://") || url.startsWith("https://"))
+            return {url, configDir() + "/server-token", true};
+    }
+    const QString data = qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share") + "/switchboard";
+    return {"http://127.0.0.1:7777", data + "/token", false};
+}
+
+static void restartApp() {
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
+    QCoreApplication::quit();
+}
+
+void Backend::connectTo(const QString &rawUrl, const QString &rawToken, const QJSValue &callback) {
+    const QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
+    const QString token = rawToken.trimmed();
+    QJSValue fn = callback;
+    auto fail = [this, fn](const QString &err) mutable {
+        if (fn.isCallable())
+            fn.call({QJSValue(err)});
+    };
+    const QUrl u(url);
+    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"));
+    if (u.scheme() == "http" && u.host() != "127.0.0.1" && u.host() != "localhost")
+        return fail(tr("Use https for another machine (tailscale serve provides it)."));
+    if (token.isEmpty())
+        return fail(tr("Paste the token from sbctl device add."));
+    QNetworkRequest req(QUrl(url + "/api/v1/whoami"));
+    req.setRawHeader("Authorization", "Bearer " + token.toUtf8());
+    req.setTransferTimeout(10000);
+    QNetworkReply *r = m_net.get(req);
+    connect(r, &QNetworkReply::finished, this, [r, url, token, fail]() mutable {
+        r->deleteLater();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401)
+            return fail(tr("The server didn't accept that token."));
+        if (r->error() != QNetworkReply::NoError || status != 200)
+            return fail(tr("Couldn't reach %1: %2").arg(url, r->errorString()));
+        // Saved where only the user can read it: the token is a password.
+        QDir().mkpath(configDir());
+        QFile::setPermissions(configDir(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QSaveFile t(configDir() + "/server-token"), s(configDir() + "/server");
+        if (!t.open(QIODevice::WriteOnly) || !s.open(QIODevice::WriteOnly))
+            return fail(tr("Couldn't save the server settings."));
+        t.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        t.write(token.toUtf8());
+        s.write(url.toUtf8());
+        if (!t.commit() || !s.commit())
+            return fail(tr("Couldn't save the server settings."));
+        QFile::setPermissions(configDir() + "/server-token", QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        restartApp();
+    });
+}
+
+void Backend::useThisMachine() {
+    QFile::remove(configDir() + "/server");
+    QFile::remove(configDir() + "/server-token");
+    restartApp();
 }
 
 bool Backend::readToken() {

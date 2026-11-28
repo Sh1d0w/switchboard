@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,7 +38,8 @@ func main() {
 	exe, _ := os.Executable()
 	repoDefault := guessRepoRoot(exe)
 
-	addr := flag.String("addr", "127.0.0.1:7777", "listen address (local mode: loopback only)")
+	addr := flag.String("addr", "127.0.0.1:7777", "listen address (loopback only; use tailscale serve for other devices)")
+	public := flag.String("public-url", "", "the address other devices and browsers use, e.g. https://box.tailnet.ts.net (default http://<addr>)")
 	data := flag.String("data", dataDefault, "data directory")
 	run := flag.String("run", runDefault, "runtime directory for sockets (tmpfs, short path)")
 	repo := flag.String("repo", repoDefault, "Switchboard source checkout (runner/ and images/)")
@@ -46,7 +48,15 @@ func main() {
 
 	// Local mode is the only mode so far: control plane and machine daemon in one process.
 	if host, _, err := net.SplitHostPort(*addr); err != nil || !(host == "127.0.0.1" || host == "localhost" || host == "::1") {
-		log.Fatal("local mode must listen on loopback (e.g. 127.0.0.1:7777); remote access comes with tailscale serve")
+		log.Fatal("switchboardd listens on loopback only (e.g. 127.0.0.1:7777); for other devices put tailscale serve in front")
+	}
+	base := "http://" + *addr
+	if *public != "" {
+		u, err := url.Parse(*public)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" && u.Path != "/" {
+			log.Fatal("-public-url must be a base URL like https://box.tailnet.ts.net")
+		}
+		base = strings.TrimRight(*public, "/")
 	}
 	if _, err := os.Stat(filepath.Join(*repo, "runner", "main.ts")); err != nil {
 		log.Fatalf("runner not found under %s (set --repo to the Switchboard checkout)", *repo)
@@ -86,7 +96,7 @@ func main() {
 		}
 	}()
 
-	srv := &http.Server{Addr: *addr, Handler: api.New(eng, token, "http://"+*addr), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: api.New(eng, token, base), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

@@ -31,6 +31,9 @@ The first start builds the base image (about a minute). Then, from another termi
 ./bin/sbctl watch <project-id>                                 # live activity
 ```
 
+Other computers (and later the phone) connect to the same server over your tailnet: see
+"Another desktop" in [`docs/TESTING.md`](docs/TESTING.md).
+
 Run `./bin/sbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
 stopping, switching models).
 

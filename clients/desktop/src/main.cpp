@@ -39,9 +39,10 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
 
-    const QString dataDir = qEnvironmentVariable("XDG_DATA_HOME", QDir::homePath() + "/.local/share") + "/switchboard";
-    Backend backend(qEnvironmentVariable("SB_ADDR", "http://127.0.0.1:7777"),
-                    qEnvironmentVariable("SB_TOKEN_FILE", dataDir + "/token"));
+    // This machine's switchboardd, unless the user connected the app to another server
+    // (Backend::connectTo saves that choice).
+    const Backend::Server server = Backend::chosenServer();
+    Backend backend(qEnvironmentVariable("SB_ADDR", server.url), qEnvironmentVariable("SB_TOKEN_FILE", server.tokenFile));
 
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");

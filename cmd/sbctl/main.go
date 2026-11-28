@@ -31,6 +31,7 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
+  sbctl device add <name> | list | rm <id>           other desktops and phones (on the server)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
   sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
   sbctl provider list | rm <id>
@@ -116,6 +117,8 @@ func run(cmd string, args []string) error {
 	switch cmd {
 	case "provider":
 		return providerCmd(args)
+	case "device":
+		return deviceCmd(args)
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
@@ -297,6 +300,47 @@ func run(cmd string, args []string) error {
 		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": strings.Join(args[1:], " ")}, nil)
 	}
 	return fmt.Errorf("unknown command %q (sbctl help)", cmd)
+}
+
+func deviceCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: sbctl device add <name> | list | rm <id>")
+	}
+	switch args[0] {
+	case "add":
+		if err := need(args[1:], 1, "device add <name>"); err != nil {
+			return err
+		}
+		var r struct {
+			Device map[string]any `json:"device"`
+			Token  string         `json:"token"`
+			URL    string         `json:"url"`
+		}
+		if err := call("POST", "/devices", map[string]string{"name": strings.Join(args[1:], " ")}, &r); err != nil {
+			return err
+		}
+		fmt.Printf("device %v added. In its Switchboard app choose \"Connect to a server\" and enter:\n\n  server  %s\n  token   %s\n\nThe token is shown only now. Revoke it with: sbctl device rm %v\n", r.Device["id"], r.URL, r.Token, r.Device["id"])
+		return nil
+	case "list":
+		var ds []map[string]any
+		if err := call("GET", "/devices", nil, &ds); err != nil {
+			return err
+		}
+		for _, d := range ds {
+			seen := "never"
+			if ms, _ := d["last_seen"].(float64); ms > 0 {
+				seen = time.UnixMilli(int64(ms)).Format("2006-01-02 15:04")
+			}
+			fmt.Printf("%-16v %-24v last used %s\n", d["id"], d["name"], seen)
+		}
+		return nil
+	case "rm":
+		if err := need(args[1:], 1, "device rm <id>"); err != nil {
+			return err
+		}
+		return call("DELETE", "/devices/"+args[1], nil, nil)
+	}
+	return fmt.Errorf("usage: sbctl device add <name> | list | rm <id>")
 }
 
 func providerCmd(args []string) error {

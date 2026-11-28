@@ -113,6 +113,21 @@ next answer continues with the conversation's context.
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
 
+## 8b. Another desktop (or, later, the phone)
+
+Everything lives on the server; apps are clients. To use this machine's server from another
+computer on your tailnet:
+
+1. On the server, once: `tailscale serve --bg 7777` (HTTPS on your tailnet, nothing public),
+   then `make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net`.
+2. Settings → Devices → name the device → **Add device**. Copy the server address and token
+   (the token is shown once). Or on the server: `./bin/sbctl device add Laptop`.
+3. On the other computer: Settings → Devices → **Connect to a server** (also offered on the
+   "Connecting…" screen), paste both, **Connect**. The app restarts on that server and shows
+   the same projects and chats.
+4. **Revoke** a device from the server's Settings → Devices (or `sbctl device rm <id>`).
+   Devices can use everything except adding or revoking devices.
+
 ## 9. Things that should never happen
 
 - Agents can't see your Git tokens or API keys (`docker exec` into a chat container and

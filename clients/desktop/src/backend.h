@@ -68,6 +68,21 @@ public:
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
     QUrl origin() const { return QUrl(m_base); }
+
+    // Where the app connects: this machine's daemon, or a server chosen in Settings.
+    struct Server {
+        QString url, tokenFile;
+        bool remote = false;
+    };
+    static Server chosenServer();
+    Q_PROPERTY(QString serverUrl READ serverUrl CONSTANT)
+    Q_PROPERTY(bool remoteServer READ remoteServer CONSTANT)
+    QString serverUrl() const { return m_base; }
+    bool remoteServer() const { return chosenServer().remote; }
+    // Checks the server and token, saves them and restarts the app on that server; the
+    // callback gets an error message when the check fails.
+    Q_INVOKABLE void connectTo(const QString &url, const QString &token, const QJSValue &callback);
+    Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     QByteArray token();
     void setEngine(QJSEngine *engine) { m_engine = engine; }
 
