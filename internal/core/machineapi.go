@@ -110,13 +110,15 @@ func (e *Engine) MachineAPI() http.Handler {
 	mux.HandleFunc("POST /machine/v1/poll", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var req struct {
 			Running []string `json:"running"`
-			Acked   []string `json:"acked"` // the commands of its last poll's answer
+			Acked   []string `json:"acked"`      // the commands of its last poll's answer
+			Old     []string `json:"old_runner"` // running chats whose container runs an older runner
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "bad poll", http.StatusBadRequest)
 			return
 		}
 		c := e.machinePolled(m.ID, req.Running)
+		e.machineRunners(m.ID, req.Running, req.Old) // (restarted when next given work: runnerrenew.go)
 		c.ack(req.Acked)
 		e.reconcileMachine(m, req.Running)
 		deadline := time.NewTimer(pollWait)

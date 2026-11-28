@@ -80,8 +80,11 @@ For a development server: `git pull && make restart`.
 
 - **The base image** is rebuilt only when its Dockerfile changes (its tag is a hash of it);
   then project images are rebuilt on next use.
-- **The runner** inside containers is mounted from the server, so running chats get the new
-  one when their container next starts.
+- **The runner** inside containers is mounted from the server, and each container is labelled
+  with the runner it started with (`switchboard.runner`). A chat that kept running across the
+  update keeps its old runner until it next gets work: then, while it's idle (no turn under
+  way), its container is restarted with the new runner before the message is handed over.
+  The agent's session carries on. This works the same for chats on pool machines.
 - **Your data**: the database migrates itself on start.
 
 <!-- source: internal/core/images.go:31-40; cmd/switchboardd/main.go:69-82; internal/store/store.go (migrations) -->
