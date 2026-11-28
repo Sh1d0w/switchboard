@@ -26,13 +26,14 @@ type doneTree struct {
 	main, helper, grand, sibl *store.Thread
 	mu                        sync.Mutex
 	ws                        map[string][]RepoStatus
+	errs                      map[string]error // the check fails (its machine is offline)
 	checked                   []string
 }
 
 func newDoneTree(t *testing.T) *doneTree {
 	t.Helper()
 	e := newTestEngine(t)
-	d := &doneTree{e: e, ws: map[string][]RepoStatus{}}
+	d := &doneTree{e: e, ws: map[string][]RepoStatus{}, errs: map[string]error{}}
 	d.p = &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app"}}}
 	if err := e.st.CreateProject(d.p); err != nil {
 		t.Fatal(err)
@@ -60,6 +61,9 @@ func newDoneTree(t *testing.T) *doneTree {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.checked = append(d.checked, th.ID)
+		if err := d.errs[th.ID]; err != nil {
+			return nil, err
+		}
 		return d.ws[th.ID], nil
 	}
 	return d
@@ -311,14 +315,7 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 		t.Error("no error event explaining why")
 	}
 	// Archived and long idle, it would be swept: the kept workspace stays (here and on machines).
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(d.e.cfg.DataDir, "db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`UPDATE threads SET updated=0 WHERE id=?`, s.ID); err != nil {
-		t.Fatal(err)
-	}
+	d.age(t, s.ID)
 	if !finished(d.thread(t, s.ID)) || !d.e.holdsWork(s.ID) {
 		t.Fatal("test setup: should be finished and kept")
 	}
@@ -329,6 +326,109 @@ func TestMarkDoneWaitsForTheTurn(t *testing.T) {
 	_ = d.e.SetArchived(s.ID, false) // brought back: the usual rules again
 	if d.e.holdsWork(s.ID) {
 		t.Error("still kept after coming back")
+	}
+}
+
+// age makes a chat look idle for long (finished, if archived).
+func (d *doneTree) age(t *testing.T, id string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(d.e.cfg.DataDir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE threads SET updated=0 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (d *doneTree) checks(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, c := range d.checked {
+		if c == id {
+			n++
+		}
+	}
+	return n
+}
+
+func errorEvents(t *testing.T, e *Engine, threadID string) int {
+	t.Helper()
+	evs, err := e.st.RecentEvents(threadID, []string{"error"}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(evs)
+}
+
+// The ten-minute sweep checks a finished chat like Done does: unsaved work keeps the
+// workspace, said once on the chat and its parent, and it isn't asked again.
+func TestSweepKeepsUnsavedWork(t *testing.T) {
+	d := newDoneTree(t)
+	s := d.sibl
+	_ = d.e.SetArchived(s.ID, true) // a helper that reported
+	d.setWS(s.ID, RepoStatus{Repo: "app", Files: []string{"?? results.csv"}})
+	d.age(t, s.ID)
+	d.e.reclaimIfFinished(s.ID)
+	if !exists(d.e.threadDir(s.ID)) {
+		t.Fatal("the sweep freed unsaved work")
+	}
+	if errorEvents(t, d.e, s.ID) != 1 || errorEvents(t, d.e, d.main.ID) != 1 {
+		t.Fatalf("want one notice on the chat and one on its parent: %d, %d", errorEvents(t, d.e, s.ID), errorEvents(t, d.e, d.main.ID))
+	}
+	evs, _ := d.e.st.RecentEvents(s.ID, []string{"error"}, 1)
+	if !strings.Contains(string(evs[0].Payload), "kept") || !strings.Contains(string(evs[0].Payload), "results.csv") {
+		t.Errorf("notice: %s", evs[0].Payload)
+	}
+	if !d.e.machineKeeps(d.thread(t, s.ID)) {
+		t.Error("its machine would drop the kept copy")
+	}
+	n := d.checks(s.ID)
+	d.e.reclaimIfFinished(s.ID)
+	if d.checks(s.ID) != n || errorEvents(t, d.e, s.ID) != 1 || !exists(d.e.threadDir(s.ID)) {
+		t.Error("a kept chat was checked (or announced) again")
+	}
+	// Done with its work discarded frees it.
+	if _, err := d.e.MarkDone(context.Background(), s.ID, "user", true); err != nil {
+		t.Fatal(err)
+	}
+	if exists(d.e.threadDir(s.ID)) || d.e.holdsWork(s.ID) {
+		t.Error("discarded, but still kept")
+	}
+}
+
+// A chat on a machine that's offline isn't freed (its machine keeps the copy) and is checked
+// again next time; once checked and freed, it's done with.
+func TestSweepWaitsForAnOfflineMachine(t *testing.T) {
+	d := newDoneTree(t)
+	s := d.sibl
+	_ = d.e.st.SetThreadMachine(s.ID, "m_remote")
+	_ = os.RemoveAll(d.e.threadDir(s.ID)) // its workspace is on that machine
+	_ = d.e.SetArchived(s.ID, true)
+	d.age(t, s.ID)
+	d.mu.Lock()
+	d.errs[s.ID] = errors.New("its machine is offline")
+	d.mu.Unlock()
+	d.e.reclaimIfFinished(s.ID)
+	if d.checks(s.ID) != 1 || d.e.holdsWork(s.ID) || errorEvents(t, d.e, s.ID) != 0 || !d.e.machineKeeps(d.thread(t, s.ID)) {
+		t.Fatal("offline: should be left for next time, kept on its machine, without a notice")
+	}
+	d.mu.Lock()
+	delete(d.errs, s.ID)
+	d.mu.Unlock()
+	d.e.reclaimIfFinished(s.ID)
+	if d.checks(s.ID) != 2 || d.e.machineKeeps(d.thread(t, s.ID)) {
+		t.Fatal("back online and clean: should be freed, and its machine may drop it")
+	}
+	d.e.reclaimIfFinished(s.ID)
+	if d.checks(s.ID) != 2 {
+		t.Error("a freed chat's machine was asked again")
+	}
+	_ = d.e.SetArchived(s.ID, false) // works again: a fresh workspace, checked again later
+	if !d.e.machineKeeps(d.thread(t, s.ID)) {
+		t.Error("brought back, but its machine would drop it")
 	}
 }
 

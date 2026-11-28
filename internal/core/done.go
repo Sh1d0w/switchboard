@@ -55,6 +55,34 @@ func doneKey(id string) string { return "done:" + id }
 // sweep and machines' clean-up leave it alone) until it's brought back or marked done again.
 func keepKey(id string) string { return "keep:" + id }
 
+// freedKey marks an archived chat whose disk was freed after the check (so the sweep
+// doesn't ask its machine again, and the machine may drop its copy).
+func freedKey(id string) string { return "freed:" + id }
+
+// free reclaims a finished chat that was checked (or the user discarded its work).
+func (e *Engine) free(t *store.Thread) {
+	e.reclaim(t)
+	_ = e.st.SetSetting(keepKey(t.ID), "")
+	_ = e.st.SetSetting(freedKey(t.ID), "1")
+}
+
+// keepWork keeps a finished chat's workspace (unsaved work in it) and says why, once: on
+// the chat, its parent, and the agent that asked for Done.
+func (e *Engine) keepWork(t *store.Thread, why string, also ...string) {
+	_ = e.st.SetSetting(keepKey(t.ID), "1")
+	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
+	shown := map[string]bool{t.ID: true}
+	for _, id := range append([]string{t.ParentID}, also...) {
+		if id == "" || id == "user" || shown[id] {
+			continue
+		}
+		shown[id] = true
+		if x, err := e.st.Thread(id); err == nil {
+			e.Emit(x.ProjectID, x.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why}, false)
+		}
+	}
+}
+
 // holdsWork: a chat's workspace must stay for now, even though it's archived.
 func (e *Engine) holdsWork(id string) bool {
 	return e.st.Setting(keepKey(id)) != "" || e.doneRequest(id) != nil
@@ -70,7 +98,7 @@ func (e *Engine) doneRequest(id string) *doneRequest {
 
 // clearDone forgets a chat's done mark and request (it's back at work).
 func (e *Engine) clearDone(t *store.Thread) {
-	for _, k := range []string{doneKey(t.ID), keepKey(t.ID)} {
+	for _, k := range []string{doneKey(t.ID), keepKey(t.ID), freedKey(t.ID)} {
 		if e.st.Setting(k) != "" {
 			_ = e.st.SetSetting(k, "")
 		}
@@ -222,7 +250,6 @@ func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
 	if check && !req.Discard {
 		work, err := e.unsaved(ctx, t)
 		if err != nil || len(work) > 0 {
-			_ = e.st.SetSetting(keepKey(id), "1")
 			_ = e.st.SetSetting(doneKey(id), "")
 			why := "Not marked done: "
 			if err != nil {
@@ -230,19 +257,12 @@ func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
 			} else {
 				why += unsavedReason(work)
 			}
-			why += " The chat is archived with its workspace kept."
-			e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
-			if req.By != "user" && req.By != t.ID {
-				if by, err := e.st.Thread(req.By); err == nil {
-					e.Emit(by.ProjectID, by.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why}, false)
-				}
-			}
+			e.keepWork(t, why+" The chat is archived with its workspace kept.", req.By)
 			return false
 		}
 	}
-	e.reclaim(t)
+	e.free(t)
 	_ = e.st.SetSetting(doneKey(id), "")
-	_ = e.st.SetSetting(keepKey(id), "")
 	_ = e.st.SetThreadField(id, "done_by", req.By)
 	t.DoneBy = req.By
 	if !working(t) {

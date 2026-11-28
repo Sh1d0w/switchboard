@@ -19,7 +19,10 @@ import (
 //
 //   - finished (archived; helpers are archived when done) and idle for a while: the
 //     container, workspace and home go. The transcript, artifacts and committed branch stay,
-//     so it can be reopened (it starts fresh from its branch).
+//     so it can be reopened (it starts fresh from its branch). A workspace with unsaved work
+//     (as Done checks it, below) is kept instead, and the chat says so once; a machine that
+//     is offline is asked again next time. Machines keep a finished chat's copy until this
+//     check freed it.
 //   - marked done (done.go: the user's Done button, or switchboard_mark_done once the user
 //     confirmed the job was delivered), with its helpers: the same, at once instead of after
 //     a while. What goes: the container, the workspace (/work) and the home (tool caches,
@@ -106,10 +109,9 @@ func (e *Engine) reclaimIfFinished(id string) {
 	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
 		return
 	}
-	reclaimed := false
-	defer func() { // after the unlock: a message that came during the reclaim found the chat
-		// locked and woke nothing, so start it now
-		if n, _ := e.st.PendingMail(id); reclaimed && n > 0 {
+	defer func() { // after the unlock: a message that came meanwhile found the chat locked
+		// and woke nothing, so start it now
+		if n, _ := e.st.PendingMail(id); n > 0 {
 			e.wake(id)
 		}
 	}()
@@ -129,19 +131,31 @@ func (e *Engine) reclaimIfFinished(id string) {
 			return
 		}
 	}
-	if e.st.Setting(keepKey(id)) != "" { // Done found unsaved work in it
+	if e.st.Setting(keepKey(id)) != "" { // unsaved work was found in it: kept until it changes
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 	if e.doneRequest(id) != nil { // marked done but never freed (its turn didn't end well)
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		defer cancel()
-		reclaimed = e.completeDone(ctx, id, true)
+		e.completeDone(ctx, id, true)
 		return
 	}
-	if exists(e.threadDir(id)) || e.liveRuntime(id) != nil {
-		e.reclaim(t)
-		reclaimed = true
+	home := e.homeMachine(t)
+	remote := home != "" && home != store.LocalMachine && e.st.Setting(freedKey(id)) == ""
+	if !exists(e.threadDir(id)) && e.liveRuntime(id) == nil && !remote {
+		return // nothing left to free
 	}
+	work, err := e.unsaved(ctx, t)
+	if err != nil { // e.g. its machine is offline: next time
+		log.Printf("chat %s: not freed yet, can't check its workspace: %v", id, err)
+		return
+	}
+	if len(work) > 0 {
+		e.keepWork(t, "Switchboard kept this chat's workspace instead of freeing it: "+unsavedReason(work)+
+			" It stays until the chat works again, or is marked done with its work discarded.")
+		return
+	}
+	e.free(t)
 }
 
 // finished: archived (helpers are when done) and left alone a while, or marked done.
@@ -346,7 +360,7 @@ func (e *Engine) machineGC(machineID string) {
 			continue
 		}
 		keepProjects[t.ProjectID] = true
-		if !finished(&t) || e.liveRuntime(t.ID) != nil || e.holdsWork(t.ID) {
+		if e.machineKeeps(&t) {
 			keepThreads = append(keepThreads, t.ID)
 		}
 	}
@@ -355,6 +369,12 @@ func (e *Engine) machineGC(machineID string) {
 		projects = append(projects, p)
 	}
 	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
+}
+
+// machineKeeps: a chat's machine keeps its copy (until the sweep checked it for unsaved
+// work and freed it).
+func (e *Engine) machineKeeps(t *store.Thread) bool {
+	return !finished(t) || e.liveRuntime(t.ID) != nil || e.holdsWork(t.ID) || e.st.Setting(freedKey(t.ID)) == ""
 }
 
 // removeStrayContainers removes this control plane's chat containers that belong to no
