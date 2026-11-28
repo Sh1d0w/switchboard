@@ -1,0 +1,61 @@
+---
+title: The tidy transcript and the debug view
+description: How a chat folds the agent's steps into one line by default, and how to see every tool call and thought.
+sidebar_position: 10
+tags: [concepts, chat, app]
+---
+
+# The tidy transcript and the debug view
+
+Agents take many small steps: read a file, search, run a command, edit, think. Showing each
+one buries what matters. So the app shows a **tidy** transcript by default, and a **debug
+view** when you want to see everything.
+
+## The tidy transcript (default)
+
+- Each run of steps between messages folds into **one line**. While the agent works, the
+  line is live (a spinner and what it's doing now, with the elapsed time). When it's done,
+  it becomes a short summary, for example
+  `Read 1 file · 1 search · ran 1 command · edited 2 files · fetched 1 page · 1 more step · 7s`,
+  or "Thought for 4s" when there were no tool calls.
+- **Helpers appear as cards** with their role, model, task, state and progress, instead of
+  their individual steps.
+- What matters stays visible in full: your messages, the agent's answers, artifact cards,
+  attachments, questions, approvals, pushes and pull requests, memory saves, errors, and
+  "Context compacted" lines.
+
+![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
+
+<!-- source: clients/desktop/src/MessageDelegate.qml:273-300 (workC); clients/desktop/src/Settings.qml:491-496 -->
+
+## The debug view
+
+Turn on **Settings → Chat → Show every tool call and thought**. Every step then shows on
+its own line, with an icon for its kind (file, search, command, edit, web, Switchboard tool),
+a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a collapsed
+"Thought" line.
+
+![The debug view of the same chat: every tool call](../assets/transcript-debug.png)
+
+![Settings → Chat: the debug view switch](../assets/settings-chat-debug.png)
+
+The setting is kept by the app on this computer, not on the server: another device can
+show the tidy view of the same chat.
+
+<!-- source: clients/desktop/src/Settings.qml:488-500; clients/desktop/src/backend.cpp:97-103 (pref/setPref: QSettings "ui/…") -->
+
+## Other things in the chat
+
+| You see | What it is |
+|---|---|
+| Status pill under the title | What the chat is doing: Working, Ready, Stopped… |
+| The branch next to it | The chat's branch, `sb/<chat id>` |
+| Context gauge | Context used / the model's context size, and the last answer's tokens per second (hover for time to first token and compactions) |
+| "Context compacted at N tokens" | The agent summarised the conversation to stay within the model's context; expand to read the summary |
+| "Switched model" | The chat moved to another model, with a hand-off brief |
+| Composer placeholder "delivered after the current step" | Your message will reach the busy agent after its current step |
+
+<!-- source: clients/desktop/src/ContextGauge.qml; clients/desktop/src/ChatPane.qml; docs/STATUS.md "Context and compaction" -->
+
+The exact folding rules, for anyone building another client, are in the
+[client contract](../reference/client-contract.md).

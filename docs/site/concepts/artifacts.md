@@ -1,0 +1,127 @@
+---
+title: Artifacts
+description: Versioned documents agents and you both edit, such as plans, specs, reports, diagrams and small HTML pages.
+sidebar_position: 7
+tags: [concepts, artifacts]
+---
+
+# Artifacts
+
+An **artifact** is a document an agent writes for you to read and edit: a plan, a spec, a
+report, a mermaid diagram, a small HTML page, a code sketch. Agents use one whenever they
+produce something longer than a chat reply, so your chat stays short and the document stays
+editable.
+
+Artifacts belong to the project, live on the control plane, and are shared by every chat in
+the project. Agents only ever see their own project's artifacts.
+
+<!-- source: internal/core/prompts/common.md "Artifacts"; internal/core/artifacts.go:12-15 -->
+
+## Kinds
+
+| Kind | Shown as |
+|---|---|
+| `markdown` | Formatted text |
+| `plan` | Formatted text, with a plan icon (planners write these) |
+| `mermaid` | A rendered diagram |
+| `html` | A rendered page, in a sandbox with no network |
+| `code` | Source code |
+
+<!-- source: internal/core/tools.go:56-57 (artifact_create enum) -->
+
+One version's content can be at most 2 MB.
+
+<!-- source: internal/store/artifacts.go:33-34 -->
+
+## Versions and conflicts
+
+Every change makes a new version, and you can step through versions in the panel (‹ ›).
+Agents and you edit the same artifact safely:
+
+- An update must name the version it was based on (`base_version`).
+- If someone changed the artifact since, the update is **rejected as stale**. The agent reads
+  it again and merges, so it never overwrites your edits.
+
+The same rule applies to your edits in the app (`PUT /api/v1/artifacts/{id}` with
+`base_version`).
+
+<!-- source: internal/core/tools.go:58-59; internal/api/api.go:543-557 -->
+
+## In the chat
+
+When an agent creates or updates an artifact, a card appears in the chat with the title,
+kind and version; **Open** shows it in the side panel. Agents refer to artifacts as links,
+`[Title](artifact:<id>)`, which open in the panel.
+
+![A chat citing artifacts, with the Artifacts tab open](../assets/artifacts-panel.png)
+
+## The side panel
+
+**Artifacts** (Ctrl+Shift+A) lists the project's artifacts; one opens in place.
+
+- Edit it with the pencil, and save with Ctrl+S.
+- HTML artifacts and mermaid diagrams render in a sandbox **with no network**; `</>` shows
+  the source. If a page tries to open a link, you get its address and an **Open in browser**
+  button. Why: an agent-written page must not be able to send your data anywhere or load
+  remote content behind your back.
+
+<!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
+
+## The Artifacts browser
+
+**Ctrl+Shift+F** (or the search box at the top of the Artifacts tab) opens a browser for
+the whole project:
+
+- search titles and content (all words must match, any case);
+- filter by kind (Plans, Docs, Code, Pages, Diagrams);
+- sort by last updated, created, title or size, ascending or descending;
+- see who made each one, how many versions it has and its size;
+- select with Ctrl- or Shift-click (Ctrl+A selects all, Space toggles) and press **Delete**,
+  then confirm. Deleting is for good, with all versions.
+
+![The Artifacts browser](../assets/artifacts-browser.png)
+
+![Deleting two artifacts asks you to click again](../assets/artifacts-bulk-delete.png)
+
+You can delete up to 1,000 at once from the app.
+
+<!-- source: clients/desktop/src/ArtifactsBrowser.qml:265-424; internal/store/artifacts.go:16-31; internal/core/artifacts.go:17-20 -->
+
+## Agents and artifacts
+
+| Tool | What it does |
+|---|---|
+| `switchboard_artifact_create` | Create one (title, kind, content). |
+| `switchboard_artifact_update` | Replace the content (needs `base_version`). |
+| `switchboard_artifact_read` | Read the current content and version. |
+| `switchboard_artifact_list` | List with filters (kind, words, `older_than_days`), sorting and paging. |
+| `switchboard_artifact_search` | Find by words, with a snippet around the match. |
+| `switchboard_artifact_delete` | Delete for good, up to 100 per call, with a reason. |
+
+**Deleting needs you.** An agent may delete artifacts only in a turn that **your own
+message** started (or that you spoke in), never in one another agent, a helper's report, a
+schedule or an approval started, and only when you asked. The coordinator handles cleanups
+itself: if it's clear which you mean it deletes them and says what it deleted; if not, it
+lists them and asks. The chat shows a line with what was deleted and why.
+
+<!-- source: internal/core/tools.go:56-70; internal/core/artifacts.go:169-202; internal/core/prompts/orchestrator.md item 9 -->
+
+## What deletes artifacts
+
+- You (the browser, `sbctl artifact rm <id>…`, `DELETE /api/v1/artifacts/{id}`, or
+  `POST /api/v1/projects/{id}/artifacts/delete`).
+- An agent you asked.
+- Deleting a chat deletes the artifacts **it** made. Other chats' artifacts stay.
+- Deleting the project.
+
+Attachments only a deleted artifact referred to are removed with it.
+
+<!-- source: internal/core/artifacts.go:31-53; internal/core/retention.go:14-18; internal/api/artifacts.go -->
+
+## From the terminal
+
+```sh
+sbctl artifacts <project-id> [words]     # list or search
+sbctl artifact <id>                      # show one
+sbctl artifact rm <id> [<id>…]           # delete for good
+```

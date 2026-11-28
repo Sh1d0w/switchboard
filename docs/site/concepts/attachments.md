@@ -1,0 +1,112 @@
+---
+title: Attachments
+description: Sending files and images to an agent, and how agents show you files they made.
+sidebar_position: 8
+tags: [concepts, attachments, chat]
+---
+
+# Attachments
+
+Files go both ways: you send files and images with a message, and agents show you files
+they produced.
+
+## Sending files
+
+Add files to a message in any of three ways:
+
+- **drag** them onto the chat (it dims under a dashed "Drop to attach");
+- press the **paperclip** in the composer;
+- **paste** an image or copied files with Ctrl+V.
+
+![Drag files onto the chat to attach them](../assets/attachments-drop.png)
+
+They line up above your text as thumbnails and file cards and upload at once (a ring or bar
+shows progress). Hover one to remove it; removing deletes it from the server at once.
+
+![Files in the composer before sending](../assets/attachments-composer.png)
+
+Send with or without text. In the chat, images show as a grid (click for full size) and
+other files as cards (click to open or save), also after a restart.
+
+![A sent message with an image, a pasted screenshot and three files](../assets/attachments-sent.png)
+
+If you press Enter while uploads are still running, the message is sent when they finish.
+
+<!-- source: clients/desktop/src/AttachmentStrip.qml; clients/desktop/src/DropOverlay.qml; clients/desktop/src/AttachmentGrid.qml; docs/TESTING.md section 8 -->
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| One file | 20 MB |
+| Files per message | 10 |
+| All files in one message | 50 MB |
+| A file name | 200 bytes, one path element, no control or invisible characters |
+| An upload never sent | removed after a day |
+
+Files over 20 MB, folders and empty files show in red and must be removed before you can
+send.
+
+![A file that's too large blocks sending until you remove it](../assets/attachments-error.png)
+
+<!-- source: internal/core/attachments.go:31-45; docs/STATUS.md "Files the user sends" -->
+
+## Where the agent finds them
+
+Before the agent reads your message, the runner fetches each file over the chat's control
+socket and writes it to `/work/.attachments/<id>/<name>`, outside every repository so it's
+never committed. Your message, as the agent sees it, lists the paths. This also works for
+messages that arrive mid-turn or while the agent waits. A fresh workspace (after a move to
+another machine, or after its disk was freed) gets the files you sent before.
+
+The host never writes into the workspace: only the runner does, and the control socket
+serves only files you sent to **that** chat. A message can carry only files uploaded to its
+own chat.
+
+<!-- source: internal/core/attachments.go:25-30; docs/STATUS.md "Files the user sends" -->
+
+### Images on models that can see
+
+On a model with vision, images that start a turn also go to the model as images (PNG, JPEG,
+GIF or WebP, sniffed from the bytes): up to 4 a message, each up to 3.5 MB and 8000 pixels a
+side. Larger or extra images are still files the agent can open.
+
+<!-- source: internal/core/attachments.go:37-41 -->
+
+## Files from agents
+
+An agent shows you a file it made with `switchboard_attach(path, caption)`; the path must be
+under `/work`. Images show inline (click for full size), videos play in place (they load
+when you click), and other files appear as cards.
+
+For your safety the app opens only inert files directly (images, PDF, text). Anything else
+is saved and its folder shown, rather than opened.
+
+<!-- source: internal/core/tools.go (attach); docs/STATUS.md "Security model": The desktop app -->
+
+## How long they're kept
+
+- An attachment stays as long as something refers to it: a message, an agent's file, an
+  artifact or an upload.
+- Deleting a chat or project removes the attachments nothing else uses.
+- The desktop app keeps files you opened for two weeks.
+
+<!-- source: docs/STATUS.md "Disk space"; internal/store/uploads.go; store.UnreferencedBlobs -->
+
+## Over the API
+
+```sh
+# upload one file to a chat (raw bytes; the server sniffs the type)
+curl -s --data-binary @screenshot.png \
+  "http://127.0.0.1:7777/api/v1/threads/$CHAT/attachments?name=screenshot.png"
+# → {"sha": "...", "name": "screenshot.png", "mime": "image/png", "size": 12345}
+
+# send a message with it
+curl -s -H 'Content-Type: application/json' \
+  -d '{"text":"What is wrong here?","attachments":[{"sha":"…","name":"screenshot.png"}]}' \
+  "http://127.0.0.1:7777/api/v1/threads/$CHAT/messages"
+```
+
+See the [REST API reference](../reference/rest-api.md) for the exact fields.
+
+<!-- source: internal/api/api.go:441-472 -->

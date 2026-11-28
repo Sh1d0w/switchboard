@@ -1,0 +1,123 @@
+---
+title: Branches, the mirror and the project base
+description: Where each chat's branch lives, how work is published and shared, and how accepted work becomes sb/main.
+sidebar_position: 2
+tags: [concepts, git, branches]
+---
+
+# Branches, the mirror and the project base
+
+Every chat works on its own branch, so helpers never step on each other. Switchboard keeps
+the shared copies of your repositories on the control plane and moves work between them in
+a way agents can't abuse.
+
+## The three copies of a repository
+
+For each repository in a project, the control plane keeps:
+
+| Copy | Path (in the data directory) | Who writes it | Mounted into chats as |
+|---|---|---|---|
+| **Upstream copy** | `projects/<id>/upstream/<repo>.git` | Only the host, with your Git connection's credentials | `/sb/upstream`, **read-only**, remote `upstream` |
+| **Mirror** | `projects/<id>/repos/<repo>.git` | Chats (they publish their branches here) | `/sb/repos`, remote `origin` |
+| **Workspace** | `threads/<chat>/work/<repo>` | The chat's agent | `/work/<repo>` |
+
+Repositories with a URL get an upstream copy. It's refreshed before every turn (at most
+once a minute), so `git merge upstream/<default-branch>` always picks up the latest work
+from GitHub or GitLab.
+
+<!-- source: internal/core/env.go:230-240,333-345; internal/core/upstream.go:30; internal/core/runtime.go:458-462; workspace.md prompt -->
+
+**Why three copies?** The mirror and the workspaces are writable by agents. Running git on
+the host inside an agent-writable repository could run hooks or config an agent planted.
+So the host never runs git there: cloning, checking out and publishing happen inside the
+chat's container, and the few changes the host makes to a mirror run in a throwaway
+container with no network. The upstream copy is the host's alone, so your credentials are
+only ever used there.
+
+<!-- source: internal/core/env.go:232-237,341-345; internal/core/base.go:15-19; docs/STATUS.md "The host never runs git inside agent-writable repos" -->
+
+## A chat's branch
+
+Each chat gets the branch `sb/<chat id>` in every repository of the project. When its
+workspace is first made, it starts from:
+
+1. its own published branch, if it has one (a chat reopened after its disk was freed
+   carries on from where it was);
+2. otherwise its **base**: for helpers of the coordinator, the project base `sb/main`; for
+   other helpers, their parent's published branch;
+3. otherwise upstream's default branch (or the mirror's `HEAD` for repositories without a
+   URL).
+
+<!-- source: runner/git.ts:24-45 (prepareWorkspace); internal/core/env.go:445-457 (parentBranch); internal/core/runtime.go:350-356 -->
+
+## Publishing
+
+After every turn, the runner pushes the chat's committed work to `origin` (the mirror) as
+`sb/<chat id>`. Other agents can then fetch `origin/sb/<chat id>`. Uncommitted changes stay
+private to the chat.
+
+A published branch **only moves forward**. A rewritten history is refused, never forced,
+and the agent is told to merge instead. That protects work others may have built on.
+
+<!-- source: runner/git.ts:88-120 (publishBranches); docs/STATUS.md "Multiple repositories per project" -->
+
+## The project base, `sb/main`
+
+The coordinator has no checkout and no branch of its own. Instead, each repository's mirror
+has a branch **`sb/main`**, the project's base: the work accepted so far. Its helpers (and
+scheduled runs) start from it.
+
+- It's made from the default branch's head (upstream's) the first time it's needed.
+- It only moves forward. The coordinator's `switchboard_accept(chat)` fast-forwards it to a
+  helper's verified branch, in every repository where the helper has one. Nothing moves
+  unless all of them can.
+- If the helper's branch doesn't contain the current base, `accept` refuses: accepting it
+  would drop accepted work. An **integrator** helper (which starts from the base) merges the
+  branch, verifies, and the coordinator accepts the integrator's branch instead.
+- Deleting chats never touches `sb/main`.
+
+<!-- source: internal/core/base.go:14-21,107-160; internal/core/prompts/workspace-lean.md -->
+
+```mermaid
+flowchart LR
+  up[(upstream copy<br/>read-only)] -->|first use| base[sb/main]
+  base -->|helpers start here| h1[sb/helper A]
+  base --> h2[sb/helper B]
+  base --> int[sb/integrator]
+  h1 -->|merge| int
+  h2 -->|merge| int
+  int -->|accept: fast-forward only| base
+  int -->|push_branch / open_pull_request<br/>with your permission| gh[(GitHub / GitLab)]
+```
+
+<!-- source: internal/core/base.go; internal/core/tools.go:347-388 -->
+
+### Projects from before the lean coordinator
+
+A coordinator that used to have a checkout comes up lean on its next start, keeping its
+session. Its old branch, holding the work it merged, becomes the base when that's a
+fast-forward (or there's no base yet); otherwise it stays on its branch and the coordinator
+is told how to build on it. Its old checkouts move to `threads/<id>/work-before-lean`, so
+nothing is lost.
+
+<!-- source: internal/core/base.go:162-204 (goLean); internal/core/runtime.go:478-489 -->
+
+## Getting work out
+
+Agents have no Git credentials; `git push` to the real remote doesn't work from a
+container. A helper uses `switchboard_push_branch` and `switchboard_open_pull_request`.
+Switchboard exports the branch from the mirror in a throwaway container with no network,
+checks the objects as it imports them into a host-only staging repository, and pushes from
+there with your connection's token. Only the chat's own branch is force-updated on the
+remote. Whether that happens without asking depends on your
+[grants and approvals](grants-and-approvals.md).
+
+<!-- source: internal/core/upstream.go; docs/STATUS.md "Git hosts, pushing and pull requests" -->
+
+## Seeing what changed
+
+The **Changes** panel (Ctrl+Shift+D) shows what the open chat committed on its branch, per
+repository and file, compared with the default branch. It updates after each turn.
+
+<!-- source: internal/core/changes.go; internal/api/api.go:379 (GET /threads/{id}/changes) -->
+<!-- screenshot needed: Changes panel showing a helper's committed files with a diff -->
