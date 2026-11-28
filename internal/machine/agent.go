@@ -250,8 +250,11 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	_ = json.Unmarshal(c.Payload, &p)
 	key := "chat:" + p.ThreadID
-	if c.Type == "memory" || c.Type == "policy" {
+	switch c.Type {
+	case "memory", "policy":
 		key = "project:" + p.ProjectID
+	case "usage", "gc": // their own queues: a gc can take a while, usage is asked for live
+		key = c.Type
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -389,6 +392,7 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 		Files     map[string]string `json:"files"`
 		Policy    core.NetPolicy    `json:"policy"`
 	}
+	var data any // what a query answers
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
@@ -450,11 +454,16 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			if err = json.Unmarshal(c.Payload, &keep); err == nil {
 				a.gc(keep.Threads, keep.Projects)
 			}
+		case "usage": // read-only, of fixed paths: nothing in the payload is used
+			data, err = core.CollectHostUsage(ctx, a.DataDir, a.hostLabel())
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}
 	}
 	out := map[string]any{"ok": err == nil}
+	if err == nil && data != nil {
+		out["data"] = data
+	}
 	if err != nil {
 		out["error"] = err.Error()
 		log.Printf("%s: %v", c.Type, err)

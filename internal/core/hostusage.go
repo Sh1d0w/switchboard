@@ -1,0 +1,445 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// A machine's live usage, for Settings → Machines: CPU, memory, the disks that matter,
+// Docker and host facts. Read straight from /proc and statfs, on the machine itself (the
+// "usage" command for machines in the pool). Read-only, and only fixed paths: the root, Docker's
+// data root and Switchboard's own data directory; a caller chooses none of them.
+
+// HostUsage is one snapshot of a machine.
+type HostUsage struct {
+	Taken    int64        `json:"taken"` // unix ms
+	Hostname string       `json:"hostname"`
+	OS       string       `json:"os"`     // e.g. "Arch Linux"
+	Kernel   string       `json:"kernel"` // e.g. "6.12.1-arch1-1"
+	Arch     string       `json:"arch"`
+	UptimeS  int64        `json:"uptime_s"`
+	CPU      CPUUsage     `json:"cpu"`
+	Memory   MemUsage     `json:"memory"`
+	Disks    []DiskUsage  `json:"disks"`
+	Docker   *DockerUsage `json:"docker,omitempty"` // nil: Docker didn't answer
+}
+
+type CPUUsage struct {
+	Cores   int        `json:"cores"`
+	Percent float64    `json:"percent"` // busy, over a quarter of a second
+	Load    [3]float64 `json:"load"`    // 1, 5 and 15 minutes
+}
+
+// MemUsage is in bytes; used is what isn't available (as free(1) counts it, near enough).
+type MemUsage struct {
+	Total     uint64 `json:"total"`
+	Used      uint64 `json:"used"`
+	Available uint64 `json:"available"`
+	SwapTotal uint64 `json:"swap_total"`
+	SwapUsed  uint64 `json:"swap_used"`
+}
+
+// DiskUsage is one filesystem, in bytes. Roles: what lives on it (system, docker, data).
+type DiskUsage struct {
+	Mount   string   `json:"mount"`
+	FS      string   `json:"fs"`
+	Roles   []string `json:"roles"`
+	Total   uint64   `json:"total"`
+	Used    uint64   `json:"used"`
+	Free    uint64   `json:"free"`    // available to unprivileged users, as df shows it
+	Percent float64  `json:"percent"` // used / (used + free), as df shows it
+}
+
+type DockerUsage struct {
+	Chats       int    `json:"chats"`      // Switchboard chat containers running
+	Containers  int    `json:"containers"` // all running containers
+	Images      int    `json:"images"`
+	ImagesBytes uint64 `json:"images_bytes"`
+	CacheBytes  uint64 `json:"cache_bytes"` // the build cache
+	Root        string `json:"root"`
+}
+
+// ErrMachineOffline: the machine hasn't reported in lately, so it can't be asked.
+var ErrMachineOffline = errors.New("the machine is offline")
+
+// MachineUsage is a live snapshot of a machine in the pool: read here for this computer, and
+// by the machine itself for the others.
+func (e *Engine) MachineUsage(ctx context.Context, id string) (*HostUsage, error) {
+	if _, err := e.st.Machine(id); err != nil {
+		return nil, err
+	}
+	if id == store.LocalMachine {
+		return CollectHostUsage(ctx, e.cfg.DataDir, e.hostLabel())
+	}
+	if !e.machineOnline(id) {
+		return nil, fmt.Errorf("%w: it hasn't reported in for a while", ErrMachineOffline)
+	}
+	// an online machine answers within a second; one that just went away isn't noticed as
+	// offline for up to a minute
+	qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	data, err := e.commandData(qctx, id, "usage", struct{}{})
+	if err != nil && ctx.Err() == nil && qctx.Err() != nil {
+		return nil, fmt.Errorf("%w or busy: it didn't answer within 5 seconds", ErrMachineOffline)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var u HostUsage
+	if err := json.Unmarshal(data, &u); err != nil {
+		return nil, fmt.Errorf("the machine sent an unreadable answer")
+	}
+	u.tidy()
+	return &u, nil
+}
+
+// tidy bounds what another machine sent before the app shows it.
+func (u *HostUsage) tidy() {
+	u.Hostname, u.OS, u.Kernel, u.Arch = clip(u.Hostname, 100), clip(u.OS, 100), clip(u.Kernel, 100), clip(u.Arch, 20)
+	u.Disks = u.Disks[:min(len(u.Disks), 8)]
+	for i := range u.Disks {
+		d := &u.Disks[i]
+		d.Mount, d.FS = clip(d.Mount, 300), clip(d.FS, 40)
+		d.Roles = d.Roles[:min(len(d.Roles), 3)]
+	}
+	if u.Docker != nil {
+		u.Docker.Root = clip(u.Docker.Root, 300)
+	}
+}
+
+// CollectHostUsage reads this computer's usage. dataDir is Switchboard's state; hostLabel
+// marks the chat containers it runs.
+func CollectHostUsage(ctx context.Context, dataDir, hostLabel string) (*HostUsage, error) {
+	dock := make(chan *DockerUsage, 1)
+	go func() { dock <- dockerUsage(ctx, hostLabel) }() // meanwhile, the CPU is sampled
+
+	first, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-time.After(250 * time.Millisecond):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	second, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return nil, err
+	}
+	u := &HostUsage{Taken: time.Now().UnixMilli(), Arch: runtime.GOARCH}
+	u.Hostname, _ = os.Hostname()
+	u.CPU.Percent, u.CPU.Cores = cpuPercent(string(first), string(second))
+	if u.CPU.Cores == 0 {
+		u.CPU.Cores = runtime.NumCPU()
+	}
+	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
+		u.CPU.Load = parseLoadavg(string(b))
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		u.Memory = parseMeminfo(string(b))
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		u.UptimeS = parseUptime(string(b))
+	}
+	if b, err := os.ReadFile("/proc/sys/kernel/osrelease"); err == nil {
+		u.Kernel = strings.TrimSpace(string(b))
+	}
+	for _, f := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+		if b, err := os.ReadFile(f); err == nil {
+			u.OS = parseOSRelease(string(b))
+			break
+		}
+	}
+	u.Docker = <-dock
+	paths := []diskPath{{"/", "system"}}
+	if u.Docker != nil && u.Docker.Root != "" {
+		paths = append(paths, diskPath{u.Docker.Root, "docker"})
+	}
+	paths = append(paths, diskPath{dataDir, "data"})
+	mounts, _ := os.ReadFile("/proc/self/mountinfo")
+	u.Disks = disks(parseMountinfo(string(mounts)), paths, statfs)
+	return u, nil
+}
+
+// ---------- CPU, memory, host ----------
+
+// cpuPercent is how busy the CPUs were between two /proc/stat readings (idle and iowait
+// count as idle), and how many CPUs the second lists.
+func cpuPercent(before, after string) (float64, int) {
+	busy0, total0 := cpuTimes(before)
+	busy1, total1 := cpuTimes(after)
+	cores := 0
+	for _, line := range strings.Split(after, "\n") {
+		if len(line) > 3 && strings.HasPrefix(line, "cpu") && line[3] >= '0' && line[3] <= '9' {
+			cores++
+		}
+	}
+	if total0 == 0 || total1 <= total0 || busy1 < busy0 {
+		return 0, cores
+	}
+	p := float64(busy1-busy0) / float64(total1-total0) * 100
+	return min(100, max(0, p)), cores
+}
+
+// cpuTimes adds up the aggregate "cpu" line: user nice system idle iowait irq softirq steal
+// (guest time is already in user).
+func cpuTimes(stat string) (busy, total uint64) {
+	line, _, _ := strings.Cut(stat, "\n")
+	f := strings.Fields(line)
+	if len(f) < 5 || f[0] != "cpu" {
+		return 0, 0
+	}
+	for i, s := range f[1:min(len(f), 9)] {
+		v, _ := strconv.ParseUint(s, 10, 64)
+		total += v
+		if i != 3 && i != 4 { // idle, iowait
+			busy += v
+		}
+	}
+	return busy, total
+}
+
+func parseLoadavg(s string) (out [3]float64) {
+	f := strings.Fields(s)
+	for i := 0; i < 3 && i < len(f); i++ {
+		out[i], _ = strconv.ParseFloat(f[i], 64)
+	}
+	return out
+}
+
+func parseMeminfo(s string) MemUsage {
+	kb := map[string]uint64{}
+	for _, line := range strings.Split(s, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(v), " kB"), 10, 64)
+		kb[k] = n * 1024
+	}
+	avail, ok := kb["MemAvailable"]
+	if !ok { // kernels before 3.14
+		avail = kb["MemFree"] + kb["Buffers"] + kb["Cached"]
+	}
+	m := MemUsage{Total: kb["MemTotal"], Available: min(avail, kb["MemTotal"]), SwapTotal: kb["SwapTotal"]}
+	m.Used = m.Total - m.Available
+	if kb["SwapFree"] <= m.SwapTotal {
+		m.SwapUsed = m.SwapTotal - kb["SwapFree"]
+	}
+	return m
+}
+
+func parseUptime(s string) int64 {
+	f := strings.Fields(s)
+	if len(f) == 0 {
+		return 0
+	}
+	v, _ := strconv.ParseFloat(f[0], 64)
+	return int64(v)
+}
+
+// parseOSRelease gives the system's name from os-release: PRETTY_NAME, else NAME.
+func parseOSRelease(s string) string {
+	vals := map[string]string{}
+	for _, line := range strings.Split(s, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+			if uq, err := strconv.Unquote(v); err == nil {
+				v = uq
+			} else {
+				v = strings.Trim(v, `"'`)
+			}
+			vals[k] = v
+		}
+	}
+	return firstNonEmpty(vals["PRETTY_NAME"], vals["NAME"])
+}
+
+// ---------- disks ----------
+
+type mount struct {
+	dev    string // major:minor; btrfs subvolumes of one filesystem share it
+	point  string
+	fstype string
+}
+
+type diskPath struct{ path, role string }
+
+// parseMountinfo reads /proc/self/mountinfo: "id parent major:minor root point opts... - type
+// source superopts".
+func parseMountinfo(s string) []mount {
+	var out []mount
+	for _, line := range strings.Split(s, "\n") {
+		pre, post, ok := strings.Cut(line, " - ")
+		f, g := strings.Fields(pre), strings.Fields(post)
+		if !ok || len(f) < 5 || len(g) < 1 {
+			continue
+		}
+		out = append(out, mount{dev: f[2], point: unescapeMount(f[4]), fstype: g[0]})
+	}
+	return out
+}
+
+// unescapeMount undoes the kernel's octal escapes in mount paths (\040 is a space).
+func unescapeMount(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 8, 8); err == nil {
+				b.WriteByte(byte(n))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+// mountOf is the mount a path lives on: the longest mount point it's under (the last one
+// mounted, if several are stacked there).
+func mountOf(mounts []mount, path string) (mount, bool) {
+	var best mount
+	found := false
+	for _, m := range mounts {
+		under := path == m.point || m.point == "/" || strings.HasPrefix(path, m.point+"/")
+		if under && (!found || len(m.point) >= len(best.point)) {
+			best, found = m, true
+		}
+	}
+	return best, found
+}
+
+type fsStat struct{ total, free, avail uint64 } // bytes; free counts root's reserve, avail doesn't
+
+func statfs(path string) (fsStat, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return fsStat{}, err
+	}
+	bs := uint64(st.Bsize) // (the fields' types differ by architecture)
+	return fsStat{total: uint64(st.Blocks) * bs, free: uint64(st.Bfree) * bs, avail: uint64(st.Bavail) * bs}, nil
+}
+
+// disks measures the filesystems the paths are on, once each, listing what each holds.
+func disks(mounts []mount, paths []diskPath, stat func(string) (fsStat, error)) []DiskUsage {
+	out := []DiskUsage{}
+	byDev := map[string]int{}
+	for _, p := range paths {
+		path := filepath.Clean(p.path)
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		m, ok := mountOf(mounts, path)
+		if !ok {
+			m = mount{dev: "?" + path, point: path}
+		}
+		if i, seen := byDev[m.dev]; seen {
+			if !slices.Contains(out[i].Roles, p.role) {
+				out[i].Roles = append(out[i].Roles, p.role)
+			}
+			continue
+		}
+		st, err := stat(path)
+		if err != nil || st.total == 0 {
+			continue
+		}
+		d := DiskUsage{Mount: m.point, FS: m.fstype, Roles: []string{p.role}, Total: st.total, Free: st.avail}
+		if st.total > st.free {
+			d.Used = st.total - st.free
+		}
+		if d.Used+d.Free > 0 {
+			d.Percent = float64(d.Used) / float64(d.Used+d.Free) * 100
+		}
+		byDev[m.dev] = len(out)
+		out = append(out, d)
+	}
+	return out
+}
+
+// ---------- Docker ----------
+
+var dfCache struct {
+	sync.Mutex
+	at            time.Time
+	images, cache uint64
+}
+
+// dockerUsage asks Docker what runs and what its images take; nil if it doesn't answer.
+// Disk usage can be slow to work out on a busy host, so it's kept for half a minute.
+func dockerUsage(ctx context.Context, hostLabel string) *DockerUsage {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "info", "--format", "{{.DockerRootDir}}\t{{.ContainersRunning}}\t{{.Images}}")
+	f := strings.Split(out, "\t")
+	if err != nil || len(f) != 3 {
+		return nil
+	}
+	d := &DockerUsage{Root: f[0]}
+	d.Containers, _ = strconv.Atoi(f[1])
+	d.Images, _ = strconv.Atoi(f[2])
+	if chats, err := runningChats(ctx, hostLabel); err == nil {
+		d.Chats = len(chats)
+	}
+	dfCache.Lock()
+	defer dfCache.Unlock()
+	if time.Since(dfCache.at) > 30*time.Second {
+		if out, err := docker(ctx, "system", "df", "--format", "{{.Type}}\t{{.Size}}"); err == nil {
+			dfCache.images, dfCache.cache = parseDockerDF(out)
+			dfCache.at = time.Now()
+		}
+	}
+	d.ImagesBytes, d.CacheBytes = dfCache.images, dfCache.cache
+	return d
+}
+
+// parseDockerDF reads `docker system df --format '{{.Type}}\t{{.Size}}'`.
+func parseDockerDF(s string) (images, cache uint64) {
+	for _, line := range strings.Split(s, "\n") {
+		typ, size, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		switch typ {
+		case "Images":
+			images = parseDockerSize(size)
+		case "Build Cache":
+			cache = parseDockerSize(size)
+		}
+	}
+	return images, cache
+}
+
+// parseDockerSize reads Docker's human sizes ("7.243GB", "512kB", "0B"): decimal units.
+func parseDockerSize(s string) uint64 {
+	s = strings.TrimSpace(s)
+	units := []struct {
+		suffix string
+		mult   float64
+	}{{"PB", 1e15}, {"TB", 1e12}, {"GB", 1e9}, {"MB", 1e6}, {"kB", 1e3}, {"KB", 1e3}, {"B", 1}}
+	for _, u := range units {
+		if num, ok := strings.CutSuffix(s, u.suffix); ok {
+			v, err := strconv.ParseFloat(strings.TrimSpace(num), 64)
+			if err != nil || v < 0 {
+				return 0
+			}
+			return uint64(v * u.mult)
+		}
+	}
+	return 0
+}
