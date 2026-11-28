@@ -89,11 +89,15 @@ func (e *Engine) UploadAttachment(threadID, name string, data []byte) (*store.At
 		return nil, fmt.Errorf("file too large (max %d MB)", MaxAttachmentSize>>20)
 	}
 	name = CleanAttachmentName(name)
-	b, err := e.PutBlob(t.ProjectID, name, data)
+	// The file and both rows settle together: removeBlobs (a delete of the same bytes
+	// elsewhere) waits for blobMu, and finds the blob kept by this upload.
+	e.blobMu.Lock()
+	defer e.blobMu.Unlock()
+	b, err := e.PutBlob(t.ProjectID, name, data) // (writes the file again if a delete just took it)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.st.PutUpload(t.ID, b.SHA, name); err != nil {
+	if err := e.st.PutBlobUpload(b, t.ID, name); err != nil {
 		return nil, err
 	}
 	return &store.Attachment{SHA: b.SHA, Name: name, Mime: b.Mime, Size: b.Size}, nil

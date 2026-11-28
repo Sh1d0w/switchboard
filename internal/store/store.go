@@ -116,7 +116,10 @@ var migrations = []struct{ add, then string }{
 	// Archived chats a machine held were dropped there without a check before disk states
 	// existed: they count as freed (the sweep checks the rest before freeing them).
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
-		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND status NOT IN ('running','starting') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+	// (that first ran without the status condition: a chat working then wasn't freed. Runs
+	// at every start: cheap, and it only ever has the sweep look again.)
+	{`UPDATE threads SET disk='' WHERE disk='freed' AND status IN ('running','starting') AND done_by=''`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE grants ADD COLUMN user_turn INTEGER NOT NULL DEFAULT 0`, ""},
 }
@@ -723,6 +726,12 @@ func (s *Store) ResetThreadDisk(id string) error {
 	_, err := s.db.Exec(`UPDATE threads SET done_by='', disk=CASE WHEN disk LIKE 'done:%' OR disk LIKE 'discard:%' THEN disk ELSE '' END
 		WHERE id=? AND (done_by!='' OR disk IN ('kept','freed'))`, id)
 	return err
+}
+
+// ForgetDiskOnTurn: a turn started, so neither unsaved work found earlier ("kept") nor the
+// user's choice to discard what was there ("discard:") still holds.
+func (s *Store) ForgetDiskOnTurn(id string) (bool, error) {
+	return s.updateArchived(`UPDATE threads SET disk='' WHERE id=? AND (disk='kept' OR disk LIKE 'discard:%')`, id)
 }
 
 func (s *Store) updateArchived(q string, args ...any) (bool, error) {
