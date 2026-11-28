@@ -49,6 +49,12 @@
         <file>RichMessage.qml</file>
         <file>CodeBlock.qml</file>
         <file>CopyButton.qml</file>
+        <file>RoundedImage.qml</file>
+        <file>FileChip.qml</file>
+        <file>AttachButton.qml</file>
+        <file>AttachmentStrip.qml</file>
+        <file>AttachmentGrid.qml</file>
+        <file>DropOverlay.qml</file>
         <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>

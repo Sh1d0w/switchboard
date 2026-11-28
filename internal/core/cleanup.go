@@ -307,7 +307,7 @@ for ref in "$@"; do ` + gitSafe + ` update-ref -d "$ref" 2>/dev/null || true; do
 
 func (e *Engine) removeBlobs(shas []string) {
 	for _, sha := range shas {
-		if ValidSHA(sha) {
+		if store.ValidBlobSHA(sha) {
 			_ = os.Remove(e.BlobPath(sha))
 		}
 	}
