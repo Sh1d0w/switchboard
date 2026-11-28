@@ -1,6 +1,0 @@
-[tool.poetry]
-name = "svc"
-
-[tool.poetry.dependencies]
-python = "^3.12"
-fastapi = "^0.110"

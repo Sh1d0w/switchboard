@@ -1,6 +1,0 @@
-[project]
-name = "svc"
-requires-python = ">=3.10"
-
-[tool.uv]
-dev-dependencies = []
