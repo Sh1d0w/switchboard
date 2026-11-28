@@ -12,6 +12,7 @@ Rectangle {
     signal newProject()
     signal openSettings()
     signal openServer() // the server's version and connection
+    signal openBackups()
     signal openInbox()
 
     ColumnLayout {
@@ -112,6 +113,39 @@ Rectangle {
             }
             HoverHandler { id: updHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: side.openServer() }
+        }
+        Rectangle { // backups are on but failing, stale or paused
+            id: backupWarn
+            readonly property string warning: (backend.backup.warning || "")
+            visible: opacity > 0
+            opacity: warning !== "" ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+            Layout.fillWidth: true
+            Layout.topMargin: 6
+            implicitHeight: 30
+            radius: Math.max(Ui.smallRadius, 6)
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, bwHover.hovered ? 0.24 : 0.13)
+            Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Row {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 10; width: parent.width - 20
+                spacing: 7
+                Icon { name: "triangle-alert"; size: 13; color: Ui.warn; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    textFormat: Text.PlainText
+                    width: parent.width - 20
+                    elide: Text.ElideRight
+                    text: backend.backup.settings && backend.backup.settings.paused ? qsTr("Backups are paused") : qsTr("Backups need attention")
+                    color: Ui.warn
+                    font.pixelSize: Ui.fontSmall + 1
+                    font.weight: Font.DemiBold
+                }
+            }
+            HoverHandler { id: bwHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: side.openBackups() }
+            ToolTip.visible: bwHover.hovered
+            ToolTip.text: warning
+            ToolTip.delay: 400
         }
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; Layout.topMargin: 6 }
         RowLayout {

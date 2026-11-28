@@ -47,7 +47,7 @@ Item {
         width: msg.colW
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
-            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
+            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
             approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC, reviewreply: reviewReplyC
         })[msg.kind] || systemC
     }
@@ -658,6 +658,128 @@ Item {
             }
             HoverHandler { id: sysHover; cursorShape: msg.meta.thread ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { onTapped: if (msg.meta.thread) msg.openThread(msg.meta.thread) }
+        }
+    }
+
+    // ---- memory tidy: what it did (opens its chat), its report, and Revert ----
+    Component {
+        id: tidyC
+        Column {
+            id: tc
+            property bool open: false
+            property bool reverting: false
+            property string err: ""
+            spacing: 6
+            Item {
+                width: parent.width
+                implicitHeight: trow.implicitHeight + 4
+                RowLayout {
+                    id: trow
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(implicitWidth, parent.width)
+                    spacing: 8
+                    Icon { // (rules are the user's: a tidy changing them is a warning)
+                        name: msg.meta.rules_changed ? "triangle-alert" : "sparkles"; size: 14
+                        color: msg.status === "reverted" ? Ui.muted : msg.meta.rules_changed ? Ui.warn : Ui.accent
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        text: msg.title
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.strikeout: msg.status === "reverted"
+                        font.underline: titleHover.hovered
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: msg.colW - 200
+                        HoverHandler { id: titleHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: msg.openThread(msg.meta.child) }
+                        ToolTip.visible: titleHover.hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Open the tidy's chat")
+                    }
+                    IconButton {
+                        visible: !!msg.detail
+                        implicitWidth: 22; implicitHeight: 22
+                        icon: "chevron-right"; iconSize: 14
+                        tip: tc.open ? qsTr("Hide what changed") : qsTr("Show what changed")
+                        rotation: tc.open ? 90 : 0
+                        Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                        onClicked: tc.open = !tc.open
+                    }
+                    ConfirmButton {
+                        visible: msg.status === "done"
+                        implicitHeight: 24
+                        icon: "undo-2"
+                        text: qsTr("Revert")
+                        confirmText: qsTr("Undo the whole tidy?")
+                        busy: tc.reverting
+                        onConfirmed: {
+                            tc.reverting = true
+                            tc.err = ""
+                            backend.request("POST", "/projects/" + backend.projectId + "/memory/revert", { commits: msg.meta.commits }, (e) => {
+                                tc.reverting = false
+                                tc.err = e || "" // done: the memory_reverted event marks this line
+                            })
+                        }
+                    }
+                    Row {
+                        visible: msg.status === "reverted"
+                        spacing: 4
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "undo-2"; size: 12; color: Ui.muted }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Reverted"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    }
+                }
+            }
+            Text {
+                textFormat: Text.PlainText
+                visible: tc.err !== ""
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: tc.err
+                color: Ui.bad
+                font.pixelSize: Ui.fontSmall
+                wrapMode: Text.Wrap
+            }
+            Rectangle { // what changed, as git shows it, then the tidy's own report
+                visible: tc.open && !!msg.detail
+                width: parent.width
+                implicitHeight: diffCol.implicitHeight + 24
+                radius: Math.max(Ui.radius, 10)
+                color: Ui.surface
+                border.color: Ui.line
+                Column {
+                    id: diffCol
+                    x: 14; y: 12
+                    width: parent.width - 28
+                    spacing: 1
+                    Repeater {
+                        model: tc.open ? (msg.detail || "").split("\n") : []
+                        delegate: Text {
+                            required property string modelData
+                            width: diffCol.width
+                            textFormat: Text.PlainText
+                            text: modelData
+                            wrapMode: Text.WrapAnywhere
+                            font.family: Ui.mono
+                            font.pixelSize: Ui.fontSmall
+                            // added and removed lines in the theme's colours; git's headers quiet
+                            readonly property bool header: /^(diff |index |--- |\+\+\+ |new file|deleted file)/.test(modelData)
+                            color: header ? Ui.muted : modelData.startsWith("@@") ? Ui.link
+                                 : modelData.startsWith("+") ? Ui.ok : modelData.startsWith("-") ? Ui.bad : Ui.text
+                        }
+                    }
+                    Item { width: 1; height: 8; visible: !!msg.meta.summary }
+                    Text {
+                        visible: !!msg.meta.summary
+                        width: diffCol.width
+                        textFormat: Text.PlainText
+                        text: qsTr("The tidy's report: %1").arg(msg.meta.summary || "")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
         }
     }
 

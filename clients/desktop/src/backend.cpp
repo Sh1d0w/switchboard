@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <memory>
 
+static bool localAddress(const QUrl &u);
+
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
     m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
@@ -56,6 +58,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_helperTimer.setInterval(200);
     connect(&m_helperTimer, &QTimer::timeout, this, [this] { ++m_helperRev; emit helpersChanged(); });
     connect(this, &Backend::threadsChanged, this, &Backend::helpersTouched); // statuses
+    // backups' state, for the sidebar's warning (events and Settings → Backups refresh it too)
+    m_backupTimer.setInterval(10 * 60 * 1000);
+    connect(&m_backupTimer, &QTimer::timeout, this, &Backend::loadBackup);
+    m_backupTimer.start();
 }
 
 void Backend::setShowDetails(bool on) {
@@ -173,6 +179,72 @@ void Backend::runHere(const QJSValue &callback) {
         if (fn.isCallable() && m_engine)
             fn.call({QJSValue(QString())});
     };
+    startLocalThen(done);
+}
+
+void Backend::startLocal(const QJSValue &callback) {
+    QJSValue fn = callback;
+    startLocalThen([this, fn](const QString &err) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(err)});
+    });
+}
+
+QString Backend::serverAddress(const QString &rawUrl) const {
+    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
+    if (url.isEmpty())
+        return {};
+    if (!url.contains("://"))
+        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
+    const QUrl u(url);
+    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty() || !u.path().isEmpty())
+        return {};
+    return url;
+}
+
+void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    const QString base = serverAddress(baseUrl);
+    auto reply = [this, fn](const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    };
+    if (base.isEmpty())
+        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"), {});
+    // (this carries storage credentials and the backup key: never in the clear off the network)
+    if (QUrl(base).scheme() == "http" && !localAddress(QUrl(base)))
+        return reply(tr("Use https for a server outside your network (tailscale serve provides it)."), {});
+    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    req.setTransferTimeout(120000);
+    QByteArray data;
+    if (body.isValid() && !body.isNull())
+        data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
+    QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
+    connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
+        r->deleteLater();
+        const QVariant json = QJsonDocument::fromJson(r->readAll()).toVariant();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300 || r->error() != QNetworkReply::NoError) {
+            err = json.toMap().value("error").toString();
+            if (err.isEmpty())
+                err = r->errorString();
+        }
+        reply(err, json);
+    });
+}
+
+void Backend::loadBackup() {
+    call("GET", "/backup", {}, [this](const QString &err, const QVariant &data) {
+        if (!err.isEmpty())
+            return;
+        m_backup = data.toMap();
+        emit backupChanged();
+    });
+}
+
+void Backend::startLocalThen(std::function<void(const QString &)> done) {
     // Already running here (make start, or set up before)?
     QNetworkRequest probe(QUrl("http://127.0.0.1:7777/api/v1/health"));
     probe.setTransferTimeout(2000);
@@ -509,6 +581,7 @@ void Backend::refresh() {
     loadInbox();
     loadConnections();
     loadServer();
+    loadBackup();
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -1521,6 +1594,18 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "backup" || type == "backup_config") {
+        loadBackup();
+        // whoever reaches the server can change backups: every app hears where they go now
+        const QString change = p.value("change").toString(), where = p.value("where").toString();
+        if (change == "destination")
+            emit toast(tr("Backups now go to %1").arg(where));
+        else if (change == "on")
+            emit toast(tr("Backups are on: %1").arg(where));
+        else if (change == "off")
+            emit toast(tr("Backups were turned off"));
+        return;
+    }
     if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
         const QVariantList left = p.value("skipped").toList();
         if (left.size() == 1)
@@ -1648,7 +1733,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (p.value("ids").toList().contains(m_artifact.value("id")))
             closeArtifact();
-    } else if (type == "memory_write") {
+    } else if (type == "memory_write" || type == "memory_tidied") {
         emit memoryChanged();
     } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
         emit skillsChanged();
@@ -1668,6 +1753,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
     } else if (type == "subagent_started") {
         m_todosOf.insert(p.value("child").toString(), {}); // new: nothing to load
+        if (p.value("role") == "memory") // (the memory view shows a tidy at work)
+            emit memoryChanged();
     }
     if (!tid.isEmpty() && type == "tool_progress") {
         const QString kind = p.value("kind").toString(), title = p.value("title").toString();

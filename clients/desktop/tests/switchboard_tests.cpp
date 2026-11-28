@@ -1477,6 +1477,32 @@ private slots:
         QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
     }
 
+    // A memory tidy is one line in the main chat (its counts, its chat, Revert); reverting
+    // marks that line, and a tidy whose report gave no counts says how many changes.
+    void memoryTidiedLine() {
+        ChatModel m;
+        // the counts are the server's, from the memory's history; the diff is the expandable part
+        m.apply(ev(1, "memory_tidied", {{"child", "th_m"}, {"removed", 3}, {"added", 1}, {"notes_added", 1}, {"notes_removed", 0},
+                                        {"notes_changed", 0}, {"rules_changed", false}, {"questions", 1}, {"changes", 5},
+                                        {"commits", QVariantList{"c5", "c4"}}, {"after", "c5"}, {"diff", "-- a\n+- b"}, {"summary", "Merged…"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("memoryTidy"));
+        QCOMPARE(m.items()[0].title, QString("Memory tidied: 3 lines removed, 1 added, 1 note added, 1 question for you"));
+        QCOMPARE(m.items()[0].detail, QString("-- a\n+- b"));
+        QCOMPARE(m.items()[0].status, QString("done"));
+        QCOMPARE(m.items()[0].meta.value("child").toString(), QString("th_m"));
+        m.apply(ev(2, "memory_reverted", {{"commits", QVariantList{"c5", "c4"}}, {"commit", "c6"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].status, QString("reverted"));
+        m.apply(ev(3, "memory_tidied", {{"child", "th_n"}, {"removed", 0}, {"added", 0}, {"rules_changed", true}, {"questions", 0},
+                                        {"changes", 2}, {"commits", QVariantList{"c8", "c7"}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[1].title, QString("Memory tidied: 2 changes, rules changed"));
+        m.apply(ev(4, "memory_tidied", {{"child", "th_o"}, {"removed", 0}, {"added", 0}, {"questions", 0},
+                                        {"changes", 0}, {"commits", QVariantList{}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[2].title, QString("Memory tidied: nothing needed changing"));
+        QCOMPARE(m.items()[2].status, QString("empty"));
+    }
+
     // In the tidy view (the default) the line arrives in the middle of a run of steps, and
     // stays a row of its own: the steps around it fold, it doesn't.
     void artifactsDeletedStaysVisibleInARun() {

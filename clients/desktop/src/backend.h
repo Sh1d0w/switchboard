@@ -50,6 +50,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
     Q_PROPERTY(QString buildLog READ buildLog NOTIFY buildLogChanged)
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
+    // GET /backup: settings (never the secret or key), status, job, warning (Settings → Backups)
+    Q_PROPERTY(QVariantMap backup READ backup NOTIFY backupChanged)
     // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
     // Debug view: every tool call and thought in its own row (off: folded into progress rows).
@@ -82,6 +84,8 @@ public:
     QVariantMap artifact() const { return m_artifact; }
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
+    QVariantMap backup() const { return m_backup; }
+    Q_INVOKABLE void loadBackup();
     QString activity() const { return m_activity; }
     bool showDetails() const { return m_showDetails; }
     void setShowDetails(bool on);
@@ -123,6 +127,13 @@ public:
     static bool setupDone();
     // first launch: run the control plane here (the packaged switchboardd service)
     Q_INVOKABLE void runHere(const QJSValue &callback);
+    // starts this computer's server without choosing it yet (to restore into it first);
+    // the callback gets "" or an error
+    Q_INVOKABLE void startLocal(const QJSValue &callback);
+    // a server address as connectTo takes it (scheme added), or "" when it can't be one
+    Q_INVOKABLE QString serverAddress(const QString &url) const;
+    // a call to a server this app doesn't use yet (restoring into a new one): callback(error, data)
+    Q_INVOKABLE void requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
     // error message when it doesn't.
     Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback);
@@ -232,6 +243,7 @@ signals:
     void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
+    void backupChanged();
     void openRouterStepChanged();
     void activityChanged();
     void showDetailsChanged();
@@ -287,6 +299,9 @@ private:
     QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_connections;
+    QVariantMap m_backup;
+    QTimer m_backupTimer;
+    void startLocalThen(std::function<void(const QString &)> done);
     QPointer<LoopbackAuth> m_orAuth; // the OpenRouter sign-in under way, if any
     QString m_orStep;
     void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
