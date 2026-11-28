@@ -8,4 +8,4 @@ INCLUDEPATH += ../src
 HEADERS += ../src/iconprovider.h ../src/backend.h ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
 SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/backend.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp
 
-RESOURCES += ../src/icons/icons.qrc
+RESOURCES += ../src/icons/icons.qrc ../src/resources.qrc

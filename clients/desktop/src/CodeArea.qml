@@ -10,6 +10,7 @@ Rectangle {
     property int rows: 6
     property int maxHeight: 360
     property alias readOnly: edit.readOnly
+    property alias wrapMode: edit.wrapMode // NoWrap for code; Wrap for prose
     implicitHeight: Math.min(Math.max(rows, edit.lineCount) * 18 + 20, maxHeight)
     radius: Ui.smallRadius
     color: Ui.sidebar

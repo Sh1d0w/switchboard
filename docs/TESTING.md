@@ -84,6 +84,21 @@ from the GitLab list.
   Self-hosted provider (`http://localhost:8001/v1`), then Settings → Models → Memory search →
   pick it → **Use**. Memory is embedded in the background ("N of M passages embedded").
 
+## 4c. Skills
+
+- **Run one:** in the composer type `/`: the project's skills open above it (filter by typing,
+  ↑/↓, Tab or Enter to complete, Esc to close). Send `/bootstrap` in a project with a
+  repository: the message shows a **skill /bootstrap** chip and the agent writes the bootstrap
+  script (one bash block, a list of what it installs, what it verified, and an artifact).
+  Paste it into Project settings → Bootstrap script (or press **Ask the agent** there) and
+  Rebuild. `/unknown text` is sent as an ordinary message.
+- **Found by the agent:** ask in your own words ("write the script that installs the toolchain
+  into the image"): the transcript shows a `switchboard_skill` call before the work.
+- **Skills panel** (Ctrl+Shift+K): built-in skills are read-only, **Copy to project** makes an
+  editable copy that replaces the built-in one (marked on both); create, edit, delete your own.
+- **An agent saving a skill:** ask "save this as a skill called lint": an approval card shows the
+  whole skill; nothing is saved until you press **Save skill**.
+
 ## 5. Helpers in parallel
 
 Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,
@@ -96,17 +111,25 @@ merge their branches, run the tests.”*
   the archive / restore button; a new message to an archived helper brings it back.
 - Click a helper to open its chat (breadcrumb back at the top). Each has its own container
   and branch.
-- Their reports arrive in the main chat; the agent merges and reports back.
+- Their reports arrive in the main chat, which has no checkout of its own: it gives the merge
+  and the test run to another helper (`sb/<id>` branches named in its task) and reports back.
+  Once you're happy with the result, it accepts it: the project's base (`sb/main`) moves
+  to it, and the next helpers build on it.
 - **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
 
 ## 6. Push and pull requests
 
-1. Type *“Push your branch and open a PR.”* The composer offers **Allow: push / open PR/MR**
+1. In a plain chat or a helper's chat (each has its own branch), type *“Push your branch and
+   open a PR.”* The composer offers **Allow: push / open PR/MR**
    chips — click them to give that permission with this message (words alone never grant).
 2. Expect a “Pushed sb/… to …” card and an “Opened pull request #N” card with links.
 3. Without the chips, ask again: an **approval card** appears in the chat (and under **Needs you** at the bottom of the sidebar,
    Ctrl+I) showing the exact commit; **Approve** publishes exactly that commit.
 4. Anything but the chat's own branch always asks first.
+5. In the project's main chat, a helper does the push or PR on its branch. The chips on your
+   message pass to the helpers the main chat starts or messages for it, so the push happens
+   without asking; without them, the approval card appears in the main chat's tree and the
+   main chat hears the result too.
 
 ## 7. Model switching
 
@@ -133,6 +156,16 @@ the task on B (verified with a stand-in provider that always answers 429).
 
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
+
+The other way: drag files onto the chat (it dims under a dashed "Drop to attach"), press the
+paperclip in the composer, or paste an image or copied files with Ctrl+V. They line up above the
+text as thumbnails and file cards, upload at once (a ring or bar shows progress) and show a
+remove button on hover. Files over 20 MB, folders and empty files show in red and must be removed to send;
+Enter while uploads run sends when they finish. Send with or without text: the message shows
+its images as a grid (click for full size) and files as cards (click to open or save), also
+after a restart. The agent finds them in `/work/.attachments/<id>/<name>` (outside the
+repositories) and, on a model with vision, sees the images too. Messages that arrive
+mid-turn or while it waits carry their files the same way.
 
 ## 7b. Ask mode
 
@@ -213,4 +246,6 @@ an answered card keeps your choice highlighted.
 
 `./bin/sbctl help` — everything above from the terminal: `provider add`, `models --test`,
 `project create --repo name=url --bootstrap-file f`, `chat new <project> --orchestrator --wait
-"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`.
+"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`,
+`skills <project> [name]`, `skill save <project> <name> <file.md>`, `skill rm <project> <name>`
+(`send <chat> "/bootstrap"` runs a skill from the terminal too).

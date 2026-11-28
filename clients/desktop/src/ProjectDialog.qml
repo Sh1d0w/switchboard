@@ -10,6 +10,7 @@ Sheet {
     property bool editing: false
     property string err: ""
     property bool saving: false
+    signal compose(string text) // start a message in the project's chat (/bootstrap)
     readonly property var p: editing ? backend.project : ({})
     readonly property var presets: ["@npm", "@pypi", "@go", "@crates", "@pub", "@docker", "@github", "@gitlab", "@debian", "@unity"]
     title: editing ? qsTr("Project settings") : qsTr("New project")
@@ -131,18 +132,22 @@ Sheet {
                 Rectangle {
                     implicitWidth: 26; implicitHeight: 26; radius: 7
                     color: !connection ? Ui.selection : connection.kind === "github" ? "#24292f" : "#fc6d26"
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: !connection ? "⎇" : connection.kind === "github" ? "GH" : "GL"; color: "white"; font.pixelSize: 10; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: connection ? "folder-git-2" : "git-branch"; size: 14; color: connection ? "white" : Ui.muted }
+                    ToolTip.visible: badgeHover.hovered
+                    ToolTip.text: !connection ? qsTr("Repository by URL") : connection.kind === "github" ? qsTr("From GitHub") : qsTr("From GitLab")
+                    ToolTip.delay: 400
+                    HoverHandler { id: badgeHover }
                 }
                 Column {
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text { textFormat: Text.PlainText; width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                 }
-                IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
+                IconButton { icon: "x"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
             }
         }
     }
-    PrimaryButton { text: qsTr("＋ Add repository"); quiet: true; onClicked: repoPicker.open() }
+    PrimaryButton { text: qsTr("Add repository"); icon: "plus"; quiet: true; onClicked: repoPicker.open() }
     RepoPicker {
         id: repoPicker
         onPicked: (name, url, conn) => {
@@ -161,6 +166,37 @@ Sheet {
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
     CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
+    // an agent reads the repositories and writes the script (the built-in bootstrap skill)
+    Rectangle {
+        Layout.fillWidth: true
+        visible: dlg.editing && (dlg.p.repos || []).length > 0
+        implicitHeight: bsRow.implicitHeight + 18
+        radius: Math.max(Ui.smallRadius, 8)
+        color: Ui.accentSoft
+        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
+        RowLayout {
+            id: bsRow
+            x: 12; y: 9
+            width: parent.width - 24
+            spacing: 10
+            Icon { name: "wand-sparkles"; size: 16; color: Ui.accent }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
+                color: Ui.text
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            PrimaryButton {
+                text: qsTr("Ask the agent")
+                icon: "sparkles"
+                quiet: true
+                implicitHeight: 30
+                onClicked: { dlg.close(); dlg.compose("/bootstrap ") }
+            }
+        }
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: dlg.editing
@@ -225,7 +261,7 @@ Sheet {
             Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
             Chip { text: modelData.scope }
             Text { textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
-            IconButton { glyph: "✕"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
+            IconButton { icon: "trash-2"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
         }
     }
     RowLayout {
@@ -391,7 +427,7 @@ Sheet {
                 text: qsTr("Run now"); quiet: true
                 onClicked: backend.request("POST", "/schedules/" + modelData.id + "/run", null, (e) => { dlg.err = e || ""; dlg.loadSchedules() })
             }
-            IconButton { glyph: "✕"; tip: qsTr("Delete schedule"); onClicked: backend.request("DELETE", "/schedules/" + modelData.id, null, () => dlg.loadSchedules()) }
+            IconButton { icon: "trash-2"; tip: qsTr("Delete schedule"); onClicked: backend.request("DELETE", "/schedules/" + modelData.id, null, () => dlg.loadSchedules()) }
         }
     }
     RowLayout {
