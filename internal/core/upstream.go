@@ -275,12 +275,12 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 			known = append(known, sha)
 		}
 	}
-	// protocol.allow=never: a hostile mirror config (e.g. a promisor remote) can't make git
-	// run anything or reach anywhere while exporting.
+	// gitSafe: a hostile mirror config (e.g. a promisor remote) can't make git run anything
+	// or reach anywhere while exporting.
 	script := `set -e
 repo="$1"; ref="$2"; shift 2
 cd "/sb/repos/$repo.git"
-G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null"
+G="` + gitSafe + `"
 $G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo "NO_BRANCH" >&2; exit 3; }
 tip=$($G rev-parse "$ref^{commit}")
 : > /tmp/revs

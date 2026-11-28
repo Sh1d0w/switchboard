@@ -625,14 +625,16 @@ func unsavedCheckouts(dir string, names []string, image string) []string {
 	return strings.Fields(out)
 }
 
-const unsavedScript = `set -f # (no globbing: safe.directory=*)
-for n in "$@"; do
-  G="git -c safe.directory=* -c core.fsmonitor= -c core.hooksPath=/dev/null --no-optional-locks -C /x/$n"
-  out=$($G status --porcelain 2>/dev/null) || { echo "$n"; continue; }
-  [ -n "$out" ] && { echo "$n"; continue; }
-  b=$($G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$n"; continue; }
-  $G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
-  $G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$n"
+// (the checkouts' own config is the agent's: checkoutGit keeps it from running anything)
+const unsavedScript = checkoutGit + `
+for c in "$@"; do
+  cd "/x/$c" 2>/dev/null || { echo "$c"; continue; }
+  neutralize
+  out=$(G status --porcelain 2>/dev/null) || { echo "$c"; continue; }
+  [ -n "$out" ] && { echo "$c"; continue; }
+  b=$(G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$c"; continue; }
+  G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
+  G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$c"
 done; true`
 
 // startContainer starts a chat's container on the machine it was placed on.

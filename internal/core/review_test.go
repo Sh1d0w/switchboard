@@ -340,8 +340,12 @@ func sidesOf(patch string) *[2]map[int]string {
 }
 
 func TestLineMapsFollowGit(t *testing.T) {
-	m := parseLineMap(strings.Split("--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,4 @@\n@@ -2 +6 @@\n@@ -8,2 +11,0 @@\n--- \"a/we\\tird.go\"\n+++ \"b/we\\tird.go\"\n@@ -1 +1 @@", "\n"))
-	if len(m["x.go"]) != 3 || m["x.go"][0] != (lineHunk{0, 0, 1, 4}) || m["x.go"][1] != (lineHunk{2, 1, 6, 1}) || m["x.go"][2] != (lineHunk{8, 2, 11, 0}) || len(m["we\tird.go"]) != 1 {
+	// whole hunks, as git prints them: their lines may look like file headers
+	m := parseLineMap(strings.Split("diff --git a/x.go b/x.go\n--- a/x.go\n+++ b/x.go\n@@ -0,0 +1,4 @@\n+a\n++++ b\n+c\n+d\n"+
+		"@@ -2 +6 @@\n--- x\n+y\n\\ No newline at end of file\n@@ -8,2 +11,0 @@\n--- x\n-\n"+
+		"--- \"a/we\\tird.go\"\n+++ \"b/we\\tird.go\"\n@@ -1 +1 @@\n-x\n+y\n--- a/sp ace.go\t\n+++ b/sp ace.go\t\n@@ -3 +3 @@\n-x\n+y", "\n"))
+	if len(m) != 3 || len(m["x.go"]) != 3 || m["x.go"][0] != (lineHunk{0, 0, 1, 4}) || m["x.go"][1] != (lineHunk{2, 1, 6, 1}) || m["x.go"][2] != (lineHunk{8, 2, 11, 0}) ||
+		len(m["we\tird.go"]) != 1 || len(m["sp ace.go"]) != 1 {
 		t.Fatalf("parsed: %#v", m)
 	}
 	for _, c := range []struct {

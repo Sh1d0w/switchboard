@@ -578,21 +578,40 @@ func hunkStart(h string) (int, int) {
 // lines [Old, Old+OldN) became new lines [New, New+NewN). OldN 0: lines inserted after Old.
 type lineHunk struct{ Old, OldN, New, NewN int }
 
-// parseLineMap reads the file and hunk headers of git diff -U0 into path -> hunks. A file
-// is named by its old path (the one a comment made at the old commit uses).
+// parseLineMap reads git diff -U0 into path -> hunks. A file is named by its old path (the
+// one a comment made at the old commit uses). A hunk's lines are counted from its header, so
+// a removed "-- x" or an added "++ x" is never taken for a file header; git ends a header's
+// name with a tab when it has a space, which isn't part of it.
 func parseLineMap(lines []string) map[string][]lineHunk {
 	out := map[string][]lineHunk{}
 	path := ""
+	oldLeft, newLeft := 0, 0 // the current hunk's lines still to come
 	unquote := func(s string) string {
 		if strings.HasPrefix(s, `"`) {
 			if u, err := strconv.Unquote(s); err == nil {
 				return u
 			}
 		}
-		return s
+		return strings.TrimSuffix(s, "\t")
 	}
 	for _, l := range lines {
+		if oldLeft > 0 || newLeft > 0 {
+			switch {
+			case oldLeft > 0 && strings.HasPrefix(l, "-"):
+				oldLeft--
+				continue
+			case newLeft > 0 && strings.HasPrefix(l, "+"):
+				newLeft--
+				continue
+			case strings.HasPrefix(l, `\`): // "\ No newline at end of file"
+				continue
+			}
+			oldLeft, newLeft = 0, 0 // (fewer lines than the header said: cut short)
+		}
 		switch {
+		case strings.HasPrefix(l, `\`):
+		case strings.HasPrefix(l, "diff --git "):
+			path = ""
 		case strings.HasPrefix(l, "--- "):
 			p := unquote(strings.TrimPrefix(l, "--- "))
 			path = ""
@@ -605,7 +624,7 @@ func parseLineMap(lines []string) map[string][]lineHunk {
 			}
 		case strings.HasPrefix(l, "@@"):
 			m := hunkRe.FindStringSubmatch(l)
-			if m == nil || path == "" {
+			if m == nil {
 				continue
 			}
 			n := func(i int, def int) int {
@@ -615,7 +634,11 @@ func parseLineMap(lines []string) map[string][]lineHunk {
 				v, _ := strconv.Atoi(m[i])
 				return v
 			}
-			out[path] = append(out[path], lineHunk{Old: n(1, 0), OldN: n(2, 1), New: n(3, 0), NewN: n(4, 1)})
+			h := lineHunk{Old: n(1, 0), OldN: n(2, 1), New: n(3, 0), NewN: n(4, 1)}
+			oldLeft, newLeft = h.OldN, h.NewN
+			if path != "" {
+				out[path] = append(out[path], h)
+			}
 		}
 	}
 	return out
