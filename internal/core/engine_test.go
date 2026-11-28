@@ -1,0 +1,99 @@
+package core
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"switchboard/internal/store"
+)
+
+func newTestEngine(t *testing.T) *Engine {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := New(Config{DataDir: dir, RunDir: filepath.Join(dir, "run")}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestMaskOnlyStringValues(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "p"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.PutSecret(p.ID, "TOKEN", "hunter2-secret", "chat")
+	_ = e.st.PutSecret(p.ID, "SHORT", "text", "chat") // too short to mask safely
+	raw, _ := json.Marshal(map[string]any{"text": "token is hunter2-secret ok", "list": []any{"x hunter2-secret"}})
+	var got map[string]any
+	_ = json.Unmarshal(e.mask(p.ID, raw), &got)
+	if got["text"] != "token is ••• ok" {
+		t.Errorf("text not masked: %v", got["text"])
+	}
+	if got["list"].([]any)[0] != "x •••" {
+		t.Errorf("nested value not masked: %v", got["list"])
+	}
+	if _, ok := got["text"]; !ok {
+		t.Error("JSON key was damaged")
+	}
+	e.InvalidateSecrets(p.ID)
+}
+
+func TestMailInFlightIsRecoverable(t *testing.T) {
+	e := newTestEngine(t)
+	_ = e.st.PutMail(&store.Mail{ThreadID: "t1", FromThread: "user", Kind: "user", Body: "hello"})
+	got, _ := e.st.TakeMail("t1", 10, true)
+	if len(got) != 1 {
+		t.Fatalf("want 1 message, got %d", len(got))
+	}
+	if n, _ := e.st.PendingMail("t1"); n != 1 {
+		t.Errorf("in-flight mail must still count as pending, got %d", n)
+	}
+	_ = e.st.RequeueMail("t1") // the runner died before confirming
+	again, _ := e.st.TakeMail("t1", 10, true)
+	if len(again) != 1 {
+		t.Fatalf("requeued message not delivered again")
+	}
+	_ = e.st.ConfirmMail("t1", []int64{again[0].ID})
+	if n, _ := e.st.PendingMail("t1"); n != 0 {
+		t.Errorf("confirmed mail still pending: %d", n)
+	}
+}
+
+func TestArtifactStaleUpdateRejected(t *testing.T) {
+	e := newTestEngine(t)
+	a := &store.Artifact{ProjectID: "p", ThreadID: "t", Kind: "plan", Title: "Plan", Content: "v1", Author: "t"}
+	if err := e.st.CreateArtifact(a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UpdateArtifact(a.ID, 1, "user edit", "user", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UpdateArtifact(a.ID, 1, "agent overwrite", "t", ""); err != store.ErrConflict {
+		t.Errorf("stale update: want ErrConflict, got %v", err)
+	}
+}
+
+func TestSafeMemPath(t *testing.T) {
+	e := newTestEngine(t)
+	root := e.memoryDir("p") + string(filepath.Separator)
+	for _, bad := range []string{".git/config", "notes", "/etc/passwd"} {
+		if _, err := e.safeMemPath("p", bad); err == nil {
+			t.Errorf("safeMemPath(%q) accepted", bad)
+		}
+	}
+	for _, p := range []string{"../x.md", "../../etc/x.md", "/abs/y.md"} {
+		got, err := e.safeMemPath("p", p)
+		if err != nil || !strings.HasPrefix(got, root) {
+			t.Errorf("safeMemPath(%q) = %s, %v: must stay inside memory", p, got, err)
+		}
+	}
+}

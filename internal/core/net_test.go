@@ -1,0 +1,49 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"testing"
+
+	"switchboard/internal/store"
+)
+
+func TestPublicAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"93.184.215.14": true, "2606:4700::1": true,
+		"10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false, "127.0.0.1": false,
+		"100.100.100.100": false, "169.254.1.1": false, "0.0.0.0": false, "::1": false,
+		"fd7a:115c:a1e0::1": false, "::ffff:192.168.1.1": false, "224.0.0.1": false,
+	} {
+		if got := publicAddr(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("publicAddr(%s) = %v, want %v", addr, got, want)
+		}
+	}
+}
+
+func TestHostAllowed(t *testing.T) {
+	allow := []string{"@npm", "*.example.com", "api.github.com"}
+	for host, want := range map[string]bool{
+		"registry.npmjs.org": true, "a.b.example.com": true, "example.com": false,
+		"api.github.com": true, "github.com": false, "evil-example.com": false, "API.GITHUB.COM.": true,
+	} {
+		if got := hostAllowed(host, allow); got != want {
+			t.Errorf("hostAllowed(%s) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestPolicyDialRefusals(t *testing.T) {
+	ctx := context.Background()
+	var pe policyError
+	if _, err := policyDial(ctx, &store.Project{Network: "none"}, "example.com:443"); !errors.As(err, &pe) {
+		t.Errorf("network none: want policy error, got %v", err)
+	}
+	if _, err := policyDial(ctx, &store.Project{Network: "restricted", Allow: []string{"@npm"}}, "example.com:443"); !errors.As(err, &pe) {
+		t.Errorf("restricted: want policy error, got %v", err)
+	}
+	if _, err := policyDial(ctx, &store.Project{Network: "open"}, "192.168.1.1:80"); !errors.As(err, &pe) {
+		t.Errorf("open to LAN: want policy error, got %v", err)
+	}
+}
