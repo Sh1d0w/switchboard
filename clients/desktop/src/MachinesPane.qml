@@ -61,7 +61,7 @@ ColumnLayout {
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
-        text: qsTr("Chats run in Docker on these machines. A new chat goes to the least busy one that's online and has the labels its project asks for, and stays there. Add machines on your tailnet when you run a lot of chats, and remove them when you don't.")
+        text: qsTr("Chats run in Docker on these machines. A new chat goes to the least busy one that runs chats, is online and has the labels its project asks for, and stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
 
@@ -97,7 +97,7 @@ ColumnLayout {
                             Text { text: row.m.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: 220 }
                             Chip {
                                 visible: !row.m.online || row.m.state === "draining"
-                                text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("draining")
+                                text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
                                 tint: !row.m.online ? Ui.bad : Ui.warn
                             }
                             Repeater {
@@ -123,23 +123,30 @@ ColumnLayout {
                             }
                         }
                     }
-                    Row {
-                    Layout.preferredWidth: 250
+                    RowLayout {
+                    Layout.fillWidth: false
                     layoutDirection: Qt.RightToLeft
                     spacing: 6
+                    Switch { // off: no new chats start here; the ones running finish here
+                        visible: !row.m.removing
+                        Layout.preferredWidth: 140 // the same place on every row
+                        text: qsTr("Runs chats")
+                        font.pixelSize: Ui.fontSmall + 1
+                        checked: row.m.state === "active"
+                        onToggled: pane.patch(row.m.id, { state: checked ? "active" : "draining" })
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: checked ? qsTr("New chats can start here") : qsTr("No new chats start here; running ones finish here, then move elsewhere when they next start")
+                    }
                     ConfirmButton {
                         flat: true
-                        visible: row.m.id !== "local" && !row.m.removing
+                        visible: !row.m.removing
+                        // the server itself can't be removed: the space stays, so the rows line up
+                        opacity: row.m.id !== "local" ? 1 : 0
+                        enabled: row.m.id !== "local"
                         text: qsTr("Remove")
                         confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
                         onConfirmed: backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() })
-                    }
-                    PrimaryButton {
-                        visible: !row.m.removing
-                        quiet: true
-                        flat: true
-                        text: row.m.state === "draining" ? qsTr("Resume") : qsTr("Drain")
-                        onClicked: pane.patch(row.m.id, { state: row.m.state === "draining" ? "active" : "draining" })
                     }
                     ConfirmButton {
                         flat: true // its chats stop now; their committed work is safe here
