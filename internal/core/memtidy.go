@@ -453,8 +453,8 @@ func (e *Engine) tidyReported(ctx context.Context, t *store.Thread, report strin
 // and stays (to be looked at), without counting as a tidy.
 func (e *Engine) tidyTurnEnded(id, stop string) {
 	t, err := e.st.Thread(id)
-	if err != nil || !e.isTidy(t) || e.busy(id) {
-		return
+	if err != nil || !e.isTidy(t) || e.busy(id) || t.DoneBy != "" || doneRequestOf(t) != nil {
+		return // (reported: already being marked done)
 	}
 	if n, _ := e.st.PendingMail(id); n > 0 {
 		return // more to do: it starts another turn

@@ -169,6 +169,10 @@ func TestTidySpawnAndReport(t *testing.T) {
 	if e.activeTidy(x.p.ID, e.tidyState(x.p.ID)) != "" {
 		t.Error("still running")
 	}
+	e.tidyTurnEnded(child.ID, "end_turn") // its turn ends after the report: nothing more
+	if evs, _ := e.st.RecentEvents(main.ID, []string{"chat_done", "memory_tidied"}, 10); len(evs) != 2 {
+		t.Errorf("%d done/tidied events, want one of each", len(evs))
+	}
 	// the housekeeping model unset: the project's model
 	_ = e.SetMemoryTidySettings(x.p.ID, "weekly", "")
 	if next, err := e.StartMemoryTidy(x.p.ID, "manual"); err != nil || next.ModelID != x.big {
