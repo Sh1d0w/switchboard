@@ -1,19 +1,50 @@
 #pragma once
 
+#include <QHash>
+#include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariantList>
+#include <functional>
+
+#include "highlighter.h"
 
 class Theme;
 
 // Renders agent markdown (GitHub flavour) to styled rich text for QML Text/TextEdit:
 // comfortable line height, paragraph and list spacing, heading sizes, tinted inline code,
 // shaded code blocks, and theme colours. Qt's own MarkdownText has no styling hooks.
+//
+// An answer is shown as segments: prose (rendered here) and fenced code blocks, which QML
+// shows as their own CodeBlock items with highlight()ed code.
 class Markdown : public QObject {
     Q_OBJECT
 public:
-    explicit Markdown(Theme *theme, QObject *parent = nullptr) : QObject(parent), m_theme(theme) {}
+    explicit Markdown(Theme *theme, QObject *parent = nullptr);
     Q_INVOKABLE QString render(const QString &markdown, int fontPixelSize) const;
+
+    struct Segment {
+        enum Kind { Prose, Code } kind = Prose;
+        QString text; // prose markdown, or the code exactly as written (no fence, no final newline)
+        QString lang; // the fence's language id (Highlight::languageId)
+        bool closed = true; // a code block's closing fence has arrived
+    };
+    // Splits markdown at its fenced (``` and ~~~) and indented code blocks. An unterminated
+    // fence runs to the end. While streaming, a last line that may still become a fence is
+    // held back, so prose doesn't flip to code and back.
+    static QList<Segment> split(const QString &markdown, bool streaming = false);
+
+    // [{kind: "md", html}, {kind: "code", lang, code, closed, lines}], every role in every row.
+    Q_INVOKABLE QVariantList segments(const QString &markdown, int fontPixelSize, bool streaming = false) const;
+    // The code as highlighted rich text in the theme's colours (see Highlight::toHtml for
+    // `lines`). Cached, so a finished block is highlighted once.
+    Q_INVOKABLE QString highlight(const QString &code, const QString &lang, int lines = 0) const;
 
 private:
     Theme *m_theme;
+    Highlight::Palette m_palette;
+    mutable QHash<QString, QString> m_prose, m_code; // rendered segments, cleared with the theme
+    mutable qsizetype m_cacheChars = 0;
+    QString cached(QHash<QString, QString> &cache, const QString &key, const std::function<QString()> &make) const;
+    void themeChanged();
 };
