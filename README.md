@@ -7,6 +7,7 @@ persistent memory, artifacts and todos that survive switching models.
 
 The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as an artifact).
 Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
+Backups and bringing a lost server back: [`docs/disaster-recovery.md`](docs/disaster-recovery.md).
 **How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).**
 
 ## Install
@@ -55,6 +56,8 @@ The first start builds the base image (about a minute). Then, from another termi
 
 ```sh
 ./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
+# or a vendor: provider add NAME --kind anthropic|openai|google|openrouter --key KEY
+# (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
 ./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
 ./bin/sbctl chat new <project-id> --orchestrator --wait "Add rate limiting to the API, with tests"

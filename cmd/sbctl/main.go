@@ -35,9 +35,10 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
   sbctl schedule list <project> | run <id> | rm <id>
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                        [--network open|restricted|none] [--allow host,*.host,@npm]
   sbctl project list | show <id>
@@ -58,6 +59,8 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
+  sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
+  sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
   sbctl skills <project-id> [name]                   list a project's skills, or show one
   sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
   sbctl skill rm <project-id> <name>
@@ -115,7 +118,16 @@ func run(cmd string, args []string) error {
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
+		resolve := fs.String("resolve", "", "a model name, resolved as spawn_agent does")
 		parse(fs, args)
+		if *resolve != "" {
+			var m map[string]any
+			if err := call("GET", "/models/resolve?q="+url.QueryEscape(*resolve), nil, &m); err != nil {
+				return err
+			}
+			fmt.Println(m["id"])
+			return nil
+		}
 		if *test != "" {
 			fmt.Println("testing", *test, "(tool calls ×3, vision with a known-answer image)…")
 			var m map[string]any
@@ -240,6 +252,9 @@ func run(cmd string, args []string) error {
 	case "memory":
 		if err := need(args, 1, "memory <project-id> [path]"); err != nil {
 			return err
+		}
+		if args[0] == "tidy" || args[0] == "revert" {
+			return memoryCommand(args[0], args[1:])
 		}
 		if len(args) == 1 {
 			var files []string
@@ -432,7 +447,7 @@ func providerCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("provider", flag.ExitOnError)
 		key := fs.String("key", "", "")
-		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai or google")
+		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai, google or openrouter")
 		pos := parse(fs, args[1:])
 		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key KEY]"); err != nil {
 			return err
@@ -468,6 +483,18 @@ func providerCmd(args []string) error {
 			return err
 		}
 		return call("DELETE", "/providers/"+args[1], nil, nil)
+	case "enable": // the catalog models an OpenRouter provider offers as models
+		if err := need(args, 2, "provider enable <id> <model>..."); err != nil {
+			return err
+		}
+		var ms []map[string]any
+		if err := call("PUT", "/providers/"+args[1]+"/models", map[string]any{"enabled": args[2:]}, &ms); err != nil {
+			return err
+		}
+		for _, m := range ms {
+			fmt.Printf("  model %v\n", m["id"])
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown provider command %q", args[0])
 }
@@ -732,6 +759,15 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s+ spawned %s (%s) on %s%s\n", who, amber, s("child"), s("role"), s("model"), reset)
 	case "subagent_finished":
 		fmt.Printf("%s   %s✓ helper %s (%s) reported%s\n", who, green, s("child"), s("role"), reset)
+	case "memory_tidied":
+		rules := ""
+		if p["rules_changed"] == true {
+			rules = ", RULES CHANGED"
+		}
+		fmt.Printf("%s   %s✓ memory tidied by %s: %v line(s) removed, %v added, notes +%v -%v ~%v, %v question(s)%s%s\n",
+			who, green, s("child"), p["removed"], p["added"], p["notes_added"], p["notes_removed"], p["notes_changed"], p["questions"], rules, reset)
+	case "memory_reverted":
+		fmt.Printf("%s   %smemory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
 	case "status":
 		fmt.Printf("%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
 	case "memory_write":
@@ -1073,4 +1109,74 @@ func machineCmd(args []string) error {
 		return nil
 	}
 	return fmt.Errorf(machineUsage)
+}
+
+// memoryCommand is `sbctl memory tidy <project> [--wait]` and
+// `sbctl memory revert <project> <commit>...`.
+func memoryCommand(sub string, args []string) error {
+	wait := false
+	var pos []string
+	for _, a := range args {
+		if a == "--wait" {
+			wait = true
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	if sub == "revert" {
+		if err := need(pos, 2, "memory revert <project-id> <commit>..."); err != nil {
+			return err
+		}
+		var r map[string]string
+		if err := call("POST", "/projects/"+pos[0]+"/memory/revert", map[string]any{"commits": pos[1:]}, &r); err != nil {
+			return err
+		}
+		fmt.Println("reverted in", r["commit"])
+		return nil
+	}
+	if err := need(pos, 1, "memory tidy <project-id> [--wait]"); err != nil {
+		return err
+	}
+	since := lastEventID(pos[0])
+	var t map[string]any
+	if err := call("POST", "/projects/"+pos[0]+"/memory-tidy", nil, &t); err != nil {
+		return err
+	}
+	child := fmt.Sprint(t["id"])
+	fmt.Println(child)
+	if !wait {
+		return nil
+	}
+	// the helper's work, until its memory_tidied line reaches the main chat
+	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, pos[0], since), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		var e event
+		if !strings.HasPrefix(line, "data: ") || json.Unmarshal([]byte(line[6:]), &e) != nil {
+			continue
+		}
+		var p map[string]any
+		_ = json.Unmarshal(e.Payload, &p)
+		if e.ThreadID == child {
+			render(e, true)
+			if st := fmt.Sprint(p["status"]); e.Type == "status" && (st == "error" || st == "stopped") {
+				return fmt.Errorf("the memory tidy %s: %s (see sbctl log %s)", child, st, child)
+			}
+		}
+		if e.Type == "memory_tidied" && fmt.Sprint(p["child"]) == child {
+			render(e, false)
+			if p["diff"] != nil {
+				fmt.Println(p["diff"])
+			}
+			return nil
+		}
+	}
+	return sc.Err()
 }

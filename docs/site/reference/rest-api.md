@@ -94,6 +94,14 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 | `POST` | `/api/v1/providers` | Add a provider and list its models |
 | `DELETE` | `/api/v1/providers/{id}` | Remove a provider |
 | `POST` | `/api/v1/providers/{id}/refresh` | List the provider's models again; answers the models |
+| `PATCH` | `/api/v1/providers/{id}` | Replace the provider's key: `{"api_key"}` |
+| `GET` | `/api/v1/providers/{id}/catalog` | OpenRouter: its whole catalog (`?fresh=1` reloads it) |
+| `PUT` | `/api/v1/providers/{id}/models` | OpenRouter: the catalog models to use, `{"enabled": [ids]}` |
+| `GET` | `/api/v1/providers/{id}/account` | OpenRouter: the key's label, spend and limit |
+| `POST` | `/api/v1/openrouter/auth` | Start connecting an OpenRouter account |
+| `DELETE` | `/api/v1/openrouter/auth/{state}` | Forget a sign-in the user gave up on |
+| `POST` | `/api/v1/openrouter/connect` | Finish it: exchange the code for the key |
+| `GET` | `/api/v1/models/resolve` | What a model name resolves to (`?q=`, optional `prefer=` provider id) |
 | `GET` | `/api/v1/models` | All known models |
 | `PATCH` | `/api/v1/models/{id...}` | Set a model's prices and context size |
 | `POST` | `/api/v1/models/test` | Check that a model answers |
@@ -103,8 +111,8 @@ A **provider** is `{id, name, kind, base_url, has_key, created}`. The API key is
 `POST /api/v1/providers` takes `{"name", "kind", "base_url", "api_key"}`:
 
 - `name` is required.
-- `kind` is `openai-compatible` (the default), `anthropic`, `openai` or `google`.
-- `base_url` must be `http` or `https`. You can leave it out for the three vendor kinds, which then use the vendor's own URL. For those kinds it must end in `/v1` (`/v1beta` for Google), and `api_key` is required.
+- `kind` is `openai-compatible` (the default), `anthropic`, `openai`, `google` or `openrouter`.
+- `base_url` must be `http` or `https`. You can leave it out for the vendor kinds, which then use the vendor's own URL. For those kinds it must end in `/v1` (`/v1beta` for Google), and `api_key` is required. OpenRouter's address is fixed: any other `base_url` is refused, and its key is checked with OpenRouter (`GET /key`) before it's saved. An OpenRouter provider starts with no models: choose them with `PUT …/models`.
 
 It answers `201` with `{"provider": {...}, "models": [...]}`. If the provider was saved but its models couldn't be listed, the answer also has a `warning`.
 
@@ -114,12 +122,20 @@ A **model** is `{id, provider_id, name, caps, tested}`. Its `id` is `<provider i
 
 `POST /api/v1/models/test` takes `{"id": "<model id>"}` and answers the updated model, with the result in `caps.note`.
 
+`PATCH /api/v1/providers/{id}` takes `{"api_key"}`. For a vendor kind the provider must be at the vendor's own address (the key goes nowhere else); an OpenRouter key is checked first. It answers `{"provider", "models"}`.
+
+**OpenRouter.** `GET …/catalog` answers `[{id, name, description, context, price_in, price_out, price_cached, variable_price, tools, vision, reasoning, created, usable, reason, enabled}]` (prices in USD per million tokens; `usable` is false, with a `reason`, for models without tool calling, batch-only ones and ones that don't write text). `PUT …/models` refuses unknown or unusable ids and turning off a model still in use (a project's default or fallback, a chat that isn't archived), and answers the provider's models; `caps.label` is OpenRouter's name and `caps.priced` marks prices that follow OpenRouter. `GET …/account` answers `{label, usage, limit, limit_remaining, free_tier}`.
+
+Connecting an account (OAuth with PKCE): the client listens on `http://localhost:<port>` (loopback only) and calls `POST /api/v1/openrouter/auth` with `{"callback_url": "http://localhost:<port>/callback"}` (or `127.0.0.1`, port 1024 or above). The server keeps a verifier under a one-time nonce (10 minutes; the oldest of 16 is dropped) and answers `{"url", "state", "callback_url"}`: `state` is the nonce and `callback_url` is `…/callback/<nonce>`. The client opens `url` (only if it's on `openrouter.ai`) and waits for a `GET` on that exact path; its `code` goes to `POST /api/v1/openrouter/connect` with `{"state", "code", "provider_id"?, "name"?}`, which answers `201 {"provider", "models"}` (with `provider_id`, it replaces that OpenRouter provider's key). A sign-in the user gives up on is dropped with `DELETE /api/v1/openrouter/auth/{state}`.
+
+`GET /api/v1/models/resolve?q=opus%205.5` answers the model a name resolves to by the rules of `spawn_agent` (see [Choose a model for a helper](../how-to/helper-model.md)), or `400` with the candidates.
+
 ```sh
 curl -s -X POST $SB/api/v1/providers \
   -d '{"name": "Anthropic", "kind": "anthropic", "api_key": "sk-ant-..."}'
 ```
 
-<!-- source: internal/api/api.go:62-146, internal/api/api.go:730-767, internal/core/kinds.go:35-58, internal/core/kinds.go:102-125, internal/store/store.go:210-256 -->
+<!-- source: internal/api/api.go:62-260, internal/api/api.go:855-890, internal/core/openrouter.go:245-600, internal/core/modelres.go:128-345, internal/core/kinds.go:35-58, internal/core/kinds.go:102-125, internal/store/store.go:210-256 -->
 
 ## Projects
 
@@ -318,6 +334,10 @@ The retention setting is `{"days": 30}`: archived chats are deleted this many da
 | `GET` | `/api/v1/projects/{id}/memory-search` | Search the project's memory (`?q=`) |
 | `GET` | `/api/v1/memory-search` | How memory is searched |
 | `PUT` | `/api/v1/memory-search` | Choose the embedding model |
+| `GET` | `/api/v1/projects/{id}/memory-tidy` | The memory tidy's settings and state |
+| `PUT` | `/api/v1/projects/{id}/memory-tidy` | Set its timetable and model |
+| `POST` | `/api/v1/projects/{id}/memory-tidy` | Start a memory tidy now |
+| `POST` | `/api/v1/projects/{id}/memory/revert` | Undo memory commits (a tidy's) |
 
 Memory files are Markdown: paths must end in `.md`. The list is an array of paths. Reading answers `{"path", "content"}`; writing takes `{"content": "..."}`.
 
@@ -326,6 +346,21 @@ Memory files are Markdown: paths must end in `.md`. The list is an array of path
 Search always uses keywords, plus an embedding model if you choose one. `GET /api/v1/memory-search` answers `{"embedding_model", "chunks", "embedded"}`. `PUT /api/v1/memory-search` takes `{"embedding_model": "<model id>"}` (or `""` for keywords only). The model is checked with a test call before it's saved; every project's memory is then embedded in the background.
 
 <!-- source: internal/api/api.go:215-283, internal/core/memsearch.go:160-171, internal/core/memsearch.go:514-560, internal/core/env.go:485-491 -->
+
+The memory tidy ([Memory hygiene](../concepts/memory-hygiene.md)): `GET .../memory-tidy`
+answers `{"schedule", "model", "last_run", "next_run", "running"}`: `schedule` is `weekly`
+(the default), `monthly` or `off`; `model` is `""` for the project's model; times are Unix
+milliseconds; `running` is the tidy's chat id while one works. `PUT` takes `{"schedule"}`,
+`{"model"}` or both (a field left out stays). `POST` starts one and answers `201` with its
+chat; it answers `400` when one is already running or the project has no usable model.
+
+`POST .../memory/revert` takes `{"commit": "<sha>"}` or `{"commits": ["<sha>", ...]}`
+(full ids, in any order). It undoes them with one new commit by the user, keeps later
+changes, and answers `{"commit": "<the new one>"}`. It answers `400` when a later change
+touched the same lines (nothing is reverted), when a commit isn't in the memory's history,
+or when memory has changes that aren't committed.
+
+<!-- source: internal/api/memtidy.go, internal/core/memtidy.go:280-327, internal/core/memtidy.go:353-415, internal/core/memtidy.go:722-810 -->
 
 ## Skills
 

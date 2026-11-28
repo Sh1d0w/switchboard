@@ -70,7 +70,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?) OR key LIKE ? OR key LIKE ?`, "fresh:"+id, "lean:"+id, "tip:"+id+"/%", "pin:"+id+"/%"); err != nil {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?) OR key LIKE ? OR key LIKE ?`, "fresh:"+id, "lean:"+id, "memory_tidy_run:"+id, "tip:"+id+"/%", "pin:"+id+"/%"); err != nil {
 			return nil, err
 		}
 	}
@@ -138,6 +138,8 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,
 		`DELETE FROM memory_fts WHERE project_id=?`,
+		// its memory tidy's settings and state (core/memtidy.go)
+		`DELETE FROM settings WHERE key IN ('memory_tidy:' || ?1, 'memory_tidy_schedule:' || ?1, 'memory_tidy_model:' || ?1)`,
 		`DELETE FROM settings WHERE substr(key, 1, length('base:' || ? || '/')) = 'base:' || ?1 || '/'`, // (its base's recorded tips)
 		`DELETE FROM projects WHERE id=?`,
 	} {

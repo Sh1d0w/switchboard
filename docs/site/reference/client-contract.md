@@ -287,7 +287,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `skill_saved` | yes | `name`, `description`, `by`, `action` (`created`, `updated`), `overrides` | Reloads the skill list if it's the open project. In the chat that saved it (an agent's approved save): a system line "Skill added: /name" or "Skill updated: /name" with the description. A user's save has no chat. |
 | `status` | yes | `status`: `idle`, `starting`, `running`, `done`, `stopped`, `error` | Updates the chat's status and `updated` (from `ts`). `running` resets `pending` to 0. Any status other than `running`/`starting` ends streaming, closes the work row and clears the activity line. |
 | `subagent_finished` | yes | `child`, `role`, `title` | The helper's card shows "Reported back"; with no card, a line "Helper reported back: title". In another chat: marks it unread. |
-| `subagent_started` | yes | `child`, `role`, `title`, `model`, `task`, `grant`: `{push, pr}` (the user's permission passed on with the task) | A helper card (section 4). |
+| `subagent_started` | yes | `child`, `role`, `title`, `model`, `task`, `grant`: `{push, pr}` (the user's permission passed on with the task), `price` (may be empty) | A helper card (section 4). |
 | `thread` | yes | the chat (`id`, `project_id`, `parent_id`, `kind`, `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`) | Replaces the chat, keeping the local `unread` and `pending`; if the local copy has a newer `updated`, keeps its `status` too. Rebuilds the sidebar. |
 | `thread_deleted` | no | `id` | Drops the chat. If it was open, opens the project's main chat. Reloads the inbox. |
 | `user_message` | yes | `text`, `grant`: `{push, pr}`, `attachments`: `[{sha, name, mime, size}]`, `skill` (the skill's name when the message started with `/name`) | State: if the chat isn't working, `pending` goes up. Transcript: the user's bubble, with its files above it and a skill chip when it ran a skill. |
@@ -490,7 +490,7 @@ A known difference: a tool call that adds a row of its own (the helper card of `
 
 ### Helper cards
 
-A `subagent_started` event adds a card keyed by the helper's chat id: title (or role), the task on one line (400 characters at most), and meta `thread`, `role`, `model`, and `grant` (`push`, `PR` or `push, PR`, only when one was passed on).
+A `subagent_started` event adds a card keyed by the helper's chat id: title (or role), the task on one line (400 characters at most), and meta `thread`, `role`, `model`, `price`, and `grant` (`push`, `PR` or `push, PR`, only when one was passed on).
 
 What the card shows, from `Backend::helper(id)`:
 
@@ -502,7 +502,7 @@ What the card shows, from `Backend::helper(id)`:
 | `current` | The first `in_progress` item |
 | `stage`, `subject` | Only while working: from its latest `tool_progress` (or "Thinking" on `reasoning_delta`), cleared by `assistant_delta`, `run_started`, `run_finished` and `status` |
 
-Layout: a bot avatar, the title, "Helper · role · model label", a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this helper's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the helper's chat.
+Layout: a bot avatar, the title, "Helper · role · model label · $in/$out/M" (the price, muted, when `price` isn't empty: "$4/$20 per M tokens" shown as "$4/$20/M"), a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this helper's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the helper's chat.
 
 Card status changes: `subagent_finished` → `reported`; `chat_done` for that chat → `done`.
 

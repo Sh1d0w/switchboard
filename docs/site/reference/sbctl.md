@@ -103,9 +103,10 @@ sbctl — Switchboard from the terminal
   sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
   sbctl schedule list <project> | run <id> | rm <id>
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                        [--network open|restricted|none] [--allow host,*.host,@npm]
   sbctl project list | show <id>
@@ -126,6 +127,8 @@ sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
+  sbctl memory tidy <project-id> [--wait]
+  sbctl memory revert <project-id> <commit>...
   sbctl skills <project-id> [name]                   list a project's skills, or show one
   sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
   sbctl skill rm <project-id> <name>
@@ -148,7 +151,7 @@ The parser accepts more than the help text shows, and in a few places it behaves
   without `.git`.
   <!-- source: cmd/sbctl/main.go:543-552 -->
 - **`provider add --kind` also accepts `openai-compatible`** (the default). A vendor kind
-  (`anthropic`, `openai` or `google`) can take a base URL too.
+  (`anthropic`, `openai` or `google`) can take a base URL too; `openrouter` can't.
   <!-- source: cmd/sbctl/main.go:435, internal/core/kinds.go:103-125 -->
 - **`machine rm <id> --now`**: `--now` isn't a real flag. It counts only when it comes right
   after the id. `sbctl machine rm --now m1` takes `--now` as the machine id.
@@ -180,7 +183,9 @@ sbctl provider add <name> [<base-url>] [--kind KIND] [--key KEY]
 This adds a provider and lists its models right away. It calls `POST /api/v1/providers` with
 `name`, `kind`, `base_url` and `api_key`.
 
-- `--kind` is `openai-compatible` (the default), `anthropic`, `openai` or `google`.
+- `--kind` is `openai-compatible` (the default), `anthropic`, `openai`, `google` or `openrouter`.
+  OpenRouter's address is fixed, its key is checked first, and it starts with no models:
+  choose them with `provider enable` (or in the app).
 - An OpenAI-compatible endpoint needs a base URL. A vendor kind fills in the vendor's own URL when
   you leave it out, and needs `--key`.
 - A vendor's base URL must end in `/v1` (`/v1beta` for Google).
@@ -195,6 +200,29 @@ sbctl provider add claude --kind anthropic --key "$ANTHROPIC_API_KEY"
 
 The key is stored on the server. Chat containers never see it: the server's gateway adds it to
 each request.
+
+### sbctl provider enable
+
+<!-- source: cmd/sbctl/main.go:481-492, internal/core/openrouter.go:277-333 -->
+
+```text
+sbctl provider enable <provider id> <model>...
+```
+
+For OpenRouter: makes exactly these catalog models the provider's models (`PUT
+/api/v1/providers/{id}/models`) and prints them. Models without tool calling, batch-only ones,
+and ones still in use (to turn off) are refused.
+
+### sbctl models --resolve
+
+<!-- source: cmd/sbctl/main.go:119-128, internal/core/modelres.go:128-345 -->
+
+```text
+sbctl models --resolve "opus 5.5"
+```
+
+Prints the model id a name resolves to, by the rules `spawn_agent` uses, or the error with
+the candidates.
 
 <!-- source: internal/core/net.go:21-25 -->
 
@@ -694,6 +722,21 @@ file from `GET /api/v1/projects/{id}/memory/{path}`.
 sbctl memory "$PROJ"
 sbctl memory "$PROJ" "$FILE"   # a path from the list above
 ```
+
+### sbctl memory tidy, sbctl memory revert
+
+<!-- source: cmd/sbctl/main.go:1094-1160, internal/api/memtidy.go -->
+
+```text
+sbctl memory tidy <project-id> [--wait]
+sbctl memory revert <project-id> <commit>...
+```
+
+`memory tidy` starts a [memory tidy](../concepts/memory-hygiene.md) now and prints its chat
+id. With `--wait` it follows the tidy's work and ends with its summary line and the diff of
+what changed; it stops with an error if the tidy fails or is stopped. `memory revert` undoes
+memory commits (a tidy's, from its `memory_tidied` event) with one new commit and prints
+it.
 
 ## Skills
 
