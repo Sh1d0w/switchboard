@@ -111,12 +111,12 @@ func TestMemorySearchHybrid(t *testing.T) {
 	}
 	var st MemorySearchStatus // the worker embeds in the background
 	for i := 0; i < 200; i++ {
-		if st, _ = e.MemorySearchStatus(); st.Embedded == 3 {
+		if st, _ = e.MemorySearchStatus(); st.Embedded == 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if st.Chunks != 3 || st.Embedded != 3 { // the two notes and MEMORY.md
+	if st.Chunks != 2 || st.Embedded != 2 { // the two notes (a new MEMORY.md has only headings)
 		t.Fatalf("status %+v", st)
 	}
 	hits, err = e.MemorySearch(ctx, p.ID, "how do we release", 5)
