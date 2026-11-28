@@ -2,12 +2,15 @@ package core
 
 import (
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -73,15 +76,12 @@ func TestDetectStacks(t *testing.T) {
 		{"rust", []string{"rust 1.78.0 [] [Cargo.toml,rust-toolchain.toml]"}, []string{"Rust 1.78.0"}, 0},
 		{"jvm-gradle-kotlin", []string{"jvm 17 [] [build.gradle.kts,settings.gradle.kts]"}, []string{"Kotlin · JDK 17 · Gradle"}, 0},
 		{"jvm-maven", []string{"jvm 21 [maven] [pom.xml]"}, []string{"Java 21 · Maven"}, 0},
-		{"ruby", []string{"ruby 3.3.0 [bundler@2.5.3] [.ruby-version,Gemfile,Gemfile.lock]"}, []string{"Ruby 3.3.0"}, 0},
-		{"php", []string{"php 8.3 [composer] [composer.json]"}, []string{"PHP 8.3 · Composer"}, 0},
-		{"dotnet", []string{"dotnet 8.0 [] [Shop.sln,src/Api/Api.csproj]"}, []string{".NET 8.0"}, 0},
-		{"dotnet-global", []string{"dotnet 8.0.404 [] [App.fsproj,global.json]"}, nil, 0},
+		{"ruby", []string{"ruby - [bundler@2.5.3] [.ruby-version,Gemfile,Gemfile.lock]"}, []string{"Ruby 3.1"}, 0},
+		{"php", []string{"php - [composer] [composer.json]"}, []string{"PHP 8.2 · Composer"}, 0},
 		{"qt-qmake", []string{"go 1.26.0 [] [go.mod]", "qt - [qmake] [clients/desktop/app.pro]"}, []string{"Go 1.26.0", "Qt 6 · qmake"}, 0},
 		{"cpp-cmake", []string{"cpp - [cmake] [CMakeLists.txt]", "qt - [] [CMakeLists.txt]"}, []string{"C/C++ · CMake", "Qt 6"}, 0},
-		{"cpp-meson", []string{"cpp - [meson] [meson.build]"}, nil, 0},
 		{"tool-versions", []string{"go 1.23.4 [] [.tool-versions,go.mod]", "node 20.11.0 [] [.tool-versions]"}, nil, 1},
-		{"mise", []string{"python 3.12 [uv] [mise.toml]", "jvm 17 [] [mise.toml]", "ruby 3.2 [bundler] [mise.toml]"}, nil, 0},
+		{"mise", []string{"python 3.12 [uv] [mise.toml]", "jvm 17 [] [mise.toml]", "ruby - [bundler] [mise.toml]"}, nil, 0},
 		{"nothing", nil, nil, 0},
 	}
 	for _, c := range cases {
@@ -121,8 +121,36 @@ func TestDetectDetails(t *testing.T) {
 		t.Errorf("qt %+v", qt)
 	}
 	stacks, _ = detectStacks("r", dirFiles("testdata/stacks/php"))
-	if got := stacks[0].Packages; !slices.Equal(got, []string{"php8.3-cli", "php8.3-curl", "php8.3-intl", "php8.3-mbstring", "php8.3-pgsql", "php8.3-xdebug", "php8.3-xml", "php8.3-zip"}) {
+	if got := stacks[0].Packages; !slices.Equal(got, []string{"php8.2-cli", "php8.2-curl", "php8.2-intl", "php8.2-mbstring", "php8.2-pgsql", "php8.2-xdebug", "php8.2-xml", "php8.2-zip"}) {
 		t.Errorf("php packages %v", got)
+	}
+	if n := stacks[0].Notes; len(n) != 1 || !strings.Contains(n[0], `needs PHP "^8.3"; the base has 8.2`) {
+		t.Errorf("php notes %q", n)
+	}
+	stacks, _ = detectStacks("r", dirFiles("testdata/stacks/ruby"))
+	if n := stacks[0].Notes; len(n) != 1 || !strings.Contains(n[0], "Ruby 3.3.0") {
+		t.Errorf("ruby notes %q", n)
+	}
+	// only versions that can be installed
+	for _, c := range []struct {
+		files      mapFiles
+		kind, want string
+	}{
+		{mapFiles{"package.json": "{}", ".nvmrc": "20.11"}, "node", "20.11"},
+		{mapFiles{"pom.xml": "<java.version>9</java.version>"}, "jvm", "11"},
+		{mapFiles{"pom.xml": "<java.version>1.8</java.version>"}, "jvm", "8"},
+		{mapFiles{"pom.xml": "<java.version>19</java.version>"}, "jvm", "20"},
+		{mapFiles{"pom.xml": "<java.version>25</java.version>"}, "jvm", "25"},
+		{mapFiles{".python-version": "3"}, "python", ""},
+		{mapFiles{".python-version": "3.6"}, "python", ""},
+		{mapFiles{".python-version": "2.7.18"}, "python", ""},
+		{mapFiles{".python-version": "3.13.1"}, "python", "3.13.1"},
+		{mapFiles{"CMakeLists.txt": "cmake_minimum_required(VERSION 3.28;id)"}, "cpp", ""},
+	} {
+		stacks, _ := detectStacks("r", c.files)
+		if len(stacks) != 1 || stacks[0].Kind != c.kind || stacks[0].want != c.want {
+			t.Errorf("%v: %q, want %s %q", c.files, summary(stacks), c.kind, c.want)
+		}
 	}
 	stacks, _ = detectStacks("r", mapFiles{"go.mod": "module old\n\ngo 1.15\n"})
 	if s := stacks[0]; s.want != "" || s.Name != "Go latest" || len(s.Notes) != 1 {
@@ -161,8 +189,6 @@ func TestDetectRejectsHostileValues(t *testing.T) {
 		"Gemfile":             `ruby "3.3.0'; id; '"`,
 		"pom.xml":             "<java.version>$(id)</java.version>",
 		"composer.json":       `{"require": {"php": "^8.3; id", "ext-$(id)": "*"}}`,
-		"global.json":         `{"sdk": {"version": "8.0.1; id"}}`,
-		"App.csproj":          "<TargetFramework>net8.0;$(id)</TargetFramework>",
 		".tool-versions":      "golang 1.2;id\n$(id) 1\n",
 		"rust-toolchain.toml": "[toolchain]\ncomponents = [\"rust-src; id\"]\n",
 	})
@@ -180,20 +206,23 @@ func TestDetectRejectsHostileValues(t *testing.T) {
 
 func TestSatisfies(t *testing.T) {
 	cases := []struct {
-		spec, have string
-		want       bool
+		spec, have, dialect string
+		want                bool
 	}{
-		{">=18", "24", true}, {"^20.11 || ^22", "24", false}, {"^20.11 || ^22", "22", true},
-		{">=18 <21", "24", false}, {">=18 <21", "20", true}, {"20.x", "20", true}, {"*", "24", true},
-		{"18 - 20", "20", true}, {"18 - 20", "22", false}, {">=18.0.0 <25.0.0-0", "24", true},
-		{">=3.10", "3.11", true}, {">=3.12", "3.11", false}, {">=3.9,<3.11", "3.11", false},
-		{"^3.10", "3.11", true}, {"~3.10", "3.11", false}, {"~=3.10", "3.13", true}, {"==3.12.*", "3.12", true},
-		{"~> 3.2", "3.1", false}, {"~> 3.2", "3.3", true}, {"~> 3.2.0", "3.3", false}, {">= 3.0", "3.1", true},
-		{"^8.1|^8.2", "8.2", true}, {">=8.3", "8.2", false}, {"^7.4 || ^8.0", "8.2", true},
+		{">=18", "24", "npm", true}, {"^20.11 || ^22", "24", "npm", false}, {"^20.11 || ^22", "22", "npm", true},
+		{">=18 <21", "24", "npm", false}, {">=18 <21", "20", "npm", true}, {"20.x", "20", "npm", true}, {"*", "24", "npm", true},
+		{"18 - 20", "20", "npm", true}, {"18 - 20", "22", "npm", false}, {">=18.0.0 <25.0.0-0", "24", "npm", true},
+		{"~20.1", "20", "npm", true}, {"~8.1", "8.2", "npm", false},
+		{">=3.10", "3.11", "pep", true}, {">=3.12", "3.11", "pep", false}, {">=3.9,<3.11", "3.11", "pep", false},
+		{"^3.10", "3.11", "pep", true}, {"~3.10", "3.11", "pep", false}, {"~=3.10", "3.13", "pep", true}, {"==3.12.*", "3.12", "pep", true},
+		{"~> 3.2", "3.1", "gem", false}, {"~> 3.2", "3.3", "gem", true}, {"~> 3.2.0", "3.3", "gem", false}, {">= 3.0", "3.1", "gem", true},
+		{"^8.1|^8.2", "8.2", "composer", true}, {">=8.3", "8.2", "composer", false}, {"^7.4 || ^8.0", "8.2", "composer", true},
+		// Composer's ~ lets the last given part rise: ~8.1 is >=8.1 <9, ~8.1.2 is >=8.1.2 <8.2
+		{"~8.1", "8.2", "composer", true}, {"~8.1", "9.0", "composer", false}, {"~8.1.2", "8.2", "composer", false},
 	}
 	for _, c := range cases {
-		if got := satisfies(c.spec, c.have); got != c.want {
-			t.Errorf("satisfies(%q, %q) = %v, want %v", c.spec, c.have, got, c.want)
+		if got := satisfies(c.spec, c.have, c.dialect); got != c.want {
+			t.Errorf("satisfies(%q, %q, %s) = %v, want %v", c.spec, c.have, c.dialect, got, c.want)
 		}
 	}
 }
@@ -202,7 +231,7 @@ func TestSatisfies(t *testing.T) {
 // image is tagged by the script's text, so the same repositories must give the same bytes.
 func TestBootstrapScriptGolden(t *testing.T) {
 	var stacks []Stack
-	for _, f := range []string{"go-minor", "go-toolchain", "node-monorepo", "node-engines", "python-poetry", "rust", "jvm-maven", "ruby", "php", "dotnet", "cpp-cmake", "qt-qmake"} {
+	for _, f := range []string{"go-minor", "go-toolchain", "node-monorepo", "node-engines", "python-poetry", "rust", "jvm-maven", "jvm-gradle-kotlin", "ruby", "php", "cpp-cmake", "qt-qmake"} {
 		st, _ := detectStacks(f, dirFiles(filepath.Join("testdata", "stacks", f)))
 		stacks = append(stacks, st...)
 	}
@@ -223,6 +252,13 @@ func TestBootstrapScriptGolden(t *testing.T) {
 	}
 	if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "Go 1.21, 1.24.3") }) {
 		t.Errorf("no note about the two Go versions: %q", notes)
+	}
+	if !strings.HasPrefix(script, scriptBegin+"\n") || !strings.HasSuffix(script, scriptEnd+"\n") {
+		t.Error("the script isn't between its markers")
+	}
+	// every download is checked
+	if n, f := strings.Count(script, "curl -fsSL \"https://go.dev/dl/$go_file\""), strings.Count(script, "fetch "); n != 0 || f < 6 {
+		t.Errorf("downloads not checked (%d unchecked Go, %d fetch)", n, f)
 	}
 	if s, _ := bootstrapScript(nil); s != "" {
 		t.Errorf("nothing detected gives %q", s)
@@ -260,14 +296,52 @@ func TestDetectStackReadsUpstream(t *testing.T) {
 	if got := summary(rep.Stacks); len(got) != 1 || !strings.HasPrefix(got[0], "node 20 [pnpm@9.1.0]") {
 		t.Errorf("stacks %q", got)
 	}
-	if !rep.Differs || !strings.Contains(rep.Script, "/opt/node20") || rep.Current != p.Bootstrap {
+	if !strings.Contains(rep.Script, "/opt/node20") {
 		t.Errorf("report %+v", rep)
 	}
-	p.Bootstrap = "apt-get update\n\n" + rep.Script
-	if err := e.st.UpdateProject(p); err != nil {
+}
+
+// A repository with thousands of manifests costs a bounded amount of work, and callers at
+// the same time share one detection.
+func TestDetectStackIsBounded(t *testing.T) {
+	e := newTestEngine(t)
+	work := t.TempDir()
+	mustGit(t, work, "init", "-q", "-b", "main")
+	for i := range 3000 {
+		dir := filepath.Join(work, "packages", fmt.Sprintf("p%04d", i))
+		_ = os.MkdirAll(dir, 0o755)
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"engines":{"node":">=18"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustGit(t, work, "add", "-A")
+	mustGit(t, work, "commit", "-q", "-m", "init")
+	remote := filepath.Join(t.TempDir(), "big.git")
+	mustGit(t, "", "clone", "-q", "--bare", work, remote)
+	p := &store.Project{Name: "big", Repos: []store.Repo{{Name: "big", URL: remote}}}
+	if err := e.st.CreateProject(p); err != nil {
 		t.Fatal(err)
 	}
-	if rep, _ = e.DetectStack(t.Context(), p.ID); rep.Differs {
-		t.Error("a saved script that contains the proposal still differs")
+	start := time.Now()
+	var wg sync.WaitGroup
+	reps := make([]*StackReport, 3)
+	for i := range reps {
+		wg.Go(func() {
+			rep, err := e.DetectStack(t.Context(), p.ID)
+			if err != nil {
+				t.Error(err)
+			}
+			reps[i] = rep
+		})
+	}
+	wg.Wait()
+	if t.Failed() {
+		return
+	}
+	if len(reps[0].Stacks) != 1 || len(reps[0].Stacks[0].Evidence) > maxPerKind {
+		t.Errorf("stacks %q", summary(reps[0].Stacks))
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("took %v", took)
 	}
 }
