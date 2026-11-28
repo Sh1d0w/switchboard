@@ -21,6 +21,7 @@ HEADERS += \
     src/diffmodel.h \
     src/markdown.h \
     src/netguard.h \
+    src/prefs.h \
     src/previewsandbox.h \
     src/threadmodel.h \
     src/theme.h \
@@ -36,6 +37,7 @@ SOURCES += \
     src/chatmodel.cpp \
     src/diffmodel.cpp \
     src/markdown.cpp \
+    src/prefs.cpp \
     src/previewsandbox.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
