@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -412,7 +413,7 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 
 // unsaved lists what a chat's workspace holds that Switchboard's copies don't: changed and
 // untracked files (in every worktree), commits (on HEAD, local branches, tags, worktrees)
-// that no branch of the project's repository copies or upstream copies has (so a failed
+// that no branch or tag of the project's repository copies or upstream copies has (so a failed
 // publish, here or from a machine, counts), stashes, and anything in /work outside a
 // repository.
 func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, error) {
@@ -427,7 +428,12 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 			for _, sha := range ReadRefs(dir) {
 				tips[r.Name] = append(tips[r.Name], sha)
 			}
+			// and their tags: a clone has the upstream's tags, and one on a commit no branch
+			// has (an old release tag) is published all the same
+			tips[r.Name] = append(tips[r.Name], ReadTagTips(dir)...)
 		}
+		slices.Sort(tips[r.Name]) // (the mirror and the upstream copy share most of them)
+		tips[r.Name] = slices.Compact(tips[r.Name])
 	}
 	check := e.checkWorkspace
 	if check == nil {
