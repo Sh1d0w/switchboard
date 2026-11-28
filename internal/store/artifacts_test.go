@@ -68,9 +68,27 @@ func TestArtifactSearchMatchesTitleAndContentInAnyCase(t *testing.T) {
 	if got[0].Content != "" {
 		t.Error("lists carry no content")
 	}
-	got, _, _ = s.ListArtifacts("p1", ArtifactFilter{Query: "auth"}) // a title match: the first line
-	if got[0].Snippet != "Rollout" {
+	got, _, _ = s.ListArtifacts("p1", ArtifactFilter{Query: "auth"}) // a title match: the first line of prose
+	if got[0].Snippet != "We add rate limiting to the API." {
 		t.Errorf("first-line snippet = %q", got[0].Snippet)
+	}
+}
+
+func TestArtifactSnippets(t *testing.T) {
+	for _, c := range []struct{ content, kind, want string }{
+		{"# Title\n\n## Sub\nThe first real line.\nMore.", "markdown", "The first real line."},
+		{"# Only a heading", "plan", "Only a heading"},
+		{"<!doctype html><html><head><title>T</title><style>p{}</style></head><body><h1>Load</h1><p>x</p></body></html>", "html", "Load"},
+		{"```go\npackage main\n```", "markdown", "package main"},
+		{"# comment in a script\necho hi", "code", "comment in a script"},
+	} {
+		if got := firstLine(c.content, c.kind); got != c.want {
+			t.Errorf("firstLine(%q) = %q, want %q", c.content, got, c.want)
+		}
+	}
+	snip, ok := matchArtifact("t", "# Heading\n## Limits\nwe LIMIT requests", "markdown", []string{"limit"})
+	if !ok || strings.Contains(snip, "#") || !strings.Contains(snip, "Limits we LIMIT requests") {
+		t.Errorf("match snippet = %q", snip)
 	}
 }
 
