@@ -12,10 +12,9 @@ Item {
     readonly property var live: br.isNew ? ({}) : (backend.automations, backend.automation(br.selectedId))
     readonly property var project: (backend.projects.find(p => p.id === d.project_id)) || ({})
     readonly property var repos: (project.repos || []).map(r => r.name)
-    readonly property bool picking: picker.preset !== "" // (always)
     property string tab: "setup"
     readonly property alias picker: picker
-    readonly property alias runCount: runs.count
+    readonly property alias runCount: runs.count // (for the screenshot harness)
     function focusName() { tab = "setup"; nameField.forceActiveFocus(); nameField.selectAll() }
     function load() { // a different automation (or draft) is shown
         picker.load(d.cron || "", d.once_at || 0, d.tz || "")
@@ -401,9 +400,12 @@ Item {
                         Select {
                             id: modelSel
                             Layout.fillWidth: true
-                            readonly property var models: backend.models.filter(m => !m.caps || m.caps.tools !== false)
+                            readonly property var usable: backend.models.filter(m => !m.caps || m.caps.tools !== false)
+                            // a model it names that's gone (or can't use tools) stays chosen, marked
+                            readonly property bool missing: (ed.d.model || "") !== "" && !usable.some(m => m.id === ed.d.model)
+                            readonly property var models: missing ? usable.concat([{ id: ed.d.model, missing: true }]) : usable
                             model: [qsTr("Project default (%1)").arg(ed.project.default_model ? backend.modelLabel(ed.project.default_model) : qsTr("none"))]
-                                   .concat(models.map(m => backend.modelLabel(m.id)))
+                                   .concat(models.map(m => m.missing ? qsTr("%1 (not available)").arg(m.id) : backend.modelLabel(m.id)))
                             currentIndex: (ed.d.model || "") === "" ? 0 : models.findIndex(m => m.id === ed.d.model) + 1
                             onActivated: (i) => br.setField("model", i === 0 ? "" : models[i - 1].id)
                         }

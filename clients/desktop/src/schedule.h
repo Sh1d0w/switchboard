@@ -38,6 +38,9 @@ public:
     Q_INVOKABLE QString ago(qint64 ms, qint64 nowMs) const;
     // A run's length: "45 s", "6 min", "1 h 20 min"
     Q_INVOKABLE QString duration(qint64 ms) const;
+    // A run's outcome as the Runs tab says it, e.g. "Finished · 6 min", "Skipped ×3: the
+    // previous run was still going", "Couldn't start: … (tried 3×)"
+    Q_INVOKABLE QString runText(const QVariantMap &run) const;
     // A moment in a zone ("" = this computer's): "Mon 30 Nov 09:00", or only the time
     Q_INVOKABLE QString when(qint64 ms, const QString &tz = {}, bool timeOnly = false) const;
     // A moment's calendar parts in a zone: {year, month, day, hour, minute}

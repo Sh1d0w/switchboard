@@ -1287,6 +1287,11 @@ private slots:
         QCOMPARE(s.describe("", once, "Europe/Sofia"), QString("Once, Mon 30 Nov 09:00"));
         // in another zone the same moment reads at that zone's time
         QCOMPARE(s.when(once, "UTC", true), QString("07:00"));
+        // another year says which
+        const int next = QDate::currentDate().year() + 1;
+        const qint64 later = Schedule::moment(next, 1, 4, 9, 0, "UTC");
+        QVERIFY(s.when(later, "UTC").contains(QString::number(next)));
+        QVERIFY(!s.when(Schedule::moment(QDate::currentDate().year(), 6, 1, 9, 0, "UTC"), "UTC").contains(QString::number(QDate::currentDate().year())));
         QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // 12-hour
         QVERIFY(!Schedule::use24h());
         QCOMPARE(s.describe("30 15 * * *"), QString("Every day at 3:30 PM"));
@@ -1418,6 +1423,62 @@ private slots:
         QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, "0 3 * * *"), Q_ARG(QVariant, 0), Q_ARG(QVariant, ""));
         QCOMPARE(p->property("legacyZone").toBool(), true);
         QCOMPARE(p->property("preset").toString(), QString("daily"));
+        // a one-off that already ran: still valid as it is (so it can be renamed), with no
+        // preview call; a new time in the past isn't
+        const qint64 past = QDateTime::currentMSecsSinceEpoch() - 3600'000;
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, ""), Q_ARG(QVariant, double(past)), Q_ARG(QVariant, "UTC"));
+        QCOMPARE(p->property("preset").toString(), QString("once"));
+        QVERIFY(p->property("spent").toBool());
+        QTRY_VERIFY(p->property("valid").toBool());
+        p->setProperty("hour", (p->property("hour").toInt() + 23) % 24); // an hour earlier: still past (or a day off)
+        QVERIFY(!p->property("spent").toBool());
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The Runs tab's words, skips collapsed and tries counted
+    void runOutcomeInWords() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Schedule s;
+        QCOMPARE(s.runText({{"status", "done"}, {"started", 1000}, {"ended", 1000 + 6 * 60'000}}), QString("Finished · 6 min"));
+        QCOMPARE(s.runText({{"status", "skipped"}, {"repeats", 3}}), QString("Skipped ×3: the previous run was still going"));
+        QCOMPARE(s.runText({{"status", "skipped"}, {"repeats", 1}}), QString("Skipped: the previous run was still going"));
+        QCOMPARE(s.runText({{"status", "start_failed"}, {"error", "no model"}, {"attempts", 3}}), QString("Couldn't start: no model (tried 3×)"));
+        QCOMPARE(s.runText({{"status", "needs_you"}, {"answered", true}}), QString("Needed you · answered"));
+        QCOMPARE(s.runText({{"status", "stopped"}, {"error", "the server was restored from a backup"}}), QString("Stopped: the server was restored from a backup"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The approval card warns when the automation can publish (its current toggles, for a
+    // change); a new one says its runs can't; a new one says whether it starts on.
+    void automationCardWarnsAboutPushes() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        Schedule schedule;
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/AutomationCard.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(700, 600);
+        QObject *card = view.rootObject();
+        const QVariantMap proposal{{"name", "Nightly"}, {"task", "x"}, {"cron", "0 3 * * *"}, {"tz", "UTC"}, {"enabled", true}};
+        card->setProperty("meta", QVariantMap{{"id", "ib_1"}, {"op", "create"}, {"proposal", proposal}});
+        QVERIFY(!card->property("canPush").toBool());
+        QVariantMap cur = proposal;
+        cur.insert("allow_pr", true);
+        cur.insert("allow_push", true);
+        card->setProperty("meta", QVariantMap{{"id", "ib_2"}, {"op", "edit"}, {"proposal", cur}, {"before", cur}, {"changed", QVariantList{"task"}}});
+        QVERIFY(card->property("canPush").toBool());
+        QVERIFY(card->property("canPR").toBool());
+        cur.insert("allow_pr", false);
+        card->setProperty("meta", QVariantMap{{"id", "ib_3"}, {"op", "edit"}, {"proposal", cur}, {"before", cur}, {"changed", QVariantList{"task"}}});
+        QVERIFY(card->property("canPush").toBool());
+        QVERIFY(!card->property("canPR").toBool());
         QLocale::setDefault(QLocale::system());
     }
 };

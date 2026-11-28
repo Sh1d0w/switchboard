@@ -33,7 +33,11 @@ ColumnLayout {
     property var next: []
     property string error: ""
     property bool checking: false
-    readonly property bool valid: error === "" && !checking && (preset !== "cron" || cron !== "") && (preset !== "once" || onceAt > Date.now())
+    // a one-off that already ran, loaded as it is: it can still be renamed and edited; a new
+    // time runs it again
+    property real loadedOnce: 0
+    readonly property bool spent: preset === "once" && loadedOnce > 0 && loadedOnce <= Date.now() && Math.floor(onceAt / 60000) === Math.floor(loadedOnce / 60000)
+    readonly property bool valid: error === "" && !checking && (preset !== "cron" || cron !== "") && (preset !== "once" || onceAt > Date.now() || spent)
     readonly property string words: preset === "cron" && cron === "" ? qsTr("Type a cron timetable") : schedule.describe(cron, onceAt, effectiveZone)
     signal changed(string cron, real onceAt, string tz)
 
@@ -54,6 +58,7 @@ ColumnLayout {
         preset = s.preset
         hour = s.hour; minute = s.minute; every = s.every; days = s.days; dom = s.dom
         cronText = cron || ""
+        loadedOnce = onceAt || 0
         if (onceAt > 0) {
             const p = schedule.parts(onceAt, effectiveZone)
             year = p.year; month = p.month; day = p.day; hour = p.hour; minute = p.minute
@@ -92,7 +97,7 @@ ColumnLayout {
         id: preview
         interval: 250
         onTriggered: {
-            if (sp.preset === "cron" && sp.cron === "") { sp.error = ""; sp.next = []; return }
+            if ((sp.preset === "cron" && sp.cron === "") || sp.spent) { sp.error = ""; sp.next = []; return }
             const s = ++sp.seq
             sp.checking = true
             const body = sp.preset === "once" ? { once_at: Math.round(sp.onceAt), tz: sp.zone } : { cron: sp.cron, tz: sp.zone }
@@ -354,6 +359,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
                     readonly property string value: sp.error !== "" ? sp.error
+                        : sp.spent ? qsTr("It already ran. Pick a new time to run it again.")
                         : sp.next.length === 0 ? (sp.preset === "cron" && sp.cron === "" ? qsTr("minute hour day month weekday, e.g. 0 9 * * 1-5") : " ")
                         : qsTr("Next: %1").arg(sp.next.map(ms => schedule.when(ms, sp.effectiveZone)).join("  ·  "))
                     color: sp.error !== "" ? Ui.bad : Ui.text
