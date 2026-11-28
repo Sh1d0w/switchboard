@@ -131,7 +131,7 @@ Each server is one entry, with one account; a second account on the same service
 | Field | Values | Notes |
 |---|---|---|
 | `name` | up to 40 characters | Shown in the app; agents use its slug (`jira`). |
-| `url` | an `https://` address on the public internet, no user name or password | A change drops the sign-in, the client registration and the tool list. |
+| `url` | an `https://` address on the public internet, no user name or password | A change drops the sign-in, the client registration, the tool list and the projects' tool choices. |
 | `auth` | `oauth` (in the browser), `header` (a key or token), `none` | Set when the server is added. |
 | `header` | `{name, scheme, value}`: `scheme` is `bearer` (default), `basic` (`user:token`) or `raw`; `name` defaults to `Authorization` | Write-only, encrypted. Sent only to the server's address. |
 | `client` | `{id, secret?}` | A client id you registered with a service that has no automatic registration (GitHub). Its callback must be `http://127.0.0.1:33418/callback`. The secret is write-only. |

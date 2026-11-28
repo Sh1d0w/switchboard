@@ -101,9 +101,10 @@ When you attach a server to a project, the policies start safe:
 ![Choose tools: reading tools allowed, changing tools set to Ask](../assets/connected-tools-choose.png)
 
 **Approving a call** runs exactly the arguments the card showed. **Approve and always allow
-this tool** also sets the tool to Allow for the project. If the tool changed, was switched
-off or its server detached in the meantime, or the chat was stopped, it doesn't run: the card
-says **Not run: the tool changed since**. See
+this tool** also sets the tool to Allow for the project. If in the meantime the tool changed
+or was switched off, its server was detached, the project lost its network, a project secret
+now matches the arguments, or the chat was stopped, it doesn't run: the card says **Not run:
+the tool changed since**. See
 [Grants and approvals](grants-and-approvals.md#connected-tool-calls).
 
 A few rules always hold:

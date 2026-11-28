@@ -111,8 +111,10 @@ project doesn't run when the agent calls it. The call becomes an approval card i
   an approved call's result reaches it as a system message, which carries no permission of
   yours.
 - Before running, Switchboard checks again that the server is still attached and switched
-  on, the tool isn't **Off** and its definition hasn't changed, and the chat isn't stopped.
-  Otherwise the card shows **Not run: the tool changed since** and the agent is told.
+  on, the project still has network access, the tool isn't **Off** and its definition hasn't
+  changed, the arguments hold no project secret (one may have been added since), and the
+  chat isn't stopped. Otherwise nothing runs, the card shows **Not run: the tool changed
+  since**, and the agent is told why.
 - Stopping the chat declines its waiting calls. At most 3 wait per chat.
 - In an **Ask me first** project (below), every connected tool call asks, whatever the tool's
   policy.

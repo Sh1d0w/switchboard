@@ -470,7 +470,7 @@ Calls one tool on one server.
 6. The tool's policy for the project:
    - **Off**: refused, `this tool is turned off for this project`.
    - **Allow**: it runs now.
-   - **Ask**: an approval card goes to you and the call returns at once with `The user was asked to approve this call…`. The result arrives later as a system message: `[Approved by the user] ` and the framed result, `[The user declined: …]`, or `[Approved by the user, but not run: …]` when the tool or its attachment changed in between. At most 3 calls can wait per chat. A lean main chat that relays a helper's approval hears only the outcome, never the result.
+   - **Ask**: an approval card goes to you and the call returns at once with `The user was asked to approve this call…`. The result arrives later as a system message: `[Approved by the user] ` and the framed result, `[The user declined: …]`, or `[Approved by the user, but not run: …]` when the tool, its attachment or the project's network changed in between, or a project secret now matches the arguments. At most 3 calls can wait per chat. A lean main chat that relays a helper's approval hears only the outcome, never the result.
 
 In an **Ask me first** project every call asks, whatever the tool's policy. In an automation run whose automation **may use 'Ask' tools without asking**, an **Ask** tool runs at once, and the result starts with `[Ran without asking: this automation may use 'Ask' tools]`.
 
