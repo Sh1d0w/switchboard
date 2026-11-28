@@ -942,7 +942,40 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	}
 	_ = e.SetArchived(t.ID, false)
 	e.wake(t.ID)
+	e.relayToCoordinator(t, text, len(atts))
 	return nil
+}
+
+// relayToCoordinator keeps the project's main chat in the loop when the user talks to a helper
+// directly: it gets the user's words (never a grant), so it can tell other helpers what affects
+// them and save decisions to memory. The helper's chat shows that it was shared.
+func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
+	if t.ParentID == "" {
+		return
+	}
+	threads, err := e.st.Threads(t.ProjectID)
+	if err != nil {
+		return
+	}
+	for _, c := range threads {
+		if c.Kind != "orchestrator" || c.ParentID != "" || c.ID == t.ID {
+			continue
+		}
+		body := text
+		if files > 0 {
+			body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that helper)", files))
+		}
+		if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: "relay", Body: body}); err != nil {
+			log.Printf("relay to coordinator %s: %v", c.ID, err)
+			return
+		}
+		e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
+		if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
+			e.setStatus(&c, "idle")
+		}
+		e.wake(c.ID)
+		return
+	}
 }
 
 // wake signals a live runtime and starts the container if needed.

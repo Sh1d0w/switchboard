@@ -614,7 +614,7 @@ Item {
                 Item { // the line's icon, or a small dot
                     implicitWidth: 13; implicitHeight: 13
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
-                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2" })[msg.meta.icon] || ""
+                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split" })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }

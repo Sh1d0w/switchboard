@@ -441,6 +441,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
                                         : tr("Marked done: the container and its files were freed");
         it.meta = {{"icon", "done"}};
+    } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
+        it.kind = "system";
+        it.title = tr("Shared with the coordinator, so it can keep the other helpers in step");
+        it.meta = {{"icon", "relay"}};
     } else if (type == "memory_write") {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));
