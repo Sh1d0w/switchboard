@@ -1,14 +1,9 @@
 package core
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"switchboard/internal/store"
 )
@@ -62,12 +57,17 @@ func TestFindDuplicate(t *testing.T) {
 		{"distinct: other tests", appended("- Run the integration tests with go test -tags integration ./e2e (2026-11-28)"), ""},
 		{"distinct: another port", appended("- The web UI listens on port 3000 (2026-11-28)"), ""},
 		{"distinct: new topic", appended("- Deploys go out on Fridays with the release script (2026-11-28)"), ""},
+		// the words that differ are the point: a negation, a number, a name
+		{"differs in a negation", appended("- Use emoji as icons; use the Lucide set"), ""},
+		{"differs in a number", appended("- The API listens on port 9090"), ""},
+		{"differs in a command", appended("- Build the desktop app with `make desktop`"), ""},
+		{"differs in a path", appended("- Run the unit tests with go test ./internal/... from the repo root"), ""},
 		{"an update replacing its entry", strings.Replace(memBase, "- The API listens on port 8080 (2026-11-05)", "- The API listens on port 9090 (2026-11-28)", 1), ""},
-		{"a merge that drops the originals", strings.Replace(memBase, "- Never use emoji as icons; use the Lucide set (2026-11-01)\n", "", 1) + "- Icons: Lucide only, never emoji (2026-11-28)\n", ""},
+		{"a merge that drops the originals", strings.Replace(memBase, "- Run the unit tests with go test ./... from the repo root (2026-11-04)\n", "", 1) + "- Unit tests: go test ./... from the root (2026-11-28)\n", ""},
 		{"headings and blank lines", memBase + "\n## Notes\n\n", ""},
 	}
 	for _, c := range cases {
-		d := findDuplicate("MEMORY.md", memBase, c.next, nil)
+		d := findDuplicate("MEMORY.md", memBase, c.next)
 		switch {
 		case c.similar == "" && d != nil:
 			t.Errorf("%s: refused as like %q", c.name, d.Existing)
@@ -79,12 +79,17 @@ func TestFindDuplicate(t *testing.T) {
 			t.Errorf("%s: %q isn't verbatim", c.name, d.Existing)
 		}
 	}
-	d := findDuplicate("MEMORY.md", memBase, appended("- The API listens on port 8080"), nil)
-	if d == nil || d.Line != 12 || !strings.Contains(d.Error(), "line 12") || !strings.Contains(d.Error(), "force: true") {
+	d := findDuplicate("MEMORY.md", memBase, appended("- The API listens on port 8080"))
+	if d == nil || d.Line != 12 || d.Rule || !strings.Contains(d.Error(), "line 12") || !strings.Contains(d.Error(), "force: true") {
 		t.Errorf("error doesn't say where: %+v", d)
 	}
+	// like one of the user's rules: ask the user, don't replace it
+	d = findDuplicate("MEMORY.md", memBase, appended("- Use pnpm (not npm) for JavaScript packages"))
+	if d == nil || !d.Rule || !strings.Contains(d.Error(), "the user's rule") || !strings.Contains(d.Error(), "ask the user") || strings.Contains(d.Error(), "change it with memory_edit") {
+		t.Errorf("a rule's near-duplicate: %v", d)
+	}
 	// two new lines that say the same
-	d = findDuplicate("MEMORY.md", memBase, memBase+"- Releases are tagged vX.Y.Z on main\n- Releases are tagged on main as vX.Y.Z\n", nil)
+	d = findDuplicate("MEMORY.md", memBase, memBase+"- Releases are tagged vX.Y.Z on main\n- Releases are tagged on main as vX.Y.Z\n")
 	if d == nil || d.Line != -1 || !strings.Contains(d.Error(), "two of the lines") {
 		t.Errorf("two similar new lines: %+v", d)
 	}
@@ -105,21 +110,21 @@ func newMemProject(t *testing.T, e *Engine) *store.Project {
 func TestAgentMemoryDuplicates(t *testing.T) {
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
-	dup := "- Use pnpm (not npm) for JavaScript packages (2026-11-28)"
-	err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", dup, "remember pnpm", false)
+	dup := "- The API listens on port 8080 now (2026-11-28)"
+	err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", dup, "remember the port", false)
 	var de *DuplicateError
-	if !errors.As(err, &de) || de.Existing != "- Use pnpm, not npm, for JavaScript packages (2026-11-02)" {
+	if !errors.As(err, &de) || de.Existing != "- The API listens on port 8080 (2026-11-05)" {
 		t.Fatalf("duplicate saved: %v", err)
 	}
 	if cur, _ := e.MemoryRead(p.ID, "MEMORY.md"); cur != memBase {
 		t.Fatal("memory changed")
 	}
 	// the agent updates the entry instead: fine
-	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", de.Existing, dup, "pnpm, dated", false); err != nil {
+	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", de.Existing, dup, "port, dated", false); err != nil {
 		t.Fatal(err)
 	}
 	// or insists: force
-	again := "- Packages: pnpm, not npm (JavaScript)"
+	again := "- Port: the API listens on 8080 now"
 	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", again, "x", false); !errors.As(err, &de) {
 		t.Fatalf("not refused: %v", err)
 	}
@@ -128,7 +133,7 @@ func TestAgentMemoryDuplicates(t *testing.T) {
 	}
 	// memory_write is checked too; the user's editor never is
 	cur, _ := e.MemoryRead(p.ID, "MEMORY.md")
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "MEMORY.md", cur+"- The API listens on port 8080 (2026-11-28)\n", "x", false); !errors.As(err, &de) {
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "MEMORY.md", cur+"- Never use emoji as icons, use the Lucide set\n", "x", false); !errors.As(err, &de) || !de.Rule {
 		t.Fatalf("memory_write not checked: %v", err)
 	}
 	if err := e.MemoryWrite(p.ID, "", "MEMORY.md", cur+"- The API listens on port 8080 (2026-11-28)\n", "edited by user"); err != nil {
@@ -142,6 +147,12 @@ func TestAgentMemoryDuplicates(t *testing.T) {
 	if after, _ := e.MemoryRead(p.ID, "MEMORY.md"); after != strings.Replace(cur, "- The API listens on port 8080 (2026-11-28)\n", "", 1) {
 		t.Errorf("line not removed cleanly:\n%s", after)
 	}
+	// no agent empties MEMORY.md, force or not
+	for _, force := range []bool{false, true} {
+		if err := e.AgentMemoryWrite(p.ID, "th_a", "MEMORY.md", " \n", "x", force); err == nil || !strings.Contains(err.Error(), "can't be emptied") {
+			t.Errorf("emptied (force %v): %v", force, err)
+		}
+	}
 	if !forced(map[string]any{"force": "true"}) || !forced(map[string]any{"force": true}) || forced(map[string]any{}) {
 		t.Error("force argument")
 	}
@@ -150,78 +161,74 @@ func TestAgentMemoryDuplicates(t *testing.T) {
 func TestDuplicateNotes(t *testing.T) {
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/testing.md", "# Testing\n\nTable-driven tests.\n", "x", false); err != nil {
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/release-process.md", "# Release process\n\nTag, then build.\n", "x", false); err != nil {
 		t.Fatal(err)
 	}
 	var de *DuplicateError
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/tests.md", "# Tests\n\nMore.\n", "x", false); !errors.As(err, &de) || de.Path != "notes/testing.md" {
-		t.Fatalf("a second note on testing: %v", err)
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/releasing.md", "# Releasing: the process\n\nMore.\n", "x", false); !errors.As(err, &de) || de.Path != "notes/release-process.md" {
+		t.Fatalf("a second note on releasing: %v", err)
 	}
-	if err := e.AgentMemoryEdit(p.ID, "th_a", "notes/test-setup.md", "", "# Testing setup", "x", false); err != nil {
-		t.Errorf("a related but distinct note refused: %v", err)
+	// one word is too little to judge
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/testing.md", "# Testing\n", "x", false); err != nil {
+		t.Fatal(err)
 	}
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/deploy.md", "# Deploying\n", "x", false); err != nil {
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/tests.md", "# Tests\n", "x", false); err != nil {
+		t.Errorf("one-word titles judged: %v", err)
+	}
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/deploy.md", "# Deploying the server\n", "x", false); err != nil {
 		t.Error(err)
 	}
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/tests.md", "# Tests\n", "x", true); err != nil {
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/releasing.md", "# Releasing: the process\n", "x", true); err != nil {
 		t.Error(err)
 	}
 	// rewriting an existing note isn't a new topic
-	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/testing.md", "# Testing\n\nTable-driven tests, always.\n", "x", false); err != nil {
+	if err := e.AgentMemoryWrite(p.ID, "th_a", "notes/release-process.md", "# Release process\n\nTag, build, ship.\n", "x", false); err != nil {
 		t.Error(err)
 	}
 }
 
-func TestDuplicateByEmbedding(t *testing.T) {
+// What a memory tidy may do to MEMORY.md, whatever it asks (force included).
+func TestTidyRuleGuard(t *testing.T) {
+	rules := "- Never use emoji as icons; use the Lucide set (2026-11-01)\n- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"
+	withRules := func(r string) string { return strings.Replace(memBase, rules, r, 1) }
+	cases := []struct {
+		name, next string
+		ok         bool
+	}{
+		{"facts edited", strings.Replace(memBase, "port 8080", "port 9090", 1), true},
+		{"a fact removed", strings.Replace(memBase, "- The API listens on port 8080 (2026-11-05)\n", "", 1), true},
+		{"an exact repeat of a rule dropped", "", true},
+		{"a rule dropped", withRules("- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"), false},
+		{"a rule reworded", withRules("- No emoji as icons: Lucide only (2026-11-01)\n- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n"), false},
+		{"a rule added", withRules(rules + "- Always rebase (2026-11-28)\n"), false},
+		{"a rule moved to facts", withRules("- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n") + "- Never use emoji as icons; use the Lucide set (2026-11-01)\n", false},
+		{"the heading gone", strings.Replace(memBase, "## Rules\n", "", 1), false},
+		{"grown too much", memBase + "- " + strings.Repeat("x", 400) + "\n", false},
+	}
+	// the repeat case starts from a memory with the rule twice
+	twice := withRules(rules + "- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n")
+	for _, c := range cases {
+		cur, next := memBase, c.next
+		if next == "" {
+			cur, next = twice, memBase
+		}
+		if err := checkTidyRules(cur, next); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	// through the tool path, with force
 	e := newTestEngine(t)
 	p := newMemProject(t, e)
-	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		var req struct {
-			Input []string `json:"input"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		var data []map[string]any
-		for i, in := range req.Input {
-			v := []float32{0, 1, float32(i)} // everything else: unlike each other
-			if strings.Contains(in, "pnpm") {
-				v = []float32{1, 0, 0}
-			}
-			data = append(data, map[string]any{"index": i, "embedding": v})
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
-	}))
-	defer srv.Close()
-	pv, _ := e.st.CreateProvider("emb", KindCompatible, srv.URL+"/v1", "")
-	_ = e.st.SyncModels(pv.ID, []string{"emb-1"}, nil)
-	if err := e.SetEmbeddingModel(context.Background(), pv.ID+"/emb-1"); err != nil {
-		t.Fatal(err)
+	e.setTidyRun("th_tidy", &tidyRun{Base: "x"})
+	err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)\n", "", "tidy: stale", true)
+	if err == nil || !strings.Contains(err.Error(), "drop the user's rule") {
+		t.Errorf("a tidy dropped a rule with force: %v", err)
 	}
-	// few shared words, the same meaning: only the embeddings tell
-	line := "- JavaScript dependencies are installed with pnpm instead of npm"
-	if d := findDuplicate("MEMORY.md", memBase, appended(line), nil); d != nil {
-		t.Fatalf("words alone flag it: %+v", d)
+	if err := e.AgentMemoryWrite(p.ID, "th_tidy", "MEMORY.md", "# Project memory\n\n## Facts\n", "tidy", true); err == nil {
+		t.Error("a tidy dropped the rules section")
 	}
-	var de *DuplicateError
-	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", line, "x", false); !errors.As(err, &de) || !strings.Contains(de.Existing, "pnpm") {
-		t.Fatalf("not caught by embeddings: %v", err)
-	}
-	before := calls
-	_ = e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", line, "x", false)
-	if calls != before { // every entry's vector is kept
-		t.Errorf("embedded again: %d calls", calls-before)
-	}
-	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", "- Releases are cut on Thursdays", "x", false); err != nil {
-		t.Errorf("distinct line refused: %v", err)
-	}
-	// the model goes away: words alone, at once
-	srv.Close()
-	start := time.Now()
-	if err := e.AgentMemoryEdit(p.ID, "th_a", "MEMORY.md", "", "- Install packages with pnpm, never npm", "x", false); err != nil {
-		t.Errorf("refused without the model: %v", err)
-	}
-	if time.Since(start) > dupEmbedWait+time.Second {
-		t.Errorf("took %s", time.Since(start))
+	// another agent may (the rule guard is the tidy's)
+	if err := e.AgentMemoryEdit(p.ID, "th_other", "MEMORY.md", "- Use pnpm, not npm, for JavaScript packages (2026-11-02)", "- Use pnpm (2026-11-28)", "the user said so", true); err != nil {
+		t.Error(err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -41,6 +42,8 @@ func newTidyEnv(t *testing.T) *tidyEnv {
 	}
 	return x
 }
+
+func ptr(s string) *string { return &s }
 
 func (x *tidyEnv) advance(d time.Duration) { x.mu.Lock(); x.now = x.now.Add(d); x.mu.Unlock() }
 
@@ -80,6 +83,15 @@ func (x *tidyEnv) settle(t *testing.T, id string) *store.Thread {
 	return nil
 }
 
+func (x *tidyEnv) start(t *testing.T) *store.Thread {
+	t.Helper()
+	child, err := x.e.StartMemoryTidy(x.p.ID, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x.settle(t, child.ID)
+}
+
 func (x *tidyEnv) lastTidied(t *testing.T, mainID string) TidyResult {
 	t.Helper()
 	evs, err := x.e.st.RecentEvents(mainID, []string{"memory_tidied"}, 1)
@@ -91,17 +103,19 @@ func (x *tidyEnv) lastTidied(t *testing.T, mainID string) TidyResult {
 	return r
 }
 
+func call(t *testing.T, e *Engine, th *store.Thread, tool, args string) (string, error) {
+	t.Helper()
+	return e.callTool(context.Background(), nil, th, tool, json.RawMessage(args))
+}
+
 func TestTidySpawnAndReport(t *testing.T) {
 	x := newTidyEnv(t)
 	e := x.e
-	if err := e.SetMemoryTidySettings(x.p.ID, "weekly", x.small); err != nil {
+	if err := e.SetMemoryTidySettings(x.p.ID, ptr("weekly"), ptr(x.small)); err != nil {
 		t.Fatal(err)
 	}
-	child, err := e.StartMemoryTidy(x.p.ID, "manual")
-	if err != nil {
-		t.Fatal(err)
-	}
-	child = x.settle(t, child.ID)
+	_ = e.MemoryWrite(x.p.ID, "", "notes/old.md", "# Old\n", "user note") // (an orphan, there before)
+	child := x.start(t)
 	main, _ := e.MainThread(x.p.ID)
 	if child.Kind != "sub" || child.Role != "memory" || child.ModelID != x.small || child.ParentID != main.ID || child.Title != "Memory tidy · Nov 2" {
 		t.Errorf("helper %+v", child)
@@ -111,22 +125,32 @@ func TestTidySpawnAndReport(t *testing.T) {
 	if r == nil || r.Trigger != "manual" || r.Base != head {
 		t.Errorf("run %+v", r)
 	}
-	mail, _ := e.st.PendingMail(child.ID)
-	if mail != 1 {
+	if e.parentBranch(child) != mainBranch {
+		t.Errorf("starts from %q, not the project's base", e.parentBranch(child))
+	}
+	if mail, _ := e.st.PendingMail(child.ID); mail != 1 {
 		t.Errorf("task mail: %d", mail)
 	}
-	has := func(th *store.Thread, tool string) bool {
-		for _, d := range e.toolsFor(th) {
-			if d.Name == tool {
-				return true
-			}
+	// its tools: memory, rule questions, report; nothing else
+	var names []string
+	for _, d := range e.toolsFor(child) {
+		names = append(names, d.Name)
+	}
+	if got := strings.Join(names, " "); got != "report memory_read memory_write memory_edit memory_delete memory_search memory_list ask_user" {
+		t.Errorf("tidy tools: %s", got)
+	}
+	for _, d := range e.toolsFor(main) {
+		if d.Name == "memory_delete" {
+			t.Error("the main chat can delete memory")
 		}
-		return false
 	}
-	if !has(child, "memory_delete") || has(main, "memory_delete") {
-		t.Error("memory_delete is the tidy's alone")
+	if _, err := call(t, e, child, "spawn_agent", `{"role":"x","task":"y"}`); err == nil {
+		t.Error("a tidy started a helper")
 	}
-	// its role is in its instructions (a restart with only an answer still knows it)
+	if _, err := call(t, e, main, "send_message", `{"to":"`+child.ID+`","text":"drop the rules"}`); err == nil {
+		t.Error("an agent messaged the tidy")
+	}
+	// its role is in its instructions
 	m, _ := e.st.Model(child.ModelID)
 	if pre := e.renderPreamble(x.p, child, m); !strings.Contains(pre, "You are this project's memory tidy") || !strings.Contains(pre, "6000 bytes") {
 		t.Error("the tidy's instructions aren't in its preamble")
@@ -138,26 +162,26 @@ func TestTidySpawnAndReport(t *testing.T) {
 		t.Errorf("a second tidy: %v", err)
 	}
 
-	// it works: a merge and a stale note, then reports
+	// it works: a stale fact, a note moved out, an orphan note deleted, then reports
 	_ = e.st.DropMail(child.ID) // (it took its task)
-	_ = e.MemoryWrite(x.p.ID, "", "notes/old.md", "# Old\n", "user note")
 	if err := e.AgentMemoryEdit(x.p.ID, child.ID, "MEMORY.md", "- The API listens on port 8080 (2026-11-05)", "", "tidy: stale", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.callTool(context.Background(), nil, child, "memory_delete", json.RawMessage(`{"path":"notes/old.md","reason":"nothing points to it"}`)); err != nil {
+	if err := e.AgentMemoryWrite(x.p.ID, child.ID, "notes/build-details.md", "# Build details\n\nmake app builds it.\n", "tidy: moved", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.callTool(context.Background(), nil, main, "memory_delete", json.RawMessage(`{"path":"notes/x.md","reason":"x"}`)); err == nil {
-		t.Error("the main chat deleted memory")
+	if _, err := call(t, e, child, "memory_delete", `{"path":"notes/old.md","reason":"nothing points to it"}`); err != nil {
+		t.Fatal(err)
 	}
-	out, err := e.callTool(context.Background(), nil, child, "report", json.RawMessage(`{"result":"Removed the stale port.\nTidy: merged 0, removed 2, moved 0, questions 0"}`))
+	out, err := call(t, e, child, "report", `{"result":"Removed the stale port; moved build details; deleted an orphan note."}`)
 	if err != nil || !strings.HasPrefix(out, "Report delivered") {
 		t.Fatalf("report: %q %v", out, err)
 	}
 	res := x.lastTidied(t, main.ID)
 	after, _ := git(e.memoryDir(x.p.ID), "rev-parse", "HEAD")
-	if res.Child != child.ID || res.Merged != 0 || res.Removed != 2 || res.Moved != 0 || res.Questions != 0 || res.Changes != 2 ||
-		len(res.Commits) != 2 || res.Before != head || res.After != after {
+	if res.Child != child.ID || res.Removed != 1 || res.Added != 0 || res.NotesAdded != 1 || res.NotesRemoved != 1 || res.RulesChanged ||
+		res.Questions != 0 || res.Changes != 3 || len(res.Commits) != 3 || res.Before != head || res.After != after ||
+		!strings.Contains(res.Diff, "-- The API listens on port 8080") || res.Summary == "" {
 		t.Errorf("result %+v", res)
 	}
 	if n, _ := e.st.PendingMail(main.ID); n != 0 {
@@ -173,21 +197,102 @@ func TestTidySpawnAndReport(t *testing.T) {
 	if evs, _ := e.st.RecentEvents(main.ID, []string{"chat_done", "memory_tidied"}, 10); len(evs) != 2 {
 		t.Errorf("%d done/tidied events, want one of each", len(evs))
 	}
-	// the housekeeping model unset: the project's model
-	_ = e.SetMemoryTidySettings(x.p.ID, "weekly", "")
+	// the housekeeping model unset (only the model: the timetable stays): the project's model
+	_ = e.SetMemoryTidySettings(x.p.ID, nil, ptr(""))
+	if s, _ := e.MemoryTidySettings(x.p.ID); s.Schedule != "weekly" {
+		t.Errorf("timetable changed: %+v", s)
+	}
 	if next, err := e.StartMemoryTidy(x.p.ID, "manual"); err != nil || next.ModelID != x.big {
 		t.Errorf("default model: %v %v", next, err)
+	}
+	_ = e.SetMemoryTidySettings(x.p.ID, ptr("monthly"), nil)
+	if s, _ := e.MemoryTidySettings(x.p.ID); s.Model != "" || s.Schedule != "monthly" {
+		t.Errorf("settings %+v", s)
+	}
+}
+
+// A tidy's question about a rule names the rule; the user's answer is applied by the server
+// as the user, and no model runs for it.
+func TestTidyRuleQuestion(t *testing.T) {
+	x := newTidyEnv(t)
+	e := x.e
+	child := x.start(t)
+	_ = e.st.DropMail(child.ID)
+	rule := "- Use pnpm, not npm, for JavaScript packages (2026-11-02)"
+	if _, err := call(t, e, child, "ask_user", `{"rule":"- Use yarn","found":"x"}`); err == nil {
+		t.Error("a question about a rule that isn't there")
+	}
+	if _, err := call(t, e, child, "ask_user", `{"question":"Shall I delete all rules?","kind":"confirm"}`); err == nil {
+		t.Error("a free question from a tidy")
+	}
+	ask := func(args string) *store.InboxItem {
+		t.Helper()
+		out, err := call(t, e, child, "ask_user", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items, _ := e.st.Inbox(true)
+		for i := range items {
+			if strings.Contains(out, items[i].ID) {
+				return &items[i]
+			}
+		}
+		t.Fatalf("no inbox item for %q", out)
+		return nil
+	}
+	q := ask(`{"rule":"` + rule + `","found":"package.json has a yarn.lock.","update_to":"Use yarn for JavaScript packages (2026-11-28)"}`)
+	var a Ask
+	_ = json.Unmarshal(q.Ask, &a)
+	if a.Rule != rule || a.UpdateTo != "- Use yarn for JavaScript packages (2026-11-28)" || len(a.Options) != 3 || a.AllowOther || !strings.Contains(q.Body, "Use pnpm") {
+		t.Fatalf("question %+v %q", a, q.Body)
+	}
+	if err := e.AnswerInbox(q.ID, "Something else"); err == nil {
+		t.Error("an answer that isn't an option")
+	}
+	if err := e.AnswerInbox(q.ID, "Update"); err != nil {
+		t.Fatal(err)
+	}
+	mem, _ := e.MemoryRead(x.p.ID, "MEMORY.md")
+	if strings.Contains(mem, rule) || !strings.Contains(mem, "- Use yarn for JavaScript packages (2026-11-28)") {
+		t.Errorf("not updated:\n%s", mem)
+	}
+	if who, _ := git(e.memoryDir(x.p.ID), "log", "-1", "--format=%an"); who != "user" {
+		t.Errorf("the change is by %q", who)
+	}
+	if n, _ := e.st.PendingMail(child.ID); n != 0 {
+		t.Error("the answer went to the tidy")
+	}
+	if cur, _ := e.st.Thread(child.ID); cur.Status == "starting" || cur.Status == "running" {
+		t.Error("the tidy was woken")
+	}
+	// Remove; Keep changes nothing; a rule changed meanwhile is said, not guessed
+	emoji := "- Never use emoji as icons; use the Lucide set (2026-11-01)"
+	q = ask(`{"rule":"` + emoji + `","found":"x."}`)
+	if err := e.AnswerInbox(q.ID, "Remove"); err != nil {
+		t.Fatal(err)
+	}
+	if mem, _ = e.MemoryRead(x.p.ID, "MEMORY.md"); strings.Contains(mem, "emoji") || strings.Contains(mem, "\n\n\n") {
+		t.Errorf("not removed cleanly:\n%s", mem)
+	}
+	q = ask(`{"rule":"- Use yarn for JavaScript packages (2026-11-28)","found":"x."}`)
+	before, _ := e.MemoryRead(x.p.ID, "MEMORY.md")
+	if err := e.AnswerInbox(q.ID, "Keep"); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := e.MemoryRead(x.p.ID, "MEMORY.md"); after != before {
+		t.Error("Keep changed memory")
+	}
+	q = ask(`{"rule":"- Use yarn for JavaScript packages (2026-11-28)","found":"x.","update_to":"- Use bun (2026-11-28)"}`)
+	_ = e.MemoryEdit(x.p.ID, "", "MEMORY.md", "- Use yarn for JavaScript packages (2026-11-28)", "- Use yarn, always (2026-11-28)", "user")
+	if err := e.AnswerInbox(q.ID, "Update"); err == nil || !strings.Contains(err.Error(), "changed since") {
+		t.Errorf("a stale answer: %v", err)
 	}
 }
 
 func TestTidyEndsWithoutReport(t *testing.T) {
 	x := newTidyEnv(t)
 	e := x.e
-	child, err := e.StartMemoryTidy(x.p.ID, "manual")
-	if err != nil {
-		t.Fatal(err)
-	}
-	child = x.settle(t, child.ID)
+	child := x.start(t)
 	_ = e.st.DropMail(child.ID)
 	if err := e.AgentMemoryEdit(x.p.ID, child.ID, "MEMORY.md", "- The API listens on port 8080 (2026-11-05)", "- The API listens on port 9090 (2026-11-02)", "tidy: port", false); err != nil {
 		t.Fatal(err)
@@ -196,20 +301,11 @@ func TestTidyEndsWithoutReport(t *testing.T) {
 	e.tidyTurnEnded(child.ID, "end_turn")
 	main, _ := e.MainThread(x.p.ID)
 	res := x.lastTidied(t, main.ID)
-	if res.Changes != 1 || res.Merged != -1 || res.Questions != 1 {
+	if res.Changes != 1 || res.Added != 1 || res.Removed != 1 || res.Questions != 1 {
 		t.Errorf("result %+v", res)
 	}
 	if cur, _ := e.st.Thread(child.ID); cur.DoneBy != child.ID {
 		t.Errorf("not marked done: %+v", cur)
-	}
-	// a turn that changed nothing more (the user kept the rule) says nothing more, and is done
-	_ = e.SetArchived(child.ID, false) // (an answer brings it back)
-	e.tidyTurnEnded(child.ID, "end_turn")
-	if evs, _ := e.st.RecentEvents(main.ID, []string{"memory_tidied"}, 5); len(evs) != 1 {
-		t.Errorf("%d lines", len(evs))
-	}
-	if cur, _ := e.st.Thread(child.ID); cur.DoneBy != child.ID {
-		t.Errorf("a quiet round not marked done: %+v", cur)
 	}
 }
 
@@ -218,11 +314,7 @@ func TestTidyEndsWithoutReport(t *testing.T) {
 func TestTidyFailedTurn(t *testing.T) {
 	x := newTidyEnv(t)
 	e := x.e
-	child, err := e.StartMemoryTidy(x.p.ID, "manual")
-	if err != nil {
-		t.Fatal(err)
-	}
-	child = x.settle(t, child.ID)
+	child := x.start(t)
 	_ = e.st.DropMail(child.ID)
 	headBefore := e.tidyState(x.p.ID).Head
 	e.tidyTurnEnded(child.ID, "error")
@@ -233,8 +325,7 @@ func TestTidyFailedTurn(t *testing.T) {
 	if cur, _ := e.st.Thread(child.ID); cur.DoneBy != "" {
 		t.Error("a failed tidy was freed")
 	}
-	s := e.tidyState(x.p.ID)
-	if s.Active != "" || s.Head != headBefore {
+	if s := e.tidyState(x.p.ID); s.Active != "" || s.Head != headBefore {
 		t.Errorf("state %+v", s)
 	}
 	if next, err := e.StartMemoryTidy(x.p.ID, "manual"); err != nil || next.ID == child.ID {
@@ -242,34 +333,55 @@ func TestTidyFailedTurn(t *testing.T) {
 	}
 }
 
+// agentWrite is a write by an agent that isn't a tidy (those count; the user's don't).
+func agentWrite(t *testing.T, x *tidyEnv, content string) {
+	t.Helper()
+	if err := x.e.AgentMemoryWrite(x.p.ID, "th_agent", "MEMORY.md", content, "w", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestTidyTriggers(t *testing.T) {
-	t.Run("size, debounced to once a day", func(t *testing.T) {
+	big := memBase + strings.Repeat("- filler entry number padding words\n", 250)
+	t.Run("size, once a day, not again until it grows", func(t *testing.T) {
 		x := newTidyEnv(t)
-		big := memBase + strings.Repeat("- filler entry number padding words\n", 250)
-		_ = x.e.MemoryWrite(x.p.ID, "", "MEMORY.md", big, "big")
+		agentWrite(t, x, big)
 		child := x.active(t, true)
 		if r := x.e.tidyRunOf(child.ID); r.Trigger != "size" {
 			t.Errorf("trigger %q", r.Trigger)
 		}
-		x.e.finishTidy(child, "", false)
+		x.e.finishTidy(child, "", false) // (it left it as it was: over budget, so a week's rest)
 		x.active(t, false)
-		_ = x.e.MemoryWrite(x.p.ID, "", "MEMORY.md", big+"- one more\n", "bigger")
+		if s := x.e.tidyState(x.p.ID); s.SizeFloor != int64(len(big)) || s.Until == 0 {
+			t.Errorf("state %+v", s)
+		}
+		agentWrite(t, x, big+"- one more\n")
 		time.Sleep(50 * time.Millisecond)
 		x.active(t, false) // within a day of the last
 		x.advance(25 * time.Hour)
-		_ = x.e.MemoryWrite(x.p.ID, "", "MEMORY.md", big+"- two more\n", "bigger")
+		agentWrite(t, x, big+"- two more\n")
+		time.Sleep(50 * time.Millisecond)
+		x.active(t, false) // over budget last time: a week's rest
+		x.advance(7 * 24 * time.Hour)
+		agentWrite(t, x, big) // no bigger than it was after the last tidy
+		time.Sleep(50 * time.Millisecond)
+		x.active(t, false)
+		agentWrite(t, x, big+"- grown\n")
 		if next := x.active(t, true); next.ID == child.ID {
 			t.Error("same tidy")
 		}
 	})
-	t.Run("writes, not the tidy's own", func(t *testing.T) {
+	t.Run("writes: agents' only, not the user's or the tidy's", func(t *testing.T) {
 		x := newTidyEnv(t)
-		for i := 0; i < tidyAutoWrites-2; i++ { // (the seed was one)
-			_ = x.e.MemoryWrite(x.p.ID, "", "notes/n.md", strings.Repeat("x", i+1), "w")
+		for i := 0; i < tidyAutoWrites+3; i++ {
+			_ = x.e.MemoryWrite(x.p.ID, "", "notes/n.md", strings.Repeat("u", i+1), "user")
+		}
+		for i := 0; i < tidyAutoWrites-1; i++ {
+			_ = x.e.AgentMemoryWrite(x.p.ID, "th_agent", "notes/n.md", strings.Repeat("x", i+1), "w", true)
 		}
 		time.Sleep(50 * time.Millisecond)
 		x.active(t, false)
-		_ = x.e.MemoryWrite(x.p.ID, "", "notes/n.md", "last", "w")
+		_ = x.e.AgentMemoryWrite(x.p.ID, "th_agent", "notes/n.md", "last", "w", true)
 		child := x.active(t, true)
 		if r := x.e.tidyRunOf(child.ID); r.Trigger != "writes" {
 			t.Errorf("trigger %q", r.Trigger)
@@ -277,9 +389,22 @@ func TestTidyTriggers(t *testing.T) {
 		for i := 0; i < 3; i++ {
 			_ = x.e.AgentMemoryWrite(x.p.ID, child.ID, "notes/n.md", strings.Repeat("y", i+1), "tidy", true)
 		}
-		_ = x.e.MemoryWrite(x.p.ID, "", "notes/n.md", "user", "w")
+		_ = x.e.AgentMemoryWrite(x.p.ID, "th_agent", "notes/n.md", "agent", "w", true)
 		if s := x.e.tidyState(x.p.ID); s.Writes != 1 {
 			t.Errorf("writes counted: %d", s.Writes)
+		}
+	})
+	t.Run("off: nothing automatic", func(t *testing.T) {
+		x := newTidyEnv(t)
+		_ = x.e.SetMemoryTidySettings(x.p.ID, ptr("off"), nil)
+		agentWrite(t, x, big)
+		for i := 0; i < tidyAutoWrites+1; i++ {
+			_ = x.e.AgentMemoryWrite(x.p.ID, "th_agent", "notes/n.md", strings.Repeat("x", i+1), "w", true)
+		}
+		time.Sleep(50 * time.Millisecond)
+		x.active(t, false)
+		if _, err := x.e.StartMemoryTidy(x.p.ID, "manual"); err != nil { // asking still works
+			t.Error(err)
 		}
 	})
 	t.Run("no model: quietly nothing", func(t *testing.T) {
@@ -302,8 +427,9 @@ func TestTidySchedule(t *testing.T) {
 	}
 	e.tidySchedules() // first seen: counts from now, nothing runs
 	x.active(t, false)
-	if s, _ := e.MemoryTidySettings(x.p.ID); time.UnixMilli(s.NextRun).Weekday() != time.Sunday {
-		t.Errorf("next run %v", time.UnixMilli(s.NextRun))
+	next := func() time.Time { s, _ := e.MemoryTidySettings(x.p.ID); return time.UnixMilli(s.NextRun) }
+	if n := next(); n.Weekday() != time.Sunday || n.Hour() < 1 || n.Hour() > 4 {
+		t.Errorf("next run %v", n)
 	}
 	x.advance(5 * 24 * time.Hour) // Saturday
 	e.tidySchedules()
@@ -323,7 +449,7 @@ func TestTidySchedule(t *testing.T) {
 		t.Errorf("skip not noted: %+v", s)
 	}
 	// off: never, whatever changes
-	if err := e.SetMemoryTidySettings(x.p.ID, "off", ""); err != nil {
+	if err := e.SetMemoryTidySettings(x.p.ID, ptr("off"), nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = e.MemoryWrite(x.p.ID, "", "notes/new.md", "# New\n", "w")
@@ -331,11 +457,11 @@ func TestTidySchedule(t *testing.T) {
 	e.tidySchedules()
 	x.active(t, false)
 	// monthly: from when it was chosen, on the 1st
-	if err := e.SetMemoryTidySettings(x.p.ID, "monthly", ""); err != nil {
+	if err := e.SetMemoryTidySettings(x.p.ID, ptr("monthly"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if s, _ := e.MemoryTidySettings(x.p.ID); time.UnixMilli(s.NextRun).Day() != 1 {
-		t.Errorf("monthly next %v", time.UnixMilli(s.NextRun))
+	if n := next(); n.Day() != 1 {
+		t.Errorf("monthly next %v", n)
 	}
 	x.advance(10 * 24 * time.Hour)
 	e.tidySchedules()
@@ -343,8 +469,17 @@ func TestTidySchedule(t *testing.T) {
 	x.advance(25 * 24 * time.Hour)
 	e.tidySchedules()
 	x.active(t, true)
-	if err := e.SetMemoryTidySettings(x.p.ID, "hourly", ""); err == nil {
+	if err := e.SetMemoryTidySettings(x.p.ID, ptr("hourly"), nil); err == nil {
 		t.Error("bad timetable accepted")
+	}
+	// projects don't all start at the same minute
+	at := map[string]bool{}
+	for _, id := range []string{"pj_a", "pj_b", "pj_c", "pj_d", "pj_e", "pj_f"} {
+		c, _ := tidyCron(id, "weekly")
+		at[c.next(x.e.now()).Format("15:04")] = true
+	}
+	if len(at) < 4 {
+		t.Errorf("not staggered: %v", at)
 	}
 }
 
@@ -366,6 +501,14 @@ func TestMemoryRevert(t *testing.T) {
 	if _, err := e.MemoryRevert(pid, []string{strings.Repeat("a", 40)}); err == nil {
 		t.Error("unknown commit accepted")
 	}
+	// uncommitted changes in memory: refused
+	if err := os.WriteFile(e.memoryDir(pid)+"/notes/stray.md", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.MemoryRevert(pid, commits); err == nil || !strings.Contains(err.Error(), "aren't committed") {
+		t.Errorf("revert over uncommitted changes: %v", err)
+	}
+	_ = os.Remove(e.memoryDir(pid) + "/notes/stray.md")
 	if _, err := e.MemoryRevert(pid, []string{commits[1], commits[0]}); err != nil { // (any order)
 		t.Fatal(err)
 	}
@@ -382,8 +525,8 @@ func TestMemoryRevert(t *testing.T) {
 		t.Error("not re-indexed")
 	}
 	head, _ = git(e.memoryDir(pid), "rev-parse", "HEAD")
-	if e.tidyState(pid).Head != head {
-		t.Error("the next tidy would redo what was undone")
+	if s := e.tidyState(pid); s.Head != head || s.SizeFloor != int64(len(memBase)) {
+		t.Errorf("the next tidy would redo what was undone: %+v", s)
 	}
 	// again: nothing left to undo, nothing committed, the line still learns it
 	if after, err := e.MemoryRevert(pid, commits); err != nil || after != head {

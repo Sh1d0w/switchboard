@@ -1,49 +1,51 @@
 package core
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 // The duplicate check: when an agent adds lines to MEMORY.md (memory_edit or memory_write),
 // each new line is compared with the entries already there. A near-duplicate isn't saved:
-// the agent is told which entry it resembles, to update that one instead (or to pass
-// force when it's genuinely different). A new notes file is checked the same way against
-// the other notes' titles. The user's own edits (the app) are never checked.
+// the agent is told which entry it resembles, to update that one instead (or, for one of the
+// user's rules, to ask the user), or to pass force when it's genuinely different. A new notes
+// file is checked the same way against the other notes' titles. The user's own edits (the
+// app) are never checked.
 //
 // Lines are compared as sets of stemmed words, without dates, list markers and common
-// words, by Jaccard similarity (and containment, for a line restating part of another);
-// with an embedding model, also by cosine similarity. No language model is asked.
+// words, by Jaccard similarity (and containment, for a line restating part of another). Two
+// lines that differ in a negation, a number or a name-like token (a path, a command, a
+// version) are never duplicates: that difference is the point. No model is asked.
 
 const (
-	dupJaccard   = 0.7  // shared words / all words: a reworded or reordered line
-	dupContained = 0.5  // ... at least this, when one line's words all occur in the other
-	dupCosine    = 0.92 // embeddings, when a model is set (not tuned against a real model yet)
-	dupCosineMin = 0.2  // ... with at least this much word overlap
-	dupEmbedWait = 2 * time.Second
+	dupJaccard   = 0.7 // shared words / all words: a reworded or reordered line
+	dupContained = 0.5 // ... at least this, when one line's words all occur in the other
 )
 
 // DuplicateError: what an agent wanted to save is too close to an entry already there.
 type DuplicateError struct {
 	Path     string // the file holding the similar entry
-	Line     int    // its line in that file (1-based; 0 for a note's title)
+	Line     int    // its line in that file (1-based; 0 for a note's title; -1: both are new)
 	Existing string // the entry, verbatim (usable as memory_edit's old)
 	New      string
+	Rule     bool // the entry is one of the user's rules
 }
 
 func (d *DuplicateError) Error() string {
-	if d.Line < 0 {
+	switch {
+	case d.Line < 0:
 		return fmt.Sprintf("Not saved: two of the lines you're adding say nearly the same:\n%s\n%s\n"+
 			"Keep one (merge them); if they're genuinely different, call again with force: true.", d.Existing, d.New)
-	}
-	if d.Line == 0 {
+	case d.Line == 0:
 		return fmt.Sprintf("Not saved: %s already covers this topic (%q). Add to it with memory_edit instead; "+
 			"if this is genuinely a different topic, call again with force: true.", d.Path, d.Existing)
+	case d.Rule:
+		return fmt.Sprintf("Not saved: %q looks like the user's rule in %s (line %d):\n%s\n"+
+			"Rules are the user's decisions: ask the user (switchboard_ask_user) before changing it. "+
+			"If yours is genuinely a different point, call again with force: true.", d.New, d.Path, d.Line, d.Existing)
 	}
 	return fmt.Sprintf("Not saved: %q is very like an entry already in %s (line %d):\n%s\n"+
 		"If it updates that entry, change it with memory_edit (old: that line, new: the updated line). "+
@@ -58,8 +60,12 @@ var (
 // common words that say nothing about what an entry is about
 var stopWords = map[string]bool{}
 
+// words that turn a line's meaning around: lines differing in one aren't duplicates
+var negations = map[string]bool{"not": true, "no": true, "never": true, "don't": true, "dont": true, "avoid": true,
+	"avoids": true, "without": true, "nor": true, "isn't": true, "doesn't": true, "can't": true, "won't": true, "shouldn't": true}
+
 func init() {
-	for _, w := range strings.Fields(`a an the and or but if of to in on at by for from with without into onto as is are was were be been
+	for _, w := range strings.Fields(`a an the and or but if of to in on at by for from with into onto as is are was were be been
 		being it its this that these those there here we our us you your they their them i me my he she his her so then than
 		which who whom what when where while how all any each every both some such via per about over under also just only
 		can could should would will shall may might must do does did done has have had having up out more most very`) {
@@ -119,6 +125,26 @@ func entryWords(line string) map[string]bool {
 	return out
 }
 
+// pointTokens are a line's words as written (lower case, outer punctuation trimmed, dates
+// and list marker gone) that carry its point exactly: negations, numbers and name-like
+// tokens (with digits, -, _, ., / or backticks: commands, paths, versions, ports).
+func pointTokens(line string) map[string]bool {
+	out := map[string]bool{}
+	s := isoDate.ReplaceAllString(listMarker.ReplaceAllString(line, ""), "")
+	for _, f := range strings.Fields(strings.ToLower(s)) {
+		named := strings.ContainsAny(f, "`")
+		f = strings.Trim(f, "`*_\"'()[]{},;:!?")
+		f = strings.TrimSuffix(f, ".")
+		if f == "" {
+			continue
+		}
+		if negations[f] || named || strings.ContainsAny(f, "0123456789-_./") {
+			out[f] = true
+		}
+	}
+	return out
+}
+
 func wordOverlap(a, b map[string]bool) (jaccard, contained float64) {
 	if len(a) == 0 || len(b) == 0 {
 		return 0, 0
@@ -132,13 +158,29 @@ func wordOverlap(a, b map[string]bool) (jaccard, contained float64) {
 	return float64(shared) / float64(len(a)+len(b)-shared), float64(shared) / float64(min(len(a), len(b)))
 }
 
-// similarWords: two entries say the same thing in (nearly) the same words.
-func similarWords(a, b map[string]bool) bool {
-	if len(a) < 2 || len(b) < 2 {
+// similarEntries: two entries say the same thing in (nearly) the same words, and don't
+// differ in a negation, a number or a name.
+func similarEntries(a, b string) bool {
+	aw, bw := entryWords(a), entryWords(b)
+	if len(aw) < 2 || len(bw) < 2 {
 		return false // too short to judge ("- See notes/x.md")
 	}
-	j, c := wordOverlap(a, b)
-	return j >= dupJaccard || (c == 1 && j >= dupContained)
+	j, c := wordOverlap(aw, bw)
+	if j < dupJaccard && !(c == 1 && j >= dupContained) {
+		return false
+	}
+	ap, bp := pointTokens(a), pointTokens(b)
+	for t := range ap {
+		if !bp[t] {
+			return false
+		}
+	}
+	for t := range bp {
+		if !ap[t] {
+			return false
+		}
+	}
+	return true
 }
 
 // entryLines are the lines of a memory file that hold entries (not headings, blank lines
@@ -160,6 +202,29 @@ func entryLines(text string) []string {
 	return out
 }
 
+// ruleLines are the entries under MEMORY.md's "## Rules" heading (the user's decisions);
+// ok is false when there's no such heading.
+func ruleLines(text string) (rules []string, ok bool) {
+	in, fenced := false, false
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced = !fenced
+		}
+		if lvl := headingLevel(t); lvl > 0 && !fenced {
+			if lvl <= 2 {
+				in = lvl == 2 && strings.EqualFold(strings.TrimSpace(t[lvl:]), "rules")
+				ok = ok || in
+			}
+			continue
+		}
+		if in && t != "" && !fenced && !strings.HasPrefix(t, "```") && !strings.HasPrefix(t, "~~~") {
+			rules = append(rules, t)
+		}
+	}
+	return rules, ok
+}
+
 // addedEntries splits next's entries into those already in cur (kept) and new ones.
 func addedEntries(cur, next string) (kept, added []string) {
 	have := map[string]int{}
@@ -178,8 +243,8 @@ func addedEntries(cur, next string) (kept, added []string) {
 }
 
 // findDuplicate: the first entry next adds to an index file that is a near-duplicate of
-// one it keeps (or of another it adds). cur is the file as it is; vecs may be nil.
-func findDuplicate(rel, cur, next string, vecs map[string][]float32) *DuplicateError {
+// one it keeps (or of another it adds). cur is the file as it is.
+func findDuplicate(rel, cur, next string) *DuplicateError {
 	kept, added := addedEntries(cur, next)
 	if len(added) == 0 {
 		return nil
@@ -193,39 +258,33 @@ func findDuplicate(rel, cur, next string, vecs map[string][]float32) *DuplicateE
 		}
 		return 0
 	}
+	rules, _ := ruleLines(cur)
+	isRule := map[string]bool{}
+	for _, r := range rules {
+		isRule[r] = true
+	}
 	type cand struct {
 		text  string
-		words map[string]bool
 		added bool
 	}
 	var seen []cand
 	for _, k := range kept {
-		seen = append(seen, cand{k, entryWords(k), false})
+		seen = append(seen, cand{k, false})
 	}
 	for _, a := range added {
-		aw := entryWords(a)
 		for _, c := range seen {
-			if !similarWords(aw, c.words) && !similarVectors(vecs, a, c.text, aw, c.words) {
+			if !similarEntries(a, c.text) {
 				continue
 			}
-			d := &DuplicateError{Path: rel, Line: -1, Existing: c.text, New: a} // -1: both are new
+			d := &DuplicateError{Path: rel, Line: -1, Existing: c.text, New: a}
 			if !c.added {
-				d.Line = max(lineOf(c.text), 1)
+				d.Line, d.Rule = max(lineOf(c.text), 1), isRule[c.text]
 			}
 			return d
 		}
-		seen = append(seen, cand{a, aw, true})
+		seen = append(seen, cand{a, true})
 	}
 	return nil
-}
-
-func similarVectors(vecs map[string][]float32, a, b string, aw, bw map[string]bool) bool {
-	va, vb := vecs[entryText(a)], vecs[entryText(b)]
-	if len(va) == 0 || len(va) != len(vb) {
-		return false
-	}
-	j, _ := wordOverlap(aw, bw)
-	return dot(va, vb) >= dupCosine && j >= dupCosineMin
 }
 
 // noteTitle is what a notes file is about: its first heading or line, and its name.
@@ -245,10 +304,11 @@ func noteTitle(rel, text string) (string, map[string]bool) {
 	return title, words
 }
 
-// findDuplicateNote: a new notes file whose title matches another note's.
+// findDuplicateNote: a new notes file whose title matches another note's (titles of at
+// least two meaningful words: "Testing" alone says too little to judge).
 func (e *Engine) findDuplicateNote(projectID, rel, content string) *DuplicateError {
 	_, words := noteTitle(rel, content)
-	if len(words) == 0 {
+	if len(words) < 2 {
 		return nil
 	}
 	files, err := e.MemoryList(projectID)
@@ -256,7 +316,7 @@ func (e *Engine) findDuplicateNote(projectID, rel, content string) *DuplicateErr
 		return nil
 	}
 	for _, f := range files {
-		if f == "MEMORY.md" || f == memRel(rel) {
+		if f == indexFile || f == memRel(rel) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(e.memoryDir(projectID), f))
@@ -264,56 +324,11 @@ func (e *Engine) findDuplicateNote(projectID, rel, content string) *DuplicateErr
 			continue
 		}
 		title, other := noteTitle(f, string(b))
-		j, _ := wordOverlap(words, other)
-		if j >= dupJaccard {
+		if j, _ := wordOverlap(words, other); len(other) >= 2 && j >= dupJaccard {
 			return &DuplicateError{Path: f, Existing: title, New: rel}
 		}
 	}
 	return nil
-}
-
-// embedEntries returns vectors for the entries (by entryText) when an embedding model is
-// set, from the cache or one short request; nil when there's no model or it's slow.
-func (e *Engine) embedEntries(entries []string) map[string][]float32 {
-	m, pv := e.embeddingModel()
-	if m == nil || len(entries) == 0 {
-		return nil
-	}
-	out := map[string][]float32{}
-	var todo []string
-	for _, l := range entries {
-		t := entryText(l)
-		if t == "" || out[t] != nil {
-			continue
-		}
-		if v, ok := e.lineVecs.Load(m.ID + "\x00" + t); ok {
-			out[t] = v.([]float32)
-		} else if len(todo) < 256 {
-			todo = append(todo, t)
-		}
-	}
-	down := "\x00down:" + m.ID // the model failed lately: words alone for a while, at once
-	if v, ok := e.lineVecs.Load(down); len(todo) > 0 && ok && time.Now().Before(v.(time.Time)) {
-		return out
-	}
-	if len(todo) > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), dupEmbedWait)
-		defer cancel()
-		vs, err := embedTexts(ctx, pv, m.Name, todo)
-		if err != nil {
-			e.lineVecs.Store(down, time.Now().Add(2*time.Minute))
-			return out // words alone
-		}
-		if e.lineVecCount.Add(int64(len(todo))) > 20000 { // a bound on what's kept: start over
-			e.lineVecs.Clear()
-			e.lineVecCount.Store(int64(len(todo)))
-		}
-		for i, t := range todo {
-			out[t] = vs[i]
-			e.lineVecs.Store(m.ID+"\x00"+t, vs[i])
-		}
-	}
-	return out
 }
 
 const indexFile = "MEMORY.md"
@@ -335,11 +350,24 @@ func forced(args map[string]any) bool {
 var memoryDeleteTool = ToolDef{"memory_delete", "Delete a notes file from project memory (not MEMORY.md). Git keeps its history.",
 	obj(map[string]any{"path": str("Path of the notes file, e.g. notes/old-topic.md"), "reason": str("Why: e.g. nothing points to it and what it says is no longer true")}, "path", "reason")}
 
-// checkMemoryWrite is the duplicate check of an agent's write: cur is the file now
-// (existed: it's there), next what it would be.
-func (e *Engine) checkMemoryWrite(projectID, rel, cur, next string, existed bool, vecs map[string][]float32) error {
-	if memRel(rel) == indexFile {
-		if d := findDuplicate(indexFile, cur, next, vecs); d != nil {
+// checkMemoryWrite checks an agent's write: cur is the file now (existed: it's there), next
+// what it would be. Nobody empties MEMORY.md; a memory tidy keeps every rule (checkTidyRules,
+// even with force); and unless force, no near-duplicates.
+func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, rel, cur, next string, existed, force bool) error {
+	index := memRel(rel) == indexFile
+	if index && strings.TrimSpace(next) == "" {
+		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project. Change its entries with memory_edit")
+	}
+	if index && t != nil {
+		if err := checkTidyRules(cur, next); err != nil {
+			return err
+		}
+	}
+	if force {
+		return nil
+	}
+	if index {
+		if d := findDuplicate(indexFile, cur, next); d != nil {
 			return d
 		}
 		return nil
@@ -348,6 +376,40 @@ func (e *Engine) checkMemoryWrite(projectID, rel, cur, next string, existed bool
 		if d := e.findDuplicateNote(projectID, rel, next); d != nil {
 			return d
 		}
+	}
+	return nil
+}
+
+// checkTidyRules is what a memory tidy may do to MEMORY.md, whatever it asks for: the
+// "## Rules" section keeps every distinct rule, word for word (only repeats of the same
+// line may go), and gains none (changing a rule is the user's, through a question); and the
+// file grows by at most a tenth (or tidyGrowth bytes, for a small one).
+func checkTidyRules(cur, next string) error {
+	was, had := ruleLines(cur)
+	now, ok := ruleLines(next)
+	if had && !ok {
+		return fmt.Errorf("Not saved: MEMORY.md must keep its \"## Rules\" heading and the user's rules under it")
+	}
+	keep := map[string]bool{}
+	for _, r := range was {
+		keep[r] = true
+	}
+	have := map[string]bool{}
+	for _, r := range now {
+		if !keep[r] {
+			return fmt.Errorf("Not saved: %q would be a new or changed line under \"## Rules\". Rules are the user's decisions: "+
+				"you may only remove exact repeats of a rule. To change one, ask the user with switchboard_ask_user (rule, update_to)", cut(r, 200))
+		}
+		have[r] = true
+	}
+	for _, r := range was {
+		if !have[r] {
+			return fmt.Errorf("Not saved: it would drop the user's rule %q. Rules stay word for word: "+
+				"to change or remove one, ask the user with switchboard_ask_user (rule, update_to)", cut(r, 200))
+		}
+	}
+	if limit := len(cur) + max(len(cur)/10, tidyGrowth); len(next) > limit {
+		return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
 	}
 	return nil
 }

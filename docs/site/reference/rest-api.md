@@ -318,6 +318,10 @@ The retention setting is `{"days": 30}`: archived chats are deleted this many da
 | `GET` | `/api/v1/projects/{id}/memory-search` | Search the project's memory (`?q=`) |
 | `GET` | `/api/v1/memory-search` | How memory is searched |
 | `PUT` | `/api/v1/memory-search` | Choose the embedding model |
+| `GET` | `/api/v1/projects/{id}/memory-tidy` | The memory tidy's settings and state |
+| `PUT` | `/api/v1/projects/{id}/memory-tidy` | Set its timetable and model |
+| `POST` | `/api/v1/projects/{id}/memory-tidy` | Start a memory tidy now |
+| `POST` | `/api/v1/projects/{id}/memory/revert` | Undo memory commits (a tidy's) |
 
 Memory files are Markdown: paths must end in `.md`. The list is an array of paths. Reading answers `{"path", "content"}`; writing takes `{"content": "..."}`.
 
@@ -326,6 +330,21 @@ Memory files are Markdown: paths must end in `.md`. The list is an array of path
 Search always uses keywords, plus an embedding model if you choose one. `GET /api/v1/memory-search` answers `{"embedding_model", "chunks", "embedded"}`. `PUT /api/v1/memory-search` takes `{"embedding_model": "<model id>"}` (or `""` for keywords only). The model is checked with a test call before it's saved; every project's memory is then embedded in the background.
 
 <!-- source: internal/api/api.go:215-283, internal/core/memsearch.go:160-171, internal/core/memsearch.go:514-560, internal/core/env.go:485-491 -->
+
+The memory tidy ([Memory hygiene](../concepts/memory-hygiene.md)): `GET .../memory-tidy`
+answers `{"schedule", "model", "last_run", "next_run", "running"}`: `schedule` is `weekly`
+(the default), `monthly` or `off`; `model` is `""` for the project's model; times are Unix
+milliseconds; `running` is the tidy's chat id while one works. `PUT` takes `{"schedule"}`,
+`{"model"}` or both (a field left out stays). `POST` starts one and answers `201` with its
+chat; it answers `400` when one is already running or the project has no usable model.
+
+`POST .../memory/revert` takes `{"commit": "<sha>"}` or `{"commits": ["<sha>", ...]}`
+(full ids, in any order). It undoes them with one new commit by the user, keeps later
+changes, and answers `{"commit": "<the new one>"}`. It answers `400` when a later change
+touched the same lines (nothing is reverted), when a commit isn't in the memory's history,
+or when memory has changes that aren't committed.
+
+<!-- source: internal/api/memtidy.go, internal/core/memtidy.go:280-327, internal/core/memtidy.go:353-415, internal/core/memtidy.go:722-810 -->
 
 ## Skills
 

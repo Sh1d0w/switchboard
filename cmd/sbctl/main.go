@@ -738,10 +738,14 @@ func render(e event, live bool) {
 	case "subagent_finished":
 		fmt.Printf("%s   %s✓ helper %s (%s) reported%s\n", who, green, s("child"), s("role"), reset)
 	case "memory_tidied":
-		fmt.Printf("%s   %s✓ memory tidied by %s: merged %v, removed %v, moved %v, %v question(s), %v change(s)%s\n",
-			who, green, s("child"), p["merged"], p["removed"], p["moved"], p["questions"], p["changes"], reset)
+		rules := ""
+		if p["rules_changed"] == true {
+			rules = ", RULES CHANGED"
+		}
+		fmt.Printf("%s   %s✓ memory tidied by %s: %v line(s) removed, %v added, notes +%v -%v ~%v, %v question(s)%s%s\n",
+			who, green, s("child"), p["removed"], p["added"], p["notes_added"], p["notes_removed"], p["notes_changed"], p["questions"], rules, reset)
 	case "memory_reverted":
-		fmt.Printf("%s   %s↶ memory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
+		fmt.Printf("%s   %smemory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
 	case "status":
 		fmt.Printf("%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
 	case "memory_write":
@@ -1140,9 +1144,15 @@ func memoryCommand(sub string, args []string) error {
 		_ = json.Unmarshal(e.Payload, &p)
 		if e.ThreadID == child {
 			render(e, true)
+			if st := fmt.Sprint(p["status"]); e.Type == "status" && (st == "error" || st == "stopped") {
+				return fmt.Errorf("the memory tidy %s: %s (see sbctl log %s)", child, st, child)
+			}
 		}
 		if e.Type == "memory_tidied" && fmt.Sprint(p["child"]) == child {
 			render(e, false)
+			if p["diff"] != nil {
+				fmt.Println(p["diff"])
+			}
 			return nil
 		}
 	}

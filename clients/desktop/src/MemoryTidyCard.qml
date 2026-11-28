@@ -106,7 +106,7 @@ Rectangle {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: card.settingsOpen
-            text: qsTr("A helper merges duplicate entries, checks facts against the repositories, moves detail into notes and asks you before touching a rule. It also runs on its own when MEMORY.md grows past 8 KB or after 20 changes (at most once a day). Every tidy can be reverted from its line in the chat.")
+            text: qsTr("A helper merges duplicate facts, checks them against the repositories and moves detail into notes. Your rules stay word for word: about one that looks outdated it asks you, and your answer is applied as you chose. Unless set to only when you ask, it also runs on its own when MEMORY.md grows past 8 KB or after 20 changes by agents (at most once a day). Every tidy can be reverted from its line in the chat.")
             color: Ui.muted
             font.pixelSize: Ui.fontSmall
             wrapMode: Text.Wrap
@@ -121,7 +121,7 @@ Rectangle {
             Select {
                 id: when
                 Layout.fillWidth: true
-                model: [qsTr("Weekly"), qsTr("Monthly"), qsTr("Only when I ask (and when memory grows)")]
+                model: [qsTr("Weekly"), qsTr("Monthly"), qsTr("Only when I ask")]
                 onActivated: card.save()
             }
             Text { textFormat: Text.PlainText; text: qsTr("Model"); color: Ui.text; font.pixelSize: Ui.fontSmall + 1 }
