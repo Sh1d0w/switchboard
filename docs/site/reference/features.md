@@ -1320,7 +1320,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 - **Acceptance:** the stage and subject follow the [client contract](client-contract.md#tidy-transcript-and-the-debug-view), also when the input JSON was clipped; `mcp_call` lines show only in the debug view unless their `policy` is `automation`.
 - **API / events / tools:** events: `tool_progress`, `tool_call`, `mcp_call`; API: `GET /mcp/servers` (slug → name).
 - **Desktop:** a chat's work row; the debug view.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a (`log` shows the step as a `switchboard_mcp_call` tool call; it doesn't print `mcp_call` lines)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log` and `watch` print each `mcp_call` line)
 
 ### MCP-011 · Activity: which chat called which tool
 
