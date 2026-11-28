@@ -51,6 +51,15 @@ type doneRequest struct {
 
 func doneKey(id string) string { return "done:" + id }
 
+// keepKey marks a chat whose Done was refused after its turn: its workspace stays (the
+// sweep and machines' clean-up leave it alone) until it's brought back or marked done again.
+func keepKey(id string) string { return "keep:" + id }
+
+// holdsWork: a chat's workspace must stay for now, even though it's archived.
+func (e *Engine) holdsWork(id string) bool {
+	return e.st.Setting(keepKey(id)) != "" || e.doneRequest(id) != nil
+}
+
 func (e *Engine) doneRequest(id string) *doneRequest {
 	var r doneRequest
 	if json.Unmarshal([]byte(e.st.Setting(doneKey(id))), &r) != nil || r.By == "" {
@@ -61,8 +70,10 @@ func (e *Engine) doneRequest(id string) *doneRequest {
 
 // clearDone forgets a chat's done mark and request (it's back at work).
 func (e *Engine) clearDone(t *store.Thread) {
-	if e.st.Setting(doneKey(t.ID)) != "" {
-		_ = e.st.SetSetting(doneKey(t.ID), "")
+	for _, k := range []string{doneKey(t.ID), keepKey(t.ID)} {
+		if e.st.Setting(k) != "" {
+			_ = e.st.SetSetting(k, "")
+		}
 	}
 	if t.DoneBy != "" {
 		_ = e.st.SetThreadField(t.ID, "done_by", "")
@@ -211,6 +222,7 @@ func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
 	if check && !req.Discard {
 		work, err := e.unsaved(ctx, t)
 		if err != nil || len(work) > 0 {
+			_ = e.st.SetSetting(keepKey(id), "1")
 			_ = e.st.SetSetting(doneKey(id), "")
 			why := "Not marked done: "
 			if err != nil {
@@ -230,6 +242,7 @@ func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
 	}
 	e.reclaim(t)
 	_ = e.st.SetSetting(doneKey(id), "")
+	_ = e.st.SetSetting(keepKey(id), "")
 	_ = e.st.SetThreadField(id, "done_by", req.By)
 	t.DoneBy = req.By
 	if !working(t) {
@@ -302,8 +315,9 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 }
 
 // unsaved lists what a chat's workspace holds that its published branch doesn't: changed
-// and untracked files, commits that aren't on Switchboard's copy of its branch (so a
-// failed publish, here or from a machine, counts), other local branches' commits, stashes.
+// and untracked files, a checked-out commit that isn't the tip of Switchboard's copy of
+// its branch (the runner publishes HEAD after every turn and before mark_done, so this is
+// a failed publish, here or from a machine), other local branches' commits, stashes.
 func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, error) {
 	check := e.checkWorkspace
 	if check == nil {
@@ -321,10 +335,10 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 			tip = ReadRefs(e.mirrorPath(t.ProjectID, r.Repo))["refs/heads/"+t.Branch]
 		}
 		switch {
-		case r.Head == "":
-		case tip == "" && r.Unpushed > 0:
-			why = append(why, fmt.Sprintf("%d commit(s) not published", r.Unpushed))
-		case tip != "" && tip != r.Head:
+		case r.Head == "" || r.Head == tip:
+		case tip == "":
+			why = append(why, fmt.Sprintf("commit %s isn't published (Switchboard has no copy of %s)", short(r.Head), t.Branch))
+		default:
 			why = append(why, fmt.Sprintf("commit %s isn't published (Switchboard's copy of %s is at %s)", short(r.Head), t.Branch, short(tip)))
 		}
 		if r.Others > 0 {
@@ -387,12 +401,11 @@ type workspaceCheck func(context.Context, *store.Thread) ([]RepoStatus, error)
 
 // RepoStatus is one repository of a workspace, as git there sees it.
 type RepoStatus struct {
-	Repo     string   `json:"repo"`
-	Head     string   `json:"head"`     // the checked-out commit ("" before the first)
-	Unpushed int      `json:"unpushed"` // commits in HEAD on no remote branch
-	Others   int      `json:"others"`   // commits on other local branches on no remote branch, nor in HEAD
-	Stashes  int      `json:"stashes"`
-	Files    []string `json:"files"` // changed and untracked (not ignored) files, as git status shows them
+	Repo    string   `json:"repo"`
+	Head    string   `json:"head"`   // the checked-out commit ("" before the first)
+	Others  int      `json:"others"` // commits on other local branches on no remote branch, nor in HEAD
+	Stashes int      `json:"stashes"`
+	Files   []string `json:"files"` // changed and untracked (not ignored) files, as git status shows them
 }
 
 // WorkspaceStatus reads every repository in a workspace (work) with git in a throwaway
@@ -415,8 +428,8 @@ func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work strin
 	return parseWorkspace(out, sep)
 }
 
-// Per repository: a separator line with its name, then HEAD, the unpushed counts, the
-// number of stashes, and git status. Any failure fails the whole check.
+// Per repository: a separator line with its name, then HEAD, the commits of other local
+// branches that are on no remote branch, the number of stashes, and git status. Any failure fails the whole check.
 const workspaceScript = `set -e
 sep="$1"
 G="git -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c core.untrackedCache=false -c protocol.allow=never -c safe.directory=*"
@@ -426,11 +439,9 @@ for d in /w/*/; do
   echo "$sep $(basename "$d")"
   if h=$($G rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
     echo "$h"
-    $G rev-list --count HEAD --not --remotes
     $G rev-list --count --branches --not --remotes HEAD
   else
     echo
-    echo 0
     $G rev-list --count --branches --not --remotes
   fi
   $G stash list > /tmp/stash
@@ -451,18 +462,17 @@ func parseWorkspace(out, sep string) ([]RepoStatus, error) {
 		if cur == nil {
 			return nil
 		}
-		if len(cur) < 5 {
+		if len(cur) < 4 {
 			return fmt.Errorf("couldn't read the workspace")
 		}
 		r := RepoStatus{Repo: cur[0], Head: strings.TrimSpace(cur[1]), Files: []string{}}
-		var err1, err2, err3 error
-		r.Unpushed, err1 = strconv.Atoi(strings.TrimSpace(cur[2]))
-		r.Others, err2 = strconv.Atoi(strings.TrimSpace(cur[3]))
-		r.Stashes, err3 = strconv.Atoi(strings.TrimSpace(cur[4]))
-		if err := errors.Join(err1, err2, err3); err != nil || (r.Head != "" && !ValidSHA(r.Head)) {
+		var err1, err2 error
+		r.Others, err1 = strconv.Atoi(strings.TrimSpace(cur[2]))
+		r.Stashes, err2 = strconv.Atoi(strings.TrimSpace(cur[3]))
+		if err := errors.Join(err1, err2); err != nil || (r.Head != "" && !ValidSHA(r.Head)) {
 			return fmt.Errorf("couldn't read the workspace")
 		}
-		for _, f := range cur[5:] {
+		for _, f := range cur[4:] {
 			if f = strings.TrimSpace(f); f != "" {
 				r.Files = append(r.Files, strings.ToValidUTF8(f, "�"))
 			}
