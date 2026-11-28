@@ -113,6 +113,11 @@ merge their branches, run the tests.”*
 Click the model chip (or Ctrl+K), pick another model. A “Switched model” line appears; the
 next answer continues with the conversation's context.
 
+**Fallback.** In the project's settings, set *When its provider keeps limiting requests* to
+another model. When the chat's provider asks it to wait a minute or more, or limits it three
+times in two minutes, the chat shows “Rate limited: switched model A → B” and carries on with
+the task on B (verified with a stand-in provider that always answers 429).
+
 ## 7c. Context and compaction
 
 - The chat header shows a gauge: context used / the model's context size, and the last

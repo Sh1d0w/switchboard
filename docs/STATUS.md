@@ -128,6 +128,13 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
   drive them unchanged once that is decided.
 
+## Model fallback
+
+- A project can name a fallback model. A chat whose provider keeps limiting it (a
+  Retry-After of a minute or more, or a third 429/529 in two minutes) switches to it with the
+  usual hand-off brief and a note to continue its task; one switch per chat, never back on
+  its own. Without a fallback, OpenCode keeps retrying and the chat shows the limit.
+
 ## Machines (a pool to run chats on)
 
 - The control plane's computer is one machine ("This machine"); others join with
@@ -158,7 +165,7 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
 - Remote machines are Linux x86-64 only (no macOS chats yet). They are verified against a
   simulated second machine on the same computer (`SMOKE_MACHINE=1 scripts/smoke.sh`: every
   check passes with all chats placed there), not yet across two real hosts on a tailnet.
-- Subscription engines (Claude Code, Codex sign-in), automatic model fallback on rate limits,
+- Subscription engines (Claude Code, Codex sign-in),
   Android.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a

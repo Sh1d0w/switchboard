@@ -45,6 +45,7 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project list | show <id>
   sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
                          [--network M] [--allow LIST] [--repo name=url]... [--machine-label L]...
+                         [--fallback-model ID]   (switch to it when the provider keeps rate limiting)
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
@@ -461,6 +462,7 @@ func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *str
 	fs.Var(env, "env", "")
 	fs.Var(repos, "repo", "")
 	fs.Var(&multi{}, "machine-label", "")
+	fs.String("fallback-model", "", "")
 	return
 }
 
@@ -491,6 +493,9 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 	}
 	if set["network"] {
 		body["network"] = *network
+	}
+	if set["fallback-model"] {
+		body["fallback_model"] = fs.Lookup("fallback-model").Value.String()
 	}
 	if set["machine-label"] {
 		body["machine_labels"] = []string(*fs.Lookup("machine-label").Value.(*multi))
