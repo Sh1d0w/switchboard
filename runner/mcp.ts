@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl } from "./ctl.ts";
-import { publishBranches } from "./git.ts";
+import { publishBranches, uncommitted } from "./git.ts";
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -43,6 +43,15 @@ async function handle(msg: any) {
         const name: string = params?.name;
         const args: Record<string, unknown> = { ...(params?.arguments ?? {}) };
         // Helpers start from, pushes/PRs carry, and a report points to our latest commits.
+        if (name === "report") {
+          // the parent merges what's committed: work left uncommitted would be lost to it
+          const dirty = await uncommitted();
+          if (dirty.length)
+            return reply(id, {
+              content: [{ type: "text", text: `Error: uncommitted changes in ${dirty.join(", ")}. Commit them first (your parent merges your branch), then report.` }],
+              isError: true,
+            });
+        }
         if (["spawn_agent", "push_branch", "open_pull_request", "report"].includes(name)) await publishBranches();
         if (name === "attach") {
           try {

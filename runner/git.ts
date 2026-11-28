@@ -76,6 +76,20 @@ export async function fetchUpstream(): Promise<void> {
   }
 }
 
+// The repositories with changes to tracked files not yet committed (untracked files, often
+// build output, don't count).
+export async function uncommitted(): Promise<string[]> {
+  const dirty: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    try {
+      if ((await git(["status", "--porcelain", "--untracked-files=no"], dir)) !== "") dirty.push(r.name);
+    } catch {}
+  }
+  return dirty;
+}
+
 // Push the chat's committed work to its branch on the mirror, so other chats and
 // helpers can fetch it. Uncommitted changes stay private to the chat.
 export async function publishBranches(): Promise<void> {
