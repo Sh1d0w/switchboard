@@ -51,6 +51,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
     // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
+    // Debug view: every tool call and thought in its own row (off: folded into progress rows).
+    Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
+    // Bumped when any helper's progress changes; bind as (backend.helperRev, backend.helper(id)).
+    Q_PROPERTY(int helperRev READ helperRev NOTIFY helpersChanged)
     // Why the project's main chat can't open (e.g. no default model), or empty.
     Q_PROPERTY(QString mainError READ mainError NOTIFY mainErrorChanged)
     Q_PROPERTY(ChatModel *chat READ chat CONSTANT)
@@ -78,6 +82,9 @@ public:
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
     QString activity() const { return m_activity; }
+    bool showDetails() const { return m_showDetails; }
+    void setShowDetails(bool on);
+    int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
     QUrl origin() const { return QUrl(m_base); }
@@ -156,6 +163,11 @@ public:
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // A chat's live progress: {state, title, done, total, current, stage, subject}.
+    Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
+    // The open chat's helpers for the current request as plan items ({content, status}),
+    // for when it wrote no todo list.
+    Q_INVOKABLE QVariantList teamPlan() const;
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
@@ -189,6 +201,8 @@ signals:
     void buildLogChanged();
     void connectionsChanged();
     void activityChanged();
+    void showDetailsChanged();
+    void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);
 
@@ -246,6 +260,14 @@ private:
     QHash<QString, QString> m_archiveQuery;
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
+    bool m_showDetails = false;
+    // Every chat's latest todos and step, so a helper's card shows its progress live.
+    QHash<QString, QVariantList> m_todosOf;
+    QHash<QString, QPair<QString, QString>> m_stageOf; // thread -> (stage, subject)
+    int m_helperRev = 0;
+    QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
+    void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }
+    void loadHelperTodos(const QString &parentId);
     QString m_buildLog;
     QTimer m_buildLogTimer;
     ChatModel m_chat;
