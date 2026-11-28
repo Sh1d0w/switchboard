@@ -39,7 +39,8 @@ inspect() {
 }
 
 # log_has <chat> <pattern>: the transcript of a chat matches the pattern.
-log_has() { "$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep -qiE "$2"; }
+# (capture first: with pipefail, grep -q exiting early would SIGPIPE the writer and fail)
+log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'); grep -qiE "$2" <<<"$out"; }
 
 ( cd "$ROOT" && go build -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
 "$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" -repo "$ROOT" >"$WORK/daemon.log" 2>&1 &
@@ -87,7 +88,7 @@ O=$(head -1 "$WORK/orch.log")
 "$SB" chats "$PROJ" >"$WORK/tree.txt"
 HELPERS=$(grep -c "^  t" "$WORK/tree.txt" || true)
 [ "$HELPERS" -ge 2 ] && ok "orchestrator started $HELPERS helpers" || bad "helpers started" "$(cat "$WORK/tree.txt")"
-log_has "$O" "report from|reported|\[report\]" && ok "helpers reported back to the orchestrator" || bad "helper reports"
+log_has "$O" "\[report\]|helper .* reported" && ok "helpers reported back to the orchestrator" || bad "helper reports"
 inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && git checkout -q sb/$O && grep -q 'func Mul' *.go && grep -q 'func Div' *.go && go test ./... 2>&1" >"$WORK/test2.log" 2>&1 \
   && ok "merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
 "$SB" artifacts "$PROJ" | grep -q "ar_" && ok "plan artifact created" || bad "artifact created"
