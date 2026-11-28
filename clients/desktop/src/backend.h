@@ -229,6 +229,8 @@ public:
     // Opens the Automations popup on one (or on the list, for ""); from chats, the inbox,
     // the sidebar and project settings.
     Q_INVOKABLE void openAutomation(const QString &id) { emit automationRequested(id, {}); }
+    // the Automations popup on one project's list
+    Q_INVOKABLE void openAutomationsFor(const QString &projectId) { emit automationRequested({}, {{"project_id", projectId}}); }
     // "Review in editor" on an agent's proposal: the popup opens it as an unsaved draft.
     Q_INVOKABLE void reviewAutomation(const QVariantMap &approval) { emit automationRequested(approval.value("automation_id").toString(), approval); }
     // What a toast says for an `automation` event whose notify is set ("" for none).
@@ -237,6 +239,8 @@ public:
     void applyAutomation(const QVariantMap &payload);
     // Generic call for dialogs: callback(error, data).
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
+    Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
 
 signals:
     void connectedChanged();

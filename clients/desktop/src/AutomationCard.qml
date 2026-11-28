@@ -18,6 +18,9 @@ Rectangle {
     readonly property var changed: meta.changed || []
     readonly property string zone: p.tz || meta.tz || backend.serverTz
     readonly property string outcome: meta.outcome || ""
+    // what its runs may do on their own (the user's toggles; an edit keeps the current ones)
+    readonly property bool canPush: !!(p.allow_push || p.allow_pr || (before && (before.allow_push || before.allow_pr)))
+    readonly property bool canPR: !!(p.allow_pr || (before && before.allow_pr))
     implicitHeight: col.implicitHeight + 28
     radius: Math.max(Ui.radius, 12)
     color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, pending ? 0.08 : 0.03)
@@ -108,6 +111,12 @@ Rectangle {
             Chip { icon: card.p.mode === "chat" ? "message-square" : "users"; text: card.modeText(card.p); implicitHeight: 22 }
             Chip { icon: "bell"; text: card.notifyText(card.p); implicitHeight: 22 }
             Chip { icon: "archive"; text: card.afterText(card.p); implicitHeight: 22 }
+            Chip { // a new one: whether it starts on
+                visible: !card.editing
+                icon: card.p.enabled === false ? "pause" : "play"
+                text: card.p.enabled === false ? qsTr("created paused") : qsTr("starts on")
+                implicitHeight: 22
+            }
         }
 
         // an edit: what changes, old → new
@@ -170,9 +179,10 @@ Rectangle {
         Rectangle {
             id: box
             Layout.fillWidth: true
-            readonly property real full: taskText.implicitHeight + 20
+            readonly property real textHeight: taskText.implicitHeight + 20
             readonly property real folded: 8 * 18 + 20
-            readonly property bool long: full > folded
+            readonly property bool long: textHeight > folded
+            readonly property real full: textHeight + (long ? 36 : 0) // (room for the Fold pill)
             implicitHeight: card.expanded || !long ? full : folded
             radius: Math.max(Ui.smallRadius, 8)
             color: Ui.sidebar
@@ -237,9 +247,34 @@ Rectangle {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: qsTr("It will run on its own, without you present. Push and pull requests stay off; only you can turn them on.")
+                text: card.canPush ? qsTr("It will run on its own, without you present.")
+                    : qsTr("It will run on its own, without you present. Its runs can't push or open pull requests; only you can allow that.")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
+            }
+        }
+        Rectangle { // its runs may publish: the new instructions will too
+            visible: card.canPush
+            Layout.fillWidth: true
+            implicitHeight: pushRow.implicitHeight + 14
+            radius: Math.max(Ui.smallRadius, 8)
+            color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
+            border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.35)
+            RowLayout {
+                id: pushRow
+                x: 10; y: 7
+                width: parent.width - 20
+                spacing: 7
+                Icon { name: "triangle-alert"; size: 14; color: Ui.bad }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: card.canPR ? qsTr("This automation can push its branch and open pull requests: the new instructions will run with that.")
+                        : qsTr("This automation can push its branch: the new instructions will run with that.")
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontSmall + 1
+                }
             }
         }
         RowLayout {

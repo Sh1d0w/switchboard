@@ -35,13 +35,14 @@ Sheet {
                         text: (backend.threads, modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
                         color: Ui.link; font.pixelSize: Ui.fontSmall + 1
-                        TapHandler { onTapped: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() } }
+                        TapHandler { onTapped: dlg.openItem(modelData, col.req) }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
                 readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" ? JSON.parse(modelData.body) : null
                 // an automation: an agent's proposal to approve, or one that couldn't start
-                readonly property bool auto: !!req && (req.action === "automation_save" || req.action === "automation_failed")
+                readonly property bool auto: !!req && (req.action === "automation_save" || req.action === "automation_failed" || req.action === "automations_paused")
+                readonly property bool notice: auto && req.action !== "automation_save"
                 Text {
                     Layout.fillWidth: true
                     visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto // a question's text is in its card
@@ -72,6 +73,7 @@ Sheet {
                     font.pixelSize: Ui.fontBody
                     text: !col.auto ? "" : col.req.action === "automation_save"
                         ? (col.req.op === "edit" ? qsTr("Approve changes to the automation: %1") : qsTr("Approve automation: %1")).arg(col.req.name || "")
+                        : col.req.action === "automations_paused" ? qsTr("Automations paused after a restore")
                         : qsTr("Automation couldn't start: %1").arg(col.req.name || "")
                 }
                 Text {
@@ -92,12 +94,12 @@ Sheet {
                         onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
                     }
                     PrimaryButton {
-                        visible: col.auto && col.req.action === "automation_failed"
-                        text: qsTr("Open automation")
-                        onClicked: { dlg.close(); backend.openAutomation(col.req.automation_id || "") }
+                        visible: col.notice
+                        text: col.auto && col.req.action === "automations_paused" ? qsTr("Open Automations") : qsTr("Open automation")
+                        onClicked: dlg.openItem(modelData, col.req)
                     }
                     PrimaryButton {
-                        visible: col.auto && col.req.action === "automation_failed"
+                        visible: col.notice
                         text: qsTr("Dismiss")
                         quiet: true
                         onClicked: backend.answer(modelData.id, "dismiss")
@@ -125,6 +127,18 @@ Sheet {
                 }
             }
         }
+    }
+    // an item's place: an automation notice opens Automations (on that automation, or on its
+    // project's list); anything else, its chat
+    function openItem(item, req) {
+        dlg.close()
+        if (item.kind === "automation" && req) {
+            if (req.action === "automations_paused") backend.openAutomationsFor(item.project_id)
+            else backend.openAutomation(req.automation_id || "")
+            return
+        }
+        backend.selectProject(item.project_id)
+        backend.selectThread(item.thread_id)
     }
     footer: [ Item { Layout.fillWidth: true }, PrimaryButton { text: qsTr("Close"); quiet: true; onClicked: dlg.close() } ]
 }

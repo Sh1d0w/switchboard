@@ -35,20 +35,7 @@ Item {
         function onAutomationEvent(id, action) { if (id === runs.automationId && runs.active) soon.restart() }
     }
 
-    function statusText(r) {
-        const took = r.ended && r.started ? schedule.duration(r.ended - r.started) : ""
-        switch (r.status) {
-        case "starting": return qsTr("Starting")
-        case "running": return qsTr("Running")
-        case "done": return took ? qsTr("Finished · %1").arg(took) : qsTr("Finished")
-        case "needs_you": return r.answered ? qsTr("Needed you · answered") : qsTr("Needs you")
-        case "error": return r.error ? qsTr("Failed: %1").arg(r.error) : qsTr("Failed")
-        case "stopped": return qsTr("Stopped")
-        case "skipped": return qsTr("Skipped: the previous run was still going")
-        case "start_failed": return (r.attempts > 1 ? qsTr("Couldn't start: %1 (tried %2×)").arg(r.error).arg(r.attempts) : qsTr("Couldn't start: %1").arg(r.error))
-        }
-        return r.status
-    }
+    function statusText(r) { return schedule.runText(r) }
     function tone(r) {
         return r.status === "done" ? Ui.ok : r.status === "error" || r.status === "stopped" ? Ui.bad
              : r.status === "start_failed" || r.status === "needs_you" ? Ui.warn : r.status === "skipped" ? Ui.muted : Ui.accent

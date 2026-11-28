@@ -250,12 +250,46 @@ QString Schedule::duration(qint64 ms) const {
     return mins % 60 ? tr("%1 h %2 min").arg(mins / 60).arg(mins % 60) : tr("%1 h").arg(mins / 60);
 }
 
+QString Schedule::runText(const QVariantMap &r) const {
+    const QString st = r.value("status").toString(), err = r.value("error").toString();
+    const qint64 started = r.value("started").toLongLong(), ended = r.value("ended").toLongLong();
+    const QString took = ended > 0 && started > 0 ? duration(ended - started) : QString();
+    if (st == "starting")
+        return tr("Starting");
+    if (st == "running")
+        return tr("Running");
+    if (st == "done")
+        return took.isEmpty() ? tr("Finished") : tr("Finished · %1").arg(took);
+    if (st == "needs_you")
+        return r.value("answered").toBool() ? tr("Needed you · answered") : tr("Needs you");
+    if (st == "error")
+        return err.isEmpty() ? tr("Failed") : tr("Failed: %1").arg(err);
+    if (st == "stopped")
+        return err.isEmpty() ? tr("Stopped") : tr("Stopped: %1").arg(err);
+    if (st == "skipped") {
+        const int n = r.value("repeats").toInt();
+        return n > 1 ? tr("Skipped ×%1: the previous run was still going").arg(n) : tr("Skipped: the previous run was still going");
+    }
+    if (st == "start_failed") {
+        const int n = r.value("attempts").toInt();
+        return n > 1 ? tr("Couldn't start: %1 (tried %2×)").arg(err).arg(n) : tr("Couldn't start: %1").arg(err);
+    }
+    return st;
+}
+
 QString Schedule::when(qint64 ms, const QString &tz, bool timeOnly) const {
     const QDateTime at = QDateTime::fromMSecsSinceEpoch(ms, zone(tz));
     const QString time = timeText(at.time().hour(), at.time().minute());
     if (timeOnly)
         return time;
     const QLocale loc;
+    if (at.date().year() != QDateTime::currentDateTime(zone(tz)).date().year()) // (another year: say which)
+        return tr("%1 %2 %3 %4 %5", "weekday, day, month, year, time")
+            .arg(loc.dayName(at.date().dayOfWeek(), QLocale::ShortFormat))
+            .arg(at.date().day())
+            .arg(loc.monthName(at.date().month(), QLocale::ShortFormat))
+            .arg(at.date().year())
+            .arg(time);
     return tr("%1 %2 %3 %4", "weekday, day, month, time")
         .arg(loc.dayName(at.date().dayOfWeek(), QLocale::ShortFormat))
         .arg(at.date().day())

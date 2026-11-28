@@ -31,6 +31,8 @@ Popup {
     property var base: null            // what the draft started from
     property string resolves: ""       // an agent's proposal this draft answers (Review in editor)
     property string saveError: ""
+    property int baseRev: -1           // the revision the draft started from (sent as if_rev)
+    property bool conflict: false      // the save found it changed elsewhere: reload or overwrite
     property bool saving: false
     property bool escArmed: false      // Esc once more discards and closes
     readonly property Item editorPane: editor // (for the screenshot harness)
@@ -63,7 +65,7 @@ Popup {
         const d = Object.assign({}, draft)
         d[k] = v
         draft = d
-        saveError = ""
+        if (!conflict) saveError = ""
         escArmed = false
     }
     function setSchedule(cron, onceAt, tz) {
@@ -96,16 +98,20 @@ Popup {
 
     // ---- selection, never losing a draft ----
     function nudge() { saveBar.nudge() }
+    // the list's highlight back on what the editor holds (after a refused move)
+    function keepCurrent() { list.currentIndex = isNew ? -1 : rowOf(selectedId) }
     function select(id) {
         if (id === selectedId && !isNew) return true
-        if (dirty) { nudge(); return false }
+        if (dirty) { nudge(); keepCurrent(); return false }
         const a = backend.automation(id)
-        if (!a.id) return false
+        if (!a.id) { keepCurrent(); return false }
         isNew = false
         resolves = ""
         selectedId = id
         base = editable(a)
         draft = editable(a)
+        baseRev = a.rev || 0
+        conflict = false
         saveError = ""
         Qt.callLater(editor.load)
         const i = rowOf(id)
@@ -120,20 +126,34 @@ Popup {
         resolves = ""
         base = null
         draft = fromDraft || template(pid)
+        baseRev = -1
+        conflict = false
         saveError = ""
         list.currentIndex = -1
         Qt.callLater(() => { editor.load(); editor.focusName() })
         return true
     }
-    function discard() {
+    function discard() { // (also Reload after a conflict: the version there is now)
         saveError = ""
+        conflict = false
         escArmed = false
         resolves = ""
         if (isNew) { isNew = false; draft = null; base = null; selectedId = ""; return }
         const a = backend.automation(selectedId)
         base = a.id ? editable(a) : null
         draft = a.id ? editable(a) : null
+        baseRev = a.id ? (a.rev || 0) : -1
         Qt.callLater(editor.load)
+    }
+    // Overwrite after a conflict: this draft, whole, over the version there is now
+    function overwrite() {
+        const a = backend.automation(selectedId)
+        if (!a.id) { conflict = false; saveError = qsTr("It was deleted meanwhile"); return }
+        base = editable(a)
+        baseRev = a.rev || 0
+        conflict = false
+        saveError = ""
+        if (dirty) save()
     }
     function duplicate() {
         if (!draft) return
@@ -158,15 +178,23 @@ Popup {
             b = body(draft)
             b.enabled = draft.enabled
         } else { // only what changed, against the version it started from
-            b = { if_rev: backend.automation(selectedId).rev || 0 }
+            b = { if_rev: baseRev }
             const full = body(draft), was = body(base)
             for (const f of fields) if (JSON.stringify(full[f]) !== JSON.stringify(was[f])) b[f] = full[f]
             if (b.once_at !== undefined || b.cron !== undefined) { b.cron = full.cron; b.once_at = full.once_at; b.tz = full.tz }
+            // a one-off that already ran, given a new time: it runs again
+            if (b.once_at !== undefined && base.once_at > 0 && base.once_at <= Date.now() && full.once_at > Date.now()) b.enabled = true
         }
         if (resolves !== "") b.resolves = resolves
         const creating = isNew
-        backend.request(creating ? "POST" : "PATCH", creating ? "/automations" : "/automations/" + selectedId, b, (err, a) => {
+        backend.requestStatus(creating ? "POST" : "PATCH", creating ? "/automations" : "/automations/" + selectedId, b, (status, err, a) => {
             br.saving = false
+            if (status === 409) { // someone (or an agent's approved proposal) changed it since
+                br.conflict = true
+                br.saveError = qsTr("Changed elsewhere since you opened it: reload or overwrite")
+                br.nudge()
+                return
+            }
             if (err) {
                 br.saveError = err
                 return
@@ -176,6 +204,8 @@ Popup {
             br.selectedId = a.id
             br.base = br.editable(a)
             br.draft = br.editable(a)
+            br.baseRev = a.rev || 0
+            br.conflict = false
             br.escArmed = false
             backend.loadAutomations() // (the event brings it too)
             Qt.callLater(() => { const i = br.rowOf(a.id); if (i >= 0) list.currentIndex = i })
@@ -200,6 +230,7 @@ Popup {
     }
     function openChat(threadId) {
         if (!threadId) return
+        if (dirty) { nudge(); return } // (leaving closes the popup: never with a draft)
         backend.selectThread(threadId)
         close()
     }
@@ -216,6 +247,7 @@ Popup {
         if (approval && approval.proposal) {
             const p = Object.assign({}, approval.proposal)
             if (!p.project_id) p.project_id = approval.project_id || backend.projectId
+            if (dirty) { nudge(); return } // (a draft of the user's own is never replaced)
             if (approval.op === "edit" && id) {
                 const a = backend.automation(id)
                 if (a.id && projectFilter !== "" && projectFilter !== a.project_id) projectFilter = a.project_id
@@ -234,7 +266,8 @@ Popup {
             const a = backend.automation(id)
             if (a.id && projectFilter !== "" && projectFilter !== a.project_id) projectFilter = a.project_id
             Qt.callLater(() => br.select(id))
-        }
+        } else if (approval && approval.project_id && !dirty) // one project's list
+            Qt.callLater(() => br.projectFilter = approval.project_id)
     }
     onAboutToShow: {
         now = Date.now()
@@ -315,8 +348,10 @@ Popup {
             if (!br.dirty && br.keyOf(br.editable(a)) !== br.keyOf(br.base)) { // changed elsewhere, nothing to lose
                 br.base = br.editable(a)
                 br.draft = br.editable(a)
+                br.baseRev = a.rev || 0
                 Qt.callLater(editor.load)
-            }
+            } else if (br.keyOf(br.editable(a)) === br.keyOf(br.base)) // only switched on or off: the draft still fits
+                br.baseRev = a.rev || 0
         }
         function onAutomationRequested(id, approval) { br.openOn(id, approval) }
     }
@@ -505,7 +540,11 @@ Popup {
                         Keys.onDownPressed: br.step(1)
                         Keys.onSpacePressed: br.toggleRow(currentIndex)
                         // Delete arms it (the menu opens on "Delete it and its run history?"); Delete again confirms
-                        Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedId !== "" && !br.isNew) editor.delArmed ? editor.confirmDelete() : editor.armDelete() }
+                        Keys.onDeletePressed: (e) => {
+                            if (e.isAutoRepeat || br.selectedId === "" || br.isNew) return
+                            if (br.dirty) { br.nudge(); return } // (save or discard the draft first)
+                            editor.delArmed ? editor.confirmDelete() : editor.armDelete()
+                        }
                         Keys.onReturnPressed: if (currentIndex >= 0) br.select(rows.get(currentIndex).aid)
                         add: Transition {
                             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }
@@ -650,8 +689,12 @@ Popup {
                                 font.pixelSize: Ui.fontBody
                             }
                             KeyCap { text: "Ctrl+S"; visible: br.canSave && br.saveError === "" && !br.escArmed }
-                            PrimaryButton { text: qsTr("Discard"); quiet: true; onClicked: br.discard() }
-                            PrimaryButton { text: br.isNew ? qsTr("Create") : qsTr("Save"); enabled: br.canSave; busy: br.saving; onClicked: br.save() }
+                            PrimaryButton { text: br.conflict ? qsTr("Reload") : qsTr("Discard"); quiet: true; onClicked: br.discard() }
+                            PrimaryButton {
+                                text: br.conflict ? qsTr("Overwrite") : br.isNew ? qsTr("Create") : qsTr("Save")
+                                enabled: br.canSave; busy: br.saving
+                                onClicked: br.conflict ? br.overwrite() : br.save()
+                            }
                         }
                         SequentialAnimation {
                             id: shake
@@ -670,6 +713,7 @@ Popup {
     function step(d) {
         if (rows.count === 0) return
         const i = Math.max(0, Math.min(rows.count - 1, (list.currentIndex < 0 ? (d > 0 ? -1 : rows.count) : list.currentIndex) + d))
+        if (dirty && rows.get(i).aid !== selectedId) { nudge(); keepCurrent(); return } // (never off a draft)
         list.currentIndex = i
         list.positionViewAtIndex(i, ListView.Contain)
         select(rows.get(i).aid)

@@ -429,6 +429,15 @@ void Backend::request(const QString &method, const QString &path, const QVariant
     });
 }
 
+void Backend::requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus(method, path, body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (!fn.isCallable() || !m_engine)
+            return;
+        fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+    });
+}
+
 // ---------- the server's version, and updating it ----------
 
 static int buildNumber(const QString &v) {
