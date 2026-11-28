@@ -157,6 +157,36 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 
+	// Messages that arrived during the turn, for the agent's plugin to hand over after a tool
+	// call (so a busy agent hears from the user or other agents without waiting to finish).
+	mux.HandleFunc("POST /interject", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		rt.mu.Lock()
+		busy := rt.busy
+		rt.mu.Unlock()
+		if !busy { // between turns, messages start the next turn as usual
+			writeJSON(w, 200, map[string]string{"text": ""})
+			return
+		}
+		mails, err := e.st.InterjectMail(t.ID, 20)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		if len(mails) > 0 {
+			ids := make([]int64, len(mails))
+			for i, m := range mails {
+				ids[i] = m.ID
+			}
+			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids}, true)
+		}
+		writeJSON(w, 200, map[string]string{"text": e.interjection(mails)})
+	})
+
 	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
 		t, err := thread()
 		if err != nil {
@@ -208,6 +238,16 @@ var runnerEventTypes = map[string]bool{
 	"run_started": true, "run_finished": true, "assistant_delta": true, "assistant_text": true,
 	"reasoning_delta": true, "reasoning": true, "tool_progress": true, "tool_call": true,
 	"todo_update": true, "session": true, "start_hook": true, "error": true, "runner": true,
+}
+
+// interjection: what a chat's messages look like when they arrive in the middle of its turn
+// (appended to a tool's result by the agent's plugin, runner/opencode-plugin.ts)
+func (e *Engine) interjection(mails []store.Mail) string {
+	if len(mails) == 0 {
+		return ""
+	}
+	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails) + "\n</messages-while-you-work>\n" +
+		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it (switchboard_send_message to an agent) before carrying on."
 }
 
 func (e *Engine) formatMail(mails []store.Mail) string {

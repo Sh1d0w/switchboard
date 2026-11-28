@@ -35,11 +35,12 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 var allTools = []ToolDef{
 	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the helper's id. Afterwards call wait_for_messages to receive its report.",
 		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional model id; defaults to yours")}, "role", "task")},
-	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling).",
+	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling). It reaches a busy agent after its current step, so you can steer helpers mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
 	{"list_agents", "List the agents in this project with their role, status and model.", obj(map[string]any{})},
+	{"team_status", "What your helpers are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"report", "Final action of a helper: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues")}, "result")},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
@@ -161,6 +162,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				return "Interrupted.", nil
 			}
 		}
+
+	case "team_status":
+		return e.teamStatus(t)
 
 	case "list_agents":
 		threads, err := e.st.Threads(t.ProjectID)

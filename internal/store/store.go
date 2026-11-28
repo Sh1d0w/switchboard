@@ -1124,6 +1124,44 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 }
 
 // RequeueMail returns in-flight messages to pending (the runner restarted or died).
+// InterjectMail takes the messages waiting for a chat in the middle of its turn: they're
+// delivered now (handed over with a tool's result). Permission one of them gives is added to
+// the turn's, not put in its place.
+func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	if err != nil {
+		return nil, err
+	}
+	var out []Mail
+	var push, pr bool
+	for rows.Next() {
+		var m Mail
+		var p, r int
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		push, pr = push || p == 1, pr || r == 1
+		out = append(out, m)
+	}
+	rows.Close()
+	for _, m := range out {
+		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), m.ID); err != nil {
+			return nil, err
+		}
+	}
+	if push || pr {
+		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)
+			ON CONFLICT(thread_id) DO UPDATE SET push=MAX(push,excluded.push), pr=MAX(pr,excluded.pr), active=1, created=excluded.created`,
+			threadID, b2i(push), b2i(pr), now()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) RequeueMail(threadID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
