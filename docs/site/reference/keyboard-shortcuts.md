@@ -1,0 +1,97 @@
+---
+title: Keyboard shortcuts
+description: Every keyboard shortcut in the desktop app.
+sidebar_position: 1
+tags: [reference, app, keyboard]
+---
+
+# Keyboard shortcuts
+
+Press **F1** (or **Ctrl+/**) in the app to see the main shortcuts. This page lists all of
+them, including the ones that work only in a panel or dialog.
+
+![The keyboard help overlay (F1)](../assets/keyboard-help.png)
+
+<!-- The screenshot predates the Ctrl+Shift+F, "/" and Ctrl+Shift+K rows; the tables below follow the code. -->
+<!-- screenshot needed: the F1 help overlay as it is now, with the skills rows -->
+
+## Everywhere
+
+| Keys | Action |
+|---|---|
+| **F1** or **Ctrl+/** | Show or hide the keyboard help |
+| **Ctrl+K** | Switch the open chat's model |
+| **Ctrl+N** | New project |
+| **Ctrl+,** | Project settings (when a project is open) |
+| **Ctrl+Shift+S** | Settings (models, Git connections, usage, server, machines, chat) |
+| **Ctrl+.** | Stop this chat |
+| **Ctrl+Shift+.** | Stop this chat and all its helpers (bound as `Ctrl+Shift+>`: the same keys on a US layout) |
+| **Ctrl+I** | Needs you: approvals and questions waiting for you |
+| **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
+| **Ctrl+B** | Show or hide the side panel |
+| **Ctrl+Shift+D** | Side panel: Changes on the chat's branch |
+| **Ctrl+Shift+A** | Side panel: Artifacts |
+| **Ctrl+Shift+M** | Side panel: Project memory |
+| **Ctrl+Shift+K** | Side panel: Project skills |
+| **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
+| **Esc** | Close the help, the image viewer or the open artifact (when no dialog is open); dialogs close with Esc too |
+| **Ctrl+Q** | Quit |
+
+<!-- source: clients/desktop/src/Main.qml:69-95; clients/desktop/src/HelpOverlay.qml:31-41 -->
+
+## In the composer
+
+| Keys | Action |
+|---|---|
+| **Enter** | Send (if uploads are still running, it sends when they finish) |
+| **Shift+Enter** | New line |
+| **Ctrl+V** | Paste text, or attach a pasted image or copied files |
+| **/** at the start | Open the skill picker |
+
+### In the skill picker
+
+| Keys | Action |
+|---|---|
+| typing | Filter skills |
+| **↑** / **↓** | Move |
+| **Tab** or **Enter** | Complete the skill's name |
+| **Esc** | Close the picker |
+
+<!-- source: clients/desktop/src/ChatPane.qml:435-445; clients/desktop/src/SkillPicker.qml:75-105 -->
+
+## In editors
+
+| Keys | Where | Action |
+|---|---|---|
+| **Ctrl+S** | An artifact being edited | Save |
+| **Ctrl+S** | A memory file being edited | Save |
+| **Ctrl+S** | A skill being edited | Save |
+
+<!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/MemoryView.qml:287; clients/desktop/src/SkillsEditor.qml:427 -->
+
+## In the Artifacts browser (Ctrl+Shift+F)
+
+| Keys | Action |
+|---|---|
+| **↑** / **↓** | Move through the list |
+| **Enter** | Open the artifact |
+| **Space** | Select or unselect the current row |
+| **Ctrl+A** | Select all |
+| **Ctrl+click** / **Shift+click** | Add to the selection / select a range |
+| **Delete** | Delete the selection (click again to confirm; a held key doesn't repeat) |
+| **Esc** | Close |
+
+<!-- source: clients/desktop/src/ArtifactsBrowser.qml:265-268,419-424 -->
+
+## In question cards
+
+| Keys | Action |
+|---|---|
+| **Space** or **Enter** | Choose the focused option |
+
+<!-- source: clients/desktop/src/AskCard.qml:82-83,169-170 -->
+
+## Coming soon
+
+- **Ctrl+Shift+T**: Automations (replacing project schedules). See
+  Automations (`how-to/automations.md`) <!-- link when it lands --> once it lands.

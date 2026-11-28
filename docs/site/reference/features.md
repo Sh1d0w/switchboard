@@ -1,15 +1,861 @@
 ---
-title: Features
-description: Every feature with a stable ID, its behaviour, acceptance criteria, API and client parity.
-order: 90
+title: Feature inventory
+description: Every user-facing capability of Switchboard, with a stable ID, acceptance criteria, the API, events and tools it relies on, and parity across clients.
+sidebar_position: 9
+tags: [reference, features, parity, android]
 ---
 
-# Features
+# Feature inventory
 
-Each feature has a stable ID, so tests, issues and clients can refer to it. Parity says
-which clients have it; the Android app is to reach 100% parity with Desktop.
+This is the list of everything a user can see or do in Switchboard, desktop app and
+server-backed behaviour together. It's the checklist a new client (the Android app first)
+must reach **100% parity** against, and it's updated with every feature change (see
+[Keeping the docs current](../contributing/docs.md)).
 
-## Placement (where chats run)
+How to read an item:
+
+- **ID** (`AREA-NNN`) is stable and never reused.
+- **Behaviour** says what the feature does; **Acceptance** gives the criteria a client must
+  meet.
+- **API / Events / Tools** are what it relies on: REST routes (relative to `/api/v1`; see the [REST API](rest-api.md)), event types on the stream (see [Events](events.md)) and agent
+  tools (see [Agent tools](agent-tools.md)).
+- **Desktop** is the entry point in the desktop app.
+- **Parity**: ✅ done · ◐ partly · ☐ not yet · n/a doesn't apply. `n/a (server)` marks
+  behaviour that lives entirely on the server: every client gets it without work, beyond
+  rendering the events it produces.
+- **Status** is `shipped` unless marked otherwise (`in review`, `in progress`, `planned`).
+- Each item is one `###` heading with a flat bullet list, so branches adding items merge
+  cleanly. Parity is one line: `Desktop ✅ · Android ☐ · sbctl ✅`.
+
+Client-side rules to copy exactly (folding, card states, local preferences) are in the
+[client contract](client-contract.md).
+
+<!-- Verified against master 4256d32 (skills, code blocks and placement merged). Draft items link to their draft pages. PLACE-* items come from the placement branch. -->
+
+## Areas
+
+| Prefix | Area | | Prefix | Area |
+|---|---|---|---|---|
+| `SRV` | Connecting and the server | | `MEM` | Memory |
+| `CHAT` | Chats and the sidebar | | `PROJ` | Projects and project settings |
+| `TRANS` | Transcript | | `MODEL` | Providers and models |
+| `HELP` | Coordinator and helpers | | `GIT` | Git hosts, pushes and PRs |
+| `PLAN` | Todos and the plan panel | | `MACH` | Machines |
+| `COMP` | Composer and attachments | | `NOTIF` | Needs you: approvals and questions |
+| `SKILL` | Skills | | `LIFE` | Done, archive, retention, deletion |
+| `ART` | Artifacts | | `SET` | App settings and usage |
+| `CHG` | Changes and review | | `BACK` | Backups |
+| `PLACE` | Placement (where chats run) | | | |
+| `AUTO` | Automations (reserved; written by the automations branch) | | `SEC` | Client-side safety |
+
+
+---
+
+## SRV: connecting and the server
+
+### SRV-001 · Choose where the server runs
+
+- **Behaviour:** On first launch the client asks where the control plane runs: on a server (connect to an address on the tailnet) or on this computer. The address is stored locally and can be changed later.
+- **Acceptance:** a first run without a stored address shows the choice; entering a reachable address connects and shows that server's projects; the choice survives restarts; "Change server" returns to the choice.
+- **API / events / tools:** API: `GET /whoami`, `GET /health`.
+- **Desktop:** first-run screen; Settings → Server → Change server.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`SB_ADDR`)
+
+### SRV-002 · Set up a server or machine over SSH
+
+- **Behaviour:** From an SSH address, install what's missing, install the control plane (or a machine agent) as a user service, publish it on the tailnet, and connect, asking only for a sudo password or a Tailscale approval in the browser. Refuses while Tailscale Funnel is on.
+- **Acceptance:** progress shows step by step with clear failures and **Try again**; a sudo prompt and a browser approval are handled; at the end the client is connected.
+- **API / events / tools:** API: none (SSH + `scripts/setup-host.sh`).
+- **Desktop:** first run → On a server → Set it up; Settings → Machines → Set it up.
+- **Parity:** Desktop ✅ · Android n/a (needs SSH and the server bundle; a phone connects to an existing server) · sbctl n/a
+
+### SRV-003 · Run the server on this computer
+
+- **Behaviour:** Start `switchboardd` as a user service on the same computer and connect to `127.0.0.1:7777`.
+- **Acceptance:** "Start it here" starts the service and connects.
+- **Desktop:** first run → On this computer.
+- **Parity:** Desktop ✅ · Android n/a · sbctl n/a
+
+### SRV-004 · Connection status
+
+- **Behaviour:** Show whether the client is connected; reconnect the event stream on its own and catch up from the last event id.
+- **Acceptance:** a server restart shows disconnected, then connected, with no events lost or duplicated.
+- **API / events / tools:** API: `GET /stream` (SSE, `Last-Event-ID`/`since`), `GET /last_event`.
+- **Desktop:** the dot in the sidebar header.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`watch` follows; no reconnect)
+
+### SRV-005 · Update or restart the server
+
+- **Behaviour:** Compare the client's version with the server's and offer: update the server (upload the bundled server), restart (a newer one is installed), update the package, or update the app. Chats keep running.
+- **Acceptance:** each of the four states shows its own message and action, and after an update the versions match.
+- **API / events / tools:** API: `GET /whoami`, `PUT /server/update/{file}`, `POST /server/update`, `POST /server/restart`.
+- **Desktop:** sidebar banner; Settings → Server.
+- **Parity:** Desktop ✅ · Android ◐ (show the state and offer restart; a phone carries no server binary) · sbctl n/a
+
+### SRV-006 · First-run gates
+
+- **Behaviour:** After connecting, a client with no provider asks you to add a model first, and with no project asks you to create one, before showing chats.
+- **Acceptance:** each gate appears only while its condition holds and disappears as soon as it's met.
+- **API / events / tools:** API: `GET /providers`, `GET /projects`.
+- **Desktop:** main window (Main.qml:58-59,152-200).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+
+---
+
+## CHAT: chats and the sidebar
+
+### CHAT-001 · Project and chat tree
+
+- **Behaviour:** The sidebar lists projects; under each, its main chat and its helpers (nested), each with its title and state glyph (working, needs you, queued, idle, done, stopped, error). The project row counts working agents and items needing you; projects collapse.
+- **Acceptance:** states update live from events; counts match; collapsing is remembered.
+- **API / events / tools:** API: `GET /projects`, `GET /threads`, `GET /projects/{id}/threads`; events: `thread`, `status`, `thread_deleted`, `project`, `project_deleted`.
+- **Desktop:** sidebar.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`chats`)
+
+### CHAT-002 · Open a project (warm the coordinator)
+
+- **Behaviour:** Opening a project fetches (or creates) its main chat and starts its container ahead of the first message.
+- **Acceptance:** opening a project calls the endpoint once and shows the coordinator's chat.
+- **API / events / tools:** API: `POST /projects/{id}/main`.
+- **Desktop:** click a project.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### CHAT-003 · Start a plain chat or a coordinator chat
+
+- **Behaviour:** Create a chat in a project, optionally with a model, title and first message (with a grant).
+- **Acceptance:** the new chat appears and opens.
+- **API / events / tools:** API: `POST /projects/{id}/threads` (`kind` chat or orchestrator).
+- **Desktop:** the project's chat opens on creation.
+- **Parity:** Desktop ◐ (the app opens the main chat; a top-level chat made through the API doesn't show in its sidebar) · Android ☐ · sbctl ✅ (`chat new`)
+
+### CHAT-004 · Read a chat's history
+
+- **Behaviour:** Load a chat's stored events and render them; then follow live events.
+- **Acceptance:** a reopened chat shows the same transcript as before, including attachments, artifacts and cards, after an app restart.
+- **API / events / tools:** API: `GET /threads/{id}`, `GET /threads/{id}/events`.
+- **Desktop:** select a chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log`)
+
+### CHAT-005 · Switch between chats by keyboard
+
+- **Behaviour:** Previous / next chat.
+- **Acceptance:** the shortcut moves through the sidebar's visible chats (project chats, agents, opened archives) in order, wrapping around at both ends. (Main.qml:61-67)
+- **Desktop:** Ctrl+↑ / Ctrl+↓.
+- **Parity:** Desktop ✅ · Android n/a (touch navigation) · sbctl n/a
+
+### CHAT-006 · Stop a chat, or a chat and its helpers
+
+- **Behaviour:** Halt the agent's turn; "tree" also halts all helpers. Pending ask-mode requests are denied and the turn's grant ends.
+- **Acceptance:** the status turns stopped for every chat in scope.
+- **API / events / tools:** API: `POST /threads/{id}/stop` (with tree); events: `status`.
+- **Desktop:** ■ in the header, Ctrl+. / Ctrl+Shift+.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`stop [--tree]`)
+
+### CHAT-007 · Rename a chat
+
+- **Behaviour:** Helpers get a title from their task automatically; a chat can be renamed.
+- **Acceptance:** a rename shows everywhere the chat's title appears, on every connected client.
+- **API / events / tools:** API: `PATCH /threads/{id}` (`title`); events: `thread`.
+- **Desktop:** not offered (automatic titles only).
+- **Parity:** Desktop ◐ (automatic titles; no rename control) · Android ☐ · sbctl n/a
+
+### CHAT-008 · Status pill, branch and context gauge
+
+- **Behaviour:** The chat header shows the state (Working, Ready, Stopped…), the branch, the machine when it isn't this one, context used / context size and tokens per second (time to first token and compactions on hover).
+- **Acceptance:** values update during a turn.
+- **API / events / tools:** API: `GET /threads/{id}` (`stats`); events: `status`, `chat_stats`.
+- **Desktop:** chat header.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### CHAT-009 · Unread marks
+
+- **Behaviour:** A final answer, a question or a helper's report in a chat that isn't open marks it unread (bold in the sidebar); opening it clears the mark. Unread is kept in memory only.
+- **Acceptance:** an event in a closed chat bolds it and opening the chat clears it; nothing is stored on the server.
+- **API / events / tools:** events: `assistant_text`, `question`, `subagent_finished`. See the [client contract](client-contract.md).
+- **Desktop:** sidebar rows.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### CHAT-010 · Search the archive
+
+- **Behaviour:** The archive under each project is collapsed; opening it shows a search box over archived chats (newest first).
+- **Acceptance:** the archive opens collapsed, and typing filters archived chats by title or role (case-insensitive), newest first, at most 50 shown. (backend.cpp:784-796)
+- **API / events / tools:** API: `GET /projects/{id}/threads`.
+- **Desktop:** sidebar → Archived · N.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`chats` lists all)
+
+
+---
+
+## TRANS: transcript
+
+### TRANS-001 · Streaming answers
+
+- **Behaviour:** The agent's answer streams as it's written, then settles into the final text, rendered as markdown (plain text only; no remote content).
+- **Acceptance:** deltas appear live and the final text replaces them without flicker or duplication.
+- **API / events / tools:** events: `assistant_delta`, `assistant_text`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch`, final text)
+
+### TRANS-002 · Tidy folding of steps
+
+- **Behaviour:** Each run of tool calls and thinking folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 7s" or "Thought for 4s".
+- **Acceptance:** the summary counts match the steps and categories of the [client contract](client-contract.md).
+- **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `run_started`, `run_finished`.
+- **Desktop:** default transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-003 · Debug view
+
+- **Behaviour:** A local preference shows every tool call (kind icon, ✓/✕, expandable input and output) and every thought.
+- **Acceptance:** toggling it re-renders the open chat both ways.
+- **Desktop:** Settings → Chat → Show every tool call and thought.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log` shows all)
+
+### TRANS-004 · System lines
+
+- **Behaviour:** One-line notices: saved to memory, context compacted (expandable summary), switched model, rate limited, start hook result, blocked network host, warnings and errors.
+- **Acceptance:** each event type renders as its own one-line notice with the right icon, and the compaction line expands to the summary.
+- **API / events / tools:** events: `memory_write`, `context_compacted`, `handoff`, `rate_limited`, `start_hook`, `egress_blocked`, `warning`, `error`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### TRANS-005 · Media from agents
+
+- **Behaviour:** Files an agent attaches: images inline (tap for full size), videos play in place (loaded on demand), other files as cards that open only when inert (image, PDF, text), else are saved.
+- **Acceptance:** images show inline, videos load only on tap, and a non-inert file is saved rather than opened.
+- **API / events / tools:** API: `GET /blobs/{sha}`; events: `media`; tools: `attach`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (prints the name)
+
+### TRANS-006 · Copy messages
+
+- **Behaviour:** every message, yours and the agent's, has a copy button on hover; it copies the text exactly, and the icon turns into a check with "Copied" for a moment.
+- **Acceptance:** the clipboard holds the message's exact text; the confirmation shows and fades.
+- **Desktop:** hover a message (clients/desktop/src/CopyButton.qml).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-007 · Code blocks
+
+- **Behaviour:** an answer is split into prose and code blocks, re-split a few times a second while it streams so blocks keep their scroll, selection and copy state. Each block has a header with the language and a copy button, in-house syntax highlighting that follows the theme, sideways scrolling (or wrapping, from the header), and folds to its first 20 lines with **Show all**. Folding and wrapping are kept per message and block for the session. Very long minified lines don't stall the view.
+- **Acceptance:** code renders in its own block with highlighting and a working copy button; a long block folds at 20 lines while streaming and after; fold and wrap state survive scrolling the message away and back; a touchpad scrolling the chat isn't captured by a wide block.
+- **Desktop:** transcript (clients/desktop/src/RichMessage.qml, CodeBlock.qml, CodeState.qml). Details in the [client contract](client-contract.md).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-008 · Working indicator and activity
+
+- **Behaviour:** While a chat works, a footer shows bouncing dots and what the agent is doing now (the latest step's stage, "Thinking", or "Working"). The view sticks to the bottom while you are near it, and offers a **Latest** pill when you've scrolled up.
+- **Acceptance:** the footer follows the latest step and disappears when the turn ends; scrolling up stops auto-scroll and shows Latest.
+- **API / events / tools:** events: `tool_progress`, `reasoning_delta`, `assistant_delta`, `run_finished`, `status`.
+- **Desktop:** under the transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### TRANS-009 · Suggestions in an empty chat
+
+- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. (ChatPane.qml:323-347)
+- **Acceptance:** tapping a suggestion fills the composer without sending.
+- **Desktop:** empty project chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+
+---
+
+## HELP: coordinator and helpers
+
+### HELP-001 · The lean coordinator
+
+- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports.
+- **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete).
+- **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
+- **Desktop:** the project's row in the sidebar opens it.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### HELP-002 · Helper cards
+
+- **Behaviour:** In the parent's chat, each helper is a card: title, role, model, task, state, progress bar and current step from its todo list, "Reported back", a **push allowed** chip when the coordinator passed on your grant, and **Mark done** on hover. Tapping opens the helper.
+- **Acceptance:** cards update live from the helper's events.
+- **API / events / tools:** API: `GET /threads/{id}` (each helper's todos); events: `subagent_started`, `subagent_finished`, `todo_update` (helper's), `status`, `thread`.
+- **Desktop:** cards in the parent's transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`chats` tree)
+
+### HELP-003 · Messages between agents
+
+- **Behaviour:** Agent messages and reports appear in both chats as framed cards ("A → B · report").
+- **Acceptance:** a report and a forwarded message appear in both chats, with sender and recipient.
+- **API / events / tools:** events: `agent_message`; tools: `send_message`, `report`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### HELP-004 · Talk to a helper; relay to the coordinator
+
+- **Behaviour:** You can message any helper; it acts on it after its current step. The coordinator gets a copy (no grant), and the helper's chat shows "Shared with the coordinator…".
+- **Acceptance:** a message to a helper is delivered mid-task and the helper's chat shows the shared note.
+- **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `relayed`, `interjected`.
+- **Desktop:** open the helper in the sidebar and type.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send`)
+
+### HELP-005 · Accept into the project base
+
+- **Behaviour:** The coordinator fast-forwards `sb/main` to a helper's reported work, all or none; tampered bases and rewound branches are put back with a warning.
+- **Acceptance:** a client shows the coordinator's accept results and tamper warnings as ordinary messages and error lines.
+- **API / events / tools:** events: `warning`, `error`. See [Branches](../concepts/branches-and-base.md); tools: `accept`.
+- **Desktop:** nothing to do (server and agent).
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
+
+### HELP-006 · Choose a helper's model
+
+- **Status:** shipped for exact ids; choosing **by name** is `in review`.
+- **Behaviour:** `spawn_agent(model=…)` takes a model id, or (in review) a name such as "Fable 5.2", resolved by exact id, then exact name, then the name's words, then all words with the fewest leftovers; version numbers count as whole words; a tie goes to the spawning chat's provider; an ambiguous or unknown model is refused with the candidates. Without `model` the helper inherits its parent's model.
+- **Acceptance:** "Fable 5.2" never resolves to "Fable 5.25"; an ambiguous name returns the candidates instead of starting a helper; the helper card shows the model it runs on.
+- **API / events / tools:** tools: `spawn_agent`; API (in review): `GET /api/v1/models/resolve?q=`; events: `subagent_started` (`model`).
+- **Desktop:** helper cards show the model.
+- **Parity:** Desktop ✅ (shows the model) · Android ☐ · sbctl n/a
+
+---
+
+## PLAN: todos and the plan panel
+
+### PLAN-001 · Live plan panel
+
+- **Behaviour:** The open chat's todo list floats beside the transcript: "N of M done", a bar, items with states, the current one highlighted; collapses to a pill; open/collapsed state kept locally.
+- **Acceptance:** edits animate in place, and a narrow screen shows the pill first.
+- **API / events / tools:** API: `GET /threads/{id}` (`todos`); events: `todo_update`.
+- **Desktop:** floating card at the top right of the transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`watch` prints todo changes)
+
+### PLAN-002 · Team plan fallback
+
+- **Behaviour:** A chat with no todo list of its own but with helpers shows **Helpers** as its plan: one item per helper; reported/done → completed, error/stopped → cancelled, idle → pending, else in progress. See [Todos and the plan panel](../concepts/todos-and-plan.md).
+- **Acceptance:** a chat without todos but with helpers shows a Helpers list whose states follow the mapping.
+- **Desktop:** plan panel.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+
+---
+
+## COMP: composer and attachments
+
+### COMP-001 · Send a message
+
+- **Behaviour:** Enter sends, Shift+Enter makes a new line; a message to a busy agent is delivered after its current step (the placeholder says so).
+- **Acceptance:** a failed send shows "Not sent" with the reason and keeps the text.
+- **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`.
+- **Desktop:** the composer at the bottom of a chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send`)
+
+### COMP-002 · Push and PR grant chips
+
+- **Behaviour:** When the text mentions push, publish, PR, MR, pull or merge request, show **Allow: push · open PR/MR**, both off; PR turns push on; chips reset when switching chats. The grant is sent with the message.
+- **Acceptance:** words alone never set a grant.
+- **API / events / tools:** API: `POST /threads/{id}/messages` (`grant`). See [Grants and approvals](../concepts/grants-and-approvals.md).
+- **Desktop:** chips in the composer's toolbar.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`--allow push,pr`)
+
+### COMP-003 · Attach files
+
+- **Behaviour:** Add files by picker, drag and drop, or paste; each uploads at once with progress; remove deletes it on the server; >20 MB, folders and empty files show an error and block sending; Enter while uploading sends when done; at most 10 files and 50 MB a message.
+- **Acceptance:** each limit and error state above behaves as described, and a removed file is gone from the server.
+- **API / events / tools:** API: `POST /threads/{id}/attachments?name=`, `DELETE /threads/{id}/attachments/{sha}`, `POST /threads/{id}/messages` (`attachments`). See [Attachments](../concepts/attachments.md).
+- **Desktop:** paperclip, drag and drop, Ctrl+V.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (API only)
+
+### COMP-004 · Sent attachments in the transcript
+
+- **Behaviour:** A sent message shows its images as a grid (tap for full size) and other files as cards (open or save), also after a restart.
+- **Acceptance:** sent attachments render the same after an app restart.
+- **API / events / tools:** API: `GET /blobs/{sha}`; events: `user_message` (`attachments`).
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### COMP-005 · Switch model
+
+- **Behaviour:** Pick another model for the chat; models without tool calling are marked "chat only"; chips show tools, vision, reasoning and context size.
+- **Acceptance:** the picker lists models by provider with their chips, and switching shows a Switched model line.
+- **API / events / tools:** API: `GET /models`, `PATCH /threads/{id}` (`model_id`); events: `handoff`.
+- **Desktop:** model chip; Ctrl+K.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`model`)
+
+
+---
+
+## SKILL: skills
+
+### SKILL-001 · Run a skill with /name
+
+- **Behaviour:** Typing `/` at the start of a message opens the project's skills (filter, ↑/↓, Tab/Enter completes, Esc closes); a sent `/name …` is expanded by the server and the message shows a **skill /name** chip. An unknown `/word` is plain text.
+- **Acceptance:** the picker lists the project's skills with filtering and keys as described, and a sent skill message shows the chip.
+- **API / events / tools:** API: `GET /projects/{id}/skills`, `POST /threads/{id}/messages`; events: `user_message` (`skill`); tools: `skill`.
+- **Desktop:** type / in the composer.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/name"`)
+
+### SKILL-002 · Manage skills
+
+- **Behaviour:** List, view, create, edit and delete project skills; built-in skills are read-only and can be copied to the project (the copy replaces them).
+- **Acceptance:** built-in skills can't be edited, a copy replaces them, and an edit made from a stale version is refused.
+- **API / events / tools:** API: `GET /projects/{id}/skills`, `GET`/`PUT`/`DELETE /projects/{id}/skills/{name}`; events: `skill_saved`, `skill_deleted`.
+- **Desktop:** side panel → Skills (Ctrl+Shift+K).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`skills`, `skill save`, `skill rm`)
+
+### SKILL-003 · Approve a skill an agent wants to save
+
+- **Behaviour:** The card shows the whole skill; **Save skill** is enabled only after a long one was read in full; nothing is saved if it changed after the agent asked.
+- **Acceptance:** Save stays disabled until the whole skill has been seen, and Decline saves nothing.
+- **API / events / tools:** API: `POST /inbox/{id}/answer`; events: `approval` (`action: skill_save`), `approval_resolved`; tools: `skill_save`.
+- **Desktop:** the card in the chat and in Needs you.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch` + `approve`)
+
+### SKILL-004 · Ask the agent to write the bootstrap script
+
+- **Behaviour:** A button next to the bootstrap script starts `/bootstrap` in the project's chat.
+- **Acceptance:** the button sends /bootstrap to the project's chat.
+- **Desktop:** Project settings → Bootstrap script → Ask the agent.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/bootstrap"`)
+
+
+---
+
+## ART: artifacts
+
+### ART-001 · Artifact cards and links
+
+- **Behaviour:** Creating or updating an artifact shows a card (title, kind, version); deleted ones show as deleted; `[Title](artifact:<id>)` links open the artifact, only within the current project.
+- **Acceptance:** a card appears for each create or update, and an artifact link opens the panel.
+- **API / events / tools:** events: `artifact`, `artifacts_deleted`.
+- **Desktop:** transcript; side panel.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### ART-002 · View an artifact
+
+- **Behaviour:** Markdown and plans render as text; mermaid and HTML render in a sandbox with no network (source view available; links show their address with "Open in browser"); step through versions.
+- **Acceptance:** an HTML artifact can't load anything from the network, and version arrows step through history.
+- **API / events / tools:** API: `GET /artifacts/{id}?version=`.
+- **Desktop:** side panel → Artifacts (Ctrl+Shift+A).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`artifact <id>`, text)
+
+### ART-003 · Edit an artifact
+
+- **Behaviour:** Edit and save with the version you started from; a stale save is refused with a conflict notice.
+- **Acceptance:** a save made from an old version shows the conflict and keeps your text.
+- **API / events / tools:** API: `PUT /artifacts/{id}` (`base_version`); events: `artifact`.
+- **Desktop:** pencil, Ctrl+S.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### ART-004 · Artifacts browser
+
+- **Behaviour:** Search title and content, filter by kind, sort (updated, created, title, size; asc/desc), multi-select and delete permanently (up to 1,000 at once, with a second confirming click).
+- **Acceptance:** search, filters and sort combine, and deletion needs a second click.
+- **API / events / tools:** API: `GET /projects/{id}/artifacts`, `POST /projects/{id}/artifacts/delete`, `DELETE /artifacts/{id}`.
+- **Desktop:** Ctrl+Shift+F.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`artifacts`, `artifact rm`)
+
+### ART-005 · Agent cleanup on request
+
+- **Behaviour:** A top-level agent deletes artifacts only in a turn your message started, and says what it deleted and why.
+- **Acceptance:** the client renders the agent's deletion line (what and why).
+- **API / events / tools:** events: `artifacts_deleted`; tools: `artifact_list`, `artifact_search`, `artifact_delete`.
+- **Desktop:** nothing to do (agent tools).
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
+
+
+---
+
+## CHG: changes and review
+
+### CHG-001 · Changes on a chat's branch
+
+- **Behaviour:** What the chat committed on its branch, per repository and file, compared with the default branch; refreshed after each turn.
+- **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn.
+- **API / events / tools:** API: `GET /threads/{id}/changes`.
+- **Desktop:** side panel → Changes (Ctrl+Shift+D).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### CHG-002 · Inline review comments on diffs
+
+- **Status:** `planned` (design only)
+- **Behaviour:** Comment on diff lines in a helper's Changes tab, one at a time or as a batched review; the agent amends and replies per comment with `switchboard_review_reply`; threads stay anchored with open / replied / resolved / outdated states.
+- **Acceptance:** a comment stays attached to its line across new commits, and each thread shows its state.
+- **Desktop:** helper's Changes tab (planned).
+- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+
+
+---
+
+## MEM: memory
+
+### MEM-001 · Browse, search and edit memory
+
+- **Behaviour:** List memory files, search them (words, and meaning with an embedding model), read, edit and save, add a note, delete a note (not `MEMORY.md`).
+- **Acceptance:** MEMORY.md is listed first and can't be deleted, and a save from another device shows up.
+- **API / events / tools:** API: `GET /projects/{id}/memory`, `GET`/`PUT`/`DELETE /projects/{id}/memory/{path}`, `GET /projects/{id}/memory-search`.
+- **Desktop:** side panel → Memory (Ctrl+Shift+M).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`memory`: read only)
+
+### MEM-002 · Agents save decisions
+
+- **Behaviour:** Agents save your decisions as rules without being asked and say "Saved to memory"; the chat shows a line.
+- **Acceptance:** a memory_write event shows a Saved to memory line with the file and reason.
+- **API / events / tools:** events: `memory_write`; tools: `memory_edit`, `memory_write`, `memory_search`, `memory_read`, `memory_list`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### MEM-003 · Memory search by meaning
+
+- **Behaviour:** Pick an embedding model; progress "N of M passages embedded".
+- **Acceptance:** the progress count updates while embedding runs.
+- **API / events / tools:** API: `GET`/`PUT /memory-search`.
+- **Desktop:** Settings → Models → Memory search.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### MEM-004 · Memory hygiene
+
+- **Status:** `in progress`
+- **Behaviour:** Near-duplicate check on writes, a weekly or size-triggered tidy helper, rules never dropped without asking, revertable. See [Memory hygiene](../concepts/memory-hygiene.md).
+- **Acceptance:** a tidy run's changes can be reverted and no rule disappears without a question.
+- **Desktop:** to be defined with the branch.
+- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+
+
+---
+
+## PROJ: projects and project settings
+
+### PROJ-001 · Create and edit a project
+
+- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model.
+- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error.
+- **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}`, `GET /presets`, `GET /connections/{id}/repos`.
+- **Desktop:** Ctrl+N; Ctrl+, (project settings).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project create/set/show/list`)
+
+### PROJ-002 · Secrets
+
+- **Behaviour:** Add write-only secrets with a scope (chat, start, build); delete them; values never shown again and masked everywhere.
+- **Acceptance:** a value is never displayed after saving and deleting removes it.
+- **API / events / tools:** API: `PUT`/`DELETE /projects/{id}/secrets/{name}`.
+- **Desktop:** Project settings → Secrets.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`project secret`; no delete)
+
+### PROJ-003 · Build the project image
+
+- **Behaviour:** Show build status (ready · hash, building, failed, not built) and the log; Rebuild.
+- **Acceptance:** the status follows build events live and Rebuild forces a new build.
+- **API / events / tools:** API: `POST /projects/{id}/build`; events: `build`, `build_log`.
+- **Desktop:** Project settings → Bootstrap script → Rebuild.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project build`)
+
+### PROJ-004 · Scheduled runs
+
+- **Behaviour:** Add a schedule (preset times or cron), run now, delete; next run and last error shown.
+- **Acceptance:** a schedule shows its next run, Run now starts a helper, and a failure shows once.
+- **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran`.
+- **Note:** being replaced by Automations (`AUTO-*`, see Automations (`how-to/automations.md`) <!-- link when it lands -->).
+- **Desktop:** Project settings → Scheduled runs.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`schedule`)
+
+### PROJ-005 · Delete a project
+
+- **Behaviour:** Confirm, then everything goes here and on every machine.
+- **Acceptance:** deletion needs confirmation and the project disappears from every client.
+- **API / events / tools:** API: `DELETE /projects/{id}`; events: `project_deleted`.
+- **Desktop:** Project settings → Delete project.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project rm`)
+
+
+---
+
+## MODEL: providers and models
+
+### MODEL-001 · Add and remove providers
+
+- **Behaviour:** Self-hosted (URL, optional key), Anthropic, OpenAI, Google (key; link to the vendor's key page); refresh the model list; remove.
+- **Acceptance:** a vendor provider without a key is refused with the server's message.
+- **API / events / tools:** API: `GET`/`POST /providers`, `DELETE /providers/{id}`, `POST /providers/{id}/refresh`.
+- **Desktop:** Settings → Models.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`provider`)
+
+### MODEL-002 · Test a model
+
+- **Behaviour:** Run the capability test and show tools / vision / reasoning chips.
+- **Acceptance:** the chips reflect the test result after it finishes.
+- **API / events / tools:** API: `POST /models/test`.
+- **Desktop:** Settings → Models → Test.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`models --test`)
+
+### MODEL-003 · Context size and prices
+
+- **Behaviour:** Set a model's context size and its input, cached and output prices.
+- **Acceptance:** values outside the server's ranges are refused and saved values show on the model's row.
+- **API / events / tools:** API: `PATCH /models/{id}`.
+- **Desktop:** Settings → Models → price tag and ctx field.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### MODEL-004 · Rate-limit fallback
+
+- **Behaviour:** A chat switches once to the project's fallback model when its provider keeps limiting it.
+- **Acceptance:** the rate-limited and switched-model lines appear in the chat.
+- **API / events / tools:** events: `rate_limited`, `handoff`.
+- **Desktop:** Project settings → When its provider keeps limiting requests.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project set --fallback-model`)
+
+### MODEL-005 · OpenRouter
+
+- **Status:** `in review`
+- **Behaviour:** connect OpenRouter by signing in through the browser (OAuth PKCE) or by pasting a key; browse its catalog with search and enable the models you want; usage cost comes from OpenRouter's own `usage.cost` in each response. See [Connect OpenRouter](../how-to/openrouter.md).
+- **Acceptance:** both connection paths end with a working provider; only enabled models appear in the model picker; Settings → Usage shows OpenRouter's reported cost.
+- **Desktop:** Settings → Models → Add a provider → OpenRouter.
+- **Parity:** Desktop ☐ (in review) · Android ☐ · sbctl ☐
+
+---
+
+## GIT: Git hosts, pushes and PRs
+
+### GIT-001 · Connect GitHub
+
+- **Behaviour:** Create a private GitHub App in the browser, install it, and see the connection turn ready.
+- **Acceptance:** the steps advance on their own once the app is installed, and repositories become pickable.
+- **API / events / tools:** API: `POST /connections/github` (returns the browser URL), `GET /connections`, `/connect/github/*`; events: `connection`.
+- **Desktop:** Settings → Git connections → GitHub.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### GIT-002 · Connect GitLab
+
+- **Behaviour:** gitlab.com or self-hosted (https); open the token page with scopes pre-filled; paste the token.
+- **Acceptance:** a bad token shows the server's error and a good one shows the account and repository count.
+- **API / events / tools:** API: `POST /connections/gitlab`.
+- **Desktop:** Settings → Git connections → GitLab.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### GIT-003 · Remove a connection
+
+- **Behaviour:** Delete a GitHub or GitLab connection; the server also drops what it cached for it (repository lists, installations).
+- **Acceptance:** the connection disappears from the list on every client.
+- **API / events / tools:** API: `DELETE /connections/{id}`.
+- **Desktop:** Settings → Git connections.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### GIT-004 · Push and pull request results
+
+- **Behaviour:** Cards for "Pushed … to …" and "Opened pull request #N" (or merge request) with a link.
+- **Acceptance:** each card links to the remote branch or pull request.
+- **API / events / tools:** events: `pushed`, `pull_request`; tools: `push_branch`, `open_pull_request`.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+
+---
+
+## MACH: machines
+
+### MACH-001 · Machine list
+
+- **Behaviour:** Each machine with online state, labels, load (N of capacity chats), Runs chats switch, Edit, Remove.
+- **Acceptance:** online state and load update while the screen is open.
+- **API / events / tools:** API: `GET /machines`; events: `machines`.
+- **Desktop:** Settings → Machines.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`machine list`)
+
+### MACH-002 · Add a machine
+
+- **Behaviour:** Name, labels, then set up over SSH (SRV-002) or show the one-time token and install command.
+- **Acceptance:** the token is shown exactly once and the new machine appears online after install.
+- **API / events / tools:** API: `POST /machines`.
+- **Desktop:** Settings → Machines → Add a machine.
+- **Parity:** Desktop ✅ · Android ◐ (by hand only: show token and command) · sbctl ✅ (`machine add`)
+
+### MACH-003 · Edit, drain, resume, remove
+
+- **Behaviour:** Rename a machine, change its labels or capacity (1–256), turn Runs chats off (drain) or on (resume), and remove it when idle or at once.
+- **Acceptance:** draining stops new chats there, and removal shows removing when idle until it's gone.
+- **API / events / tools:** API: `PATCH /machines/{id}` (name, labels, capacity, state), `DELETE /machines/{id}[?force=1]`.
+- **Desktop:** Settings → Machines → Edit, Runs chats, Remove.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`drain`, `resume`, `rm`; no edit)
+
+### MACH-004 · Live machine usage
+
+- **Behaviour:** CPU, memory, swap, disks, Docker and host facts, refreshed while open.
+- **Acceptance:** the values refresh every few seconds while open and stop when closed.
+- **API / events / tools:** API: `GET /machines/{id}/usage`.
+- **Desktop:** Settings → Machines → ⓘ.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### MACH-005 · Load-aware placement
+
+- **Status:** shipped; see the `PLACE-*` items under Placement below.
+- **Parity:** n/a (server)
+
+
+---
+
+## NOTIF: Needs you
+
+### NOTIF-001 · Needs you inbox
+
+- **Behaviour:** Everything waiting for you across projects: push/PR approvals (exact commit), ask-mode command/edit requests, questions, skill saves. A count in the sidebar footer.
+- **Acceptance:** the count matches pending items and answering removes the item on every client.
+- **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer`; events: `approval`, `question`, `approval_resolved`, `answer`.
+- **Desktop:** Ctrl+I; "N needs you" badge.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`inbox`, `approve`, `deny`, `answer`)
+
+### NOTIF-002 · Approval cards in the chat
+
+- **Behaviour:** The same approvals as cards in their chat, with Approve/Deny (Allow/Deny for ask mode), showing the result afterwards.
+- **Acceptance:** the card names the exact commit for pushes and shows the outcome after an answer.
+- **Desktop:** transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`watch`)
+
+### NOTIF-003 · Question cards
+
+- **Behaviour:** `choice` (2–6 options, one tap answers; recommendation marked), `multi` (tick and Send), `confirm` (Yes/No), `text`; "Something else…" for your own words unless turned off; the answered card keeps your choice.
+- **Acceptance:** the answer is checked by the server and the card keeps the chosen option.
+- **API / events / tools:** events: `question`, `answer`; tools: `ask_user`.
+- **Desktop:** transcript and Needs you.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`answer`)
+
+### NOTIF-004 · Push notifications
+
+- **Status:** `planned` (not built)
+- **Behaviour:** Notify the phone when something needs you or a job finishes.
+- **Acceptance:** a phone is notified of a new approval or question.
+- **Desktop:** n/a.
+- **Parity:** Desktop n/a · Android ☐ · sbctl n/a
+
+
+---
+
+## LIFE: done, archive, retention, deletion
+
+### LIFE-001 · Archive and restore
+
+- **Behaviour:** Archive a chat; helpers archive themselves when finished; "Archived · N" collapsed with search; a message brings a chat back.
+- **Acceptance:** archiving moves the chat under Archived and a message brings it back.
+- **API / events / tools:** API: `PATCH /threads/{id}` (`archived`); events: `thread`.
+- **Desktop:** hover a chat in the sidebar.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### LIFE-002 · Mark done
+
+- **Behaviour:** From the helper's header or card; refused with 409 and a list of unsaved work ("Keep it" / "Discard and mark done" with confirm); never offered for the main chat.
+- **Acceptance:** a refusal lists the unsaved files per repository and discard needs a confirmation.
+- **API / events / tools:** API: `POST /threads/{id}/done[?discard=1]`; events: `chat_done`, `thread`; tools: `mark_done`.
+- **Desktop:** helper header → Mark done; hover a helper card.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (API only)
+
+### LIFE-003 · Delete a chat
+
+- **Behaviour:** Hover trash, second click confirms (a second click within 500 ms is ignored); not for the main chat.
+- **Acceptance:** a double click can't delete and the main chat has no delete control.
+- **API / events / tools:** API: `DELETE /threads/{id}`; events: `thread_deleted`.
+- **Desktop:** hover a chat in the sidebar → trash.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`rm`)
+
+### LIFE-004 · Delete archived chats in bulk
+
+- **Behaviour:** Older than 90 (default), 30 or 7 days, or all; skips trees with members brought back; reports what was deleted and skipped.
+- **Acceptance:** the result notice reports deleted and skipped chats.
+- **API / events / tools:** API: `POST /projects/{id}/archive/delete`; events: `archive_deleted`.
+- **Desktop:** hover Archived · N → Delete archived chats….
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### LIFE-005 · Retention
+
+- **Behaviour:** Delete archived chats after N days (off by default); never unsaved or unaccepted work.
+- **Acceptance:** the value round-trips and a custom value outside 1–365 is refused.
+- **API / events / tools:** API: `GET`/`PUT /settings/retention`.
+- **Desktop:** Settings → Chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+
+---
+
+## SET: app settings and usage
+
+### SET-001 · Usage
+
+- **Behaviour:** Tokens per project and model for today / 7 / 30 days, with costs for priced models.
+- **Acceptance:** the totals match the server's report for each period.
+- **API / events / tools:** API: `GET /usage`.
+- **Desktop:** Settings → Usage.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### SET-002 · Local preferences
+
+- **Behaviour:** Kept on the device, not the server: server address, debug view, plan panel open/collapsed, and other UI state listed in the [client contract](client-contract.md).
+- **Acceptance:** these preferences survive an app restart and never reach the server.
+- **Desktop:** various (see the client contract).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### SET-003 · Keyboard shortcuts and help
+
+- **Behaviour:** F1 shows the shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).
+- **Acceptance:** every shortcut on the help screen works.
+- **Desktop:** F1 or Ctrl+/.
+- **Parity:** Desktop ✅ · Android n/a · sbctl n/a
+
+### SET-004 · Theme and language
+
+- **Behaviour:** The desktop app follows the system theme (Omarchy) live and its language file; right-to-left languages mirror the layout.
+- **Acceptance:** a theme change applies while the app runs (the desktop watches the theme files). (theme.cpp:14-28)
+- **Desktop:** automatic.
+- **Parity:** Desktop ✅ · Android ☐ (follow the system theme and language) · sbctl n/a
+
+
+---
+
+## BACK: backups
+
+### BACK-001 · Encrypted backups to S3
+
+- **Status:** `in progress`
+- **Behaviour:** Opt-in (off by default); AES-256-GCM archive of the database, memory, mirrors, blobs and machine identities; schedules; retention; verify. See [Back up and restore](../how-to/backup-restore.md).
+- **Acceptance:** a backup can be verified and restored on a fresh server.
+- **Desktop:** to be defined with the branch (Settings).
+- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+
+### BACK-002 · Restore
+
+- **Status:** `in progress`
+- **Behaviour:** From the CLI, or from the app's first-run screen.
+- **Acceptance:** a restored server shows the same projects, chats and secrets.
+- **Desktop:** first-run screen (planned).
+- **Parity:** Desktop ☐ · Android n/a · sbctl ☐
+
+
+---
+
+## SEC: client-side safety
+
+### SEC-001 · Fetch only the server
+
+- **Behaviour:** A client loads images and files only from the server's blobs; remote images in agent markdown become links; links carrying credentials are refused; redirects aren't followed; non-web links don't open.
+- **Acceptance:** agent text pointing at any other host fetches nothing.
+- **Desktop:** everywhere agent content is shown.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### SEC-002 · Sandbox previews
+
+- **Behaviour:** HTML and mermaid artifacts render with no network access.
+- **Acceptance:** a page that tries to fetch a URL gets nothing and the user is offered the address instead.
+- **Desktop:** side panel → Artifacts.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### SEC-003 · Open only inert files
+
+- **Behaviour:** Images, PDF and text open directly; anything else is saved, not executed.
+- **Acceptance:** tapping an executable or archive saves it and shows where.
+- **Desktop:** attachment and media cards.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### SEC-004 · Play well with the cross-site guard
+
+- **Behaviour:** Requests carry no cross-site `Origin`/`Sec-Fetch-Site`; a client never embeds the server in a web view that could send such requests from other pages.
+- **Acceptance:** every write request succeeds against a server with the guard on.
+- **Desktop:** n/a (native client).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+
+---
+
+## PLACE: placement (where chats run)
 
 See [Where a chat runs](../concepts/placement.md).
 
@@ -23,7 +869,7 @@ See [Where a chat runs](../concepts/placement.md).
   - no `placed` event is recorded for it;
   - draining the home machine makes the next start a placement on another machine.
 - **API / events:** `thread.machine_id`; the `thread` event when it changes.
-- **Desktop:** chat header, **on <machine>**.
+- **Desktop:** chat header, **on `<machine>`**.
 - **Parity:** Desktop ✅ · Android ☐
 
 ### PLACE-002 · A new chat starts on the machine with the most room
@@ -59,7 +905,7 @@ See [Where a chat runs](../concepts/placement.md).
   - when all are full, the least full wins with no warning;
   - an unsampled machine is neither skipped nor favoured (it counts as half free).
 - **API / events:** `placed.warning`; `placement.warning`.
-- **Desktop:** a warning icon beside **on <machine>**, and a warning line in the chat.
+- **Desktop:** a warning icon beside **on `<machine>`**, and a warning line in the chat.
 - **Parity:** Desktop ✅ · Android ☐
 
 ### PLACE-004 · Locality: where the image and repositories are
@@ -143,6 +989,17 @@ See [Where a chat runs](../concepts/placement.md).
   - the reason names the deciding factors (e.g. "CPU 12% busy", "its image is built there",
     "cheaper (0.20 an hour)");
   - reopening the chat, or reloading the chat list, keeps the tooltip.
-- **Desktop:** hover over **on <machine>** in the chat header ("on the server" when it runs
+- **Desktop:** hover over **on `<machine>`** in the chat header ("on the server" when it runs
   on the server and there was a choice).
 - **Parity:** Desktop ✅ · Android ☐
+
+---
+
+## AUTO: automations
+
+Reserved for Automations (a top-level window replacing project schedules, Ctrl+Shift+T). The
+items are written by the automations branch; see Automations (`how-to/automations.md`) <!-- link when it lands -->
+once it lands.
+
+<!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->
+
