@@ -34,6 +34,7 @@ import (
 //	instance        this control plane's id (labels its containers)
 //	blobs/          attachments and media
 //	projects/<id>/memory   each project's memory and its git history
+//	projects/<id>/skills   the project's skills and their git history
 //	projects/<id>/repos    the shared repositories: every chat's published branch
 //	                (sb/<chat>, sb/main), and the only copy of repositories without a URL
 //
@@ -586,16 +587,20 @@ func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, creat
 
 var mirrorNameRe = regexp.MustCompile(`^([A-Za-z0-9._-]{1,64})\.git$`)
 
-// snapshotProject copies a project's memory (under its lock) and shared repositories into
-// dst, without running git in them.
+// snapshotProject copies a project's memory and skills (each under its lock) and shared
+// repositories into dst, without running git in them.
 func (e *Engine) snapshotProject(id, dst string) error {
-	if mem := e.memoryDir(id); exists(mem) {
-		l := e.lock("memory:" + id)
+	for _, d := range []string{"memory", "skills"} { // host-only git work trees
+		src := filepath.Join(e.projectDir(id), d)
+		if !exists(src) {
+			continue
+		}
+		l := e.lock(d + ":" + id)
 		l.Lock()
-		err := backup.SnapshotTree(mem, filepath.Join(dst, "memory"))
+		err := backup.SnapshotTree(src, filepath.Join(dst, d))
 		l.Unlock()
 		if err != nil {
-			return fmt.Errorf("project %s: memory: %w", id, err)
+			return fmt.Errorf("project %s: %s: %w", id, d, err)
 		}
 	}
 	ents, err := os.ReadDir(e.reposDir(id))

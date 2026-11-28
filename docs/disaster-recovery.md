@@ -47,6 +47,7 @@ file against its manifest. It restores nothing.
 | `switchboard.db` | Projects, chats and their transcripts, artifacts, settings, providers and model keys, Git connections, schedules, machines (their token hashes), usage, inbox. A consistent copy (`VACUUM INTO`), taken while the server runs. |
 | `vault.key` | It opens the credentials sealed inside the database. |
 | `projects/<id>/memory/` | Each project's memory and its git history. It's copied under the memory lock. |
+| `projects/<id>/skills/` | The project's skills and their git history. It's copied under the skills lock. |
 | `projects/<id>/repos/*.git` | The shared repositories: every chat's published branch, and the only copy of repositories without a URL. |
 | `blobs/` | Attachments and media. |
 | `machine-id`, `instance` | The identity chats see, and the label of this server's containers. |

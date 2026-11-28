@@ -22,6 +22,7 @@ import (
 //	switchboard.db vault.key machine-id instance
 //	blobs/<sha256>
 //	projects/<id>/memory/…           (the memory's files and its .git)
+//	projects/<id>/skills/…           (the project's skills and their .git)
 //	projects/<id>/repos/<name>.git/… (the shared repositories, bare)
 
 var (
@@ -68,7 +69,7 @@ func classify(rel string) (p place, inner string, err error) {
 		return placeTop, "", nil
 	case len(parts) == 2 && parts[0] == "blobs" && shaRe.MatchString(parts[1]):
 		return placeBlob, "", nil
-	case len(parts) >= 4 && parts[0] == "projects" && idRe.MatchString(parts[1]) && parts[2] == "memory":
+	case len(parts) >= 4 && parts[0] == "projects" && idRe.MatchString(parts[1]) && (parts[2] == "memory" || parts[2] == "skills"):
 		rest := parts[3:]
 		if rest[0] == ".git" {
 			if len(rest) == 1 {

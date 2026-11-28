@@ -56,6 +56,7 @@ func TestArchiveExtract(t *testing.T) {
 		"vault.key":                                           strings.Repeat("k", 32),
 		"blobs/" + strings.Repeat("ab", 32):                   "blob",
 		"projects/pj_1/memory/MEMORY.md":                      "# memory",
+		"projects/pj_1/skills/release.md":                     "# release",
 		"projects/pj_1/memory/.git/HEAD":                      "ref: refs/heads/main\n",
 		"projects/pj_1/memory/.git/config":                    "[core]\n\tfsmonitor = /bin/evil\n\tbare = false\n",
 		"projects/pj_1/memory/.git/hooks/post-commit":         "#!/bin/sh\nevil",
@@ -81,7 +82,8 @@ func TestArchiveExtract(t *testing.T) {
 		}
 		return string(b)
 	}
-	if read("switchboard.db") != "db" || read("projects/pj_1/repos/app.git/refs/heads/sb/main") != "abc\n" || read("projects/pj_1/memory/MEMORY.md") != "# memory" {
+	if read("switchboard.db") != "db" || read("projects/pj_1/repos/app.git/refs/heads/sb/main") != "abc\n" || read("projects/pj_1/memory/MEMORY.md") != "# memory" ||
+		read("projects/pj_1/skills/release.md") != "# release" {
 		t.Fatal("files differ")
 	}
 	for _, gone := range []string{"projects/pj_1/memory/.git/hooks", "projects/pj_1/repos/app.git/hooks", "projects/pj_1/repos/app.git/objects/info/alternates"} {
