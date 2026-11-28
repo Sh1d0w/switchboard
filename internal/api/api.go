@@ -322,6 +322,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return nil
 	})
 	a.artifactRoutes(h) // list, search and delete
+	a.reviewRoutes(h)   // code review comments on a chat's diff
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
