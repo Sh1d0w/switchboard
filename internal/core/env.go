@@ -1,0 +1,524 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// docker runs the docker CLI and returns trimmed stdout.
+func docker(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		return strings.TrimSpace(out.String()), fmt.Errorf("docker %s: %v: %s", args[0], err, strings.TrimSpace(errb.String()))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+func git(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0",
+		"GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
+		"GIT_COMMITTER_NAME=Switchboard", "GIT_COMMITTER_EMAIL=switchboard@localhost")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// ---------- images ----------
+
+func imageID(ctx context.Context, ref string) string {
+	id, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+	if err != nil {
+		return ""
+	}
+	return id
+}
+
+// EnsureBaseImage builds the base image from images/base if needed. Its tag is a hash
+// of the Dockerfile, so editing the Dockerfile produces a new base (and new project images).
+func (e *Engine) EnsureBaseImage(ctx context.Context, logf func(string)) (tag, id string, err error) {
+	df, err := os.ReadFile(filepath.Join(e.cfg.ImagesDir, "base", "Dockerfile"))
+	if err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(df)
+	tag = "switchboard/base:" + hex.EncodeToString(sum[:])[:12]
+	if id := imageID(ctx, tag); id != "" {
+		return tag, id, nil
+	}
+	l := e.lock("build:base")
+	l.Lock()
+	defer l.Unlock()
+	if id := imageID(ctx, tag); id != "" {
+		return tag, id, nil
+	}
+	logf("building base image " + tag + " (first run, or images/base changed)…")
+	cmd := exec.CommandContext(ctx, "docker", "build", "--label", "switchboard=1", "-t", tag, filepath.Join(e.cfg.ImagesDir, "base"))
+	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
+	out, err := cmd.CombinedOutput()
+	logf(tail(string(out), 4000))
+	if err != nil {
+		return "", "", fmt.Errorf("base image build failed: %v", err)
+	}
+	return tag, imageID(ctx, tag), nil
+}
+
+// projectImageHash is the cache key: base image id + bootstrap text + build secret names.
+func projectImageHash(baseID, bootstrap string, buildSecrets []string) string {
+	sort.Strings(buildSecrets)
+	h := sha256.Sum256([]byte(baseID + "\x00" + bootstrap + "\x00" + strings.Join(buildSecrets, ",")))
+	return hex.EncodeToString(h[:])[:12]
+}
+
+// ImageUpToDate reports whether the project's image for its current bootstrap exists.
+func (e *Engine) ImageUpToDate(ctx context.Context, projectID string) bool {
+	p, err := e.st.Project(projectID)
+	if err != nil || p.Image == "" || p.BuildStatus != "ready" {
+		return false
+	}
+	baseTag, baseID, err := e.EnsureBaseImage(ctx, func(string) {})
+	if err != nil {
+		return false
+	}
+	if strings.TrimSpace(p.Bootstrap) == "" {
+		return p.Image == baseTag
+	}
+	secs, _ := e.st.Secrets(p.ID)
+	var names []string
+	for _, s := range secs {
+		if s.Scope == "build" {
+			names = append(names, s.Name)
+		}
+	}
+	return p.ImageHash == projectImageHash(baseID, p.Bootstrap, names) && imageID(ctx, p.Image) != ""
+}
+
+// EnsureProjectImage returns the image for a project, building it if the bootstrap
+// text (or base image) changed. A cache hit takes no lock; builds lock per project.
+func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force bool) (string, error) {
+	logf := func(s string) {
+		if s != "" {
+			e.Emit(projectID, "", "build_log", map[string]string{"text": s}, true)
+		}
+	}
+	baseTag, baseID, err := e.EnsureBaseImage(ctx, logf)
+	if err != nil {
+		return "", err
+	}
+	p, err := e.st.Project(projectID)
+	if err != nil {
+		return "", err
+	}
+	setReady := func(tag, hash string) {
+		if p.Image != tag || p.BuildStatus != "ready" {
+			p.Image, p.ImageHash, p.BuildStatus = tag, hash, "ready"
+			_ = e.st.UpdateProject(p)
+		}
+	}
+	if strings.TrimSpace(p.Bootstrap) == "" {
+		setReady(baseTag, "")
+		return baseTag, nil
+	}
+	secs, _ := e.st.Secrets(p.ID)
+	var buildSecs []store.Secret
+	var names []string
+	for _, s := range secs {
+		if s.Scope == "build" {
+			buildSecs = append(buildSecs, s)
+			names = append(names, s.Name)
+		}
+	}
+	hash := projectImageHash(baseID, p.Bootstrap, names)
+	tag := fmt.Sprintf("switchboard/p-%s:%s", p.ID, hash)
+	if !force && imageID(ctx, tag) != "" {
+		setReady(tag, hash)
+		return tag, nil
+	}
+	l := e.lock("build:" + p.ID)
+	l.Lock()
+	defer l.Unlock()
+	if !force && imageID(ctx, tag) != "" { // built while we waited
+		p, _ = e.st.Project(projectID)
+		setReady(tag, hash)
+		return tag, nil
+	}
+	p.BuildStatus = "building"
+	_ = e.st.UpdateProject(p)
+	e.Emit(p.ID, "", "build", map[string]string{"status": "building", "hash": hash}, false)
+	dir := filepath.Join(e.projectDir(p.ID), "build")
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	script := "#!/usr/bin/env bash\nset -euo pipefail\n" + p.Bootstrap + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "bootstrap.sh"), []byte(script), 0o600); err != nil {
+		return "", err
+	}
+	var mounts []string
+	args := []string{"build", "--progress=plain", "--label", "switchboard=1", "--label", "switchboard.project=" + p.ID, "-t", tag}
+	secDir := filepath.Join(e.cfg.RunDir, "b", p.ID)
+	_ = os.RemoveAll(secDir)
+	if err := os.MkdirAll(secDir, 0o700); err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(secDir)
+	for _, s := range buildSecs {
+		f := filepath.Join(secDir, s.Name)
+		if err := os.WriteFile(f, []byte(s.Value), 0o600); err != nil {
+			return "", err
+		}
+		args = append(args, "--secret", "id="+s.Name+",src="+f)
+		mounts = append(mounts, "--mount=type=secret,id="+s.Name)
+	}
+	dockerfile := fmt.Sprintf("# generated by Switchboard from the project's Bootstrap field\nFROM %s\nUSER root\nCOPY bootstrap.sh /sb/bootstrap.sh\nRUN %s bash /sb/bootstrap.sh\n", baseTag, strings.Join(mounts, " "))
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(dockerfile), 0o600); err != nil {
+		return "", err
+	}
+	args = append(args, dir)
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
+	var logBuf bytes.Buffer
+	lw := &lineWriter{fn: func(line string) {
+		logBuf.WriteString(line + "\n")
+		logf(line)
+	}}
+	cmd.Stdout, cmd.Stderr = lw, lw
+	start := time.Now()
+	err = cmd.Run()
+	lw.Flush()
+	if p, err2 := e.st.Project(projectID); err2 == nil {
+		p.BuildLog = e.maskText(p.ID, tail(logBuf.String(), 20000))
+		if err != nil {
+			p.BuildStatus = "failed"
+		} else {
+			p.Image, p.ImageHash, p.BuildStatus = tag, hash, "ready"
+		}
+		_ = e.st.UpdateProject(p)
+	}
+	if err != nil {
+		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "hash": hash, "error": err.Error()}, false)
+		return "", fmt.Errorf("bootstrap build failed (see build log): %v", err)
+	}
+	e.Emit(projectID, "", "build", map[string]any{"status": "ready", "hash": hash, "image": tag, "seconds": int(time.Since(start).Seconds())}, false)
+	return tag, nil
+}
+
+type lineWriter struct {
+	buf []byte
+	fn  func(string)
+}
+
+func (w *lineWriter) Write(b []byte) (int, error) {
+	w.buf = append(w.buf, b...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		w.fn(string(w.buf[:i]))
+		w.buf = w.buf[i+1:]
+	}
+	return len(b), nil
+}
+
+func (w *lineWriter) Flush() {
+	if len(w.buf) > 0 {
+		w.fn(string(w.buf))
+		w.buf = nil
+	}
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}
+
+// ---------- repo mirrors & workspaces ----------
+//
+// Each project repo has a bare mirror at projects/<id>/repos/<name>.git, mounted into
+// containers at /sb/repos/<name>.git and used as `origin`. The host only ever creates a
+// mirror (cloning the user's URL with the user's own credentials, before any agent can
+// touch it). Everything else — cloning into /work/<name>, checking out sb/<chat-id>,
+// publishing the branch — runs inside the chat's container, because the mirrors and
+// workspaces are agent-writable and host git there would run agent-planted hooks/config.
+
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// ProjectRepos returns the project's repos, or one implicit repo named after the project.
+func ProjectRepos(p *store.Project) []store.Repo {
+	if len(p.Repos) > 0 {
+		return p.Repos
+	}
+	return []store.Repo{{Name: slug(p.Name)}}
+}
+
+// ValidateRepos checks names are unique and path-safe.
+func ValidateRepos(repos []store.Repo) error {
+	seen := map[string]bool{}
+	for _, r := range repos {
+		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
+			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("duplicate repo name %q", r.Name)
+		}
+		seen[r.Name] = true
+	}
+	return nil
+}
+
+func slug(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		out = "repo"
+	}
+	if len(out) > 40 {
+		out = out[:40]
+	}
+	return out
+}
+
+func (e *Engine) reposDir(projectID string) string {
+	return filepath.Join(e.projectDir(projectID), "repos")
+}
+
+func (e *Engine) mirrorPath(projectID, name string) string {
+	return filepath.Join(e.reposDir(projectID), name+".git")
+}
+
+// ensureMirrors creates a bare mirror for every repo: a clone of URL, or a fresh seeded repo.
+func (e *Engine) ensureMirrors(p *store.Project) error {
+	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
+		return err
+	}
+	for _, r := range ProjectRepos(p) {
+		m := e.mirrorPath(p.ID, r.Name)
+		if _, err := os.Stat(filepath.Join(m, "HEAD")); err == nil {
+			continue
+		}
+		if r.URL != "" {
+			if _, err := git(e.reposDir(p.ID), "clone", "--bare", "--quiet", "--", r.URL, m); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := seedRepo(m, r.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func seedRepo(mirror, name string) error {
+	if _, err := git(filepath.Dir(mirror), "init", "--bare", "-q", "-b", "main", mirror); err != nil {
+		return err
+	}
+	seed, err := os.MkdirTemp(filepath.Dir(mirror), ".seed")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(seed)
+	if _, err := git(seed, "init", "-q", "-b", "main"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("# "+name+"\n\nCreated by Switchboard.\n"), 0o644); err != nil {
+		return err
+	}
+	if _, err := git(seed, "add", "-A"); err != nil {
+		return err
+	}
+	if _, err := git(seed, "commit", "-q", "-m", "Initial commit"); err != nil {
+		return err
+	}
+	_, err = git(seed, "push", "-q", mirror, "main")
+	return err
+}
+
+func (e *Engine) parentBranch(t *store.Thread) string {
+	if t.ParentID == "" {
+		return ""
+	}
+	p, err := e.st.Thread(t.ParentID)
+	if err != nil {
+		return ""
+	}
+	return p.Branch
+}
+
+// ---------- memory ----------
+
+func (e *Engine) ensureMemory(projectID string) error {
+	d := e.memoryDir(projectID)
+	if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Join(d, "notes"), 0o700); err != nil {
+		return err
+	}
+	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte("# Project memory\n\nStanding facts about this project. Agents keep this short and current.\n"), 0o644)
+	if _, err := git(d, "init", "-q", "-b", "main"); err != nil {
+		return err
+	}
+	if _, err := git(d, "add", "-A"); err != nil {
+		return err
+	}
+	_, err := git(d, "commit", "-q", "-m", "Initialise memory")
+	return err
+}
+
+// safeMemPath resolves a memory path, refusing anything that escapes the memory dir.
+func (e *Engine) safeMemPath(projectID, rel string) (string, error) {
+	rel = strings.TrimPrefix(filepath.Clean("/"+rel), "/")
+	if rel == "" || rel == "." || strings.HasPrefix(rel, ".git") {
+		return "", fmt.Errorf("invalid memory path")
+	}
+	if !strings.HasSuffix(rel, ".md") {
+		return "", fmt.Errorf("memory files must end in .md")
+	}
+	return filepath.Join(e.memoryDir(projectID), rel), nil
+}
+
+func (e *Engine) MemoryRead(projectID, rel string) (string, error) {
+	if err := e.ensureMemory(projectID); err != nil {
+		return "", err
+	}
+	p, err := e.safeMemPath(projectID, rel)
+	if err != nil {
+		return "", err
+	}
+	b, err := os.ReadFile(p)
+	if os.IsNotExist(err) {
+		return "", store.ErrNotFound
+	}
+	return string(b), err
+}
+
+func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) error {
+	l := e.lock("memory:" + projectID) // parallel helpers would collide on git's index.lock
+	l.Lock()
+	defer l.Unlock()
+	if err := e.ensureMemory(projectID); err != nil {
+		return err
+	}
+	p, err := e.safeMemPath(projectID, rel)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		return err
+	}
+	d := e.memoryDir(projectID)
+	if _, err := git(d, "add", "-A"); err != nil {
+		return err
+	}
+	author := "user"
+	if threadID != "" {
+		author = "agent " + threadID
+	}
+	if reason == "" {
+		reason = "update " + rel
+	}
+	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author+" <"+strings.ReplaceAll(author, " ", "-")+"@switchboard.local>"); err != nil && !strings.Contains(out, "nothing to commit") {
+		return err
+	}
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": author}, false)
+	return nil
+}
+
+func (e *Engine) MemoryList(projectID string) ([]string, error) {
+	if err := e.ensureMemory(projectID); err != nil {
+		return nil, err
+	}
+	d := e.memoryDir(projectID)
+	var out []string
+	err := filepath.WalkDir(d, func(path string, de os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if de.IsDir() && de.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		if !de.IsDir() && strings.HasSuffix(path, ".md") {
+			rel, _ := filepath.Rel(d, path)
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out, err
+}
+
+// MemorySearch is a case-insensitive keyword search: lines matching any word (or a
+// file whose name matches), best matches first. FTS/vector search comes in phase 3.
+func (e *Engine) MemorySearch(projectID, q string) ([]map[string]string, error) {
+	files, err := e.MemoryList(projectID)
+	if err != nil {
+		return nil, err
+	}
+	var words []string
+	for _, w := range strings.Fields(strings.ToLower(q)) {
+		if w = strings.Trim(w, ".,;:!?\"'()"); len(w) >= 3 {
+			words = append(words, strings.TrimSuffix(w, "s"))
+		}
+	}
+	type hit struct {
+		score int
+		m     map[string]string
+	}
+	var hits []hit
+	for _, f := range files {
+		b, _ := os.ReadFile(filepath.Join(e.memoryDir(projectID), f))
+		name := strings.ToLower(f)
+		for i, line := range strings.Split(string(b), "\n") {
+			l := strings.ToLower(line)
+			score := 0
+			for _, w := range words {
+				if strings.Contains(l, w) {
+					score += 2
+				}
+				if strings.Contains(name, w) {
+					score++
+				}
+			}
+			if score > 0 && strings.TrimSpace(line) != "" {
+				hits = append(hits, hit{score, map[string]string{"path": f, "line": fmt.Sprint(i + 1), "text": strings.TrimSpace(line)}})
+			}
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].score > hits[j].score })
+	out := make([]map[string]string, 0, min(len(hits), 30))
+	for i := 0; i < len(hits) && i < 30; i++ {
+		out = append(out, hits[i].m)
+	}
+	return out, nil
+}
