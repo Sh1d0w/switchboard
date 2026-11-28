@@ -230,20 +230,54 @@ func (e *Engine) ruleAnswered(it *store.InboxItem) (bool, error) {
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": it.Answer}, false)
 	var err error
+	// the rule's whole line under ## Rules, never text inside another line
+	replaceRule := func(to, reason string) error {
+		return e.agentMemoryChange(it.ProjectID, "", indexFile, reason, true, func(cur string) (string, error) {
+			return replaceRuleLine(cur, ask.Rule, to)
+		})
+	}
 	switch it.Answer {
 	case "Update":
 		if ask.UpdateTo == "" {
 			return true, fmt.Errorf("that question had no new wording to update to")
 		}
-		err = e.MemoryEdit(it.ProjectID, "", indexFile, ask.Rule, ask.UpdateTo, "rule updated: your answer to the memory tidy")
+		err = replaceRule(ask.UpdateTo, "rule updated: your answer to the memory tidy")
 	case "Remove":
-		err = e.MemoryEdit(it.ProjectID, "", indexFile, ask.Rule, "", "rule removed: your answer to the memory tidy")
+		err = replaceRule("", "rule removed: your answer to the memory tidy")
 	}
 	if err != nil {
 		err = fmt.Errorf("your answer is saved, but the rule's line changed since the question, so memory wasn't changed: edit MEMORY.md in the memory view (%v)", err)
 		e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": err.Error()}, false)
 	}
 	return true, err
+}
+
+// replaceRuleLine replaces the line under MEMORY.md's "## Rules" that is rule (trimmed, as
+// ruleLines gives it) with to, or removes it when to is "" (exact repeats of it go too). It
+// fails when no line is exactly the rule: text inside another line is never touched.
+func replaceRuleLine(cur, rule, to string) (string, error) {
+	var out []string
+	found, in, fenced := false, false, false
+	for _, l := range strings.Split(cur, "\n") {
+		t := strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+			fenced = !fenced
+		case headingLevel(t) > 0 && headingLevel(t) <= 2 && !fenced:
+			in = headingLevel(t) == 2 && strings.EqualFold(strings.TrimSpace(t[2:]), "rules")
+		case in && !fenced && t == rule:
+			if !found && to != "" {
+				out = append(out, to)
+			}
+			found = true
+			continue
+		}
+		out = append(out, l)
+	}
+	if !found {
+		return "", fmt.Errorf("the rule's line isn't under ## Rules in MEMORY.md")
+	}
+	return strings.Join(out, "\n"), nil
 }
 
 // ---------- settings ----------

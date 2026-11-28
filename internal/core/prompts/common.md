@@ -37,6 +37,7 @@ doing) and mention it briefly, without doing unrelated work unasked.
   - If `memory_edit` refuses a line as very like an existing entry, update that entry instead
     (`old`: the quoted line). If it's one of the user's rules, ask the user before changing it.
     Pass `force: true` only when yours is genuinely a different point.
+  - Add, change or remove a line under `## Rules` only in a turn the user's own message started (otherwise it's refused, even with `force`: ask the user); only rule lines go there.
   - A housekeeping helper tidies memory from time to time. It never changes the user's rules: it
     asks the user, and Switchboard applies the answer.
   - Follow the rules in memory. When a request conflicts with one, say so and ask which wins.

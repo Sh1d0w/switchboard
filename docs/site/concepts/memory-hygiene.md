@@ -74,6 +74,19 @@ Anything else is refused with "Facts can only be updated, not dropped: this edit
 different facts into one. A wrong fact with nothing to correct it to stays, and the tidy says
 so in its report.
 
+Two more limits keep an "update" honest:
+
+- **A negation is no update.** A line that only adds or takes away *not*, *never*, *no*,
+  *don't* (and the like) turns the fact around, so it's refused, dates aside.
+- **Updates are measured against the fact as it was when the tidy started**, not as it is
+  after the tidy's last edit. Shortening a fact a little at a time, each step close to the
+  one before, can't wear it away: once the line is too far from the original, it's refused.
+
+The notes memory relies on are kept too. A tidy deletes a note (`memory_delete`) only when
+`MEMORY.md` doesn't point to it and the tidy didn't move facts into it in this run, and it
+may only add to such a note, never take a line out of it. So a fact moved into a note can't
+be dropped from there afterwards.
+
 It changes memory only. Its tools are the memory tools, a question about a rule, and its
 report: it can't start helpers, message agents, push, or write artifacts or skills, and no
 agent can message it.
@@ -99,8 +112,20 @@ usable model nothing starts on its own, and the button says why.
 
 <!-- source: internal/core/memdedup.go:387-415, internal/core/memtidy.go:173-250, internal/core/tools.go:604-609 -->
 
-Rules are the lines under `## Rules`: your decisions. The server refuses any tidy write
-that would:
+Rules are the lines under `## Rules`: your decisions. **Rules never change without you
+asking.** The server refuses, from any agent and even with `force`, a write that adds,
+rewords or removes a rule unless it comes in a turn your own message started (the same
+check as deleting artifacts). In such a turn, saving the decision you just made, or changing
+the rule you just changed your mind about, is the agent's job. A turn another agent's
+message or an automation started never counts. Only exact repeats of a rule may go at any
+time.
+
+For everyone, `## Rules` holds only rule lines: a heading, a code block or anything else
+that isn't an entry under it is refused (it would read as a rule without being guarded as
+one), and the heading itself stays.
+
+The memory tidy is held to more: it never changes a rule, even in a turn of yours. The
+server refuses any tidy write that would:
 
 - drop a rule, or change one word of it (only exact repeats of a line may go);
 - add a line under `## Rules`, or remove the heading;
@@ -109,7 +134,9 @@ that would:
 When a rule looks outdated or contradicted, the tidy asks you instead. The question quotes
 the rule, says what it found, and offers **Keep**, **Update** (to the wording it proposes)
 or **Remove**. Your answer is applied by Switchboard itself, as a change to `MEMORY.md` by
-you. No agent runs for it, and the tidy doesn't hear back.
+you, to that rule's whole line (never to text inside another line; if the line changed since
+the question, nothing is changed and you're told). No agent runs for it, and the tidy
+doesn't hear back.
 
 ## What you see
 

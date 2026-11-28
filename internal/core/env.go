@@ -631,6 +631,16 @@ func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	if p == filepath.Join(e.memoryDir(projectID), "MEMORY.md") {
 		return fmt.Errorf("MEMORY.md is the memory's index; edit it instead")
 	}
+	if threadID != "" { // an agent (the memory tidy) deletes only notes nothing relies on
+		base := ""
+		if r := e.tidyRunOf(threadID); r != nil {
+			base = r.Base
+		}
+		if e.keptNote(projectID, threadID, base, rel) {
+			return fmt.Errorf("%s isn't deleted: MEMORY.md points to it, or you moved facts into it this run. "+
+				"Delete only notes nothing in memory points to", memRel(rel))
+		}
+	}
 	if err := os.Remove(p); err != nil {
 		if os.IsNotExist(err) {
 			return store.ErrNotFound
