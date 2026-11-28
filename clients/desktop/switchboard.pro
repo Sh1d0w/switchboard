@@ -6,6 +6,7 @@ TEMPLATE = app
 
 HEADERS += \
     src/backend.h \
+    src/hostsetup.h \
     src/chatmodel.h \
     src/markdown.h \
     src/netguard.h \
@@ -17,6 +18,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/hostsetup.cpp \
     src/chatmodel.cpp \
     src/markdown.cpp \
     src/previewsandbox.cpp \

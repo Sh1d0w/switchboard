@@ -14,6 +14,7 @@ Popup {
     // make it jump; others fit their content.
     property int fixedHeight: 0
     function scrollToTop() { scroll.ScrollBar.vertical.position = 0 }
+    function scrollToEnd() { scroll.ScrollBar.vertical.position = 1 - scroll.ScrollBar.vertical.size }
     anchors.centerIn: Overlay.overlay
     width: Math.min(640, (parent ? parent.width : 800) - 60)
     height: Math.min(fixedHeight > 0 ? fixedHeight : implicitContentHeight, (parent ? parent.height : 700) - 60)

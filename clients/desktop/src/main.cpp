@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "hostsetup.h"
 #include "chatmodel.h"
 #include "markdown.h"
 #include "netguard.h"
@@ -58,12 +59,14 @@ int main(int argc, char *argv[]) {
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
     GuardedNetworkFactory netFactory(backend.origin(), [&backend] { return backend.token(); });
+    HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&netFactory);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
     engine.rootContext()->setContextProperty("markdown", &markdown);
     engine.rootContext()->setContextProperty("preview", &preview);
     // Backend::request() hands JSON to QML callbacks through this engine.

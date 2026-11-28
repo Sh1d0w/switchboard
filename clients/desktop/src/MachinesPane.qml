@@ -14,6 +14,36 @@ ColumnLayout {
     property string err: ""
     property string editing: ""  // the machine whose labels and capacity are open
     property var edit: ({})
+    // a machine being set up over SSH
+    property var setupMachine: null
+    property string setupName: ""
+    property string setupTarget: ""
+    readonly property bool settingUp: setupMachine !== null && hostSetup.state !== "idle"
+
+    function create(then) {
+        backend.request("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, (e, r) => {
+            pane.err = e || ""
+            if (e) return
+            mname.text = ""; mlabels.text = ""
+            backend.loadMachines()
+            then(r)
+        })
+    }
+    function setUp() {
+        setupName = mname.text.trim()
+        setupTarget = mssh.text.trim()
+        create((r) => {
+            pane.setupMachine = r.machine
+            mssh.text = ""
+            hostSetup.setupMachine(pane.setupTarget, r.server, r.token)
+        })
+    }
+    // gave up on a failed setup: the machine it made goes too
+    function abandon() {
+        hostSetup.cancel()
+        if (setupMachine) backend.request("DELETE", "/machines/" + setupMachine.id + "?force=1", null, () => backend.loadMachines())
+        setupMachine = null
+    }
 
     function patch(id, body) {
         backend.request("PATCH", "/machines/" + id, body, (e) => { pane.err = e || ""; backend.loadMachines() })
@@ -173,21 +203,53 @@ ColumnLayout {
         }
     }
 
-    FieldLabel { visible: pane.owner && !pane.added; text: qsTr("Add a machine") }
-    RowLayout {
-        visible: pane.owner && !pane.added
+    // ---- add a machine: set up over SSH (or by hand) ----
+    FieldLabel { visible: pane.owner && !pane.added && !pane.settingUp; text: qsTr("Add a machine") }
+    ColumnLayout {
+        visible: pane.owner && !pane.added && !pane.settingUp
         Layout.fillWidth: true
         spacing: 8
-        Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
-        Field { id: mlabels; Layout.preferredWidth: 160; placeholderText: qsTr("Labels (optional)") }
-        PrimaryButton {
-            text: qsTr("Add machine")
-            enabled: mname.text.trim() !== ""
-            onClicked: backend.request("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, (e, r) => {
-                pane.err = e || ""
-                if (!e) { pane.added = r; mname.text = ""; mlabels.text = ""; backend.loadMachines() }
-            })
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
+            Field { id: mlabels; Layout.preferredWidth: 200; placeholderText: qsTr("Labels (optional)") }
         }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Field { id: mssh; Layout.fillWidth: true; placeholderText: qsTr("Its SSH address, like user@host"); onAccepted: if (mname.text.trim() && text.trim()) pane.setUp() }
+            PrimaryButton { text: qsTr("Set it up"); enabled: mname.text.trim() !== "" && mssh.text.trim() !== ""; onClicked: pane.setUp() }
+        }
+        RowLayout {
+            spacing: 6
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("It installs what's missing there over SSH, with your keys, and joins the pool.")
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
+            }
+            Text {
+                textFormat: Text.PlainText
+                text: qsTr("Install it by hand")
+                color: byHand.hovered ? Ui.strong : Ui.link
+                font.pixelSize: Ui.fontSmall
+                HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
+                TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
+            }
+        }
+    }
+    SetupProgress { // the setup, live
+        visible: pane.settingUp
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        title: qsTr("Adding %1").arg(pane.setupName)
+        target: pane.setupTarget
+        onBack: pane.abandon()
+    }
+    PrimaryButton {
+        visible: pane.settingUp && hostSetup.state === "done"
+        text: qsTr("Done")
+        onClicked: { hostSetup.cancel(); pane.setupMachine = null }
     }
     Rectangle { // how to connect the new machine, shown once
         visible: pane.added !== null

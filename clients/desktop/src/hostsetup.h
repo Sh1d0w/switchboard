@@ -1,0 +1,62 @@
+#pragma once
+
+#include <QObject>
+#include <QPointer>
+#include <QProcess>
+#include <QVariantList>
+#include <QVariantMap>
+
+// Sets up another computer for Switchboard over SSH, with the user's own SSH keys: the
+// control plane on a server, or a machine for a control plane's pool. It copies
+// setup-host.sh (and, for a server, the server's binaries for its CPU) and runs it there,
+// turning its progress into a checklist. A sudo password is asked for only if the server
+// needs one; a Tailscale approval opens in the browser.
+class HostSetup : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList steps READ steps NOTIFY changed)
+    Q_PROPERTY(QString state READ state NOTIFY changed) // idle | running | sudo | done | failed
+    Q_PROPERTY(QString error READ error NOTIFY changed)
+    Q_PROPERTY(QString authUrl READ authUrl NOTIFY changed)
+public:
+    explicit HostSetup(QObject *parent = nullptr);
+    ~HostSetup() override;
+
+    QVariantList steps() const { return m_steps; }
+    QString state() const { return m_state; }
+    QString error() const { return m_error; }
+    QString authUrl() const { return m_authUrl; }
+
+    // a control plane on target ("user@host" or an SSH config name); deviceName names this
+    // app's token there. finished() then carries {url, token}.
+    Q_INVOKABLE void setupServer(const QString &target, const QString &deviceName);
+    // target joins the pool of the control plane at serverUrl with machineToken.
+    Q_INVOKABLE void setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken);
+    Q_INVOKABLE void giveSudoPassword(const QString &password); // when state is "sudo"
+    Q_INVOKABLE void retry();
+    Q_INVOKABLE void cancel();
+
+    // parses one progress line from setup-host.sh into (kind, fields); public for tests
+    static QVariantMap parseLine(const QString &line);
+    // where the server bundles are (linux-amd64/, linux-arm64/), "" when none
+    static QString bundleRoot();
+
+signals:
+    void changed();
+    void finished(const QVariantMap &result);
+
+private:
+    void begin(const QString &mode, const QString &target);
+    void connectStep();
+    void copyStep(const QString &arch);
+    void runStep();
+    void setStep(const QString &id, const QString &state, const QString &detail = {});
+    void fail(const QString &message);
+    QStringList sshOptions() const;
+    QProcess *spawn(const QString &program, const QStringList &args);
+
+    QString m_mode, m_target, m_deviceName, m_serverUrl, m_machineToken, m_sudo;
+    QString m_state = "idle", m_error, m_authUrl, m_buffer;
+    QVariantList m_steps;
+    QVariantMap m_result;
+    QPointer<QProcess> m_proc;
+};
