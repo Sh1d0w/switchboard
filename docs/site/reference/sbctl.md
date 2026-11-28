@@ -91,7 +91,7 @@ error or the image build failed. Check the printed lines, or `project show` for 
 
 ## Built-in help
 
-<!-- source: cmd/sbctl/main.go:31-67 -->
+<!-- source: cmd/sbctl/main.go:31-70 -->
 
 `sbctl`, `sbctl help`, `sbctl -h` and `sbctl --help` print this text, exactly:
 
@@ -106,18 +106,21 @@ sbctl — Switchboard from the terminal
   sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
   sbctl provider list | rm <id>
   sbctl models [--test <model-id>]                   list models / run the capability test
-  sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
-                       [--network open|restricted|none] [--allow host,*.host,@npm]
+  sbctl project create <name> [project flags]
+  sbctl project set <id> [project flags]             change only the settings you name
+      project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
+                     [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
+                     [--machine-label L]... [--fallback-model ID]
+                     (--fallback-model: switch to it when the provider keeps rate limiting)
   sbctl project list | show <id>
-  sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
-                         [--network M] [--allow LIST] [--repo name=url]... [--machine-label L]...
-                         [--fallback-model ID]   (switch to it when the provider keeps rate limiting)
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
-  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
+  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr]
                                                      --wait: follow until it and its helpers finish
-                                                     --allow: your message permits pushing / opening a PR
+                                                       (chat new: only with a message)
+                                                     --allow: your message permits pushing (push),
+                                                       opening a PR (pr), or both (push,pr)
   sbctl chats <project-id>                           tree of chats and helpers
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -126,43 +129,24 @@ sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
-  sbctl skills <project-id> [name]                   list a project's skills, or show one
+  sbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
   sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
-  sbctl skill rm <project-id> <name>
+  sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
   sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
   sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
   sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
 ```
 
-### Where the help text and the parser differ
+### What the help text leaves out
 
-The parser accepts more than the help text shows, and in a few places it behaves differently:
-
-- **`chat new --wait`** works but isn't in the help. It follows the new chat until it and its
-  helpers finish, but only when you also give a first message.
-  <!-- source: cmd/sbctl/main.go:147, cmd/sbctl/main.go:165-167 -->
-- **`project create` takes all the `project set` flags.** That includes `--start-hook-file`,
-  `--env`, `--machine-label` and `--fallback-model`. The two commands share one flag set.
-  <!-- source: cmd/sbctl/main.go:475-487, cmd/sbctl/main.go:568-571 -->
 - **`--repo` doesn't need `name=`.** Given a bare URL, the name is the URL's last path part
   without `.git`.
-  <!-- source: cmd/sbctl/main.go:543-552 -->
+  <!-- source: cmd/sbctl/main.go:570-580 -->
 - **`provider add --kind` also accepts `openai-compatible`** (the default). A vendor kind
   (`anthropic`, `openai` or `google`) can take a base URL too.
-  <!-- source: cmd/sbctl/main.go:435, internal/core/kinds.go:103-125 -->
-- **`machine rm <id> --now`**: `--now` isn't a real flag. It counts only when it comes right
-  after the id. `sbctl machine rm --now m1` takes `--now` as the machine id.
-  <!-- source: cmd/sbctl/main.go:1053-1061 -->
-- **`--allow` on `chat new` and `send`** looks for the substrings `push` and `pr` in what you
-  give it. A misspelled word quietly grants nothing.
-  <!-- source: cmd/sbctl/main.go:160, cmd/sbctl/main.go:183 -->
-- **`sbctl skills` prints names with a leading `/`.** The commands that take a name
-  (`skills`, `skill save`, `skill rm`) want it without the slash. With the slash, the server
-  doesn't find the skill, or (for `skill save`) says the file names a different skill.
-  <!-- source: cmd/sbctl/main.go:272, cmd/sbctl/main.go:277, cmd/sbctl/main.go:288, cmd/sbctl/main.go:298, internal/api/skills.go:61-63, internal/core/skills.go:72-75, internal/core/skills.go:331-334 -->
+  <!-- source: cmd/sbctl/main.go:463, internal/core/kinds.go:103-125 -->
 - The help text doesn't mention `SB_ADDR` or `help` itself.
-- Some "usage:" error messages list fewer flags than the command takes: `chat` (line 141), `send`
-  (line 174) and `project build` (line 624).
+- The "usage:" error of `project build` doesn't list `--force`.
 
 ## Providers and models
 
@@ -493,7 +477,10 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
   `GET /api/v1/projects/{id}/threads`. Then it prints `— done`. `chat new --wait` works the
   same way.
 - `--allow push`, `--allow pr` or `--allow push,pr` attaches a grant to this message. `push`
-  lets the chat push its own branch. `pr` lets it open a pull request, and push too.
+  lets the chat push its own branch. `pr` lets it open a pull request, and push too. Only
+  these two words count (any case, comma-separated); anything else is an error and nothing is
+  sent, so a typo can't send your message without the permission you meant.
+  <!-- source: cmd/sbctl/main.go:103-117 -->
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
 permission with your message, and it lasts only for the turn that message starts, on the chat's
@@ -714,7 +701,7 @@ script. Every agent in the project can use it, whatever its model.
 
 ### sbctl skills
 
-<!-- source: cmd/sbctl/main.go:258-285, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
+<!-- source: cmd/sbctl/main.go:286-313, internal/api/skills.go:17-38, internal/core/skills.go:290-354 -->
 
 ```text
 sbctl skills <project-id> [name]
@@ -727,7 +714,9 @@ With only a project id, this lists the project's skills from
 
 With a name, it shows the skill in effect under that name, using
 `GET /api/v1/projects/{id}/skills/{name}`. It prints a heading line, then an `arguments:` line
-if the skill has one, then the instructions. Give the name without the `/`.
+if the skill has one, then the instructions. The name works with or without the `/`, here and
+in `skill save` and `skill rm`, so you can paste it as the list shows it.
+<!-- source: cmd/sbctl/main.go:119-120 -->
 
 ```sh
 sbctl skills "$PROJ"
@@ -736,7 +725,7 @@ sbctl skills "$PROJ" bootstrap
 
 ### sbctl skill save
 
-<!-- source: cmd/sbctl/main.go:286-298, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
+<!-- source: cmd/sbctl/main.go:314-326, internal/api/skills.go:39-71, internal/core/skills.go:38-46, internal/core/skills.go:63-142, internal/core/skills.go:156-203, internal/core/skills.go:454-523 -->
 
 ```text
 sbctl skill save <project-id> <name> <file.md>
@@ -780,7 +769,7 @@ sbctl skill save "$PROJ" release release.md
 
 ### sbctl skill rm
 
-<!-- source: cmd/sbctl/main.go:286-289, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
+<!-- source: cmd/sbctl/main.go:314-317, internal/api/skills.go:73-78, internal/core/skills.go:525-555 -->
 
 ```text
 sbctl skill rm <project-id> <name>
@@ -955,7 +944,7 @@ it takes no new chats. `resume` sets it back to `active`, which also cancels a p
 
 ### sbctl machine rm
 
-<!-- source: cmd/sbctl/main.go:1053-1075, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
+<!-- source: cmd/sbctl/main.go:1082-1110, internal/api/machines.go:99-108, internal/core/machines.go:418-425 -->
 
 ```text
 sbctl machine rm <id> [--now]
@@ -964,7 +953,7 @@ sbctl machine rm <id> [--now]
 This removes a machine with `DELETE /api/v1/machines/{id}`. Without `--now`, the machine drains
 first: it takes no new chats and leaves once its running ones finish. Its chats carry on
 elsewhere with their next message, from their branches. With `--now` (`?force=1`), its chats
-stop at once and its token stops working right away. Put `--now` right after the id.
+stop at once and its token stops working right away. `--now` can go before or after the id.
 
 ```sh
 sbctl machine rm "$MACHINE"
