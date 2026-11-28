@@ -1,0 +1,102 @@
+---
+title: FAQ
+description: Short answers to common questions about Switchboard.
+sidebar_position: 7
+tags: [faq]
+---
+
+# FAQ
+
+### Do I need accounts or an API token to use the server?
+
+No. The server listens on `127.0.0.1` and is published on your tailnet with `tailscale
+serve`. Anything that reaches it may use it, so keep your tailnet to your own devices. See
+[Security model](concepts/security-model.md).
+
+### Can agents see my API keys or Git tokens?
+
+No. Model calls go through a gateway on the host that adds the key; Git pushes run on the
+host with your connection's token. Neither enters a container. Agents do see **Chat**-scope
+secrets you give them.
+
+### Can an agent push to GitHub on its own?
+
+No. Pushes and pull requests need a grant on your own message (the **Allow** chips) or your
+approval of the exact commit. See [Grants and approvals](concepts/grants-and-approvals.md).
+
+### Can I use my Claude or ChatGPT subscription?
+
+Not by design: signing in a subscription would put a login token within reach of agents. Use
+an API key or your own model server.
+
+### Which models work?
+
+Any model behind an OpenAI-compatible endpoint, and Anthropic, OpenAI and Google models with
+an API key, as long as the model **calls tools** reliably. Press **Test** to check. OpenRouter
+is [coming soon](how-to/openrouter.md).
+
+### Why doesn't the coordinator just do small jobs itself?
+
+It has no checkout, on purpose: it stays fast and your chat with it stays readable. Even
+small code questions go to a helper. You can always open a helper and talk to it directly.
+
+### Can I talk to a helper directly?
+
+Yes. Click it in the sidebar. The coordinator gets a copy, so the rest of the team stays in
+step.
+
+### How many helpers can run at once?
+
+Four working helpers per project, two levels deep. Idle and finished helpers don't count.
+
+### Where is my work if I close the app?
+
+On the server. The app is only a view: close it, and agents keep working. Another computer
+connected to the same server shows the same projects and chats.
+
+### What happens to uncommitted work when a chat is cleaned up?
+
+It's never thrown away silently. Before freeing a workspace, Switchboard checks it, and keeps
+it (and tells you) if anything is unsaved. Only **Discard and mark done**, after you confirm,
+loses it. See [Done, archive, retention and deletion](concepts/done-archive-retention.md).
+
+### Does deleting a chat delete my pull request?
+
+No. Anything pushed to GitHub or GitLab stays there. Deleting removes the chat's branch in
+Switchboard's own copies, its transcript and its artifacts.
+
+### Can I switch models mid-chat?
+
+Yes: **Ctrl+K**. Files and branch stay; the agent continues from a brief of the recent
+conversation.
+
+### How do I make every agent follow a convention?
+
+Tell any agent: "from now on, …". It saves the rule to project memory, which every agent on
+every model reads. Or edit `MEMORY.md` in the Memory tab (Ctrl+Shift+M).
+
+### Can I run Switchboard without a GPU?
+
+Yes. Use a vendor's API, or a model server elsewhere on your tailnet. Memory search by
+keywords needs no model; search by meaning needs an embedding model, which can be small.
+
+### Can chats run on macOS or arm64 machines?
+
+The control plane runs on Linux amd64 or arm64. Pool machines are Linux x86-64 for now.
+
+### How do I back up?
+
+Today: copy the data directory, **including `vault.key`**, with the server stopped. Encrypted
+backups to S3 are [coming soon](how-to/backup-restore.md).
+
+### Is there a phone app?
+
+Not yet. An Android app is planned; these docs are its specification. See the
+[feature inventory](reference/features.md).
+
+### Can I use Switchboard from scripts?
+
+Yes: `sbctl` and the REST API. See the [sbctl reference](reference/sbctl.md) and the
+[REST API](reference/rest-api.md).
+
+<!-- source: pages linked above; internal/core/engine.go:78-83; scripts/setup-host.sh:71-72 -->
