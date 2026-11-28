@@ -437,6 +437,7 @@ ColumnLayout {
         }
         RestoreFlow {
             id: restore
+            objectName: "backupsRestoreFlow"
             Layout.fillWidth: true
             onRestored: { backend.refresh(); pane.reload() }
         }
