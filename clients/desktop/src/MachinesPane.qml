@@ -95,6 +95,15 @@ ColumnLayout {
                         RowLayout {
                             spacing: 8
                             Text { text: row.m.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: 220 }
+                            IconButton { // its live usage
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 22
+                                Layout.leftMargin: -4
+                                glyph: "ⓘ"
+                                tint: Ui.muted
+                                tip: qsTr("CPU, memory and disks")
+                                onClicked: usageSheet.show(row.m)
+                            }
                             Chip {
                                 visible: !row.m.online || row.m.state === "draining"
                                 text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
@@ -291,5 +300,6 @@ ColumnLayout {
         }
     }
     TextEdit { id: clip; visible: false }
+    MachineUsage { id: usageSheet }
     Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
 }
