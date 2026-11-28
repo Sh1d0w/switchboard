@@ -1,0 +1,921 @@
+// Package store is Switchboard's durable state: one SQLite database (WAL) plus
+// blob files on disk. Everything provider-neutral lives here: providers, projects,
+// threads, the append-only event log, mailboxes, todos, artifacts and the inbox.
+package store
+
+import (
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+var ErrNotFound = errors.New("not found")
+var ErrConflict = errors.New("version conflict")
+
+const schema = `
+CREATE TABLE IF NOT EXISTS providers(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, base_url TEXT NOT NULL, api_key TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS models(
+  id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, name TEXT NOT NULL,
+  caps TEXT NOT NULL DEFAULT '{}', tested INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS projects(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, repos TEXT NOT NULL DEFAULT '[]',
+  bootstrap TEXT NOT NULL DEFAULT '', start_hook TEXT NOT NULL DEFAULT '',
+  env TEXT NOT NULL DEFAULT '{}', default_model TEXT NOT NULL DEFAULT '',
+  network TEXT NOT NULL DEFAULT 'open', allow TEXT NOT NULL DEFAULT '[]',
+  image TEXT NOT NULL DEFAULT '', image_hash TEXT NOT NULL DEFAULT '',
+  build_status TEXT NOT NULL DEFAULT 'none', build_log TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS secrets(
+  project_id TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, scope TEXT NOT NULL,
+  PRIMARY KEY(project_id, name));
+CREATE TABLE IF NOT EXISTS threads(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, parent_id TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+  model_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'idle',
+  branch TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL, updated INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS threads_project ON threads(project_id);
+CREATE TABLE IF NOT EXISTS events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+  type TEXT NOT NULL, payload TEXT NOT NULL, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS events_thread ON events(thread_id, id);
+CREATE INDEX IF NOT EXISTS events_project ON events(project_id, id);
+CREATE TABLE IF NOT EXISTS mailbox(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, from_thread TEXT NOT NULL,
+  kind TEXT NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS mailbox_thread ON mailbox(thread_id, delivered, id);
+CREATE TABLE IF NOT EXISTS todos(thread_id TEXT PRIMARY KEY, items TEXT NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS artifacts(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
+  title TEXT NOT NULL, version INTEGER NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS artifact_versions(
+  artifact_id TEXT NOT NULL, version INTEGER NOT NULL, content TEXT NOT NULL, author TEXT NOT NULL,
+  ts INTEGER NOT NULL, PRIMARY KEY(artifact_id, version));
+CREATE TABLE IF NOT EXISTS blobs(
+  sha TEXT PRIMARY KEY, mime TEXT NOT NULL, size INTEGER NOT NULL, name TEXT NOT NULL,
+  project_id TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS inbox(
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, kind TEXT NOT NULL,
+  body TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0);
+`
+
+type Store struct {
+	db *sql.DB
+	mu sync.Mutex // serialises writes; SQLite has one writer anyway
+}
+
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if _, err := db.Exec(schema); err != nil {
+		return nil, fmt.Errorf("schema: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func NewID(prefix string) string {
+	b := make([]byte, 5)
+	_, _ = rand.Read(b)
+	return prefix + hex.EncodeToString(b)
+}
+
+func now() int64 { return time.Now().UnixMilli() }
+
+// ---------- providers & models ----------
+
+type Provider struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	BaseURL string `json:"base_url"`
+	APIKey  string `json:"-"`
+	HasKey  bool   `json:"has_key"`
+	Created int64  `json:"created"`
+}
+
+type Caps struct {
+	Tools   *bool  `json:"tools,omitempty"`
+	Vision  *bool  `json:"vision,omitempty"`
+	Context int    `json:"context,omitempty"`
+	Reason  *bool  `json:"reasoning,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+type Model struct {
+	ID         string `json:"id"` // provider_id/name
+	ProviderID string `json:"provider_id"`
+	Name       string `json:"name"`
+	Caps       Caps   `json:"caps"`
+	Tested     int64  `json:"tested"`
+}
+
+func (s *Store) CreateProvider(name, baseURL, key string) (*Provider, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := &Provider{ID: NewID("pv_"), Name: name, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
+	_, err := s.db.Exec(`INSERT INTO providers(id,name,base_url,api_key,created) VALUES(?,?,?,?,?)`, p.ID, p.Name, p.BaseURL, p.APIKey, p.Created)
+	p.HasKey = key != ""
+	return p, err
+}
+
+func (s *Store) Providers() ([]Provider, error) {
+	rows, err := s.db.Query(`SELECT id,name,base_url,api_key,created FROM providers ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Provider
+	for rows.Next() {
+		var p Provider
+		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &p.APIKey, &p.Created); err != nil {
+			return nil, err
+		}
+		p.HasKey = p.APIKey != ""
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Provider(id string) (*Provider, error) {
+	var p Provider
+	err := s.db.QueryRow(`SELECT id,name,base_url,api_key,created FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.BaseURL, &p.APIKey, &p.Created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	p.HasKey = p.APIKey != ""
+	return &p, err
+}
+
+func (s *Store) DeleteProvider(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.db.Exec(`DELETE FROM models WHERE provider_id=?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM providers WHERE id=?`, id)
+	return err
+}
+
+// SyncModels makes the model table for a provider match names, keeping known caps.
+func (s *Store) SyncModels(providerID string, names []string, ctx map[string]int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep := map[string]bool{}
+	for _, n := range names {
+		id := providerID + "/" + n
+		keep[id] = true
+		var caps string
+		err := s.db.QueryRow(`SELECT caps FROM models WHERE id=?`, id).Scan(&caps)
+		if errors.Is(err, sql.ErrNoRows) {
+			c := Caps{Context: ctx[n]}
+			b, _ := json.Marshal(c)
+			if _, err := s.db.Exec(`INSERT INTO models(id,provider_id,name,caps) VALUES(?,?,?,?)`, id, providerID, n, string(b)); err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		}
+	}
+	rows, err := s.db.Query(`SELECT id FROM models WHERE provider_id=?`, providerID)
+	if err != nil {
+		return err
+	}
+	var drop []string
+	for rows.Next() {
+		var id string
+		_ = rows.Scan(&id)
+		if !keep[id] {
+			drop = append(drop, id)
+		}
+	}
+	rows.Close()
+	for _, id := range drop {
+		if _, err := s.db.Exec(`DELETE FROM models WHERE id=?`, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) SetModelCaps(id string, c Caps) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(c)
+	_, err := s.db.Exec(`UPDATE models SET caps=?, tested=? WHERE id=?`, string(b), now(), id)
+	return err
+}
+
+func (s *Store) Models() ([]Model, error) {
+	rows, err := s.db.Query(`SELECT id,provider_id,name,caps,tested FROM models ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Model
+	for rows.Next() {
+		var m Model
+		var caps string
+		if err := rows.Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(caps), &m.Caps)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Model(id string) (*Model, error) {
+	var m Model
+	var caps string
+	err := s.db.QueryRow(`SELECT id,provider_id,name,caps,tested FROM models WHERE id=?`, id).Scan(&m.ID, &m.ProviderID, &m.Name, &caps, &m.Tested)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	_ = json.Unmarshal([]byte(caps), &m.Caps)
+	return &m, err
+}
+
+// ---------- projects & secrets ----------
+
+// Repo is one repository attached to a project. URL may be a remote URL or a local path;
+// in local mode it is cloned with the host user's own git credentials (never inside containers).
+type Repo struct {
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Branch string `json:"branch,omitempty"`
+}
+
+type Project struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Repos        []Repo            `json:"repos"`
+	Bootstrap    string            `json:"bootstrap"`
+	StartHook    string            `json:"start_hook"`
+	Env          map[string]string `json:"env"`
+	DefaultModel string            `json:"default_model"`
+	Network      string            `json:"network"` // open | restricted | none
+	Allow        []string          `json:"allow"`   // restricted: domains, *.wildcards, or @presets
+	Image        string            `json:"image"`
+	ImageHash    string            `json:"image_hash"`
+	BuildStatus  string            `json:"build_status"`
+	BuildLog     string            `json:"build_log,omitempty"`
+	Created      int64             `json:"created"`
+}
+
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created`
+
+func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
+	var p Project
+	var env, repos, allow string
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created); err != nil {
+		return nil, err
+	}
+	p.Env = map[string]string{}
+	_ = json.Unmarshal([]byte(env), &p.Env)
+	_ = json.Unmarshal([]byte(repos), &p.Repos)
+	_ = json.Unmarshal([]byte(allow), &p.Allow)
+	if p.Repos == nil {
+		p.Repos = []Repo{}
+	}
+	if p.Allow == nil {
+		p.Allow = []string{}
+	}
+	return &p, nil
+}
+
+func (s *Store) CreateProject(p *Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p.ID == "" {
+		p.ID = NewID("pj_")
+	}
+	if p.Env == nil {
+		p.Env = map[string]string{}
+	}
+	if p.Network == "" {
+		p.Network = "open"
+	}
+	p.BuildStatus = "none"
+	p.Created = now()
+	env, _ := json.Marshal(p.Env)
+	repos, _ := json.Marshal(nonNilRepos(p.Repos))
+	allow, _ := json.Marshal(nonNilStrings(p.Allow))
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created)
+	return err
+}
+
+func (s *Store) UpdateProject(p *Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	env, _ := json.Marshal(p.Env)
+	repos, _ := json.Marshal(nonNilRepos(p.Repos))
+	allow, _ := json.Marshal(nonNilStrings(p.Allow))
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.ID)
+	return err
+}
+
+func nonNilRepos(r []Repo) []Repo {
+	if r == nil {
+		return []Repo{}
+	}
+	return r
+}
+
+func nonNilStrings(r []string) []string {
+	if r == nil {
+		return []string{}
+	}
+	return r
+}
+
+func (s *Store) Project(id string) (*Project, error) {
+	p, err := scanProject(s.db.QueryRow(`SELECT `+projectCols+` FROM projects WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return p, err
+}
+
+func (s *Store) Projects() ([]Project, error) {
+	rows, err := s.db.Query(`SELECT ` + projectCols + ` FROM projects ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Project
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		p.BuildLog = ""
+		out = append(out, *p)
+	}
+	return out, rows.Err()
+}
+
+type Secret struct {
+	Name  string `json:"name"`
+	Scope string `json:"scope"` // chat | start | build
+	Value string `json:"-"`
+}
+
+func (s *Store) PutSecret(projectID, name, value, scope string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT INTO secrets(project_id,name,value,scope) VALUES(?,?,?,?)
+	  ON CONFLICT(project_id,name) DO UPDATE SET value=excluded.value, scope=excluded.scope`, projectID, name, value, scope)
+	return err
+}
+
+func (s *Store) DeleteSecret(projectID, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM secrets WHERE project_id=? AND name=?`, projectID, name)
+	return err
+}
+
+func (s *Store) Secrets(projectID string) ([]Secret, error) {
+	rows, err := s.db.Query(`SELECT name,value,scope FROM secrets WHERE project_id=? ORDER BY name`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Secret
+	for rows.Next() {
+		var x Secret
+		if err := rows.Scan(&x.Name, &x.Value, &x.Scope); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// ---------- threads ----------
+
+type Thread struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	ParentID  string `json:"parent_id"`
+	Kind      string `json:"kind"` // orchestrator | sub | chat
+	Role      string `json:"role"`
+	Title     string `json:"title"`
+	ModelID   string `json:"model_id"`
+	Status    string `json:"status"` // idle | starting | running | waiting | done | stopped | error
+	Branch    string `json:"branch"`
+	SessionID string `json:"session_id"`
+	Created   int64  `json:"created"`
+	Updated   int64  `json:"updated"`
+	Pending   int    `json:"pending"` // undelivered mailbox messages (filled by the API, not stored)
+}
+
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated`
+
+func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
+	var t Thread
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated)
+	return &t, err
+}
+
+func (s *Store) CreateThread(t *Thread) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t.ID == "" {
+		t.ID = NewID("t")
+	}
+	t.Created, t.Updated = now(), now()
+	if t.Status == "" {
+		t.Status = "idle"
+	}
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated)
+	return err
+}
+
+func (s *Store) Thread(id string) (*Thread, error) {
+	t, err := scanThread(s.db.QueryRow(`SELECT `+threadCols+` FROM threads WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return t, err
+}
+
+func (s *Store) Threads(projectID string) ([]Thread, error) {
+	q := `SELECT ` + threadCols + ` FROM threads`
+	var args []any
+	if projectID != "" {
+		q += ` WHERE project_id=?`
+		args = append(args, projectID)
+	}
+	rows, err := s.db.Query(q+` ORDER BY created`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) Children(parentID string) ([]Thread, error) {
+	rows, err := s.db.Query(`SELECT `+threadCols+` FROM threads WHERE parent_id=? ORDER BY created`, parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SetThreadStatus(id, status string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE threads SET status=?, updated=? WHERE id=?`, status, now(), id)
+	return err
+}
+
+func (s *Store) SetThreadField(id, field, value string) error {
+	switch field {
+	case "model_id", "title", "session_id", "branch":
+	default:
+		return fmt.Errorf("bad field %q", field)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE threads SET `+field+`=?, updated=? WHERE id=?`, value, now(), id)
+	return err
+}
+
+// ---------- events ----------
+
+type Event struct {
+	ID        int64           `json:"id"`
+	ProjectID string          `json:"project_id"`
+	ThreadID  string          `json:"thread_id"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+	TS        int64           `json:"ts"`
+	Ephemeral bool            `json:"ephemeral,omitempty"`
+}
+
+func (s *Store) AppendEvent(e *Event) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.TS == 0 {
+		e.TS = now()
+	}
+	if len(e.Payload) == 0 {
+		e.Payload = json.RawMessage("{}")
+	}
+	res, err := s.db.Exec(`INSERT INTO events(project_id,thread_id,type,payload,ts) VALUES(?,?,?,?,?)`, e.ProjectID, e.ThreadID, e.Type, string(e.Payload), e.TS)
+	if err != nil {
+		return err
+	}
+	e.ID, err = res.LastInsertId()
+	return err
+}
+
+// RecentEvents returns the newest n events of the given types for a thread, oldest first.
+func (s *Store) RecentEvents(threadID string, types []string, n int) ([]Event, error) {
+	q := `SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE thread_id=? AND type IN (` +
+		strings.TrimSuffix(strings.Repeat("?,", len(types)), ",") + `) ORDER BY id DESC LIMIT ?`
+	args := []any{threadID}
+	for _, t := range types {
+		args = append(args, t)
+	}
+	args = append(args, n)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var p string
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ThreadID, &e.Type, &p, &e.TS); err != nil {
+			return nil, err
+		}
+		e.Payload = json.RawMessage(p)
+		out = append([]Event{e}, out...)
+	}
+	return out, rows.Err()
+}
+
+// LastEventID is the newest event id of a project (0 if none).
+func (s *Store) LastEventID(projectID string) (int64, error) {
+	var id sql.NullInt64
+	err := s.db.QueryRow(`SELECT MAX(id) FROM events WHERE project_id=?`, projectID).Scan(&id)
+	return id.Int64, err
+}
+
+// Events returns events after `since`, filtered by project or thread (one must be set).
+func (s *Store) Events(projectID, threadID string, since int64, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 5000
+	}
+	q := `SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE id>?`
+	args := []any{since}
+	if threadID != "" {
+		q += ` AND thread_id=?`
+		args = append(args, threadID)
+	} else if projectID != "" {
+		q += ` AND project_id=?`
+		args = append(args, projectID)
+	}
+	q += ` ORDER BY id LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var p string
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ThreadID, &e.Type, &p, &e.TS); err != nil {
+			return nil, err
+		}
+		e.Payload = json.RawMessage(p)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---------- mailbox ----------
+
+type Mail struct {
+	ID         int64  `json:"id"`
+	ThreadID   string `json:"thread_id"`
+	FromThread string `json:"from_thread"`
+	Kind       string `json:"kind"` // user | agent | report | answer | system
+	Body       string `json:"body"`
+	Created    int64  `json:"created"`
+}
+
+func (s *Store) PutMail(m *Mail) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m.Created = now()
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created) VALUES(?,?,?,?,?)`, m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created)
+	if err != nil {
+		return err
+	}
+	m.ID, _ = res.LastInsertId()
+	return nil
+}
+
+// Mailbox states: 0 pending, -2 in flight (handed to the runner, not yet confirmed),
+// -1 dropped, >0 delivered (timestamp).
+const mailInFlight = -2
+
+// TakeMail returns up to n pending messages. With inFlight, they stay recoverable
+// until ConfirmMail (the runner started a turn with them) or RequeueMail.
+func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	if err != nil {
+		return nil, err
+	}
+	var out []Mail
+	for rows.Next() {
+		var m Mail
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	rows.Close()
+	state := now()
+	if inFlight {
+		state = mailInFlight
+	}
+	for _, m := range out {
+		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, state, m.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ConfirmMail marks in-flight messages of a thread as delivered.
+func (s *Store) ConfirmMail(threadID string, ids []int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=? AND thread_id=? AND delivered=?`, now(), id, threadID, mailInFlight); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RequeueMail returns in-flight messages to pending (the runner restarted or died).
+func (s *Store) RequeueMail(threadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE mailbox SET delivered=0 WHERE thread_id=? AND delivered=?`, threadID, mailInFlight)
+	return err
+}
+
+// PendingMail counts messages not yet confirmed (pending or in flight).
+func (s *Store) PendingMail(threadID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered IN (0, ?)`, threadID, mailInFlight).Scan(&n)
+	return n, err
+}
+
+func (s *Store) DropMail(threadID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND delivered IN (0, ?)`, threadID, mailInFlight)
+	return err
+}
+
+// ---------- todos ----------
+
+func (s *Store) SetTodos(threadID string, items json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT INTO todos(thread_id,items,updated) VALUES(?,?,?) ON CONFLICT(thread_id) DO UPDATE SET items=excluded.items, updated=excluded.updated`, threadID, string(items), now())
+	return err
+}
+
+func (s *Store) Todos(threadID string) (json.RawMessage, error) {
+	var items string
+	err := s.db.QueryRow(`SELECT items FROM todos WHERE thread_id=?`, threadID).Scan(&items)
+	if errors.Is(err, sql.ErrNoRows) {
+		return json.RawMessage("[]"), nil
+	}
+	return json.RawMessage(items), err
+}
+
+// ---------- artifacts ----------
+
+type Artifact struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	ThreadID  string `json:"thread_id"`
+	Kind      string `json:"kind"` // markdown | plan | mermaid | html | code
+	Title     string `json:"title"`
+	Version   int    `json:"version"`
+	Content   string `json:"content,omitempty"`
+	Author    string `json:"author,omitempty"`
+	Created   int64  `json:"created"`
+	Updated   int64  `json:"updated"`
+}
+
+func (s *Store) CreateArtifact(a *Artifact) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a.ID = NewID("ar_")
+	a.Version = 1
+	a.Created, a.Updated = now(), now()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO artifacts(id,project_id,thread_id,kind,title,version,created,updated) VALUES(?,?,?,?,?,?,?,?)`,
+		a.ID, a.ProjectID, a.ThreadID, a.Kind, a.Title, a.Version, a.Created, a.Updated); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, 1, a.Content, a.Author, a.Created); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateArtifact stores a new version. baseVersion must equal the current version.
+func (s *Store) UpdateArtifact(id string, baseVersion int, content, author, title string) (*Artifact, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var a Artifact
+	err = tx.QueryRow(`SELECT id,project_id,thread_id,kind,title,version,created,updated FROM artifacts WHERE id=?`, id).
+		Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if baseVersion != a.Version {
+		return &a, ErrConflict
+	}
+	a.Version++
+	a.Updated = now()
+	if title != "" {
+		a.Title = title
+	}
+	if _, err := tx.Exec(`UPDATE artifacts SET version=?, updated=?, title=? WHERE id=?`, a.Version, a.Updated, a.Title, a.ID); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, a.Version, content, author, a.Updated); err != nil {
+		return nil, err
+	}
+	a.Content, a.Author = content, author
+	return &a, tx.Commit()
+}
+
+func (s *Store) Artifact(id string, version int) (*Artifact, error) {
+	var a Artifact
+	err := s.db.QueryRow(`SELECT id,project_id,thread_id,kind,title,version,created,updated FROM artifacts WHERE id=?`, id).
+		Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	v := a.Version
+	if version > 0 {
+		v = version
+	}
+	err = s.db.QueryRow(`SELECT content,author FROM artifact_versions WHERE artifact_id=? AND version=?`, id, v).Scan(&a.Content, &a.Author)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	a.Version = v
+	return &a, err
+}
+
+func (s *Store) Artifacts(projectID string) ([]Artifact, error) {
+	rows, err := s.db.Query(`SELECT id,project_id,thread_id,kind,title,version,created,updated FROM artifacts WHERE project_id=? ORDER BY updated DESC`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Artifact
+	for rows.Next() {
+		var a Artifact
+		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ---------- blobs ----------
+
+type Blob struct {
+	SHA       string `json:"sha"`
+	Mime      string `json:"mime"`
+	Size      int64  `json:"size"`
+	Name      string `json:"name"`
+	ProjectID string `json:"project_id"`
+}
+
+func (s *Store) PutBlob(b *Blob) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO blobs(sha,mime,size,name,project_id,created) VALUES(?,?,?,?,?,?)`, b.SHA, b.Mime, b.Size, b.Name, b.ProjectID, now())
+	return err
+}
+
+func (s *Store) Blob(sha string) (*Blob, error) {
+	var b Blob
+	err := s.db.QueryRow(`SELECT sha,mime,size,name,project_id FROM blobs WHERE sha=?`, sha).Scan(&b.SHA, &b.Mime, &b.Size, &b.Name, &b.ProjectID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return &b, err
+}
+
+// ---------- inbox ----------
+
+type InboxItem struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	ThreadID  string `json:"thread_id"`
+	Kind      string `json:"kind"` // question | permission
+	Body      string `json:"body"`
+	Answer    string `json:"answer"`
+	Created   int64  `json:"created"`
+	Answered  int64  `json:"answered"`
+}
+
+func (s *Store) PutInbox(it *InboxItem) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it.ID = NewID("ib_")
+	it.Created = now()
+	_, err := s.db.Exec(`INSERT INTO inbox(id,project_id,thread_id,kind,body,created) VALUES(?,?,?,?,?,?)`, it.ID, it.ProjectID, it.ThreadID, it.Kind, it.Body, it.Created)
+	return err
+}
+
+func (s *Store) AnswerInbox(id, answer string) (*InboxItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var it InboxItem
+	err := s.db.QueryRow(`SELECT id,project_id,thread_id,kind,body,answer,created,answered FROM inbox WHERE id=?`, id).
+		Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if it.Answered != 0 {
+		return &it, ErrConflict
+	}
+	it.Answer, it.Answered = answer, now()
+	_, err = s.db.Exec(`UPDATE inbox SET answer=?, answered=? WHERE id=?`, it.Answer, it.Answered, id)
+	return &it, err
+}
+
+func (s *Store) Inbox(pendingOnly bool) ([]InboxItem, error) {
+	q := `SELECT id,project_id,thread_id,kind,body,answer,created,answered FROM inbox`
+	if pendingOnly {
+		q += ` WHERE answered=0`
+	}
+	rows, err := s.db.Query(q + ` ORDER BY created DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InboxItem
+	for rows.Next() {
+		var it InboxItem
+		if err := rows.Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
