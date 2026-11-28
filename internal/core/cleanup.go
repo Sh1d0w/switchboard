@@ -20,6 +20,17 @@ import (
 //   - finished (archived; helpers are archived when done) and idle for a while: the
 //     container, workspace and home go. The transcript, artifacts and committed branch stay,
 //     so it can be reopened (it starts fresh from its branch).
+//   - marked done (done.go: the user's Done button, or switchboard_mark_done once the user
+//     confirmed the job was delivered), with its helpers: the same, at once instead of after
+//     a while. What goes: the container, the workspace (/work) and the home (tool caches,
+//     test output, the agent session), wherever the chat ran. What stays: on the control
+//     plane the transcript, artifacts, memory, attachments and todos; in its repositories
+//     the committed and published branch (it may be in a pull request). It is refused while
+//     a workspace holds anything the published branch doesn't (changed or untracked files,
+//     unpublished commits, stashes; files in /work outside the repositories aren't looked
+//     at) or can't be looked at (its machine is offline), unless the user chose to discard
+//     it. A chat in a turn is freed only once the turn ended and its branch was published.
+//     A message brings it back like any archived chat.
 //   - deleted: all of it, with its helpers: also the branch, transcript, artifacts and the
 //     attachments nothing else refers to.
 //   - a deleted project: all its chats, repositories, memory, secrets, schedules, image and
@@ -118,15 +129,21 @@ func (e *Engine) reclaimIfFinished(id string) {
 			return
 		}
 	}
+	if e.doneRequest(id) != nil { // marked done but never freed (its turn didn't end well)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		reclaimed = e.completeDone(ctx, id, true)
+		return
+	}
 	if exists(e.threadDir(id)) || e.liveRuntime(id) != nil {
 		e.reclaim(t)
 		reclaimed = true
 	}
 }
 
-// finished: archived (helpers are when done) and left alone a while.
+// finished: archived (helpers are when done) and left alone a while, or marked done.
 func finished(t *store.Thread) bool {
-	return t.Archived && t.Status != "running" && t.Status != "starting" && time.Since(time.UnixMilli(t.Updated)) > finishedAfter
+	return t.Archived && t.Status != "running" && t.Status != "starting" && (t.DoneBy != "" || time.Since(time.UnixMilli(t.Updated)) > finishedAfter)
 }
 
 // DeleteChat deletes a chat and its helpers, with everything they made.

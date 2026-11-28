@@ -222,6 +222,13 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   left alone 10 minutes: its container, workspace and home go (build and tool caches, test
   output, temp files), on this computer and on its machine. Its transcript, artifacts and
   committed branch stay, so it can be reopened; it then starts fresh from its branch.
+- **Done** (`POST /api/v1/threads/{id}/done`, or an agent's `switchboard_mark_done` for
+  itself or its own helpers once the user confirmed the job): the chat and its finished
+  helpers are archived and their disk goes at once, as above. Refused while a helper is
+  working or a workspace holds changed or untracked files, unpublished commits or stashes
+  (checked with git in a throwaway container where the workspace is; an offline machine
+  means no). A chat in a turn is freed after the turn, once its branch is published. The
+  user can choose to discard unsaved work (`?discard=1`). A message brings it back.
 - **Deleted** (an archived chat's ×, or `sbctl rm`): the chat and its helpers with all of
   that plus their branches, transcripts, artifacts and the attachments nothing else uses.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its

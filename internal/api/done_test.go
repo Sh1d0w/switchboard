@@ -1,0 +1,52 @@
+package api
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"switchboard/internal/core"
+	"switchboard/internal/store"
+)
+
+func TestDoneRoute(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := core.New(core.Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(e, "http://127.0.0.1:7777", nil)
+	p := &store.Project{Name: "demo"}
+	if err := st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	main := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = st.CreateThread(main)
+	helper := &store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub"} // never started: nothing on disk
+	_ = st.CreateThread(helper)
+	busy := &store.Thread{ProjectID: p.ID, ParentID: helper.ID, Kind: "sub", Status: "running"}
+	_ = st.CreateThread(busy)
+
+	if code, out := do(t, h, "POST", "/api/v1/threads/"+main.ID+"/done", "", ""); code != 400 || out["error"] == nil {
+		t.Errorf("main chat: %d %v", code, out)
+	}
+	if code, _ := do(t, h, "POST", "/api/v1/threads/nope/done", "", ""); code != 404 {
+		t.Errorf("unknown chat: %d", code)
+	}
+	if code, out := do(t, h, "POST", "/api/v1/threads/"+helper.ID+"/done", "", ""); code != 409 || out["error"] == nil {
+		t.Errorf("a helper still working: %d %v", code, out)
+	}
+	_ = st.SetThreadStatus(busy.ID, "idle")
+	code, out := do(t, h, "POST", "/api/v1/threads/"+helper.ID+"/done", "", "")
+	if code != 200 || len(out["done"].([]any)) != 2 {
+		t.Fatalf("done: %d %v", code, out)
+	}
+	if th, _ := st.Thread(helper.ID); !th.Archived || th.DoneBy != "user" {
+		t.Errorf("archived=%v done_by=%q", th.Archived, th.DoneBy)
+	}
+}

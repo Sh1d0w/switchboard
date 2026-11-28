@@ -43,6 +43,8 @@ var allTools = []ToolDef{
 	{"team_status", "What your helpers are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"report", "Final action of a helper: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues")}, "result")},
+	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (helpers only: after report, then end your turn). With chat it marks one of your own helpers (or theirs), with its helpers. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while a helper is still working.",
+		obj(map[string]any{"chat": str("Optional: the id of one of your helpers (or one of theirs). Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
 		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message")}, "path", "content", "reason")},
@@ -193,6 +195,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		return "Report delivered. Your task is complete; end your turn now.", nil
+
+	case "mark_done":
+		return e.markDoneTool(ctx, t, s("chat"))
 
 	case "memory_read":
 		c, err := e.MemoryRead(t.ProjectID, s("path"))

@@ -104,6 +104,9 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	if err != nil {
 		return err
 	}
+	if !archived {
+		e.clearDone(t) // a done chat that's brought back is at work again
+	}
 	if t.Archived == archived {
 		return nil
 	}
