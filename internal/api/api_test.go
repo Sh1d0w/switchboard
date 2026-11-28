@@ -89,3 +89,28 @@ func TestHostGuard(t *testing.T) {
 		}
 	}
 }
+
+// The app a server was set up from gets an admin token: it manages the server like the owner,
+// and setting up again from the same computer replaces its earlier token.
+func TestAdminDevice(t *testing.T) {
+	h := newTestAPI(t)
+	_, old := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"laptop"}`)
+	_, r := do(t, h, "POST", "/api/v1/devices", "owner-token", `{"name":"laptop","admin":true,"replace":true}`)
+	admin := r["token"].(string)
+	if code, _ := do(t, h, "GET", "/api/v1/projects", old["token"].(string), ""); code != 401 {
+		t.Errorf("the replaced token still works: %d", code)
+	}
+	if code, r := do(t, h, "GET", "/api/v1/whoami", admin, ""); code != 200 || r["owner"] != true {
+		t.Errorf("whoami for an admin: %d %v", code, r)
+	}
+	code, r := do(t, h, "POST", "/api/v1/devices", admin, `{"name":"phone"}`)
+	if code != 201 {
+		t.Fatalf("an admin couldn't add a device: %d %v", code, r)
+	}
+	if code, _ := do(t, h, "POST", "/api/v1/machines", r["token"].(string), `{"name":"m1"}`); code == 201 {
+		t.Error("a regular device added a machine")
+	}
+	if code, r := do(t, h, "POST", "/api/v1/machines", admin, `{"name":"m1"}`); code != 201 {
+		t.Errorf("an admin couldn't add a machine: %d %v", code, r)
+	}
+}

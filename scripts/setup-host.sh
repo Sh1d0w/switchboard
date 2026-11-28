@@ -161,7 +161,8 @@ EOF
   step publish ok "$URL (tailnet only)"
 
   step token run "Creating this app's token"
-  OUT="$("$HOME/.local/bin/sbctl" device add "${2:-Desktop}" --json)" || fail token "sbctl device add failed."
+  # the app setting it up manages it; setting up again from the same computer replaces its token
+  OUT="$("$HOME/.local/bin/sbctl" device add "${2:-Desktop}" --admin --replace --json)" || fail token "sbctl device add failed."
   TOKEN="$(printf '%s' "$OUT" | sed -n 's/.*"token": *"\([^"]*\)".*/\1/p')"
   [ -n "$TOKEN" ] || fail token "No token came back."
   step token ok "Ready"

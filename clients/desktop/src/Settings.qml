@@ -35,6 +35,26 @@ Sheet {
     property var devices: []
     property var added: null       // the device just added: its token is shown once
     property bool connecting: false
+    // setting the server up again from here, so this app can manage it
+    property bool adminSetup: false
+    readonly property bool adminSettingUp: adminSetup && hostSetup.state !== "idle"
+    Connections {
+        target: hostSetup
+        function onFinished(result) {
+            if (dlg.adminSetup && result.url) { adminDone.result = result; adminDone.start() }
+        }
+    }
+    Timer { // a moment to see it's done, then the app restarts on its new token
+        id: adminDone
+        property var result: ({})
+        interval: 1400
+        onTriggered: backend.connectTo(result.url, result.token, (e) => { dlg.err = e || ""; hostSetup.cancel(); dlg.adminSetup = false })
+    }
+    // the server's host name, which is usually how SSH reaches it on the tailnet too
+    function serverHost() {
+        const m = backend.serverUrl.match(/^https?:\/\/([^/:]+)/)
+        return m && backend.remoteServer ? m[1] : ""
+    }
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => dlg.memSearch = e ? {} : r) }
@@ -402,8 +422,8 @@ Sheet {
     Text {
         visible: dlg.tab === 3
         Layout.fillWidth: true
-        text: qsTr("Everything (projects, chats, memory, settings) lives on the server, so every app connected to it shows the same and you continue where you left off. Other devices reach this server over your tailnet: run %1 once on the server, then add each device here.").arg("<tt>tailscale serve --bg 7777</tt>")
-        textFormat: Text.StyledText
+        text: qsTr("Everything (projects, chats, memory, settings) lives on the server, so every app connected to it shows the same and you continue where you left off. Other devices reach it over your tailnet; add each one here.")
+        textFormat: Text.PlainText
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
     FieldLabel { visible: dlg.tab === 3 && dlg.owner; text: qsTr("Devices that can use this server") }
@@ -415,6 +435,7 @@ Sheet {
             spacing: 10
             Text { textFormat: Text.PlainText; text: "▢"; color: Ui.muted; font.pixelSize: 13 }
             Text { Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
+            Chip { visible: modelData.admin; text: qsTr("manages the server"); tint: Ui.accent }
             Text {
                 textFormat: Text.PlainText
                 text: modelData.last_seen ? qsTr("last used %1").arg(new Date(modelData.last_seen).toLocaleString(Qt.locale(), Locale.ShortFormat)) : qsTr("not used yet")
@@ -472,6 +493,33 @@ Sheet {
         }
     }
     TextEdit { id: clip; visible: false }
+    // an app connected with a plain device token can use the server but not manage it
+    FieldLabel { visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp; text: qsTr("Manage this server from this app") }
+    Text {
+        visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp
+        Layout.fillWidth: true
+        text: qsTr("This app can use the server but not manage it: add machines, or devices. Set the server up again from here, over SSH: what's already there stays as it is, the server is brought up to date, and this app gets a token that can manage it.")
+        textFormat: Text.PlainText
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    }
+    RowLayout {
+        visible: dlg.tab === 3 && !dlg.owner && backend.remoteServer && !dlg.adminSettingUp
+        Layout.fillWidth: true
+        spacing: 8
+        Field { id: adminSsh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); text: dlg.serverHost() }
+        PrimaryButton {
+            text: qsTr("Set it up")
+            enabled: adminSsh.text.trim() !== "" && hostSetup.state === "idle"
+            onClicked: { dlg.err = ""; dlg.adminSetup = true; hostSetup.setupServer(adminSsh.text.trim(), backend.deviceName()); Qt.callLater(dlg.scrollToEnd) }
+        }
+    }
+    SetupProgress {
+        visible: dlg.tab === 3 && dlg.adminSettingUp
+        Layout.fillWidth: true
+        title: qsTr("Setting up the server again")
+        target: adminSsh.text.trim()
+        onBack: { hostSetup.cancel(); dlg.adminSetup = false }
+    }
     FieldLabel { visible: dlg.tab === 3; text: qsTr("Connect this app to another server") }
     RowLayout {
         visible: dlg.tab === 3

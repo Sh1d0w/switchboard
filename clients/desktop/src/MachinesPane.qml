@@ -204,6 +204,13 @@ ColumnLayout {
     }
 
     // ---- add a machine: set up over SSH (or by hand) ----
+    Text {
+        visible: !pane.owner
+        Layout.fillWidth: true
+        text: qsTr("This app can't add or remove machines on this server. Settings → Devices → Manage this server from this app sets that up.")
+        textFormat: Text.PlainText
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    }
     FieldLabel { visible: pane.owner && !pane.added && !pane.settingUp; text: qsTr("Add a machine") }
     ColumnLayout {
         visible: pane.owner && !pane.added && !pane.settingUp
