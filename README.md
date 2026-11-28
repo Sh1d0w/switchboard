@@ -7,6 +7,7 @@ persistent memory, artifacts and todos that survive switching models.
 
 The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as an artifact).
 Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
+**How to test the whole app by hand: [`docs/TESTING.md`](docs/TESTING.md).**
 
 ## Run it (local mode)
 
@@ -47,10 +48,11 @@ Press F1 for keyboard shortcuts.
 scripts/smoke.sh [http://localhost:8000/v1]
 ```
 
-Runs the checkpoint checklist end to end against a real model with an isolated daemon
-(own port and data dir): provider and model test, bootstrap image build and reuse, a chat
-doing real work, project memory across chats, an orchestrator with parallel helpers,
-artifact conflict protection, the network policy, and stop-tree. `go test ./...` and
+Runs the checklist end to end against a real model with an isolated daemon (own port and
+data dir): provider and model test, bootstrap image build and reuse, a chat doing real work,
+project memory across chats, an orchestrator with parallel helpers, artifact conflict
+protection, the network policy, stop-tree, and real pushes (with permission and with
+approval) to a local repository standing in for GitHub/GitLab. `go test ./...` and
 `clients/desktop/bin/test` run the unit tests.
 
 ## How it fits together

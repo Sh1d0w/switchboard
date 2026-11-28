@@ -129,6 +129,28 @@ else
   ok "stop tree left nothing running"
 fi
 
+step "9. Push to the real remote: with your message's permission, and with approval"
+REMOTE="$WORK/remote.git"
+git init -q --bare -b main "$REMOTE" && SEED="$WORK/seed" && git clone -q "$REMOTE" "$SEED" 2>/dev/null
+echo "# pushdemo" >"$SEED/README.md" && git -C "$SEED" add -A && git -C "$SEED" -c user.name=t -c user.email=t@t commit -qm init && git -C "$SEED" push -q origin main
+PP=$("$SB" project create push-demo --repo "app=$REMOTE")
+timeout 400 "$SB" chat new "$PP" --orchestrator --wait "Create NOTES.md with one line 'hello from switchboard', commit it, and stop." >"$WORK/push0.log" 2>&1
+MAIN=$(head -1 "$WORK/push0.log")
+timeout 300 "$SB" send "$MAIN" --wait --allow push "Push your branch now." >"$WORK/push1.log" 2>&1
+git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$MAIN" >/dev/null && ok "pushed to the remote when the message allowed it" || bad "push with permission" "$(tail -3 "$WORK/push1.log")"
+git -C "$REMOTE" show "sb/$MAIN:NOTES.md" 2>/dev/null | grep -q hello && ok "pushed branch contains the agent's commit" || bad "pushed content"
+timeout 300 "$SB" chat new "$PP" --wait "Create OTHER.md with one line 'second', commit, then call the push_branch tool." >"$WORK/push2.log" 2>&1
+C3=$(head -1 "$WORK/push2.log")
+APPROVAL=$("$SB" inbox | awk -v c="$C3" '$0 ~ c && /approval/ {print $1; exit}')
+if [ -n "$APPROVAL" ] && ! git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$C3" >/dev/null; then
+  ok "without permission, the push waited for approval"
+  "$SB" approve "$APPROVAL"
+  for _ in $(seq 60); do git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$C3" >/dev/null && break; sleep 2; done
+  git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$C3" >/dev/null && ok "approved push reached the remote" || bad "approved push"
+else
+  bad "push waited for approval" "approval=$APPROVAL"
+fi
+
 printf '\n\033[1mResult: %d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 printf '%s\n' "${RESULTS[@]}" >"$WORK/results.txt"
 [ "$FAIL" -eq 0 ]
