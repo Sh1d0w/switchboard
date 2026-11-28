@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"regexp"
 	"strings"
 )
@@ -42,6 +41,13 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	rows.Close()
+	uploaded, err := forgetUploads(tx, ids) // files sent or about to be (none in a transcript yet)
+	if err != nil {
+		return nil, err
+	}
+	for _, sha := range uploaded {
+		candidates[sha] = true
+	}
 	for _, q := range []string{
 		`DELETE FROM events WHERE thread_id IN ` + in,
 		`DELETE FROM mailbox WHERE thread_id IN ` + in,
@@ -61,19 +67,12 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 			return nil, err
 		}
 	}
+	shas := make([]string, 0, len(candidates))
 	for sha := range candidates {
-		var one int
-		err := tx.QueryRow(`SELECT 1 FROM blobs WHERE sha=?`, sha).Scan(&one)
-		if err != nil {
-			continue // not a blob (some other id)
-		}
-		if tx.QueryRow(`SELECT 1 FROM events WHERE payload LIKE ? LIMIT 1`, "%"+sha+"%").Scan(&one) == sql.ErrNoRows &&
-			tx.QueryRow(`SELECT 1 FROM artifact_versions WHERE content LIKE ? LIMIT 1`, "%"+sha+"%").Scan(&one) == sql.ErrNoRows {
-			if _, err := tx.Exec(`DELETE FROM blobs WHERE sha=?`, sha); err != nil {
-				return nil, err
-			}
-			orphanBlobs = append(orphanBlobs, sha)
-		}
+		shas = append(shas, sha)
+	}
+	if orphanBlobs, err = unreferencedBlobs(tx, shas); err != nil {
+		return nil, err
 	}
 	return orphanBlobs, tx.Commit()
 }
@@ -105,6 +104,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 	for _, sha := range owned {
 		var one int
 		if tx.QueryRow(`SELECT 1 FROM events WHERE project_id!=? AND payload LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil ||
+			tx.QueryRow(`SELECT 1 FROM uploads u JOIN threads t ON t.id=u.thread_id WHERE t.project_id!=? AND u.sha=? LIMIT 1`, id, sha).Scan(&one) == nil ||
 			tx.QueryRow(`SELECT 1 FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE a.project_id!=? AND v.content LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil {
 			if _, err := tx.Exec(`UPDATE blobs SET project_id='' WHERE sha=?`, sha); err != nil {
 				return nil, err
@@ -116,6 +116,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 	for _, q := range []string{
 		// chats made after the caller listed them (whose own rows DeleteThreads didn't see)
 		`DELETE FROM mailbox WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM uploads WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM todos WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM grants WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM threads WHERE project_id=?`,
