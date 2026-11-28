@@ -444,7 +444,7 @@ private slots:
                  QString("golang context cancellation"));
         QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"ListView reuse","site":"doc.qt.io"})"),
                  QString("ListView reuse · doc.qt.io"));
-        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"clipped \"quote\" and mor)"), QString(R"(clipped \"quote\" and mor)"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"clipped \"quote\" and mor)"), QString(R"(clipped "quote" and mor)"));
         QCOMPARE(ChatModel::subject("other", "switchboard_web_search", "{}"), QString());
         QCOMPARE(ChatModel::stage("execute", "switchboard_web_search"), QString("Running"));
         // the step row shows it
