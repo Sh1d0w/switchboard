@@ -156,6 +156,8 @@ public:
     Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
     // for good, with everything they made (on the server and its machines)
     Q_INVOKABLE void deleteThread(const QString &threadId);
+    // a project's archived chats (with their helpers): all (0), or archived over N days ago
+    Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
     Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);

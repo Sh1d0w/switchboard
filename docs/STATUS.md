@@ -44,7 +44,33 @@ is built and connects to the same daemon.
   starts a turn with them; a crash or restart requeues them.
 - **Multiple repositories per project**, each cloned to `/work/<name>`, one branch `sb/<chat>` each.
   Switchboard publishes a chat's committed branch to the project mirror after every turn; helpers
-  start from their parent's published branch.
+  start from their parent's published branch (the orchestrator's from the project's base, below).
+  A published branch only moves forward: a chat reopened after its workspace was freed continues
+  from it, and a rewritten history is refused (the agent is told), never forced over it.
+- **The orchestrator is lean**: a project's main chat coordinates and never checks anything out.
+  Its container runs the plain base image (no project build, no start hook), has no repositories
+  mounted and nothing fetched before it starts or before its turns. Its container is up in under
+  a second (a new project's used to wait 5–20 s for the image and the clone); OpenCode then takes
+  about 9 s to be ready, so it starts when an app opens the project, ahead of the first message
+  (which then gets its first event in about 2 s, the model's time). An idle one holds about
+  600 MB, so the 3 most recently used stay up for 2 hours idle; others, and any on a machine that
+  doesn't take chats, stop after the usual 30 minutes.
+  Helpers do all code work, integration (merging helpers' branches, tests, push, PR) included;
+  `push_branch` and `open_pull_request` tell an orchestrator to ask a helper. The user's
+  push/PR permission on a message to the main chat passes to the helpers it starts or messages
+  during that turn (each still only for its own branch), and approvals for those helpers reach
+  the orchestrator too.
+- **The project's base, `sb/main`**: a branch in each repository's mirror that the
+  orchestrator's helpers (and scheduled runs) start from. It's made from the default branch's
+  head (upstream's) when first needed, and only moves forward: the orchestrator's `accept` tool
+  fast-forwards it to a helper's verified branch, and refuses otherwise (an integrator helper,
+  starting from the base, merges instead). Helpers take newer upstream work with
+  `git merge upstream/<default>`. Deleting chats never touches it.
+- **Orchestrators from before** come up lean on their next start, keeping their session. Their
+  branch, holding the work they merged, becomes the base when it fast-forwards it (or there's
+  none yet), and they get a one-time note saying how things work now. Their checkouts move to
+  `threads/<id>/work-before-lean` (nothing is deleted); ones with uncommitted changes are named
+  in the chat. Until then, a container still running from before works the old way.
 - **npm**: the user's `~/.npmrc` has `min-release-age="7d"`, which this npm rejects. Not edited;
   only versions ≥7 days old are pinned (`opencode-ai@1.19.6`, `modernc.org/sqlite v1.62.0`).
 - **Runner has zero npm dependencies**: hand-written ACP client and MCP server, TypeScript run by
@@ -252,8 +278,28 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   left alone 10 minutes: its container, workspace and home go (build and tool caches, test
   output, temp files), on this computer and on its machine. Its transcript, artifacts and
   committed branch stay, so it can be reopened; it then starts fresh from its branch.
-- **Deleted** (an archived chat's ×, or `sbctl rm`): the chat and its helpers with all of
-  that plus their branches, transcripts, artifacts and the attachments nothing else uses.
+  Its workspace is checked first, as for Done (below): with unsaved work it's kept, and the
+  chat and its parent are told once; an offline machine means it's tried again next time
+  (machines keep a finished chat's copy until it was checked and freed).
+- **Done** (`POST /api/v1/threads/{id}/done`, or an agent's `switchboard_mark_done` for
+  itself or its own helpers once the user confirmed the job): the chat and its finished
+  helpers are archived and their disk goes at once, as above. Refused while a helper is
+  working or a workspace holds changed or untracked files (in any worktree), commits that
+  no branch of the project's copies has, stashes, or entries in `/work` outside the
+  repositories (checked with git in a throwaway, read-only, network-less container where the
+  workspace is, with the repository's filters switched off; an offline machine means no;
+  files git ignores and the chat's home aren't checked). A chat in a turn is freed after the
+  turn, once its branch is published, and nothing is freed that changed while it was being
+  checked. The user can choose to discard unsaved work (`?discard=1`). A message brings it
+  back.
+- **Deleted** (a chat's trash button, "Delete archived…" for a project's archive with
+  `POST /api/v1/projects/{id}/archive/delete`, or `sbctl rm`): the chat and its helpers with
+  all of that plus their branches, transcripts, artifacts and the attachments and images
+  nothing else uses (in messages, media, artifacts and uploads).
+- **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
+  archived chats are deleted this many days after they were archived or last active. Only
+  chats whose workspace was checked and freed go; one holding unsaved work stays and says
+  so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
