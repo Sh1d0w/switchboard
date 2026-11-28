@@ -240,7 +240,8 @@ func TestTidyRuleQuestion(t *testing.T) {
 		t.Fatalf("no inbox item for %q", out)
 		return nil
 	}
-	q := ask(`{"rule":"` + rule + `","found":"package.json has a yarn.lock.","update_to":"Use yarn for JavaScript packages (2026-11-28)"}`)
+	// (the rule quoted without its list marker is still the file's line)
+	q := ask(`{"rule":"Use pnpm, not npm, for JavaScript packages (2026-11-02)","found":"package.json has a yarn.lock.","update_to":"Use yarn for JavaScript packages (2026-11-28)"}`)
 	var a Ask
 	_ = json.Unmarshal(q.Ask, &a)
 	if a.Rule != rule || a.UpdateTo != "- Use yarn for JavaScript packages (2026-11-28)" || len(a.Options) != 3 || a.AllowOther || !strings.Contains(q.Body, "Use pnpm") {
