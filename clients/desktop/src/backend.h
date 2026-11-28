@@ -229,6 +229,7 @@ signals:
     void toast(const QString &message);
 
 private:
+    friend class SwitchboardTests; // (builds the sidebar from threads it sets)
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)
