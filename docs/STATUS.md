@@ -53,6 +53,16 @@ is built and connects to the same daemon.
 - **Base image tag = hash of its Dockerfile**; project image tag = hash of base id + bootstrap +
   build-secret names. Variables and secrets are injected at container start, never baked.
 
+## Verified live (beyond the smoke test)
+
+Resuming a chat after its container was removed (session restored), switching a chat's model
+(handoff brief used, context kept), image and video attachments in the desktop app, and the
+desktop network guard (agent markdown with a remote image is shown as a link, nothing fetched).
+
+Implemented but not yet exercised end to end: recovery after an agent crash mid-run, mail
+redelivery after a runner dies, and the desktop's artifact-conflict notice. The Fable review fixes
+were not re-reviewed.
+
 ## Known gaps vs. the plan (deliberate, for later phases)
 
 - Remote machines: enrolment, install script, signed daemon auth (phase 4). Local mode only.
