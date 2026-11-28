@@ -561,6 +561,67 @@ private slots:
         QCOMPARE(label(), QString("Error"));
     }
 
+    // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
+    // helper and another top-level chat; the pane tells the main chat from the others.
+    void sidebarAndChatPaneLoad() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_load_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "tester"},
+                                                     {"title", QString(id) + " title"}, {"status", "idle"}, {"created", created}, {"branch", ""}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_projectId = pid;
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
+        backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
+        backend.m_chat.apply(ev(2, "warning", {{"message", "Couldn't update app"}}));
+        QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
+        QStringList warnings;
+        for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
+            QQuickView view;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            view.rootContext()->setContextProperty("theme", &theme);
+            view.rootContext()->setContextProperty("backend", &backend);
+            view.rootContext()->setContextProperty("markdown", &md);
+            view.rootContext()->setContextProperty("preview", &preview);
+            view.rootContext()->setContextProperty("clipboard", &clipboard);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl(file));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 700);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            if (QString(file).contains("ChatPane")) {
+                for (const char *id : {"solo", "main", "h1"}) {
+                    backend.m_threadId = id;
+                    emit backend.threadSelected();
+                    emit backend.threadChanged();
+                    QTest::qWait(20);
+                    const QObject *pane = view.rootObject();
+                    QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
+                }
+            }
+            QTest::qWait(50);
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     // The sidebar: under a project, its main chat's helpers, then its other top-level chats
     // (made through the API or sbctl) with their helpers; archived ones go to the archive.
     void sidebarListsOtherTopLevelChats() {

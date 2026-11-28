@@ -359,7 +359,7 @@ Rectangle {
                         onClicked: backend.archiveThread(r.threadId, !isArchived)
                     }
                     IconButton {
-                        visible: !row.armed
+                        visible: !row.armed && r.kind !== "orchestrator" // (a coordinator goes with its project)
                         implicitWidth: 24; implicitHeight: 22
                         icon: "trash-2"
                         iconSize: 14
