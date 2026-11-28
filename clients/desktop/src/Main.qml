@@ -25,6 +25,23 @@ ApplicationWindow {
     property bool inspectorOpen: false
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
+    // start a message in the open chat (a skill's /name), ready for the user to finish and send
+    // Starts a message with text (a skill's "/name "), keeping what the user had written: it
+    // follows as the skill's words (a skill already there gives way). toMain: in the project's
+    // chat, opened first if another (or none) is open.
+    property string pendingCompose: ""
+    function compose(text, toMain) {
+        if (toMain && (backend.threadId === "" || (backend.thread.parent_id || "") !== "")) {
+            pendingCompose = text
+            backend.openMain()
+            return
+        }
+        if (backend.threadId === "" || chat.sendQueued) return
+        const draft = chat.composer.text.replace(/^\s*\/[a-z0-9-]*\s*/, "")
+        chat.composer.text = text + draft
+        chat.composer.cursorPosition = chat.composer.length
+        chat.composer.forceActiveFocus()
+    }
     function inspect(tab) {
         if (inspectorOpen && inspector.tab === tab && !(tab === "artifacts" && artifactOpen)) closeInspector()
         else { inspector.tab = tab; inspectorOpen = true }
@@ -67,6 +84,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
@@ -76,7 +94,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !win.popupOpen && (help.visible || lightbox.visible || win.artifactOpen)
+        enabled: !win.popupOpen && !chat.skillListOpen && (help.visible || lightbox.visible || win.artifactOpen)
         onActivated: help.visible ? help.toggle() : lightbox.visible ? lightbox.hide() : backend.closeArtifact()
     }
 
@@ -84,7 +102,10 @@ ApplicationWindow {
         target: backend
         function onToast(message) { toast.show(message) }
         function onMessageFailed(text, error) { toast.show(qsTr("Not sent: %1").arg(error)) }
-        function onThreadSelected() { if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus()) }
+        function onThreadSelected() {
+            if (win.pendingCompose !== "") { const t = win.pendingCompose; win.pendingCompose = ""; Qt.callLater(() => win.compose(t)) }
+            else if (!win.popupOpen) Qt.callLater(() => chat.composer.forceActiveFocus())
+        }
     }
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -128,6 +149,7 @@ ApplicationWindow {
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 onClose: win.closeInspector()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
+                onUseSkill: (name) => win.compose("/" + name + " ")
             }
         }
 
@@ -188,7 +210,7 @@ ApplicationWindow {
 
     ModelPicker { id: picker; objectName: "picker" }
     Settings { id: settings; objectName: "settings" }
-    ProjectDialog { id: projectDlg; objectName: "projectDlg" }
+    ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
 

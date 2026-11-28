@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/icons">
         <file>activity.svg</file>
+        <file>text-wrap.svg</file>
         <file>app-window.svg</file>
         <file>archive-restore.svg</file>
         <file>archive.svg</file>
@@ -33,6 +34,7 @@
         <file>clock.svg</file>
         <file>cloud-upload.svg</file>
         <file>code.svg</file>
+        <file>coins.svg</file>
         <file>command.svg</file>
         <file>container.svg</file>
         <file>copy.svg</file>

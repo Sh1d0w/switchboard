@@ -411,6 +411,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
             if (p.contains(k))
                 it.meta.insert(k, p.value(k));
+        if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
+            it.meta.insert("skill", text("skill"));
     } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
         it.kind = "reviewreply";
         it.key = text("reply");
@@ -461,6 +463,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
         it.meta = {{"icon", "memory"}};
+    } else if (type == "skill_saved") {
+        it.kind = "system";
+        it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
+        it.detail = text("description");
+        it.meta = {{"icon", "skill"}};
     } else if (type == "artifact") {
         it.kind = "artifact";
         it.key = text("id");
@@ -546,6 +553,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const int secs = p.value("retry_after").toInt();
         it.title = secs > 0 ? tr("%1 is limiting requests; retrying in %2 s").arg(text("provider")).arg(secs)
                             : tr("%1 is limiting requests; retrying").arg(text("provider"));
+        it.meta = {{"icon", "warning"}};
+    } else if (type == "placed" && !text("warning").isEmpty()) { // every machine was short of disk or memory
+        it.kind = "system";
+        it.title = text("warning");
         it.meta = {{"icon", "warning"}};
     } else if (type == "handoff") {
         it.kind = "system";
