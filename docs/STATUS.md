@@ -167,6 +167,8 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   `reasoning: {effort}`, `usage: {include: true}`). The gateway adds only a generic
   `X-OpenRouter-Title: Switchboard` (no referer), refuses `models` fallbacks and `:online`
   search in restricted projects, and tells the chat when the account is out of credits (402).
+  A limit OpenRouter reports inside a stream (an `error` event under HTTP 200) counts like a
+  429 for the rate-limit notice and the fallback model. A pasted key is checked (`/key`).
   Verified against a stand-in for OpenRouter in front of the local model (the real catalog;
   no real account or key). `SB_OPENROUTER_API` points the daemon at such a stand-in.
 - Helper models: `spawn_agent(model=…)` takes an id or a name ("Fable 5.2", "opus 5.5"),

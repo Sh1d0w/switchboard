@@ -41,6 +41,25 @@ ColumnLayout {
             if (r && r.provider && (!r.models || r.models.length === 0)) orc.chooseModels(r.provider.id)
         })
     }
+    // the manual way: a pasted key (a replacement once there is an account)
+    function saveKey(key) {
+        busy = true
+        err = ""
+        const done = (e, r) => {
+            orc.busy = false
+            if (e) { orc.err = e; return }
+            keyField.text = ""
+            orc.pasting = false
+            backend.refresh()
+            orc.loadAccount()
+            const id = r && r.provider ? r.provider.id : ""
+            if (id && (!r.models || r.models.length === 0)) orc.chooseModels(id)
+        }
+        if (provider)
+            backend.request("PATCH", "/providers/" + provider.id, { api_key: key }, done)
+        else
+            backend.request("POST", "/providers", { name: "OpenRouter", kind: "openrouter", api_key: key }, done)
+    }
     function money(v) { return "$" + Number(v || 0).toLocaleString(Qt.locale(), 'f', 2) }
 
     // ---- header ----
@@ -103,7 +122,8 @@ ColumnLayout {
                         ? qsTr("Connected · key “%1” · %2 used of %3").arg(orc.account.label).arg(orc.money(orc.account.usage)).arg(orc.money(orc.account.limit))
                         : qsTr("Connected · key “%1” · %2 used").arg(orc.account.label).arg(orc.money(orc.account.usage)))
                      : qsTr("Connected.")
-            state_: orc.provider && orc.step === "" ? 2 : 1
+            // open again while reconnecting or replacing the key
+            state_: orc.provider && orc.step === "" && !orc.pasting ? 2 : 1
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
@@ -183,24 +203,7 @@ ColumnLayout {
                     text: orc.provider ? qsTr("Replace key") : qsTr("Add")
                     busy: orc.busy
                     enabled: keyField.text.trim() !== "" && !orc.busy
-                    onClicked: {
-                        orc.busy = true
-                        orc.err = ""
-                        const done = (e, r) => {
-                            orc.busy = false
-                            if (e) { orc.err = e; return }
-                            keyField.text = ""
-                            orc.pasting = false
-                            backend.refresh()
-                            orc.loadAccount()
-                            const id = r && r.provider ? r.provider.id : ""
-                            if (id && (!r.models || r.models.length === 0)) orc.chooseModels(id)
-                        }
-                        if (orc.provider)
-                            backend.request("PATCH", "/providers/" + orc.provider.id, { api_key: keyField.text.trim() }, done)
-                        else
-                            backend.request("POST", "/providers", { name: "OpenRouter", kind: "openrouter", api_key: keyField.text.trim() }, done)
-                    }
+                    onClicked: orc.saveKey(keyField.text.trim())
                 }
                 PrimaryButton { text: qsTr("Get a key"); quiet: true; trailingIcon: "external-link"; onClicked: backend.openLink("https://openrouter.ai/settings/keys") }
             }
@@ -238,6 +241,8 @@ ColumnLayout {
             RowLayout {
                 spacing: 8
                 PrimaryButton { text: qsTr("Change models"); icon: "list-checks"; quiet: true; onClicked: orc.chooseModels(orc.provider.id) }
+                PrimaryButton { text: qsTr("Reconnect"); icon: "log-in"; quiet: true; flat: true; onClicked: orc.connectAccount(true) }
+                PrimaryButton { text: qsTr("Replace key"); icon: "key-round"; quiet: true; flat: true; onClicked: { orc.err = ""; orc.pasting = true } }
             }
         }
     }

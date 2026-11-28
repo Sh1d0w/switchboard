@@ -341,6 +341,7 @@ Sheet {
         }
     }
     OpenRouterConnect {
+        objectName: "openRouterConnect"
         visible: dlg.tab === 0 && dlg.kind === "openrouter"
         Layout.fillWidth: true
         Layout.topMargin: 4
