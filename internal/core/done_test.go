@@ -279,6 +279,9 @@ func TestMarkDoneUnsavedKinds(t *testing.T) {
 	ref := filepath.Join(d.e.mirrorPath(d.p.ID, "app"), "refs", "heads", "sb", "other")
 	_ = os.MkdirAll(filepath.Dir(ref), 0o700)
 	_ = os.WriteFile(ref, []byte(tip+"\n"), 0o600)
+	tag := strings.Repeat("b", 40) // an upstream tag on a commit no branch has
+	_ = os.MkdirAll(d.e.upstreamPath(d.p.ID, "app"), 0o700)
+	_ = os.WriteFile(filepath.Join(d.e.upstreamPath(d.p.ID, "app"), "packed-refs"), []byte(tag+" refs/tags/vrelease_1.x.x\n"), 0o600)
 	var refusal *DoneRefusal
 	for _, c := range []struct {
 		ws   RepoStatus
@@ -296,6 +299,9 @@ func TestMarkDoneUnsavedKinds(t *testing.T) {
 	}
 	if !slices.Contains(d.tips["app"], tip) {
 		t.Errorf("the check wasn't told the project's branch tips: %v", d.tips)
+	}
+	if !slices.Contains(d.tips["app"], tag) {
+		t.Errorf("the check wasn't told the upstream's tags: %v", d.tips)
 	}
 	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Files: []string{}})
 	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); err != nil {

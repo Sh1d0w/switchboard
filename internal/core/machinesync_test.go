@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -44,6 +45,44 @@ func TestReadRefs(t *testing.T) {
 	}
 	if len(ReadRefs(filepath.Join(dir, "missing"))) != 0 {
 		t.Fatal("a missing repository has no refs")
+	}
+}
+
+// Tags count as known commits for the unsaved-work check: lightweight, annotated (the tag
+// and the commit it peels to), loose and packed; branches and odd files don't.
+func TestReadTagTips(t *testing.T) {
+	dir := t.TempDir()
+	a, b, c, d, e, f := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("d", 40), strings.Repeat("e", 40), strings.Repeat("f", 40)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tags := filepath.Join(dir, "refs", "tags")
+	must(os.MkdirAll(filepath.Join(tags, "rel"), 0o700))
+	must(os.WriteFile(filepath.Join(dir, "packed-refs"), []byte("# pack-refs with: peeled fully-peeled sorted\n"+
+		a+" refs/heads/main\n^"+f+"\n"+ // (a peel line after a branch isn't a tag's)
+		b+" refs/tags/vrelease_1.x.x\n"+
+		c+" refs/tags/v2\n^"+d+"\n"), 0o600))
+	must(os.WriteFile(filepath.Join(tags, "rel", "v3"), []byte(e+"\n"), 0o600))
+	must(os.WriteFile(filepath.Join(tags, "junk"), []byte("not a sha\n"), 0o600))
+	must(os.Symlink("/etc/passwd", filepath.Join(tags, "link")))
+	must(syscall.Mkfifo(filepath.Join(tags, "fifo"), 0o600))
+	done := make(chan []string)
+	go func() { done <- ReadTagTips(dir) }()
+	var got []string
+	select {
+	case got = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadTagTips blocked on a FIFO")
+	}
+	slices.Sort(got)
+	if want := []string{b, c, d, e}; !slices.Equal(got, want) {
+		t.Fatalf("ReadTagTips = %v, want %v", got, want)
+	}
+	if len(ReadTagTips(filepath.Join(dir, "missing"))) != 0 {
+		t.Fatal("a missing repository has no tags")
 	}
 }
 

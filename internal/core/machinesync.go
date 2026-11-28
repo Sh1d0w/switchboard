@@ -62,6 +62,49 @@ func ReadRefs(dir string) map[string]string {
 	return refs
 }
 
+// ReadTagTips lists what a bare repository's tags point at, read from its ref files like
+// ReadRefs (never with git): each tag's id and, for an annotated tag, the commit it peels to.
+// Only ids are returned, so a tag's name needs no checking beyond being a tag's.
+func ReadTagTips(dir string) []string {
+	const max = 20000
+	seen := map[string]bool{}
+	var out []string
+	add := func(sha string) {
+		if ValidSHA(sha) && !seen[sha] && len(out) < max {
+			seen[sha] = true
+			out = append(out, sha)
+		}
+	}
+	if b, err := readSmall(filepath.Join(dir, "packed-refs"), 64<<20); err == nil {
+		tag := false // (a "^<id>" line peels the ref on the line before it)
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if peeled, ok := strings.CutPrefix(line, "^"); ok {
+				if tag {
+					add(peeled)
+				}
+				continue
+			}
+			sha, ref, ok := strings.Cut(line, " ")
+			tag = ok && strings.HasPrefix(ref, "refs/tags/")
+			if tag {
+				add(sha)
+			}
+		}
+	}
+	tags := filepath.Join(dir, "refs", "tags")
+	_ = filepath.WalkDir(tags, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || len(out) >= max {
+			return nil
+		}
+		if b, err := readSmall(p, 200); err == nil {
+			add(strings.TrimSpace(string(b)))
+		}
+		return nil
+	})
+	return out
+}
+
 // readSmall reads a regular file of at most max bytes without following a symlink or
 // blocking on a FIFO.
 func readSmall(path string, max int64) ([]byte, error) {
