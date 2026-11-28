@@ -645,7 +645,26 @@ func render(e event, live bool) {
 	}
 	switch e.Type {
 	case "user_message":
+		if rv, ok := p["review"].(map[string]any); ok { // a code review: its comments
+			cs, _ := rv["comments"].([]any)
+			fmt.Printf("%s %syou (review, %d comments):%s %s\n", who, bold, len(cs), reset, s("text"))
+			for _, c := range cs {
+				m, _ := c.(map[string]any)
+				fmt.Printf("%s   %s✎ %v:%v (%v) [%v]%s %s\n", who, amber, m["path"], m["line_start"], m["side"], m["id"], reset, oneLine(fmt.Sprint(m["body"]), 200))
+			}
+			break
+		}
+		if to, ok := p["reply_to"].(map[string]any); ok {
+			fmt.Printf("%s %syou (on %v:%v [%v]):%s %s\n", who, bold, to["path"], to["line_start"], to["comment"], reset, s("text"))
+			break
+		}
 		fmt.Printf("%s %syou:%s %s\n", who, bold, reset, s("text"))
+	case "review_reply":
+		state := "open"
+		if p["resolved"] == true {
+			state = "resolved"
+		}
+		fmt.Printf("%s   %s↩ replied on %s:%v [%s, %s]: %s%s\n", who, cyan, s("path"), p["line_start"], s("comment"), state, oneLine(s("text"), 200), reset)
 	case "assistant_text":
 		if !live {
 			fmt.Printf("%s %s\n", who, s("text"))

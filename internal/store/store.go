@@ -138,6 +138,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if _, err := db.Exec(reviewSchema); err != nil {
+		return nil, fmt.Errorf("review schema: %w", err)
+	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
 		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {
 			return nil, err

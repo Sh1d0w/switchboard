@@ -15,6 +15,7 @@ import (
 type RepoChanges struct {
 	Repo      string       `json:"repo"`
 	Branch    string       `json:"branch"`
+	Head      string       `json:"head"` // the branch's tip commit (what review comments anchor to)
 	Base      string       `json:"base"` // the default branch it is compared with
 	Commits   []string     `json:"commits"`
 	Files     []FileChange `json:"files"`
@@ -92,10 +93,11 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 		parseChanges(res, sep, &rc)
 		out = append(out, rc)
 	}
+	e.reanchorReviews(t.ID, out) // review comments follow their code to the new tip
 	return out, nil
 }
 
-// The script prints three sections (commits, numstat, patch), each after a line holding
+// The script prints four sections (the tip, commits, numstat, patch), each after a line holding
 // the separator. Renames show as a deletion and an addition, so every file has one path.
 const changesScript = `set -e
 repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"
@@ -112,6 +114,8 @@ base=""
 [ -n "$other" ] && base=$($G merge-base "$ref" "$other" 2>/dev/null || true)
 [ -n "$base" ] || base=$($G hash-object -t tree /dev/null)
 D="$G diff --no-ext-diff --no-textconv --no-renames"
+echo "$sep"
+$G rev-parse "$ref^{commit}"
 echo "$sep"
 { $G log --format='%h %s' -n 50 "$base..$ref" 2>/dev/null || $G log --format='%h %s' -n 50 "$ref"; } | cut -c1-200
 echo "$sep"
@@ -132,10 +136,14 @@ func parseChanges(out, sep string, rc *RepoChanges) {
 			sections[len(sections)-1] = append(sections[len(sections)-1], l)
 		}
 	}
-	if len(sections) != 4 { // three sections and the end marker
+	if len(sections) != 5 { // four sections and the end marker
 		rc.Error = "Couldn't read the changes."
 		return
 	}
+	if len(sections[0]) > 0 && shaRe.MatchString(sections[0][0]) {
+		rc.Head = sections[0][0]
+	}
+	sections = sections[1:]
 	for _, l := range sections[0] {
 		if l != "" {
 			rc.Commits = append(rc.Commits, l)
