@@ -106,6 +106,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	eng.Restore()
+	go eng.StartWebSearch() // the built-in SearXNG, when it's in use
 	go eng.Reconcile(ctx, *idle)
 	go eng.RunSchedules(ctx)
 	// usage samples for placing new chats, while there's a choice of machines
