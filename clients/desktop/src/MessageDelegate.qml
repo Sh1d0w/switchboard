@@ -55,28 +55,44 @@ Item {
     Component {
         id: userC
         Item {
-            implicitHeight: bubble.height + 6
+            id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
-            Rectangle {
-                id: bubble
+            // files sent with it: [{sha, name, mime, size}]
+            readonly property var attachments: (msg.meta && msg.meta.attachments) || []
+            implicitHeight: userCol.height + 6
+            Column {
+                id: userCol
                 anchors.right: parent.right
-                width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, parent.width * 0.82)
-                height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
-                radius: Math.max(Ui.radius, 16)
-                color: Ui.accentSoft
-                border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
-                SkillChip { id: skillChip; x: 14; y: 9; name: parent.parent.skill; visible: name !== "" }
-                TextEdit {
-                    id: userText
-                    x: 16; y: skillChip.visible ? skillChip.height + 15 : 10
-                    width: parent.width - 32
-                    text: msg.text
-                    color: Ui.strong
-                    font.pixelSize: Ui.fontBody
-                    wrapMode: Text.Wrap
-                    readOnly: true
-                    selectByMouse: true
-                    selectionColor: Ui.selection
+                spacing: 6
+                AttachmentGrid {
+                    anchors.right: parent.right
+                    visible: userRow.attachments.length > 0
+                    items: userRow.attachments
+                    maxWidth: msg.colW * 0.82
+                    onOpenImage: (url) => msg.openImage(url)
+                }
+                Rectangle {
+                    id: bubble
+                    anchors.right: parent.right
+                    visible: msg.text !== ""
+                    width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, msg.colW * 0.82)
+                    height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
+                    radius: Math.max(Ui.radius, 16)
+                    color: Ui.accentSoft
+                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                    SkillChip { id: skillChip; x: 14; y: 9; name: userRow.skill; visible: name !== "" }
+                    TextEdit {
+                        id: userText
+                        x: 16; y: skillChip.visible ? skillChip.height + 15 : 10
+                        width: parent.width - 32
+                        text: msg.text
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontBody
+                        wrapMode: Text.Wrap
+                        readOnly: true
+                        selectByMouse: true
+                        selectionColor: Ui.selection
+                    }
                 }
             }
         }
@@ -140,14 +156,16 @@ Item {
                 spacing: 4
                 Row {
                     spacing: 6
-                    Text { textFormat: Text.PlainText; text: rz.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.muted; rotation: rz.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
                     Text {
                         textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
                         text: msg.streaming ? qsTr("Thinking…") : qsTr("Thought")
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; font.italic: true
                     }
                     Text {
                         textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
                         visible: !rz.open
                         width: col.width - 120
                         text: msg.text.replace(/\s+/g, " ").slice(0, 140)
@@ -160,7 +178,7 @@ Item {
                     textFormat: Text.PlainText
                     visible: rz.open
                     width: parent.width
-                    leftPadding: 14
+                    leftPadding: 20
                     text: msg.text
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
@@ -199,22 +217,15 @@ Item {
                             readonly property bool busy: msg.status === "running" || msg.status === "pending" || msg.status === "in_progress"
                             implicitWidth: 14; implicitHeight: 14
                             Loader { anchors.centerIn: parent; active: parent.busy; sourceComponent: Spinner { size: 12 } }
-                            Text {
-                                textFormat: Text.PlainText
+                            Icon {
                                 anchors.centerIn: parent
                                 visible: !parent.busy
-                                text: msg.status === "failed" ? "✕" : "✓"
+                                name: msg.status === "failed" ? "x" : "check"
+                                size: 14
                                 color: msg.status === "failed" ? Ui.bad : Ui.ok
-                                font.pixelSize: 11
                             }
                         }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: ({ execute: "›_", edit: "✎", read: "◱", search: "⌕", fetch: "⇣", delete: "⌫" })[msg.meta.toolKind] || "◇"
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            font.family: Ui.mono
-                        }
+                        Icon { name: Ui.toolIcon(msg.meta.toolKind); size: 14; color: Ui.muted }
                         Text {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
@@ -225,7 +236,7 @@ Item {
                             maximumLineCount: 1
                             elide: Text.ElideRight
                         }
-                        Text { textFormat: Text.PlainText; text: tc.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall; visible: msg.detail !== "" }
+                        Icon { visible: msg.detail !== ""; name: "chevron-right"; size: 14; color: tcHover.hovered ? Ui.text : Ui.muted; rotation: tc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
                     }
                     HoverHandler { id: tcHover; cursorShape: msg.detail !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     TapHandler { onTapped: if (msg.detail !== "") tc.open = !tc.open }
@@ -413,7 +424,7 @@ Item {
                     Rectangle { // avatar
                         implicitWidth: 26; implicitHeight: 26; radius: 8
                         color: Qt.rgba(Ui.agent.r, Ui.agent.g, Ui.agent.b, 0.16)
-                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "◇"; color: Ui.agent; font.pixelSize: 13; font.bold: true }
+                        Icon { anchors.centerIn: parent; name: "bot"; size: 16; color: Ui.agent }
                     }
                     Column {
                         Layout.fillWidth: true
@@ -475,10 +486,11 @@ Item {
                             font.pixelSize: Ui.fontSmall
                             font.features: { "tnum": 1 }
                         }
+                        Icon { visible: !!hc.info.current; name: "chevron-right"; size: 14; color: Ui.muted; Layout.rightMargin: -5 }
                         Text {
                             Layout.fillWidth: true
                             textFormat: Text.PlainText
-                            text: hc.info.current ? "▸ " + hc.info.current : hc.progress >= 1 ? qsTr("All steps done") : ""
+                            text: hc.info.current ? hc.info.current : hc.progress >= 1 ? qsTr("All steps done") : ""
                             color: hc.info.current ? Ui.text : Ui.ok
                             font.pixelSize: Ui.fontSmall
                             elide: Text.ElideRight
@@ -500,12 +512,17 @@ Item {
                         elide: Text.ElideRight
                     }
                 }
-                Text {
+                Row {
                     visible: (msg.status === "reported" || msg.status === "done") && !hc.busy
-                    textFormat: Text.PlainText
-                    text: msg.status === "done" ? qsTr("✓ Done · container and files freed") : qsTr("✓ Reported back")
-                    color: Ui.ok
-                    font.pixelSize: Ui.fontSmall
+                    spacing: 5
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "circle-check"; size: 14; color: Ui.ok }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: msg.status === "done" ? qsTr("Done · container and files freed") : qsTr("Reported back")
+                        color: Ui.ok
+                        font.pixelSize: Ui.fontSmall
+                    }
                 }
             }
             Row { // actions, on hover
@@ -515,16 +532,25 @@ Item {
                 spacing: 14
                 opacity: hHover.hovered ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                Text {
+                Row {
                     visible: !hc.busy && msg.status !== "done"
-                    textFormat: Text.PlainText
-                    text: qsTr("✓ Mark done")
-                    color: doneHover.hovered ? Ui.ok : Ui.muted
-                    font.pixelSize: Ui.fontSmall
+                    spacing: 4
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "check"; size: 14; color: doneHover.hovered ? Ui.ok : Ui.muted }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: qsTr("Mark done")
+                        color: doneHover.hovered ? Ui.ok : Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
                     HoverHandler { id: doneHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: msg.markDone(msg.meta.thread, hc.info.title || msg.title) }
                 }
-                Text { textFormat: Text.PlainText; text: qsTr("Open ›"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                Row {
+                    spacing: 2
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
+                }
             }
             HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
@@ -548,9 +574,10 @@ Item {
                 spacing: 4
                 Row {
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: "⇄"; color: Ui.agent; font.pixelSize: Ui.fontBody }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "messages-square"; size: 14; color: Ui.agent }
                     Text {
                         textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
                         // who wrote to whom, by name
                         text: (backend.helperRev, backend.helper(msg.meta.from || "").title || msg.meta.from || "") + "  →  " + (backend.helper(msg.meta.to || "").title || msg.meta.to || "")
                               + (msg.status === "report" ? qsTr("  ·  report") : "")
@@ -623,9 +650,9 @@ Item {
                     id: crow
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: "⇣"; color: Ui.accent; font.pixelSize: Ui.fontSmall }
-                    Text { textFormat: Text.PlainText; text: msg.title; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.underline: ch.hovered }
-                    Text { textFormat: Text.PlainText; visible: !!msg.detail; text: cc.open ? "▾" : "▸"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "fold-vertical"; size: 14; color: Ui.accent }
+                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: msg.title; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.underline: ch.hovered }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; visible: !!msg.detail; name: "chevron-right"; size: 14; color: Ui.muted; rotation: cc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
                 }
                 HoverHandler { id: ch; cursorShape: msg.detail ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 TapHandler { onTapped: cc.open = !cc.open }
@@ -707,7 +734,7 @@ Item {
                         width: 52; height: 52; radius: 26
                         color: Qt.rgba(0, 0, 0, 0.55)
                         visible: player.playbackState !== MediaPlayer.PlayingState
-                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "▶"; color: "white"; font.pixelSize: 20 }
+                        Icon { anchors.centerIn: parent; anchors.horizontalCenterOffset: 2; name: "play"; size: 24; color: "white" } // over the video, whatever the theme
                     }
                     TapHandler {
                         onTapped: {
@@ -720,13 +747,22 @@ Item {
                     }
                 }
             }
-            Chip {
+            Rectangle { // any other file: a chip that opens it
                 visible: !mime.startsWith("image/") && !mime.startsWith("video/")
-                text: "▣ " + msg.title
-                tint: Ui.link
-                filled: true
-                clickable: true
-                onClicked: backend.openBlob(msg.meta.sha, msg.title)
+                implicitWidth: fileRow.implicitWidth + 20
+                implicitHeight: 28
+                radius: Math.max(Ui.smallRadius, 6)
+                color: Qt.rgba(Ui.link.r, Ui.link.g, Ui.link.b, fileHover.hovered ? 0.24 : 0.14)
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                Row {
+                    id: fileRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "file"; size: 14; color: Ui.link }
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: msg.title; color: Ui.link; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle; width: Math.min(implicitWidth, msg.colW - 60) }
+                }
+                HoverHandler { id: fileHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: backend.openBlob(msg.meta.sha, msg.title) }
             }
             Text {
                 textFormat: Text.PlainText
@@ -758,7 +794,7 @@ Item {
                     implicitWidth: 30; implicitHeight: 30
                     radius: Ui.smallRadius
                     color: Ui.accentSoft
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: msg.meta.kind === "plan" ? "☰" : msg.meta.kind === "mermaid" ? "◇" : "▤"; color: Ui.accent; font.pixelSize: 15 }
+                    Icon { anchors.centerIn: parent; name: Ui.artifactIcon(msg.meta.kind); size: 16; color: Ui.accent }
                 }
                 Column {
                     Layout.fillWidth: true
@@ -770,7 +806,11 @@ Item {
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }
-                Text { textFormat: Text.PlainText; text: qsTr("Open ›"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                Row {
+                    spacing: 2
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
+                }
             }
             HoverHandler { id: arHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: backend.openArtifact(msg.meta.id) }
@@ -835,7 +875,7 @@ Item {
                 spacing: 8
                 RowLayout {
                     spacing: 8
-                    Text { textFormat: Text.PlainText; text: isTool ? "›_" : "⇡"; color: Ui.warn; font.pixelSize: isTool ? Ui.fontBody : Ui.fontLarge; font.bold: true }
+                    Icon { name: isTool ? Ui.toolIcon(msg.meta.kind === "edit" ? "edit" : "execute") : isPR ? "git-pull-request" : "cloud-upload"; size: 16; color: Ui.warn }
                     Text {
                         textFormat: Text.PlainText
                         text: isTool ? (msg.meta.kind === "edit" ? qsTr("The agent wants to edit a file") : msg.meta.kind === "execute" ? qsTr("The agent wants to run a command") : qsTr("The agent wants to use a tool"))
@@ -875,12 +915,21 @@ Item {
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; Layout.leftMargin: 6
                     }
                 }
-                Text {
-                    textFormat: Text.PlainText
+                RowLayout {
                     visible: !pending
-                    text: msg.status === "approved" ? (isTool ? qsTr("✓ Allowed") : qsTr("✓ Approved")) : msg.status === "declined" ? qsTr("✕ Denied") : qsTr("Answered")
-                    color: msg.status === "approved" ? Ui.ok : Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
+                    spacing: 5
+                    Icon {
+                        visible: msg.status === "approved" || msg.status === "declined"
+                        name: msg.status === "approved" ? "check" : "x"
+                        size: 14
+                        color: msg.status === "approved" ? Ui.ok : Ui.muted
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        text: msg.status === "approved" ? (isTool ? qsTr("Allowed") : qsTr("Approved")) : msg.status === "declined" ? qsTr("Denied") : qsTr("Answered")
+                        color: msg.status === "approved" ? Ui.ok : Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
                 }
             }
         }
@@ -902,7 +951,7 @@ Item {
                 Rectangle {
                     implicitWidth: 32; implicitHeight: 32; radius: 9
                     color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.15)
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: msg.meta.number ? "⇄" : "⇡"; color: Ui.ok; font.pixelSize: 16; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: msg.meta.number ? "git-pull-request" : "cloud-upload"; size: 18; color: Ui.ok }
                 }
                 Column {
                     Layout.fillWidth: true
@@ -915,7 +964,12 @@ Item {
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight
                     }
                 }
-                Text { textFormat: Text.PlainText; visible: !!msg.meta.url; text: qsTr("Open ↗"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+                Row {
+                    visible: !!msg.meta.url
+                    spacing: 4
+                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "external-link"; size: 14; color: Ui.link }
+                }
             }
             HoverHandler { id: gHover; cursorShape: msg.meta.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { onTapped: if (msg.meta.url) backend.openLink(msg.meta.url) }
