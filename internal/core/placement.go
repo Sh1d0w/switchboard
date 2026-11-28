@@ -268,7 +268,7 @@ type placer struct {
 	mu       sync.Mutex // one placement at a time, so each sees the ones before it
 	samples  map[string]*usageSample
 	reserved map[string]reservation // thread id -> where it was just placed
-	// usage reads a machine (MachineUsage, which shares readings); tests replace it
+	// usage reads a machine's load (readLoad: no Docker counts or sizes); tests replace it
 	usage func(ctx context.Context, id string) (*HostUsage, error)
 }
 
@@ -281,7 +281,7 @@ func (e *Engine) readMachineUsage(ctx context.Context, id string) (*HostUsage, e
 	if f := e.place.usage; f != nil {
 		return f(ctx, id)
 	}
-	return e.MachineUsage(ctx, id)
+	return e.readLoad(ctx, id)
 }
 
 // SampleMachines keeps a recent usage sample of every machine a chat could start on, while
@@ -378,6 +378,40 @@ func (e *Engine) markWarm(machineID string, p *store.Project) {
 	key, k := "warm:"+machineID+":"+p.ID, e.imageKey(p)
 	if e.st.Setting(key) != k {
 		_ = e.st.SetSetting(key, k)
+	}
+}
+
+// The warm marks go with what they describe: a machine's when it leaves the pool, a
+// project's when it's deleted, and a machine's for the projects a gc tells it to drop
+// (their images and copies go there). A new base image or bootstrap changes the key, so
+// the old mark stops counting by itself.
+
+// forgetMachine drops what placement knows of a machine that left the pool.
+func (e *Engine) forgetMachine(machineID string) {
+	_ = e.st.DeleteSettings("warm:" + machineID + ":*")
+	e.place.mu.Lock()
+	defer e.place.mu.Unlock()
+	delete(e.place.samples, machineID)
+	for tid, r := range e.place.reserved {
+		if r.machine == machineID {
+			delete(e.place.reserved, tid)
+		}
+	}
+}
+
+// forgetProject drops a deleted project's warm marks.
+func (e *Engine) forgetProject(projectID string) {
+	_ = e.st.DeleteSettings("warm:*:" + projectID)
+}
+
+// coldExcept drops a machine's warm marks but those of the projects it keeps.
+func (e *Engine) coldExcept(machineID string, keep map[string]bool) {
+	prefix := "warm:" + machineID + ":"
+	keys, _ := e.st.SettingKeys(prefix + "*")
+	for _, k := range keys {
+		if !keep[strings.TrimPrefix(k, prefix)] {
+			_ = e.st.DeleteSettings(k) // (ids hold no glob characters)
+		}
 	}
 }
 

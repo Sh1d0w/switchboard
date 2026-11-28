@@ -361,6 +361,7 @@ func (e *Engine) DeleteProject(id string) error {
 	}
 	e.InvalidateSecrets(id)
 	e.memIndexed.Delete(id)
+	e.forgetProject(id)
 	go pruneImages("switchboard/p-"+id, "")    // all of its images
 	e.machineConns.Range(func(k, _ any) bool { // machines drop their copies
 		if mid := k.(string); e.machineOnline(mid) && mid != store.LocalMachine {
@@ -456,6 +457,7 @@ func (e *Engine) machineGC(machineID string) {
 	for p := range keepProjects {
 		projects = append(projects, p)
 	}
+	e.coldExcept(machineID, keepProjects) // the others' images and copies go there
 	_ = e.command(nil, machineID, "gc", map[string]any{"threads": keepThreads, "projects": projects})
 }
 
