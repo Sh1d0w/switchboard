@@ -76,8 +76,13 @@ from the GitLab list.
 - **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
   and mermaid diagrams render in a sandbox with no network (`</>` shows the source). If a
   page tries to open a link you get its address and an **Open in browser** button.
-- **Memory** (Ctrl+Shift+M): the project's memory files. Read, edit (Ctrl+S), add a note,
-  delete a note (MEMORY.md, the index, can't be deleted).
+- **Memory** (Ctrl+Shift+M): the project's memory files. Search them (words; and meaning
+  with an embedding model), read, edit (Ctrl+S), add a note, delete a note (MEMORY.md, the
+  index, can't be deleted).
+- **Memory search by meaning** (optional): serve an embedding model, e.g.
+  `vllm serve Qwen/Qwen3-Embedding-0.6B --runner pooling --port 8001`, add it as a
+  Self-hosted provider (`http://localhost:8001/v1`), then Settings → Models → Memory search →
+  pick it → **Use**. Memory is embedded in the background ("N of M passages embedded").
 
 ## 5. Helpers in parallel
 

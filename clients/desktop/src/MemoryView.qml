@@ -15,6 +15,8 @@ Item {
     property bool saving: false
     property string error: ""
     property int listGen: 0
+    property var hits: []
+    property int searchGen: 0
     property int fileGen: 0
 
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
@@ -87,7 +89,60 @@ Item {
             Layout.fillHeight: true
             visible: mv.path === "" && !mv.editing
             spacing: 0
+            TextField { // search by words (and meaning, with an embedding model)
+                id: msearch
+                Layout.fillWidth: true
+                Layout.margins: 12
+                Layout.bottomMargin: 0
+                placeholderText: qsTr("Search memory")
+                Material.roundedScale: theme.radius
+                onTextEdited: searchTimer.restart()
+                Timer {
+                    id: searchTimer
+                    interval: 250
+                    onTriggered: {
+                        const q = msearch.text.trim()
+                        if (!q) { mv.hits = []; return }
+                        const g = ++mv.searchGen
+                        backend.request("GET", "/projects/" + backend.projectId + "/memory-search?q=" + encodeURIComponent(q), null, (e, r) => {
+                            if (g === mv.searchGen) mv.hits = e ? [] : r
+                        })
+                    }
+                }
+            }
+            ListView {
+                id: hitList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: msearch.text.trim() !== ""
+                clip: true
+                model: mv.hits
+                spacing: 2
+                delegate: Rectangle {
+                    required property var modelData
+                    width: hitList.width
+                    implicitHeight: hcol.implicitHeight + 16
+                    color: hh.hovered ? Ui.selection : "transparent"
+                    Column {
+                        id: hcol
+                        x: 14; y: 8
+                        width: parent.width - 28
+                        spacing: 3
+                        Text { text: modelData.path + (modelData.heading ? "  ·  " + modelData.heading : ""); color: Ui.accent; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                        Text { text: modelData.text; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                    }
+                    HoverHandler { id: hh; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: mv.open(modelData.path) }
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: hitList.count === 0
+                    text: qsTr("Nothing found")
+                    color: Ui.muted; font.pixelSize: Ui.fontBody
+                }
+            }
             Text {
+                visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
                 Layout.margins: 14
                 text: qsTr("Agents read this at the start of every chat. Ask one to “remember …” or edit it here.")
@@ -97,6 +152,7 @@ Item {
             }
             ListView {
                 id: list
+                visible: msearch.text.trim() === ""
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
