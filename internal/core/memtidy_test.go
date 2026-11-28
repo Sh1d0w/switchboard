@@ -162,9 +162,9 @@ func TestTidySpawnAndReport(t *testing.T) {
 		t.Errorf("a second tidy: %v", err)
 	}
 
-	// it works: a stale fact, a note moved out, an orphan note deleted, then reports
+	// it works: a stale fact corrected, a note made, an orphan note deleted, then reports
 	_ = e.st.DropMail(child.ID) // (it took its task)
-	if err := e.AgentMemoryEdit(x.p.ID, child.ID, "MEMORY.md", "- The API listens on port 8080 (2026-11-05)", "", "tidy: stale", false); err != nil {
+	if err := e.AgentMemoryEdit(x.p.ID, child.ID, "MEMORY.md", "- The API listens on port 8080 (2026-11-05)", "- The API listens on port 9090 (2026-11-02)", "tidy: config.go says 9090", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.AgentMemoryWrite(x.p.ID, child.ID, "notes/build-details.md", "# Build details\n\nmake app builds it.\n", "tidy: moved", false); err != nil {
@@ -179,7 +179,7 @@ func TestTidySpawnAndReport(t *testing.T) {
 	}
 	res := x.lastTidied(t, main.ID)
 	after, _ := git(e.memoryDir(x.p.ID), "rev-parse", "HEAD")
-	if res.Child != child.ID || res.Removed != 1 || res.Added != 0 || res.NotesAdded != 1 || res.NotesRemoved != 1 || res.RulesChanged ||
+	if res.Child != child.ID || res.Removed != 1 || res.Added != 1 || res.NotesAdded != 1 || res.NotesRemoved != 1 || res.RulesChanged ||
 		res.Questions != 0 || res.Changes != 3 || len(res.Commits) != 3 || res.Before != head || res.After != after ||
 		!strings.Contains(res.Diff, "-- The API listens on port 8080") || res.Summary == "" {
 		t.Errorf("result %+v", res)

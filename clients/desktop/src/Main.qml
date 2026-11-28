@@ -55,6 +55,10 @@ ApplicationWindow {
             }
         }
     }
+    Connections { // a file:line chip on a review comment: the Changes panel opens there
+        target: Review
+        function onRevealRequested() { inspector.tab = "changes"; win.inspectorOpen = true }
+    }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 

@@ -208,6 +208,8 @@ public:
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
+    Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
     // A chat's live progress: {state, title, done, total, current, stage, subject}.
     Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
     // The open chat's helpers for the current request as plan items ({content, status}),
@@ -278,8 +280,11 @@ signals:
     // an automation changed or one of its runs moved on (the popup reloads its runs)
     void automationEvent(const QString &id, const QString &action);
     void automationRequested(const QString &id, const QVariantMap &approval);
+    // a chat's review comments changed (a review sent, a reply, re-anchored): the diff reloads them
+    void reviewEvent(const QString &threadId, const QString &type);
 
 private:
+    friend class SwitchboardTests; // (builds the sidebar from threads it sets)
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)

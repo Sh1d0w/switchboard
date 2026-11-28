@@ -5,7 +5,10 @@ TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/schedule.h ../src/theme.h ../src/threadmodel.h
-SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/theme.cpp ../src/threadmodel.cpp
+HEADERS += ../src/iconprovider.h ../src/loopbackauth.h ../src/backend.h ../src/clipboard.h ../src/highlighter.h ../src/hostsetup.h ../src/chatmodel.h ../src/diffmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/schedule.h ../src/theme.h ../src/threadmodel.h
+SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/loopbackauth.cpp ../src/backend.cpp ../src/highlighter.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/diffmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/schedule.cpp ../src/theme.cpp ../src/threadmodel.cpp
 
 RESOURCES += ../src/icons/icons.qrc ../src/resources.qrc
+
+# the repository, for fixtures shared with the server's tests
+DEFINES += REPO_ROOT=\\\"$$PWD/../../..\\\"

@@ -232,3 +232,109 @@ func TestTidyRuleGuard(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// the live run's memory (a reviewer found a tidy dropping two true facts there)
+const liveFacts = `# Project memory
+
+## Rules
+
+- Always write table-driven tests (2026-11-02)
+
+## Facts
+
+- Build the app with ` + "`make build`" + ` (2026-11-03)
+- Run the tests with ` + "`make test`" + ` (2026-11-04)
+- Tests are run with make test from the repository root (2026-11-12)
+- The service's port is set in config.go (2026-11-06)
+- Releases are tagged by the release script, which also writes the changelog (2026-11-07)
+`
+
+// What a memory tidy may do to MEMORY.md's facts: update one, merge ones that say the same,
+// move one to a note; never drop one or fold different ones together.
+func TestTidyFactGuard(t *testing.T) {
+	replace := func(old, new string) string { return strings.Replace(liveFacts, old, new, 1) }
+	build := "- Build the app with `make build` (2026-11-03)\n"
+	tests := "- Run the tests with `make test` (2026-11-04)\n- Tests are run with make test from the repository root (2026-11-12)\n"
+	cases := []struct {
+		name, next string
+		want       string // "" = allowed, else part of the error
+	}{
+		{"corrected in place (make build → make app)", replace(build, "- Build the app with `make app` (2026-11-28)\n"), ""},
+		{"near-duplicates merged into one line", replace(tests, "- Run the tests with `make test` from the repository root (2026-11-12)\n"), ""},
+		{"one of two near-duplicates removed", replace("- Tests are run with make test from the repository root (2026-11-12)\n", ""), ""},
+		{"an exact repeat removed", "", ""},
+		{"a fact dropped", replace(build, ""), "removes \"- Build the app with `make build` (2026-11-03)\""},
+		// (the build line gone, and the test lines become a build line)
+		{"the live run: both test facts replaced by the build line", strings.Replace(replace(build, ""), tests, "- Build the app with `make app` (2026-11-28)\n", 1), "facts can only be updated, not dropped"},
+		{"two unrelated facts folded into one", replace("- The service's port is set in config.go (2026-11-06)\n- Releases are tagged by the release script, which also writes the changelog (2026-11-07)\n",
+			"- The service's port is set in config.go; releases are tagged by the release script (2026-11-28)\n"), "facts can only be updated"},
+		{"two different facts of a kind folded into one", "fold", "not merged with different ones"},
+		{"rewritten beyond recognition", replace("- Releases are tagged by the release script, which also writes the changelog (2026-11-07)\n", "- Ship on Fridays\n"), "not dropped"},
+	}
+	for _, c := range cases {
+		cur, next := liveFacts, c.next
+		switch next {
+		case "": // the repeat case starts from a memory with a fact twice
+			cur, next = liveFacts+"- The service's port is set in config.go (2026-11-06)\n", liveFacts
+		case "fold": // close enough to both to be an update of either, but they differ
+			cur, next = liveFacts+"- The API listens on port 8080\n- The API listens on 0.0.0.0\n", liveFacts+"- The API listens on 0.0.0.0 port 8080\n"
+		}
+		err := checkTidyFacts(cur, next, nil)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if err := checkTidyFacts(liveFacts, replace(build, ""), nil); err == nil || !strings.Contains(err.Error(), "Leave it, or replace it with a corrected version of the same fact") {
+		t.Errorf("the error doesn't say what to do: %v", err)
+	}
+}
+
+// The guard through the tools, as a tidy: force doesn't bypass it, and a fact moved in full
+// to a note the tidy wrote this run, with a pointer left, may go.
+func TestTidyFactGuardTools(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryWrite(p.ID, "", "MEMORY.md", liveFacts, "seed"); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := git(e.memoryDir(p.ID), "rev-parse", "HEAD")
+	e.setTidyRun("th_tidy", &tidyRun{Base: base})
+	tests := "- Run the tests with `make test` (2026-11-04)\n- Tests are run with make test from the repository root (2026-11-12)"
+	for _, force := range []bool{false, true} {
+		if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", tests, "- Build the app with `make app` (2026-11-28)", "tidy", force); err == nil {
+			t.Errorf("force %v: both test facts dropped", force)
+		}
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", "- Build the app with `make build` (2026-11-03)", "- Build the app with `make app` (2026-11-28)", "tidy: Makefile", true); err != nil {
+		t.Errorf("an update refused: %v", err)
+	}
+	// moving to a note: the pointer alone isn't enough; the note must hold the fact, written by this tidy
+	release := "- Releases are tagged by the release script, which also writes the changelog (2026-11-07)"
+	pointer := "- Releasing: see notes/releasing.md"
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", release, pointer, "tidy: moved", false); err == nil {
+		t.Error("a fact moved to a note that doesn't hold it")
+	}
+	_ = e.MemoryWrite(p.ID, "", "notes/releasing.md", "# Releasing\n\nReleases are tagged by the release script, which also writes the changelog.\n", "the user's note")
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", release, pointer, "tidy: moved", false); err == nil {
+		t.Error("a fact moved to a note the tidy didn't write")
+	}
+	if err := e.AgentMemoryWrite(p.ID, "th_tidy", "notes/releasing.md", "# Releasing\n\n- Releases are tagged by the release script, which also writes the changelog (2026-11-07).\n- Tags look like v1.2.3.\n", "tidy: details", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", release, "- More in notes/other.md", "tidy: moved", false); err == nil {
+		t.Error("moved without a pointer to the note")
+	}
+	if err := e.AgentMemoryEdit(p.ID, "th_tidy", "MEMORY.md", release, pointer, "tidy: moved", false); err != nil {
+		t.Errorf("a move to the tidy's note refused: %v", err)
+	}
+	// another agent isn't held to it
+	if err := e.AgentMemoryEdit(p.ID, "th_other", "MEMORY.md", "- The service's port is set in config.go (2026-11-06)\n", "", "gone", true); err != nil {
+		t.Error(err)
+	}
+}

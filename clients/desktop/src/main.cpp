@@ -15,6 +15,7 @@
 #include "hostsetup.h"
 #include "iconprovider.h"
 #include "chatmodel.h"
+#include "diffmodel.h"
 #include "markdown.h"
 #include "netguard.h"
 #include "previewsandbox.h"
@@ -50,6 +51,7 @@ int main(int argc, char *argv[]) {
 
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
+    qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);

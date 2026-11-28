@@ -48,10 +48,31 @@ project's chat (role `memory`), on its own branch from the project's base (`sb/m
 
 - merges duplicate **facts**, keeping the newest information and date;
 - checks facts against the repositories (build and test commands against the Makefile and
-  CI files, paths, pinned versions), fixes or removes the wrong ones and cites the evidence;
+  CI files, paths, pinned versions), corrects the wrong ones in place and cites the evidence;
 - moves long facts into `notes/<topic>.md` with a pointer line, and deletes notes nothing
   points to;
 - keeps `MEMORY.md` under about 6 KB.
+
+### Facts are updated, never dropped
+
+<!-- source: internal/core/memdedup.go (checkTidyFacts, movedToNotes, similarEntries), internal/core/prompts/memory-tidy.md -->
+
+Like the rules, the facts are guarded by the server: whatever the tidy asks, even with
+`force`, a fact that was in `MEMORY.md` may go only when:
+
+- a line saying the same thing stays (an exact repeat, or a near-duplicate as the write
+  check judges it): that's how duplicates are merged;
+- it's replaced in the same edit by a corrected version of the same fact: a new line that
+  shares at least half of its words. One new line can replace several old ones only if those
+  said the same thing; or
+- it moved in full to a note the tidy wrote in this run, and `MEMORY.md` now points to that
+  note.
+
+Anything else is refused with "Facts can only be updated, not dropped: this edit removes
+'…'. Leave it, or replace it with a corrected version of the same fact". A tidy can turn
+`make build` into `make app`, but it can't delete the two "make test" lines or fold two
+different facts into one. A wrong fact with nothing to correct it to stays, and the tidy says
+so in its report.
 
 It changes memory only. Its tools are the memory tools, a question about a rule, and its
 report: it can't start helpers, message agents, push, or write artifacts or skills, and no

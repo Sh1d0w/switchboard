@@ -17,6 +17,10 @@ Rectangle {
     readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
+    // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
+    // chat, made through the API, is neither main nor a helper
+    readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
+    readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
@@ -60,8 +64,8 @@ Rectangle {
                     spacing: 3
                     Row {
                         spacing: 6
-                        Row {
-                            visible: pane.isHelper
+                        Row { // the way back to the project's main chat
+                            visible: !pane.isMain
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 4
                             Text {
@@ -78,7 +82,7 @@ Rectangle {
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.isHelper ? pane.t.role : (backend.project.name || "")
+                            text: pane.isHelper ? pane.t.role : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
                             font.weight: Font.DemiBold
@@ -86,7 +90,12 @@ Rectangle {
                     }
                     Row {
                         spacing: 8
-                        StatusPill { status: pane.t.status || "idle" }
+                        StatusPill {
+                            status: pane.t.status || "idle"
+                            // (re-read when the chat, the chat list or the inbox changes)
+                            agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
+                            activity: backend.activity
+                        }
                         Chip { // started by an automation: opens it
                             readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
                             visible: (pane.t.automation || "") !== ""
@@ -178,7 +187,7 @@ Rectangle {
                 IconButton {
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
+                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+>)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
@@ -333,13 +342,13 @@ Rectangle {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
                     }
-                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : "arrow-left-right"; size: 26; color: Ui.accentText }
+                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : pane.isLean ? "arrow-left-right" : "message-square"; size: 26; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : (backend.project.name || "")
+                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                     color: Ui.strong
                     font.pixelSize: Ui.fontTitle + 4
                     font.weight: Font.DemiBold
@@ -351,7 +360,10 @@ Rectangle {
                     wrapMode: Text.Wrap
                     text: pane.isHelper
                           ? qsTr("A helper started by the project's agent. It works in its own container on branch %1 and reports back when done; you can message it here.").arg(pane.t.branch || "sb/…")
-                          : qsTr("Your project's agent. It works in its own container on branch %1, keeps project memory, and starts helpers for work that can run in parallel.").arg(pane.t.branch || "sb/…")
+                          : pane.isLean
+                          ? (pane.isMain ? qsTr("Your project's agent.") : qsTr("Another coordinator in this project, outside the main agent's team."))
+                            + " " + qsTr("It plans and delegates: helpers do the work in parallel, each in its own container on its own branch, starting from the project base sb/main. It keeps project memory.")
+                          : qsTr("A chat of its own in this project, outside the agent's team. It works in its own container on branch %1.").arg(pane.t.branch || "sb/…")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                     lineHeight: 1.2

@@ -13,7 +13,7 @@ them, including the ones that work only in a panel or dialog.
 ![The keyboard help overlay (F1)](../assets/keyboard-help.png)
 
 <!-- The screenshot predates the Ctrl+Shift+F, "/" and Ctrl+Shift+K rows; the tables below follow the code. -->
-<!-- screenshot needed: the F1 help overlay as it is now, with the skills rows -->
+<!-- screenshot needed: the F1 help overlay as it is now, with the skills rows, F1 / Ctrl+/ and Ctrl+Shift+> -->
 
 ## Everywhere
 
@@ -25,7 +25,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+,** | Project settings (when a project is open) |
 | **Ctrl+Shift+S** | Settings (models, Git connections, usage, server, machines, chat) |
 | **Ctrl+.** | Stop this chat |
-| **Ctrl+Shift+.** | Stop this chat and all its helpers (bound as `Ctrl+Shift+>`: the same keys on a US layout) |
+| **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its helpers |
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |
 | **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
 | **Ctrl+B** | Show or hide the side panel |
@@ -39,6 +39,25 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Q** | Quit |
 
 <!-- source: clients/desktop/src/Main.qml:69-95; clients/desktop/src/HelpOverlay.qml:31-41 -->
+
+## In the Changes diff
+
+These act while the diff itself has the focus (click a line), not while you type in a box.
+
+| Keys | Action |
+|---|---|
+| **↑** / **↓** (or **K** / **J**) | Move the line cursor |
+| **Shift+↑** / **Shift+↓** | Select lines from the cursor |
+| **C** or **Enter** | Comment on the line or the selected lines |
+| **N** / **P** | Next / previous comment thread |
+| **Esc** | Clear the selection and the cursor |
+
+In a comment box: **Ctrl+Enter** adds it to your review, **Ctrl+Shift+Enter** sends it now,
+**Esc** cancels (press twice when it has text). In a thread's reply or a draft's edit:
+**Ctrl+Enter** sends or saves, **Esc** closes. In the review's overall message:
+**Ctrl+Enter** sends the review.
+
+<!-- source: clients/desktop/src/DiffView.qml (Keys.onPressed); clients/desktop/src/ReviewComposer.qml; clients/desktop/src/ReviewThread.qml; clients/desktop/src/ReviewBar.qml; clients/desktop/src/HelpOverlay.qml -->
 
 ## In the composer
 

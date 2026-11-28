@@ -176,6 +176,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
+	if _, err := db.Exec(reviewSchema); err != nil {
+		return nil, fmt.Errorf("review schema: %w", err)
+	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
 		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {
 			return nil, err
@@ -688,7 +691,7 @@ type Thread struct {
 	Role      string `json:"role"`
 	Title     string `json:"title"`
 	ModelID   string `json:"model_id"`
-	Status    string `json:"status"` // idle | starting | running | waiting | done | stopped | error
+	Status    string `json:"status"` // idle | starting | running | done | stopped | error
 	Branch    string `json:"branch"`
 	SessionID string `json:"session_id"`
 	Created   int64  `json:"created"`

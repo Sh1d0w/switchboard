@@ -302,12 +302,56 @@ func TestPushAgainAfterTheRemoteHasTheBranch(t *testing.T) {
 	// Next turn: the upstream copy now has sb/t1 too. Staging it again (for a PR, a re-push
 	// or an approval) must still work even though there is nothing new to send.
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(ctx, p)
+	e.refreshUpstream(ctx, p, th.ID)
 	if _, err := e.Push(ctx, th, "app", ""); err != nil {
 		t.Fatalf("re-push of an already-pushed branch failed: %v", err)
 	}
 	if _, err := e.stageBranch(ctx, p, store.Repo{Name: "app", URL: remote}, th.Branch, "ap_test"); err != nil {
 		t.Fatalf("staging an already-pushed branch failed: %v", err)
+	}
+}
+
+// A remote that can't be reached is a warning in the chat that is starting from it: once
+// per chat (not every turn), never for a request that ended, and without the server's paths.
+func TestRefreshFailureWarnsTheChat(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	cache := e.upstreamPath(p.ID, "app")
+	upstreamFetched.Delete(cache)
+	t.Cleanup(func() { upstreamFailed.Delete(cache) })
+	warnings := func(id string) []store.Event {
+		evs, err := e.st.RecentEvents(id, []string{"warning"}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return evs
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.refreshUpstream(cancelled, p, th.ID)
+	if w := warnings(th.ID); len(w) != 0 {
+		t.Fatalf("a cancelled refresh warned: %s", w[0].Payload)
+	}
+
+	e.refreshUpstream(context.Background(), p, th.ID)
+	e.refreshUpstream(context.Background(), p, th.ID) // the next turn
+	w := warnings(th.ID)
+	if len(w) != 1 {
+		t.Fatalf("warnings on the chat: %d, want 1", len(w))
+	}
+	if s := string(w[0].Payload); !strings.Contains(s, "Couldn't update app") || strings.Contains(s, cache) || strings.Contains(s, "git fetch") {
+		t.Errorf("warning: %s", s)
+	}
+	other := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	if err := e.st.CreateThread(other); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshUpstream(context.Background(), p, other.ID) // (no new attempt within the minute)
+	if len(warnings(other.ID)) != 1 {
+		t.Error("another chat starting from the same remote wasn't told")
 	}
 }
 
@@ -322,7 +366,7 @@ func TestExportIgnoresHostileMirrorConfig(t *testing.T) {
 	mustGit(t, other, "commit", "-q", "-m", "Upstream moved")
 	mustGit(t, other, "push", "-q", "origin", "main")
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(context.Background(), p)
+	e.refreshUpstream(context.Background(), p, th.ID)
 	m := e.mirrorPath(p.ID, "app")
 	for _, kv := range [][2]string{
 		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "evil"},
