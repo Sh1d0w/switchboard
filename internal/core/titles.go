@@ -104,13 +104,14 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	if err != nil {
 		return err
 	}
-	if t.Archived == archived {
+	// (a chat brought back also forgets a done mark and what was known of its disk)
+	if t.Archived == archived && (archived || t.Disk == "" && t.DoneBy == "") {
 		return nil
 	}
 	if err := e.st.SetArchived(t.ID, archived); err != nil {
 		return err
 	}
-	t.Archived = archived
+	t.Archived, t.Disk, t.DoneBy = archived, "", ""
 	e.Emit(t.ProjectID, t.ID, "thread", t, false)
 	return nil
 }

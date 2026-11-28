@@ -45,7 +45,7 @@ var commandSeq atomic.Int64
 type commandResult struct {
 	OK    bool            `json:"ok"`
 	Error string          `json:"error,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"` // a query's answer (usage)
+	Data  json.RawMessage `json:"data,omitempty"` // what the command answers, if anything (usage, a workspace check)
 }
 
 // machineConn is what the control plane knows of a connected machine.

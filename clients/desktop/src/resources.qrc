@@ -19,6 +19,7 @@
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
+        <file>ArtifactsBrowser.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>

@@ -32,6 +32,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
+		// its container started: the workspace is in use again (a Done request still waits)
+		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
+			if e.st.ResetThreadDisk(t.ID) == nil {
+				if x, err := e.st.Thread(t.ID); err == nil {
+					e.Emit(x.ProjectID, x.ID, "thread", x, false)
+				}
+			}
+		}
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
@@ -131,11 +139,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					MailIDs []int64 `json:"mail_ids"`
 				}
 				_ = json.Unmarshal(ev.Payload, &p)
-				// The turn's permission is exactly what the messages that started it granted.
-				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
-				rt.mu.Lock()
+				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork = true, time.Now()
 				rt.mu.Unlock()
+				// The turn's permission is exactly what the messages that started it granted.
+				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				e.setStatus(t, "running")
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
@@ -145,6 +153,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 				}
+				// marked done during the turn: freed now that its branch is published (in
+				// the background: freeing it closes this server)
+				go e.finishDone(t.ID)
 			case "session":
 				var p struct {
 					ID string `json:"id"`
@@ -281,6 +292,9 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
+		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your helper %s (that helper has it too):\n%s",
+				e.agentLabel(m.FromThread), m.Body))
 		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
 		case "task": // Switchboard's own reminder, outside the agent's frame
