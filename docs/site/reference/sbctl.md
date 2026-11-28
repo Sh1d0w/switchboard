@@ -1046,7 +1046,7 @@ will ask for and an address: open it in a browser and sign in. The browser then 
 `http://127.0.0.1:33418/callback?…`, which may not load (nothing listens there, and that's
 fine). Copy the whole address from the browser's address bar and paste it at the prompt.
 `sbctl` sends it with `POST /api/v1/mcp/auth/complete` and prints the server's status and
-tool count. An empty answer cancels the sign-in. The sign-in is good for 10 minutes.
+tool count. Ending the input (Ctrl+D) without an address cancels the sign-in. The sign-in is good for 10 minutes.
 
 `--port` changes the port in the callback address; a server with a client id you registered
 needs the default, 33418.
