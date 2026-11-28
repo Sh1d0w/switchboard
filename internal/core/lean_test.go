@@ -178,28 +178,6 @@ func TestSetAsideCheckouts(t *testing.T) {
 	}
 }
 
-func TestSetAsideNamesUncommittedWork(t *testing.T) {
-	needDocker(t)
-	e := newTestEngine(t)
-	image, _, err := e.EnsureBaseImage(context.Background(), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	work := filepath.Join(t.TempDir(), "work")
-	for _, name := range []string{"clean", "dirty"} {
-		dir := filepath.Join(work, name)
-		mustGit(t, "", "init", "-q", dir)
-		_ = os.WriteFile(filepath.Join(dir, "f"), []byte("a\n"), 0o644)
-		mustGit(t, dir, "add", "-A")
-		mustGit(t, dir, "commit", "-qm", "one")
-	}
-	_ = os.WriteFile(filepath.Join(work, "dirty", "f"), []byte("changed\n"), 0o644)
-	dirty, err := setAsideCheckouts(work, image)
-	if err != nil || len(dirty) != 1 || dirty[0] != "dirty" {
-		t.Fatalf("uncommitted: %v %v", dirty, err)
-	}
-}
-
 // warmFixture: lean chats running here, with their last use, and a helper.
 func warmFixture(t *testing.T, e *Engine, p *store.Project, ages ...time.Duration) (rts map[string]*threadRT, ids []string) {
 	t.Helper()
@@ -377,14 +355,22 @@ func TestWarmUpFailsQuietly(t *testing.T) {
 // baseProject: a project whose repository is a local bare one standing in for GitHub, with
 // its mirror, a lean orchestrator and two helpers whose branches the test fills.
 func baseProject(t *testing.T) (e *Engine, p *store.Project, lead, h1, h2 *store.Thread, mirror string) {
+	return baseProjectWith(t, "app")
+}
+
+// baseProjectWith is baseProject with these repositories (the mirror returned: the first's).
+func baseProjectWith(t *testing.T, names ...string) (e *Engine, p *store.Project, lead, h1, h2 *store.Thread, mirror string) {
 	t.Helper()
 	needDocker(t)
 	e = newTestEngine(t)
-	remote := filepath.Join(t.TempDir(), "remote.git")
-	if err := seedRepo(t.TempDir(), remote, "app"); err != nil {
-		t.Fatal(err)
+	p = &store.Project{Name: "demo"}
+	for _, name := range names {
+		remote := filepath.Join(t.TempDir(), name+".git")
+		if err := seedRepo(t.TempDir(), remote, name); err != nil {
+			t.Fatal(err)
+		}
+		p.Repos = append(p.Repos, store.Repo{Name: name, URL: remote})
 	}
-	p = &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: remote}}}
 	if err := e.st.CreateProject(p); err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +383,13 @@ func baseProject(t *testing.T) (e *Engine, p *store.Project, lead, h1, h2 *store
 	_ = e.st.CreateThread(h1)
 	h2 = &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Branch: "sb/h2"}
 	_ = e.st.CreateThread(h2)
-	return e, p, lead, h1, h2, e.mirrorPath(p.ID, "app")
+	return e, p, lead, h1, h2, e.mirrorPath(p.ID, names[0])
+}
+
+// reported: what a helper's runner says after publishing, then its report (accept takes it).
+func reported(e *Engine, h *store.Thread, tips map[string]string) {
+	e.published(h, tips)
+	e.pinReport(h)
 }
 
 // commitOn publishes a commit on branch, made on top of from, as a runner would.
@@ -423,12 +415,13 @@ func TestAcceptMovesTheBaseForwardOnly(t *testing.T) {
 		t.Fatal("the base doesn't start at the default branch's head")
 	}
 	tip := commitOn(t, mirror, mainBranch, h1.Branch, "one.txt")
-	commitOn(t, mirror, mainBranch, h2.Branch, "two.txt") // made from the same base: diverges once h1 is in
+	reported(e, h1, map[string]string{"app": tip})
+	reported(e, h2, map[string]string{"app": commitOn(t, mirror, mainBranch, h2.Branch, "two.txt")}) // diverges once h1 is in
 	out, err := e.callTool(ctx, nil, lead, "accept", json.RawMessage(`{"chat":"`+h1.ID+`"}`))
 	if err != nil || mustGit(t, mirror, "rev-parse", mainBranch) != tip {
 		t.Fatalf("accept h1: %q %v", out, err)
 	}
-	if _, err := e.Accept(ctx, lead, h2.ID); err == nil || !strings.Contains(err.Error(), "integrator") {
+	if _, err := e.Accept(ctx, lead, h2.ID, ""); err == nil || !strings.Contains(err.Error(), "integrator") {
 		t.Fatalf("accepting work that doesn't contain the base must be refused: %v", err)
 	}
 	if mustGit(t, mirror, "rev-parse", mainBranch) != tip {
@@ -486,7 +479,7 @@ func runnerGit(t *testing.T, e *Engine, work, repos, branch, base, js string) st
 	}
 	runner, _ := filepath.Abs("../../runner")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "t.mjs"), []byte(`import { prepareWorkspace, publishBranches } from "/sb/runner/git.ts";
+	if err := os.WriteFile(filepath.Join(dir, "t.mjs"), []byte(`import { prepareWorkspace, publishBranches, uncommitted } from "/sb/runner/git.ts";
 `+js), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -528,5 +521,21 @@ console.log(JSON.stringify(await publishBranches()));`)
 	}
 	if mustGit(t, mirror, "rev-parse", h1.Branch) != tip {
 		t.Fatal("a rewrite was published over the branch")
+	}
+}
+
+func TestRunnerReportFailsClosed(t *testing.T) {
+	e, p, _, h1, _, _ := baseProject(t)
+	work := t.TempDir()
+	out := runnerGit(t, e, work, e.reposDir(p.ID), h1.Branch, "", `
+import fs from "node:fs";
+await prepareWorkspace();
+fs.writeFileSync("/work/app/new.txt", "x"); // a new file git doesn't ignore
+console.log(JSON.stringify(await uncommitted()));
+fs.rmSync("/work/app/new.txt");
+fs.writeFileSync("/work/app/.git/HEAD", "garbage"); // git can't tell: not clean
+console.log(JSON.stringify(await uncommitted()));`)
+	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || lines[0] != `["app"]` || !strings.Contains(lines[1], "app (git status failed)") {
+		t.Fatalf("uncommitted: %s", out)
 	}
 }

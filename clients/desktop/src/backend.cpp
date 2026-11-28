@@ -309,6 +309,13 @@ void Backend::setConnected(bool c) {
 // ---------- REST ----------
 
 void Backend::call(const QString &method, const QString &path, const QVariant &body, Callback cb) {
+    callStatus(method, path, body, [cb](int, const QString &err, const QVariant &data) {
+        if (cb)
+            cb(err, data);
+    });
+}
+
+void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
@@ -336,7 +343,7 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
             setConnected(true);
         }
         if (cb)
-            cb(err, json);
+            cb(status, err, json);
     });
 }
 
@@ -605,7 +612,7 @@ void Backend::loadArtifacts() {
     if (m_projectId.isEmpty())
         return;
     const QString pid = m_projectId;
-    call("GET", "/projects/" + pid + "/artifacts", {}, [this, pid](const QString &err, const QVariant &data) {
+    call("GET", "/projects/" + pid + "/artifacts?limit=1000", {}, [this, pid](const QString &err, const QVariant &data) {
         if (!err.isEmpty() || pid != m_projectId)
             return;
         m_artifacts = data.toList();
@@ -1220,11 +1227,21 @@ void Backend::answer(const QString &inboxId, const QString &text) {
     });
 }
 
-void Backend::openArtifact(const QString &id, int version) {
+void Backend::openArtifact(const QString &id, int version, bool fromLink) {
     const QString path = "/artifacts/" + id + (version > 0 ? "?version=" + QString::number(version) : QString());
-    call("GET", path, {}, [this](const QString &err, const QVariant &data) {
+    callStatus("GET", path, {}, [this, id, fromLink](int status, const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
-            emit toast(err);
+            if (status == 404) { // an old card or link: it was deleted
+                emit toast(tr("This artifact was deleted."));
+                if (m_artifact.value("id") == id)
+                    closeArtifact();
+            } else {
+                emit toast(err);
+            }
+            return;
+        }
+        if (fromLink && data.toMap().value("project_id").toString() != m_projectId) {
+            emit toast(tr("That artifact belongs to another project."));
             return;
         }
         const QVariantMap prev = m_artifact;
@@ -1342,6 +1359,15 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
 // Links in agent-written text: only web and mail links leave the app, without credentials
 // in them (they disguise where a link goes) and without a prefilled mail.
 bool Backend::openLink(const QString &url) {
+    if (url.startsWith(QLatin1String("artifact:"), Qt::CaseInsensitive)) {
+        const QString id = artifactLinkId(url);
+        if (id.isEmpty()) {
+            emit toast(tr("Not an artifact link: %1").arg(url.left(120)));
+            return false;
+        }
+        openArtifact(id, 0, true);
+        return true;
+    }
     QUrl u(url);
     const QString scheme = u.scheme().toLower();
     if (!QStringList{"http", "https", "mailto"}.contains(scheme) || !u.userInfo().isEmpty()) {
@@ -1351,6 +1377,13 @@ bool Backend::openLink(const QString &url) {
     if (scheme == "mailto")
         u.setQuery(QString());
     return QDesktopServices::openUrl(u);
+}
+
+// artifact:ar_0123456789 (or artifact://ar_…): only an id of the server's own form.
+QString Backend::artifactLinkId(const QString &url) {
+    static const QRegularExpression re(QStringLiteral("^artifact:(?://)?(ar_[0-9a-f]{10})/?$"), QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch m = re.match(url.trimmed());
+    return m.hasMatch() ? m.captured(1).toLower() : QString();
 }
 
 QVariantMap Backend::modelInfo(const QString &modelId) const {
@@ -1455,6 +1488,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "archive_deleted") { // what a bulk delete couldn't delete after all
+        const QVariantList left = p.value("skipped").toList();
+        if (left.size() == 1)
+            emit toast(tr("An archived chat wasn't deleted: %1").arg(left.first().toMap().value("reason").toString()));
+        else if (left.size() > 1)
+            emit toast(tr("%1 archived chats weren't deleted: they changed meanwhile, or failed").arg(left.size()));
+        return;
+    }
     if (type == "thread_deleted") {
         const QString id = p.value("id").toString();
         m_todosOf.remove(id);
@@ -1546,7 +1587,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
-    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact")) {
+    } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
         // another project's build or artifacts: nothing on screen to update
     } else if (type == "build_log") {
         m_buildLog += p.value("text").toString() + "\n";
@@ -1562,8 +1603,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadArtifacts();
         if (m_artifact.value("id") == p.value("id") && p.value("by") != "user")
             openArtifact(p.value("id").toString());
+    } else if (type == "artifacts_deleted") {
+        loadArtifacts();
+        if (p.value("ids").toList().contains(m_artifact.value("id")))
+            closeArtifact();
     } else if (type == "memory_write") {
         emit memoryChanged();
+    } else if ((type == "skill_saved" || type == "skill_deleted") && ev.value("project_id") == m_projectId) {
+        emit skillsChanged();
     } else if (type == "handoff") {
         loadThreads();
     } else if (type == "connection") {
