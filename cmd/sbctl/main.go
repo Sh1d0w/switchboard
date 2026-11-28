@@ -760,6 +760,16 @@ func render(e event, live bool) {
 			}
 			break
 		}
+		if s("action") == "automation_save" {
+			prop, _ := p["proposal"].(map[string]any)
+			str := func(k string) string { v, _ := prop[k].(string); return visible(v) }
+			verb := map[string]string{"create": "create", "edit": "change"}[s("op")]
+			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
+			break
+		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
 		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":
