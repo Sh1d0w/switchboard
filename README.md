@@ -68,6 +68,11 @@ Add machine (or `sbctl machine add <name> [--label gpu]`) gives a command to run
 token. Projects can ask for labels (`sbctl project set <id> --machine-label gpu`); new chats go
 to the least busy machine that fits. Drain or remove a machine there when you need it back.
 
+### Recipes
+
+- [Unity](docs/recipes/unity.md): the editor in the project image, the license as start
+  secrets, activation in the start hook.
+
 ## How it fits together
 
 ```

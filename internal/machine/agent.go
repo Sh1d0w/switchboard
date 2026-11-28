@@ -42,6 +42,7 @@ type Agent struct {
 	client    *http.Client
 	images    *core.ImageBuilder
 	runnerDir string
+	identity  string // the machine-id file all chat containers here share
 	uid, gid  int
 
 	mu       sync.Mutex
@@ -79,6 +80,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		return err
 	}
 	a.runnerDir = runnerDir
+	if a.identity, err = core.HostIdentity(a.DataDir); err != nil {
+		return err
+	}
 	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b")}
 	for ctx.Err() == nil {
 		err := a.session(ctx)
@@ -223,7 +227,8 @@ func (a *Agent) paths(threadID, projectID string) core.ChatPaths {
 	return core.ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: filepath.Join(td, "cfg"),
 		Sock: filepath.Join(a.RunDir, "t", threadID), Runner: a.runnerDir, Memory: filepath.Join(pd, "memory"),
 		Repos: filepath.Join(pd, "repos"), Upstream: filepath.Join(pd, "upstream"),
-		Secrets: filepath.Join(a.RunDir, "s", threadID), EnvFile: filepath.Join(a.RunDir, "s", threadID+".env")}
+		Secrets: filepath.Join(a.RunDir, "s", threadID), EnvFile: filepath.Join(a.RunDir, "s", threadID+".env"),
+		Identity: a.identity}
 }
 
 func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
