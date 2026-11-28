@@ -1,12 +1,16 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -19,9 +23,19 @@ import (
 // its finished helpers: see cleanup.go for what stays. Nothing is freed while a workspace
 // holds work its published branch doesn't (or while Switchboard can't tell), and a chat in
 // the middle of a turn is freed only after that turn ends and its branch is published.
+//
+// Looking at a workspace is slow (seconds; minutes on a machine), and a chat can start a
+// turn meanwhile without its start lock (a live runner takes mail itself). So a chat is
+// freed only through freeIfUnchanged: read again after the check, it must still be
+// archived and quiet, with no container start or turn since the check began.
+//
+// What's known of an archived chat's disk is its disk column: a Done request waiting for a
+// turn to end ("done:<by>", or "discard:<by>" when the user chose to lose unsaved work),
+// "kept" (unsaved work found: left alone until it changes) or "freed". It's forgotten when
+// the chat is archived or brought back, and when its container starts.
 
 // ErrMainChat: the project's orchestrator stays.
-var ErrMainChat = errors.New("the project's main chat can't be marked done")
+var ErrMainChat = errors.New("the project's main chat can't be marked done: it runs the project (mark its helpers done instead)")
 
 // DoneRefusal is why a chat can't be marked done now; Uncommitted lists unsaved work.
 type DoneRefusal struct {
@@ -31,11 +45,12 @@ type DoneRefusal struct {
 
 func (r *DoneRefusal) Error() string { return r.Reason }
 
-// Uncommitted is work in one repository of a chat's workspace that would be lost.
+// Uncommitted is work in one repository of a chat's workspace that would be lost. Repo is
+// "" for entries in /work outside any repository.
 type Uncommitted struct {
 	Chat  string   `json:"chat"`
 	Repo  string   `json:"repo"`
-	Files []string `json:"files"` // git status lines ("M app.go", "?? notes.txt") and unpublished commits
+	Files []string `json:"files"` // git status lines ("M app.go", "?? notes.txt"), unpublished commits, stashes
 }
 
 // DoneResult: chats freed now, and chats freed once their current turn ends.
@@ -45,68 +60,30 @@ type DoneResult struct {
 }
 
 type doneRequest struct {
-	By      string `json:"by"`
-	Discard bool   `json:"discard,omitempty"`
+	By      string
+	Discard bool
 }
 
-func doneKey(id string) string { return "done:" + id }
+const (
+	diskKept  = "kept"
+	diskFreed = "freed"
+)
 
-// keepKey marks a chat whose Done was refused after its turn: its workspace stays (the
-// sweep and machines' clean-up leave it alone) until it's brought back or marked done again.
-func keepKey(id string) string { return "keep:" + id }
-
-// freedKey marks an archived chat whose disk was freed after the check (so the sweep
-// doesn't ask its machine again, and the machine may drop its copy).
-func freedKey(id string) string { return "freed:" + id }
-
-// free reclaims a finished chat that was checked (or the user discarded its work).
-func (e *Engine) free(t *store.Thread) {
-	e.reclaim(t)
-	_ = e.st.SetSetting(keepKey(t.ID), "")
-	_ = e.st.SetSetting(freedKey(t.ID), "1")
-}
-
-// keepWork keeps a finished chat's workspace (unsaved work in it) and says why, once: on
-// the chat, its parent, and the agent that asked for Done.
-func (e *Engine) keepWork(t *store.Thread, why string, also ...string) {
-	_ = e.st.SetSetting(keepKey(t.ID), "1")
-	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
-	shown := map[string]bool{t.ID: true}
-	for _, id := range append([]string{t.ParentID}, also...) {
-		if id == "" || id == "user" || shown[id] {
-			continue
-		}
-		shown[id] = true
-		if x, err := e.st.Thread(id); err == nil {
-			e.Emit(x.ProjectID, x.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why}, false)
-		}
+func (r doneRequest) disk() string {
+	if r.Discard {
+		return "discard:" + r.By
 	}
+	return "done:" + r.By
 }
 
-// holdsWork: a chat's workspace must stay for now, even though it's archived.
-func (e *Engine) holdsWork(id string) bool {
-	return e.st.Setting(keepKey(id)) != "" || e.doneRequest(id) != nil
-}
-
-func (e *Engine) doneRequest(id string) *doneRequest {
-	var r doneRequest
-	if json.Unmarshal([]byte(e.st.Setting(doneKey(id))), &r) != nil || r.By == "" {
-		return nil
+func doneRequestOf(t *store.Thread) *doneRequest {
+	if by, ok := strings.CutPrefix(t.Disk, "done:"); ok && by != "" {
+		return &doneRequest{By: by}
 	}
-	return &r
-}
-
-// clearDone forgets a chat's done mark and request (it's back at work).
-func (e *Engine) clearDone(t *store.Thread) {
-	for _, k := range []string{doneKey(t.ID), keepKey(t.ID), freedKey(t.ID)} {
-		if e.st.Setting(k) != "" {
-			_ = e.st.SetSetting(k, "")
-		}
+	if by, ok := strings.CutPrefix(t.Disk, "discard:"); ok && by != "" {
+		return &doneRequest{By: by, Discard: true}
 	}
-	if t.DoneBy != "" {
-		_ = e.st.SetThreadField(t.ID, "done_by", "")
-		t.DoneBy = ""
-	}
+	return nil
 }
 
 func (e *Engine) busy(id string) bool {
@@ -120,6 +97,60 @@ func (e *Engine) busy(id string) bool {
 }
 
 func working(t *store.Thread) bool { return t.Status == "running" || t.Status == "starting" }
+
+// quiet: archived, with nothing under way or about to start (no turn, no waiting message).
+func (e *Engine) quiet(t *store.Thread) bool {
+	if !t.Archived || working(t) || e.busy(t.ID) {
+		return false
+	}
+	n, err := e.st.PendingMail(t.ID)
+	return err == nil && n == 0
+}
+
+// turnMark changes whenever the chat's status does: its container starting, a turn.
+func (e *Engine) turnMark(id string) int64 {
+	evs, err := e.st.RecentEvents(id, []string{"status"}, 1)
+	if err != nil || len(evs) == 0 {
+		return 0
+	}
+	return evs[0].ID
+}
+
+// freeIfUnchanged frees a chat (under its start lock) whose workspace was checked since
+// mark, if read again now nothing changed: still quiet and ok, and no container start or
+// turn since the check began.
+func (e *Engine) freeIfUnchanged(id string, mark int64, ok func(*store.Thread) bool) (*store.Thread, bool) {
+	t, err := e.st.Thread(id)
+	if err != nil || !e.quiet(t) || !ok(t) || e.turnMark(id) != mark {
+		return nil, false
+	}
+	e.reclaim(t)
+	return t, true
+}
+
+// keepWork keeps a finished chat's workspace (unsaved work in it, found by a check that
+// began at mark) and says why, once: on the chat, its parent, and the agent that asked for
+// Done. Nothing happens if the chat changed since.
+func (e *Engine) keepWork(t *store.Thread, mark int64, why string, also ...string) bool {
+	if e.turnMark(t.ID) != mark {
+		return false
+	}
+	if ok, _ := e.st.SetThreadDisk(t.ID, diskKept); !ok {
+		return false // brought back meanwhile
+	}
+	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": why}, false)
+	shown := map[string]bool{t.ID: true}
+	for _, id := range append([]string{t.ParentID}, also...) {
+		if id == "" || id == "user" || shown[id] {
+			continue
+		}
+		shown[id] = true
+		if x, err := e.st.Thread(id); err == nil {
+			e.Emit(x.ProjectID, x.ID, "error", map[string]string{"message": e.agentLabel(t.ID) + ": " + why}, false)
+		}
+	}
+	return true
+}
 
 // MarkDone marks a chat and its helpers done. by is "user" or the id of the agent's chat
 // (itself, or an ancestor: the tool checks). discard (the user's choice) frees workspaces
@@ -151,6 +182,9 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 			return nil, &DoneRefusal{Reason: fmt.Sprintf("%s is still working: wait for it to finish (or stop it) first", e.agentLabel(c.ID))}
 		}
 		if e.busy(c.ID) { // in a turn: its branch is published when the turn ends
+			if discard && c != t { // its last turn's work isn't something the user saw
+				return nil, &DoneRefusal{Reason: fmt.Sprintf("%s is finishing a turn: try again in a moment", e.agentLabel(c.ID))}
+			}
 			later = append(later, c)
 		} else {
 			now = append(now, c)
@@ -159,11 +193,7 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 	if len(now)+len(later) == 0 {
 		return &DoneResult{Done: []string{}, Later: []string{}}, nil
 	}
-	check := now
-	if by == t.ID && e.busy(t.ID) { // an agent marking itself has just published: tell it now
-		check = append(append([]*store.Thread{}, now...), t)
-	}
-	unlock := e.lockStarts(now) // nothing starts them between the check and freeing them
+	unlock := e.lockStarts(now) // nothing starts them (and no sweep looks) meanwhile
 	defer func() {
 		unlock()
 		for _, c := range now { // a message that came meanwhile found them locked
@@ -172,26 +202,33 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 			}
 		}
 	}()
-	if !discard {
-		var work []Uncommitted
-		for _, c := range check {
-			w, err := e.unsaved(ctx, c)
-			if err != nil {
-				return nil, &DoneRefusal{Reason: fmt.Sprintf("Can't check %s for unsaved work: %v", e.agentLabel(c.ID), err)}
-			}
-			work = append(work, w...)
-		}
-		if len(work) > 0 {
-			return nil, &DoneRefusal{Reason: unsavedReason(work), Uncommitted: work}
-		}
+	check := now
+	if by == t.ID && e.busy(t.ID) { // an agent marking itself has just published: tell it now
+		check = append(append([]*store.Thread{}, now...), t)
 	}
-	req, _ := json.Marshal(doneRequest{By: by, Discard: discard})
+	marks := map[string]int64{}
+	var work []Uncommitted
+	for _, c := range check {
+		marks[c.ID] = e.turnMark(c.ID) // before looking: what changes during the look shows
+		if discard {
+			continue
+		}
+		w, err := e.unsaved(ctx, c)
+		if err != nil {
+			return nil, &DoneRefusal{Reason: fmt.Sprintf("Can't check %s for unsaved work: %v", e.agentLabel(c.ID), err)}
+		}
+		work = append(work, w...)
+	}
+	if len(work) > 0 {
+		return nil, &DoneRefusal{Reason: unsavedReason(work), Uncommitted: work}
+	}
+	req := doneRequest{By: by, Discard: discard}
 	res := &DoneResult{Done: []string{}, Later: []string{}}
 	for _, c := range append(later, now...) {
-		if err := e.st.SetSetting(doneKey(c.ID), string(req)); err != nil {
+		if err := e.SetArchived(c.ID, true); err != nil {
 			return nil, err
 		}
-		if err := e.SetArchived(c.ID, true); err != nil {
+		if _, err := e.st.SetThreadDisk(c.ID, req.disk()); err != nil {
 			return nil, err
 		}
 	}
@@ -204,10 +241,14 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 		}
 	}
 	for _, c := range now {
-		if e.completeDone(ctx, c.ID, false) {
+		freed := e.completeDone(ctx, c.ID, marks[c.ID])
+		if !freed && !e.busy(c.ID) { // it changed since its check, but no turn is running: again
+			freed = e.completeDone(ctx, c.ID, checkNow)
+		}
+		if freed {
 			res.Done = append(res.Done, c.ID)
 		} else {
-			res.Later = append(res.Later, c.ID) // started a turn meanwhile
+			res.Later = append(res.Later, c.ID)
 		}
 	}
 	return res, nil
@@ -215,7 +256,7 @@ func (e *Engine) MarkDone(ctx context.Context, id, by string, discard bool) (*Do
 
 // finishDone frees a chat whose done request waited for its turn to end.
 func (e *Engine) finishDone(id string) {
-	if e.doneRequest(id) == nil {
+	if t, err := e.st.Thread(id); err != nil || doneRequestOf(t) == nil {
 		return
 	}
 	l := e.lock("start:" + id)
@@ -229,42 +270,48 @@ func (e *Engine) finishDone(id string) {
 	defer l.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	freed = e.completeDone(ctx, id, true)
+	freed = e.completeDone(ctx, id, checkNow)
 }
 
-// completeDone frees a chat with a done request, under its start lock. check: look for
-// unsaved work first (MarkDone has just looked); if there is any, or it can't be looked
-// at, the request is dropped and the chat stays archived with its workspace.
-func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
+const checkNow = -1
+
+// completeDone frees a chat with a done request, under its start lock. mark is when
+// MarkDone's check of it began; checkNow: check now. With unsaved work (or when it can't be
+// checked) the request is dropped and the chat stays archived with its workspace (kept).
+func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 	t, err := e.st.Thread(id)
-	req := e.doneRequest(id)
-	if err != nil || req == nil {
+	if err != nil {
 		return false
 	}
-	if !t.Archived || e.busy(id) {
-		return false // brought back, or a turn started: its run_finished comes back here
+	req := doneRequestOf(t)
+	if req == nil || !e.quiet(t) {
+		return false // brought back, or a turn under way: its run_finished comes back here
 	}
-	if n, _ := e.st.PendingMail(id); n > 0 {
-		return false
-	}
-	if check && !req.Discard {
-		work, err := e.unsaved(ctx, t)
-		if err != nil || len(work) > 0 {
-			_ = e.st.SetSetting(doneKey(id), "")
-			why := "Not marked done: "
-			if err != nil {
-				why += "Switchboard can't check its workspace for unsaved work (" + err.Error() + ")."
-			} else {
-				why += unsavedReason(work)
+	if mark == checkNow {
+		mark = e.turnMark(id)
+		if !req.Discard {
+			work, err := e.unsaved(ctx, t)
+			if err != nil || len(work) > 0 {
+				why := "Not marked done: "
+				if err != nil {
+					why += "Switchboard can't check its workspace for unsaved work (" + err.Error() + ")."
+				} else {
+					why += unsavedReason(work)
+				}
+				e.keepWork(t, mark, why+" The chat is archived with its workspace kept.", req.By)
+				return false
 			}
-			e.keepWork(t, why+" The chat is archived with its workspace kept.", req.By)
-			return false
 		}
 	}
-	e.free(t)
-	_ = e.st.SetSetting(doneKey(id), "")
-	_ = e.st.SetThreadField(id, "done_by", req.By)
-	t.DoneBy = req.By
+	same := func(x *store.Thread) bool { r := doneRequestOf(x); return r != nil && *r == *req }
+	t, ok := e.freeIfUnchanged(id, mark, same)
+	if !ok {
+		return false
+	}
+	if ok, _ := e.st.SetThreadDone(id, req.By); !ok {
+		return false // brought back as it was freed: it starts fresh from its branch
+	}
+	t.DoneBy, t.Disk = req.By, diskFreed
 	if !working(t) {
 		e.setStatus(t, "done")
 	}
@@ -277,6 +324,8 @@ func (e *Engine) completeDone(ctx context.Context, id string, check bool) bool {
 	return true
 }
 
+// unsavedReason explains unsaved work to the user and to agents: names are quoted and cut
+// short (they're the agent's, and this text reaches agents).
 func unsavedReason(work []Uncommitted) string {
 	var parts []string
 	for _, w := range work {
@@ -284,9 +333,25 @@ func unsavedReason(work []Uncommitted) string {
 		if len(files) > 10 {
 			files = append(files[:10:10], fmt.Sprintf("and %d more", len(w.Files)-10))
 		}
-		parts = append(parts, fmt.Sprintf("%s in %s: %s", w.Chat, w.Repo, strings.Join(files, ", ")))
+		q := make([]string, len(files))
+		for i, f := range files {
+			q[i] = strconv.Quote(cut(f, 120))
+		}
+		where := "in " + strconv.Quote(cut(w.Repo, 60))
+		if w.Repo == "" {
+			where = "in /work, outside the repositories"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s: %s", w.Chat, where, strings.Join(q, ", ")))
 	}
-	return "There is work that isn't committed and published (" + strings.Join(parts, "; ") + "). Commit it (and end the turn so it's published) first."
+	return "There is work that isn't committed and published (" + strings.Join(parts, "; ") + "). Commit it in a project repository " +
+		"(and end the turn so it's published) first. Files git ignores and the chat's home aren't checked, and go with it."
+}
+
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // isDescendant: t is under ancestor (not ancestor itself).
@@ -311,7 +376,7 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 	if chat != "" && chat != t.ID {
 		c, err := e.st.Thread(chat)
 		if err != nil || !e.isDescendant(c, t.ID) {
-			return "", fmt.Errorf("you can mark only yourself or your own helpers (and theirs) done; %q isn't one of them", chat)
+			return "", fmt.Errorf("you can mark only yourself or your own helpers (and theirs) done; %q isn't one of them", cut(chat, 40))
 		}
 		target = c
 	} else if t.Kind != "sub" {
@@ -334,35 +399,47 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 	return out, nil
 }
 
-// unsaved lists what a chat's workspace holds that its published branch doesn't: changed
-// and untracked files, a checked-out commit that isn't the tip of Switchboard's copy of
-// its branch (the runner publishes HEAD after every turn and before mark_done, so this is
-// a failed publish, here or from a machine), other local branches' commits, stashes.
+// unsaved lists what a chat's workspace holds that Switchboard's copies don't: changed and
+// untracked files (in every worktree), commits (on HEAD, local branches, tags, worktrees)
+// that no branch of the project's repository copies or upstream copies has (so a failed
+// publish, here or from a machine, counts), stashes, and anything in /work outside a
+// repository.
 func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, error) {
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	tips, ours := map[string][]string{}, map[string]bool{}
+	for _, r := range ProjectRepos(p) {
+		ours[r.Name] = true
+		for _, dir := range []string{e.mirrorPath(p.ID, r.Name), e.upstreamPath(p.ID, r.Name)} {
+			for _, sha := range ReadRefs(dir) {
+				tips[r.Name] = append(tips[r.Name], sha)
+			}
+		}
+	}
 	check := e.checkWorkspace
 	if check == nil {
 		check = e.workspaceStatus
 	}
-	repos, err := check(ctx, t)
+	repos, err := check(ctx, t, tips)
 	if err != nil {
 		return nil, err
 	}
 	var out []Uncommitted
+	var others []string
 	for _, r := range repos {
+		if r.NotRepo {
+			others = append(others, r.Repo)
+			continue
+		}
 		why := append([]string{}, r.Files...)
-		tip := ""
-		if validRepoDir(r.Repo) && t.Branch != "" {
-			tip = ReadRefs(e.mirrorPath(t.ProjectID, r.Repo))["refs/heads/"+t.Branch]
-		}
-		switch {
-		case r.Head == "" || r.Head == tip:
-		case tip == "":
-			why = append(why, fmt.Sprintf("commit %s isn't published (Switchboard has no copy of %s)", short(r.Head), t.Branch))
-		default:
-			why = append(why, fmt.Sprintf("commit %s isn't published (Switchboard's copy of %s is at %s)", short(r.Head), t.Branch, short(tip)))
-		}
-		if r.Others > 0 {
-			why = append(why, fmt.Sprintf("%d commit(s) on other local branches not published", r.Others))
+		if r.Commits > 0 {
+			s := fmt.Sprintf("%d commit(s) not published", r.Commits)
+			if !ours[r.Repo] {
+				s += " (not one of the project's repositories: nothing in it is published)"
+			}
+			why = append(why, s)
 		}
 		if r.Stashes > 0 {
 			why = append(why, fmt.Sprintf("%d stash(es)", r.Stashes))
@@ -371,31 +448,32 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 			out = append(out, Uncommitted{Chat: t.ID, Repo: r.Repo, Files: why})
 		}
 	}
+	if len(others) > 0 {
+		out = append(out, Uncommitted{Chat: t.ID, Repo: "", Files: others})
+	}
 	return out, nil
 }
 
-func short(sha string) string { return sha[:min(12, len(sha))] }
-
-func validRepoDir(name string) bool {
-	return name != "" && filepath.Base(name) == name && !strings.HasPrefix(name, ".")
-}
+type workspaceCheck func(ctx context.Context, t *store.Thread, tips map[string][]string) ([]RepoStatus, error)
 
 // workspaceStatus reads a chat's workspace where it is: here, or on its machine. A machine
 // that's offline can't be read, so the answer is an error, never a guess.
-func (e *Engine) workspaceStatus(ctx context.Context, t *store.Thread) ([]RepoStatus, error) {
+func (e *Engine) workspaceStatus(ctx context.Context, t *store.Thread, tips map[string][]string) ([]RepoStatus, error) {
 	switch m := e.homeMachine(t); m {
 	case "":
 		return nil, nil // never started: no workspace anywhere
 	case store.LocalMachine:
-		work := filepath.Join(e.threadDir(t.ID), "work")
-		if !exists(work) {
+		work := e.threadDir(t.ID) + "/work"
+		if _, err := os.Lstat(work); errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
+		} else if err != nil {
+			return nil, err
 		}
 		image, _, err := e.EnsureBaseImage(ctx, func(string) {})
 		if err != nil {
 			return nil, err
 		}
-		return WorkspaceStatus(ctx, image, e.cfg.UID, e.cfg.GID, work)
+		return WorkspaceStatus(ctx, image, e.cfg.UID, e.cfg.GID, work, tips)
 	default:
 		if _, err := e.st.Machine(m); errors.Is(err, store.ErrNotFound) {
 			return nil, nil // the machine was removed, and its copies with it
@@ -405,7 +483,7 @@ func (e *Engine) workspaceStatus(ctx context.Context, t *store.Thread) ([]RepoSt
 		}
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
-		data, err := e.commandData(ctx, m, "workspace", map[string]string{"thread_id": t.ID})
+		data, err := e.commandData(ctx, m, "workspace", map[string]any{"thread_id": t.ID, "tips": tips})
 		if err != nil {
 			return nil, err
 		}
@@ -417,101 +495,188 @@ func (e *Engine) workspaceStatus(ctx context.Context, t *store.Thread) ([]RepoSt
 	}
 }
 
-type workspaceCheck func(context.Context, *store.Thread) ([]RepoStatus, error)
-
-// RepoStatus is one repository of a workspace, as git there sees it.
+// RepoStatus is one top-level entry of a workspace: a repository, as git there sees it, or
+// (NotRepo) anything else.
 type RepoStatus struct {
 	Repo    string   `json:"repo"`
-	Head    string   `json:"head"`   // the checked-out commit ("" before the first)
-	Others  int      `json:"others"` // commits on other local branches on no remote branch, nor in HEAD
+	NotRepo bool     `json:"not_repo,omitempty"`
+	Commits int      `json:"commits"` // on HEAD, local branches, tags or worktrees, and on no known tip
 	Stashes int      `json:"stashes"`
 	Files   []string `json:"files"` // changed and untracked (not ignored) files, as git status shows them
 }
 
-// WorkspaceStatus reads every repository in a workspace (work) with git in a throwaway
-// container with no network that sees only that workspace, read-only: the workspace is
-// agent-written, so host git never runs in it. Used here and by machines.
-func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work string) ([]RepoStatus, error) {
-	if fi, err := os.Lstat(work); err != nil || !fi.IsDir() {
+// WorkspaceStatus reads a workspace (work) with git in a throwaway container with no
+// network that sees only that workspace, read-only, at /work (where worktrees expect it):
+// the workspace is agent-written, so host git never runs in it, and filters its config
+// names are switched off. tips: per repository, the commits known to be kept (branch tips
+// of the project's copies). Used here and by machines.
+func WorkspaceStatus(ctx context.Context, image string, uid, gid int, work string, tips map[string][]string) ([]RepoStatus, error) {
+	if fi, err := os.Lstat(work); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("the workspace isn't a directory")
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	sep, name := "SB-"+hex.EncodeToString(b), "sb-check-"+hex.EncodeToString(b[:8])
+	var in strings.Builder
+	in.WriteString(sep + "\n")
+	for repo, shas := range tips {
+		for _, sha := range shas {
+			if ValidSHA(sha) && !strings.ContainsAny(repo, " \n") {
+				in.WriteString(repo + " " + sha + "\n")
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	sep := "SB-" + store.NewID("")
-	out, err := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
-		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_OPTIONAL_LOCKS=0", "-v", work+":/w:ro",
-		image, "sh", "-c", workspaceScript, "sh", sep)
-	if err != nil {
-		return nil, err
+	defer func() { // a check cut short leaves no container behind
+		rctx, rcancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer rcancel()
+		_ = exec.CommandContext(rctx, "docker", "rm", "-f", name).Run()
+	}()
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "-i", "--name", name, "--pull=never", "--network", "none",
+		"--user", fmt.Sprintf("%d:%d", uid, gid), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--read-only", "--tmpfs", "/tmp:rw,size=32m,mode=1777",
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", work+":/work:ro",
+		image, "timeout", "80", "sh", "-c", workspaceScript, "sh")
+	cmd.Stdin = strings.NewReader(in.String())
+	out := &capped{max: 8 << 20}
+	errs := &capped{max: 4 << 10}
+	cmd.Stdout, cmd.Stderr = out, errs
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("checking the workspace: %v: %s", err, strings.TrimSpace(errs.b.String()))
 	}
-	return parseWorkspace(out, sep)
+	if out.over {
+		return nil, fmt.Errorf("checking the workspace: too much output")
+	}
+	return parseWorkspace(out.b.String(), sep)
 }
 
-// Per repository: a separator line with its name, then HEAD, the commits of other local
-// branches that are on no remote branch, the number of stashes, and git status. Any failure fails the whole check.
+// capped keeps at most max bytes of output and notes whether there was more.
+type capped struct {
+	b    bytes.Buffer
+	max  int
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if c.b.Len()+len(p) > c.max {
+		c.over = true
+		return len(p), nil
+	}
+	return c.b.Write(p)
+}
+
+// Every line the script prints starts with the separator (read from stdin, unknown to the
+// agent), then a kind: "repo NAME" opens a repository, followed by "commits N",
+// "stashes N" and "file LINE" (git status lines, other worktrees' prefixed with their
+// path); "other NAME" is an entry in /work outside any repository; "end" closes the output.
+// Any failure fails the whole check.
 const workspaceScript = `set -e
-sep="$1"
-G="git -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c core.untrackedCache=false -c protocol.allow=never -c safe.directory=*"
-for d in /w/*/; do
-  [ -e "$d.git" ] || continue
+IFS= read -r sep
+cat > /tmp/tips
+out() { printf '%s %s\n' "$sep" "$*"; }
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_OPTIONAL_LOCKS=0
+G="git --no-optional-locks -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c core.untrackedCache=false -c core.attributesFile=/dev/null -c protocol.allow=never -c safe.directory=*"
+files() {
+  n=0
+  while IFS= read -r x; do n=$((n+1)); if [ $n -le 200 ]; then out file "$1$x"; fi; done
+  if [ $n -gt 200 ]; then out file "$1and $((n-200)) more"; fi
+}
+status() { $G status --porcelain --untracked-files=all > /tmp/s || return 1; files "$1" < /tmp/s; }
+{
+for d in /work/* /work/.[!.]* /work/..?*; do
+  [ -e "$d" ] || [ -L "$d" ] || continue
+  name=${d#/work/}
+  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$name"; continue; fi
   cd "$d"
-  echo "$sep $(basename "$d")"
-  if h=$($G rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null); then
-    echo "$h"
-    $G rev-list --count --branches --not --remotes HEAD
-  else
-    echo
-    $G rev-list --count --branches --not --remotes
-  fi
-  $G stash list > /tmp/stash
-  wc -l < /tmp/stash
-  $G status --porcelain --untracked-files=all > /tmp/status
-  head -n 500 /tmp/status
+  export GIT_CONFIG_COUNT=0
+  n=0
+  $G config --name-only --get-regexp '^filter\.' > /tmp/f 2>/dev/null || :
+  while IFS= read -r k; do
+    f=${k#filter.}; f=${f%.*}
+    for v in clean smudge process; do export "GIT_CONFIG_KEY_$n=filter.$f.$v" "GIT_CONFIG_VALUE_$n="; n=$((n+1)); done
+    export "GIT_CONFIG_KEY_$n=filter.$f.required" "GIT_CONFIG_VALUE_$n=false"; n=$((n+1))
+  done < /tmp/f
+  export GIT_CONFIG_COUNT=$n
+  out repo "$name"
+  : > /tmp/revs
+  while read -r r s; do if [ "$r" = "$name" ]; then echo "^$s" >> /tmp/revs; fi; done < /tmp/tips
+  $G worktree list --porcelain > /tmp/w
+  : > /tmp/wts
+  wt=; pr=; first=1
+  while IFS= read -r l; do
+    case "$l" in
+      "worktree "*) wt=${l#worktree }; pr= ;;
+      "HEAD "*) echo "${l#HEAD }" >> /tmp/revs ;;
+      prunable*) pr=1 ;;
+      "") if [ -n "$wt" ]; then if [ $first = 1 ]; then first=0; elif [ -z "$pr" ]; then printf '%s\n' "$wt" >> /tmp/wts; fi; fi; wt= ;;
+    esac
+  done < /tmp/w
+  c=$($G rev-list --count --ignore-missing --branches --tags --stdin < /tmp/revs)
+  out commits "$c"
+  $G stash list > /tmp/st
+  out stashes "$(wc -l < /tmp/st)"
+  status ""
+  while IFS= read -r p; do
+    if [ -d "$p" ]; then (cd "$p" && status "worktree $p: ") || out file "worktree $p: can't be read"
+    else out file "worktree $p: outside /work, not checked"; fi
+  done < /tmp/wts
 done
-echo "$sep"`
+} > /tmp/out
+[ "$(wc -c < /tmp/out)" -le 4000000 ]
+cat /tmp/out
+out end`
 
 func parseWorkspace(out, sep string) ([]RepoStatus, error) {
-	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	if len(lines) == 0 || lines[len(lines)-1] != sep {
-		return nil, fmt.Errorf("couldn't read the workspace")
-	}
+	bad := fmt.Errorf("couldn't read the workspace")
 	var repos []RepoStatus
-	var cur []string
-	flush := func() error {
-		if cur == nil {
-			return nil
+	var cur *RepoStatus
+	counts, ended := 0, false // a repository must report both of its counts
+	for _, l := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		rest, ok := strings.CutPrefix(l, sep+" ")
+		if !ok {
+			continue // not ours (a warning git printed)
 		}
-		if len(cur) < 4 {
-			return fmt.Errorf("couldn't read the workspace")
+		if ended {
+			return nil, bad
 		}
-		r := RepoStatus{Repo: cur[0], Head: strings.TrimSpace(cur[1]), Files: []string{}}
-		var err1, err2 error
-		r.Others, err1 = strconv.Atoi(strings.TrimSpace(cur[2]))
-		r.Stashes, err2 = strconv.Atoi(strings.TrimSpace(cur[3]))
-		if err := errors.Join(err1, err2); err != nil || (r.Head != "" && !ValidSHA(r.Head)) {
-			return fmt.Errorf("couldn't read the workspace")
+		kind, val, _ := strings.Cut(rest, " ")
+		val = strings.ToValidUTF8(cut(val, 300), "�")
+		if (kind == "end" || kind == "repo" || kind == "other") && cur != nil && !cur.NotRepo && counts != 2 {
+			return nil, bad
 		}
-		for _, f := range cur[4:] {
-			if f = strings.TrimSpace(f); f != "" {
-				r.Files = append(r.Files, strings.ToValidUTF8(f, "�"))
+		var err error
+		switch {
+		case kind == "end":
+			ended = true
+		case kind == "repo" || kind == "other":
+			repos = append(repos, RepoStatus{Repo: val, NotRepo: kind == "other", Files: []string{}})
+			cur, counts = &repos[len(repos)-1], 0
+		case cur == nil || cur.NotRepo:
+			return nil, bad
+		case kind == "commits":
+			cur.Commits, err = strconv.Atoi(strings.TrimSpace(val))
+			counts++
+		case kind == "stashes":
+			cur.Stashes, err = strconv.Atoi(strings.TrimSpace(val))
+			counts++
+		case kind == "file":
+			if v := strings.TrimSpace(val); v != "" {
+				cur.Files = append(cur.Files, v)
 			}
+		default:
+			return nil, bad
 		}
-		repos = append(repos, r)
-		return nil
-	}
-	for _, l := range lines[:len(lines)-1] {
-		if name, ok := strings.CutPrefix(l, sep+" "); ok {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			cur = []string{name}
-		} else if cur != nil {
-			cur = append(cur, l)
+		if err != nil {
+			return nil, bad
 		}
 	}
-	if err := flush(); err != nil {
-		return nil, err
+	if !ended {
+		return nil, bad
 	}
 	return repos, nil
 }

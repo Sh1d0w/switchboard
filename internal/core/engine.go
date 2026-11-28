@@ -56,6 +56,7 @@ type Engine struct {
 	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
 
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
+	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
