@@ -145,13 +145,17 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = json.Unmarshal(ev.Payload, &p)
 				_ = e.st.SetThreadField(t.ID, "session_id", p.ID)
 				continue
-			case "todo_update":
+			case "todo_update": // stored, and shown in every app, so kept to a sane size
 				var p struct {
-					Items json.RawMessage `json:"items"`
+					Items []todoItem `json:"items"`
 				}
-				if json.Unmarshal(ev.Payload, &p) == nil && len(p.Items) > 0 {
-					_ = e.st.SetTodos(t.ID, p.Items)
+				if json.Unmarshal(ev.Payload, &p) != nil {
+					continue
 				}
+				p.Items = capTodos(p.Items)
+				items, _ := json.Marshal(p.Items)
+				_ = e.st.SetTodos(t.ID, items)
+				ev.Payload, _ = json.Marshal(p)
 			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
@@ -259,14 +263,47 @@ func (e *Engine) formatMail(mails []store.Mail) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
-		case "report", "task":
+		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
+		case "task": // Switchboard's own reminder, outside the agent's frame
+			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)+"\n\n"+taskReminder)
 		default:
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
 	return strings.Join(parts, "\n\n---\n\n")
 }
+
+type todoItem struct {
+	Content  string `json:"content"`
+	Status   string `json:"status"`
+	Priority string `json:"priority,omitempty"`
+}
+
+const maxTodos, maxTodoText = 200, 500
+
+// capTodos bounds a todo list an agent wrote: at most maxTodos items of maxTodoText bytes.
+func capTodos(items []todoItem) []todoItem {
+	if len(items) > maxTodos {
+		items = items[:maxTodos]
+	}
+	for i := range items {
+		if len(items[i].Content) > maxTodoText {
+			items[i].Content = strings.ToValidUTF8(items[i].Content[:maxTodoText], "") + "…"
+		}
+		if len(items[i].Status) > 20 {
+			items[i].Status = "pending"
+		}
+		if len(items[i].Priority) > 20 {
+			items[i].Priority = ""
+		}
+	}
+	return items
+}
+
+// taskReminder follows a helper's task: the user follows a helper's progress through its todos.
+const taskReminder = "[Switchboard] This is your task. Your first action: write your todo list with your todo tool " +
+	"(the user follows your progress there), then work through it, keeping it current. Finish with switchboard_report."
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
