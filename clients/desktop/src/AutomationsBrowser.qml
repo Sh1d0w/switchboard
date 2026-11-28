@@ -214,7 +214,8 @@ Popup {
     function openOn(id, approval) {
         if (!opened) open()
         if (approval && approval.proposal) {
-            const p = approval.proposal
+            const p = Object.assign({}, approval.proposal)
+            if (!p.project_id) p.project_id = approval.project_id || backend.projectId
             if (approval.op === "edit" && id) {
                 const a = backend.automation(id)
                 if (a.id && projectFilter !== "" && projectFilter !== a.project_id) projectFilter = a.project_id
@@ -248,6 +249,7 @@ Popup {
         resolves = ""
     }
     function pressEscape() {
+        if (editor.dismiss()) return
         if (dirty && !escArmed) { escArmed = true; disarmEsc.restart(); saveBar.nudge(); return }
         close()
     }
@@ -380,8 +382,8 @@ Popup {
                     icon: "x"; tip: qsTr("Clear search")
                     onClicked: { search.text = ""; search.forceActiveFocus() }
                 }
-                Keys.onDownPressed: br.step(1)
-                Keys.onUpPressed: br.step(-1)
+                Keys.onDownPressed: { br.step(1); list.forceActiveFocus() } // (into the list: Space and Delete act on it)
+                Keys.onUpPressed: { br.step(-1); list.forceActiveFocus() }
             }
             PrimaryButton { text: qsTr("New"); icon: "plus"; onClicked: br.newAutomation() }
             IconButton { icon: "x"; tip: qsTr("Close (Esc)"); onClicked: br.pressEscape() }
@@ -502,7 +504,8 @@ Popup {
                         Keys.onUpPressed: br.step(-1)
                         Keys.onDownPressed: br.step(1)
                         Keys.onSpacePressed: br.toggleRow(currentIndex)
-                        Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedId !== "") editor.armDelete() }
+                        // Delete arms it (the menu opens on "Delete it and its run history?"); Delete again confirms
+                        Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedId !== "" && !br.isNew) editor.delArmed ? editor.confirmDelete() : editor.armDelete() }
                         Keys.onReturnPressed: if (currentIndex >= 0) br.select(rows.get(currentIndex).aid)
                         add: Transition {
                             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }

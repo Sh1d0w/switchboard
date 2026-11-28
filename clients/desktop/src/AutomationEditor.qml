@@ -30,6 +30,8 @@ Item {
         flick.contentY = where === "end" ? Math.max(0, flick.contentHeight - flick.height) : Math.max(0, Math.min(whenSection.y - 8, flick.contentHeight - flick.height))
     }
     function run() { if (runBtn.enabled) runBtn.clicked() } // Ctrl+Enter
+    // Esc closes the More menu first (it doesn't take the keyboard); true when it did
+    function dismiss() { if (!menu.visible) return false; menu.close(); return true }
 
     // ---- delete: armed in place, then a second click (not a double click) deletes ----
     property bool delArmed: false

@@ -686,6 +686,51 @@ private slots:
         QCOMPARE(m.items()[4].meta.value("outcome").toString(), QString("replaced"));
         QCOMPARE(m.items()[4].meta.value("automation_id").toString(), QString("au_2"));
     }
+
+    // The editor's timetable control: a loaded cron opens on its preset, switching presets
+    // keeps the time, and every change reports the definition (cron, once_at, tz).
+    void schedulePickerReportsTheDefinition() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        Schedule schedule;
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/SchedulePicker.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 420);
+        QObject *p = view.rootObject();
+        QSignalSpy changed(p, SIGNAL(changed(QString, double, QString)));
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, "30 7 * * 1-5"), Q_ARG(QVariant, 0), Q_ARG(QVariant, "Europe/Sofia"));
+        QCOMPARE(p->property("preset").toString(), QString("weekdays"));
+        QCOMPARE(p->property("words").toString(), QString("Weekdays at 07:30"));
+        QCOMPARE(changed.count(), 0); // loading isn't an edit
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "weekly"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.last().at(0).toString(), QString("30 7 * * 1"));
+        QCOMPARE(changed.last().at(2).toString(), QString("Europe/Sofia"));
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "hourly"));
+        QCOMPARE(changed.last().at(0).toString(), QString("30 * * * *"));
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "once")); // the next 07:30
+        QCOMPARE(changed.last().at(0).toString(), QString()); // (once_at instead of a cron)
+        const double once = changed.last().at(1).toDouble();
+        QVERIFY(once > QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(once <= QDateTime::currentMSecsSinceEpoch() + 24 * 3600'000.0);
+        QCOMPARE(Schedule::parts(qint64(once), "Europe/Sofia").value("minute").toInt(), 30);
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "cron"));
+        QCOMPARE(changed.last().at(0).toString(), QString("30 7 * * *"));
+        QCOMPARE(changed.last().at(1).toDouble(), 0.0);
+        // a legacy definition without a zone keeps the server's time on offer
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, "0 3 * * *"), Q_ARG(QVariant, 0), Q_ARG(QVariant, ""));
+        QCOMPARE(p->property("legacyZone").toBool(), true);
+        QCOMPARE(p->property("preset").toString(), QString("daily"));
+        QLocale::setDefault(QLocale::system());
+    }
 };
 
 QTEST_MAIN(SwitchboardTests)
