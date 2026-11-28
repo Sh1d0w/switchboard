@@ -317,7 +317,8 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
 void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    req.setTransferTimeout(path.startsWith("/models/test") ? 600000 : 60000);
+    // (a test search or restart may download SearXNG first)
+    req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
     QByteArray data;
     if (body.isValid() && !body.isNull())
         data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);

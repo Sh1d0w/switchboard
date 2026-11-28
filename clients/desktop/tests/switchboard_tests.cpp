@@ -422,6 +422,23 @@ private slots:
         QCOMPARE(ChatModel::stage("execute", "go test"), QString("Running"));
     }
 
+    // A web search reads "Searching the web · <query>"; a command can't pass itself off as one.
+    void webSearchShowsItsQuery() {
+        QCOMPARE(ChatModel::stage("other", "switchboard_web_search"), QString("Searching the web"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"golang  context\ncancellation","category":"it"})"),
+                 QString("golang context cancellation"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"ListView reuse","site":"doc.qt.io"})"),
+                 QString("ListView reuse · doc.qt.io"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"clipped \"quote\" and mor)"), QString(R"(clipped \"quote\" and mor)"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", "{}"), QString());
+        QCOMPARE(ChatModel::stage("execute", "switchboard_web_search"), QString("Running"));
+        // the step row shows it
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "t1"}, {"kind", "other"}, {"title", "switchboard_web_search"}, {"status", "in_progress"}, {"input", R"({"query":"qt6 qml"})"}}));
+        QCOMPARE(m.items().last().meta.value("stage").toString(), QString("Searching the web"));
+        QCOMPARE(m.items().last().meta.value("subject").toString(), QString("qt6 qml"));
+    }
+
     void artifactKeepsOneCard() {
         ChatModel m;
         m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
