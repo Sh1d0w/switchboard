@@ -38,7 +38,6 @@
         <file>CheckMark.qml</file>
         <file>Select.qml</file>
         <file>CodeArea.qml</file>
-        <file>StackPreview.qml</file>
         <file>StatusLamp.qml</file>
         <file>Chip.qml</file>
         <file>IconButton.qml</file>

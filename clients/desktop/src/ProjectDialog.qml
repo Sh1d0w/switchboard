@@ -56,7 +56,6 @@ Sheet {
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
         fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
         loadSchedules()
-        stackPreview.reset()
         open()
     }
 
@@ -98,19 +97,6 @@ Sheet {
             backend.refresh()
             if (!editing && r && r.id) backend.selectProject(r.id)
             close()
-        })
-    }
-
-    // Apply in Detect from repos: saves the bootstrap script only (the rest of the form
-    // waits for Save) and keeps the sheet open, so the image build can be watched.
-    property bool applyingStack: false
-    function applyBootstrap(script) {
-        bootstrap.text = script
-        applyingStack = true
-        backend.request("PATCH", "/projects/" + backend.projectId, { bootstrap: script }, (e) => {
-            applyingStack = false
-            stackPreview.finished(e)
-            if (!e) backend.reloadProject()
         })
     }
 
@@ -167,33 +153,12 @@ Sheet {
         }
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        FieldLabel { text: qsTr("Bootstrap script") }
-        Item { Layout.fillWidth: true }
-        PrimaryButton {
-            visible: dlg.editing
-            Layout.alignment: Qt.AlignBottom
-            icon: "sparkles"
-            text: qsTr("Detect from repos")
-            quiet: true
-            implicitHeight: 26
-            enabled: stackPreview.phase !== "loading"
-            onClicked: stackPreview.detect()
-        }
-    }
+    FieldLabel { text: qsTr("Bootstrap script") }
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
         text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-    StackPreview {
-        id: stackPreview
-        projectId: backend.projectId
-        current: bootstrap.text
-        applying: dlg.applyingStack
-        onApply: (script) => dlg.applyBootstrap(script)
     }
     CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
     RowLayout {

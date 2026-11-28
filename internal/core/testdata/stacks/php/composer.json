@@ -1,4 +1,0 @@
-{
-  "require": { "php": "^8.3", "ext-intl": "*", "ext-pdo_pgsql": "*", "laravel/framework": "^11.0" },
-  "require-dev": { "ext-xdebug": "*" }
-}

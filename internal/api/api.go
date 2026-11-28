@@ -191,15 +191,6 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 202, map[string]string{"status": "building"})
 		return nil
 	})
-	// what the project's repositories are built with, and a bootstrap script for it
-	h("GET /api/v1/projects/{id}/detect-stack", func(w http.ResponseWriter, r *http.Request) error {
-		rep, err := a.e.DetectStack(r.Context(), r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, rep)
-		return nil
-	})
 	h("PUT /api/v1/projects/{id}/secrets/{name}", a.putSecret)
 	h("DELETE /api/v1/projects/{id}/secrets/{name}", func(w http.ResponseWriter, r *http.Request) error {
 		defer a.e.InvalidateSecrets(r.PathValue("id"))
