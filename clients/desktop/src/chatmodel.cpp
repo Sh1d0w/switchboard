@@ -456,6 +456,24 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             update(row, live);
             return true;
         }
+    } else if (type == "artifacts_deleted") { // an agent deleted artifacts (the user asked it to)
+        const QVariantList ids = p.value("ids").toList();
+        QStringList titles;
+        for (const auto &t : p.value("titles").toList())
+            titles << t.toString();
+        it.kind = "system";
+        it.title = ids.size() == 1 ? tr("Deleted an artifact") : tr("Deleted %1 artifacts").arg(ids.size());
+        if (!text("reason").isEmpty())
+            it.title += QStringLiteral(": ") + oneLine(text("reason"), 120);
+        it.detail = oneLine(titles.join(QStringLiteral(", ")), 160);
+        it.meta = {{"icon", "delete"}, {"ids", ids}};
+        for (const auto &id : ids) { // their cards stay, marked deleted
+            const int row = find("artifact", id.toString());
+            if (row >= 0) {
+                m_items[row].status = "deleted";
+                update(row, live);
+            }
+        }
     } else if (type == "media") {
         it.kind = "media";
         it.title = text("name");

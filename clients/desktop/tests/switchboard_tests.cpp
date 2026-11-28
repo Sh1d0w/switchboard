@@ -384,6 +384,37 @@ private slots:
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
     }
+
+    // What agents write for an artifact, [Title](artifact:<id>), stays a link and names it.
+    void artifactLinksOpenOnlyArtifactIds() {
+        QCOMPARE(Backend::artifactLinkId("artifact:ar_0123456789"), QString("ar_0123456789"));
+        QCOMPARE(Backend::artifactLinkId("artifact://ar_abcdef0123/"), QString("ar_abcdef0123"));
+        QCOMPARE(Backend::artifactLinkId("ARTIFACT:AR_ABCDEF0123"), QString("ar_abcdef0123"));
+        for (const char *bad : {"artifact:", "artifact:ar_xyz", "artifact:ar_0123456789?x=1", "artifact:../ar_0123456789",
+                                "artifact:ar_0123456789/../../etc", "https://ar_0123456789", "artifact:t0123456789"})
+            QCOMPARE(Backend::artifactLinkId(bad), QString());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QVERIFY(md.render("See [the plan](artifact:ar_0123456789).", 14).contains("href=\"artifact:ar_0123456789\""));
+    }
+
+    // An agent's delete is one system line with the reason, and the cards of what it deleted
+    // stay, marked deleted.
+    void artifactsDeletedIsOneSystemLine() {
+        ChatModel m;
+        m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
+        m.apply(ev(2, "artifacts_deleted", {{"ids", QVariantList{"ar1", "ar2"}}, {"titles", QVariantList{"Plan", "Notes"}},
+                                            {"count", 2}, {"reason", "the user asked to clean up"}, {"by", "t1"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("deleted"));
+        const auto &line = m.items()[1];
+        QCOMPARE(line.kind, QString("system"));
+        QCOMPARE(line.title, QString("Deleted 2 artifacts: the user asked to clean up"));
+        QCOMPARE(line.detail, QString("Plan, Notes"));
+        QCOMPARE(line.meta.value("icon").toString(), QString("delete"));
+        m.apply(ev(3, "artifacts_deleted", {{"ids", QVariantList{"ar3"}}, {"titles", QVariantList{"Spec"}}, {"count", 1}, {"reason", ""}}));
+        QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
+    }
 };
 
 QTEST_MAIN(SwitchboardTests)

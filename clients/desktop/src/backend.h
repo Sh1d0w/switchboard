@@ -157,7 +157,11 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // Web and mail links open in the browser; artifact:<id> links (what agents write for an
+    // artifact) open it in the side panel.
     Q_INVOKABLE bool openLink(const QString &url);
+    // the artifact id an artifact: link names, "" when it isn't one
+    static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;

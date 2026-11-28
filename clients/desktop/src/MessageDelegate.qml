@@ -586,7 +586,7 @@ Item {
                 spacing: 8
                 Text {
                     textFormat: Text.PlainText
-                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩", warning: "!" })[msg.meta.icon] || "·"
+                    text: ({ spawn: "＋", done: "✓", memory: "✎", handoff: "⇆", answer: "↩", warning: "!", delete: "✕" })[msg.meta.icon] || "·"
                     color: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     font.pixelSize: Ui.fontSmall
                 }
@@ -742,6 +742,7 @@ Item {
         Rectangle {
             implicitHeight: 54
             radius: Ui.radius
+            opacity: msg.status === "deleted" ? 0.55 : 1
             color: arHover.hovered ? Ui.raised : Ui.surface
             border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, arHover.hovered ? 0.6 : 0.3)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
@@ -762,7 +763,7 @@ Item {
                     Text { textFormat: Text.PlainText; text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width }
                     Text {
                         textFormat: Text.PlainText
-                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "created" ? qsTr("new") : qsTr("updated"))
+                        text: qsTr("%1 · version %2 · %3").arg(msg.meta.kind).arg(msg.meta.version).arg(msg.status === "deleted" ? qsTr("deleted") : msg.status === "created" ? qsTr("new") : qsTr("updated"))
                         color: Ui.muted; font.pixelSize: Ui.fontSmall
                     }
                 }
