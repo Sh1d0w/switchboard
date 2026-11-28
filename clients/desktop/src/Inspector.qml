@@ -61,7 +61,7 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                IconButton { glyph: "✕"; tip: qsTr("Close panel (Ctrl+B)"); onClicked: ins.close() }
+                IconButton { icon: "x"; tip: qsTr("Close panel (Ctrl+B)"); onClicked: ins.close() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
         }
@@ -129,13 +129,7 @@ Rectangle {
                                 implicitWidth: 30; implicitHeight: 30
                                 radius: Math.max(Ui.smallRadius, 7)
                                 color: Ui.accentSoft
-                                Text {
-                                    textFormat: Text.PlainText
-                                    anchors.centerIn: parent
-                                    text: ({ plan: "☰", markdown: "¶", code: "</>", html: "◱", mermaid: "⟡" })[modelData.kind] || "▤"
-                                    color: Ui.accent
-                                    font.pixelSize: modelData.kind === "code" ? 10 : 14
-                                }
+                                Icon { anchors.centerIn: parent; name: Ui.artifactIcon(modelData.kind); size: 15; color: Ui.accent }
                             }
                             Column {
                                 Layout.fillWidth: true
