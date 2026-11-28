@@ -310,7 +310,11 @@ func run(cmd string, args []string) error {
 				if r, _ := om["recommended"].(bool); r {
 					rec = " (recommended)"
 				}
-				fmt.Printf("      - %v%s: %v\n", om["label"], rec, om["description"])
+				if d, _ := om["description"].(string); d != "" {
+					fmt.Printf("      - %v%s: %s\n", om["label"], rec, d)
+				} else {
+					fmt.Printf("      - %v%s\n", om["label"], rec)
+				}
 			}
 			if ask["kind"] == "confirm" {
 				fmt.Println("      - Yes / No")

@@ -224,9 +224,9 @@ func (a *Agent) report(running, served map[string]bool) []string {
 	var out, dead []string
 	for id, ch := range a.chats {
 		switch {
-		case running[id] || ch.starting:
+		case running[id] || ch.starting || !served[id]: // (not served before the listing: it just started)
 			out = append(out, id)
-		case served[id]:
+		default:
 			dead = append(dead, id)
 		}
 	}

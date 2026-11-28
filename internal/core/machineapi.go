@@ -380,16 +380,20 @@ func (e *Engine) machineCall(w http.ResponseWriter, r *http.Request, m *store.Ma
 		}
 	}
 	pc := v.(*pendingCall)
+	answered := func() { // kept a little longer, in case the answer gets lost on the way
+		pc.writeResult(w)
+		time.AfterFunc(10*time.Second, func() { e.calls.CompareAndDelete(key, pc) })
+	}
 	select {
 	case <-pc.done:
-		pc.writeResult(w)
+		answered()
 		return
 	default:
 	}
 	pc.abandon.Reset(time.Minute) // still wanted
 	select {
 	case <-pc.done:
-		pc.writeResult(w)
+		answered()
 	case <-time.After(pollWait):
 		w.WriteHeader(http.StatusAccepted) // ask again
 	case <-r.Context().Done():

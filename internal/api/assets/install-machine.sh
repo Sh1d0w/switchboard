@@ -6,7 +6,7 @@ set -eu
 SERVER="${1:?usage: sh install.sh <server-url>}"
 SERVER="${SERVER%/}"
 # https, or http to this computer or a Tailscale address (100.64.0.0/10, encrypted by WireGuard)
-if ! printf '%s' "$SERVER" | grep -Eq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
+if ! printf '%s' "$SERVER" | grep -Eiq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
   echo "The server must be https (tailscale serve gives one), not $SERVER: the token would travel in the clear." >&2; exit 1
 fi
 case "$(uname -s)/$(uname -m)" in

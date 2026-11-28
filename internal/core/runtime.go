@@ -206,10 +206,13 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 }
 
 // ensureRunning makes sure the chat's container is up, placing it on a machine first if it
-// isn't running anywhere. Safe to call concurrently.
+// isn't running anywhere. Safe to call concurrently: while one start is under way, others
+// return (its runner takes every waiting message once it's up).
 func (e *Engine) ensureRunning(threadID string) {
 	l := e.lock("start:" + threadID)
-	l.Lock()
+	if !l.TryLock() {
+		return
+	}
 	defer l.Unlock()
 	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) {
 		return
@@ -254,8 +257,8 @@ func (e *Engine) ensureRunning(threadID string) {
 			switch _, err := e.st.Machine(home); {
 			case home == store.LocalMachine:
 				td := e.threadDir(t.ID)
-				_ = os.RemoveAll(filepath.Join(td, "work"))
-				_ = os.RemoveAll(filepath.Join(td, "home"))
+				_ = RemoveTree(filepath.Join(td, "work"), e.images.BaseTag())
+				_ = RemoveTree(filepath.Join(td, "home"), e.images.BaseTag())
 			case home != "" && err == nil:
 				_ = e.command(nil, home, "forget", map[string]string{"thread_id": t.ID})
 			}
@@ -375,6 +378,7 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
+	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -431,7 +435,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	if spec.Fresh { // an old copy would publish its stale branch over the chat's newer one
 		for _, d := range []string{paths.Work, paths.Home} {
-			if err := os.RemoveAll(d); err != nil {
+			if err := RemoveTree(d, paths.Cleaner); err != nil {
 				return err
 			}
 		}
@@ -450,7 +454,15 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	}
 	defer home.Close()
 	if err := home.MkdirAll(".config/opencode", 0o700); err != nil {
-		return fmt.Errorf("the chat's home: %v", err)
+		// a link the agent made that leads out of its home: it goes (once), the real dirs come
+		for _, p := range []string{".config/opencode", ".config"} {
+			if fi, lerr := home.Lstat(p); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+				_ = home.Remove(p)
+			}
+		}
+		if err := home.MkdirAll(".config/opencode", 0o700); err != nil {
+			return fmt.Errorf("the chat's home: %v", err)
+		}
 	}
 	for _, f := range []string{"opencode.json", "AGENTS.md"} {
 		if fh, err := home.OpenFile(".config/opencode/"+f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
@@ -514,6 +526,7 @@ func (e *Engine) startContainer(threadID string) error {
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
 		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
+	paths.Cleaner = e.images.BaseTag()
 	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
 		return err
 	}

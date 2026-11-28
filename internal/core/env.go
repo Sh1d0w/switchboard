@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -279,6 +280,32 @@ func RemoteRepoURL(raw string) bool {
 	return ok && host != "" && path != "" && !strings.HasPrefix(path, ":") && !strings.ContainsAny(host, "/\\ ") && !strings.HasPrefix(raw, "-")
 }
 
+// PublicRepoHost: a repository URL's host resolves to public addresses only (not this
+// computer, its networks or the tailnet, which the server would reach with its own access).
+func PublicRepoHost(ctx context.Context, raw string) bool {
+	host := ""
+	if u, err := url.Parse(raw); err == nil && strings.Contains(raw, "://") {
+		host = u.Hostname()
+	} else if h, _, ok := strings.Cut(raw, ":"); ok {
+		host = h[strings.LastIndex(h, "@")+1:]
+	}
+	if host == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, a := range addrs {
+		if !publicAddr(a) {
+			return false
+		}
+	}
+	return true
+}
+
 func slug(s string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(s) {
@@ -327,10 +354,11 @@ func (e *Engine) ensureMirrors(p *store.Project) error {
 				return fmt.Errorf("the shared copy of %s is damaged: %v", r.Name, err)
 			}
 			log.Printf("project %s: the shared copy of %s was damaged; moved to %s and made again", p.ID, r.Name, aside)
-			// only the latest damaged copy is kept (for a look); an agent can make them at will
-			if old, _ := filepath.Glob(m + ".damaged-*"); len(old) > 1 {
+			// the first damaged copy (it holds the branches from before) and the latest are kept;
+			// an agent could make them at will
+			if old, _ := filepath.Glob(m + ".damaged-*"); len(old) > 2 {
 				slices.Sort(old)
-				for _, d := range old[:len(old)-1] {
+				for _, d := range old[1 : len(old)-1] {
 					_ = RemoveTree(d, e.images.BaseTag())
 				}
 			}

@@ -508,6 +508,7 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 	}
 
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
+	_ = e.SetArchived(it.ThreadID, false) // it has work again
 	if err := e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "answer", Body: "Q: " + it.Body + "\nA: " + answer}); err != nil {
 		return err
 	}

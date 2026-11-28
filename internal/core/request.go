@@ -87,10 +87,17 @@ func parseRequest(kind, suffix string, body []byte) (*modelRequest, error) {
 	return r, nil
 }
 
+// notContent are keys under which a request carries tool calls, tool results and the
+// vendor's own output (citations), not content the vendor would fetch: the agent's tools use
+// those, and history repeats them.
+var notContent = map[string]bool{"input": true, "arguments": true, "args": true, "response": true,
+	"functioncall": true, "function_call": true, "functionresponse": true, "function_response": true,
+	"annotations": true, "citations": true, "output": true}
+
 // remoteContent finds content the vendor would fetch or look up on its side rather than
 // receive inline: on a typed content part (and the objects it holds, like image_url or
-// source), any URL, URI or file id that isn't inline data; Google's fileData. A tool call's
-// own input or arguments aren't content (the agent's tools, not the vendor, use them).
+// source), any URL, URI or file id that isn't inline data; Google's fileData; a reference to
+// a stored item.
 func remoteContent(v any) string {
 	remote := func(k string, x any) bool {
 		lk := strings.ToLower(k)
@@ -106,9 +113,16 @@ func remoteContent(v any) string {
 			}
 		}
 	case map[string]any:
-		if _, typed := t["type"]; typed {
+		typ, typed := t["type"].(string)
+		if typ == "item_reference" {
+			return "a stored item"
+		}
+		// a tool's call or result, or the vendor's own citation: its own fields aren't
+		// content, but content it holds (an image in a tool result) is looked at below
+		own := strings.HasSuffix(typ, "_result") || strings.HasSuffix(typ, "_call") || strings.HasSuffix(typ, "citation")
+		if typed && !own {
 			for k, x := range t {
-				if k == "input" || k == "arguments" {
+				if notContent[strings.ToLower(k)] {
 					continue
 				}
 				if remote(k, x) {
@@ -124,12 +138,12 @@ func remoteContent(v any) string {
 			}
 		}
 		for _, k := range []string{"fileData", "file_data"} { // Google parts (an OpenAI file_data string is inline)
-			if _, ok := t[k].(map[string]any); ok || remote(k+"_url", t[k]) {
+			if fd, ok := t[k].(map[string]any); ok && (remote("uri", fd["fileUri"]) || remote("uri", fd["file_uri"])) {
 				return "a file by URI"
 			}
 		}
 		for k, x := range t {
-			if k == "input" || k == "arguments" {
+			if notContent[strings.ToLower(k)] {
 				continue
 			}
 			if r := remoteContent(x); r != "" {

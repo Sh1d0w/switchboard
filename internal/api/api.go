@@ -192,16 +192,20 @@ func New(e *core.Engine, token, base string) http.Handler {
 	h("GET /api/v1/projects/{id}", a.getProject)
 	h("PATCH /api/v1/projects/{id}", a.patchProject)
 	// deleting removes everything the project or chat made, everywhere (cleanup.go)
+	// (in the background: stopping containers and removing files can take a while; the apps
+	// hear of it through project_deleted / thread_deleted)
 	h("DELETE /api/v1/projects/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if err := a.e.DeleteProject(r.PathValue("id")); err != nil {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
+		go a.e.DeleteProjectLogged(r.PathValue("id"))
 		return ok(w, nil)
 	})
 	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if err := a.e.DeleteChat(r.PathValue("id")); err != nil {
+		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
 			return err
 		}
+		go a.e.DeleteChatLogged(r.PathValue("id"))
 		return ok(w, nil)
 	})
 	h("POST /api/v1/projects/{id}/build", func(w http.ResponseWriter, r *http.Request) error {
@@ -693,6 +697,9 @@ func reposAllowed(r *http.Request, req projectReq) error {
 	for _, repo := range *req.Repos {
 		if repo.URL != "" && !core.RemoteRepoURL(repo.URL) {
 			return fmt.Errorf("repository %q: only the server itself can add a repository from its disk; use a Git host URL", repo.Name)
+		}
+		if repo.URL != "" && !core.PublicRepoHost(r.Context(), repo.URL) {
+			return fmt.Errorf("repository %q: only the server itself can add a repository on a private or local address", repo.Name)
 		}
 	}
 	return nil

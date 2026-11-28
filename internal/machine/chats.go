@@ -47,7 +47,7 @@ func (a *Agent) paths(threadID, projectID string) core.ChatPaths {
 		Sock: filepath.Join(a.RunDir, "t", threadID), Runner: a.runnerDir, Memory: filepath.Join(pd, "memory"),
 		Repos: filepath.Join(pd, "repos"), Upstream: filepath.Join(pd, "upstream"),
 		Secrets: filepath.Join(a.RunDir, "s", threadID), EnvFile: filepath.Join(a.RunDir, "s", threadID+".env"),
-		Identity: a.identity}
+		Identity: a.identity, Cleaner: a.images.BaseTag()}
 }
 
 func (a *Agent) specPath(threadID string) string {

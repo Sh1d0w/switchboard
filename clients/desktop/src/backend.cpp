@@ -793,9 +793,12 @@ void Backend::setModel(const QString &modelId) {
 }
 
 void Backend::answer(const QString &inboxId, const QString &text) {
-    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", text}}, [this](const QString &err, const QVariant &) {
-        if (!err.isEmpty())
+    call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", text}}, [this, inboxId](const QString &err, const QVariant &) {
+        // answered already (on another device, or twice) or gone: the list says so
+        if (!err.isEmpty() && err != "version conflict" && err != "not found")
             emit toast(err);
+        else
+            m_drafts.remove(inboxId);
         loadInbox();
     });
 }
@@ -1045,6 +1048,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
             if (id == m_threadId)
                 openMain();
         }
+        loadInbox(); // its questions went with it
         return;
     }
     if (type == "project_deleted") {
