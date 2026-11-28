@@ -23,11 +23,10 @@ Item {
         Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutBack } }
     }
     Spinner { anchors.centerIn: parent; size: 32; running: sb.stopMode; tint: Ui.bad }
-    Text { textFormat: Text.PlainText; // arrow
+    Icon { // arrow
         anchors.centerIn: parent
-        text: "↑"
-        font.pixelSize: 17
-        font.bold: true
+        name: "arrow-up"
+        size: 18
         color: sb.hasText ? Ui.accentText : Ui.muted
         opacity: sb.stopMode ? 0 : 1
         rotation: sb.stopMode ? -90 : 0

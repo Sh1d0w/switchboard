@@ -23,10 +23,11 @@ import (
 
 // Command is something the runner should do (delivered by long-poll on ctl.sock).
 type Command struct {
-	Type    string  `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
-	Text    string  `json:"text,omitempty"`     // prompt text
-	Preface string  `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
-	MailIDs []int64 `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
+	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
+	Text    string       `json:"text,omitempty"`     // prompt text
+	Preface string       `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
+	MailIDs []int64      `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
+	Files   []PromptFile `json:"files,omitempty"`    // prompt: files to write into /work first
 }
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
@@ -645,6 +646,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
+			e.sweepUploads()
 			e.machineConns.Range(func(k, _ any) bool {
 				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
 					e.machineGC(id)
@@ -734,25 +736,42 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 // ---------- user-facing operations ----------
 
 // PostUserMessage appends the user's message and wakes (or starts) the chat. grant is the
-// permission the message itself gives (e.g. "push it and open a PR").
-func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant) error {
+// permission the message itself gives (e.g. "push it and open a PR"); attachments are files
+// uploaded with UploadAttachment.
+func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attachments []store.Attachment) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(text) == "" {
+	atts, err := e.resolveAttachments(t.ID, attachments)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return fmt.Errorf("empty message")
 	}
 	// "/name …" runs a skill: the agent gets the message with the skill's instructions
 	// (expanded here, so every app and sbctl get it); the transcript keeps it as typed.
 	body, skill := e.expandSlash(t.ProjectID, text)
-	ev := map[string]any{"text": text, "grant": grant}
-	if skill != "" {
-		ev["skill"] = skill
+	payload := map[string]any{"text": text, "grant": grant}
+	if len(atts) > 0 {
+		payload["attachments"] = atts
 	}
-	e.Emit(t.ProjectID, t.ID, "user_message", ev, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant}); err != nil {
+	if skill != "" {
+		payload["skill"] = skill
+	}
+	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
 		return err
+	}
+	if len(atts) > 0 {
+		shas := make([]string, len(atts))
+		for i, a := range atts {
+			shas[i] = a.SHA
+		}
+		if err := e.st.MarkSent(t.ID, shas); err != nil {
+			return err
+		}
 	}
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
 		e.setStatus(t, "idle")
@@ -848,7 +867,11 @@ func (e *Engine) handoffBrief(threadID string) string {
 		_ = json.Unmarshal(ev.Payload, &p)
 		switch ev.Type {
 		case "user_message":
-			lines = append(lines, "USER: "+p["text"])
+			var a struct {
+				Attachments []store.Attachment `json:"attachments"`
+			}
+			_ = json.Unmarshal(ev.Payload, &a)
+			lines = append(lines, strings.TrimSpace("USER: "+p["text"]+"\n"+attachmentNote(a.Attachments, nil)))
 		case "assistant_text":
 			lines = append(lines, "ASSISTANT: "+p["text"])
 		case "agent_message":

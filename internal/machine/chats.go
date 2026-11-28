@@ -268,6 +268,10 @@ func (a *Agent) serve(s savedChat, starting bool) error {
 // other chats' work (a helper's branch to merge) arrives with prompts and messages.
 func (a *Agent) ctl(s savedChat) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sha, ok := strings.CutPrefix(r.URL.Path, "/attachments/"); ok && r.Method == http.MethodGet {
+			a.attachment(w, r, s.ThreadID, sha)
+			return
+		}
 		// the control plane takes 128 MB of JSON; this is base64 in there
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 90<<20))
 		if err != nil {

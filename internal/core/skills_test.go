@@ -329,11 +329,11 @@ func TestPromptNeverStartsWithSlash(t *testing.T) {
 		{{Kind: "user", Body: body}},
 		{{Kind: "user", Body: "/x"}, {Kind: "user", Body: "/y"}},
 	} {
-		if out := e.formatMail(mails); strings.HasPrefix(out, "/") || !strings.Contains(out, mails[0].Body) {
+		if out := e.formatMail(mails, nil); strings.HasPrefix(out, "/") || !strings.Contains(out, mails[0].Body) {
 			t.Errorf("prompt %q", out[:min(len(out), 80)])
 		}
 	}
-	if out := e.formatMail([]store.Mail{{Kind: "user", Body: "hello /x"}}); out != "hello /x" {
+	if out := e.formatMail([]store.Mail{{Kind: "user", Body: "hello /x"}}, nil); out != "hello /x" {
 		t.Errorf("an ordinary message changed: %q", out)
 	}
 }

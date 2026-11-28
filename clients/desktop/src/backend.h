@@ -137,7 +137,18 @@ public:
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
-    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
+    // attachments: refs from uploadAttachment ({sha, name, mime, size})
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
+    // Files for the next message: uploads a local file to a chat. progress(fraction),
+    // done(error, ref). The handle cancels it.
+    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelUpload(int handle);
+    // A file removed before sending: the server forgets it at once.
+    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
+    // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
+    Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
+    // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.
+    Q_INVOKABLE QVariantList pasteFiles();
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void toggleProject(const QString &projectId);
     Q_INVOKABLE void toggleArchive(const QString &projectId);
@@ -168,6 +179,9 @@ public:
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;
+    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
+    Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
@@ -198,7 +212,7 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error);
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
     void activityChanged();
@@ -282,4 +296,6 @@ private:
     QTimer m_reconnect;
     int m_historyGeneration = 0;
     QJSEngine *m_engine = nullptr;
+    QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
+    int m_uploadSeq = 0;
 };

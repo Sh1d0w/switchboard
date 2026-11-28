@@ -447,13 +447,35 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text  string      `json:"text"`
-			Grant store.Grant `json:"grant"`
+			Text        string             `json:"text"`
+			Grant       store.Grant        `json:"grant"`
+			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant))
+		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
+	})
+	// A file removed from the message being written: gone from the server at once.
+	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.DropAttachment(r.PathValue("id"), r.PathValue("sha")))
+	})
+	// A file to send with a message: the raw bytes, ?name= the file's name. The answer is
+	// the ref to send ({sha, name, mime, size}); the type is sniffed from the bytes.
+	h("POST /api/v1/threads/{id}/attachments", func(w http.ResponseWriter, r *http.Request) error {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, core.MaxAttachmentSize))
+		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("file too large (max %d MB)", core.MaxAttachmentSize>>20)})
+			return nil
+		} else if err != nil {
+			return err
+		}
+		att, err := a.e.UploadAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 201, att)
+		return nil
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
@@ -918,7 +940,7 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
 	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant); err != nil {
+		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant, nil); err != nil {
 			return err
 		}
 	}

@@ -1,4 +1,3 @@
-import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
@@ -19,10 +18,14 @@ Item {
     property bool roomy: true          // there's space beside the transcript column
     property real maxHeight: 480
     property bool peek: false           // opened while narrow: floats over the text
-    readonly property bool expanded: roomy ? prefs.open : peek
+    readonly property bool expanded: roomy ? openPref : peek
 
-    Settings { id: prefs; category: "todoPanel"; property bool open: true }
-    function toggle() { if (roomy) prefs.open = !prefs.open; else peek = !peek }
+    // open or collapsed, remembered on this computer
+    property bool openPref: String(backend.pref("todoPanel/open", true)) === "true" // (QSettings may hand back text)
+    function toggle() {
+        if (roomy) { openPref = !openPref; backend.setPref("todoPanel/open", openPref) }
+        else peek = !peek
+    }
     onRoomyChanged: peek = false
 
     // fades out before it hides
@@ -188,7 +191,7 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 y: 12
-                glyph: "–"
+                icon: "minimize-2"
                 tip: qsTr("Collapse")
                 onClicked: panel.toggle()
             }
@@ -295,7 +298,7 @@ Item {
                         opacity: row.finished ? 1 : 0
                         Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutBack; easing.overshoot: 2.2 } }
                         Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "✓"; color: Ui.bg; font.pixelSize: 10; font.bold: true }
+                        Icon { anchors.centerIn: parent; name: "check"; size: 12; color: Ui.bg }
                     }
                 }
                 Text {

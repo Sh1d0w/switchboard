@@ -30,11 +30,13 @@ Item {
         Text {
             textFormat: Text.PlainText
             anchors.centerIn: parent
-            text: step.state_ === 2 ? "✓" : step.number
+            visible: step.state_ !== 2
+            text: step.number
             color: step.state_ === 0 ? Ui.muted : Ui.accentText
             font.pixelSize: 13
             font.bold: true
         }
+        Icon { anchors.centerIn: parent; visible: step.state_ === 2; name: "check"; size: 16; color: Ui.accentText }
         scale: step.state_ === 1 ? 1 : 0.92
         Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
     }

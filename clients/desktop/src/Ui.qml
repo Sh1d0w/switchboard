@@ -35,4 +35,22 @@ QtObject {
     readonly property int fast: 120
     readonly property int normal: 200
     readonly property int slow: 320
+
+    function fileSize(bytes) {
+        if (bytes >= 1048576) return qsTr("%1 MB").arg((bytes / 1048576).toFixed(1))
+        if (bytes >= 1024) return qsTr("%1 KB").arg(Math.round(bytes / 1024))
+        return qsTr("%1 bytes").arg(bytes)
+    }
+    // Images the app shows as pictures. SVG is shown as a file: it's markup, and may come
+    // from an agent.
+    function isImage(mime) {
+        return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
+    }
+    // Icons (names from src/icons) for what a tool call does and for an artifact's kind.
+    function toolIcon(kind) {
+        return ({ execute: "square-terminal", edit: "pencil", read: "file-text", search: "search", fetch: "globe", delete: "trash-2" })[kind] || "wrench"
+    }
+    function artifactIcon(kind) {
+        return ({ plan: "list-todo", markdown: "file-text", code: "file-code", html: "app-window", mermaid: "workflow" })[kind] || "file"
+    }
 }
