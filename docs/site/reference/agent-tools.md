@@ -147,7 +147,7 @@ Lists every agent in the project. No parameters.
 
 ### `switchboard_team_status`
 
-Shows what the caller's helpers (and their helpers, up to 50) are doing right now, without interrupting them. No parameters.
+Shows what the caller's helpers (up to 50) are doing right now, without interrupting them. No parameters.
 
 **Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the helper received aren't steps. If there are none: `You have no helpers.`
 
@@ -177,14 +177,14 @@ Marks a chat done once its job is finished. It is archived, and its container, w
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `chat` | string | no | The id of one of your helpers (or one of theirs). Leave it out to mark yourself done. |
+| `chat` | string | no | The id of one of your helpers. Leave it out to mark yourself done. |
 
 **Returns** `Marked done.` and which chats were freed now and which are freed when their current turn ends. A helper marking itself gets: `Marked done. Your workspace is freed once this turn ends (if all your work is committed and published by then). End your turn now.`
 
 **Rules**
 
 - Without `chat`, only a helper can mark itself. The main chat and plain chats must name one of their helpers.
-- With `chat`, the target must be one of the caller's own helpers, or one of theirs. Its helpers are marked too.
+- With `chat`, the target must be one of the caller's own helpers. (A helper from before the two-level rule may have helpers of its own: they are marked with it.)
 - The project's main chat can never be marked done.
 - It is refused while a helper in the tree is still working, and while any workspace holds work that isn't committed and published. The refusal lists the files and commits.
 - The prompts tell agents to call it only after you have confirmed the job is delivered and finished.
