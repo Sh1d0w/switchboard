@@ -25,6 +25,7 @@ func TestRepoPolicyAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(e.Close) // (before the store closes and the directory goes)
 	h := New(e, "http://127.0.0.1:7777", nil)
 	code, pol := do(t, h, "GET", "/api/v1/settings/repositories", "", "")
 	if code != 200 || fmt.Sprint(pol["local_folders"]) != "[]" || fmt.Sprint(pol["private_hosts"]) != "[]" {
