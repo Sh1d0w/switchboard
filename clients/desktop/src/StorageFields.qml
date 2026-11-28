@@ -30,17 +30,18 @@ ColumnLayout {
         rowSpacing: 2
         FieldLabel { text: qsTr("Endpoint") }
         FieldLabel { text: qsTr("Region") }
-        Field { id: endpoint; Layout.fillWidth: true; placeholderText: "https://s3.eu-central-1.amazonaws.com"; onAccepted: sf.submitted() }
-        Field { id: region; Layout.preferredWidth: 150; placeholderText: "us-east-1"; onAccepted: sf.submitted() }
+        Field { id: endpoint; objectName: sf.objectName + "Endpoint"; Layout.fillWidth: true; placeholderText: "https://s3.eu-central-1.amazonaws.com"; onAccepted: sf.submitted() }
+        Field { id: region; objectName: sf.objectName + "Region"; Layout.preferredWidth: 150; placeholderText: "us-east-1"; onAccepted: sf.submitted() }
         FieldLabel { text: qsTr("Bucket") }
         FieldLabel { text: qsTr("Folder (optional)") }
-        Field { id: bucket; Layout.fillWidth: true; placeholderText: qsTr("my-switchboard-backups"); onAccepted: sf.submitted() }
-        Field { id: prefix; Layout.preferredWidth: 150; placeholderText: "switchboard"; onAccepted: sf.submitted() }
+        Field { id: bucket; objectName: sf.objectName + "Bucket"; Layout.fillWidth: true; placeholderText: qsTr("my-switchboard-backups"); onAccepted: sf.submitted() }
+        Field { id: prefix; objectName: sf.objectName + "Prefix"; Layout.preferredWidth: 150; placeholderText: "switchboard"; onAccepted: sf.submitted() }
         FieldLabel { text: qsTr("Access key") }
         FieldLabel { text: qsTr("Secret") }
-        Field { id: access; Layout.fillWidth: true; placeholderText: qsTr("Access key ID"); onAccepted: sf.submitted() }
+        Field { id: access; objectName: sf.objectName + "Access"; Layout.fillWidth: true; placeholderText: qsTr("Access key ID"); onAccepted: sf.submitted() }
         Field {
             id: secret
+            objectName: sf.objectName + "Secret"
             Layout.preferredWidth: 150
             echoMode: TextInput.Password
             placeholderText: sf.secretSaved ? qsTr("(unchanged)") : qsTr("Secret key")

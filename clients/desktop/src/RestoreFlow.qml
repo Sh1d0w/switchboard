@@ -84,10 +84,11 @@ ColumnLayout {
         visible: flow.step === "storage"
         Layout.fillWidth: true
         spacing: 8
-        StorageFields { id: storage; Layout.fillWidth: true; onSubmitted: flow.find() }
+        StorageFields { id: storage; objectName: flow.objectName + "Storage"; Layout.fillWidth: true; onSubmitted: flow.find() }
         FieldLabel { text: qsTr("Backup key") }
         Field {
             id: key
+            objectName: flow.objectName + "Key"
             Layout.fillWidth: true
             placeholderText: "sbk1-…"
             font.family: Ui.mono
