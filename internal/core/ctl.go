@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -34,8 +35,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
-		// brief lets the runner continue from a summary if the agent session can't be restored.
-		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID)})
+		// brief lets the runner continue from a summary if the agent session can't be restored;
+		// files are what the user sent so far, for a fresh workspace (after a move, or a
+		// finished chat's cleanup) to have them again.
+		sent, _ := e.st.SentFiles(t.ID)
+		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID),
+			"files": promptFiles(sent)})
 	})
 
 	// GET /brief: a summary of the transcript, for continuing when the agent's session is lost.
@@ -84,7 +89,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					for i, m := range mails {
 						ids[i] = m.ID
 					}
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails), MailIDs: ids})
+					files, shown := e.mailFiles(t0, mails, true)
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails, shown), MailIDs: ids, Files: files})
 					return
 				}
 			}
@@ -189,7 +195,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids}, true)
 		}
-		writeJSON(w, 200, map[string]string{"text": e.interjection(mails)})
+		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
+		writeJSON(w, 200, map[string]any{"text": e.interjection(mails), "files": files})
+	})
+
+	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.
+	mux.HandleFunc("GET /attachments/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		e.serveAttachment(w, r, rt.id, r.PathValue("sha"))
 	})
 
 	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
@@ -216,12 +228,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		out, err := e.callTool(r.Context(), rt, t, req.Name, req.Args)
+		var files []PromptFile // files in the messages a tool hands over, for the runner to write
+		out, err := e.callTool(withFiles(r.Context(), &files), rt, t, req.Name, req.Args)
 		if err != nil {
 			writeJSON(w, 200, map[string]any{"text": "Error: " + err.Error(), "is_error": true})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"text": out})
+		writeJSON(w, 200, map[string]any{"text": out, "files": files})
 	})
 
 	// Permission requests from the harness. Auto mode: allow (the container is the sandbox).
@@ -251,15 +264,19 @@ func (e *Engine) interjection(mails []store.Mail) string {
 	if len(mails) == 0 {
 		return ""
 	}
-	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails) + "\n</messages-while-you-work>\n" +
+	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails, nil) + "\n</messages-while-you-work>\n" +
 		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it (switchboard_send_message to an agent) before carrying on."
 }
 
-func (e *Engine) formatMail(mails []store.Mail) string {
+// formatMail is what the agent reads of its messages; shown says which attached files it
+// also sees as images.
+func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 	var parts []string
 	for _, m := range mails {
 		switch m.Kind {
-		case "user", "system":
+		case "user":
+			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+attachmentNote(m.Attachments, shown)))
+		case "system":
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
@@ -325,4 +342,20 @@ func (e *Engine) agentLabel(threadID string) string {
 		return t.ID + " (" + t.Role + ")"
 	}
 	return t.ID + " (" + t.Kind + ")"
+}
+
+// serveAttachment streams a file the user sent this chat (and nothing else) to its runner.
+func (e *Engine) serveAttachment(w http.ResponseWriter, r *http.Request, threadID, sha string) {
+	if !e.st.SentAttachment(threadID, sha) {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(e.BlobPath(sha))
+	if err != nil {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }
