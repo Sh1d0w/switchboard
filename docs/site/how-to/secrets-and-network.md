@@ -113,5 +113,8 @@ Changes apply to running chats: the policy is pushed to machines when it changes
   drops the vendor beta headers that switch such features on, but it doesn't inspect request
   bodies.
 - **The bootstrap build** uses Docker's network, not the policy.
+- **Web search queries.** [Web search](web-search.md) runs on the control plane, so an
+  **Allowlist** project's search words reach the search engines; only its results are
+  marked when they're outside the list. **No network** projects don't get web search.
 
 <!-- source: internal/core/kinds.go:64-91; docs/STATUS.md "Providers" -->

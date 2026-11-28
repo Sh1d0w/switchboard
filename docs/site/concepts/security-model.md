@@ -22,7 +22,9 @@ flowchart LR
     d --- keys[(vault.key + encrypted secrets)]
     gw[Model gateway<br/>adds the key]
     eg[Egress proxy<br/>policy + no private ranges]
+    sx[SearXNG<br/>unix socket only]
   end
+  d -- web search --> sx --> se[Search engines]
   subgraph c[Chat container: --network none, no capabilities]
     a[Agent]
   end
@@ -79,9 +81,34 @@ flowchart LR
 
 <!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1404-1436; internal/core/artifacts.go:169-172 -->
 
+## Web search
+
+Agents search through the control plane (`switchboard_web_search`), never from their
+containers. What leaves the machine:
+
+- **The search words**, sent by the control plane to SearXNG and by SearXNG to the search
+  engines. This includes **Allowlist** projects: their queries reach engines their chats
+  can't reach. Only results are filtered by the policy: those outside the allowlist are
+  marked *not reachable*, and `webfetch` stays bound by the egress proxy.
+- **Nothing that identifies you.** The control plane sends the User-Agent `Switchboard`, no
+  cookies, and follows no redirects. The built-in SearXNG adds no User-Agent suffix and has
+  no contact address (so Wikipedia and Wikidata, which require one, are left out).
+
+The built-in instance runs on Docker's default bridge, never a chat's network, and
+publishes no port: it listens on a unix socket in the control plane's runtime folder (mode
+0600, in a 0700 folder), so nothing on the LAN or the tailnet, and no chat, can reach it.
+Its image is pinned by digest; its secret key, and the password or token of your own
+instance, are kept in the vault. Results reach agents inside a
+`<web-results>` frame that web text can't close or fake, with the warning that they're
+untrusted and their instructions aren't to be followed. Projects with **No network** don't
+get the tool. See [Web search](../how-to/web-search.md).
+
+<!-- source: internal/core/websearch.go (querySearx, formatWebResults, webFrames, webSearchAllowed, applyPolicy); internal/core/searxng.go (searxngArgs); internal/core/searxng/settings.yml -->
+
 ## Keys and secrets
 
-- **Provider API keys, project secrets and Git connection secrets** are encrypted in SQLite
+- **Provider API keys, project secrets, Git connection secrets and web search credentials**
+  (SearXNG's secret key, your own instance's password or token) are encrypted in SQLite
   with a key kept beside it in `vault.key`. A copy of the database alone reveals none of
   them. **Back up `vault.key` together with the database**, or the secrets can't be read.
 - **Provider keys and Git tokens never enter containers.** The gateway adds API keys on the

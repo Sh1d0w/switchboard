@@ -71,7 +71,7 @@ Each inventory item has a stable ID: `AREA-NNN`, for example `CHAT-012`.
 
 - **Areas** are fixed prefixes, listed at the top of the inventory (`CHAT`, `TRANS`, `HELP`,
   `PLAN`, `COMP`, `SKILL`, `ART`, `CHG`, `MEM`, `PROJ`, `MODEL`, `GIT`, `MACH`, `BACK`,
-  `NOTIF`, `LIFE`, `SRV`, `SET`, `SEC`, `PLACE`, `AUTO`…). Add a new area only for a genuinely new
+  `NOTIF`, `LIFE`, `SRV`, `SET`, `SEC`, `PLACE`, `AUTO`, `SEARCH`…). Add a new area only for a genuinely new
   part of the product, and list it there.
 - **Numbers** go up within an area and are **never reused**. A removed feature keeps its row
   with status `removed` and a note of what replaced it. A feature that splits gets new IDs,

@@ -21,6 +21,7 @@ These apply to every project on the server. They are stored in the server's data
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
 | Git connections (GitHub, GitLab) | none | Settings → Git connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
+| Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
 
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
 
@@ -70,6 +71,29 @@ curl -X PUT http://127.0.0.1:7777/api/v1/settings/retention \
 ```
 
 <!-- source: internal/core/retention.go:141-345, internal/core/cleanup.go:133, clients/desktop/src/Settings.qml:44-68, clients/desktop/src/Settings.qml:537-565 -->
+
+### Web search
+
+| Field | Values | Notes |
+|---|---|---|
+| `mode` | `builtin` (default), `custom`, `off` | Off: no agent gets `switchboard_web_search`. |
+| `url` | an `http(s)` address, no user name, query or fragment | Your own instance (`custom`). |
+| `auth_kind` | `none`, `basic`, `header` | Sign-in for your own instance. |
+| `auth_user` | user name (basic) or header name (header) | |
+| `auth_secret` | password or token | Write-only, encrypted. Empty keeps the stored one, unless the address or sign-in changed: then it must be given again. |
+| `proxy` | `http://`, `https://`, `socks5://`, `socks5h://` addresses, comma separated, no password | The built-in instance sends engine requests through them. |
+
+Projects follow their network policy: **No network** gets no web search; **Allowlist** gets
+results marked when they're outside the list. The built-in instance's settings come from
+`internal/core/searxng/settings.yml`, or your copy at `<data>/searxng/settings.template.yml`.
+See [Web search](../how-to/web-search.md).
+
+```bash
+curl -X PUT http://127.0.0.1:7777/api/v1/websearch \
+  -H 'Content-Type: application/json' -d '{"mode": "custom", "url": "https://search.example.org", "auth_kind": "header", "auth_user": "X-Api-Key", "auth_secret": "…"}'
+```
+
+<!-- source: internal/core/websearch.go (WebSearchSettings, SetWebSearch); clients/desktop/src/WebSearchPane.qml -->
 
 ## Desktop app settings
 
@@ -384,6 +408,23 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Query words used | 32 | `internal/core/memsearch.go:30` |
 | Minimum similarity | 0.3 | `internal/core/memsearch.go:31` |
 | Embedding retry after an outage | 2 minutes, doubling up to 30 minutes | `internal/core/memsearch.go:351-395` |
+
+<!-- source: see the Source column -->
+
+### Web search
+
+| What | Value | Source |
+|---|---|---|
+| Searches per chat | 20 a minute, 300 a day | `internal/core/websearch.go` (`webPerMinute`, `webPerDay`) |
+| Searches per project | 60 a minute, 1,000 a day | `internal/core/websearch.go` (`webProjectPerMinute`, `webProjectPerDay`) |
+| Cache of identical searches | 10 minutes, 512 searches | `internal/core/websearch.go` (`webCacheTTL`, `webCacheMax`) |
+| Results | 8 by default, 1 to 20; pages 1 to 10 | `internal/core/websearch.go` (`parseWebQuery`) |
+| Snippet / title | about 300 / 200 characters | `internal/core/websearch.go` (`webSnippetMax`) |
+| Query | at most 400 characters | `internal/core/websearch.go` (`parseWebQuery`) |
+| A search waits for SearXNG | 14 seconds (engines get 3, at most 6) | `internal/core/websearch.go` (`querySearx`), `internal/core/searxng/settings.yml` |
+| "Unavailable" notice in a chat | at most every 5 minutes | `internal/core/websearch.go` (`webUnavailable`) |
+| Built-in instance | SearXNG 2026.11.20-cd6d28091 (by digest), 512 MB, 1 CPU, 256 processes | `internal/core/searxng.go` |
+| Built-in restart after an outage | once for all waiting searches; a failed start is retried after a minute, a recreate at most every 2 minutes | `internal/core/searxng.go` (`kickSearxng`) |
 
 <!-- source: see the Source column -->
 
