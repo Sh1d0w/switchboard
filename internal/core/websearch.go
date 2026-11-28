@@ -240,7 +240,7 @@ func (e *Engine) WebSearchStatus(ctx context.Context) WebSearchStatus {
 	secret, _ := e.st.SealedSetting(webSecretKey)
 	st.HasSecret = secret != ""
 	w.sx.stateMu.Lock()
-	starting := w.sx.starting
+	starting := w.sx.starting || w.sx.run != nil // (a start kicked off but not begun yet counts)
 	st.LastError = w.sx.lastErr
 	if st.LastError != "" {
 		st.LastErrorAt = w.sx.lastErrAt.UnixMilli()
