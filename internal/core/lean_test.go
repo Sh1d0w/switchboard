@@ -473,10 +473,7 @@ func TestOldOrchestratorsWorkBecomesTheBase(t *testing.T) {
 // mirrors are repos, and js is the module's body (with prepareWorkspace, publishBranches).
 func runnerGit(t *testing.T, e *Engine, work, repos, branch, base, js string) string {
 	t.Helper()
-	image, _, err := e.EnsureBaseImage(context.Background(), func(string) {})
-	if err != nil {
-		t.Fatal(err)
-	}
+	image := baseImage(t, e) // (skips without Docker)
 	runner, _ := filepath.Abs("../../runner")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "t.mjs"), []byte(`import { prepareWorkspace, publishBranches, uncommitted } from "/sb/runner/git.ts";
@@ -484,7 +481,7 @@ func runnerGit(t *testing.T, e *Engine, work, repos, branch, base, js string) st
 		t.Fatal(err)
 	}
 	reposJSON, _ := json.Marshal([]repoSpec{{Name: "app", Base: base}})
-	out, err := docker(context.Background(), "run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+	out, err := testDocker(t, "run", "--rm", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-e", "HOME=/tmp", "-e", "SB_THREAD=t", "-e", "SB_BRANCH="+branch, "-e", "SB_REPOS="+string(reposJSON),
 		"-v", runner+":/sb/runner:ro", "-v", repos+":/sb/repos", "-v", work+":/work", "-v", dir+":/t:ro", image, "node", "/t/t.mjs")
 	if err != nil {

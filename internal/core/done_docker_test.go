@@ -178,13 +178,17 @@ func TestWorkspaceStatusCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func(tag string) { checkTag = tag }(checkTag)
-	checkTag = "test-" + filepath.Base(work) // (other checks may run on this Docker meanwhile)
+	// (other checks, other test runs among them, may run on this Docker meanwhile: the temp
+	// directory's own name is unique, its "001" is not)
+	checkTag = "test-" + filepath.Base(filepath.Dir(work))
+	// The check hangs for good: when it's cut short (while Docker creates its container, on a
+	// busy one, or while it runs) only decides which path is tested; neither leaves one.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := WorkspaceStatus(ctx, image, os.Getuid(), os.Getgid(), work, nil); err == nil {
 		t.Fatal("a hung check succeeded")
 	}
-	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "label=switchboard.check="+checkTag); out != "" {
+	if out, _ := testDocker(t, "ps", "-aq", "--filter", "label=switchboard.check="+checkTag); out != "" {
 		t.Errorf("check containers left: %s", out)
 	}
 }
@@ -209,7 +213,7 @@ func TestReopenedChatStartsFromItsBranch(t *testing.T) {
 	}
 	for branch, want := range map[string]string{"sb/x": tips["sb/x"], "sb/new": tips["sb/parent"]} {
 		work := t.TempDir()
-		_, err := docker(context.Background(), "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+		_, err := testDocker(t, "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 			"-e", "HOME=/tmp", "-e", "SB_THREAD=x", "-e", "SB_BRANCH="+branch, "-e", `SB_REPOS=[{"name":"app","base":"sb/parent"}]`,
 			"-v", repos+":/sb/repos", "-v", work+":/work", "-v", runner+":/sb/runner:ro", "-w", "/work", image,
 			"node", "-e", `import("/sb/runner/git.ts").then(m => m.prepareWorkspace()).then(p => { if (p.length) { console.error(p); process.exit(1) } })`)
