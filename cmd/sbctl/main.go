@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -56,7 +57,8 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
-  sbctl artifacts <project-id> | artifact <id>
+  sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
+  sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
   sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
 `
 
@@ -250,20 +252,36 @@ func run(cmd string, args []string) error {
 		fmt.Print(m["content"])
 		return nil
 	case "artifacts":
-		if err := need(args, 1, "artifacts <project-id>"); err != nil {
+		if err := need(args, 1, "artifacts <project-id> [words]"); err != nil {
 			return err
 		}
+		path := "/projects/" + args[0] + "/artifacts"
+		if len(args) > 1 {
+			path += "?q=" + url.QueryEscape(strings.Join(args[1:], " "))
+		}
 		var as []map[string]any
-		if err := call("GET", "/projects/"+args[0]+"/artifacts", nil, &as); err != nil {
+		if err := call("GET", path, nil, &as); err != nil {
 			return err
 		}
 		for _, a := range as {
-			fmt.Printf("%v  v%v  [%v]  %v\n", a["id"], a["version"], a["kind"], a["title"])
+			fmt.Printf("%v  v%v  [%v]  %v — %v\n", a["id"], a["version"], a["kind"], a["title"], a["snippet"])
 		}
 		return nil
 	case "artifact":
 		if err := need(args, 1, "artifact <id>"); err != nil {
 			return err
+		}
+		if args[0] == "rm" {
+			if err := need(args, 2, "artifact rm <id>..."); err != nil {
+				return err
+			}
+			for _, id := range args[1:] {
+				if err := call("DELETE", "/artifacts/"+id, nil, nil); err != nil {
+					return fmt.Errorf("%s: %w", id, err)
+				}
+				fmt.Println("deleted", id)
+			}
+			return nil
 		}
 		var a map[string]any
 		if err := call("GET", "/artifacts/"+args[0], nil, &a); err != nil {
@@ -669,6 +687,8 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s✎ memory %s — %s%s\n", who, amber, s("path"), s("reason"), reset)
 	case "artifact":
 		fmt.Printf("%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
+	case "artifacts_deleted":
+		fmt.Printf("%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
 	case "media":
 		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
 	case "approval":

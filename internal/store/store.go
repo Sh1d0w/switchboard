@@ -1181,9 +1181,14 @@ type Artifact struct {
 	Title     string `json:"title"`
 	Version   int    `json:"version"`
 	Content   string `json:"content,omitempty"`
-	Author    string `json:"author,omitempty"`
+	Author    string `json:"author,omitempty"` // of this version: a chat id or "user"
 	Created   int64  `json:"created"`
 	Updated   int64  `json:"updated"`
+	// in lists (ListArtifacts): the latest version's size in bytes, how many versions
+	// there are, and a line of its text (where a search matched)
+	Size     int64  `json:"size,omitempty"`
+	Versions int    `json:"versions,omitempty"`
+	Snippet  string `json:"snippet,omitempty"`
 }
 
 func (s *Store) CreateArtifact(a *Artifact) error {
