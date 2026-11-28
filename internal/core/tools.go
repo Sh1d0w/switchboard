@@ -53,7 +53,17 @@ var allTools = []ToolDef{
 	{"artifact_update", "Replace an artifact's content. base_version must be the version you last read; a stale version is rejected so you never overwrite the user's edits.",
 		obj(map[string]any{"id": str("Artifact id"), "base_version": map[string]any{"type": "integer"}, "content": str("Full new content"), "title": str("Optional new title")}, "id", "base_version", "content")},
 	{"artifact_read", "Read an artifact's current content and version.", obj(map[string]any{"id": str("Artifact id")}, "id")},
-	{"artifact_list", "List this project's artifacts.", obj(map[string]any{})},
+	{"artifact_list", "List this project's artifacts (newest first by default), with id, version, kind, title, dates, the chat that made it, versions, size and a link. Filter and page with the optional arguments. When you mention an artifact to the user, write its link, [Title](artifact:<id>): the app opens it.",
+		obj(map[string]any{"kind": str("Only these kinds (comma separated): markdown, plan, mermaid, html, code"), "query": str("Only artifacts whose title or content has all these words"),
+			"older_than_days": map[string]any{"type": "integer", "description": "Only artifacts not updated for this many days"},
+			"sort":            map[string]any{"type": "string", "enum": store.ArtifactSorts},
+			"order":           map[string]any{"type": "string", "enum": []string{"asc", "desc"}},
+			"limit":           map[string]any{"type": "integer", "description": "Max results (default 50, max 200)"},
+			"offset":          map[string]any{"type": "integer", "description": "Skip this many (paging)"}})},
+	{"artifact_search", "Search this project's artifacts by words in their title and content (any case). Returns each match's id, title, kind, dates, link and a snippet around the match. Use it to find an artifact the user refers to; then artifact_read it, and cite it to the user as [Title](artifact:<id>).",
+		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
+	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
+		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
 	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
@@ -261,18 +271,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		}
 		return fmt.Sprintf("id: %s\ntitle: %s\nkind: %s\nversion: %d\nlast edited by: %s\n\n%s", ar.ID, ar.Title, ar.Kind, ar.Version, ar.Author, ar.Content), nil
 	case "artifact_list":
-		list, err := e.st.Artifacts(t.ProjectID)
-		if err != nil {
-			return "", err
-		}
-		var lines []string
-		for _, ar := range list {
-			lines = append(lines, fmt.Sprintf("%s v%d [%s] %s", ar.ID, ar.Version, ar.Kind, ar.Title))
-		}
-		if len(lines) == 0 {
-			return "No artifacts yet.", nil
-		}
-		return strings.Join(lines, "\n"), nil
+		return e.toolArtifactList(t, a)
+	case "artifact_search":
+		return e.toolArtifactSearch(t, a)
+	case "artifact_delete":
+		return e.toolArtifactDelete(t, a)
 
 	case "attach":
 		// The in-container MCP server reads the file and sends it base64-encoded.
