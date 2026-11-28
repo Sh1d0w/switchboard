@@ -12,6 +12,7 @@
 
 #include "backend.h"
 #include "hostsetup.h"
+#include "iconprovider.h"
 #include "chatmodel.h"
 #include "markdown.h"
 #include "netguard.h"
@@ -57,6 +58,7 @@ int main(int argc, char *argv[]) {
     GuardedNetworkFactory netFactory(backend.origin());
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
+    engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
     engine.setNetworkAccessManagerFactory(&netFactory);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
