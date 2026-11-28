@@ -347,8 +347,8 @@ type ChatSpec struct {
 	Fresh bool `json:"fresh,omitempty"`
 	// Lean: a project's orchestrator: no repositories, no checkout (leanChat)
 	Lean bool `json:"lean,omitempty"`
-	// Only: the chat sees just Repos (an automation's choice): each one's mirror is mounted on
-	// its own instead of the project's whole repositories directory
+	// Only: the chat sees just Repos (an automation's choice), and only their upstream copies
+	// (every chat's mirrors are mounted one by one)
 	Only bool `json:"only,omitempty"`
 }
 
@@ -477,17 +477,23 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Memory + ":/sb/memory:ro"}
 	// OpenCode's config: Switchboard's, read-only (shadow.go)
 	args = append(args, shadowArgs(paths)...)
-	switch {
-	case spec.Lean: // (a lean chat has no checkout and sees no repositories)
-	case spec.Only: // only its own repositories' mirrors and upstream copies
+	// Each repository's mirror is mounted on its own, never their parent read-write: a chat
+	// that could write the parent could put a link in place of a mirror, which Docker would
+	// follow on the host when it mounts that mirror for the next chat. A chat limited to some
+	// repositories sees only theirs.
+	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
 		for _, r := range spec.Repos {
 			args = append(args, "-v", filepath.Join(paths.Repos, r+".git")+":/sb/repos/"+r+".git")
+			if !spec.Only {
+				continue
+			}
 			if fi, err := os.Stat(filepath.Join(paths.Upstream, r+".git")); err == nil && fi.IsDir() {
 				args = append(args, "-v", filepath.Join(paths.Upstream, r+".git")+":/sb/upstream/"+r+".git:ro")
 			}
 		}
-	default:
-		args = append(args, "-v", paths.Repos+":/sb/repos", "-v", paths.Upstream+":/sb/upstream:ro")
+		if !spec.Only { // (host-only, read-only)
+			args = append(args, "-v", paths.Upstream+":/sb/upstream:ro")
+		}
 	}
 	return append(args, "-v", paths.Secrets+":/sb/secrets",
 		"--hostname", "switchboard", "-v", paths.Identity+":/etc/machine-id:ro",
@@ -682,6 +688,12 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
 		return err
 	}
+	// This server's container only (containers.go), and before the chat's files are made: a
+	// container still running could otherwise change the home's mount points in between
+	// (mountcheck.go).
+	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+		return err
+	}
 	if err := writeChatFiles(spec, paths); err != nil {
 		return err
 	}
@@ -690,12 +702,15 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
-	// this server's container only, and a name another server's doesn't have (containers.go)
-	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+	want, err := ChatMountWants(spec, paths)
+	if err != nil {
 		return err
 	}
-	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel())
+	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel()) // (a name another server's doesn't have)
 	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
+		return err
+	}
+	if err := VerifyChatMounts(ctx, paths.Container, want); err != nil {
 		return err
 	}
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)

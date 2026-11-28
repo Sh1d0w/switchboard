@@ -39,7 +39,7 @@ it updates without rebuilding images.
 | `/sb/sock` | The three sockets: `gw.sock`, `ctl.sock`, `egress.sock` | — |
 | `/sb/runner` | The runner | read-only |
 | `/sb/memory` | The project's memory files | read-only |
-| `/sb/repos` | The project's mirrors (`origin`) | read-write |
+| `/sb/repos/<repo>.git` | Each of the chat's repositories' mirror (`origin`), mounted one by one | read-write |
 | `/sb/upstream` | The upstream copies (`upstream`) | read-only |
 | `/sb/secrets` | Start-only secrets, removed before the agent runs | — |
 | `/etc/machine-id` | One id per machine, shared by its chats (so per-machine licences such as Unity's see one machine) | read-only |
@@ -57,6 +57,15 @@ put a config of its own in its place. And before every start of OpenCode the run
 that each config path is still the very file or folder Switchboard mounted there (by device
 and inode, from a list in `/sb/cfg/mounts.json`); if one isn't, OpenCode isn't started and
 the chat shows why. Stop the chat and send it a message to start it in a fresh container.
+
+A mount's source is a folder on the host, and Docker follows a link there when it mounts it.
+The sources a chat's container mounts read-write from places agents write (the home's
+`~/.config`, `~/.claude` and `~/.agents`, and each mirror) are made real folders by the host
+just before the start, with the chat's previous container already removed, and no container
+ever mounts the mirrors' parent folder read-write (so no agent can put a link in place of a
+mirror for the next chat to mount). Right after the start, the host checks that the container
+sees those very folders there (device and inode); if not, the container is removed and the
+chat shows why.
 
 <!-- source: internal/core/runtime.go:444-470 (containerArgs); internal/core/shadow.go (shadowMounts, homeParents, shadowArgs, configMounts); runner/mounts.ts (checkConfigMounts); internal/core/runtime.go:408-438 (HostIdentity) -->
 

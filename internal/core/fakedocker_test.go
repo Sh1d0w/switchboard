@@ -220,6 +220,31 @@ func fakeDocker(args []string) int {
 				v.State.Status, v.State.Running = b.State, b.State == "running"
 				out.WriteString(render(format, v) + "\n")
 			}
+		case "exec": // only "stat -c %d:%i -- paths": each path's directory, where its mount leads
+			i := -1
+			if len(pos) > 0 {
+				i = find(pos[0])
+			}
+			if i < 0 || s.Boxes[i].State != "running" || len(pos) < 5 || pos[1] != "stat" {
+				fmt.Fprintln(os.Stderr, "Error response from daemon: container is not running")
+				code = 1
+				return
+			}
+			for _, p := range pos[5:] {
+				src, best := "", -1
+				for _, m := range s.Boxes[i].Mounts {
+					if (p == m.Destination || strings.HasPrefix(p, m.Destination+"/")) && len(m.Destination) > best {
+						src, best = m.Source+strings.TrimPrefix(p, m.Destination), len(m.Destination)
+					}
+				}
+				var st syscall.Stat_t
+				if src == "" || syscall.Stat(src, &st) != nil { // (a link in the source is followed, as Docker does)
+					fmt.Fprintf(os.Stderr, "stat: cannot stat '%s'\n", p)
+					code = 1
+					continue
+				}
+				fmt.Fprintf(&out, "%d:%d\n", st.Dev, st.Ino)
+			}
 		case "rm":
 			for _, ref := range pos {
 				if i := find(ref); i >= 0 {
