@@ -194,6 +194,8 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
         if (tool == "push_branch") return tr("Pushing the branch");
         if (tool == "open_pull_request") return tr("Opening a pull request");
         if (tool.startsWith("memory_")) return tr("Using project memory");
+        if (tool == "artifact_delete") return tr("Deleting artifacts");
+        if (tool == "artifact_search" || tool == "artifact_list" || tool == "artifact_read") return tr("Looking through artifacts");
         if (tool.startsWith("artifact_")) return tr("Writing an artifact");
         return tr("Working");
     }

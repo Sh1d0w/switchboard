@@ -431,6 +431,9 @@ private slots:
             kinds << it.kind;
         QCOMPARE(kinds, (QStringList{"work", "system", "work"}));
         QCOMPARE(m.items()[1].title, QString("Deleted an artifact: asked"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
     }
 };
 

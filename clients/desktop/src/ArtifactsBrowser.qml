@@ -409,7 +409,8 @@ Popup {
                 activeFocusOnTab: true
                 Keys.onSpacePressed: if (currentIndex >= 0) { br.setSelected(rows.get(currentIndex).aid, !br.selected[rows.get(currentIndex).aid]); br.anchorRow = currentIndex }
                 Keys.onReturnPressed: br.openRow(currentIndex)
-                Keys.onDeletePressed: if (br.selectedCount > 0) bulkDelete.clicked()
+                // (a held key repeats: only a fresh press arms or confirms, deleting is for good)
+                Keys.onDeletePressed: (e) => { if (!e.isAutoRepeat && br.selectedCount > 0) bulkDelete.clicked() }
                 Keys.onPressed: (e) => { if (e.key === Qt.Key_A && (e.modifiers & Qt.ControlModifier)) { br.selectAll(); e.accepted = true } }
 
                 add: Transition {
