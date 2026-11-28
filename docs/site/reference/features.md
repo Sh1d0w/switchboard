@@ -87,8 +87,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-005 · Update or restart the server
 
-- **Behaviour:** Compare the client's version with the server's and offer: update the server (upload the bundled server), restart (a newer one is installed), update the package, or update the app. Chats keep running.
-- **Acceptance:** each of the four states shows its own message and action, and after an update the versions match.
+- **Behaviour:** Compare the client's version with the server's and offer: update the server (upload the bundled server), restart (a newer one is installed), update the package, or update the app. Chats keep running; one whose container runs an older runner (labelled `switchboard.runner`) is restarted with the new runner the next time it's given work while idle, before the message reaches it.
+- **Acceptance:** each of the four states shows its own message and action, and after an update the versions match; a chat adopted after the update answers its next message from a container with the new runner.
 - **API / events / tools:** API: `GET /whoami`, `PUT /server/update/{file}`, `POST /server/update`, `POST /server/restart`.
 - **Desktop:** sidebar banner; Settings → Server.
 - **Parity:** Desktop ✅ · Android ◐ (show the state and offer restart; a phone carries no server binary) · sbctl n/a

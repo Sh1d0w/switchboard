@@ -197,13 +197,17 @@ func (a *Agent) session(ctx context.Context) error {
 	var acked []string
 	for ctx.Err() == nil {
 		served := a.served() // before listing containers: one that starts meanwhile isn't a death
-		running, err := core.RunningChats(ctx, a.hostLabel(), a.DataDir)
+		running, old, err := core.ChatsRunning(ctx, a.hostLabel(), a.DataDir)
 		if err != nil {
 			return fmt.Errorf("docker: %v", err)
 		}
+		var oldRunner []string // (the control plane restarts them when they're next given work)
+		for id := range old {
+			oldRunner = append(oldRunner, id)
+		}
 		var cmds []core.MachineCommand
 		pctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked}, &cmds)
+		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked, "old_runner": oldRunner}, &cmds)
 		cancel()
 		if err != nil {
 			return err

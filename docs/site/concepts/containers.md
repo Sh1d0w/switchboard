@@ -144,7 +144,9 @@ chat starts again. Freeing (after Done or when archived) removes them; see
 [Done, archive, retention and deletion](done-archive-retention.md).
 
 Chat containers keep running when the control plane stops or restarts (for example during
-an update) and reconnect when it's back.
+an update) and reconnect when it's back. Each is labelled with the runner it was started with;
+one adopted after an update that runs an older runner is restarted with the new one when its
+chat is next given work while idle, before the message is handed over.
 
 ## Whose container is whose
 

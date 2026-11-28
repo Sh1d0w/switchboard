@@ -22,10 +22,19 @@ const ProtocolVersion = 1
 
 // Version identifies this build's runner, base image and protocol: a machine and its control
 // plane must match.
-var Version = func() string {
+var Version = assetsHash(true, runner.Files, images.Files)
+
+// RunnerVersion identifies this build's runner alone. Chat containers are labelled with the
+// one they were started with (switchboard.runner): one adopted after an upgrade that runs an
+// older runner is restarted when its chat is next given work (ctl.go).
+var RunnerVersion = assetsHash(false, runner.Files)
+
+func assetsHash(protocol bool, files ...fs.FS) string {
 	h := sha256.New()
-	h.Write([]byte{ProtocolVersion})
-	for _, f := range []fs.FS{runner.Files, images.Files} {
+	if protocol {
+		h.Write([]byte{ProtocolVersion})
+	}
+	for _, f := range files {
 		var names []string
 		_ = fs.WalkDir(f, ".", func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
@@ -41,7 +50,7 @@ var Version = func() string {
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
-}()
+}
 
 // WriteAssets makes sure this version's runner and images/ are under dir/<Version> and
 // returns their paths. A version's directory is written once and never changed, since
