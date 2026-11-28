@@ -51,7 +51,8 @@ The same rule applies to your edits in the app (`PUT /api/v1/artifacts/{id}` wit
 
 When an agent creates or updates an artifact, a card appears in the chat with the title,
 kind and version; **Open** shows it in the side panel. Agents refer to artifacts as links,
-`[Title](artifact:<id>)`, which open in the panel.
+`[Title](artifact:<id>)`, which open in the panel. Such a link opens only an artifact of the
+project you're in.
 
 ![A chat citing artifacts, with the Artifacts tab open](../assets/artifacts-panel.png)
 
@@ -98,9 +99,10 @@ You can delete up to 1,000 at once from the app.
 | `switchboard_artifact_search` | Find by words, with a snippet around the match. |
 | `switchboard_artifact_delete` | Delete for good, up to 100 per call, with a reason. |
 
-**Deleting needs you.** An agent may delete artifacts only in a turn that **your own
-message** started (or that you spoke in), never in one another agent, a helper's report, a
-schedule or an approval started, and only when you asked. The coordinator handles cleanups
+**Deleting needs you.** Only a top-level chat (the coordinator or a chat you started) may
+delete artifacts, never a helper; and only in a turn that **your own message** started (or
+that you spoke in), never in one another agent, a helper's report, a schedule or an approval
+started, and only when you asked. The coordinator handles cleanups
 itself: if it's clear which you mean it deletes them and says what it deleted; if not, it
 lists them and asks. The chat shows a line with what was deleted and why.
 

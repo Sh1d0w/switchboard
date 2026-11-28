@@ -70,13 +70,15 @@ parent's published branch. It:
   blocked;
 - tells its parent at once when it changes something others depend on (an API, a schema, a
   shared file);
-- commits, then calls `switchboard_report` as its final action. It can't report with
-  uncommitted changes.
+- commits, then calls `switchboard_report` as its final action. A report is refused while
+  the workspace has uncommitted or untracked files: the branch is what gets merged. Its
+  branch is published just before, and Switchboard records the commits the report was made
+  at (what the coordinator's `accept` takes).
 
 Helpers are titled from their task, appear under the project in the sidebar, and are
 **archived** when they finish. A message to an archived helper brings it back.
 
-<!-- source: internal/core/prompts/subagent.md; internal/core/tools.go:488-528 (spawn); runner/git.ts -->
+<!-- source: internal/core/prompts/subagent.md; internal/core/tools.go (spawn, report → pinReport); runner/mcp.ts:45-56; runner/git.ts -->
 
 ### Limits
 
@@ -136,9 +138,10 @@ sequenceDiagram
 Open a helper in the sidebar and type. The helper acts on it at once. The coordinator gets
 a copy, `[Switchboard] The user wrote this in the chat of your helper …` (never with your
 push permission), so it can save decisions to memory and tell other helpers what affects
-them. The helper's chat shows that the message was shared.
+them. The helper's chat shows "Shared with the coordinator, so it can keep the other
+helpers in step".
 
-<!-- source: internal/core/runtime.go:949-978 (relayToCoordinator); internal/core/ctl.go:296 -->
+<!-- source: internal/core/runtime.go (relayToCoordinator); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
 
 ### Questions for you
 

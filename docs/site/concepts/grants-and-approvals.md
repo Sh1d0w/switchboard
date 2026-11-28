@@ -50,12 +50,15 @@ A grant:
 
 The coordinator has no branch, so it can't push. When your message to it carries a grant, it
 **passes your permission on** to the helpers it starts or messages during that turn. Each
-helper still uses it only for its own branch. If an approval is needed for one of those
-helpers, the card appears in the coordinator's tree and the coordinator hears the result.
+helper still uses it only for its own branch, and its card in the coordinator's chat shows
+a chip such as **push allowed** ("Your message allowed this, so it happens without asking,
+on this helper's own branch only"). If an approval is needed for one of those helpers, the
+card appears in the coordinator's tree and the coordinator gets a short summary of the
+result.
 
 Copies of what you tell a helper directly, relayed to the coordinator, never carry a grant.
 
-<!-- source: internal/core/base.go:30-38 (passOn); internal/core/tools.go:520-540 (deliver); internal/core/runtime.go:949-951 -->
+<!-- source: internal/core/base.go:37-46 (passOn); internal/core/tools.go (deliver, resolveApproval); internal/core/runtime.go (relayToCoordinator); clients/desktop/src/MessageDelegate.qml:450-456 -->
 
 ## Approvals
 

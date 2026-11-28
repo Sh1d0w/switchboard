@@ -67,16 +67,32 @@ The coordinator has no checkout and no branch of its own. Instead, each reposito
 has a branch **`sb/main`**, the project's base: the work accepted so far. Its helpers (and
 scheduled runs) start from it.
 
-- It's made from the default branch's head (upstream's) the first time it's needed.
-- It only moves forward. The coordinator's `switchboard_accept(chat)` fast-forwards it to a
-  helper's verified branch, in every repository where the helper has one. Nothing moves
-  unless all of them can.
-- If the helper's branch doesn't contain the current base, `accept` refuses: accepting it
-  would drop accepted work. An **integrator** helper (which starts from the base) merges the
-  branch, verifies, and the coordinator accepts the integrator's branch instead.
-- Deleting chats never touches `sb/main`.
+- It's made from upstream's default branch (or the mirror's `HEAD` for a repository without
+  a URL) the first time it's needed.
+- It only moves forward, and only through the coordinator's `switchboard_accept(chat)`.
+  Accept takes the commits the helper's **report** was made at (Switchboard records them
+  when the helper reports), or a commit the coordinator names that is on the helper's branch. Commits
+  the helper made after reporting aren't accepted by accident.
+- It's **all or none** across repositories: either every repository with something new
+  moves, or none does.
+- If the helper's work doesn't contain the current base, accept refuses: accepting it would
+  drop accepted work. An **integrator** helper (which starts from the base) merges the
+  branch, verifies, and the coordinator accepts the integrator instead. If the base already
+  has the work, there's nothing to do.
+- Only the coordinator can accept, and only its own helpers' work. Deleting chats never
+  touches `sb/main`.
 
-<!-- source: internal/core/base.go:14-21,107-160; internal/core/prompts/workspace-lean.md -->
+### Guarded against tampering
+
+The mirror is writable by agents, so what counts is kept where they can't reach it: the
+server records `sb/main`'s tip for each repository, and each chat's last published tip.
+Every ten minutes, and before a chat starts, Switchboard checks the mirrors. If `sb/main`
+isn't its recorded tip, or a chat's branch no longer contains what it last published (a
+rewind or a force-push from inside a container), the branch is **put back** and the
+coordinator's chat gets a warning naming the chat that ran last (likely, not certainly,
+the one that did it).
+
+<!-- source: internal/core/base.go:15-27,118-250,252-345; internal/core/prompts/workspace-lean.md; internal/core/runtime.go:693,795 -->
 
 ```mermaid
 flowchart LR

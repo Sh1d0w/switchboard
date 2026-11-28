@@ -14,6 +14,11 @@ coordinator, and the archive when it's done.
 
 <!-- source: internal/core/schedules.go:13-15,49-76 -->
 
+> **Changing soon:** schedules are being replaced by **Automations**, a top-level window
+> (a sidebar row, Ctrl+Shift+T). See [Automations](automations.md) and
+> [the concept page](../concepts/automations.md) once they land. This page describes
+> project schedules as they work today.
+
 ## Add one in the app
 
 **Project settings (Ctrl+,) → Scheduled runs**:
