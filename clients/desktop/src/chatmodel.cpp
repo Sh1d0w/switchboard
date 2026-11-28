@@ -25,6 +25,7 @@ void ChatModel::endStreaming() {
             m_items[i].streaming = false;
             emit dataChanged(index(i), index(i), {StreamingRole});
         }
+    closeWork(true);
 }
 
 QHash<int, QByteArray> ChatModel::roleNames() const {
@@ -62,6 +63,7 @@ void ChatModel::clear() {
     m_summaries.clear();
     endResetModel();
     emit countChanged();
+    updateTail();
 }
 
 void ChatModel::load(const QVariantList &events) {
@@ -79,6 +81,7 @@ void ChatModel::load(const QVariantList &events) {
         it.streaming = false;
     endResetModel();
     emit countChanged();
+    updateTail();
 }
 
 bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
@@ -86,10 +89,7 @@ bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true);
 void ChatModel::removeRow(int row) {
     beginRemoveRows({}, row, row);
     m_items.removeAt(row);
-    m_index.clear();
-    for (int i = 0; i < m_items.size(); ++i)
-        if (!m_items[i].key.isEmpty())
-            m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+    reindex();
     QSet<int> pending;
     for (int r : std::as_const(m_pendingRows))
         if (r != row)
@@ -97,13 +97,37 @@ void ChatModel::removeRow(int row) {
     m_pendingRows = pending;
     endRemoveRows();
     emit countChanged();
+    updateTail();
+}
+
+void ChatModel::reindex() {
+    m_index.clear();
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (!m_items[i].key.isEmpty())
+            m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+        for (const QString &a : std::as_const(m_items[i].aliases))
+            m_index.insert(a, i);
+    }
+}
+
+void ChatModel::updateTail() {
+    const bool v = !m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done";
+    if (v != m_tailWorking) {
+        m_tailWorking = v;
+        emit tailWorkingChanged();
+    }
 }
 
 int ChatModel::find(const QString &kind, const QString &key) const {
     return key.isEmpty() ? -1 : m_index.value(kind + ':' + key, -1);
 }
 
+// Known difference: a tool whose call adds a row of its own (spawn_agent's helper card, say)
+// shows its step before that row live, but after it when replayed (progress isn't stored).
 void ChatModel::append(Item item, bool live) {
+    if (item.kind != "work")
+        closeWork(live); // anything else after a run of steps ends it (a tool still running
+                         // finishes in the summary; the footer shows the activity meanwhile)
     const int row = m_items.size();
     item.arrived = live ? QDateTime::currentMSecsSinceEpoch() : 0;
     if (live)
@@ -114,6 +138,7 @@ void ChatModel::append(Item item, bool live) {
     if (live) {
         endInsertRows();
         emit countChanged();
+        updateTail(); // (a replay sets it once, at the end)
     }
 }
 
@@ -127,6 +152,169 @@ static QString oneLine(const QString &s, int n) {
     return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
 }
 
+// ---- the agent's steps, folded into one row per run (tidy mode) ----
+
+static QString baseName(const QString &path) {
+    const QString p = path.trimmed();
+    return p.section('/', -1).isEmpty() ? p : p.section('/', -1);
+}
+
+// Initial titles are just the tool's name; they say nothing worth showing.
+static bool bareToolName(const QString &t) {
+    static const QSet<QString> names = {"bash", "read", "write", "edit", "multiedit", "patch", "grep", "glob", "list",
+                                        "ls", "webfetch", "fetch", "websearch", "task", "todowrite", "todoread"};
+    return names.contains(t.trimmed().toLower());
+}
+
+// Kinds that say what a tool does. Titles (agent-controlled) only name the tool when the
+// kind doesn't, so a command can't pass itself off as a Switchboard step by its wording.
+static bool concreteKind(const QString &kind) {
+    static const QSet<QString> kinds = {"read", "edit", "delete", "move", "search", "execute", "fetch"};
+    return kinds.contains(kind);
+}
+static bool switchboardTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
+static bool todoTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
+
+QString ChatModel::stage(const QString &kind, const QString &title) {
+    const QString t = title.trimmed();
+    if (switchboardTool(kind, t)) {
+        QString tool = t.mid(12);
+        for (int i = 0; i < tool.size(); ++i)
+            if (!(tool[i].isLower() || tool[i] == '_')) {
+                tool.truncate(i);
+                break;
+            }
+        if (tool == "spawn_agent") return tr("Starting a helper");
+        if (tool == "wait_for_messages") return tr("Waiting for helpers");
+        if (tool == "send_message") return tr("Messaging a helper");
+        if (tool == "team_status") return tr("Checking on helpers");
+        if (tool == "report") return tr("Reporting back");
+        if (tool == "ask_user") return tr("Asking you");
+        if (tool == "attach") return tr("Attaching a file");
+        if (tool == "push_branch") return tr("Pushing the branch");
+        if (tool == "open_pull_request") return tr("Opening a pull request");
+        if (tool.startsWith("memory_")) return tr("Using project memory");
+        if (tool.startsWith("artifact_")) return tr("Writing an artifact");
+        return tr("Working");
+    }
+    if (todoTool(kind, t))
+        return tr("Updating the plan");
+    if (kind == "read") return tr("Reading");
+    if (kind == "edit") return tr("Editing");
+    if (kind == "delete") return tr("Deleting");
+    if (kind == "move") return tr("Moving files");
+    if (kind == "search") return tr("Searching the code");
+    if (kind == "execute") return tr("Running");
+    if (kind == "fetch") return tr("Browsing the web");
+    if (kind == "think") return tr("Thinking");
+    return tr("Working");
+}
+
+QString ChatModel::subject(const QString &kind, const QString &title) {
+    const QString t = title.trimmed();
+    if (t.isEmpty() || bareToolName(t) || switchboardTool(kind, t) || todoTool(kind, t))
+        return {};
+    QString s = (kind == "read" || kind == "edit" || kind == "delete") && !t.contains(' ') ? baseName(t) : t.section('\n', 0, 0).simplified();
+    return s.size() > 90 ? s.left(90) + QStringLiteral("…") : s;
+}
+
+static QString category(const QString &kind) {
+    if (kind == "read" || kind == "search" || kind == "execute" || kind == "fetch" || kind == "edit")
+        return kind;
+    if (kind == "delete" || kind == "move")
+        return "edit";
+    return "other";
+}
+
+// Widens a work row's time span to include ts (0 = unknown).
+static void stamp(ChatModel::Item &w, qint64 ts) {
+    if (ts <= 0)
+        return;
+    if (w.meta.value("start").toLongLong() <= 0 || ts < w.meta.value("start").toLongLong())
+        w.meta["start"] = ts;
+    if (ts > w.meta.value("end").toLongLong())
+        w.meta["end"] = ts;
+}
+
+QList<QPair<QString, QString>> ChatModel::currentHelpers() const {
+    QList<QPair<QString, QString>> out;
+    for (int i = m_items.size() - 1; i >= 0 && m_items[i].kind != "user"; --i)
+        if (m_items[i].kind == "helper")
+            out.prepend({m_items[i].key, m_items[i].status});
+    return out;
+}
+
+int ChatModel::openWorkRow(qint64 ts, bool live) {
+    if (!m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done")
+        return m_items.size() - 1;
+    Item w;
+    w.kind = "work";
+    w.ts = ts;
+    w.meta = {{"start", ts}, {"end", ts}, {"steps", 0}}; // (ts may be 0: stamp() fills it in)
+    append(std::move(w), live);
+    return m_items.size() - 1;
+}
+
+// The run ended (the turn finished or a new one began): its row becomes a summary.
+void ChatModel::closeWork(bool live) {
+    if (m_items.isEmpty() || m_items.last().kind != "work" || m_items.last().status == "done")
+        return;
+    m_items.last().status = "done";
+    update(m_items.size() - 1, live);
+    if (live)
+        updateTail();
+}
+
+bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, bool live) {
+    if (type == "tool_progress" || type == "tool_call") {
+        const QString id = p.value("id").toString(), kind = p.value("kind").toString(), title = p.value("title").toString();
+        int row = find("tool", id);
+        if (row < 0) {
+            row = openWorkRow(ts, live);
+            Item &w = m_items[row];
+            if (!id.isEmpty()) {
+                w.aliases << "tool:" + id;
+                m_index.insert("tool:" + id, row);
+            }
+            const QString cat = category(kind);
+            w.meta[cat] = w.meta.value(cat).toInt() + 1;
+            w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+        }
+        Item &w = m_items[row];
+        if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
+            w.meta["stage"] = stage(kind, title);
+            w.meta["subject"] = subject(kind, title);
+            w.meta["thinking"] = false;
+        }
+        stamp(w, ts);
+        update(row, live);
+        return true;
+    }
+    // reasoning: only that it is thinking is shown, never the text
+    const QString alias = "reasoning:" + p.value("message_id").toString();
+    int row = m_index.value(alias, -1);
+    if (row < 0 || row != m_items.size() - 1 || m_items[row].status == "done") {
+        row = openWorkRow(ts, live);
+        Item &w = m_items[row];
+        if (!w.aliases.contains(alias))
+            w.aliases << alias;
+        m_index.insert(alias, row);
+    }
+    Item &w = m_items[row];
+    const bool thinking = type == "reasoning_delta";
+    if (!thinking || w.meta.value("start").toLongLong() <= 0)
+        stamp(w, ts);
+    if (w.meta.value("thinking").toBool() == thinking && thinking)
+        return true; // still thinking: nothing new to show
+    w.meta["thinking"] = thinking;
+    if (thinking) {
+        w.meta["stage"] = tr("Thinking");
+        w.meta["subject"] = QString();
+    }
+    update(row, live);
+    return true;
+}
+
 bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 id = e.value("id").toLongLong();
     if (id > 0) {
@@ -136,8 +324,19 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     }
     const QString type = e.value("type").toString();
     const QVariantMap p = e.value("payload").toMap();
-    const qint64 ts = e.value("ts").toLongLong();
+    qint64 ts = e.value("ts").toLongLong();
+    if (ts <= 0 && live) // streamed progress carries no time of its own
+        ts = QDateTime::currentMSecsSinceEpoch();
     auto text = [&](const char *k) { return p.value(k).toString(); };
+
+    if (m_tidy && (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning"))
+        // a live run is timed by this computer's clock alone, so the server's can't skew it
+        return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
+    if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
+        const bool open = m_tailWorking;
+        closeWork(live);
+        return open;
+    }
 
     if (type == "assistant_delta" || type == "reasoning_delta") {
         const QString kind = type == "assistant_delta" ? "assistant" : "reasoning";
@@ -211,15 +410,33 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("from") + QStringLiteral(" → ") + text("to");
         it.status = text("kind");
         it.meta = p;
-    } else if (type == "subagent_started") {
-        it.kind = "system";
-        it.title = tr("Started helper: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
-        it.detail = oneLine(text("task"), 160);
-        it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "subagent_started") { // a live card: the helper's state and progress
+        it.kind = "helper";
+        it.key = text("child");
+        it.title = text("title").isEmpty() ? text("role") : text("title");
+        it.detail = oneLine(text("task"), 400);
+        it.meta = {{"thread", text("child")}, {"role", text("role")}, {"model", text("model")}};
     } else if (type == "subagent_finished") {
+        const int row = find("helper", text("child"));
+        if (row >= 0) {
+            m_items[row].status = "reported";
+            update(row, live);
+            return true;
+        }
         it.kind = "system";
         it.title = tr("Helper reported back: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
         it.meta = {{"thread", text("child")}, {"icon", "done"}};
+    } else if (type == "chat_done") { // on the helper's card in its parent; a line in its own chat
+        const int row = find("helper", text("chat"));
+        if (row >= 0) {
+            m_items[row].status = "done";
+            update(row, live);
+            return true;
+        }
+        it.kind = "system";
+        it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
+                                        : tr("Marked done: the container and its files were freed");
+        it.meta = {{"icon", "done"}};
     } else if (type == "memory_write") {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));

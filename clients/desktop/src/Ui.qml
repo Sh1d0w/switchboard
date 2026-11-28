@@ -35,4 +35,12 @@ QtObject {
     readonly property int fast: 120
     readonly property int normal: 200
     readonly property int slow: 320
+
+    // Icons (names from src/icons) for what a tool call does and for an artifact's kind.
+    function toolIcon(kind) {
+        return ({ execute: "square-terminal", edit: "pencil", read: "file-text", search: "search", fetch: "globe", delete: "trash-2" })[kind] || "wrench"
+    }
+    function artifactIcon(kind) {
+        return ({ plan: "list-todo", markdown: "file-text", code: "file-code", html: "app-window", mermaid: "workflow" })[kind] || "file"
+    }
 }

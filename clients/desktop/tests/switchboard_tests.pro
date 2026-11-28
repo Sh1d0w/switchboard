@@ -1,9 +1,11 @@
-QT += core gui network qml quick quickcontrols2 testlib webenginequick
+QT += core gui network qml quick quickcontrols2 testlib webenginequick svg
 CONFIG += c++17 testcase
 TARGET = switchboard_tests
 TEMPLATE = app
 
 INCLUDEPATH += ../src
 
-HEADERS += ../src/backend.h ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
-SOURCES += switchboard_tests.cpp ../src/backend.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp
+HEADERS += ../src/iconprovider.h ../src/backend.h ../src/hostsetup.h ../src/chatmodel.h ../src/markdown.h ../src/netguard.h ../src/previewsandbox.h ../src/theme.h ../src/threadmodel.h
+SOURCES += switchboard_tests.cpp ../src/iconprovider.cpp ../src/backend.cpp ../src/hostsetup.cpp ../src/chatmodel.cpp ../src/markdown.cpp ../src/previewsandbox.cpp ../src/theme.cpp ../src/threadmodel.cpp
+
+RESOURCES += ../src/icons/icons.qrc
