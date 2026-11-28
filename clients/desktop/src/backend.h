@@ -76,6 +76,9 @@ public:
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
     Q_INVOKABLE void openBlob(const QString &sha, const QString &name);
+    // Downloads a blob to the local cache (token in a header) and calls back with its
+    // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
+    Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
     Q_INVOKABLE bool openLink(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
@@ -119,6 +122,7 @@ private:
     void loadArtifacts();
     void loadProject();
     bool readToken();
+    void cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done);
 
     QNetworkAccessManager m_net;
     QString m_base, m_tokenFile, m_token;

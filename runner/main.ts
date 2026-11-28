@@ -65,6 +65,7 @@ const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n…(${
 class Acp {
   proc!: ChildProcess;
   dead = false;
+  stopping = false; // an intentional stop is not reported as a crash
   exited!: Promise<void>;
   private nextId = 0;
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
@@ -145,6 +146,7 @@ class Acp {
 
   async stop() {
     if (this.dead) return;
+    this.stopping = true;
     this.proc.kill("SIGTERM");
     const timer = setTimeout(() => this.proc.kill("SIGKILL"), 5000);
     await this.exited;
@@ -251,13 +253,13 @@ let acp: Acp;
 let sessionId = "";
 let preface = "";
 
-async function startAgent(resumeId: string) {
+async function startAgent(resumeId: string, brief = "") {
   const a = new Acp();
   acp = a;
   a.onUpdate = onUpdate;
   a.start();
   void a.exited.then(() => {
-    if (acp === a) emit("runner", { state: "agent_exited" });
+    if (acp === a && !a.stopping) emit("runner", { state: "agent_exited" });
   });
   await acp.request("initialize", {
     protocolVersion: 1,
@@ -268,8 +270,11 @@ async function startAgent(resumeId: string) {
       replaying = true;
       await acp.request("session/load", { sessionId: resumeId, cwd: "/work", mcpServers: MCP });
       sessionId = resumeId;
+      emit("runner", { state: "resumed" });
     } catch {
       sessionId = "";
+      if (brief) preface = brief; // continue from the transcript summary instead of a blank slate
+      emit("runner", { state: "fresh_session" });
     } finally {
       replaying = false;
     }
@@ -352,7 +357,7 @@ async function main() {
   const problems = await prepareWorkspace();
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
   await runStartHook();
-  await startAgent(hello.session_id ?? "");
+  await startAgent(hello.session_id ?? "", hello.brief ?? "");
   for (;;) {
     let r;
     try {

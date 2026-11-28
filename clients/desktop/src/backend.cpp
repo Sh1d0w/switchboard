@@ -480,21 +480,23 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
 // which adds it as a header and only talks to the daemon.
 QString Backend::blobUrl(const QString &sha) const { return m_base + "/api/v1/blobs/" + sha; }
 
-// Opens a non-media attachment with the desktop's default app: download it with the
-// token in a header, save it to the cache, then open the local file.
-void Backend::openBlob(const QString &sha, const QString &name) {
+// Downloads a blob once into the cache (token in a header, never in a URL).
+void Backend::cacheBlob(const QString &sha, const QString &name, std::function<void(const QString &path)> done) {
     static const QRegularExpression unsafe("[^A-Za-z0-9._-]");
+    static const QRegularExpression hex("^[0-9a-f]{64}$");
+    if (!hex.match(sha).hasMatch())
+        return;
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/attachments";
     QDir().mkpath(dir);
     const QString path = dir + "/" + sha.left(12) + "-" + QString(name).replace(unsafe, "_").right(80);
     if (QFile::exists(path)) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        done(path);
         return;
     }
     QNetworkRequest req(QUrl(blobUrl(sha)));
     req.setRawHeader("Authorization", "Bearer " + token());
     QNetworkReply *reply = m_net.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, path] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             emit toast(tr("Couldn't download the file: %1").arg(reply->errorString()));
@@ -505,7 +507,20 @@ void Backend::openBlob(const QString &sha, const QString &name) {
             emit toast(tr("Couldn't save the file to %1").arg(path));
             return;
         }
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        done(path);
+    });
+}
+
+// Opens a non-media attachment with the desktop's default app, from the local cache.
+void Backend::openBlob(const QString &sha, const QString &name) {
+    cacheBlob(sha, name, [](const QString &path) { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); });
+}
+
+void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue &callback) {
+    QJSValue fn = callback;
+    cacheBlob(sha, name, [fn](const QString &path) mutable {
+        if (fn.isCallable())
+            fn.call({QUrl::fromLocalFile(path).toString()});
     });
 }
 

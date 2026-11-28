@@ -334,12 +334,17 @@ Item {
                 active: mime.startsWith("video/")
                 visible: active
                 sourceComponent: Rectangle {
+                    id: videoBox
+                    property string localUrl: ""
                     width: Math.min(560, msg.colW)
                     height: width * 9 / 16
                     radius: Ui.radius
                     color: "black"
                     clip: true
-                    MediaPlayer { id: player; source: url; videoOutput: vo; audioOutput: AudioOutput {} }
+                    // Qt Multimedia fetches outside QML's network guard, so play a local copy.
+                    Component.onCompleted: backend.fetchBlob(msg.meta.sha, msg.title, (u) => videoBox.localUrl = u)
+                    Spinner { anchors.centerIn: parent; running: videoBox.localUrl === ""; size: 18 }
+                    MediaPlayer { id: player; source: videoBox.localUrl; videoOutput: vo; audioOutput: AudioOutput {} }
                     VideoOutput { id: vo; anchors.fill: parent }
                     Rectangle {
                         anchors.centerIn: parent
