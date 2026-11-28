@@ -84,13 +84,17 @@ var allTools = []ToolDef{
 }
 
 func (e *Engine) depth(t *store.Thread) int {
+	const unknown = 1 << 20 // (deeper than any limit: such a helper never starts helpers)
 	d := 0
 	for cur := t; cur.ParentID != "" && d < 10; d++ {
 		p, err := e.st.Thread(cur.ParentID)
 		if err != nil {
-			break
+			return unknown // a parent gone missing: its depth can't be told
 		}
 		cur = p
+	}
+	if t.Kind == "sub" && d == 0 { // a helper without a parent
+		return unknown
 	}
 	return d
 }
