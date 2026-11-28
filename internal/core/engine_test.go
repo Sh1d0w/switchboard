@@ -114,3 +114,26 @@ func TestTitles(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryEditAndDelete(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryWrite(p.ID, "", "notes/style.md", "tabs\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryDelete(p.ID, "/MEMORY.md"); err == nil {
+		t.Error("the index must not be deletable")
+	}
+	if err := e.MemoryDelete(p.ID, "notes/../notes/style.md"); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := e.MemoryList(p.ID); len(files) != 1 || files[0] != "MEMORY.md" {
+		t.Errorf("left: %v", files)
+	}
+	if err := e.MemoryDelete(p.ID, "notes/style.md"); err != store.ErrNotFound {
+		t.Errorf("second delete: %v", err)
+	}
+}
