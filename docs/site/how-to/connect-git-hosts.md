@@ -13,7 +13,7 @@ lets Switchboard push agents' branches and open pull requests or merge requests 
 Credentials stay on the control plane. Agents never see them: their containers get only the
 repository files, and their branches are pushed by Switchboard.
 
-![Settings → Git connections](../assets/settings-connections.png)
+![Settings → Connections](../assets/settings-connections.png)
 
 <!-- source: clients/desktop/src/GitConnections.qml; internal/core/connections.go -->
 
@@ -30,7 +30,7 @@ asking only for:
 
 <!-- source: internal/core/connections.go:150-160 -->
 
-1. **Settings → Git connections → GitHub → Create app on GitHub.** Your browser opens GitHub
+1. **Settings → Connections → GitHub → Create app on GitHub.** Your browser opens GitHub
    with a ready-made app; confirm its name.
 2. GitHub asks **where to install it**: all repositories or only some.
 3. Come back to Switchboard: the steps tick over to **Ready** by themselves.
@@ -47,7 +47,7 @@ to the installation on GitHub show up without reconnecting.
 
 ## GitLab: a personal access token
 
-1. **Settings → Git connections → GitLab**, then **gitlab.com** or **Self-hosted** with its
+1. **Settings → Connections → GitLab**, then **gitlab.com** or **Self-hosted** with its
    URL (must be `https://`) → **Continue**.
 2. **Open GitLab token page.** The token's name (`Switchboard`) and scopes are pre-filled:
    `api`, `read_repository`, `write_repository`. Create it and copy it.
@@ -92,7 +92,7 @@ connection, the server clones with its own user's SSH setup.
 
 ## Remove a connection
 
-Remove it in **Settings → Git connections**, or `DELETE /api/v1/connections/{id}`. For
+Remove it in **Settings → Connections**, or `DELETE /api/v1/connections/{id}`. For
 GitHub, also uninstall or delete the app on GitHub if you no longer want it there.
 
 Next: [push and open pull requests](push-and-prs.md).

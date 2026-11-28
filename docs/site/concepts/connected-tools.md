@@ -13,7 +13,7 @@ MCP server** (MCP is the Model Context Protocol, a standard way to offer tools t
 You add a server once, sign in to it once, and then pick, per project, which of its tools the
 project's agents may use.
 
-![Settings → Git connections → Connected tools: Jira connected, Linear waiting for a new sign-in, a server that can't be reached](../assets/connected-tools-settings.png)
+![Settings → Connections → Connected tools: Jira connected, Linear waiting for a new sign-in, a server that can't be reached](../assets/connected-tools-settings.png)
 
 To set one up, see [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
 

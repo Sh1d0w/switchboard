@@ -22,7 +22,7 @@ secrets you give them.
 ### Can agents use Jira, Linear or GitHub issues?
 
 Yes, through [connected tools](concepts/connected-tools.md): add the service's MCP server in
-**Settings → Git connections → Connected tools**, sign in once, then switch it on in each
+**Settings → Connections → Connected tools**, sign in once, then switch it on in each
 project that should use it. Tools that only read run on their own; tools that create or
 change things wait for your approval, unless you allow them. See
 [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).

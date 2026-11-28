@@ -94,6 +94,7 @@ ColumnLayout {
                     required property var modelData
                     required property int index
                     readonly property var lk: mc.look(modelData)
+                    property bool replacing: false // a new key for a key server
                     Layout.fillWidth: true
                     implicitHeight: rowCol.implicitHeight + 22
                     color: rh.hovered ? Qt.rgba(Ui.surface.r, Ui.surface.g, Ui.surface.b, 0.7) : "transparent"
@@ -148,6 +149,12 @@ ColumnLayout {
                                     onClicked: mc.refreshTools(row.modelData)
                                 }
                                 PrimaryButton {
+                                    visible: row.modelData.auth === "header" && row.modelData.status !== "connected" && !row.replacing
+                                    text: qsTr("Replace key")
+                                    icon: "key-round"
+                                    onClicked: row.replacing = true
+                                }
+                                PrimaryButton {
                                     visible: row.modelData.auth === "oauth" && row.modelData.status !== "connected"
                                     text: row.modelData.status === "needs_auth" ? qsTr("Sign in again") : qsTr("Sign in")
                                     icon: "log-in"
@@ -165,6 +172,37 @@ ColumnLayout {
                                     confirmText: qsTr("Click again to remove")
                                     onConfirmed: mc.remove(row.modelData)
                                 }
+                            }
+                            RowLayout { // the new key (write-only: the old one is never shown)
+                                visible: row.replacing
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Field {
+                                    id: newKey
+                                    Layout.fillWidth: true
+                                    echoMode: TextInput.Password
+                                    placeholderText: row.modelData.scheme === "basic" ? qsTr("user:token") : qsTr("The new key or token")
+                                    onAccepted: if (text !== "") saveKey.clicked()
+                                }
+                                PrimaryButton {
+                                    id: saveKey
+                                    text: qsTr("Save")
+                                    enabled: newKey.text !== "" && mc.busyId !== row.modelData.id
+                                    busy: mc.busyId === row.modelData.id
+                                    onClicked: {
+                                        mc.busyId = row.modelData.id
+                                        mc.err = ""
+                                        backend.request("PATCH", "/mcp/servers/" + row.modelData.id,
+                                                        { header: { name: row.modelData.header || "Authorization", scheme: row.modelData.scheme || "bearer", value: newKey.text } }, (e, r) => {
+                                            mc.busyId = ""
+                                            if (e) { mc.err = e; return }
+                                            newKey.text = ""
+                                            row.replacing = false
+                                            backend.loadMcpServers()
+                                        })
+                                    }
+                                }
+                                PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; onClicked: { newKey.text = ""; row.replacing = false } }
                             }
                         }
                     }

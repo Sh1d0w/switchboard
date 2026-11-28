@@ -125,7 +125,7 @@ make status                                # running? which chat containers are 
 
 - **`the GitLab address must start with https://`**: GitLab connections need HTTPS.
 
-- **`This repository is outside the allowed folders / hosts: add it in Settings or change it`**: The repository is a local path outside every local repository folder, or an address on a host that isn't public (a private, loopback or tailnet address, or a name such as `git.local`). If it's yours, add its folder or host in **Settings → Git connections → Repositories**; otherwise change the address in project settings. A project saved before the policy shows this on the repository's row, and its chats don't start until it passes. See [Repository addresses](how-to/secrets-and-network.md#repository-addresses).
+- **`This repository is outside the allowed folders / hosts: add it in Settings or change it`**: The repository is a local path outside every local repository folder, or an address on a host that isn't public (a private, loopback or tailnet address, or a name such as `git.local`). If it's yours, add its folder or host in **Settings → Connections → Repositories**; otherwise change the address in project settings. A project saved before the policy shows this on the repository's row, and its chats don't start until it passes. See [Repository addresses](how-to/secrets-and-network.md#repository-addresses).
 
 - **`http:// isn't allowed`, `git:// isn't allowed` or `a relative path`**: Use the `https://` address, or the full path starting with `/` (not `~`).
 
@@ -169,7 +169,7 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 
 - **`that doesn't look like the address the browser ended on (it has ?code=… in it)`**: Paste the whole address from the browser's address bar after you approved, not the sign-in page's address.
 
-- **Key refused**, or **`the server refused the key: check it and try again`**: The key or token is wrong, expired or lacks access, or it's sent the wrong way (check **Sent as** and **Header**; some services want the raw value, not "Bearer"). Remove the server and add it again with a good key.
+- **Key refused**, or **`the server refused the key: check it and try again`**: The key or token is wrong, expired or lacks access, or it's sent the wrong way (check **Sent as** and **Header**; some services want the raw value, not "Bearer"). In Settings → Connections, **Replace key** on its row takes a new one (the old one is never shown).
 
 - **"Needs more access: …" on the row, or an agent says the sign-in "doesn't allow this (it needs the scope …)"**: The service refused a call because your sign-in lacks that permission. Sign in again and grant it (on Atlassian, the `v2` endpoint asks for more scopes), or use a token with more access.
 

@@ -1380,7 +1380,7 @@ private slots:
         QTest::qWait(50);
         const QString t = h.texts();
         for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Sign in again", "The sign-in expired or was revoked",
-                                 "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Add a tool server", "mcp.linear.app"})
+                                 "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Replace key", "Add a tool server", "mcp.linear.app"})
             QVERIFY2(t.contains(want), want);
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-settings");

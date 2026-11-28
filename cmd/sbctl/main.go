@@ -885,11 +885,24 @@ func render(e event, live bool) {
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
 		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":
+		outcome := ""
+		if o, _ := p["outcome"].(string); o != "" && o != "declined" { // (a connected tool's call: how it ended)
+			outcome = " · " + visible(o)
+		}
 		if p["approved"] == true {
-			fmt.Printf("%s   %s✓ approved%s\n", who, green, reset)
+			fmt.Printf("%s   %s✓ approved%s%s\n", who, green, outcome, reset)
 		} else {
 			fmt.Printf("%s   %s✗ declined%s\n", who, red, reset)
 		}
+	case "mcp_call": // a connected tool's call: no arguments, no result
+		line := fmt.Sprintf("%s · %s · %v ms", visible(s("server_name")), visible(s("tool")), p["ms"])
+		if o := s("outcome"); o != "ok" {
+			line += " · " + visible(o)
+		}
+		if s("policy") == "automation" {
+			line += " · ran without asking: this automation may"
+		}
+		fmt.Printf("%s   %s⌁ %s%s\n", who, dim, line, reset)
 	case "pushed":
 		fmt.Printf("%s   %s⇡ pushed %s to %s %s%s\n", who, green, s("branch"), s("repo"), s("url"), reset)
 	case "pull_request":

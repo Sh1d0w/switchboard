@@ -75,7 +75,7 @@ tags: [reference, glossary]
 - **Machine token**: The `sbm_…` token a pool machine uses on `/machine/v1/`.
 
 - **MCP server**: A server that offers tools to AI agents over the Model Context Protocol. In
-  Switchboard, "MCP server" means a **remote** one you add in Settings → Git connections →
+  Switchboard, "MCP server" means a **remote** one you add in Settings → Connections →
   Connected tools; the control plane is its client and keeps the sign-in. (Each agent also
   reaches Switchboard's own tools through a local MCP server called `switchboard`.)
 
