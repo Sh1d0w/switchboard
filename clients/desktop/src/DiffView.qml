@@ -45,19 +45,25 @@ FocusScope {
     readonly property int lineH: Math.ceil(tm.height) + 4
 
     // ---- review threads on this file ----
-    readonly property var fileComments: (Review.rev, Review.forFile(repo, path))
-    // anchored: row -> [comments]; the rest (outdated, or lines this diff doesn't show) go last
-    readonly property var placed: {
+    readonly property var fileComments: Review.forFile(repo, path)
+    // Where the threads go, by comment id: row -> [ids]; the rest (outdated, or lines this diff
+    // doesn't show) go last. Reassigned only when a thread moves, appears or goes, so a reply
+    // or a state change updates the threads in place (each looks its comment up by id) and a
+    // box being typed in keeps its focus.
+    property var placed: ({ byRow: {}, rest: [] })
+    property string placedKey: ""
+    function place() {
         const byRow = {}, rest = []
-        const _ = dm.rows // (re-placed when the diff changes)
         for (const c of fileComments) {
             const row = c.outdated ? -1 : dm.rowFor(c.side, c.line_end)
-            if (row < 0) { rest.push(c); continue }
+            if (row < 0) { rest.push(c.id); continue }
             if (!byRow[row]) byRow[row] = []
-            byRow[row].push(c)
+            byRow[row].push(c.id)
         }
-        return { byRow: byRow, rest: rest }
+        const key = JSON.stringify([byRow, rest])
+        if (key !== placedKey) { placedKey = key; placed = { byRow: byRow, rest: rest } }
     }
+    onFileCommentsChanged: place()
     readonly property var composer: Review.composer && Review.composer.repo === repo && Review.composer.path === path ? Review.composer : null
     readonly property int composerRow: composer ? (dm.rows, dm.rowFor(composer.side, composer.line_end)) : -1
     // the box closed (added, sent or cancelled): the keys go back to the diff, on its line
@@ -147,21 +153,29 @@ FocusScope {
     Connections {
         target: dm
         function onAboutToReset() { dv.restoring = true; dv.gutterRow = -1; dv.codeRow = -1; dv.clearSelection() }
-        function onRowsChanged() { Qt.callLater(dv.restoreScroll) }
+        function onRowsChanged() { dv.placedKey = ""; dv.place(); Qt.callLater(dv.restoreScroll) }
     }
     function saveScroll() {
         if (restoring || !path || rows.length === 0) return
         const i = list.indexAt(10, list.contentY + 1)
         if (i < 0) return
         const it = list.itemAtIndex(i)
-        Review.scroll[fileKey] = { old: rows[i].old, new: rows[i].new, offset: it ? list.contentY - it.y : 0 }
+        Review.scroll[fileKey] = { old: rows[i].old, new: rows[i].new, text: rows[i].text, offset: it ? list.contentY - it.y : 0 }
     }
     function restoreScroll() {
         const s = Review.scroll[fileKey]
         cursor = -1
         if (s) {
-            let i = s.new > 0 ? dm.rowFor("new", s.new) : -1
-            if (i < 0 && s.old > 0) i = dm.rowFor("old", s.old)
+            // the same code nearest where it was (lines above it may have come or gone), else
+            // the same line number
+            let i = -1, best = 1e9
+            const at = s.new > 0 ? dm.rowFor("new", s.new) : dm.rowFor("old", s.old)
+            for (let k = 0; k < rows.length; ++k) {
+                if (rows[k].text !== s.text) continue
+                const d = Math.abs(k - (at >= 0 ? at : k))
+                if (d < best) { best = d; i = k }
+            }
+            if (i < 0) i = at
             if (i >= 0) {
                 list.positionViewAtIndex(i, ListView.Beginning)
                 list.contentY += s.offset
@@ -332,7 +346,7 @@ FocusScope {
                 ReviewThread {
                     required property var modelData
                     width: rowItem.width
-                    comment: modelData
+                    commentId: modelData
                 }
             }
             Loader { // the comment box, under the range's last line

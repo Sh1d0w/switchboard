@@ -36,7 +36,15 @@ Item {
     // a gentle drop-in
     opacity: 0
     transform: Translate { id: drop; y: -6 }
-    Component.onCompleted: { appear.start(); area.forceActiveFocus(); area.cursorPosition = area.text.length }
+    // focus only when the box opens, not when the diff rebuilds it (a reload, scrolling back)
+    Component.onCompleted: {
+        appear.start()
+        if (composer && composer.fresh) {
+            composer.fresh = false
+            area.forceActiveFocus()
+            area.cursorPosition = area.text.length
+        }
+    }
     ParallelAnimation {
         id: appear
         NumberAnimation { target: box; property: "opacity"; to: 1; duration: Ui.normal; easing.type: Easing.OutCubic }

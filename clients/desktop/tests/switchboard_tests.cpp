@@ -22,6 +22,7 @@
 #include <QSignalSpy>
 #include <QJSValue>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -402,6 +403,102 @@ private slots:
         QCOMPARE(composer().value("line_start").toInt(), 1);
         QCOMPARE(composer().value("line_end").toInt(), 2);
         QCOMPARE(composer().value("snippet").toString(), QString("one\ntwo"));
+    }
+
+    // A thread's reply box: clicked open, typed into, and it keeps focus and text while the
+    // comments reload (the agent replies elsewhere, a comment is resolved).
+    void reviewThreadReplyKeepsFocusAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) {
+            QQmlExpression e(qmlContext(dv), dv, code);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << e.error().toString();
+            return v;
+        };
+        const QString comments = R"([
+            {"id":"rc_1","repo":"app","path":"a.go","side":"new","line_start":1,"line_end":1,"state":"open","outdated":false,"body":"Why?","snippet":"one","commit":"c","created":1,"replies":[]},
+            {"id":"rc_2","repo":"app","path":"a.go","side":"new","line_start":2,"line_end":2,"state":"open","outdated":false,"body":"And this?","snippet":"two","commit":"c","created":1,"replies":[]}])";
+        js("Review.comments = " + comments);
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -0,0 +1,3 @@\n+one\n+two\n+three"}});
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *it) -> QQuickItem * {
+            if (it->isVisible() && it->property("text").toString() == "Reply… (goes to the agent)")
+                return it;
+            for (auto *k : it->childItems())
+                if (auto *f = find(k))
+                    return f;
+            return nullptr;
+        };
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = find(view.contentItem())) != nullptr);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, field->mapToScene(QPointF(field->width() / 2, field->height() / 2)).toPoint());
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        auto type = [&](const char *s) { for (; *s; ++s) QTest::keyClick(&view, *s); };
+        type("first ");
+        // the comments reload: the agent answered the other one, and this one's state changed
+        js(QString(comments).replace(R"("replies":[]}])", R"("replies":[{"id":"rr_1","author":"agent","body":"ok","created":2}]}])")
+               .replace(R"("state":"open")", R"("state":"replied")").prepend("Review.comments = "));
+        QTest::qWait(50);
+        type("second");
+        QCOMPARE(js("Review.note('reply:rc_1') || Review.note('reply:rc_2')").toString(), QString("first second"));
+        QVERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+    }
+
+    // A reload (the branch moved) keeps the diff at the same line of code, not the same pixels.
+    void diffViewKeepsItsLineAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) { return QQmlExpression(qmlContext(dv), dv, code).evaluate(); };
+        auto patch = [](int extra) {
+            QString p = QString("@@ -0,0 +1,%1 @@\n").arg(200 + extra);
+            for (int i = 0; i < extra; ++i)
+                p += QString("+inserted %1\n").arg(i);
+            for (int i = 1; i <= 200; ++i)
+                p += QString("+line %1\n").arg(i);
+            return p;
+        };
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(0)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 201);
+        QTest::qWait(50); // (the load's own positioning first)
+        js("list.positionViewAtIndex(120, ListView.Beginning)"); // "line 120" at the top
+        QTest::qWait(100);
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(5)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 206);
+        QTest::qWait(100);
+        QCOMPARE(js("rows[list.indexAt(10, list.contentY + 1)].text").toString(), QString("line 120"));
     }
 
     void toolProgressUpdatesInPlace() {
