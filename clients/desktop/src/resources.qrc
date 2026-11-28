@@ -9,12 +9,17 @@
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>
+        <file>SkillsEditor.qml</file>
+        <file>SkillPicker.qml</file>
+        <file>SkillChip.qml</file>
+        <file>SkillApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
+        <file>ArtifactsBrowser.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>

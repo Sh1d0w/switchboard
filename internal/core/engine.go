@@ -58,6 +58,9 @@ type Engine struct {
 
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
 	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
+	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
+	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
+	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {

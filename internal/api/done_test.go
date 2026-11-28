@@ -74,6 +74,12 @@ func TestArchiveDeleteAndRetentionRoutes(t *testing.T) {
 	if code, _ := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/archive/delete", "", `{}`); code != 400 {
 		t.Errorf("no ids nor age: %d", code)
 	}
+	if code, _ := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/archive/delete", "", `{"older_than_days":40000}`); code != 400 {
+		t.Errorf("an age past the cap: %d", code)
+	}
+	if code, out := do(t, h, "DELETE", "/api/v1/threads/"+main.ID, "", ""); code != 400 || out["error"] == nil {
+		t.Errorf("deleting the main chat on its own: %d %v", code, out)
+	}
 	code, out := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/archive/delete", "", `{"ids":["`+old.ID+`","`+main.ID+`"]}`)
 	if code != 200 || len(out["deleted"].([]any)) != 1 || len(out["skipped"].([]any)) != 1 {
 		t.Fatalf("delete: %d %v", code, out)
