@@ -171,7 +171,11 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 	if !branchNameRe.MatchString(branch) || strings.Contains(branch, "..") {
 		return "", fmt.Errorf("invalid branch %q", branch)
 	}
-	if err := e.ensureUpstream(ctx, p, r); err != nil {
+	l := e.lock("upstream:" + e.upstreamPath(p.ID, r.Name)) // (as refreshUpstream, which may clone it too)
+	l.Lock()
+	err := e.ensureUpstream(ctx, p, r)
+	l.Unlock()
+	if err != nil {
 		return "", err
 	}
 	stage, err := e.ensureStage(p, r)
