@@ -14,8 +14,10 @@ Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
 Requirements: Go 1.24+, Docker (with buildx), and an OpenAI-compatible model endpoint.
 
 ```sh
-go build -o bin/ ./cmd/...
-./bin/switchboardd            # control plane + machine daemon on 127.0.0.1:7777
+make start      # build and start switchboardd in the background (127.0.0.1:7777)
+make app        # run the desktop app
+make stop       # stop the daemon (chat containers keep running and reconnect)
+make help       # everything else: restart, status, logs, test, smoke, install-app
 ```
 
 The first start builds the base image (about a minute). Then, from another terminal:

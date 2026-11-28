@@ -25,8 +25,10 @@ step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 
 cleanup() {
   [ -n "${DPID:-}" ] && kill "$DPID" 2>/dev/null
-  docker ps -aq --filter label=switchboard=1 --filter "label=switchboard.project=${PROJ:-none}" | xargs -r docker rm -f >/dev/null 2>&1
-  [ -n "${PROJ:-}" ] && docker images -q "switchboard/p-$PROJ" | xargs -r docker rmi -f >/dev/null 2>&1
+  for p in ${PROJ:-} ${PP:-}; do # every project this run created
+    docker ps -aq --filter label=switchboard=1 --filter "label=switchboard.project=$p" | xargs -r docker rm -f >/dev/null 2>&1
+    docker images -q "switchboard/p-$p" | xargs -r docker rmi -f >/dev/null 2>&1
+  done
   rm -rf "$RUN"
   echo "logs and data kept in $WORK"
 }
