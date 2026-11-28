@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 
 // A compact pill: model names, capability flags, presets.
 Rectangle {
@@ -7,6 +8,7 @@ Rectangle {
     property color tint: Ui.muted
     property bool filled: false
     property bool clickable: false
+    property string tip: ""
     signal clicked()
     implicitWidth: label.implicitWidth + 14
     implicitHeight: 20
@@ -24,4 +26,7 @@ Rectangle {
     }
     HoverHandler { id: hover; cursorShape: chip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor }
     TapHandler { enabled: chip.clickable; onTapped: chip.clicked() }
+    ToolTip.visible: hover.hovered && tip !== ""
+    ToolTip.text: tip
+    ToolTip.delay: 300
 }
