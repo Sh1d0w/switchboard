@@ -3,16 +3,11 @@ title: Skills
 description: Ready-made instructions for a kind of task, used by any agent of a project and run by you with /name.
 sidebar_position: 6
 tags: [concepts, skills, agents]
-status: draft
 ---
 
 # Skills
 
-> **Coming soon.** Skills are in review on branch `worktree-agent-a8eac066b0603f24e`
-> (commit `ac4c01d`) and not merged yet. This page is written from that branch; re-check it
-> when it merges.
-
-<!-- source: worktree-agent-a8eac066b0603f24e@ac4c01d: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -40,7 +35,7 @@ or suppress findings. Then run `make test` and report what you changed.
 | `arguments` | Optional one-line hint of what may follow `/name`, at most 100 characters. |
 | instructions | At most 32 KB. |
 
-<!-- source: worktree-agent-a8eac066b0603f24e:internal/core/skills.go:34-72 -->
+<!-- source: internal/core/skills.go:34-72 -->
 
 ## System skills and project skills
 
@@ -106,10 +101,12 @@ sbctl skill save <project-id> lint lint.md
 sbctl skill rm <project-id> lint
 ```
 
-Over the API: `GET /api/v1/projects/{id}/skills`, `GET`/`PUT`/`DELETE
-/api/v1/projects/{id}/skills/{name}`.
+`sbctl watch` shows a skill an agent wants to save, with the command to approve it.
 
-<!-- source: worktree-agent-a8eac066b0603f24e:internal/api/skills.go:17-75; cmd/sbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml -->
+Over the API: `GET /api/v1/projects/{id}/skills`, `GET`/`PUT`/`DELETE
+/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
+
+<!-- source: internal/api/skills.go:17-75; cmd/sbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/sbctl/main.go:61-63,258-298,697-752 -->
 
 ## Safety
 
@@ -119,8 +116,10 @@ Over the API: `GET /api/v1/projects/{id}/skills`, `GET`/`PUT`/`DELETE
   control or invisible characters.
 - Saving a skill that contains the value of one of the project's secrets is refused (a
   best-effort check).
-- OpenCode's own skill and config discovery is switched off for files an agent can write
-  (`SKILL.md` files, `opencode.json`, `.opencode/` in the workspace or home), so a planted
-  file can't act as a skill or change the agent's permissions.
+- OpenCode's own skill tool is denied, and every place OpenCode would read configuration,
+  commands, plugins, skills or instructions from (`/work/opencode.json`, `/work/.opencode`,
+  `/work/AGENTS.md`, `~/.opencode`, `~/.claude/skills`, `~/.agents/skills` and more) is
+  covered by a read-only stand-in in every container. So a file an agent plants can't act as
+  a skill, re-enable a tool or turn ask mode off. Repository names can't start with a dot.
 
-<!-- source: worktree-agent-a8eac066b0603f24e:internal/core/skills.go:20-37; docs/STATUS.md "Skills" (Security, OpenCode's own configuration) -->
+<!-- source: internal/core/skills.go:20-37; internal/core/shadow.go; docs/STATUS.md "Skills" -->

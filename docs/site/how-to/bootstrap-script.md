@@ -116,10 +116,9 @@ activation in the hook), see the Unity recipe in `docs/recipes/unity.md`.
 
 ## Let an agent write it: `/bootstrap`
 
-> **Coming soon.** The `bootstrap` skill is in review on branch
-> `worktree-agent-a8eac066b0603f24e` (commit `ac4c01d`). See [Skills](../concepts/skills.md).
+> The `bootstrap` skill ships with Switchboard. See [Skills](../concepts/skills.md).
 
-<!-- source: worktree-agent-a8eac066b0603f24e:internal/core/skills/bootstrap.md; docs/STATUS.md (branch) "Skills" -->
+<!-- source: internal/core/skills/bootstrap.md; clients/desktop/src/ProjectDialog.qml:185-195; docs/STATUS.md "Skills" -->
 
 Send `/bootstrap` in the project's chat, optionally with notes (`/bootstrap only the api repo`
 or `/bootstrap tests need Postgres 16`), or press **Ask the agent** next to the bootstrap

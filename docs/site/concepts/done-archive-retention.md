@@ -91,14 +91,14 @@ Done is **refused** (HTTP 409, with the reason and a list of unsaved files) when
 - a helper in the tree is still working (stop it or wait), or
 - a workspace holds unsaved work, or can't be checked.
 
-The app then shows what's unsaved: ask the helper to commit it, or press **Discard and mark
-done** and confirm (`?discard=1`). A chat in the middle of a turn is freed once the turn ends
+The app then shows what's unsaved, with **Keep it** (nothing changes; ask the helper to
+commit it) or **Discard and mark done**, which asks you to confirm (`?discard=1`). A chat in the middle of a turn is freed once the turn ends
 and its branch is published.
 
 The project's main chat can't be marked done: it runs the project. Mark its helpers done
 instead.
 
-<!-- source: internal/core/done.go:37-46,167-265,383-411; internal/api/api.go:520-532; clients/desktop/src/ChatPane.qml:28-40,130-140,205-220; clients/desktop/src/MessageDelegate.qml:530-545 -->
+<!-- source: internal/core/done.go (ErrMainChat, DoneRefusal, MarkDone, markDoneTool); internal/api/api.go:520-532; clients/desktop/src/ChatPane.qml:28-40,130-140,205-220; clients/desktop/src/MessageDelegate.qml:530-545 -->
 
 ```mermaid
 sequenceDiagram
@@ -128,17 +128,21 @@ Deleting removes a chat **and its helpers** with everything they made: container
 and home wherever they ran, their branches, transcripts, the artifacts they made, and the
 attachments and images nothing else refers to.
 
-- **One chat:** its trash button in the sidebar (click again to confirm), `sbctl rm <chat>`,
-  or `DELETE /api/v1/threads/{id}`.
-- **Archived chats in bulk:** hover **Archived · N** → **Delete archived chats…**: all of
-  them, or those archived for a while. API:
+- **One chat:** hover it in the sidebar and press the trash button, then click again to
+  confirm (a second click within half a second is ignored, so a double click can't delete).
+  Or `sbctl rm <chat>`, or `DELETE /api/v1/threads/{id}`. Any chat but the project's main
+  chat, which goes only with its project.
+- **Archived chats in bulk:** hover **Archived · N** → **Delete archived chats…**: those
+  archived more than 90 days ago (the default), 30 or 7 days ago, or all of them. API:
   `POST /api/v1/projects/{id}/archive/delete` with `{"ids": [...]}` or
-  `{"older_than_days": N}`. Each chat is looked at once more just before it goes.
+  `{"older_than_days": N}`. Each chat is looked at once more just before it goes; a tree
+  with a member that isn't archived any more (a helper brought back) is skipped, and the
+  apps hear what was deleted and skipped (`archive_deleted`).
 - **A project:** **Project settings → Delete project**, or `sbctl project rm <id>`: all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
 
-<!-- source: internal/core/cleanup.go:182-345; internal/core/retention.go:20-123; internal/api/api.go:162-175,482-505; clients/desktop/src/Sidebar.qml -->
+<!-- source: internal/core/cleanup.go (DeleteChat, ErrDeleteMain, deleteTree, deleteLocked, DeleteProject); internal/core/retention.go (PlanArchiveDelete, DeleteArchived); internal/api/api.go:162-175,482-505; clients/desktop/src/Sidebar.qml:340-370,420-460 -->
 
 ## Retention
 
@@ -150,13 +154,16 @@ only when:
 
 - its workspace was checked and freed (one not checked yet waits for the next sweep);
 - it isn't the main chat, isn't active, and isn't working;
-- all its helpers may go too.
+- all its helpers may go too;
+- none of them holds committed work that isn't yet in the project base `sb/main`, its
+  parent's branch or upstream.
 
-A chat whose workspace holds unsaved work is **never** deleted by retention; it says so once.
+Retention **never** deletes a chat holding unsaved work or unaccepted commits; it says so
+once in the chat (and its parent's). Your own delete doesn't ask: you decide.
 
 API: `GET/PUT /api/v1/settings/retention` with `{"days": N}` (0 = never).
 
-<!-- source: internal/core/retention.go:125-229; internal/api/api.go:507-519; clients/desktop/src/Settings.qml:520-560 -->
+<!-- source: internal/core/retention.go (applyRetention, holdsUnaccepted, retentionNotice); internal/api/api.go:507-519; clients/desktop/src/Settings.qml:520-560 -->
 
 ## Machines catch up
 
