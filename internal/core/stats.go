@@ -28,12 +28,15 @@ type decode struct {
 	secs   float64
 }
 
-// Steps that wrote less, or for less time, say more about overhead than decode speed.
+// Steps that wrote less, or for less time, say more about overhead than decode speed;
+// more tokens an event than decodeMaxPerEvent means tokens that weren't streamed as made
+// (a buffered flush, reasoning the vendor counts but leaves out).
 const (
-	decodeMinTokens = 20
-	decodeMinTime   = 100 * time.Millisecond
-	decodeWindow    = 2000 // tokens: the recent steps the speed is averaged over
-	decodeSteps     = 16
+	decodeMinTokens   = 20
+	decodeMinTime     = 100 * time.Millisecond
+	decodeMaxPerEvent = 20
+	decodeWindow      = 2000 // tokens: the recent steps the speed is averaged over
+	decodeSteps       = 16
 )
 
 // decodeSpeed adds a step to the recent ones and returns them with their speed: output
@@ -43,10 +46,14 @@ const (
 // measure leaves the speed as it was.
 func decodeSpeed(recent []decode, u tokenUsage, tm timing) ([]decode, float64) {
 	n := u.output // the vendor's count, reasoning included
-	if n == 0 {
+	if !tm.reasoning {
+		n -= u.reasoning // reasoning it counted but didn't stream (OpenAI's, Google's hidden thinking)
+	}
+	if u.output == 0 {
 		n = tm.chunks // no usage reported: about a token per event on compatible servers
 	}
-	if span := tm.last.Sub(tm.first); !tm.first.IsZero() && n >= decodeMinTokens && span >= decodeMinTime {
+	span := tm.last.Sub(tm.first)
+	if !tm.first.IsZero() && n >= decodeMinTokens && span >= decodeMinTime && n <= tm.chunks*decodeMaxPerEvent {
 		recent = append(slices.Clip(recent[max(0, len(recent)-decodeSteps+1):]), decode{n, span.Seconds()})
 	}
 	var tokens int64

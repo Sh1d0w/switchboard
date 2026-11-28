@@ -140,28 +140,99 @@ func TestChatSpeedSkipsUnmeasurableSteps(t *testing.T) {
 	}
 }
 
-// Each vendor's stream: its output events are timed, the rest aren't.
-func TestHasOutput(t *testing.T) {
-	for data, want := range map[string]bool{
-		`{"choices":[{"delta":{"role":"assistant","content":""}}]}`:                         false,
-		`{"choices":[{"delta":{"content":"hi"}}]}`:                                          true,
-		`{"choices":[{"delta":{"reasoning_content":"hm"}}]}`:                                true,
-		`{"choices":[{"delta":{"reasoning":"hm"}}]}`:                                        true,
-		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}`: true,
-		`{"choices":[],"usage":{"completion_tokens":5}}`:                                    false,
-		`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`:                   false,
-		`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}`:  true,
-		`{"type":"response.created","response":{}}`:                                         false,
-		`{"type":"response.reasoning_summary_text.delta","delta":"hm"}`:                     true,
-		`{"type":"response.output_text.delta","delta":"hi"}`:                                true,
-		`{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`:                            true,
+// Reasoning a vendor counts in its usage but doesn't stream isn't decoded in the time the
+// stream shows: it's left out, or, when the usage doesn't say how much it was, the step is.
+func TestChatSpeedHiddenReasoning(t *testing.T) {
+	// 60 visible tokens streamed over 295 ms after the hidden ones: about 200 tok/s
+	visible := func(gen int, event func(i int) string, usage string) []fakeEvent {
+		evs := []fakeEvent{}
+		for i := range gen {
+			evs = append(evs, fakeEvent{3*time.Second + 295*time.Millisecond*time.Duration(i)/time.Duration(gen-1), event(i)})
+		}
+		return append(evs, fakeEvent{3295 * time.Millisecond, usage})
+	}
+	for name, c := range map[string]struct {
+		evs  []fakeEvent
+		want float64 // 0: the step isn't measured
+	}{
+		"OpenAI chat completions": {visible(60, func(int) string { return `{"choices":[{"delta":{"content":"tok"}}]}` },
+			`{"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":2060,"completion_tokens_details":{"reasoning_tokens":2000}}}`), 203},
+		"OpenAI Responses": {visible(60, func(int) string { return `{"type":"response.output_text.delta","delta":"tok"}` },
+			`{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":2060,"output_tokens_details":{"reasoning_tokens":2000}}}}`), 203},
+		"Google, two tokens a chunk": {visible(30, func(int) string { return `{"candidates":[{"content":{"parts":[{"text":"to ken"}]}}]}` },
+			`{"candidates":[{"content":{"parts":[{"text":""}]}}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":60,"thoughtsTokenCount":1500}}`), 203},
+		"Anthropic, thinking omitted": {visible(10, func(int) string { return `{"type":"content_block_delta","delta":{"type":"text_delta","text":"tok"}}` },
+			`{"type":"message_delta","usage":{"output_tokens":3060}}`), 0},
+	} {
+		u, tm := step(t, c.evs)
+		if _, tps := decodeSpeed(nil, u, tm); c.want == 0 && tps != 0 || c.want != 0 && !near(tps, c.want, 3) {
+			t.Errorf("%s: speed %.1f tok/s, want %v", name, tps, c.want)
+		}
+	}
+	// streamed reasoning counts: it was decoded in the time shown
+	evs := compatStream(200*time.Millisecond, 2*time.Second, 500, false)
+	evs[len(evs)-1] = fakeEvent{2200 * time.Millisecond, `{"choices":[],"usage":{"completion_tokens":500,"completion_tokens_details":{"reasoning_tokens":250}}}`}
+	u, tm := step(t, evs)
+	if _, tps := decodeSpeed(nil, u, tm); !near(tps, 250, 3) {
+		t.Errorf("streamed reasoning: speed %.1f tok/s, want about 250", tps)
+	}
+}
+
+// A plain (not streamed) response's first token is its first byte; it has no decode speed.
+func TestPlainResponseTiming(t *testing.T) {
+	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	now := start
+	f := &fakeStream{now: &now, start: start, events: []fakeEvent{{1500 * time.Millisecond, ""}}}
+	var u tokenUsage
+	var tm timing
+	m := &meter{ReadCloser: f, t: timing{start: start}, clock: func() time.Time { return now }}
+	m.done = func(gu tokenUsage, gt timing) { u, tm = gu, gt }
+	io.Copy(io.Discard, m)
+	if got := tm.first.Sub(tm.start); got != 1500*time.Millisecond {
+		t.Errorf("first byte after %v, want 1.5s", got)
+	}
+	if _, tps := decodeSpeed(nil, u, tm); tps != 0 {
+		t.Errorf("speed %v, want none", tps)
+	}
+}
+
+// Each vendor's stream: its output events are timed, the rest aren't, and reasoning is told
+// from the rest.
+func TestStreamed(t *testing.T) {
+	const none, text, reasoning = 0, 1, 2
+	for data, want := range map[string]int{
+		`{"choices":[{"delta":{"role":"assistant","content":""}}]}`:                                          none,
+		`{"choices":[{"delta":{"content":"hi"}}]}`:                                                           text,
+		`{"choices":[{"delta":{"reasoning_content":"hm"}}]}`:                                                 reasoning,
+		`{"choices":[{"delta":{"reasoning":"hm"}}]}`:                                                         reasoning,
+		`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}`:                  text,
+		`{"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]}}]}`:                                  text,
+		`{"choices":[{"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"hm"}]}]}}]}`: reasoning,
+		`{"choices":[],"usage":{"completion_tokens":5}}`:                                                     none,
+		`{"type":"message_start","message":{"usage":{"input_tokens":5}}}`:                                    none,
+		`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hm"}}`:                   reasoning,
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}`:                           text,
+		`{"type":"response.created","response":{}}`:                                                          none,
+		`{"type":"response.reasoning_summary_text.delta","delta":"hm"}`:                                      reasoning,
+		`{"type":"response.output_text.delta","delta":"hi"}`:                                                 text,
+		`{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`:                                             text,
+		`{"candidates":[{"content":{"parts":[{"text":"hm","thought":true}]}}]}`:                              reasoning,
+		`{"candidates":[{"content":{"parts":[{"functionCall":{"name":"ls","args":{}}}]}}]}`:                  text,
+		`{"candidates":[{"content":{"parts":[{"text":""}]}}],"usageMetadata":{"promptTokenCount":5}}`:        none,
 	} {
 		var v any
 		if err := json.Unmarshal([]byte(data), &v); err != nil {
 			t.Fatal(err)
 		}
-		if hasOutput(v) != want {
-			t.Errorf("hasOutput(%s) = %v, want %v", data, !want, want)
+		out, r := streamed(v)
+		got := none
+		if r {
+			got = reasoning
+		} else if out {
+			got = text
+		}
+		if got != want {
+			t.Errorf("streamed(%s) = %d, want %d", data, got, want)
 		}
 	}
 }
