@@ -297,7 +297,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-004 · Talk to a helper; relay to the coordinator
 
-- **Behaviour:** You can message any helper; it acts on it after its current step. The coordinator gets a copy (no grant), and the helper's chat shows "Shared with the coordinator…".
+- **Behaviour:** You can message any helper; it acts on it after its current step. The chat that runs the helper's work (the coordinator, or the user's own chat that started it) gets a copy (no grant), and the helper's chat shows "Shared with the coordinator…".
 - **Acceptance:** a message to a helper is delivered mid-task and the helper's chat shows the shared note.
 - **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `relayed`, `interjected`.
 - **Desktop:** open the helper in the sidebar and type.
