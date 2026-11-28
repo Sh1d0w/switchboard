@@ -183,10 +183,13 @@ func (e *Engine) askAboutRule(t *store.Thread, raw json.RawMessage) (string, err
 	mem, _ := e.MemoryRead(t.ProjectID, indexFile)
 	rules, _ := ruleLines(mem)
 	known := false
-	for _, r := range rules {
-		known = known || r == rule
+	for _, r := range rules { // (its list marker may be left out: the line is the file's)
+		if r == rule || strings.TrimSpace(listMarker.ReplaceAllString(r, "")) == strings.TrimSpace(listMarker.ReplaceAllString(rule, "")) {
+			rule, known = r, true
+			break
+		}
 	}
-	if !known {
+	if !known || rule == "" {
 		return "", fmt.Errorf("%q isn't a line under ## Rules in MEMORY.md: copy the rule's line exactly", cut(rule, 200))
 	}
 	if found == "" {
