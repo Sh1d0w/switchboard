@@ -23,6 +23,7 @@ Item {
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
     function load() {
         if (!backend.projectId) return
+        tidyCard.load()
         const g = ++listGen
         backend.request("GET", "/projects/" + backend.projectId + "/memory", null, (err, data) => {
             if (g !== listGen) return
@@ -164,6 +165,14 @@ Item {
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
+            }
+            MemoryTidyCard { // merges duplicates, drops stale facts (now, weekly or monthly)
+                id: tidyCard
+                visible: msearch.text.trim() === ""
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.bottomMargin: 6
             }
             ListView {
                 id: list

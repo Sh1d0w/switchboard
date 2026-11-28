@@ -493,6 +493,29 @@ private slots:
         QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
     }
 
+    // A memory tidy is one line in the main chat (its counts, its chat, Revert); reverting
+    // marks that line, and a tidy whose report gave no counts says how many changes.
+    void memoryTidiedLine() {
+        ChatModel m;
+        m.apply(ev(1, "memory_tidied", {{"child", "th_m"}, {"merged", 3}, {"removed", 2}, {"moved", 0}, {"questions", 1},
+                                        {"changes", 5}, {"commits", QVariantList{"c5", "c4"}}, {"after", "c5"}, {"summary", "Merged…"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("memoryTidy"));
+        QCOMPARE(m.items()[0].title, QString("Memory tidied: merged 3, removed 2 stale, 1 question for you"));
+        QCOMPARE(m.items()[0].status, QString("done"));
+        QCOMPARE(m.items()[0].meta.value("child").toString(), QString("th_m"));
+        m.apply(ev(2, "memory_reverted", {{"commits", QVariantList{"c5", "c4"}}, {"commit", "c6"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].status, QString("reverted"));
+        m.apply(ev(3, "memory_tidied", {{"child", "th_n"}, {"merged", -1}, {"removed", -1}, {"moved", -1}, {"questions", 0},
+                                        {"changes", 2}, {"commits", QVariantList{"c8", "c7"}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[1].title, QString("Memory tidied: 2 changes"));
+        m.apply(ev(4, "memory_tidied", {{"child", "th_o"}, {"merged", 0}, {"removed", 0}, {"moved", 0}, {"questions", 0},
+                                        {"changes", 0}, {"commits", QVariantList{}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[2].title, QString("Memory tidied: nothing needed changing"));
+        QCOMPARE(m.items()[2].status, QString("empty"));
+    }
+
     // In the tidy view (the default) the line arrives in the middle of a run of steps, and
     // stays a row of its own: the steps around it fold, it doesn't.
     void artifactsDeletedStaysVisibleInARun() {

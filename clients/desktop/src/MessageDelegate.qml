@@ -46,7 +46,7 @@ Item {
         width: msg.colW
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
-            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
+            system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
             approval: approvalC, git: gitC
         })[msg.kind] || systemC
     }
@@ -631,6 +631,104 @@ Item {
             }
             HoverHandler { id: sysHover; cursorShape: msg.meta.thread ? Qt.PointingHandCursor : Qt.ArrowCursor }
             TapHandler { onTapped: if (msg.meta.thread) msg.openThread(msg.meta.thread) }
+        }
+    }
+
+    // ---- memory tidy: what it did (opens its chat), its report, and Revert ----
+    Component {
+        id: tidyC
+        Column {
+            id: tc
+            property bool open: false
+            property bool reverting: false
+            property string err: ""
+            spacing: 6
+            Item {
+                width: parent.width
+                implicitHeight: trow.implicitHeight + 4
+                RowLayout {
+                    id: trow
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(implicitWidth, parent.width)
+                    spacing: 8
+                    Icon { name: "sparkles"; size: 14; color: msg.status === "reverted" ? Ui.muted : Ui.accent }
+                    Text {
+                        textFormat: Text.PlainText
+                        text: msg.title
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        font.strikeout: msg.status === "reverted"
+                        font.underline: titleHover.hovered
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: msg.colW - 200
+                        HoverHandler { id: titleHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: msg.openThread(msg.meta.child) }
+                        ToolTip.visible: titleHover.hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Open the tidy's chat")
+                    }
+                    IconButton {
+                        visible: !!msg.detail
+                        implicitWidth: 22; implicitHeight: 22
+                        icon: "chevron-right"; iconSize: 14
+                        tip: tc.open ? qsTr("Hide its report") : qsTr("Show its report")
+                        rotation: tc.open ? 90 : 0
+                        Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                        onClicked: tc.open = !tc.open
+                    }
+                    ConfirmButton {
+                        visible: msg.status === "done"
+                        implicitHeight: 24
+                        icon: "undo-2"
+                        text: qsTr("Revert")
+                        confirmText: qsTr("Undo the whole tidy?")
+                        busy: tc.reverting
+                        onConfirmed: {
+                            tc.reverting = true
+                            tc.err = ""
+                            backend.request("POST", "/projects/" + backend.projectId + "/memory/revert", { commits: msg.meta.commits }, (e) => {
+                                tc.reverting = false
+                                tc.err = e || "" // done: the memory_reverted event marks this line
+                            })
+                        }
+                    }
+                    Row {
+                        visible: msg.status === "reverted"
+                        spacing: 4
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "undo-2"; size: 12; color: Ui.muted }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Reverted"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                    }
+                }
+            }
+            Text {
+                textFormat: Text.PlainText
+                visible: tc.err !== ""
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: tc.err
+                color: Ui.bad
+                font.pixelSize: Ui.fontSmall
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                visible: tc.open && !!msg.detail
+                width: parent.width
+                implicitHeight: reportText.implicitHeight + 24
+                radius: Math.max(Ui.radius, 10)
+                color: Ui.surface
+                border.color: Ui.line
+                Text {
+                    id: reportText
+                    x: 14; y: 12
+                    width: parent.width - 28
+                    text: tc.open ? (theme.accent, markdown.render(msg.detail || "", Ui.fontSmall + 1)) : ""
+                    textFormat: Text.RichText
+                    wrapMode: Text.Wrap
+                    color: Ui.text
+                    font.pixelSize: Ui.fontSmall + 1
+                    onLinkActivated: (link) => backend.openLink(link)
+                }
+            }
         }
     }
 
