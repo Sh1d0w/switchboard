@@ -32,8 +32,8 @@ an API key or your own model server.
 ### Which models work?
 
 Any model behind an OpenAI-compatible endpoint, and Anthropic, OpenAI and Google models with
-an API key, as long as the model **calls tools** reliably. Press **Test** to check. OpenRouter
-is [coming soon](how-to/openrouter.md).
+an API key, as long as the model **calls tools** reliably. Press **Test** to check. Through
+[OpenRouter](how-to/openrouter.md), hundreds more with one account.
 
 ### Why doesn't the coordinator just do small jobs itself?
 
