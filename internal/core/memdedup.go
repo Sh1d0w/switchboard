@@ -394,18 +394,32 @@ var memoryDeleteTool = ToolDef{"memory_delete", "Delete a notes file from projec
 	obj(map[string]any{"path": str("Path of the notes file, e.g. notes/old-topic.md"), "reason": str("Why: e.g. nothing points to it and what it says is no longer true")}, "path", "reason")}
 
 // checkMemoryWrite checks an agent's write: cur is the file now (existed: it's there), next
-// what it would be. Nobody empties MEMORY.md; a memory tidy keeps every rule and fact
-// (checkTidyRules, checkTidyFacts: even with force); and unless force, no near-duplicates.
+// what it would be. Nobody empties MEMORY.md. The user's rules change (are added, reworded
+// or removed) only in a turn the user's own message started, never by a memory tidy, and
+// nothing but rules goes under "## Rules" (checkRules); a memory tidy keeps every fact as it
+// was when it started (checkTidyFacts) and takes nothing out of the notes memory relies on
+// (checkTidyNote). All of that even with force; and unless force, no near-duplicates.
 func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, next string, existed, force bool) error {
 	index := memRel(rel) == indexFile
 	if index && strings.TrimSpace(next) == "" {
 		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project. Change its entries with memory_edit")
 	}
+	if index && t == nil {
+		if err := checkRules(cur, next, e.st.Grant(threadID).User, agentRuleHint); err != nil {
+			return err
+		}
+	}
 	if index && t != nil {
 		if err := checkTidyRules(cur, next); err != nil {
 			return err
 		}
-		if err := checkTidyFacts(cur, next, e.movedToNotes(projectID, threadID, t.Base)); err != nil {
+		base, _ := e.memoryAt(projectID, t.Base, indexFile)
+		if err := checkTidyFacts(base, cur, next, e.movedToNotes(projectID, threadID, t.Base)); err != nil {
+			return err
+		}
+	}
+	if !index && t != nil && existed {
+		if err := e.checkTidyNote(projectID, threadID, t.Base, rel, cur, next); err != nil {
 			return err
 		}
 	}
@@ -431,10 +445,46 @@ func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, nex
 // line may go), and gains none (changing a rule is the user's, through a question); and the
 // file grows by at most a tenth (or tidyGrowth bytes, for a small one).
 func checkTidyRules(cur, next string) error {
+	if err := checkRules(cur, next, false, tidyRuleHint); err != nil {
+		return err
+	}
+	if limit := len(cur) + max(len(cur)/10, tidyGrowth); len(next) > limit {
+		return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
+	}
+	return nil
+}
+
+// what an agent refused a rule change is told to do instead
+const (
+	tidyRuleHint  = "To change or remove one, ask the user with switchboard_ask_user (rule, update_to)"
+	agentRuleHint = "An agent adds, changes or removes a rule only in a turn the user's own message started (force doesn't change that). " +
+		"Ask the user (switchboard_ask_user), or tell them in your reply, and leave the rule as it is"
+)
+
+// checkRules guards MEMORY.md's "## Rules" (the user's decisions, which every agent follows),
+// whatever the write asks for: the heading stays, and only rule lines go under it (no heading,
+// code block or other line that isn't an entry: those would be read as rules unguarded).
+// Unless mayChange (a turn the user's own message started), every distinct rule stays word for
+// word (only exact repeats may go) and none is added. hint says what to do instead.
+func checkRules(cur, next string, mayChange bool, hint string) error {
 	was, had := ruleLines(cur)
 	now, ok := ruleLines(next)
 	if had && !ok {
 		return fmt.Errorf("Not saved: MEMORY.md must keep its \"## Rules\" heading and the user's rules under it")
+	}
+	extra := map[string]int{}
+	for _, l := range rulesNonEntries(cur) {
+		extra[l]++
+	}
+	for _, l := range rulesNonEntries(next) {
+		if extra[l] == 0 {
+			return fmt.Errorf("Not saved: %q would be under \"## Rules\", which holds only the rules themselves, one line each "+
+				"(no headings or code blocks). Put other things under \"## Facts\" or in notes/", cut(l, 200))
+		}
+		extra[l]--
+	}
+	if mayChange {
+		return nil
 	}
 	keep := map[string]bool{}
 	for _, r := range was {
@@ -444,20 +494,38 @@ func checkTidyRules(cur, next string) error {
 	for _, r := range now {
 		if !keep[r] {
 			return fmt.Errorf("Not saved: %q would be a new or changed line under \"## Rules\". Rules are the user's decisions: "+
-				"you may only remove exact repeats of a rule. To change one, ask the user with switchboard_ask_user (rule, update_to)", cut(r, 200))
+				"you may only remove exact repeats of a rule. %s", cut(r, 200), hint)
 		}
 		have[r] = true
 	}
 	for _, r := range was {
 		if !have[r] {
-			return fmt.Errorf("Not saved: it would drop the user's rule %q. Rules stay word for word: "+
-				"to change or remove one, ask the user with switchboard_ask_user (rule, update_to)", cut(r, 200))
+			return fmt.Errorf("Not saved: it would drop the user's rule %q. Rules stay word for word. %s", cut(r, 200), hint)
 		}
 	}
-	if limit := len(cur) + max(len(cur)/10, tidyGrowth); len(next) > limit {
-		return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
-	}
 	return nil
+}
+
+// rulesNonEntries are the lines under MEMORY.md's "## Rules" that aren't rule entries: deeper
+// headings, code fences and what's between them (trimmed).
+func rulesNonEntries(text string) []string {
+	var out []string
+	in, fenced := false, false
+	for _, l := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(l)
+		fence := strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+		if lvl := headingLevel(t); lvl > 0 && lvl <= 2 && !fenced {
+			in = lvl == 2 && strings.EqualFold(strings.TrimSpace(t[lvl:]), "rules")
+			continue
+		}
+		if in && t != "" && (fence || fenced || headingLevel(t) > 0) {
+			out = append(out, t)
+		}
+		if fence {
+			fenced = !fenced
+		}
+	}
+	return out
 }
 
 // a new fact line replaces an old one when they share at least this much (stemmed words)
@@ -472,10 +540,31 @@ const factUpdate = 0.5
 //   - moved(line, next): the tidy wrote it, in full, to a note this run, and next points to
 //     that note.
 //
-// Anything else (dropping a fact, folding different facts into one) is refused.
-func checkTidyFacts(cur, next string, moved func(line, next string) bool) error {
+// Anything else (dropping a fact, folding different facts into one) is refused. A line that
+// only adds or takes away a negation ("not", "never", "no", "don't"...) turns a fact around:
+// it's no update. And an update is measured against the fact as it was when the tidy started
+// (base, MEMORY.md then; "" when unknown), so small steps can't wear a fact away.
+func checkTidyFacts(base, cur, next string, moved func(line, next string) bool) error {
 	_, was, _ := indexEntries(cur)
 	_, now, _ := indexEntries(next)
+	_, before, _ := indexEntries(base)
+	// origin is the fact at the start that g is a version of (g itself, or the start's fact
+	// it best updates, among those no longer there as they were); "" for one added since
+	origin := func(g string) string {
+		if base == "" || slicesContains(before, g) {
+			return g
+		}
+		best, score := "", 0.0
+		for _, b := range before {
+			if slicesContains(was, b) {
+				continue
+			}
+			if j, _ := wordOverlap(entryWords(b), entryWords(g)); j >= factUpdate && j > score {
+				best, score = b, j
+			}
+		}
+		return best
+	}
 	have := map[string]int{}
 	for _, f := range was {
 		have[f]++
@@ -495,10 +584,34 @@ func checkTidyFacts(cur, next string, moved func(line, next string) bool) error 
 			gone = append(gone, f)
 		}
 	}
+	for _, g := range gone { // (whatever else keeps it: a fact turned around is a new one)
+		for _, a := range added {
+			if negationOnly(g, a) {
+				return fmt.Errorf("Not saved: %q only adds or removes a negation in %q: that turns the fact around, it doesn't update it. "+
+					"Leave it as it is, and mention it in your report", cut(a, 160), cut(g, 160))
+			}
+		}
+	}
+	// kept checks the line that keeps g against the fact g is a version of at the start
+	kept := func(g, by string) error {
+		if o := origin(g); o != "" && o != g && !similarEntries(o, by) {
+			if j, _ := wordOverlap(entryWords(o), entryWords(by)); j < factUpdate {
+				return fmt.Errorf("Not saved: %q is too far from the fact as it was when this tidy started, %q: "+
+					"an update keeps what the fact says. Leave it, or correct that fact in one step", cut(by, 160), cut(o, 160))
+			}
+		}
+		return nil
+	}
 	replaces := map[string][]string{} // a new line -> the old ones it updates
 	for _, g := range gone {
-		if slicesContains(now, g) || anySimilar(g, now) {
-			continue // (a) it stays, or a line saying the same does
+		if slicesContains(now, g) {
+			continue // (a) it stays...
+		}
+		if s := similarIn(g, now); s != "" {
+			if err := kept(g, s); err != nil {
+				return err
+			}
+			continue // ...or a line saying the same does
 		}
 		best, score := "", 0.0
 		for _, a := range added {
@@ -507,6 +620,9 @@ func checkTidyFacts(cur, next string, moved func(line, next string) bool) error 
 			}
 		}
 		if best != "" {
+			if err := kept(g, best); err != nil {
+				return err
+			}
 			replaces[best] = append(replaces[best], g) // (b) updated
 			continue
 		}
@@ -529,6 +645,89 @@ func checkTidyFacts(cur, next string, moved func(line, next string) bool) error 
 	return nil
 }
 
+// negationOnly: a and b say the same but for negations ("not", "never", "no", "don't", ...),
+// which one has and the other hasn't (dates, list markers and emphasis aside).
+func negationOnly(a, b string) bool {
+	words := func(s string) (map[string]bool, int) {
+		out, negs := map[string]bool{}, 0
+		for _, f := range strings.Fields(strings.ToLower(entryText(s))) {
+			f = strings.Trim(strings.ReplaceAll(f, "’", "'"), "`*_\"()[]{},;:!?.")
+			switch {
+			case f == "":
+			case negations[f] || f == "cannot" || strings.HasSuffix(f, "n't"):
+				negs++
+			default:
+				for _, w := range splitWords(f) {
+					if len(w) >= 2 && !memStopWords[w] {
+						out[stem(w)] = true
+					}
+				}
+			}
+		}
+		return out, negs
+	}
+	aw, an := words(a)
+	bw, bn := words(b)
+	if an == bn || len(aw) != len(bw) {
+		return false
+	}
+	for w := range aw {
+		if !bw[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// memoryAt is a memory file as it was at a commit ("" and an error when unknown).
+func (e *Engine) memoryAt(projectID, commit, rel string) (string, error) {
+	if !ValidSHA(commit) {
+		return "", fmt.Errorf("no such commit")
+	}
+	return git(e.memoryDir(projectID), "show", commit+":"+memRel(rel))
+}
+
+// tidyNotes are the notes a memory tidy wrote this run (since base).
+func (e *Engine) tidyNotes(projectID, threadID, base string) []string {
+	if !ValidSHA(base) || !validChatID(threadID) {
+		return nil
+	}
+	out, err := git(e.memoryDir(projectID), "log", "--format=", "--name-only", "--fixed-strings",
+		"--author=<agent-"+threadID+"@switchboard.local>", base+"..HEAD", "--", "notes")
+	if err != nil {
+		return nil
+	}
+	var notes []string
+	for _, f := range strings.Fields(out) {
+		if strings.HasPrefix(f, "notes/") && !slicesContains(notes, f) {
+			notes = append(notes, f)
+		}
+	}
+	return notes
+}
+
+// keptNote: a note memory relies on, which a tidy may add to but not take from, nor delete:
+// one MEMORY.md points to, or one the tidy moved facts into this run.
+func (e *Engine) keptNote(projectID, threadID, base, rel string) bool {
+	rel = memRel(rel)
+	mem, _ := e.MemoryRead(projectID, indexFile)
+	return strings.Contains(mem, rel) || slicesContains(e.tidyNotes(projectID, threadID, base), rel)
+}
+
+// checkTidyNote is what a memory tidy may do to a notes file that memory relies on
+// (keptNote): add to it; every line it holds stays.
+func (e *Engine) checkTidyNote(projectID, threadID, base, rel, cur, next string) error {
+	if !strings.HasPrefix(memRel(rel), "notes/") || !e.keptNote(projectID, threadID, base, rel) {
+		return nil
+	}
+	_, added := addedEntries(next, cur) // (cur's lines that next doesn't keep)
+	if len(added) > 0 {
+		return fmt.Errorf("Not saved: %s is a note memory relies on (MEMORY.md points to it, or you moved facts into it), "+
+			"so a tidy only adds to it: this would take out %q", memRel(rel), cut(added[0], 200))
+	}
+	return nil
+}
+
 func slicesContains(xs []string, s string) bool {
 	for _, x := range xs {
 		if x == s {
@@ -538,13 +737,14 @@ func slicesContains(xs []string, s string) bool {
 	return false
 }
 
-func anySimilar(line string, others []string) bool {
+// similarIn is the first of others (not line itself) that says the same as line, or "".
+func similarIn(line string, others []string) string {
 	for _, o := range others {
 		if o != line && similarEntries(line, o) {
-			return true
+			return o
 		}
 	}
-	return false
+	return ""
 }
 
 // normNote is text as a note's content is compared with a fact moved into it: without
