@@ -307,6 +307,9 @@ private slots:
         QCOMPARE(reset.count(), 0);
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
+        // what deleting takes along: typed too, so the sidebar's required properties fit
+        QCOMPARE(m.data(m.index(0), ThreadModel::HelpersRole).typeId(), QMetaType::Int);
+        QCOMPARE(m.data(m.index(0), ThreadModel::UnsavedRole).typeId(), QMetaType::Bool);
         m.update({row("b"), row("a")});
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
