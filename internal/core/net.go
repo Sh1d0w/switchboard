@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -303,6 +304,24 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p, _ := g.e.st.Project(t.ProjectID)
 	openNetwork := p != nil && p.Network == "open"
+	// The agent's own steps carry tool definitions; other requests (titles, the summary
+	// that compacts the conversation) don't. Only steps move the chat's context gauge.
+	agentStep := false
+	if r.Method == http.MethodPost {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+		if err != nil {
+			http.Error(w, "couldn't read the request", http.StatusBadRequest)
+			return
+		}
+		agentStep = bytes.Contains(body, []byte(`"tools"`))
+		if isCompaction(body) {
+			agentStep = false
+			g.e.compacting(t)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.ContentLength = int64(len(body))
+	}
+	start := time.Now()
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = target.Scheme
@@ -325,8 +344,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.
-				resp.Body = &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"),
-					done: func(u tokenUsage) { g.e.recordUsage(t, m, u.normalise(k.inputIncludesCached)) }}
+				resp.Body = &meter{ReadCloser: resp.Body, sse: strings.Contains(resp.Header.Get("Content-Type"), "event-stream"), t: timing{start: start},
+					done: func(u tokenUsage, tm timing) {
+						u = u.normalise(k.inputIncludesCached)
+						g.e.recordUsage(t, m, u)
+						g.e.modelStats(t, m, u, tm, agentStep)
+					}}
 			}
 			return nil
 		},

@@ -19,7 +19,7 @@ import (
 
 // Command is something the runner should do (delivered by long-poll on ctl.sock).
 type Command struct {
-	Type    string  `json:"type"`               // prompt | cancel | restart
+	Type    string  `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
 	Text    string  `json:"text,omitempty"`     // prompt text
 	Preface string  `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
 	MailIDs []int64 `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
@@ -525,4 +525,34 @@ func (e *Engine) handoffBrief(threadID string) string {
 		b = b[len(b)-16000:]
 	}
 	return "[Switchboard handoff] This chat was moved to you from another model. Your files and branch are unchanged. Recent conversation:\n\n" + b + "\n\n[End of handoff. Continue from here.]"
+}
+
+// ReloadAgents rewrites the agent config of every running chat that matches and has its
+// agent restart on it, keeping the conversation (after the current turn, if one runs).
+// Settings that live in the config, like a model's context size or the project's
+// permission mode, take effect this way without waiting for a new container.
+func (e *Engine) ReloadAgents(match func(*store.Thread) bool) {
+	e.mu.Lock()
+	ids := make([]string, 0, len(e.rts))
+	for id := range e.rts {
+		ids = append(ids, id)
+	}
+	e.mu.Unlock()
+	for _, id := range ids {
+		t, err := e.st.Thread(id)
+		if err != nil || !match(t) {
+			continue
+		}
+		p, err := e.st.Project(t.ProjectID)
+		if err != nil {
+			continue
+		}
+		if err := e.writeAgentConfig(p, t); err != nil {
+			log.Printf("reload %s: %v", id, err)
+			continue
+		}
+		if rt := e.liveRuntime(id); rt != nil {
+			rt.push(Command{Type: "reload"})
+		}
+	}
 }

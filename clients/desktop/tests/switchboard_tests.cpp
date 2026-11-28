@@ -144,6 +144,20 @@ private slots:
         QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
     }
 
+    void compactionSummaryFoldsIntoItsRow() {
+        ChatModel m;
+        m.apply(ev(1, "assistant_text", {{"message_id", "a"}, {"text", "Before."}}));
+        m.apply(ev(2, "context_compacted", {{"from", 20000}, {"limit", 24000}}));
+        m.apply(ev(3, "reasoning_delta", {{"message_id", "s"}, {"text", "thinking about the summary"}}));
+        m.apply(ev(4, "assistant_delta", {{"message_id", "s"}, {"text", "## Objective\n"}}));
+        m.apply(ev(5, "assistant_text", {{"message_id", "s"}, {"text", "## Objective\n- read data.txt"}}));
+        m.apply(ev(6, "assistant_text", {{"message_id", "b"}, {"text", "After."}}));
+        QCOMPARE(m.rowCount(), 3); // the summary is not an answer of its own
+        QCOMPARE(m.items()[1].kind, QString("compaction"));
+        QCOMPARE(m.items()[1].detail, QString("## Objective\n- read data.txt"));
+        QCOMPARE(m.items()[2].text, QString("After."));
+    }
+
     void endStreamingClearsCaret() {
         ChatModel m;
         m.apply(ev(0, "assistant_delta", {{"message_id", "m"}, {"text", "partial"}}));

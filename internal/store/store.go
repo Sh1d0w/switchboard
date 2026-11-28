@@ -182,6 +182,24 @@ type Caps struct {
 	PriceIn     float64 `json:"price_in,omitempty"`
 	PriceOut    float64 `json:"price_out,omitempty"`
 	PriceCached float64 `json:"price_cached,omitempty"`
+	// The user's context size for the model, over what the endpoint reports (Context).
+	ContextUser int `json:"context_user,omitempty"`
+}
+
+// DefaultContext is assumed when neither the endpoint nor the user gives a model's context
+// size. Agents compact their conversation as it nears the limit, so too small only
+// compacts early, while unknown would never compact at all.
+const DefaultContext = 128000
+
+// ContextLimit is the context size agents work with, and whether it is known.
+func (c Caps) ContextLimit() (int, bool) {
+	switch {
+	case c.ContextUser > 0:
+		return c.ContextUser, true
+	case c.Context > 0:
+		return c.Context, true
+	}
+	return DefaultContext, false
 }
 
 type Model struct {
@@ -307,6 +325,14 @@ func (s *Store) SetModelCaps(id string, c Caps) error {
 	defer s.mu.Unlock()
 	b, _ := json.Marshal(c)
 	_, err := s.db.Exec(`UPDATE models SET caps=?, tested=? WHERE id=?`, string(b), now(), id)
+	return err
+}
+
+// SetModelContext records the user's context size for a model (0: what the endpoint says).
+func (s *Store) SetModelContext(id string, tokens int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.context_user', ?) WHERE id=?`, tokens, id)
 	return err
 }
 

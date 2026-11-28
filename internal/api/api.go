@@ -118,23 +118,51 @@ func New(e *core.Engine, token, base string) http.Handler {
 	})
 	// The user's prices for a model (USD per million tokens), for the usage report.
 	h("PATCH /api/v1/models/{id...}", func(w http.ResponseWriter, r *http.Request) error {
+		// Prices (USD per million tokens) and/or the context size, whichever are sent.
 		var req struct {
-			PriceIn     float64 `json:"price_in"`
-			PriceOut    float64 `json:"price_out"`
-			PriceCached float64 `json:"price_cached"`
+			PriceIn     *float64 `json:"price_in"`
+			PriceOut    *float64 `json:"price_out"`
+			PriceCached *float64 `json:"price_cached"`
+			Context     *int     `json:"context"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		for _, p := range []float64{req.PriceIn, req.PriceOut, req.PriceCached} {
-			if p < 0 || p > 10000 {
-				return fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
-			}
-		}
-		if _, err := a.st.Model(r.PathValue("id")); err != nil {
+		m, err := a.st.Model(r.PathValue("id"))
+		if err != nil {
 			return err
 		}
-		return ok(w, a.st.SetModelPrices(r.PathValue("id"), req.PriceIn, req.PriceOut, req.PriceCached))
+		if req.PriceIn != nil || req.PriceOut != nil || req.PriceCached != nil {
+			p := func(v *float64, cur float64) (float64, error) {
+				if v == nil {
+					return cur, nil
+				}
+				if *v < 0 || *v > 10000 {
+					return 0, fmt.Errorf("prices are USD per million tokens, from 0 to 10000")
+				}
+				return *v, nil
+			}
+			in, err1 := p(req.PriceIn, m.Caps.PriceIn)
+			out, err2 := p(req.PriceOut, m.Caps.PriceOut)
+			cached, err3 := p(req.PriceCached, m.Caps.PriceCached)
+			if err := errors.Join(err1, err2, err3); err != nil {
+				return err
+			}
+			if err := a.st.SetModelPrices(m.ID, in, out, cached); err != nil {
+				return err
+			}
+		}
+		if req.Context != nil {
+			if *req.Context != 0 && (*req.Context < 4096 || *req.Context > 10_000_000) {
+				return fmt.Errorf("a context size is between 4096 and 10,000,000 tokens (0 uses what the endpoint reports)")
+			}
+			if err := a.st.SetModelContext(m.ID, *req.Context); err != nil {
+				return err
+			}
+			// a chat's config lists all models of its provider
+			a.e.ReloadAgents(func(t *store.Thread) bool { return strings.HasPrefix(t.ModelID, m.ProviderID+"/") })
+		}
+		return ok(w, nil)
 	})
 	h("POST /api/v1/models/test", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
@@ -386,7 +414,11 @@ func New(e *core.Engine, token, base string) http.Handler {
 			return err
 		}
 		todos, _ := a.st.Todos(t.ID)
-		writeJSON(w, 200, map[string]any{"thread": t, "todos": todos})
+		resp := map[string]any{"thread": t, "todos": todos}
+		if s, ok := a.e.Stats(t.ID); ok {
+			resp["stats"] = s
+		}
+		writeJSON(w, 200, resp)
 		return nil
 	})
 	h("PATCH /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -812,6 +844,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	permission := p.Permission
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
@@ -822,6 +855,9 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
+	if p.Permission != permission { // running chats switch modes now
+		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
+	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)

@@ -5,6 +5,7 @@
         <file>Main.qml</file>
         <file>Sidebar.qml</file>
         <file>AgentState.qml</file>
+        <file>ContextGauge.qml</file>
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
         <file>MemoryView.qml</file>

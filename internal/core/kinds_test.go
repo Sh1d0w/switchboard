@@ -265,3 +265,15 @@ func TestPricesDontMarkTested(t *testing.T) {
 		t.Errorf("after refresh %+v", m.Caps)
 	}
 }
+
+func TestIsCompaction(t *testing.T) {
+	step := `{"messages":[{"role":"user","content":"What did we do so far?"},{"role":"assistant","content":"## Objective"},{"role":"user","content":"go on"}],"tools":[]}`
+	first := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"<conversation>\nuser: hi\n</conversation>\n\nCreate a new anchored summary from the conversation history"}]}`
+	again := `{"contents":[{"role":"user","parts":[{"text":"<conversation>...</conversation>\n\nHere is the summary of the conversation before the <conversation> above:\n\n<prior-summary>\n## Objective\n</prior-summary>"}]}]}`
+	quoted := `{"messages":[{"role":"user","content":"Explain what an anchored summary is"}]}`
+	for body, want := range map[string]bool{step: false, first: true, again: true, quoted: false} {
+		if got := isCompaction([]byte(body)); got != want {
+			t.Errorf("isCompaction(%.40s…) = %v", body, got)
+		}
+	}
+}

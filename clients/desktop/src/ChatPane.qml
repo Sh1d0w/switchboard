@@ -71,6 +71,7 @@ Rectangle {
                             font.pixelSize: Ui.fontSmall
                             font.family: Ui.mono
                         }
+                        ContextGauge { anchors.verticalCenter: parent.verticalCenter; stats: backend.stats }
                     }
                 }
                 Item { Layout.fillWidth: true } // a layout caps a ColumnLayout at its content width
