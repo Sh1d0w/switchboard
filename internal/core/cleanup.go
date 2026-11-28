@@ -179,9 +179,12 @@ func (e *Engine) DeleteChatLogged(id string) {
 }
 
 func (e *Engine) DeleteProjectLogged(id string) {
+	start := time.Now()
 	if err := e.DeleteProject(id); err != nil {
 		log.Printf("deleting project %s: %v", id, err)
+		return
 	}
+	log.Printf("deleted project %s (%s)", id, time.Since(start).Round(time.Millisecond))
 }
 
 // DeleteProject deletes a project with everything in it, here and on every machine.
