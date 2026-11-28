@@ -48,7 +48,7 @@ curl -fsSL https://<server>.<tailnet>.ts.net/machine/install.sh | sh -s -- https
 The installer asks for the token, downloads this control plane's own binary, and runs
 `switchboardd machine` as a user service.
 
-<!-- source: internal/api/machines.go:29-49,111-125; cmd/sbctl/main.go:30-31,935-956; scripts/setup-host.sh:178-200 -->
+<!-- source: internal/api/machines.go:29-49,111-125; cmd/sbctl/main.go:31-32,1004-1025; scripts/setup-host.sh:178-200 -->
 
 ## How the pool works
 
@@ -128,7 +128,7 @@ old machine deletes its copy. A removed machine's agent exits and its service st
 
 Turn **Runs chats** off on **This machine** to keep the server's CPU and memory for itself.
 
-<!-- source: internal/core/machines.go:380-460; cmd/sbctl/main.go:976-990; docs/STATUS.md "Machines" -->
+<!-- source: internal/core/machines.go:380-460; cmd/sbctl/main.go:1045-1059; docs/STATUS.md "Machines" -->
 
 ## Known limits
 

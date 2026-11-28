@@ -15,8 +15,8 @@ coordinator, and the archive when it's done.
 <!-- source: internal/core/schedules.go:13-15,49-76 -->
 
 > **Changing soon:** schedules are being replaced by **Automations**, a top-level window
-> (a sidebar row, Ctrl+Shift+T). See [Automations](automations.md) and
-> [the concept page](../concepts/automations.md) once they land. This page describes
+> (a sidebar row, Ctrl+Shift+T). See Automations (`how-to/automations.md`) and
+> its concept page (`concepts/automations.md`) once they land. <!-- link both when they land --> This page describes
 > project schedules as they work today.
 
 ## Add one in the app
@@ -49,7 +49,7 @@ sbctl schedule rm <schedule-id>
 To pause a schedule without deleting it, set `"enabled": false` with
 `PUT /api/v1/schedules/{id}` (there's no `sbctl` command for that).
 
-<!-- source: cmd/sbctl/main.go:32-33,337-380; internal/api/api.go:281-325 -->
+<!-- source: cmd/sbctl/main.go:35-36,382-425; internal/api/api.go:285-329 -->
 
 ## Cron syntax
 
@@ -81,4 +81,4 @@ never comes round within five years is refused.
   command and edit.
 - The helper counts towards the project's limit of 4 working helpers.
 
-<!-- source: internal/core/schedules.go:49-108; internal/core/tools.go:483-485 (Spawn passes no grant); clients/desktop/src/ProjectDialog.qml -->
+<!-- source: internal/core/schedules.go:49-108; internal/core/tools.go:488-490 (Spawn passes no grant); clients/desktop/src/ProjectDialog.qml -->

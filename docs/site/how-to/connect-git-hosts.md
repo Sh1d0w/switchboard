@@ -43,7 +43,7 @@ authorised by a single-use random `state` that expires.
 Switchboard reads the app's installations live with the app's key, so repositories you add
 to the installation on GitHub show up without reconnecting.
 
-<!-- source: internal/api/api.go:625-628,660-700 (connectRoutes) -->
+<!-- source: internal/api/api.go:632-635,668-708 (connectRoutes) -->
 
 ## GitLab: a personal access token
 
@@ -62,7 +62,7 @@ curl -s -H 'Content-Type: application/json' \
   http://127.0.0.1:7777/api/v1/connections/gitlab
 ```
 
-<!-- source: clients/desktop/src/GitConnections.qml:310-335; internal/core/connections.go:350-365; internal/api/api.go:610-623 -->
+<!-- source: clients/desktop/src/GitConnections.qml:310-335; internal/core/connections.go:350-365; internal/api/api.go:617-630 -->
 
 ## Use it in a project
 
@@ -75,7 +75,7 @@ You can also add any repository **by URL**. Don't put credentials in the URL (Sw
 refuses `https://user:token@…`); connect the host instead. For an SSH URL without a
 connection, the server clones with its own user's SSH setup.
 
-<!-- source: internal/core/env.go:36-77,249-271; internal/core/upstream.go -->
+<!-- source: internal/core/env.go:36-77,250-272; internal/core/upstream.go -->
 
 ## How tokens are used
 

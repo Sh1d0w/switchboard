@@ -56,7 +56,7 @@ How it runs:
 - After a newer build, older images of the project are removed (unless a container still
   uses them).
 
-<!-- source: internal/core/images.go:69-159; clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go:575-590 -->
+<!-- source: internal/core/images.go:69-159; clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go:620-635 -->
 
 From the terminal:
 

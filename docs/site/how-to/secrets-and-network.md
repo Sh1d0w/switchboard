@@ -42,7 +42,7 @@ sbctl project secret <project-id> NPM_TOKEN 'npm_…' --scope build
 Delete one in the app (trash icon) or with `DELETE /api/v1/projects/{id}/secrets/{name}`
 (there's no `sbctl` command for it).
 
-<!-- source: clients/desktop/src/ProjectDialog.qml ("Secrets"); internal/api/api.go:194-198,930-955; internal/core/engine.go:132-160; internal/core/runtime.go:369-386 -->
+<!-- source: clients/desktop/src/ProjectDialog.qml ("Secrets"); internal/api/api.go:198-202,938-963; internal/core/engine.go:135-163; internal/core/runtime.go:369-386 -->
 
 Things to know:
 
@@ -71,7 +71,7 @@ In **every** mode, these are refused: loopback, private and link-local addresses
 resolves the name first and checks the answers before it dials, so a DNS name pointing at
 your LAN doesn't get through. A refused connection shows in the chat as a blocked-host line.
 
-<!-- source: internal/core/net.go:21-128,230-245; internal/store/store.go:439,487-489; clients/desktop/src/ProjectDialog.qml ("Network") -->
+<!-- source: internal/core/net.go:21-128,230-245; internal/store/store.go:442,490-492; clients/desktop/src/ProjectDialog.qml ("Network") -->
 
 ### Allowlist entries
 

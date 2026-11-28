@@ -29,7 +29,7 @@ turns them into `todo_update` events with each item's `content`, `status` (`pend
 per chat (at most 200 items of 500 bytes each), and an agent whose container restarts finds
 its open todos in its instructions.
 
-<!-- source: internal/core/prompts/common.md "Todos"; internal/core/prompts/subagent.md; internal/core/prompts/orchestrator.md item 4; runner/main.ts:204-227; internal/core/ctl.go:315-334; internal/store/store.go:1236-1250; internal/core/agentcfg.go:202-205 -->
+<!-- source: internal/core/prompts/common.md "Todos"; internal/core/prompts/subagent.md; internal/core/prompts/orchestrator.md item 4; runner/main.ts:204-227; internal/core/ctl.go:349-368; internal/store/store.go:1255-1269; internal/core/agentcfg.go:204-207 -->
 
 ## The plan panel
 
@@ -77,4 +77,4 @@ coordinator reads the same lists with `switchboard_team_status` to answer "how's
 `GET /api/v1/threads/{id}` returns the chat with its `todos`; later changes arrive as
 `todo_update` events on the stream.
 
-<!-- source: internal/api/api.go:387-399 -->
+<!-- source: internal/api/api.go:391-403 -->

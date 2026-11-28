@@ -15,7 +15,7 @@ container. They ask Switchboard instead, with two tools:
 | `switchboard_push_branch` | Push the chat's committed branch to the repository's real remote. Optional `repo`, and `branch` (the remote branch name; defaults to the chat's own). |
 | `switchboard_open_pull_request` | Push the branch and open a pull request (GitHub) or merge request (GitLab). `title` required; `body` (markdown) and `base` (target; defaults to the default branch) optional. If one is already open for the branch, it gets the new commits. |
 
-<!-- source: internal/core/tools.go:74-77,390-420 -->
+<!-- source: internal/core/tools.go:74-77,395-425 -->
 
 You need a [connected Git host](connect-git-hosts.md) for the repository.
 
@@ -38,7 +38,7 @@ sbctl send <chat-id> --allow push,pr "Push your branch and open a PR against mai
 The permission lasts for this turn only (two hours at most) and covers only the chat's own
 branch.
 
-<!-- source: clients/desktop/src/ChatPane.qml:459-476; internal/store/store.go:1399-1407 -->
+<!-- source: clients/desktop/src/ChatPane.qml:461-478; internal/store/store.go:1418-1429 -->
 
 ## Through the coordinator
 
@@ -48,7 +48,7 @@ to the integrator helper it starts for this, which pushes its own branch without
 Without the chips, the approval card appears in the coordinator's tree, and the coordinator
 hears the result.
 
-<!-- source: internal/core/tools.go:348-351; internal/core/base.go:30-38 -->
+<!-- source: internal/core/tools.go:353-356; internal/core/base.go:38-48 -->
 
 ## Without permission: approve the exact commit
 
@@ -64,7 +64,7 @@ sbctl inbox
 sbctl approve <inbox-id>      # or: sbctl deny <inbox-id>
 ```
 
-<!-- source: internal/core/tools.go:371-388; cmd/sbctl/main.go:293-323 -->
+<!-- source: internal/core/tools.go:376-393; cmd/sbctl/main.go:338-368 -->
 
 ## What gets pushed, and how
 

@@ -653,7 +653,7 @@ Rebuild. **API:** `POST /projects/{id}/build`. **Events:** `build`, `build_log`.
 ### PROJ-004 · Scheduled runs
 
 **Behaviour.** Add a schedule (preset times or cron), run now, delete; next run and last
-error shown. **API:** `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`. **Events:** `schedule_ran`. **Note:** being replaced by Automations (`AUTO-*`, see [Automations](../how-to/automations.md)).
+error shown. **API:** `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`. **Events:** `schedule_ran`. **Note:** being replaced by Automations (`AUTO-*`, see Automations (`how-to/automations.md`) <!-- link when it lands -->).
 
 | Desktop | Android | sbctl |
 |---|---|---|
@@ -1000,7 +1000,7 @@ server in a web view that could send such requests from other pages.
 ## AUTO: automations
 
 Reserved for Automations (a top-level window replacing project schedules, Ctrl+Shift+T). The
-items are written by the automations branch; see [Automations](../how-to/automations.md)
+items are written by the automations branch; see Automations (`how-to/automations.md`) <!-- link when it lands -->
 once it lands.
 
 <!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->

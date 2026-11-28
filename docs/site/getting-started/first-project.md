@@ -39,7 +39,7 @@ sbctl models --test <model-id>
 The server makes the calls, so give an address the **server** can reach, not one that only
 works from your laptop. More in [Add providers and models](../how-to/providers-and-models.md).
 
-<!-- source: clients/desktop/src/Settings.qml:19-22,97-160; internal/core/providers.go:78-82; cmd/sbctl/main.go:36-39 -->
+<!-- source: clients/desktop/src/Settings.qml:19-22,104-167; internal/core/providers.go:78-82; cmd/sbctl/main.go:37-40 -->
 
 ## 2. Create the project
 
@@ -66,7 +66,7 @@ Fill in what you need; only the name is required.
 
 Press **Create project**. The project's main chat, its **coordinator**, opens.
 
-<!-- source: clients/desktop/src/ProjectDialog.qml; internal/store/store.go:430-446; internal/core/env.go:241-271 -->
+<!-- source: clients/desktop/src/ProjectDialog.qml; internal/store/store.go:433-449; internal/core/env.go:242-272 -->
 
 The same from the terminal:
 
@@ -78,7 +78,7 @@ sbctl project create calc \
 sbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
 ```
 
-<!-- source: cmd/sbctl/main.go:40-48 -->
+<!-- source: cmd/sbctl/main.go:41-49 -->
 
 ## What happens behind the scenes
 
@@ -89,6 +89,6 @@ sbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
   The build log shows in project settings; **Rebuild** forces a new build.
 - The project gets an empty **memory** with two sections, `## Rules` and `## Facts`.
 
-<!-- source: internal/core/env.go:341-392,513; internal/core/images.go; images/base/Dockerfile -->
+<!-- source: internal/core/env.go:342-393,514; internal/core/images.go; images/base/Dockerfile -->
 
 Next: [your first chat](first-chat.md).

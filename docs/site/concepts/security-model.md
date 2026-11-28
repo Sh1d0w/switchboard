@@ -49,7 +49,7 @@ flowchart LR
 - **Machines and containers listen on nothing** but private unix sockets. Containers
   publish no ports. Machines dial the control plane; nothing dials them.
 
-<!-- source: cmd/switchboardd/main.go:56-60; internal/api/machines.go:140-160 (HostGuard); internal/api/api.go:700-720 (guard); scripts/setup-host.sh:124-130 -->
+<!-- source: cmd/switchboardd/main.go:56-60; internal/api/machines.go:140-160 (HostGuard); internal/api/api.go:708-728 (guard); scripts/setup-host.sh:124-130 -->
 
 ## Containing an agent
 
@@ -59,11 +59,12 @@ flowchart LR
 | **Model gateway** (`gw.sock`) | Forwards only the provider's inference and model-list routes, for the chat's own model, with a short allowlist of headers and query parameters. Drops every credential the container sent and adds the real key on the host. Outside "Full internet" projects, vendor beta headers (which can switch on server-side tools such as web fetch) are dropped. |
 | **Egress proxy** (`egress.sock`) | Enforces the project's network policy. Resolves the name, then dials, and refuses loopback, private, link-local, CGNAT/tailnet and reserved ranges, and this computer's own addresses and networks, in every mode. |
 | **Container** | Your uid (not root), all capabilities dropped, `no-new-privileges`, memory, CPU and process limits, `--init`. |
-| **Read-only config** | The agent's config, role prompt and memory are written by the host into a host-only folder and mounted read-only. |
+| **Read-only config** | The agent's config, role prompt and memory are written by the host into a host-only folder and mounted read-only. Every other place OpenCode would read config, commands, skills or instructions from (in `/work` and the home) is covered by a read-only stand-in, so a planted file can't change the agent's permissions. |
+| **Guarded branches** | The server records the project base `sb/main` and each chat's published tip. A base or branch changed from inside a container is put back, with a warning in the coordinator's chat. |
 | **Host git** | Never runs in a directory an agent can write. Mirrors are built in host-only staging and renamed in; a damaged one is moved aside, not repaired. Workspace checks and branch moves run git in throwaway containers with no network. |
 | **No admin tools** | No agent tool changes settings, providers, machines or network rules. |
 
-<!-- source: internal/core/kinds.go:18-91; internal/core/net.go:21-80; internal/core/runtime.go:444-470; internal/core/env.go:232-237,341-345; internal/core/tools.go (allTools) -->
+<!-- source: internal/core/kinds.go:18-91; internal/core/net.go:21-80; internal/core/runtime.go:444-470; internal/core/env.go:232-237,342-346; internal/core/tools.go (allTools) -->
 
 ## Permission only from you
 
@@ -76,7 +77,7 @@ flowchart LR
 - **Deleting artifacts** works only in a turn your own message started.
 - Optional **ask mode** puts every command and file edit behind your approval.
 
-<!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1385-1414; internal/core/artifacts.go:169-172 -->
+<!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1404-1436; internal/core/artifacts.go:169-172 -->
 
 ## Keys and secrets
 
@@ -121,8 +122,9 @@ plane, and everything exchanged is validated on both sides.
   write inline in the script is. Don't inline secrets there.
 - **"Allowlist" limits destinations, not what's sent.** Preset hosts such as GitHub or npm
   accept uploads.
-- **Chats of one project share its repositories** and can rewrite each other's unpublished
-  work in the mirror (published branches only move forward).
+- **Chats of one project share its repositories' mirror.** An agent could change another
+  chat's branch there; Switchboard puts back `sb/main` and any published branch that lost
+  commits (every 10 minutes and before a chat starts), but work in between can be disturbed.
 - **Vendor-side features aren't covered by your network policy.** What Anthropic or OpenAI
   do on their side (server tools, remote MCP, URL inputs) happens outside Switchboard. Beta
   headers are dropped for projects without full internet, but request bodies aren't

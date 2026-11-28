@@ -34,7 +34,7 @@ it updates without rebuilding images.
 |---|---|---|
 | `/work` | The workspace: one clone per repository, `/work/<repo>`, plus `/work/.attachments` for files you send | read-write |
 | `/home/sb` | The chat's home (`HOME`): tool caches, the agent session | read-write |
-| `/home/sb/.config/opencode/opencode.json`, `AGENTS.md` | The agent's config and role prompt with memory, written by the host | read-only |
+| `/home/sb/.config/opencode` | The agent's config and role prompt with memory, written by the host (the chat's host-only `cfg` folder) | read-only |
 | `/sb/cfg` | Host-written config, including the start hook | read-only |
 | `/sb/sock` | The three sockets: `gw.sock`, `ctl.sock`, `egress.sock` | — |
 | `/sb/runner` | The runner | read-only |
@@ -43,8 +43,15 @@ it updates without rebuilding images.
 | `/sb/upstream` | The upstream copies (`upstream`) | read-only |
 | `/sb/secrets` | Start-only secrets, removed before the agent runs | — |
 | `/etc/machine-id` | One id per machine, shared by its chats (so per-machine licences such as Unity's see one machine) | read-only |
+| `/work/opencode.json(c)`, `/work/.opencode`, `/work/AGENTS.md`, `/work/CLAUDE.md`, `/work/CONTEXT.md`, `~/.opencode`, `~/.claude/skills`, `~/.claude/CLAUDE.md`, `~/.agents/skills` | Empty read-only **stand-ins** over every place OpenCode would read config, commands, skills or instructions from | read-only |
 
-<!-- source: internal/core/runtime.go:444-470 (containerArgs); internal/core/runtime.go:408-438 (HostIdentity) -->
+Why the stand-ins: OpenCode reads configuration from the workspace and the home, which the
+agent can write. A planted `opencode.json` could turn ask mode into allow or add commands and
+skills from the agent's next start. Covering those paths read-only means only Switchboard's
+configuration counts. (Your repositories' own `AGENTS.md` files are untouched: they're the
+project's convention.)
+
+<!-- source: internal/core/runtime.go:444-470 (containerArgs); internal/core/shadow.go:10-60 (shadowMounts, shadowArgs); internal/core/runtime.go:408-438 (HostIdentity) -->
 
 The container runs with:
 
@@ -53,7 +60,8 @@ The container runs with:
 - your user's uid and gid (not root), `--cap-drop ALL`, `no-new-privileges`, and `--init`;
 - limits: 8 GB of memory, 2048 processes, and 4 CPUs (or all of a smaller machine's);
 - environment: your project's variables, **Chat** secrets, `HOME=/home/sb`, `SB_THREAD`,
-  `SB_KIND`, `SB_BRANCH`, `SB_REPOS`, and proxy variables pointing at the egress proxy
+  `SB_KIND`, `SB_BRANCH`, `SB_REPOS`, `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1`,
+  `OPENCODE_DISABLE_EXTERNAL_SKILLS=1`, and proxy variables pointing at the egress proxy
   (unless the network is off).
 
 <!-- source: internal/core/runtime.go:440-452,370-395 -->
@@ -94,7 +102,7 @@ A project's coordinator runs **lean**:
 Its container is up in under a second; OpenCode then takes about 9 seconds to be ready, so
 Switchboard starts it when an app opens the project, ahead of your first message.
 
-<!-- source: internal/core/runtime.go:341-362,655-670; internal/core/prompts/workspace-lean.md; internal/core/tools.go:443-460 -->
+<!-- source: internal/core/runtime.go:341-362,670-685; internal/core/prompts/workspace-lean.md; internal/core/tools.go:448-465 -->
 
 Why lean? A coordinator with its own checkout used to be slow to start (5–20 seconds for the
 image and clone) and tempted to do the work itself. Without one, it stays quick and
@@ -131,4 +139,4 @@ chat starts again. Freeing (after Done or when archived) removes them; see
 Chat containers keep running when the control plane stops or restarts (for example during
 an update) and reconnect when it's back.
 
-<!-- source: cmd/switchboardd/main.go:53,147; internal/core/runtime.go:765-905 (Reconcile, warmChats, reconcileOne) -->
+<!-- source: cmd/switchboardd/main.go:53,147; internal/core/runtime.go:781-922 (Reconcile, warmChats, reconcileOne) -->
