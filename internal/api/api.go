@@ -579,6 +579,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
+	a.skillRoutes(h)
 	root.Handle("/", a.guard(mux))
 	return root
 }

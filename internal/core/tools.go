@@ -297,6 +297,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
 		return "Shown to the user: " + blob.Name, nil
 
+	case "skill":
+		return e.skillTool(t, s("name"))
+	case "skill_save":
+		return e.skillSaveTool(t, a)
+
 	case "push_branch", "open_pull_request":
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
 
@@ -539,6 +544,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 	approved := answer == "approve"
 	if a["action"] == "tool" { // ask mode: a command or edit waiting in the chat
 		e.resolvePermission(it, approved)
+		return nil
+	}
+	if a["action"] == "skill_save" { // an agent's skill, saved only with the user's go-ahead
+		e.resolveSkillApproval(it, approved, a)
 		return nil
 	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)

@@ -309,7 +309,8 @@ const taskReminder = "[Switchboard] This is your task. Your first action: write 
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
 var agentFrames = strings.NewReplacer(
 	"<agent-message", "‹agent-message", "</agent-message", "‹/agent-message",
-	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work")
+	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work",
+	"<skill", "‹skill", "</skill", "‹/skill") // nor pass its text off as a skill
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {

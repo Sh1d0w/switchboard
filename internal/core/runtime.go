@@ -743,8 +743,15 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant) error
 	if strings.TrimSpace(text) == "" {
 		return fmt.Errorf("empty message")
 	}
-	e.Emit(t.ProjectID, t.ID, "user_message", map[string]any{"text": text, "grant": grant}, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
+	// "/name …" runs a skill: the agent gets the message with the skill's instructions
+	// (expanded here, so every app and sbctl get it); the transcript keeps it as typed.
+	body, skill := e.expandSlash(t.ProjectID, text)
+	ev := map[string]any{"text": text, "grant": grant}
+	if skill != "" {
+		ev["skill"] = skill
+	}
+	e.Emit(t.ProjectID, t.ID, "user_message", ev, false)
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant}); err != nil {
 		return err
 	}
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {

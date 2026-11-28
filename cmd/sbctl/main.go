@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -56,6 +57,9 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
+  sbctl skills <project-id> [name]                   list a project's skills, or show one
+  sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
+  sbctl skill rm <project-id> <name>
   sbctl artifacts <project-id> | artifact <id>
   sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
 `
@@ -249,6 +253,47 @@ func run(cmd string, args []string) error {
 		}
 		fmt.Print(m["content"])
 		return nil
+	case "skills":
+		if err := need(args, 1, "skills <project-id> [name]"); err != nil {
+			return err
+		}
+		if len(args) == 1 {
+			var xs []map[string]any
+			if err := call("GET", "/projects/"+args[0]+"/skills", nil, &xs); err != nil {
+				return err
+			}
+			for _, x := range xs {
+				note := ""
+				if x["shadowed"] == true {
+					note = " (replaced by the project's)"
+				}
+				fmt.Printf("/%-24v %-8v %v%s\n", x["name"], x["source"], x["description"], note)
+			}
+			return nil
+		}
+		var x map[string]any
+		if err := call("GET", "/projects/"+args[0]+"/skills/"+url.PathEscape(args[1]), nil, &x); err != nil {
+			return err
+		}
+		fmt.Printf("/%v (%v): %v\n", x["name"], x["source"], x["description"])
+		if a, _ := x["arguments"].(string); a != "" {
+			fmt.Printf("arguments: %s\n", a)
+		}
+		fmt.Printf("\n%v", x["body"])
+		return nil
+	case "skill":
+		if len(args) == 3 && args[0] == "rm" {
+			return call("DELETE", "/projects/"+args[1]+"/skills/"+url.PathEscape(args[2]), nil, nil)
+		}
+		if len(args) != 4 || args[0] != "save" {
+			return fmt.Errorf("usage: sbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
+		}
+		b, err := os.ReadFile(args[3])
+		if err != nil {
+			return err
+		}
+		// the server reads the frontmatter (and checks it names this skill)
+		return call("PUT", "/projects/"+args[1]+"/skills/"+url.PathEscape(args[2]), map[string]string{"content": string(b)}, nil)
 	case "artifacts":
 		if err := need(args, 1, "artifacts <project-id>"); err != nil {
 			return err
@@ -627,6 +672,11 @@ func render(e event, live bool) {
 	switch e.Type {
 	case "user_message":
 		fmt.Printf("%s %syou:%s %s\n", who, bold, reset, s("text"))
+		if s("skill") != "" {
+			fmt.Printf("%s   %s(skill %s)%s\n", who, dim, s("skill"), reset)
+		}
+	case "skill_saved":
+		fmt.Printf("%s   %s✎ skill %s %s by %s%s\n", who, amber, s("name"), s("action"), s("by"), reset)
 	case "assistant_text":
 		if !live {
 			fmt.Printf("%s %s\n", who, s("text"))
@@ -674,6 +724,10 @@ func render(e event, live bool) {
 	case "approval":
 		if s("action") == "tool" {
 			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
+			break
+		}
+		if s("action") == "skill_save" {
+			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — sbctl approve %s (or deny)%s\n", who, amber, s("name"), s("description"), s("id"), reset)
 			break
 		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
