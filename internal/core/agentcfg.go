@@ -135,6 +135,9 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// messages that arrive mid-turn are handed over after each tool call
 		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
 	}
+	if perm == "ask" { // formatters and language servers run the repositories' programs unasked
+		cfg["formatter"], cfg["lsp"] = false, false
+	}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	hook := ""
 	if strings.TrimSpace(p.StartHook) != "" && !leanChat(t) { // (it sets up the project's image)

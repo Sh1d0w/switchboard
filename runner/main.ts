@@ -9,6 +9,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
+import { checkConfigMounts } from "./mounts.ts";
 
 // ---------- local forwarders ----------
 
@@ -72,6 +73,15 @@ class Acp {
   onUpdate: (u: any) => void = () => {};
 
   start() {
+    // (every start and restart comes here: a swapped config never takes effect)
+    const bad = checkConfigMounts();
+    if (bad) {
+      this.dead = true; // (each later message tries again, and says so again)
+      this.exited = Promise.resolve();
+      const e = new Error(`the agent was not started: ${bad}. Stop the chat, then send it a message: it starts in a fresh container`);
+      e.name = "ConfigRefused";
+      throw e;
+    }
     this.proc = spawn("opencode", ["acp", "--cwd", "/work"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
     const rl = readline.createInterface({ input: this.proc.stdout! });
     rl.on("line", (line) => this.onLine(line));
@@ -409,7 +419,14 @@ async function main() {
     }
   } catch {}
   await runStartHook();
-  await startAgent(hello.session_id ?? "", hello.brief ?? "");
+  try {
+    await startAgent(hello.session_id ?? "", hello.brief ?? "");
+  } catch (e: any) {
+    if (e?.name !== "ConfigRefused") throw e;
+    sessionId = hello.session_id ?? ""; // (the next prompt starts it again: resumed)
+    emit("error", { message: `runner: ${e?.message ?? e}` });
+    await flush();
+  }
   for (;;) {
     let r;
     try {
