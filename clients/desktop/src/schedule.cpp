@@ -232,7 +232,7 @@ QString Schedule::nextText(qint64 ms, qint64 nowMs) const {
 QString Schedule::ago(qint64 ms, qint64 nowMs) const {
     const qint64 s = qMax<qint64>(0, (nowMs - ms) / 1000);
     if (s < 60)
-        return tr("now");
+        return tr("just now");
     if (s < 3600)
         return tr("%1m").arg(s / 60);
     if (s < 86400)
