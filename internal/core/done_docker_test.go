@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -94,6 +95,7 @@ func TestWorkspaceStatus(t *testing.T) {
 		byName[r.Repo] = r
 	}
 	app := byName["app"]
+	slices.Sort(app.Files)
 	if strings.Join(app.Files, "|") != "?? new.go|worktree /work/wt: ?? draft.md" {
 		t.Errorf("files (the filter must not run; the worktree's files count): %q", app.Files)
 	}
@@ -102,6 +104,65 @@ func TestWorkspaceStatus(t *testing.T) {
 	}
 	if _, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), filepath.Join(work, "missing"), nil); err != nil {
 		t.Errorf("no workspace: %v", err)
+	}
+}
+
+// linkWorktree adds a worktree of work/<repo> at hostDir and points it (both ways) at
+// chatPath, where the chat sees it.
+func linkWorktree(t *testing.T, work, repo, name, hostDir, chatPath string, args ...string) {
+	t.Helper()
+	mustGit(t, filepath.Join(work, repo), append([]string{"worktree", "add", "-q"}, append(args, hostDir)...)...)
+	_ = os.WriteFile(filepath.Join(work, repo, ".git", "worktrees", name, "gitdir"), []byte(chatPath+"/.git\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hostDir, ".git"), []byte("gitdir: /work/"+repo+"/.git/worktrees/"+name+"\n"), 0o644)
+}
+
+// What the repositories' own config or files could use to hide work doesn't count: stashes
+// come from the reflog, filters a worktree's own config names are off, a worktree outside
+// /work keeps the chat, and a detached worktree HEAD that isn't a commit id fails the check.
+func TestWorkspaceStatusCantBeFooled(t *testing.T) {
+	e := newTestEngine(t)
+	image := baseImage(t, e)
+	work := filepath.Join(t.TempDir(), "work")
+	repo := filepath.Join(work, "app")
+	mustGit(t, "", "init", "-q", repo)
+	_ = os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("*.md filter=wevil\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(repo, "a.md"), []byte("a"), 0o644)
+	mustGit(t, repo, "add", "-A")
+	base := commit(t, repo, "one")
+	tips := map[string][]string{"app": {base}}
+	check := func() ([]RepoStatus, error) {
+		return WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), work, tips)
+	}
+	// a stash, with signatures asked for (a program that could print anything)
+	_ = os.WriteFile(filepath.Join(repo, "a.md"), []byte("changed"), 0o644)
+	mustGit(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "stash", "-q")
+	mustGit(t, repo, "config", "log.showSignature", "true")
+	mustGit(t, repo, "config", "gpg.program", "/bin/echo")
+	// a worktree whose own config names a filter that fails
+	wt := filepath.Join(work, "wt")
+	linkWorktree(t, work, "app", "wt", wt, "/work/wt", "--detach")
+	mustGit(t, repo, "config", "extensions.worktreeConfig", "true")
+	_ = os.WriteFile(filepath.Join(repo, ".git", "worktrees", "wt", "config.worktree"), []byte("[filter \"wevil\"]\n\tclean = false\n\trequired = true\n"), 0o644)
+	time.Sleep(10 * time.Millisecond)
+	_ = os.WriteFile(filepath.Join(wt, "a.md"), []byte("a"), 0o644) // same content, new stat
+	// a worktree in the chat's home (not mounted here: git calls it prunable)
+	linkWorktree(t, work, "app", "home", filepath.Join(t.TempDir(), "home"), "/home/sb/wt", "-b", "elsewhere")
+	got, err := check()
+	if err != nil || len(got) < 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	app := got[0]
+	if app.Repo != "app" || app.Stashes != 1 {
+		t.Errorf("stashes: %+v", app)
+	}
+	joined := strings.Join(app.Files, "|")
+	if strings.Contains(joined, "can't be read") || !strings.Contains(joined, "worktree /home/sb/wt: outside /work, not checked") {
+		t.Errorf("files: %q", app.Files)
+	}
+	// a detached HEAD that isn't one commit id (a line break could hide the real one)
+	_ = os.WriteFile(filepath.Join(repo, ".git", "worktrees", "wt", "HEAD"), []byte(base+"\nworktree /work/x\n"), 0o644)
+	if got, err := check(); err == nil {
+		t.Errorf("a bad worktree HEAD passed: %+v", got)
 	}
 }
 
@@ -116,12 +177,14 @@ func TestWorkspaceStatusCleansUp(t *testing.T) {
 	if err := syscall.Mkfifo(head, 0o644); err != nil { // git hangs reading it
 		t.Fatal(err)
 	}
+	defer func(tag string) { checkTag = tag }(checkTag)
+	checkTag = "test-" + filepath.Base(work) // (other checks may run on this Docker meanwhile)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if _, err := WorkspaceStatus(ctx, image, os.Getuid(), os.Getgid(), work, nil); err == nil {
 		t.Fatal("a hung check succeeded")
 	}
-	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "name=sb-check-"); out != "" {
+	if out, _ := docker(context.Background(), "ps", "-aq", "--filter", "label=switchboard.check="+checkTag); out != "" {
 		t.Errorf("check containers left: %s", out)
 	}
 }

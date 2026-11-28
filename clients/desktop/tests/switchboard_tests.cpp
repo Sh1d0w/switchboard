@@ -149,6 +149,36 @@ private slots:
         QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
     }
 
+    // A destructive button that asks again: a double click only arms it; a second click
+    // after a moment does it.
+    void confirmButtonIgnoresADoubleClick() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ConfirmButton.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(220, 40);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *button = view.rootObject();
+        QSignalSpy confirmed(button, SIGNAL(confirmed()));
+        const QPoint at(110, 20);
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QTest::qWait(120);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at); // the second click of a double click
+        QCOMPARE(confirmed.count(), 0);
+        QVERIFY(button->property("armed").toBool());
+        QTest::qWait(600);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QCOMPARE(confirmed.count(), 1);
+    }
+
     // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
     // (and opens nothing); the message sends the server's refs.
     void attachmentStripTapAndRemove() {
@@ -275,6 +305,15 @@ private slots:
         QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
     }
 
+    // A helper started with the user's push/PR permission says so on its card.
+    void helperCardShowsPassedOnGrant() {
+        ChatModel m;
+        m.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "integrator"}, {"grant", QVariantMap{{"push", true}, {"pr", true}}}}));
+        m.apply(ev(2, "subagent_started", {{"child", "th_3"}, {"role", "tester"}, {"grant", QVariantMap{{"push", false}, {"pr", false}}}}));
+        QCOMPARE(m.items()[0].meta.value("grant").toString(), QString("push, PR"));
+        QVERIFY(!m.items()[1].meta.contains("grant"));
+    }
+
     // Done shows on the helper's card in the parent, and as a line in the helper's own chat.
     void chatDoneUpdatesTheCard() {
         ChatModel parent;
@@ -287,6 +326,26 @@ private slots:
         own.apply(ev(1, "chat_done", {{"chat", "th_2"}, {"by", "th_1"}}));
         QCOMPARE(own.rowCount(), 1);
         QCOMPARE(own.items()[0].kind, QString("system"));
+    }
+
+    // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
+    // saved with the user's approval, shows as a line; its approval card resolves in place.
+    void skillsInTheTranscript() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "/bootstrap only api"}, {"skill", "bootstrap"}}));
+        m.apply(ev(2, "user_message", {{"text", "/nope x"}}));
+        m.apply(ev(3, "approval", {{"id", "in_1"}, {"action", "skill_save"}, {"name", "lint"}, {"body", "Run make lint."}}));
+        m.apply(ev(4, "approval_resolved", {{"id", "in_1"}, {"approved", true}, {"action", "skill_save"}}));
+        m.apply(ev(5, "skill_saved", {{"name", "lint"}, {"action", "created"}, {"description", "Run the linters"}}));
+        QCOMPARE(m.rowCount(), 4);
+        QCOMPARE(m.items()[0].text, QString("/bootstrap only api"));
+        QCOMPARE(m.items()[0].meta.value("skill").toString(), QString("bootstrap"));
+        QVERIFY(!m.items()[1].meta.contains("skill"));
+        QCOMPARE(m.items()[2].status, QString("approved"));
+        QCOMPARE(m.items()[2].meta.value("action").toString(), QString("skill_save"));
+        QCOMPARE(m.items()[3].kind, QString("system"));
+        QCOMPARE(m.items()[3].meta.value("icon").toString(), QString("skill"));
+        QVERIFY(m.items()[3].title.contains("/lint"));
     }
 
     // In the default view too, a compaction's summary is never shown as an answer.

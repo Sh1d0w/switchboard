@@ -47,7 +47,7 @@ Item {
         sourceComponent: ({
             user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
             system: systemC, compaction: compactionC, media: mediaC, artifact: artifactC, question: questionC, error: errorC,
-            approval: approvalC, git: gitC
+            approval: msg.meta.action === "skill_save" ? skillApprovalC : approvalC, git: gitC
         })[msg.kind] || systemC
     }
 
@@ -56,6 +56,7 @@ Item {
         id: userC
         Item {
             id: userRow
+            readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             implicitHeight: userCol.height + 6
@@ -74,14 +75,15 @@ Item {
                     id: bubble
                     anchors.right: parent.right
                     visible: msg.text !== ""
-                    width: Math.min(userText.implicitWidth + 32, msg.colW * 0.82)
-                    height: userText.implicitHeight + 20
+                    width: Math.min(Math.max(userText.implicitWidth, skillChip.width) + 32, msg.colW * 0.82)
+                    height: userText.implicitHeight + 20 + (skillChip.visible ? skillChip.height + 6 : 0)
                     radius: Math.max(Ui.radius, 16)
                     color: Ui.accentSoft
                     border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.25)
+                    SkillChip { id: skillChip; x: 14; y: 9; name: userRow.skill; visible: name !== "" }
                     TextEdit {
                         id: userText
-                        x: 16; y: 10
+                        x: 16; y: skillChip.visible ? skillChip.height + 15 : 10
                         width: parent.width - 32
                         text: msg.text
                         color: Ui.strong
@@ -445,6 +447,15 @@ Item {
                             elide: Text.ElideRight
                         }
                     }
+                    Chip { // it was given the user's permission with its task
+                        visible: !!msg.meta.grant
+                        text: qsTr("%1 allowed").arg(msg.meta.grant || "")
+                        icon: "git-branch"
+                        tint: Ui.warn
+                        tip: qsTr("Your message allowed this, so it happens without asking (on this helper's own branch only)")
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 4
+                    }
                     AgentState { agentState: hc.info.state || "idle"; Layout.alignment: Qt.AlignTop | Qt.AlignRight; Layout.preferredWidth: implicitWidth; Layout.topMargin: 4 }
                 }
                 Text { // the task, briefly
@@ -614,7 +625,7 @@ Item {
                 Item { // the line's icon, or a small dot
                     implicitWidth: 13; implicitHeight: 13
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
-                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split" })[msg.meta.icon] || ""
+                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles" })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }
@@ -842,6 +853,16 @@ Item {
                     answer: msg.meta.answer || ""
                 }
             }
+        }
+    }
+
+    // ---- approval: the agent wants to save a skill (SkillApproval.qml) ----
+    Component {
+        id: skillApprovalC
+        SkillApproval {
+            meta: msg.meta
+            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            status: msg.status
         }
     }
 

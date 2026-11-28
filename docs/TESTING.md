@@ -84,6 +84,21 @@ from the GitLab list.
   Self-hosted provider (`http://localhost:8001/v1`), then Settings → Models → Memory search →
   pick it → **Use**. Memory is embedded in the background ("N of M passages embedded").
 
+## 4c. Skills
+
+- **Run one:** in the composer type `/`: the project's skills open above it (filter by typing,
+  ↑/↓, Tab or Enter to complete, Esc to close). Send `/bootstrap` in a project with a
+  repository: the message shows a **skill /bootstrap** chip and the agent writes the bootstrap
+  script (one bash block, a list of what it installs, what it verified, and an artifact).
+  Paste it into Project settings → Bootstrap script (or press **Ask the agent** there) and
+  Rebuild. `/unknown text` is sent as an ordinary message.
+- **Found by the agent:** ask in your own words ("write the script that installs the toolchain
+  into the image"): the transcript shows a `switchboard_skill` call before the work.
+- **Skills panel** (Ctrl+Shift+K): built-in skills are read-only, **Copy to project** makes an
+  editable copy that replaces the built-in one (marked on both); create, edit, delete your own.
+- **An agent saving a skill:** ask "save this as a skill called lint": an approval card shows the
+  whole skill; nothing is saved until you press **Save skill**.
+
 ## 5. Helpers in parallel
 
 Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,
@@ -231,4 +246,6 @@ an answered card keeps your choice highlighted.
 
 `./bin/sbctl help` — everything above from the terminal: `provider add`, `models --test`,
 `project create --repo name=url --bootstrap-file f`, `chat new <project> --orchestrator --wait
-"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`.
+"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`,
+`skills <project> [name]`, `skill save <project> <name> <file.md>`, `skill rm <project> <name>`
+(`send <chat> "/bootstrap"` runs a skill from the terminal too).

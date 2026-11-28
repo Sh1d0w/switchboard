@@ -116,7 +116,10 @@ var migrations = []struct{ add, then string }{
 	// Archived chats a machine held were dropped there without a check before disk states
 	// existed: they count as freed (the sweep checks the rest before freeing them).
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
-		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND status NOT IN ('running','starting') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
+	// (that first ran without the status condition: a chat working then wasn't freed. Runs
+	// at every start: cheap, and it only ever has the sweep look again.)
+	{`UPDATE threads SET disk='' WHERE disk='freed' AND status IN ('running','starting') AND done_by=''`, ""},
 	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE grants ADD COLUMN user_turn INTEGER NOT NULL DEFAULT 0`, ""},
 }
@@ -725,6 +728,12 @@ func (s *Store) ResetThreadDisk(id string) error {
 	return err
 }
 
+// ForgetDiskOnTurn: a turn started, so neither unsaved work found earlier ("kept") nor the
+// user's choice to discard what was there ("discard:") still holds.
+func (s *Store) ForgetDiskOnTurn(id string) (bool, error) {
+	return s.updateArchived(`UPDATE threads SET disk='' WHERE id=? AND (disk='kept' OR disk LIKE 'discard:%')`, id)
+}
+
 func (s *Store) updateArchived(q string, args ...any) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1043,9 +1052,12 @@ func (s *Store) PutMail(m *Mail) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m.Created = now()
-	if m.Kind != "user" && !m.PassedOn {
-		m.Grant = Grant{} // only the user's own words grant anything
+	if m.Kind != "user" {
 		m.Attachments = nil
+		if !m.PassedOn {
+			m.Grant = Grant{} // only the user's own words grant anything
+		}
+		m.Grant.User = false // (not stored: a turn is the user's by who wrote its messages)
 	}
 	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments) VALUES(?,?,?,?,?,?,?,?)`,
 		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments))
@@ -1101,12 +1113,16 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	var g Grant
 	for _, id := range ids {
 		var p, r int
+		var created int64
 		var from, kind string
-		err := s.db.QueryRow(`SELECT grant_push, grant_pr, from_thread, kind FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r, &from, &kind)
+		err := s.db.QueryRow(`SELECT grant_push, grant_pr, from_thread, kind, created FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r, &from, &kind, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			return g, err
+		}
+		if stale(created) {
+			p, r = 0, 0
 		}
 		g.Push, g.PR, g.User = g.Push || p == 1, g.PR || r == 1, g.User || fromUser(from, kind)
 		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), id); err != nil {
@@ -1144,6 +1160,9 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if stale(m.Created) {
+			p, r = 0, 0
 		}
 		m.Attachments = parseAttachments(atts)
 		push, pr, user = push || p == 1, pr || r == 1, user || fromUser(m.FromThread, m.Kind)
@@ -1400,6 +1419,9 @@ func fromUser(from, kind string) bool { return from == "user" && (kind == "user"
 // A grant lasts its turn, and two hours at most: the turn's end is reported from inside
 // the container, which a hijacked agent could hold back.
 const grantTTL = 2 * time.Hour
+
+// stale: a message too old for the permission it carries to count (it waited past grantTTL).
+func stale(created int64) bool { return created <= now()-grantTTL.Milliseconds() }
 
 func (s *Store) Grant(threadID string) Grant {
 	var p, r, u int
