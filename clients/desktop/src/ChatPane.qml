@@ -87,6 +87,17 @@ Rectangle {
                     Row {
                         spacing: 8
                         StatusPill { status: pane.t.status || "idle" }
+                        Chip { // started by an automation: opens it
+                            readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
+                            visible: (pane.t.automation || "") !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: "calendar-clock"
+                            text: auto.name || qsTr("Automation")
+                            tint: Ui.accent
+                            clickable: !!auto.id
+                            tip: auto.id ? qsTr("Started by this automation: open it") : qsTr("Started by an automation that was deleted")
+                            onClicked: backend.openAutomation(auto.id)
+                        }
                         Text {
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter

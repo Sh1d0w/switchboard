@@ -13,6 +13,7 @@ Rectangle {
     signal openSettings()
     signal openServer() // the server's version and connection
     signal openInbox()
+    signal openAutomations()
 
     ColumnLayout {
         anchors.fill: parent
@@ -44,6 +45,8 @@ Rectangle {
                 ToolTip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
             }
         }
+
+        AutomationsEntry { Layout.fillWidth: true; Layout.bottomMargin: 8; onOpen: side.openAutomations() }
 
         Text {
             textFormat: Text.PlainText
@@ -276,6 +279,12 @@ Rectangle {
                 anchors.rightMargin: 8
                 spacing: 8
                 AgentState { agentState: r.agentState; compact: true }
+                Icon { // a chat an automation started
+                    visible: (backend.threads, backend.threadAutomation(r.threadId)) !== ""
+                    name: "calendar-clock"
+                    size: 13
+                    color: Ui.muted
+                }
                 Text {
                     Layout.fillWidth: true
                     text: r.title
