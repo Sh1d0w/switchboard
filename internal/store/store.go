@@ -75,9 +75,12 @@ CREATE TABLE IF NOT EXISTS inbox(
   body TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, answered INTEGER NOT NULL DEFAULT 0);
 `
 
-var migrations = []string{
-	`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`,
-	`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`,
+// Each migration adds a column; its optional follow-up runs once, when the column is new.
+var migrations = []struct{ add, then string }{
+	{`ALTER TABLE mailbox ADD COLUMN grant_push INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE mailbox ADD COLUMN grant_pr INTEGER NOT NULL DEFAULT 0`, ""},
+	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status IN ('done','stopped')`},
 }
 
 type Store struct {
@@ -94,9 +97,17 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	for _, m := range migrations { // additive, idempotent
-		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return nil, fmt.Errorf("migration %q: %w", m, err)
+	for _, m := range migrations {
+		if _, err := db.Exec(m.add); err != nil {
+			if strings.Contains(err.Error(), "duplicate column") {
+				continue // already applied
+			}
+			return nil, fmt.Errorf("migration %q: %w", m.add, err)
+		}
+		if m.then != "" {
+			if _, err := db.Exec(m.then); err != nil {
+				return nil, fmt.Errorf("migration %q: %w", m.then, err)
+			}
 		}
 	}
 	return &Store{db: db}, nil
@@ -440,14 +451,17 @@ type Thread struct {
 	SessionID string `json:"session_id"`
 	Created   int64  `json:"created"`
 	Updated   int64  `json:"updated"`
+	Archived  bool   `json:"archived"`
 	Pending   int    `json:"pending"` // undelivered mailbox messages (filled by the API, not stored)
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated)
+	var archived int
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived)
+	t.Archived = archived == 1
 	return &t, err
 }
 
@@ -461,8 +475,8 @@ func (s *Store) CreateThread(t *Thread) error {
 	if t.Status == "" {
 		t.Status = "idle"
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived))
 	return err
 }
 
@@ -518,6 +532,14 @@ func (s *Store) SetThreadStatus(id, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`UPDATE threads SET status=?, updated=? WHERE id=?`, status, now(), id)
+	return err
+}
+
+// SetArchived moves a chat into (or out of) its project's archive.
+func (s *Store) SetArchived(id string, archived bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE threads SET archived=?, updated=? WHERE id=?`, b2i(archived), now(), id)
 	return err
 }
 
@@ -589,10 +611,15 @@ func (s *Store) RecentEvents(threadID string, types []string, n int) ([]Event, e
 	return out, rows.Err()
 }
 
-// LastEventID is the newest event id of a project (0 if none).
+// LastEventID is the newest event id of a project, or of everything when projectID is "".
 func (s *Store) LastEventID(projectID string) (int64, error) {
 	var id sql.NullInt64
-	err := s.db.QueryRow(`SELECT MAX(id) FROM events WHERE project_id=?`, projectID).Scan(&id)
+	var err error
+	if projectID == "" {
+		err = s.db.QueryRow(`SELECT MAX(id) FROM events`).Scan(&id)
+	} else {
+		err = s.db.QueryRow(`SELECT MAX(id) FROM events WHERE project_id=?`, projectID).Scan(&id)
+	}
 	return id.Int64, err
 }
 

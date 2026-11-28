@@ -186,7 +186,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		e.setStatus(t, "done")
-		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role}, false)
+		_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
+		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		return "Report delivered. Your task is complete; end your turn now.", nil
 
 	case "memory_read":
@@ -444,12 +445,13 @@ func (e *Engine) Spawn(parent *store.Thread, role, task, modelID string) (*store
 	if role == "" {
 		role = "helper"
 	}
-	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: role, ModelID: modelID}
+	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID}
 	if err := e.st.CreateThread(child); err != nil {
 		return nil, err
 	}
+	e.autoTitle(child, task)
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
-	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]string{"child": child.ID, "role": role, "model": modelID, "task": task}, false)
+	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]string{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task}, false)
 	body := fmt.Sprintf("Task from %s:\n\n%s", e.agentLabel(parent.ID), task)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": body}, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "system", Body: body}); err != nil {
@@ -473,6 +475,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	if to.Status == "done" || to.Status == "stopped" {
 		e.setStatus(to, "idle")
 	}
+	_ = e.SetArchived(to.ID, false) // a message brings a chat back out of the archive
 	e.wake(to.ID)
 	return nil
 }
