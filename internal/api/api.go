@@ -1,0 +1,680 @@
+// Package api is the client-facing HTTP API: REST for commands and one SSE stream for
+// events. Every request needs the bearer token from <data>/token (local mode binds to
+// 127.0.0.1; remote mode will add tailnet identity on top).
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"switchboard/internal/core"
+	"switchboard/internal/store"
+)
+
+type API struct {
+	e     *core.Engine
+	st    *store.Store
+	token string
+}
+
+func New(e *core.Engine, token string) http.Handler {
+	a := &API{e: e, st: e.Store(), token: token}
+	mux := http.NewServeMux()
+	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if err := fn(w, r); err != nil {
+				code := http.StatusBadRequest
+				switch {
+				case errors.Is(err, store.ErrNotFound):
+					code = http.StatusNotFound
+				case errors.Is(err, store.ErrConflict):
+					code = http.StatusConflict
+				}
+				writeJSON(w, code, map[string]string{"error": err.Error()})
+			}
+		})
+	}
+	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "time": time.Now().UTC()})
+		return nil
+	})
+	// providers & models
+	h("GET /api/v1/providers", a.listProviders)
+	h("POST /api/v1/providers", a.createProvider)
+	h("DELETE /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.st.DeleteProvider(r.PathValue("id")))
+	})
+	h("POST /api/v1/providers/{id}/refresh", func(w http.ResponseWriter, r *http.Request) error {
+		ms, err := a.e.RefreshModels(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, ms)
+		return nil
+	})
+	h("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) error {
+		ms, err := a.st.Models()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(ms))
+		return nil
+	})
+	h("POST /api/v1/models/test", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		m, err := a.e.TestModel(r.Context(), req.ID)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, m)
+		return nil
+	})
+	// projects
+	h("GET /api/v1/projects", func(w http.ResponseWriter, r *http.Request) error {
+		ps, err := a.st.Projects()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(ps))
+		return nil
+	})
+	h("POST /api/v1/projects", a.createProject)
+	h("GET /api/v1/projects/{id}", a.getProject)
+	h("PATCH /api/v1/projects/{id}", a.patchProject)
+	h("POST /api/v1/projects/{id}/build", func(w http.ResponseWriter, r *http.Request) error {
+		id := r.PathValue("id")
+		if _, err := a.st.Project(id); err != nil {
+			return err
+		}
+		force := r.URL.Query().Get("force") == "1"
+		if !force && a.e.ImageUpToDate(r.Context(), id) {
+			writeJSON(w, 200, map[string]string{"status": "ready"})
+			return nil
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+			defer cancel()
+			_, _ = a.e.EnsureProjectImage(ctx, id, force)
+		}()
+		writeJSON(w, 202, map[string]string{"status": "building"})
+		return nil
+	})
+	h("PUT /api/v1/projects/{id}/secrets/{name}", a.putSecret)
+	h("DELETE /api/v1/projects/{id}/secrets/{name}", func(w http.ResponseWriter, r *http.Request) error {
+		defer a.e.InvalidateSecrets(r.PathValue("id"))
+		return ok(w, a.st.DeleteSecret(r.PathValue("id"), r.PathValue("name")))
+	})
+	h("GET /api/v1/projects/{id}/threads", func(w http.ResponseWriter, r *http.Request) error {
+		ts, err := a.st.Threads(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		for i := range ts {
+			ts[i].Pending, _ = a.st.PendingMail(ts[i].ID)
+		}
+		writeJSON(w, 200, nonNil(ts))
+		return nil
+	})
+	h("POST /api/v1/projects/{id}/threads", a.createThread)
+	h("GET /api/v1/projects/{id}/memory", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		files, err := a.e.MemoryList(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(files))
+		return nil
+	})
+	h("GET /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		c, err := a.e.MemoryRead(r.PathValue("id"), r.PathValue("path"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"path": r.PathValue("path"), "content": c})
+		return nil
+	})
+	h("PUT /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		var req struct {
+			Content string `json:"content"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.MemoryWrite(r.PathValue("id"), "", r.PathValue("path"), req.Content, "edited by user"))
+	})
+	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
+		as, err := a.st.Artifacts(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(as))
+		return nil
+	})
+	h("GET /api/v1/projects/{id}/last_event", func(w http.ResponseWriter, r *http.Request) error {
+		id, err := a.st.LastEventID(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]int64{"id": id})
+		return nil
+	})
+	h("GET /api/v1/projects/{id}/events", func(w http.ResponseWriter, r *http.Request) error {
+		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+		evs, err := a.st.Events(r.PathValue("id"), "", since, 5000)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(evs))
+		return nil
+	})
+	// threads
+	h("GET /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		t, err := a.st.Thread(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		todos, _ := a.st.Todos(t.ID)
+		writeJSON(w, 200, map[string]any{"thread": t, "todos": todos})
+		return nil
+	})
+	h("PATCH /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			ModelID *string `json:"model_id"`
+			Title   *string `json:"title"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		id := r.PathValue("id")
+		if req.Title != nil {
+			if err := a.st.SetThreadField(id, "title", strings.TrimSpace(*req.Title)); err != nil {
+				return err
+			}
+		}
+		if req.ModelID != nil {
+			if err := a.e.SetModel(id, *req.ModelID); err != nil {
+				return err
+			}
+		}
+		t, err := a.st.Thread(id)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, t)
+		return nil
+	})
+	h("GET /api/v1/threads/{id}/events", func(w http.ResponseWriter, r *http.Request) error {
+		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+		evs, err := a.st.Events("", r.PathValue("id"), since, 5000)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(evs))
+		return nil
+	})
+	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Text string `json:"text"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text))
+	})
+	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
+	})
+	// artifacts
+	h("GET /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		v, _ := strconv.Atoi(r.URL.Query().Get("version"))
+		ar, err := a.st.Artifact(r.PathValue("id"), v)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, ar)
+		return nil
+	})
+	h("PUT /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Content     string `json:"content"`
+			BaseVersion int    `json:"base_version"`
+			Title       string `json:"title"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		ar, err := a.st.UpdateArtifact(r.PathValue("id"), req.BaseVersion, req.Content, "user", req.Title)
+		if err != nil {
+			return err
+		}
+		a.e.Emit(ar.ProjectID, ar.ThreadID, "artifact", map[string]any{"id": ar.ID, "title": ar.Title, "kind": ar.Kind, "version": ar.Version, "action": "updated", "by": "user"}, false)
+		writeJSON(w, 200, ar)
+		return nil
+	})
+	// inbox
+	h("GET /api/v1/inbox", func(w http.ResponseWriter, r *http.Request) error {
+		items, err := a.st.Inbox(r.URL.Query().Get("all") != "1")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(items))
+		return nil
+	})
+	h("POST /api/v1/inbox/{id}/answer", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Text string `json:"text"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.AnswerInbox(r.PathValue("id"), req.Text))
+	})
+	// blobs
+	h("GET /api/v1/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+		b, err := a.st.Blob(r.PathValue("sha"))
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(a.e.BlobPath(b.SHA))
+		if err != nil {
+			return store.ErrNotFound
+		}
+		defer f.Close()
+		w.Header().Set("Content-Type", b.Mime)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		http.ServeContent(w, r, b.Name, time.Time{}, f) // supports Range for video seeking
+		return nil
+	})
+	// machines (local mode: just this one)
+	h("GET /api/v1/machines", func(w http.ResponseWriter, r *http.Request) error {
+		host, _ := os.Hostname()
+		writeJSON(w, 200, []map[string]any{{"id": "local", "name": host, "status": "online", "approved": true, "mode": "local"}})
+		return nil
+	})
+	h("GET /api/v1/presets", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, core.Presets)
+		return nil
+	})
+	h("GET /api/v1/stream", a.stream)
+	return a.auth(mux)
+}
+
+func (a *API) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if tok == "" && r.Method == http.MethodGet {
+			tok = r.URL.Query().Get("token") // for media elements that cannot set headers
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(a.token)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing or wrong token"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ---------- handlers ----------
+
+func (a *API) listProviders(w http.ResponseWriter, r *http.Request) error {
+	ps, err := a.st.Providers()
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, nonNil(ps))
+	return nil
+}
+
+func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Name    string `json:"name"`
+		BaseURL string `json:"base_url"`
+		APIKey  string `json:"api_key"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	if req.Name == "" || !(strings.HasPrefix(req.BaseURL, "http://") || strings.HasPrefix(req.BaseURL, "https://")) {
+		return fmt.Errorf("name and an http(s) base_url are required, e.g. http://localhost:8000/v1")
+	}
+	p, err := a.st.CreateProvider(req.Name, req.BaseURL, req.APIKey)
+	if err != nil {
+		return err
+	}
+	models, err := a.e.RefreshModels(r.Context(), p.ID)
+	resp := map[string]any{"provider": p, "models": nonNil(models)}
+	if err != nil {
+		resp["warning"] = "saved, but could not list models: " + err.Error()
+	}
+	writeJSON(w, 201, resp)
+	return nil
+}
+
+type projectReq struct {
+	Name         *string            `json:"name"`
+	Repos        *[]store.Repo      `json:"repos"`
+	Bootstrap    *string            `json:"bootstrap"`
+	StartHook    *string            `json:"start_hook"`
+	Env          *map[string]string `json:"env"`
+	DefaultModel *string            `json:"default_model"`
+	Network      *string            `json:"network"`
+	Allow        *[]string          `json:"allow"`
+}
+
+func (req projectReq) apply(p *store.Project, st *store.Store) error {
+	if req.Name != nil {
+		p.Name = strings.TrimSpace(*req.Name)
+	}
+	if req.Repos != nil {
+		if err := core.ValidateRepos(*req.Repos); err != nil {
+			return err
+		}
+		p.Repos = *req.Repos
+	}
+	if req.Bootstrap != nil {
+		p.Bootstrap = *req.Bootstrap
+	}
+	if req.StartHook != nil {
+		p.StartHook = *req.StartHook
+	}
+	if req.Env != nil {
+		for k := range *req.Env {
+			if !envNameOK(k) {
+				return fmt.Errorf("invalid variable name %q", k)
+			}
+		}
+		p.Env = *req.Env
+	}
+	if req.DefaultModel != nil {
+		if *req.DefaultModel != "" {
+			if _, err := st.Model(*req.DefaultModel); err != nil {
+				return fmt.Errorf("unknown model %q", *req.DefaultModel)
+			}
+		}
+		p.DefaultModel = *req.DefaultModel
+	}
+	if req.Network != nil {
+		switch *req.Network {
+		case "open", "restricted", "none":
+			p.Network = *req.Network
+		default:
+			return fmt.Errorf("network must be open, restricted or none")
+		}
+	}
+	if req.Allow != nil {
+		p.Allow = *req.Allow
+	}
+	if p.Name == "" {
+		return fmt.Errorf("name is required")
+	}
+	return nil
+}
+
+func envNameOK(k string) bool {
+	if k == "" {
+		return false
+	}
+	for i, c := range k {
+		if !(c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (i > 0 && c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
+	var req projectReq
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	p := &store.Project{Network: "open"}
+	if err := req.apply(p, a.st); err != nil {
+		return err
+	}
+	if p.DefaultModel == "" { // pick the first tool-capable model
+		ms, _ := a.st.Models()
+		for _, m := range ms {
+			if m.Caps.Tools == nil || *m.Caps.Tools {
+				p.DefaultModel = m.ID
+				break
+			}
+		}
+	}
+	if err := a.st.CreateProject(p); err != nil {
+		return err
+	}
+	a.e.Emit(p.ID, "", "project", p, false)
+	writeJSON(w, 201, p)
+	return nil
+}
+
+func (a *API) getProject(w http.ResponseWriter, r *http.Request) error {
+	p, err := a.st.Project(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	secs, _ := a.st.Secrets(p.ID)
+	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs)})
+	return nil
+}
+
+func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
+	var req projectReq
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	p, err := a.st.Project(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if err := req.apply(p, a.st); err != nil {
+		return err
+	}
+	if err := a.st.UpdateProject(p); err != nil {
+		return err
+	}
+	a.e.Emit(p.ID, "", "project", p, false)
+	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+			defer cancel()
+			_, _ = a.e.EnsureProjectImage(ctx, p.ID, false)
+		}()
+	}
+	writeJSON(w, 200, p)
+	return nil
+}
+
+func (a *API) putSecret(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Value string `json:"value"`
+		Scope string `json:"scope"`
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	name := r.PathValue("name")
+	if !envNameOK(name) {
+		return fmt.Errorf("invalid secret name %q", name)
+	}
+	switch req.Scope {
+	case "":
+		req.Scope = "chat"
+	case "chat", "start", "build":
+	default:
+		return fmt.Errorf("scope must be chat, start or build")
+	}
+	if _, err := a.st.Project(r.PathValue("id")); err != nil {
+		return err
+	}
+	defer a.e.InvalidateSecrets(r.PathValue("id"))
+	return ok(w, a.st.PutSecret(r.PathValue("id"), name, req.Value, req.Scope))
+}
+
+func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Title   string `json:"title"`
+		ModelID string `json:"model_id"`
+		Kind    string `json:"kind"` // orchestrator | chat
+		Text    string `json:"text"` // optional first message
+	}
+	if err := decode(r, &req); err != nil {
+		return err
+	}
+	p, err := a.st.Project(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if req.Kind == "" {
+		req.Kind = "chat"
+	}
+	if req.Kind != "chat" && req.Kind != "orchestrator" {
+		return fmt.Errorf("kind must be chat or orchestrator")
+	}
+	if req.ModelID == "" {
+		req.ModelID = p.DefaultModel
+	}
+	if _, err := a.st.Model(req.ModelID); err != nil {
+		return fmt.Errorf("pick a model (add a provider first): %q is unknown", req.ModelID)
+	}
+	if req.Title == "" {
+		req.Title = map[string]string{"orchestrator": "Orchestrator", "chat": "New chat"}[req.Kind]
+	}
+	t := &store.Thread{ProjectID: p.ID, Kind: req.Kind, Title: req.Title, ModelID: req.ModelID}
+	if err := a.st.CreateThread(t); err != nil {
+		return err
+	}
+	a.e.Emit(p.ID, t.ID, "thread", t, false)
+	if strings.TrimSpace(req.Text) != "" {
+		if err := a.e.PostUserMessage(t.ID, req.Text); err != nil {
+			return err
+		}
+	}
+	writeJSON(w, 201, t)
+	return nil
+}
+
+// stream is the SSE event feed: replay stored events after ?since=, then live events
+// (including ephemeral text deltas). Filter with ?project=.
+func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
+	fl, okf := w.(http.Flusher)
+	if !okf {
+		return fmt.Errorf("streaming unsupported")
+	}
+	project := r.URL.Query().Get("project")
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		since, _ = strconv.ParseInt(v, 10, 64)
+	}
+	sub := a.e.Hub().Subscribe(project)
+	defer a.e.Hub().Unsubscribe(sub)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	send := func(ev *store.Event) {
+		b, _ := json.Marshal(ev)
+		if ev.ID > 0 {
+			fmt.Fprintf(w, "id: %d\n", ev.ID)
+		}
+		fmt.Fprintf(w, "data: %s\n\n", b)
+	}
+	last := since
+	replay := func() bool { // stored events after `last`, in pages
+		for {
+			evs, err := a.st.Events(project, "", last, 1000)
+			if err != nil {
+				return false
+			}
+			for i := range evs {
+				send(&evs[i])
+				last = evs[i].ID
+			}
+			if len(evs) < 1000 {
+				return true
+			}
+		}
+	}
+	if !replay() {
+		return nil
+	}
+	fmt.Fprintf(w, "event: ready\ndata: {\"last\":%d}\n\n", last)
+	fl.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return nil
+		case <-ping.C:
+			io.WriteString(w, ": ping\n\n")
+			fl.Flush()
+		case ev := <-sub.C:
+			if sub.TakeLagged() && !replay() {
+				return nil
+			}
+			if ev.ID > 0 && ev.ID <= last {
+				continue // already replayed
+			}
+			if ev.ID > 0 {
+				last = ev.ID
+			}
+			send(ev)
+			fl.Flush()
+		}
+	}
+}
+
+// ---------- helpers ----------
+
+func decode(r *http.Request, v any) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("invalid JSON: %v", err)
+	}
+	return nil
+}
+
+func ok(w http.ResponseWriter, err error) error {
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
