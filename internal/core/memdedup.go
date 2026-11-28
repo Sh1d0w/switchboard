@@ -127,18 +127,18 @@ func entryWords(line string) map[string]bool {
 
 // pointTokens are a line's words as written (lower case, outer punctuation trimmed, dates
 // and list marker gone) that carry its point exactly: negations, numbers and name-like
-// tokens (with digits, -, _, ., / or backticks: commands, paths, versions, ports).
+// tokens (with digits, -, _, ., /: paths, versions, ports). Code in backticks is compared
+// separately (codeSpans).
 func pointTokens(line string) map[string]bool {
 	out := map[string]bool{}
 	s := isoDate.ReplaceAllString(listMarker.ReplaceAllString(line, ""), "")
 	for _, f := range strings.Fields(strings.ToLower(s)) {
-		named := strings.ContainsAny(f, "`")
 		f = strings.Trim(f, "`*_\"'()[]{},;:!?")
 		f = strings.TrimSuffix(f, ".")
 		if f == "" {
 			continue
 		}
-		if negations[f] || named || strings.ContainsAny(f, "0123456789-_./") {
+		if negations[f] || strings.ContainsAny(f, "0123456789-_./") {
 			out[f] = true
 		}
 	}
@@ -180,7 +180,37 @@ func similarEntries(a, b string) bool {
 			return false
 		}
 	}
+	// a command or name in backticks must be in the other line too (with or without them)
+	at, bt := plainText(a), plainText(b)
+	for _, s := range codeSpans(a) {
+		if !strings.Contains(bt, s) {
+			return false
+		}
+	}
+	for _, s := range codeSpans(b) {
+		if !strings.Contains(at, s) {
+			return false
+		}
+	}
 	return true
+}
+
+var codeSpan = regexp.MustCompile("`([^`]+)`")
+
+// codeSpans are a line's `code` spans, lower case, spaces collapsed.
+func codeSpans(line string) []string {
+	var out []string
+	for _, m := range codeSpan.FindAllStringSubmatch(line, -1) {
+		if s := strings.Join(strings.Fields(strings.ToLower(m[1])), " "); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// plainText is a line in lower case without backticks, spaces collapsed.
+func plainText(line string) string {
+	return strings.Join(strings.Fields(strings.ToLower(strings.ReplaceAll(line, "`", ""))), " ")
 }
 
 // entryLines are the lines of a memory file that hold entries (not headings, blank lines
@@ -205,11 +235,20 @@ func entryLines(text string) []string {
 // ruleLines are the entries under MEMORY.md's "## Rules" heading (the user's decisions);
 // ok is false when there's no such heading.
 func ruleLines(text string) (rules []string, ok bool) {
+	rules, _, ok = indexEntries(text)
+	return rules, ok
+}
+
+// indexEntries splits MEMORY.md's entries into the rules (under "## Rules") and the facts
+// (every other entry: "## Facts", and anything outside a section); ok: there's a Rules
+// heading.
+func indexEntries(text string) (rules, facts []string, ok bool) {
 	in, fenced := false, false
 	for _, l := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(l)
 		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 			fenced = !fenced
+			continue
 		}
 		if lvl := headingLevel(t); lvl > 0 && !fenced {
 			if lvl <= 2 {
@@ -218,11 +257,15 @@ func ruleLines(text string) (rules []string, ok bool) {
 			}
 			continue
 		}
-		if in && t != "" && !fenced && !strings.HasPrefix(t, "```") && !strings.HasPrefix(t, "~~~") {
+		switch {
+		case t == "" || fenced:
+		case in:
 			rules = append(rules, t)
+		default:
+			facts = append(facts, t)
 		}
 	}
-	return rules, ok
+	return rules, facts, ok
 }
 
 // addedEntries splits next's entries into those already in cur (kept) and new ones.
@@ -351,15 +394,18 @@ var memoryDeleteTool = ToolDef{"memory_delete", "Delete a notes file from projec
 	obj(map[string]any{"path": str("Path of the notes file, e.g. notes/old-topic.md"), "reason": str("Why: e.g. nothing points to it and what it says is no longer true")}, "path", "reason")}
 
 // checkMemoryWrite checks an agent's write: cur is the file now (existed: it's there), next
-// what it would be. Nobody empties MEMORY.md; a memory tidy keeps every rule (checkTidyRules,
-// even with force); and unless force, no near-duplicates.
-func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, rel, cur, next string, existed, force bool) error {
+// what it would be. Nobody empties MEMORY.md; a memory tidy keeps every rule and fact
+// (checkTidyRules, checkTidyFacts: even with force); and unless force, no near-duplicates.
+func (e *Engine) checkMemoryWrite(t *tidyRun, projectID, threadID, rel, cur, next string, existed, force bool) error {
 	index := memRel(rel) == indexFile
 	if index && strings.TrimSpace(next) == "" {
 		return fmt.Errorf("MEMORY.md can't be emptied: it's every agent's memory of this project. Change its entries with memory_edit")
 	}
 	if index && t != nil {
 		if err := checkTidyRules(cur, next); err != nil {
+			return err
+		}
+		if err := checkTidyFacts(cur, next, e.movedToNotes(projectID, threadID, t.Base)); err != nil {
 			return err
 		}
 	}
@@ -412,4 +458,131 @@ func checkTidyRules(cur, next string) error {
 		return fmt.Errorf("Not saved: a tidy makes MEMORY.md shorter, and this would make it %d bytes (from %d). Move detail into notes/ instead", len(next), len(cur))
 	}
 	return nil
+}
+
+// a new fact line replaces an old one when they share at least this much (stemmed words)
+const factUpdate = 0.5
+
+// checkTidyFacts is what a memory tidy may do to MEMORY.md's facts, whatever it asks for. A
+// fact that was there may go only when:
+//   - the same line, or one saying the same (a near-duplicate), stays; or
+//   - a new line in the same write is an updated version of it (factUpdate of its words), and
+//     a new line takes the place of several old ones only when those were near-duplicates of
+//     each other; or
+//   - moved(line, next): the tidy wrote it, in full, to a note this run, and next points to
+//     that note.
+//
+// Anything else (dropping a fact, folding different facts into one) is refused.
+func checkTidyFacts(cur, next string, moved func(line, next string) bool) error {
+	_, was, _ := indexEntries(cur)
+	_, now, _ := indexEntries(next)
+	have := map[string]int{}
+	for _, f := range was {
+		have[f]++
+	}
+	var added []string
+	for _, f := range now {
+		if have[f] > 0 {
+			have[f]--
+		} else {
+			added = append(added, f)
+		}
+	}
+	gone := []string{}
+	for _, f := range was {
+		if have[f] > 0 {
+			have[f]--
+			gone = append(gone, f)
+		}
+	}
+	replaces := map[string][]string{} // a new line -> the old ones it updates
+	for _, g := range gone {
+		if slicesContains(now, g) || anySimilar(g, now) {
+			continue // (a) it stays, or a line saying the same does
+		}
+		best, score := "", 0.0
+		for _, a := range added {
+			if j, _ := wordOverlap(entryWords(g), entryWords(a)); j >= factUpdate && j > score {
+				best, score = a, j
+			}
+		}
+		if best != "" {
+			replaces[best] = append(replaces[best], g) // (b) updated
+			continue
+		}
+		if moved != nil && moved(g, next) {
+			continue // (c) moved to a note
+		}
+		return fmt.Errorf("Not saved: facts can only be updated, not dropped: this edit removes %q. "+
+			"Leave it, or replace it with a corrected version of the same fact", cut(g, 200))
+	}
+	for a, olds := range replaces {
+		for i := range olds {
+			for _, o := range olds[i+1:] {
+				if !similarEntries(olds[i], o) {
+					return fmt.Errorf("Not saved: facts can only be updated, not merged with different ones: %q would replace both %q and %q. "+
+						"Keep them apart, or correct each one", cut(a, 160), cut(olds[i], 160), cut(o, 160))
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func slicesContains(xs []string, s string) bool {
+	for _, x := range xs {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func anySimilar(line string, others []string) bool {
+	for _, o := range others {
+		if o != line && similarEntries(line, o) {
+			return true
+		}
+	}
+	return false
+}
+
+// normNote is text as a note's content is compared with a fact moved into it: without
+// formatting, dates and list markers, spaces collapsed, lower case.
+func normNote(s string) string {
+	var lines []string
+	for _, l := range strings.Split(s, "\n") {
+		if t := entryText(l); t != "" {
+			lines = append(lines, t)
+		}
+	}
+	return strings.ToLower(strings.Join(strings.Fields(strings.Join(lines, " ")), " "))
+}
+
+// movedToNotes: line is in full in a note the tidy wrote this run (since base), and next
+// points to that note.
+func (e *Engine) movedToNotes(projectID, threadID, base string) func(line, next string) bool {
+	return func(line, next string) bool {
+		if !ValidSHA(base) || !validChatID(threadID) {
+			return false
+		}
+		out, err := git(e.memoryDir(projectID), "log", "--format=", "--name-only", "--fixed-strings",
+			"--author=<agent-"+threadID+"@switchboard.local>", base+"..HEAD", "--", "notes")
+		if err != nil {
+			return false
+		}
+		want := normNote(line)
+		if want == "" {
+			return false
+		}
+		for _, f := range strings.Fields(out) {
+			if !strings.HasPrefix(f, "notes/") || !strings.Contains(next, f) {
+				continue
+			}
+			if b, err := os.ReadFile(filepath.Join(e.memoryDir(projectID), f)); err == nil && strings.Contains(normNote(string(b)), want) {
+				return true
+			}
+		}
+		return false
+	}
 }

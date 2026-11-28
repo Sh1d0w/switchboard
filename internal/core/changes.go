@@ -15,11 +15,15 @@ import (
 type RepoChanges struct {
 	Repo      string       `json:"repo"`
 	Branch    string       `json:"branch"`
+	Head      string       `json:"head"` // the branch's tip commit (what review comments anchor to)
 	Base      string       `json:"base"` // the default branch it is compared with
 	Commits   []string     `json:"commits"`
 	Files     []FileChange `json:"files"`
 	Truncated bool         `json:"truncated"`
 	Error     string       `json:"error,omitempty"` // e.g. nothing committed yet
+	// How lines moved from each review comment's commit to Head: commit -> path -> the
+	// changed ranges (git diff -U0 commit Head). A commit missing here couldn't be mapped.
+	lineMaps map[string]map[string][]lineHunk
 }
 
 type FileChange struct {
@@ -55,6 +59,7 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 	defer cancel()
 	out := []RepoChanges{}
 	only, _ := runRepos(t, p) // (a chat limited to some repositories has none in the others)
+	comments, _ := e.st.ReviewComments(t.ID)
 	for _, r := range ProjectRepos(p) {
 		if only != nil && !only[r.Name] {
 			continue
@@ -83,7 +88,8 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 		res, err := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 			"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
 			"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", e.reposDir(p.ID)+":/sb/repos:ro",
-			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep)
+			image, "sh", "-c", changesScript, "sh", r.Name, "refs/heads/"+t.Branch, base, baseSHA, strconv.Itoa(maxPatch), sep,
+			strings.Join(reviewCommits(comments, r.Name), " "))
 		if err != nil {
 			if strings.Contains(err.Error(), "NO_BRANCH") {
 				rc.Error = "Nothing committed yet."
@@ -96,13 +102,16 @@ func (e *Engine) Changes(ctx context.Context, threadID string) ([]RepoChanges, e
 		parseChanges(res, sep, &rc)
 		out = append(out, rc)
 	}
+	e.reanchorReviews(t.ID, out) // review comments follow their code to the new tip
 	return out, nil
 }
 
-// The script prints three sections (commits, numstat, patch), each after a line holding
-// the separator. Renames show as a deletion and an addition, so every file has one path.
+// The script prints four sections (the tip, commits, numstat, patch), each after a line holding
+// the separator, then one per review comment commit ($7, checked shas): how its lines moved
+// to the tip ("map <sha>" and the hunk headers of git diff -U0), or "nomap <sha>". Renames
+// show as a deletion and an addition, so every file has one path.
 const changesScript = `set -e
-repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"
+repo="$1"; ref="$2"; def="$3"; basesha="$4"; max="$5"; sep="$6"; maps="$7"
 cd "/sb/repos/$repo.git" 2>/dev/null || { echo NO_BRANCH >&2; exit 3; }
 G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null -c core.quotePath=false -c diff.external="
 $G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo NO_BRANCH >&2; exit 3; }
@@ -117,12 +126,23 @@ base=""
 [ -n "$base" ] || base=$($G hash-object -t tree /dev/null)
 D="$G diff --no-ext-diff --no-textconv --no-renames"
 echo "$sep"
+$G rev-parse "$ref^{commit}"
+echo "$sep"
 { $G log --format='%h %s' -n 50 "$base..$ref" 2>/dev/null || $G log --format='%h %s' -n 50 "$ref"; } | cut -c1-200
 echo "$sep"
 $D --numstat "$base" "$ref" | head -n 2000
 echo "$sep"
 $D --no-color "$base" "$ref" | head -c "$max"
 echo
+for c in $maps; do
+  echo "$sep"
+  if $G cat-file -e "$c^{commit}" 2>/dev/null; then
+    echo "map $c"
+    $D -U0 --no-color "$c" "$ref" | grep -E '^(--- |\+\+\+ |@@ )' | head -c "$max" || true
+  else
+    echo "nomap $c"
+  fi
+done
 echo "$sep"`
 
 // parseChanges reads the script's sections; the separator only counts as a whole line.
@@ -136,10 +156,22 @@ func parseChanges(out, sep string, rc *RepoChanges) {
 			sections[len(sections)-1] = append(sections[len(sections)-1], l)
 		}
 	}
-	if len(sections) != 4 { // three sections and the end marker
+	if len(sections) < 5 { // four sections, the line maps and the end marker
 		rc.Error = "Couldn't read the changes."
 		return
 	}
+	for _, m := range sections[4 : len(sections)-1] {
+		if len(m) > 0 && strings.HasPrefix(m[0], "map ") && shaRe.MatchString(m[0][4:]) {
+			if rc.lineMaps == nil {
+				rc.lineMaps = map[string]map[string][]lineHunk{}
+			}
+			rc.lineMaps[m[0][4:]] = parseLineMap(m[1:])
+		}
+	}
+	if len(sections[0]) > 0 && shaRe.MatchString(sections[0][0]) {
+		rc.Head = sections[0][0]
+	}
+	sections = sections[1:]
 	for _, l := range sections[0] {
 		if l != "" {
 			rc.Commits = append(rc.Commits, l)

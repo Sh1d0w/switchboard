@@ -56,6 +56,8 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		candidates[sha] = true
 	}
 	for _, q := range []string{
+		`DELETE FROM review_replies WHERE thread_id IN ` + in, // (review.go)
+		`DELETE FROM review_comments WHERE thread_id IN ` + in,
 		`DELETE FROM events WHERE thread_id IN ` + in,
 		`DELETE FROM mailbox WHERE thread_id IN ` + in,
 		`DELETE FROM todos WHERE thread_id IN ` + in,
@@ -128,6 +130,8 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM mailbox WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM uploads WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM todos WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM review_replies WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
+		`DELETE FROM review_comments WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM grants WHERE thread_id IN (SELECT id FROM threads WHERE project_id=?)`,
 		`DELETE FROM threads WHERE project_id=?`,
 		`DELETE FROM events WHERE project_id=?`,

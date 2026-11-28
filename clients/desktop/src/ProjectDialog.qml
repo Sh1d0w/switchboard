@@ -12,7 +12,8 @@ Sheet {
     property bool saving: false
     signal compose(string text) // start a message in the project's chat (/bootstrap)
     readonly property var p: editing ? backend.project : ({})
-    readonly property var presets: ["@npm", "@pypi", "@go", "@crates", "@pub", "@docker", "@github", "@gitlab", "@debian", "@unity"]
+    property var presetHosts: ({}) // the server's network presets: "@name" → the hosts it allows (GET /presets)
+    readonly property var presets: Object.keys(presetHosts).sort()
     title: editing ? qsTr("Project settings") : qsTr("New project")
     subtitle: editing ? "" : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.")
 
@@ -35,6 +36,7 @@ Sheet {
         permission = src.permission || "auto"
         allow = (src.allow || []).slice()
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
+        backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
@@ -339,6 +341,7 @@ Sheet {
             delegate: Chip {
                 required property string modelData
                 text: modelData.slice(1)
+                tip: (dlg.presetHosts[modelData] || []).join(", ")
                 tint: dlg.allow.includes(modelData) ? Ui.accent : Ui.muted
                 filled: dlg.allow.includes(modelData)
                 clickable: true

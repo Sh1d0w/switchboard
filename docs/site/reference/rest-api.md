@@ -219,7 +219,7 @@ curl -s -X PUT $SB/api/v1/projects/<project id>/secrets/NPM_TOKEN \
 | `DELETE` | `/api/v1/threads/{id}` | Delete a chat and everything it made |
 | `POST` | `/api/v1/threads/{id}/messages` | Send a message |
 | `POST` | `/api/v1/threads/{id}/stop` | Stop a chat (`?tree=1`: and all its helpers) |
-| `GET` | `/api/v1/threads/{id}/changes` | What the chat committed on its branch |
+| `GET` | `/api/v1/threads/{id}/changes` | What the chat committed on its branch (review comments: see [Code review](#code-review)) |
 
 A **thread** (chat) object:
 
@@ -228,7 +228,7 @@ A **thread** (chat) object:
 | `id`, `project_id`, `parent_id` | `parent_id` is set for helpers |
 | `kind` | `orchestrator` (the main chat), `sub` (a helper) or `chat` |
 | `role`, `title`, `model_id` | |
-| `status` | `idle`, `starting`, `running`, `waiting`, `done`, `stopped` or `error` |
+| `status` | `idle`, `starting`, `running`, `done`, `stopped` or `error` |
 | `branch` | The chat's git branch |
 | `session_id` | The agent's session |
 | `created`, `updated` | |
@@ -264,7 +264,7 @@ It answers `{"ok": true}`. The agent's reply arrives on the event stream.
 
 `POST /api/v1/threads/{id}/stop` interrupts the chat, drops its queued messages, ends its grant and denies its waiting permission requests. With `?tree=1` it stops all its helpers too.
 
-`GET /api/v1/threads/{id}/changes` answers one entry per repository, compared with where the branch left the default branch: `{repo, branch, base, commits, files, truncated, error}`. Each file is `{path, added, removed, patch}` (`added` and `removed` are `-1` for binary files). A chat without a checkout answers `[]`.
+`GET /api/v1/threads/{id}/changes` answers one entry per repository, compared with where the branch left the default branch: `{repo, branch, head, base, commits, files, truncated, error}`. Each file is `{path, added, removed, patch}` (`added` and `removed` are `-1` for binary files). A chat without a checkout answers `[]`.
 
 `DELETE /api/v1/threads/{id}` answers `{"ok": true}` at once and deletes in the background: the chat and its helpers, containers, workspaces, branches, transcripts, the artifacts they made and the attachments nothing else uses. Apps hear `thread_deleted`. The project's main chat can't be deleted on its own (`400`); it goes with its project.
 
@@ -275,6 +275,32 @@ curl -s -X POST $SB/api/v1/threads/<thread id>/messages \
 ```
 
 <!-- source: internal/api/api.go:169-179, internal/api/api.go:203-214, internal/api/api.go:329-344, internal/api/api.go:382-455, internal/api/api.go:477-479, internal/api/api.go:965-1007, internal/store/store.go:602-620, internal/store/store.go:1406-1430, internal/core/runtime.go:928-1030, internal/core/skills.go:598-625, internal/core/cleanup.go:194-205, internal/core/changes.go:13-30, internal/core/stats.go:13-21, internal/core/titles.go:101-118 -->
+
+## Code review
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/threads/{id}/review` | The chat's review comments, drafts too, oldest first, each with its replies; `?limit=` (default and max 1000), `?offset=` |
+| `POST` | `/api/v1/threads/{id}/review/comments` | Save a draft comment; answers `201` with it |
+| `PATCH` | `/api/v1/threads/{id}/review/comments/{cid}` | `{body}`: edit a draft; or `{state}`: `resolved` / `open` a sent comment (one or the other) |
+| `DELETE` | `/api/v1/threads/{id}/review/comments/{cid}` | Delete a draft (a sent comment can't be) |
+| `DELETE` | `/api/v1/threads/{id}/review/comments` | Discard every draft; answers `{deleted}` |
+| `POST` | `/api/v1/threads/{id}/review/comments/{cid}/replies` | Reply in a sent comment's thread, `{body, grant}`; sent to the agent; answers `201` with the reply |
+| `POST` | `/api/v1/threads/{id}/review` | Send a review: `{body, grant, comments, drafts}`; answers `201` `{review_id, comments}` |
+
+A **comment** is `{id, thread_id, review_id, repo, path, side, line_start, line_end, commit, snippet, body, state, outdated, created, updated, replies}`. `side` is `new` (the branch's lines) or `old` (the base's, for removed lines); lines are numbered in that side's file. `commit` is the branch tip the lines are numbered at (`head` in `GET …/changes`), `snippet` the code on those lines. `state` is `draft`, `open`, `replied` or `resolved`; `outdated` is set, for good, when the code changed or left the diff. A **reply** is `{id, comment_id, author, body, created}` with `author` `user` or `agent`. `GET` answers `{comments, total}`.
+
+A new comment (`POST …/comments`, or each of `comments` in `POST …/review`) is `{repo, path, side, line_start, line_end, commit, snippet, body}`:
+
+- `repo` must be one of the project's; `path` at most 512 bytes, no control characters, no leading `/`;
+- `1 ≤ line_start ≤ line_end`, fewer than 500 lines; `commit` a full SHA;
+- `snippet` at most 8 KB and required unless the comment is on one (blank) line; `body` required, at most 16 KB.
+
+`POST …/review` sends the `comments` given at once, and with `drafts: true` every draft too, as one user message with `grant` (`{push, pr}`). `body` is the optional overall message (16 KB). At most 50 comments per review; at least one. Drafts are capped at 50 per chat, the agent's replies at 20 per comment. A chat without a branch of its own (no checkout yet, or a coordinator) answers `400` "this chat has no branch to review". A comment id from another chat is `404`.
+
+`GET /api/v1/threads/{id}/changes` also gives each repository's `head` (the branch tip's full SHA), and re-anchors the chat's comments to it as it reads the diff (see [Review an agent's changes](../how-to/code-review.md)).
+
+<!-- source: internal/api/review.go; internal/core/review.go:24-33, 61-305; internal/store/review.go; internal/core/changes.go:13-35 -->
 
 ## Attachments
 

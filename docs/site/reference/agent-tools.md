@@ -50,6 +50,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `accept` | yes | no | no | no |
 | `ask_user` | yes | yes | yes | yes |
 | `skill`, `skill_save` | yes | yes | yes | yes |
+| `review_reply` | listed (no branch: never reviewed) | yes | yes | yes |
 | `automation_list`, `automation_save`, `automation_pause`, `automation_delete` | yes | yes (not in a chat an automation started) | no | no |
 
 How the list is filtered:
@@ -146,7 +147,9 @@ Lists every agent in the project. No parameters.
 
 Shows what the caller's helpers (and their helpers, up to 50) are doing right now, without interrupting them. No parameters.
 
-**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its latest steps (tools it ran, things it said). If there are none: `You have no helpers.`
+**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the helper received aren't steps. If there are none: `You have no helpers.`
+
+<!-- source: internal/core/team.go (teamStatus, latestSteps) -->
 
 The main chat's prompt tells it to call this when you ask how things are going, and to answer at once.
 
@@ -262,7 +265,10 @@ line break with it. See [Memory hygiene](../concepts/memory-hygiene.md).
 A memory tidy (role `memory`) has only `report`, the memory tools above, and two of its own;
 other tools, and messages from agents, are refused. Whatever it asks, the server refuses a
 write that drops, changes or adds a line under `## Rules` in `MEMORY.md`, removes that
-heading, or grows the file by more than a tenth (256 bytes for a small one).
+heading, or grows the file by more than a tenth (256 bytes for a small one); and one that
+drops a fact or folds different facts into one (a fact may go only when a line saying the
+same stays, a corrected version replaces it in the same edit, or it moved in full to a note
+the tidy wrote, with a pointer left).
 
 - **`switchboard_memory_delete`** (`path`, `reason`): deletes a notes file (not `MEMORY.md`).
 - **`switchboard_ask_user`** (`rule`, `found`, optional `update_to`): asks the user about one
@@ -441,6 +447,27 @@ Asks you a question only you can answer. The question goes to your inbox and sho
 **Rules.** `choice` and `multi` need 2 to 6 options with distinct labels. Labels can't contain `;`, because it separates several picks in a `multi` answer. Labels are cut to 80 characters and descriptions to 300. Only the first `recommended` option counts.
 
 <!-- source: internal/core/tools.go:80-81, internal/core/tools.go:332-343, internal/core/ask.go:11-133, internal/core/tools.go:561-586 -->
+
+### `switchboard_review_reply`
+
+Answer one of the user's code review comments on your changes. The user sees the reply on the
+comment in the diff and in the chat.
+
+| Argument | Required | What it is |
+|---|---|---|
+| `comment_id` | yes | The comment's id (`rc_…`), from the review message |
+| `text` | yes | The reply (markdown): what you changed and in which commit, or your answer or question. At most 16 KB |
+| `resolved` | no | `true` once the comment is fully addressed (a boolean, or the string `"true"`); otherwise it stays open as "replied" |
+
+**Returns** `Replied on <path> line N and marked it resolved.` or `…; it stays open for the user.`
+
+- The comment must be one of the user's sent comments on **this** chat's diff (not a draft, not another chat's); otherwise `no review comment "<id>" on your changes`.
+- At most 20 replies per comment: then `you already replied 20 times on comment <id>; say anything more in the chat`.
+- The thread gets the reply (author `agent`), the comment becomes `replied` or `resolved`, and the chat gets a `review_reply` event.
+
+**How reviews arrive.** A review is a plain message in the user's own words (with their push/PR permission, if they ticked it), headed "Code review: I reviewed the changes on your branch …". It lists each comment with its file, its lines (`line N`, `lines N-M`, or "of the base (removed by your changes)" for removed lines), its id, a fenced excerpt of the code and the comment; a comment written on an earlier version is flagged. It ends: "Address each comment and commit, and reply per comment with what you did; ask if something is unclear", asks for new commits rather than rewriting published ones, and to answer with `switchboard_review_reply`. A reply in a thread arrives as "Reply on my review comment rc_… (`path`, line N), which said: > …" followed by the reply.
+
+<!-- source: internal/core/review.go:440-530; internal/core/tools.go (case "review_reply") -->
 
 ## Skills
 

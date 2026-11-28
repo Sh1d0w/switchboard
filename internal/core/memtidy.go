@@ -389,7 +389,7 @@ func (e *Engine) StartMemoryTidy(projectID, trigger string) (*store.Thread, erro
 	// the instructions are in its system prompt (tidyInstructions)
 	task := fmt.Sprintf("Tidy the project's memory now: %s. Today is %s; MEMORY.md is %d bytes (keep it under %d). "+
 		"Follow \"You are this project's memory tidy\" in your instructions: read all memory, merge duplicate facts, check the "+
-		"facts against /work, leave every rule as it is (ask the user about one that looks outdated), change memory only, "+
+		"facts against /work (correct them in place: never drop one), leave every rule as it is (ask the user about one that looks outdated), change memory only, "+
 		"and end with switchboard_report.", why, e.now().Format("2006-01-02"), len(mem), tidyBudget)
 	now := e.now()
 	// it's a tidy (its tools, its base, its role) before anything can start it
