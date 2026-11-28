@@ -321,14 +321,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, t)
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
-		as, err := a.st.Artifacts(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, nonNil(as))
-		return nil
-	})
+	a.artifactRoutes(h) // list, search and delete
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")

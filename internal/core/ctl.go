@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -112,6 +113,25 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				return
 			}
 		}
+	})
+
+	// POST /published: the tips the runner just published to its branch, per repository
+	// (base.go: the branch must keep containing them).
+	mux.HandleFunc("POST /published", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Tips map[string]string `json:"tips"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		e.published(t, req.Tips)
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +312,9 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
+		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your helper %s (that helper has it too):\n%s",
+				e.agentLabel(m.FromThread), m.Body))
 		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
 		case "task": // Switchboard's own reminder, outside the agent's frame

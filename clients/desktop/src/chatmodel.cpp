@@ -194,6 +194,8 @@ QString ChatModel::stage(const QString &kind, const QString &title) {
         if (tool == "push_branch") return tr("Pushing the branch");
         if (tool == "open_pull_request") return tr("Opening a pull request");
         if (tool.startsWith("memory_")) return tr("Using project memory");
+        if (tool == "artifact_delete") return tr("Deleting artifacts");
+        if (tool == "artifact_search" || tool == "artifact_list" || tool == "artifact_read") return tr("Looking through artifacts");
         if (tool.startsWith("artifact_")) return tr("Writing an artifact");
         return tr("Working");
     }
@@ -418,6 +420,9 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("title").isEmpty() ? text("role") : text("title");
         it.detail = oneLine(text("task"), 400);
         it.meta = {{"thread", text("child")}, {"role", text("role")}, {"model", text("model")}};
+        const QVariantMap grant = p.value("grant").toMap(); // the user's permission, passed on
+        if (grant.value("push").toBool() || grant.value("pr").toBool())
+            it.meta.insert("grant", grant.value("pr").toBool() ? (grant.value("push").toBool() ? "push, PR" : "PR") : "push");
     } else if (type == "subagent_finished") {
         const int row = find("helper", text("child"));
         if (row >= 0) {
@@ -439,6 +444,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
                                         : tr("Marked done: the container and its files were freed");
         it.meta = {{"icon", "done"}};
+    } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
+        it.kind = "system";
+        it.title = tr("Shared with the coordinator, so it can keep the other helpers in step");
+        it.meta = {{"icon", "relay"}};
     } else if (type == "memory_write") {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));
@@ -457,6 +466,24 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             m_items[row].meta = p;
             update(row, live);
             return true;
+        }
+    } else if (type == "artifacts_deleted") { // an agent deleted artifacts (the user asked it to)
+        const QVariantList ids = p.value("ids").toList();
+        QStringList titles;
+        for (const auto &t : p.value("titles").toList())
+            titles << t.toString();
+        it.kind = "system";
+        it.title = ids.size() == 1 ? tr("Deleted an artifact") : tr("Deleted %1 artifacts").arg(ids.size());
+        if (!text("reason").isEmpty())
+            it.title += QStringLiteral(": ") + oneLine(text("reason"), 120);
+        it.detail = oneLine(titles.join(QStringLiteral(", ")), 160);
+        it.meta = {{"icon", "delete"}, {"ids", ids}};
+        for (const auto &id : ids) { // their cards stay, marked deleted
+            const int row = find("artifact", id.toString());
+            if (row >= 0) {
+                m_items[row].status = "deleted";
+                update(row, live);
+            }
         }
     } else if (type == "media") {
         it.kind = "media";

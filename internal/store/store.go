@@ -118,6 +118,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE threads ADD COLUMN disk TEXT NOT NULL DEFAULT ''`,
 		`UPDATE threads SET disk='freed' WHERE archived=1 AND machine_id NOT IN ('', 'local') AND updated < (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000`},
 	{`ALTER TABLE mailbox ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE grants ADD COLUMN user_turn INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {
@@ -1042,9 +1043,12 @@ func (s *Store) PutMail(m *Mail) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m.Created = now()
-	if m.Kind != "user" && !m.PassedOn {
-		m.Grant = Grant{} // only the user's own words grant anything
+	if m.Kind != "user" {
 		m.Attachments = nil
+		if !m.PassedOn {
+			m.Grant = Grant{} // only the user's own words grant anything
+		}
+		m.Grant.User = false // (not stored: a turn is the user's by who wrote its messages)
 	}
 	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments) VALUES(?,?,?,?,?,?,?,?)`,
 		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments))
@@ -1100,13 +1104,18 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	var g Grant
 	for _, id := range ids {
 		var p, r int
-		err := s.db.QueryRow(`SELECT grant_push, grant_pr FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r)
+		var created int64
+		var from, kind string
+		err := s.db.QueryRow(`SELECT grant_push, grant_pr, from_thread, kind, created FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r, &from, &kind, &created)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			return g, err
 		}
-		g.Push, g.PR = g.Push || p == 1, g.PR || r == 1
+		if stale(created) {
+			p, r = 0, 0
+		}
+		g.Push, g.PR, g.User = g.Push || p == 1, g.PR || r == 1, g.User || fromUser(from, kind)
 		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), id); err != nil {
 			return g, err
 		}
@@ -1114,8 +1123,8 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	if _, err := s.db.Exec(`DELETE FROM grants WHERE thread_id=?`, threadID); err != nil {
 		return g, err
 	}
-	if g.Push || g.PR {
-		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)`, threadID, b2i(g.Push), b2i(g.PR), now()); err != nil {
+	if g.Push || g.PR || g.User {
+		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created) VALUES(?,?,?,?,1,?)`, threadID, b2i(g.Push), b2i(g.PR), b2i(g.User), now()); err != nil {
 			return g, err
 		}
 	}
@@ -1134,7 +1143,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		return nil, err
 	}
 	var out []Mail
-	var push, pr bool
+	var push, pr, user bool
 	for rows.Next() {
 		var m Mail
 		var p, r int
@@ -1143,8 +1152,11 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 			rows.Close()
 			return nil, err
 		}
+		if stale(m.Created) {
+			p, r = 0, 0
+		}
 		m.Attachments = parseAttachments(atts)
-		push, pr = push || p == 1, pr || r == 1
+		push, pr, user = push || p == 1, pr || r == 1, user || fromUser(m.FromThread, m.Kind)
 		out = append(out, m)
 	}
 	rows.Close()
@@ -1164,13 +1176,14 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	}
 	// The permission a message gives joins the turn's, if that's still in force: an expired
 	// one stays expired.
-	if push || pr {
-		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,active,created) VALUES(?,?,?,1,?)
+	if push || pr || user {
+		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created) VALUES(?,?,?,?,1,?)
 			ON CONFLICT(thread_id) DO UPDATE SET
 				push = CASE WHEN active=1 AND created>? THEN MAX(push,excluded.push) ELSE excluded.push END,
 				pr = CASE WHEN active=1 AND created>? THEN MAX(pr,excluded.pr) ELSE excluded.pr END,
+				user_turn = CASE WHEN active=1 AND created>? THEN MAX(user_turn,excluded.user_turn) ELSE excluded.user_turn END,
 				active=1, created=excluded.created`,
-			threadID, b2i(push), b2i(pr), t, t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
+			threadID, b2i(push), b2i(pr), b2i(user), t, t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
 			return nil, err
 		}
 	}
@@ -1258,12 +1271,20 @@ type Artifact struct {
 	Title     string `json:"title"`
 	Version   int    `json:"version"`
 	Content   string `json:"content,omitempty"`
-	Author    string `json:"author,omitempty"`
+	Author    string `json:"author,omitempty"` // of this version: a chat id or "user"
 	Created   int64  `json:"created"`
 	Updated   int64  `json:"updated"`
+	// in lists (ListArtifacts): the latest version's size in bytes, how many versions
+	// there are, and a line of its text (where a search matched)
+	Size     int64  `json:"size,omitempty"`
+	Versions int    `json:"versions,omitempty"`
+	Snippet  string `json:"snippet,omitempty"`
 }
 
 func (s *Store) CreateArtifact(a *Artifact) error {
+	if len(a.Content) > MaxArtifactSize {
+		return errTooBig
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a.ID = NewID("ar_")
@@ -1286,6 +1307,9 @@ func (s *Store) CreateArtifact(a *Artifact) error {
 
 // UpdateArtifact stores a new version. baseVersion must equal the current version.
 func (s *Store) UpdateArtifact(id string, baseVersion int, content, author, title string) (*Artifact, error) {
+	if len(content) > MaxArtifactSize {
+		return nil, errTooBig
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -1340,23 +1364,6 @@ func (s *Store) Artifact(id string, version int) (*Artifact, error) {
 	return &a, err
 }
 
-func (s *Store) Artifacts(projectID string) ([]Artifact, error) {
-	rows, err := s.db.Query(`SELECT id,project_id,thread_id,kind,title,version,created,updated FROM artifacts WHERE project_id=? ORDER BY updated DESC`, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Artifact
-	for rows.Next() {
-		var a Artifact
-		if err := rows.Scan(&a.ID, &a.ProjectID, &a.ThreadID, &a.Kind, &a.Title, &a.Version, &a.Created, &a.Updated); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
-}
-
 // ---------- blobs ----------
 
 type Blob struct {
@@ -1390,17 +1397,27 @@ func (s *Store) Blob(sha string) (*Blob, error) {
 type Grant struct {
 	Push bool `json:"push"`
 	PR   bool `json:"pr"`
+	// User: the user spoke in this turn (their message started it or arrived during it, or
+	// they answered a question). Never sent by clients; set from the mail itself.
+	User bool `json:"-"`
 }
+
+// fromUser tells whether a message is the user's own words: a message or an answer, not an
+// approval's notice or anything an agent or the system sent.
+func fromUser(from, kind string) bool { return from == "user" && (kind == "user" || kind == "answer") }
 
 // Grant returns the permission of the thread's current turn.
 // A grant lasts its turn, and two hours at most: the turn's end is reported from inside
 // the container, which a hijacked agent could hold back.
 const grantTTL = 2 * time.Hour
 
+// stale: a message too old for the permission it carries to count (it waited past grantTTL).
+func stale(created int64) bool { return created <= now()-grantTTL.Milliseconds() }
+
 func (s *Store) Grant(threadID string) Grant {
-	var p, r int
-	_ = s.db.QueryRow(`SELECT push,pr FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r)
-	return Grant{Push: p == 1, PR: r == 1}
+	var p, r, u int
+	_ = s.db.QueryRow(`SELECT push,pr,user_turn FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r, &u)
+	return Grant{Push: p == 1, PR: r == 1, User: u == 1}
 }
 
 // EndGrant drops the thread's turn permission (turn finished, stopped, or runner restarted).

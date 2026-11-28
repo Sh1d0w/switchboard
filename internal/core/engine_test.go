@@ -295,3 +295,41 @@ func TestAskMode(t *testing.T) {
 		t.Error("auto mode denied")
 	}
 }
+
+// What the user tells a helper directly also reaches the project's main chat (the user's words,
+// never their permission), so it can keep the other helpers in step; its own chat isn't echoed.
+func TestUserWordsToAHelperReachTheCoordinator(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "relay"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: "relay"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "api", Title: "API"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.PostUserMessage(helper.ID, "rename the endpoint to /v2/items", store.Grant{Push: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mail, err := e.st.TakeMail(lead.ID, 10, false)
+	if err != nil || len(mail) != 1 {
+		t.Fatalf("coordinator mail: %v %v", mail, err)
+	}
+	m := mail[0]
+	if m.Kind != "relay" || m.FromThread != helper.ID || !strings.Contains(m.Body, "/v2/items") || m.Grant != (store.Grant{}) {
+		t.Errorf("relay: %+v", m)
+	}
+	if got := e.formatMail(mail, nil); !strings.Contains(got, "[Switchboard] The user wrote this in the chat of your helper") {
+		t.Errorf("framing: %q", got)
+	}
+	if err := e.PostUserMessage(lead.ID, "hi", store.Grant{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if mail, _ := e.st.TakeMail(lead.ID, 10, false); len(mail) != 1 || mail[0].Kind != "user" {
+		t.Errorf("the coordinator's own message: %+v", mail)
+	}
+}
