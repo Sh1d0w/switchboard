@@ -282,6 +282,14 @@ private slots:
         QCOMPARE(r[10].newLine, 22);
         QCOMPARE(r[11].kind, QString("meta"));
         QVERIFY(!m.commentable(0) && m.commentable(1) && !m.commentable(11));
+        // each side as one piece of code (for syntax colours), and where each row is in it
+        QCOMPARE(m.sideText("old"), QString("ctx1\nold2\nold3\nctx4\nc20\nc21"));
+        QCOMPARE(m.sideText("new"), QString("ctx1\nnew2\nnew3\nctx4\nc20\nn21\nc21"));
+        QCOMPARE(r[2].oldIndex, 1);
+        QCOMPARE(r[2].newIndex, -1);
+        QCOMPARE(r[9].newIndex, 5);
+        QCOMPARE(r[10].oldIndex, 5);
+        QCOMPARE(r[10].newIndex, 6);
 
         // a range ending on added lines: the new side, deleted lines left out
         QVariantMap a = m.anchor(1, 5);

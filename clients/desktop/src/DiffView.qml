@@ -21,6 +21,18 @@ FocusScope {
 
     DiffModel { id: dm; patch: dv.file ? (dv.file.patch || "") : "" }
 
+    // Syntax colours (the code blocks' highlighter): each side's lines are coloured as one
+    // piece of code, so strings and comments that span lines read right, then shown per row.
+    readonly property string lang: { const m = /\.([A-Za-z0-9+_-]+)$/.exec(path); return m ? m[1].toLowerCase() : "" }
+    function htmlLines(side) {
+        const code = dm.sideText(side)
+        if (code === "") return []
+        const html = markdown.highlight(code, lang, 0, true)
+        return html.split("</p>").slice(0, -1).map(p => p.replace("line-height:128%", "") + "</p>")
+    }
+    readonly property var newHtml: (dm.rows, theme.accent, htmlLines("new"))
+    readonly property var oldHtml: (dm.rows, theme.accent, htmlLines("old"))
+
     // the line numbers' column width (both columns), from the largest number shown
     readonly property int digits: {
         let m = 1
@@ -256,8 +268,11 @@ FocusScope {
                     anchors.verticalCenter: rowItem.kind === "hunk" ? parent.verticalCenter : undefined
                     topPadding: 2
                     bottomPadding: 2
-                    textFormat: Text.PlainText
-                    text: rowItem.modelData.text
+                    // coloured when the highlighter gave this line, plain otherwise
+                    readonly property string html: rowItem.kind === "del" ? (dv.oldHtml[rowItem.modelData.oi] || "")
+                                                 : rowItem.isLine ? (dv.newHtml[rowItem.modelData.ni] || "") : ""
+                    textFormat: html !== "" ? Text.RichText : Text.PlainText
+                    text: html !== "" ? html : rowItem.modelData.text
                     wrapMode: Text.WrapAnywhere
                     color: rowItem.kind === "hunk" ? Ui.accent : rowItem.kind === "meta" ? Ui.muted : Ui.text
                     font.family: Ui.mono

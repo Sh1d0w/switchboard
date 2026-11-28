@@ -8,7 +8,9 @@
 // One file's unified diff as the rows the Changes panel shows, with each line's number in
 // the old and the new file, and the anchors review comments use: a side (new or old), a
 // line range in that side's file, and the code those lines hold.
-//   DiffModel { patch: file.patch }  ->  rows: [{kind, text, old, new}]
+//   DiffModel { patch: file.patch }  ->  rows: [{kind, text, old, new, oi, ni}]
+// oi / ni: the row's index among the old / new side's lines (-1 when not on that side), so
+// each side can be syntax-coloured as one piece of code (sideText) and its lines shown here.
 class DiffModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString patch READ patch WRITE setPatch NOTIFY rowsChanged)
@@ -20,6 +22,8 @@ public:
         QString text; // the line without its +/-/space (a hunk: its header)
         int oldLine = 0; // 0 when the row has none on that side
         int newLine = 0;
+        int oldIndex = -1; // among sideText("old")'s lines
+        int newIndex = -1;
     };
 
     explicit DiffModel(QObject *parent = nullptr) : QObject(parent) {}
@@ -38,6 +42,8 @@ public:
     Q_INVOKABLE QVariantMap anchor(int from, int to) const;
     // The row a side's line is on, -1 when the diff doesn't show it.
     Q_INVOKABLE int rowFor(const QString &side, int line) const;
+    // The old or the new side's lines in this diff, joined: the code to colour.
+    Q_INVOKABLE QString sideText(const QString &side) const;
     // Whether a row takes a comment (a code line, not a hunk header).
     Q_INVOKABLE bool commentable(int row) const;
     // The first row of the next / previous hunk after / before row (-1: none).
