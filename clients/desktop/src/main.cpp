@@ -11,6 +11,7 @@
 
 #include "backend.h"
 #include "chatmodel.h"
+#include "markdown.h"
 #include "netguard.h"
 #include "theme.h"
 #include "translator.h"
@@ -41,6 +42,9 @@ int main(int argc, char *argv[]) {
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
 
+    // Objects QML uses are declared before the engine, so they outlive it.
+    Markdown markdown(&theme);
+
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
     GuardedNetworkFactory netFactory(backend.origin(), [&backend] { return backend.token(); });
@@ -50,6 +54,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("markdown", &markdown);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
     engine.load(QUrl("qrc:/Main.qml"));

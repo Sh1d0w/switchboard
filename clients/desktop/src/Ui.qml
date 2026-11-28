@@ -35,10 +35,4 @@ QtObject {
     readonly property int fast: 120
     readonly property int normal: 200
     readonly property int slow: 320
-
-    // Agent-written markdown may embed images from anywhere. Show them as links instead
-    // (the network guard would block the fetch anyway; this keeps the alt text readable).
-    function safeMarkdown(s) {
-        return (s || "").replace(/!\[([^\]]*)\]\(([^)]*)\)/g, "[▣ $1]($2)")
-    }
 }

@@ -7,6 +7,7 @@ TEMPLATE = app
 HEADERS += \
     src/backend.h \
     src/chatmodel.h \
+    src/markdown.h \
     src/netguard.h \
     src/threadmodel.h \
     src/theme.h \
@@ -16,6 +17,7 @@ SOURCES += \
     src/main.cpp \
     src/backend.cpp \
     src/chatmodel.cpp \
+    src/markdown.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
     src/translator.cpp

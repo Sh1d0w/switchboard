@@ -85,8 +85,9 @@ Item {
             TextEdit {
                 id: body
                 width: parent.width
-                text: Ui.safeMarkdown(msg.text)
-                textFormat: TextEdit.MarkdownText
+                // re-rendered when the theme changes (theme.accent is part of the binding)
+                text: (theme.accent, markdown.render(msg.text, Ui.fontBody + 1))
+                textFormat: TextEdit.RichText
                 color: Ui.text
                 font.pixelSize: Ui.fontBody + 1
                 wrapMode: Text.Wrap
@@ -267,13 +268,13 @@ Item {
                 }
                 Text {
                     width: parent.width
-                    text: Ui.safeMarkdown(msg.text)
+                    text: (theme.accent, markdown.render(msg.text, Ui.fontBody))
                     color: Ui.text
                     font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
                     maximumLineCount: ac.open ? 10000 : 4
                     elide: Text.ElideRight
-                    textFormat: Text.MarkdownText
+                    textFormat: Text.RichText
                     onLinkActivated: (link) => backend.openLink(link)
                 }
             }
