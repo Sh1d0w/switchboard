@@ -48,6 +48,7 @@ type Engine struct {
 
 	machineConns sync.Map // machine id -> *machineConn
 	usageReads   sync.Map // machine id -> *usageRead (hostusage.go)
+	place        placer   // where new chats start (placement.go)
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 

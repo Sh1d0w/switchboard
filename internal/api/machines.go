@@ -58,6 +58,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 			Labels   *[]string `json:"labels"`
 			Capacity *int      `json:"capacity"`
 			State    *string   `json:"state"`
+			Price    *float64  `json:"price"` // per hour; 0: costs nothing extra
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -75,6 +76,9 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		}
 		if req.State != nil {
 			m.State = *req.State
+		}
+		if req.Price != nil {
+			m.Price = *req.Price
 		}
 		if err := a.e.UpdateMachine(m); err != nil {
 			return err

@@ -109,6 +109,7 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE usage ADD COLUMN cost REAL NOT NULL DEFAULT 0`, ""},
 	{`ALTER TABLE threads ADD COLUMN archived INTEGER NOT NULL DEFAULT 0`,
 		`UPDATE threads SET archived=1 WHERE parent_id!='' AND status='done'`},
+	{`ALTER TABLE machines ADD COLUMN price REAL NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {
