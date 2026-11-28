@@ -10,6 +10,7 @@
         <file>arrow-right.svg</file>
         <file>arrow-up-down.svg</file>
         <file>arrow-up.svg</file>
+        <file>ban.svg</file>
         <file>bell.svg</file>
         <file>book-open.svg</file>
         <file>bookmark.svg</file>
@@ -26,6 +27,7 @@
         <file>chevron-up.svg</file>
         <file>circle-alert.svg</file>
         <file>circle-check.svg</file>
+        <file>circle-dollar-sign.svg</file>
         <file>circle-dot.svg</file>
         <file>circle-help.svg</file>
         <file>circle-x.svg</file>
@@ -77,10 +79,12 @@
         <file>layout-dashboard.svg</file>
         <file>link.svg</file>
         <file>list-checks.svg</file>
+        <file>list-filter.svg</file>
         <file>list-todo.svg</file>
         <file>list.svg</file>
         <file>loader.svg</file>
         <file>lock.svg</file>
+        <file>log-in.svg</file>
         <file>log-out.svg</file>
         <file>mail.svg</file>
         <file>maximize-2.svg</file>
@@ -109,6 +113,7 @@
         <file>reply.svg</file>
         <file>rocket.svg</file>
         <file>rotate-ccw.svg</file>
+        <file>route.svg</file>
         <file>search.svg</file>
         <file>send.svg</file>
         <file>server.svg</file>

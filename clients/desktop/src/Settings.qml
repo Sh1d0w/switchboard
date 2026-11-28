@@ -19,7 +19,8 @@ Sheet {
         { id: "openai-compatible", name: qsTr("Self-hosted"), hint: qsTr("Any server with an OpenAI-compatible API, such as one you run on your own hardware. The key is optional."), url: "" },
         { id: "anthropic", name: qsTr("Anthropic"), hint: qsTr("Claude models with an API key from the Claude Console (your plan's API credits apply)."), url: "https://platform.claude.com/settings/keys" },
         { id: "openai", name: qsTr("OpenAI"), hint: qsTr("GPT and o-series models with an API key from the OpenAI platform."), url: "https://platform.openai.com/api-keys" },
-        { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" }
+        { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" },
+        { id: "openrouter", name: qsTr("OpenRouter"), hint: "", url: "" } // its own guided setup (OpenRouterConnect)
     ]
     readonly property var kindInfo: kinds.find(k => k.id === kind)
     property string priceFor: ""   // the model whose prices are being edited
@@ -118,6 +119,14 @@ Sheet {
                     Chip { text: (dlg.kinds.find(k => k.id === card.modelData.kind) || dlg.kinds[0]).name }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: card.modelData.base_url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                     Chip { text: card.modelData.has_key ? qsTr("key set") : qsTr("no key") }
+                    PrimaryButton { // OpenRouter: the models are picked from its catalog
+                        visible: card.modelData.kind === "openrouter"
+                        text: qsTr("Choose models")
+                        icon: "list-checks"
+                        quiet: true
+                        implicitHeight: 28
+                        onClicked: orModels.show(card.modelData.id)
+                    }
                     IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
                     IconButton { icon: "trash-2"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
                 }
@@ -127,7 +136,16 @@ Sheet {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 6
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+                            text: card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
+                            color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight
+                            ToolTip.visible: nameHover.hovered && text !== modelData.name
+                            ToolTip.text: modelData.name
+                            HoverHandler { id: nameHover }
+                        }
                         Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
                         Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision") : qsTr("no vision"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
                         Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.ok }
@@ -261,7 +279,7 @@ Sheet {
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
@@ -274,7 +292,7 @@ Sheet {
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Field { id: pname; Layout.preferredWidth: 140; placeholderText: qsTr("Name") }
@@ -288,7 +306,7 @@ Sheet {
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Field {
@@ -315,6 +333,13 @@ Sheet {
             }
         }
     }
+    OpenRouterConnect {
+        visible: dlg.tab === 0 && dlg.kind === "openrouter"
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        onChooseModels: (id) => orModels.show(id)
+    }
+    OpenRouterModels { id: orModels; objectName: "orModels" }
 
     // ===== Usage =====
     RowLayout {

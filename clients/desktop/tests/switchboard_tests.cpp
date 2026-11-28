@@ -8,6 +8,10 @@
 #include "chatmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
+#include "loopbackauth.h"
+#include <QNetworkInterface>
+#include <QTcpSocket>
+#include <QElapsedTimer>
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
@@ -453,6 +457,95 @@ private slots:
         QCOMPARE(m.items()[0].status, QString("answered"));
         QCOMPARE(m.items()[0].meta.value("answer").toString(), QString("SQLite"));
         QCOMPARE(m.items()[0].meta.value("ask").toMap().value("kind").toString(), QString("choice"));
+    }
+
+    // The browser's way back from OpenRouter: 127.0.0.1 only, the state checked, one use.
+    void loopbackAuth() {
+        // what a browser sends, and the answer
+        auto get = [](quint16 port, const QByteArray &target) {
+            QTcpSocket s;
+            s.connectToHost(QHostAddress::LocalHost, port);
+            if (!s.waitForConnected(2000))
+                return QByteArray("NO CONNECTION");
+            s.write("GET " + target + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            QByteArray out;
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 3000 && s.state() == QAbstractSocket::ConnectedState) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                s.waitForReadyRead(20);
+                out += s.readAll();
+            }
+            return out + s.readAll();
+        };
+        QByteArray m, target;
+        QVERIFY(LoopbackAuth::parseRequestLine("GET /callback?code=a&state=b HTTP/1.1\r\nHost: x\r\n\r\n", &m, &target));
+        QCOMPARE(target, QByteArray("/callback?code=a&state=b"));
+        QVERIFY(!LoopbackAuth::parseRequestLine("GET http://evil/ HTTP/1.1\r\n\r\n", &m, &target));
+        QVERIFY(!LoopbackAuth::parseRequestLine("garbage\r\n\r\n", &m, &target));
+
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000));
+            QVERIFY(a.port() > 0);
+            QCOMPARE(a.callbackUrl(), QStringLiteral("http://localhost:%1/callback").arg(a.port()));
+            // only on the loopback interface: the machine's other addresses don't answer
+            for (const QHostAddress &addr : QNetworkInterface::allAddresses()) {
+                if (addr.isLoopback() || addr.protocol() != QAbstractSocket::IPv4Protocol)
+                    continue;
+                QTcpSocket s;
+                s.connectToHost(addr, a.port());
+                QVERIFY2(!s.waitForConnected(500), qPrintable(addr.toString()));
+            }
+            a.expectState("s3cr3t-state");
+            QSignalSpy got(&a, &LoopbackAuth::received), failed(&a, &LoopbackAuth::failed);
+            // other paths: a 404, and it keeps listening
+            QVERIFY(get(a.port(), "/favicon.ico").startsWith("HTTP/1.1 404"));
+            QVERIFY(a.listening());
+            // the right state: the code, a page that loads nothing, and it closes
+            const QByteArray page = get(a.port(), "/callback?code=the%2Bcode&state=s3cr3t-state");
+            QVERIFY(page.startsWith("HTTP/1.1 200"));
+            QVERIFY(page.contains("Content-Security-Policy: default-src 'none'"));
+            QVERIFY(!page.contains("the+code"));
+            QCOMPARE(got.count(), 1);
+            QCOMPARE(got.first().first().toString(), QString("the+code"));
+            QCOMPARE(failed.count(), 0);
+            QVERIFY(!a.listening());
+            QCOMPARE(get(a.port(), "/callback?code=again&state=s3cr3t-state"), QByteArray("NO CONNECTION")); // one use
+        }
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000));
+            a.expectState("expected");
+            QSignalSpy got(&a, &LoopbackAuth::received), failed(&a, &LoopbackAuth::failed);
+            QVERIFY(get(a.port(), "/callback?code=c&state=forged").startsWith("HTTP/1.1 400"));
+            QCOMPARE(got.count(), 0);
+            QCOMPARE(failed.count(), 1); // a wrong state ends the sign-in
+            QVERIFY(!a.listening());
+        }
+        {
+            LoopbackAuth a; // declined: no code, no state
+            QVERIFY(a.listen(10000));
+            a.expectState("expected");
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            QVERIFY(get(a.port(), "/callback?error=access_denied").startsWith("HTTP/1.1 400"));
+            QCOMPARE(failed.count(), 1);
+        }
+        {
+            LoopbackAuth a; // nobody comes back
+            QVERIFY(a.listen(150));
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            QVERIFY(failed.wait(2000));
+            QVERIFY(!a.listening());
+        }
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000));
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            a.cancel();
+            QCOMPARE(failed.count(), 1);
+            QCOMPARE(failed.first().first().toString(), QString("cancelled"));
+        }
     }
 
     void themeFallsBack() {

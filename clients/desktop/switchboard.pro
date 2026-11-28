@@ -14,6 +14,7 @@ HEADERS += \
     src/backend.h \
     src/hostsetup.h \
     src/iconprovider.h \
+    src/loopbackauth.h \
     src/chatmodel.h \
     src/markdown.h \
     src/netguard.h \
@@ -27,6 +28,7 @@ SOURCES += \
     src/backend.cpp \
     src/hostsetup.cpp \
     src/iconprovider.cpp \
+    src/loopbackauth.cpp \
     src/chatmodel.cpp \
     src/markdown.cpp \
     src/previewsandbox.cpp \
