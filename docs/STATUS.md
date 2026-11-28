@@ -174,6 +174,25 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
 - Not yet: branch deletions don't propagate between copies, and a removed machine's project
   copies stay on its disk (`~/.local/share/switchboard-machine`).
 
+## Talking to agents while they work
+
+Messages reach a busy agent after its current step, not when its turn ends: an OpenCode
+plugin (`runner/opencode-plugin.ts`) asks the control plane after each tool call and appends
+what arrived to the tool's result. The coordinator knows its team: `team_status` gives each
+helper's status, todo list and latest steps, so it answers "how's it going?" at once and
+forwards what the user says about a helper's work (`send_message`), which the helper acts on
+mid-task. The user can still open any helper's chat and talk to it directly.
+
+## Setting up servers and machines
+
+From the app, over SSH with the user's own keys (`HostSetup` and `scripts/setup-host.sh`):
+first launch → On a server → Set it up, and Settings → Machines → Set it up. It installs
+what's missing (git, Docker, Docker access, Tailscale, lingering), installs the control plane
+or the machine agent as a user service, publishes the control plane on the tailnet only, and
+connects. It asks only for a sudo password when needed and for a Tailscale approval in the
+browser when the host isn't on the tailnet yet. Verified with a simulated host and stand-in
+tools; not yet against a real fresh server.
+
 ## Questions for the user
 
 `ask_user` takes a kind: `choice` (2–6 options, each a label, a one-line description and an
