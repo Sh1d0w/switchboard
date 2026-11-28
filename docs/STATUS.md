@@ -214,6 +214,22 @@ own words. Answers are checked against the options on the server, reach the agen
 message, and the question's card keeps the choice. Agents talk to each other with
 `send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
 
+## Files the user sends
+
+The app uploads each file as a blob (`POST /threads/{id}/attachments?name=`, raw bytes, at
+most 20 MB; the type is sniffed on the server) and sends the message with their refs (`sha`,
+`name`; at most 10 and 50 MB a message). The server takes type and size from the blob and
+cleans the name to one path element. The `user_message` event and the mail carry
+`attachments: [{sha, name, mime, size}]`. The host never writes into the workspace: the
+runner (or, for messages mid-turn and in `wait_for_messages`, the agent's plugin and MCP
+bridge) fetches each file over the control socket, which serves only files the user sent
+that chat, and writes `/work/.attachments/<sha12>/<name>` (outside every repository) before
+the agent reads the message, which lists the paths. On a model with vision the agent config
+declares image input and images that start a turn (png/jpeg/gif/webp sniffed from the bytes,
+up to 4 MB, 4 a message) also go as ACP image blocks. Verified live with a non-vision model
+on all three delivery paths; the image blocks are covered by tests only (no vision model
+here). Uploaded files removed before sending stay as blobs until the project is deleted.
+
 ## Disk space
 
 Everything a chat makes lives in places tied to it, and goes with it, wherever it ran:
