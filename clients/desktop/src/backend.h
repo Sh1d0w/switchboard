@@ -177,6 +177,9 @@ public:
     // The open chat's helpers for the current request as plan items ({content, status}),
     // for when it wrote no todo list.
     Q_INVOKABLE QVariantList teamPlan() const;
+    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
+    Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }

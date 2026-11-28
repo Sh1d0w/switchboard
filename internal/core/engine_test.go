@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,6 +139,51 @@ func TestMemoryEditAndDelete(t *testing.T) {
 	}
 	if err := e.MemoryDelete(p.ID, "notes/style.md"); err != store.ErrNotFound {
 		t.Errorf("second delete: %v", err)
+	}
+}
+
+// Agents saving at the same time append and edit without losing each other's entries.
+func TestMemoryEditConcurrent(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "", fmt.Sprintf("- rule %d", i), "add"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ := e.MemoryRead(p.ID, "MEMORY.md")
+	for i := range 20 {
+		if !strings.Contains(got, fmt.Sprintf("- rule %d\n", i)) {
+			t.Errorf("rule %d lost:\n%s", i, got)
+		}
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule 3\n", "- rule 3 (updated)\n", "edit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule 3\n", "x", "again"); err == nil {
+		t.Error("replacing text that's gone must fail")
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule", "x", "ambiguous"); err == nil {
+		t.Error("ambiguous text must fail")
+	}
+	// paths are anchored at the memory root: ../ can't leave it, and git's files are off limits
+	if err := e.MemoryEdit(p.ID, "", "../escape.md", "", "x", "escape"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.memoryDir(p.ID)), "escape.md")); err == nil {
+		t.Error("an edit escaped the memory folder")
+	}
+	if err := e.MemoryEdit(p.ID, "", ".git/hooks/x.md", "", "x", "git"); err == nil {
+		t.Error("git's files must be refused")
 	}
 }
 

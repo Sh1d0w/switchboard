@@ -68,7 +68,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Spinner { running: cv.loading; size: 12; visible: cv.loading }
-            IconButton { glyph: "↻"; tip: qsTr("Refresh"); onClicked: cv.load() }
+            IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
         }
 
         Text { textFormat: Text.PlainText; // branch, base, commits
@@ -90,7 +90,7 @@ Item {
             Layout.topMargin: 40
             visible: !cv.loading && (cv.error !== "" || cv.repos.length === 0 || (cv.repo && (cv.repo.error || cv.files.length === 0)))
             spacing: 8
-            Text { textFormat: Text.PlainText; anchors.horizontalCenter: parent.horizontalCenter; text: "±"; color: Ui.muted; font.pixelSize: 28 }
+            Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "git-compare"; size: 32; color: Ui.muted }
             Text {
                 textFormat: Text.PlainText
                 width: parent.width

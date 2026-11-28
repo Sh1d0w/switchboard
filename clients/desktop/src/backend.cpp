@@ -94,6 +94,14 @@ QVariantMap Backend::helper(const QString &threadId) const {
             {"subject", working ? m_stageOf.value(threadId).second : QString()}};
 }
 
+QVariant Backend::pref(const QString &key, const QVariant &fallback) const {
+    return QSettings().value("ui/" + key, fallback);
+}
+
+void Backend::setPref(const QString &key, const QVariant &value) {
+    QSettings().setValue("ui/" + key, value);
+}
+
 QVariantList Backend::teamPlan() const {
     QVariantList out;
     for (const auto &[id, card] : m_chat.currentHelpers()) {
