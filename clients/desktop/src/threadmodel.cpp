@@ -1,61 +1,65 @@
 #include "threadmodel.h"
 
-QHash<int, QByteArray> ThreadModel::roleNames() const {
-    return {{IdRole, "threadId"}, {TitleRole, "title"}, {RoleRole, "role"}, {KindRole, "kind"}, {StatusRole, "status"},
-            {ModelRole, "modelId"}, {DepthRole, "depth"}, {UnreadRole, "unread"}, {ParentRole, "parentId"}};
-}
+static const QHash<int, QByteArray> kRoles = {
+    {ThreadModel::RowTypeRole, "rowType"}, {ThreadModel::KeyRole, "key"},          {ThreadModel::ProjectRole, "projectId"},
+    {ThreadModel::IdRole, "threadId"},     {ThreadModel::TitleRole, "title"},      {ThreadModel::StateRole, "state"},
+    {ThreadModel::DepthRole, "depth"},     {ThreadModel::UnreadRole, "unread"},    {ThreadModel::AttentionRole, "attention"},
+    {ThreadModel::CountRole, "count"},     {ThreadModel::WorkingRole, "working"},  {ThreadModel::ExpandedRole, "expanded"},
+    {ThreadModel::KindRole, "kind"},       {ThreadModel::ModelRole, "modelId"},    {ThreadModel::HiddenRole, "hidden"},
+};
+
+QHash<int, QByteArray> ThreadModel::roleNames() const { return kRoles; }
 
 QVariant ThreadModel::data(const QModelIndex &index, int role) const {
-    if (!index.isValid() || index.row() >= m_rows.size())
+    if (!index.isValid() || index.row() >= m_rows.size() || !kRoles.contains(role))
         return {};
-    const QVariantMap t = m_rows.at(index.row()).toMap();
-    switch (role) {
-    case IdRole: return t.value("id");
-    case TitleRole: return t.value("title");
-    case RoleRole: return t.value("role");
-    case KindRole: return t.value("kind");
-    case StatusRole: return t.value("status");
-    case ModelRole: return t.value("model_id");
-    case DepthRole: return t.value("depth").toInt();
-    case UnreadRole: return t.value("unread").toBool();
-    case ParentRole: return t.value("parent_id");
+    const QVariant v = m_rows.at(index.row()).toMap().value(QString::fromLatin1(kRoles.value(role)));
+    switch (role) { // typed defaults, so QML required properties never see undefined
+    case DepthRole: case CountRole: case WorkingRole: case AttentionRole: return v.toInt();
+    case UnreadRole: case ExpandedRole: case HiddenRole: return v.toBool();
+    default: return v.isValid() ? v : QVariant(QString());
     }
-    return {};
 }
 
-static QString idOf(const QVariant &v) { return v.toMap().value("id").toString(); }
+static QString keyOf(const QVariant &v) { return v.toMap().value("key").toString(); }
 
 void ThreadModel::update(const QVariantList &rows) {
-    // Same ids in the same order: only changed rows are signalled.
     bool sameOrder = rows.size() == m_rows.size();
     for (int i = 0; sameOrder && i < rows.size(); ++i)
-        sameOrder = idOf(rows[i]) == idOf(m_rows[i]);
-    if (sameOrder) {
-        for (int i = 0; i < rows.size(); ++i) {
+        sameOrder = keyOf(rows[i]) == keyOf(m_rows[i]);
+    auto refresh = [&] {
+        for (int i = 0; i < rows.size(); ++i)
             if (rows[i] != m_rows[i]) {
                 m_rows[i] = rows[i];
                 emit dataChanged(index(i), index(i));
             }
-        }
+    };
+    if (sameOrder) {
+        refresh();
         return;
     }
-    // One row added (the common case: a new chat or helper): insert it in place.
-    if (rows.size() == m_rows.size() + 1) {
+    // A single row added or removed (a new helper, an archive toggle of one row): keep the
+    // other delegates and let transitions run.
+    const int diff = int(rows.size()) - int(m_rows.size());
+    if (diff == 1 || diff == -1) {
+        const QVariantList &longer = diff == 1 ? rows : m_rows, &shorter = diff == 1 ? m_rows : rows;
         int at = 0;
-        while (at < m_rows.size() && idOf(rows[at]) == idOf(m_rows[at]))
+        while (at < shorter.size() && keyOf(longer[at]) == keyOf(shorter[at]))
             ++at;
         bool rest = true;
-        for (int i = at; rest && i < m_rows.size(); ++i)
-            rest = idOf(rows[i + 1]) == idOf(m_rows[i]);
+        for (int i = at; rest && i < shorter.size(); ++i)
+            rest = keyOf(longer[i + 1]) == keyOf(shorter[i]);
         if (rest) {
-            beginInsertRows({}, at, at);
-            m_rows.insert(at, rows[at]);
-            endInsertRows();
-            for (int i = 0; i < rows.size(); ++i)
-                if (rows[i] != m_rows[i]) {
-                    m_rows[i] = rows[i];
-                    emit dataChanged(index(i), index(i));
-                }
+            if (diff == 1) {
+                beginInsertRows({}, at, at);
+                m_rows.insert(at, rows[at]);
+                endInsertRows();
+            } else {
+                beginRemoveRows({}, at, at);
+                m_rows.removeAt(at);
+                endRemoveRows();
+            }
+            refresh();
             return;
         }
     }

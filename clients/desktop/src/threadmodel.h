@@ -3,13 +3,17 @@
 #include <QAbstractListModel>
 #include <QVariantMap>
 
-// The sidebar's chat tree. update() diffs against the current rows: unchanged order
-// means per-row dataChanged (status lamps animate, scroll position stays); inserts and
-// removals use proper row signals so ListView transitions run.
+// The sidebar as one flat list: project rows, their agents, an archive header, the archive
+// search field and archived agents. update() diffs against the current rows by "key":
+// unchanged order means per-row dataChanged (lamps animate, scroll position stays); a single
+// insert uses row signals so transitions run; anything else resets.
 class ThreadModel : public QAbstractListModel {
     Q_OBJECT
 public:
-    enum Role { IdRole = Qt::UserRole + 1, TitleRole, RoleRole, KindRole, StatusRole, ModelRole, DepthRole, UnreadRole, ParentRole };
+    enum Role {
+        RowTypeRole = Qt::UserRole + 1, KeyRole, ProjectRole, IdRole, TitleRole, StateRole, DepthRole,
+        UnreadRole, AttentionRole, CountRole, WorkingRole, ExpandedRole, KindRole, ModelRole, HiddenRole
+    };
     explicit ThreadModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : m_rows.size(); }

@@ -73,19 +73,27 @@ private slots:
 
     void threadModelUpdatesRowsInPlace() {
         ThreadModel m;
-        auto row = [](const char *id, const char *status) { return QVariantMap{{"id", id}, {"status", status}}; };
+        auto row = [](const char *id, const char *state, bool hidden = false) {
+            return QVariantMap{{"key", QString("t:") + id}, {"threadId", id}, {"state", state}, {"hidden", hidden}};
+        };
         m.update({row("a", "idle"), row("b", "idle")});
         QSignalSpy reset(&m, &QAbstractItemModel::modelReset);
         QSignalSpy changed(&m, &QAbstractItemModel::dataChanged);
         QSignalSpy inserted(&m, &QAbstractItemModel::rowsInserted);
-        m.update({row("a", "running"), row("b", "idle")}); // status change: one row signalled
+        QSignalSpy removed(&m, &QAbstractItemModel::rowsRemoved);
+        m.update({row("a", "working"), row("b", "idle")}); // state change: one row signalled
         QCOMPARE(reset.count(), 0);
         QCOMPARE(changed.count(), 1);
-        m.update({row("a", "running"), row("c", "idle"), row("b", "idle")}); // a helper appears
-        QCOMPARE(reset.count(), 0);
+        m.update({row("a", "working"), row("c", "idle"), row("b", "idle")}); // a helper appears
         QCOMPARE(inserted.count(), 1);
         QCOMPARE(m.rowCount(), 3);
         QCOMPARE(m.data(m.index(1), ThreadModel::IdRole).toString(), QString("c"));
+        m.update({row("a", "working"), row("b", "idle")}); // ...and is archived away
+        QCOMPARE(removed.count(), 1);
+        m.update({row("a", "working"), row("b", "idle", true)}); // filtered by the archive search
+        QCOMPARE(reset.count(), 0);
+        QCOMPARE(m.data(m.index(1), ThreadModel::HiddenRole).toBool(), true);
+        QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
     }
 
     void endStreamingClearsCaret() {
