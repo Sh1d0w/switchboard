@@ -1,0 +1,73 @@
+# Switchboard
+
+A self-hosted agentic coding platform for your own machines. You chat with agents on any
+model (local or hosted). Every chat runs in its own Docker container with its own git
+branch, an orchestrator can start helper agents that work in parallel, and projects keep
+persistent memory, artifacts and todos that survive switching models.
+
+The plan and architecture: [`docs/plan.html`](docs/plan.html) (also published as an artifact).
+Build status, decisions and known gaps: [`docs/STATUS.md`](docs/STATUS.md).
+
+## Run it (local mode)
+
+Requirements: Go 1.24+, Docker (with buildx), and an OpenAI-compatible model endpoint.
+
+```sh
+go build -o bin/ ./cmd/...
+./bin/switchboardd            # control plane + machine daemon on 127.0.0.1:7777
+```
+
+The first start builds the base image (about a minute). Then, from another terminal:
+
+```sh
+./bin/sbctl provider add rtx5090 http://localhost:8000/v1      # [--key KEY]
+./bin/sbctl models --test <model-id>                           # checks tool calling and vision
+./bin/sbctl project create myproj --repo api=git@github.com:me/api.git --bootstrap-file bootstrap.sh
+./bin/sbctl chat new <project-id> --orchestrator --wait "Add rate limiting to the API, with tests"
+./bin/sbctl chats <project-id>                                 # the chat/helper tree
+./bin/sbctl watch <project-id>                                 # live activity
+```
+
+Run `./bin/sbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
+stopping, switching models).
+
+### Desktop app (Omarchy)
+
+```sh
+clients/desktop/bin/build && clients/desktop/build/switchboard   # try it
+clients/desktop/bin/install                                      # install into the app launcher
+```
+
+It connects to `http://127.0.0.1:7777` with the token in `~/.local/share/switchboard/token`.
+Press F1 for keyboard shortcuts.
+
+### Verify everything
+
+```sh
+scripts/smoke.sh [http://localhost:8000/v1]
+```
+
+Runs the checkpoint checklist end to end against a real model with an isolated daemon
+(own port and data dir): provider and model test, bootstrap image build and reuse, a chat
+doing real work, project memory across chats, an orchestrator with parallel helpers,
+artifact conflict protection, the network policy, and stop-tree. `go test ./...` and
+`clients/desktop/bin/test` run the unit tests.
+
+## How it fits together
+
+```
+desktop app / sbctl ──REST + SSE──▶ switchboardd (127.0.0.1:7777)
+                                      ├─ SQLite: projects, chats, events, mailbox, artifacts
+                                      ├─ memory/<project> (markdown + git history)
+                                      └─ per chat: 3 unix sockets ──▶ container (--network none)
+                                           gw.sock      LLM gateway (adds the API key)
+                                           ctl.sock     runner control (work, events, tools)
+                                           egress.sock  proxy enforcing the network policy
+container: sb-runner (TypeScript) ⇄ OpenCode over ACP; Switchboard tools via MCP
+```
+
+- `cmd/switchboardd`, `internal/core`, `internal/store`, `internal/api` — the Go control plane.
+- `runner/` — runs inside every chat container (no npm dependencies).
+- `images/base/` — the base image; each project adds its own bootstrap layer.
+- `internal/core/prompts/` — the role prompts every agent gets.
+- `clients/desktop/` — the Qt Quick desktop app.
