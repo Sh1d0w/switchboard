@@ -112,14 +112,47 @@ func (s *Store) CreateMcpServer(x *McpServer) error {
 	if x.ProjectID != "" {
 		x.GlobalOn = false // (a project's own server has its switch in mcp_project_servers)
 	}
-	_, err := s.db.Exec(`INSERT INTO mcp_servers(`+mcpServerCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	// (a project's own: only while the project exists, so one deleted meanwhile leaves none behind)
+	res, err := s.db.Exec(`INSERT INTO mcp_servers(`+mcpServerCols+`) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+		WHERE ?21 = '' OR EXISTS (SELECT 1 FROM projects WHERE id=?21)`,
 		x.ID, x.Name, x.Slug, x.URL, x.Preset, x.Auth, x.Status, x.StatusDetail, x.Account, x.Era, x.Issuer, x.Scope,
 		s.seal("mcp_servers.client", x.Client), s.seal("mcp_servers.credential", x.Credential), string(x.Tools),
 		x.ToolsFetched, x.LastRefresh, x.TimeoutS, x.Created, x.Updated, x.ProjectID, b2i(x.GlobalOn))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrConflict
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound // its project is gone
+	}
+	return nil
+}
+
+// McpServerRef is where a server is used, without its secrets or tools (cheap to read for
+// every tool call).
+type McpServerRef = McpServer
+
+// McpServerRefs lists every server's id, project and global switch, oldest first; nothing
+// else is read (no unsealing).
+func (s *Store) McpServerRefs() ([]McpServerRef, error) {
+	rows, err := s.db.Query(`SELECT id, project_id, global_on FROM mcp_servers ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []McpServerRef{}
+	for rows.Next() {
+		var x McpServerRef
+		var on int
+		if err := rows.Scan(&x.ID, &x.ProjectID, &on); err != nil {
+			return nil, err
+		}
+		x.GlobalOn = on == 1
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) McpServer(id string) (*McpServer, error) {

@@ -42,6 +42,24 @@ SettingsSection {
         err = ""
         backend.request("PUT", "/projects/" + projectId + "/mcp/" + server.id, { enabled: on }, (e) => { sec.err = e || ""; sec.load() })
     }
+    property string busyId: ""
+    function refreshTools(server) {
+        err = ""
+        busyId = server.id
+        backend.request("POST", "/mcp/servers/" + server.id + "/refresh-tools", null, (e) => { sec.busyId = ""; sec.err = e || ""; sec.load(); backend.loadMcpServers() })
+    }
+    // a new key for a project's own key server (write-only: the old one is never shown)
+    function replaceKey(server, value, done) {
+        err = ""
+        busyId = server.id
+        backend.request("PATCH", "/mcp/servers/" + server.id, { header: { name: server.header || "Authorization", scheme: server.scheme || "bearer", value: value } }, (e) => {
+            sec.busyId = ""
+            if (e) { sec.err = e; return }
+            done()
+            sec.load()
+            backend.loadMcpServers()
+        })
+    }
     function remove(server) {
         err = ""
         backend.request("DELETE", "/mcp/servers/" + server.id, null, (e) => { sec.err = e || ""; sec.load(); backend.loadMcpServers() })
@@ -55,6 +73,8 @@ SettingsSection {
     function subtitle(s) {
         if (s.enabled) return qsTr("%1 allowed · %2 ask · %3 off").arg(s.allowed).arg(s.asked).arg(s.off)
         if (s.project_id || s.global_on) return qsTr("Switched off for this project")
+        // off everywhere: an "off" this project chose stays off if it's switched on everywhere
+        if (s.choice === "off") return qsTr("Switched off here, even if on everywhere")
         return String(s.host || "").split(":")[0]
     }
 
@@ -120,14 +140,30 @@ SettingsSection {
             readonly property bool on: !!modelData.enabled
             readonly property var lk: sec.look(modelData)
             readonly property bool signIn: own && modelData.auth === "oauth" && modelData.status !== "connected"
+            readonly property bool keyRefused: own && modelData.auth === "header" && modelData.status !== "connected"
+            property bool replacing: false
             divider: true
             title: modelData.name
             subtitle: sec.subtitle(modelData)
             leadingWidth: 34
             leading: IconTile { icon: srow.own ? "folder-git-2" : "globe"; tint: srow.on ? Ui.accent : Ui.muted }
             badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
-            actionsWidth: 230
+            actionsWidth: 260
             actions: [
+                Spinner { visible: sec.busyId === srow.modelData.id; size: 14 },
+                IconButton { // (a project's own server is kept up here; global ones in Settings)
+                    visible: srow.own && (srow.modelData.status === "connected" || srow.modelData.status === "error")
+                    icon: "refresh-cw"
+                    tip: srow.modelData.status === "error" ? qsTr("Retry") : qsTr("Read its tools again")
+                    onClicked: sec.refreshTools(srow.modelData)
+                },
+                PrimaryButton {
+                    visible: srow.keyRefused && !srow.replacing
+                    text: qsTr("Replace key")
+                    icon: "key-round"
+                    implicitHeight: 28
+                    onClicked: srow.replacing = true
+                },
                 PrimaryButton {
                     visible: srow.signIn
                     text: srow.modelData.status === "needs_auth" ? qsTr("Sign in again") : qsTr("Sign in")
@@ -136,7 +172,7 @@ SettingsSection {
                     onClicked: connectDlg.openSignIn(srow.modelData)
                 },
                 PrimaryButton {
-                    visible: srow.on && !srow.signIn
+                    visible: srow.on && !srow.signIn && !srow.keyRefused
                     text: qsTr("Choose tools")
                     icon: "list-checks"
                     quiet: true
@@ -156,6 +192,25 @@ SettingsSection {
                 checked: srow.on
                 tip: srow.on ? qsTr("This project's agents may use it") : qsTr("Let this project's agents use it")
                 onToggled: (v) => sec.setOn(srow.modelData, v)
+            }
+            RowLayout { // the new key, under the row
+                visible: srow.replacing
+                Layout.fillWidth: true
+                spacing: 8
+                Field {
+                    id: newKey
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: srow.modelData.scheme === "basic" ? qsTr("user:token") : qsTr("The new key or token")
+                    onAccepted: if (text !== "") saveKey.clicked()
+                }
+                PrimaryButton {
+                    id: saveKey
+                    text: qsTr("Save")
+                    enabled: newKey.text !== "" && sec.busyId !== srow.modelData.id
+                    onClicked: sec.replaceKey(srow.modelData, newKey.text, () => { newKey.text = ""; srow.replacing = false })
+                }
+                PrimaryButton { text: qsTr("Cancel"); quiet: true; flat: true; onClicked: { newKey.text = ""; srow.replacing = false } }
             }
         }
     }

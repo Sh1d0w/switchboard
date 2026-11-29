@@ -1993,6 +1993,10 @@ private slots:
                         {"enabled", true}, {"choice", "on"}, {"allowed", 14}, {"asked", 7}, {"off", 2}},
             QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"global_on", false}, {"project_id", ""},
                         {"enabled", false}, {"choice", ""}},
+            QVariantMap{{"id", "ms_n"}, {"name", "Notion"}, {"host", "mcp.notion.example"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", false}, {"project_id", ""},
+                        {"enabled", false}, {"choice", "off"}},
+            QVariantMap{{"id", "ms_w"}, {"name", "Wiki"}, {"host", "wiki.example"}, {"auth", "header"}, {"status", "needs_auth"}, {"project_id", "pj_1"},
+                        {"enabled", true}, {"choice", ""}, {"allowed", 0}, {"asked", 3}, {"off", 0}},
         };
         sec->setProperty("servers", servers);
         sec->setProperty("context", QVariantMap{{"servers", 4}, {"tools", 41}, {"chars", 1480}});
@@ -2002,10 +2006,11 @@ private slots:
                                  "This project's own", "Sentry", "Client Jira", "Sign in again", "Remove", "Add a tool server",
                                  "Off everywhere", "Switched off in Settings. Switch one on for this project only.", "Jira", "14 allowed · 7 ask · 2 off", "Linear", "mcp.linear.app",
                                  "Choose tools", "41 tools in agents' instructions from 4 servers · about 370 tokens",
+                                 "Switched off here, even if on everywhere", "Wiki", "Key refused", "Replace key",
                                  "Every chat, helper and automation in this project acts with these sign-ins."})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         const QVariantList reach = sec->property("reach").toList();
-        QCOMPARE(reach.size(), 4);
+        QCOMPARE(reach.size(), 5);
         QCOMPARE(reach.first().toMap().value("host").toString(), QString("mcp.google.example"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-project");

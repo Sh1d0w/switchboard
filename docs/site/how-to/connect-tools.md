@@ -78,7 +78,8 @@ Sentry per app), add it in the project rather than in Settings:
 
    ![Add a tool server for this project](../assets/connected-tools-add-project.png)
 
-3. Sign in as above. Its row has **Sign in**, **Choose tools**, **Remove** and a switch.
+3. Sign in as above. Its row has **Sign in** (or **Replace key** when its key is refused),
+   **Read its tools again**, **Choose tools**, **Remove** and a switch.
 
 Settings → Connections → Connected tools lists these under **Projects' own tools**, grouped by
 project and read only, with **Open its settings** to manage them. Two projects can each have a
