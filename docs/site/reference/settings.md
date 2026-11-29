@@ -7,7 +7,7 @@ tags: [reference, settings]
 
 This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
-In the app, **Settings** (Ctrl+Shift+S) is a panel with its sections listed on the left, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage). The open section is on the right, with its own scroll; Esc or the close button in its corner closes the panel. **Connections** has three parts, picked at its top: Git hosts, Connected tools and Repositories. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
+In the app, **Settings** (Ctrl+Shift+S) is a panel with its sections listed on the left, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage). The open section is on the right, with its own scroll; Esc or the close button in its corner closes the panel. **Connections** has three parts, picked at its top: Git hosts, Connected tools and Repositories. **Project settings** opens from the gear in a project chat's header (Ctrl+,) and is laid out the same way; see [Project settings](#project-settings).
 
 <!-- source: clients/desktop/src/Settings.qml:15-43, clients/desktop/src/ChatPane.qml:155 -->
 
@@ -18,7 +18,7 @@ These apply to every project on the server. They are stored in the server's data
 | Setting | Default | Where in the app | API / CLI |
 |---|---|---|---|
 | Model providers (name, kind, address, API key) | none | Settings → Models → Add a provider | `POST /api/v1/providers`, `sbctl provider add` |
-| Default advisor (the model helpers and plain chats consult) | none | Settings → Models → Advisor; per project: Project settings → Advisor | `PUT /api/v1/settings/advisor` with `model`; `advisor` on `PATCH /projects/{id}`. See [The advisor](../concepts/advisor.md) |
+| Default advisor (the model helpers and plain chats consult) | none | Settings → Models → Advisor; per project: Project settings → Models → Advisor | `PUT /api/v1/settings/advisor` with `model`; `advisor` on `PATCH /projects/{id}`. See [The advisor](../concepts/advisor.md) |
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
 | Git connections (GitHub, GitLab) | none | Settings → Connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
@@ -161,28 +161,29 @@ The app has no theme or language setting of its own. It follows Omarchy: colours
 
 ## Project settings
 
-Open **Project settings** from the gear in the project chat's header. With `sbctl`, use `sbctl project create` or `sbctl project set`. Through the API, send any of the fields below to `PATCH /api/v1/projects/{id}`. Fields you leave out keep their value.
+Open **Project settings** from the gear in the project chat's header (Ctrl+,); **New project** (Ctrl+N) is the same panel. Its sections are listed on the left: **Project** (General, Image, Environment), **Agents** (Models, Permissions, Network & tools), **Running** (Machines, Automations) and the **Danger zone**. It's one form: what you type in one section stays while you look at another, a dot marks each section with unsaved changes, and **Save** (Ctrl+S) sends them all at once. Esc or Cancel closes it without saving. Secrets, connected tools, **Rebuild** and **Delete project** don't wait for Save: they act at once, and say so. A new project needs only a name; Enter in the name field creates it. With `sbctl`, use `sbctl project create` or `sbctl project set`. Through the API, send any of the fields below to `PATCH /api/v1/projects/{id}`. Fields you leave out keep their value.
 
 | Setting | API field | Default | Where in the app | `sbctl` flag |
 |---|---|---|---|---|
-| Name | `name` | (required) | Name | `project create <name>` |
-| Repositories | `repos` | none (a fresh repository) | Repositories | `--repo name=url` |
-| Bootstrap script | `bootstrap` | empty (the base image) | Bootstrap script | `--bootstrap-file F` |
-| Start hook | `start_hook` | empty | Start hook (optional) | `--start-hook-file F` |
-| Environment variables | `env` | none | Environment variables | `--env K=V` |
-| Secrets | separate route | none | Secrets (only when editing) | `sbctl project secret` |
-| Commands and edits (ask mode) | `permission` | `auto` | Commands and edits | none |
-| Runs on (machine labels) | `machine_labels` | none (any machine) | Runs on | `--machine-label L` |
-| Network | `network` | `open` | Network | `--network open\|restricted\|none` |
-| Allowlist | `allow` | none | Network → Allowlist | `--allow host,*.host,@npm` |
-| Default model | `default_model` | the first model that can use tools | Default model | `--model ID` |
-| Fallback model | `fallback_model` | empty (wait and retry) | When its provider keeps limiting requests | `--fallback-model ID` |
-| Automations | separate routes | none | Automations (Ctrl+Shift+T; a link row in project settings) | `sbctl automation add` |
-| Connected tools: which servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`) | none attached | Connected tools (applies at once) | `sbctl project mcp attach`, `policy` |
+| Name | `name` | (required) | General → Name | `project create <name>` |
+| Repositories | `repos` | none (a fresh repository) | General → Repositories | `--repo name=url` |
+| Bootstrap script | `bootstrap` | empty (the base image) | Image → Bootstrap script | `--bootstrap-file F` |
+| Start hook | `start_hook` | empty | Environment → Start hook | `--start-hook-file F` |
+| Environment variables | `env` | none | Environment → Variables | `--env K=V` |
+| Secrets | separate route | none | Environment → Secrets (once the project exists) | `sbctl project secret` |
+| Commands and edits (ask mode) | `permission` | `auto` | Permissions → Commands and edits | none |
+| Runs on (machine labels) | `machine_labels` | none (any machine) | Machines → Runs on | `--machine-label L` |
+| Network | `network` | `open` | Network & tools → Network | `--network open\|restricted\|none` |
+| Allowlist | `allow` | none | Network & tools → Allowlist (presets and other hosts) | `--allow host,*.host,@npm` |
+| Default model | `default_model` | the first model that can use tools | Models → Default model | `--model ID` |
+| Fallback model | `fallback_model` | empty (wait and retry) | Models → When rate-limited | `--fallback-model ID` |
+| Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
+| Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `sbctl automation add` |
+| Connected tools: which servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`) | none attached | Network & tools → Connected tools (applies at once) | `sbctl project mcp attach`, `policy` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
-<!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml:104-472, cmd/sbctl/main.go:31-51 -->
+<!-- source: internal/api/api.go:768-848, internal/api/api.go:862-892, internal/store/store.go:434-454, internal/store/store.go:481-495, clients/desktop/src/ProjectDialog.qml, cmd/sbctl/main.go:31-51 -->
 
 ### Repositories
 
@@ -192,21 +193,21 @@ A URL must pass the server's [repository policy](#repository-policy): `https://`
 
 A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters, and can't start with a dot (names like `.opencode` or `.claude` would be read as agent configuration). `.attachments` is reserved.
 
-<!-- source: clients/desktop/src/ProjectDialog.qml:107-111, internal/store/store.go:427-432, internal/core/runtime.go:348-353, internal/core/env.go:239-240, internal/core/env.go:255-266 -->
+<!-- source: clients/desktop/src/ProjectDialog.qml, internal/store/store.go:427-432, internal/core/runtime.go:348-353, internal/core/env.go:239-240, internal/core/env.go:255-266 -->
 
 ### Bootstrap script
 
-Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Rebuild (or `sbctl project build <id> --force`) builds it again on request.
+Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
 
-For a project with repositories, Project settings also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script, which you paste here.
+For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script, which you paste here.
 
-<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml:161-210, clients/desktop/src/ProjectDialog.qml:185-196, internal/core/skills/bootstrap.md -->
+<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml, internal/core/skills/bootstrap.md -->
 
 ### Start hook
 
 A short script that runs in `/work` each time a chat's container starts, before the agent does. It sees the start-scope secrets as variables and gets a fresh, empty home. Files meant for the agent go in `$SB_HOME`. Programs it runs come only from the image, not from directories the agent can write. A project's main chat (the lean coordinator) has no checkout and runs no start hook.
 
-<!-- source: runner/main.ts:231-264, internal/core/runtime.go:361-364, clients/desktop/src/ProjectDialog.qml:236-241 -->
+<!-- source: runner/main.ts:231-264, internal/core/runtime.go:361-364, clients/desktop/src/ProjectDialog.qml -->
 
 ### Environment variables
 
@@ -230,7 +231,7 @@ curl -X PUT http://127.0.0.1:7777/api/v1/projects/pj_abc/secrets/NPM_TOKEN \
   -H 'Content-Type: application/json' -d '{"value": "npm_xxx", "scope": "start"}'
 ```
 
-<!-- source: internal/api/api.go:939-962, internal/store/store.go:559-563, internal/core/runtime.go:362-379, internal/core/images.go:125-140, runner/main.ts:262-264, clients/desktop/src/ProjectDialog.qml:248-277 -->
+<!-- source: internal/api/api.go:939-962, internal/store/store.go:559-563, internal/core/runtime.go:362-379, internal/core/images.go:125-140, runner/main.ts:262-264, clients/desktop/src/ProjectDialog.qml -->
 
 ### Commands and edits (ask mode)
 
@@ -239,13 +240,13 @@ curl -X PUT http://127.0.0.1:7777/api/v1/projects/pj_abc/secrets/NPM_TOKEN \
 
 Running chats switch modes after their current turn. `sbctl` has no flag for this; use the app or `PATCH /api/v1/projects/{id}` with `{"permission": "ask"}`.
 
-<!-- source: internal/core/permissions.go:12-16, internal/api/api.go:824-829, internal/api/api.go:925-927, clients/desktop/src/ProjectDialog.qml:284-306 -->
+<!-- source: internal/core/permissions.go:12-16, internal/api/api.go:824-829, internal/api/api.go:925-927, clients/desktop/src/ProjectDialog.qml -->
 
 ### Runs on (machine labels)
 
 Chats of the project run only on machines that have all of these labels. With no labels, any machine will do. Labels are lowercased and trimmed, with at most 20 labels of up to 40 characters each. If no machine has the labels, chats don't start until one does.
 
-<!-- source: internal/store/store.go:444-445, internal/core/machines.go:387-398, clients/desktop/src/ProjectDialog.qml:310-320 -->
+<!-- source: internal/store/store.go:444-445, internal/core/machines.go:387-398, clients/desktop/src/ProjectDialog.qml -->
 
 ### Network
 
@@ -278,7 +279,7 @@ sbctl project set pj_abc --network restricted --allow @npm,@github,api.example.c
 
 [Connected tools](../concepts/connected-tools.md) don't go through this policy: the control plane calls them. With **No network** a project has none; with **Allowlist** or **Full internet**, attaching a server is its allowance. The Network section lists them: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
 
-<!-- source: internal/core/net.go:21-38, internal/core/net.go:40-80, internal/api/api.go:816-823, clients/desktop/src/ProjectDialog.qml:15, clients/desktop/src/ProjectDialog.qml:325-348 -->
+<!-- source: internal/core/net.go:21-38, internal/core/net.go:40-80, internal/api/api.go:816-823, clients/desktop/src/ProjectDialog.qml -->
 
 ### Default model and fallback model
 
@@ -286,11 +287,11 @@ New chats use the default model unless you pick another. When you create a proje
 
 The fallback model is used when a chat's provider keeps limiting requests: a wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to the fallback model and carries on. With no fallback model, the chat waits and retries.
 
-<!-- source: internal/api/api.go:874-881, internal/core/usage.go:39-70, clients/desktop/src/ProjectDialog.qml:379-389 -->
+<!-- source: internal/api/api.go:874-881, internal/core/usage.go:39-70, clients/desktop/src/ProjectDialog.qml -->
 
 ### Automations
 
-Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), as a helper under the main chat or a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings show a summary row that opens it.
+Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), as a helper under the main chat or a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings → Automations lists the project's (timetable, next run, paused) and opens each one there.
 
 ```bash
 sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
@@ -302,7 +303,7 @@ Each automation also has a user-only switch, **May use 'Ask' tools without askin
 
 ### Connected tools
 
-Project settings → **Connected tools** lists every server added in Settings, each with a switch: on attaches it to the project (every chat, helper and automation run then acts with its sign-in). **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
+Project settings → Network & tools → **Connected tools** lists every server added in Settings, each with a switch: on attaches it to the project (every chat, helper and automation run then acts with its sign-in). **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
 
 | Default policy | When |
 |---|---|

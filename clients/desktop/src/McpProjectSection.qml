@@ -2,13 +2,12 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Project settings → Connected tools: which signed-in servers this project's chats may use
-// (a switch each, applied at once), how many of each one's tools are allowed, ask or are off,
-// and Choose tools. Attaching a server is the project's allowance to reach it: the Network
-// section says so (reach).
-ColumnLayout {
+// Project settings → Network & tools → Connected tools: which signed-in servers this
+// project's chats may use (a switch each, applied at once), how many of each one's tools
+// are allowed, ask or are off, and Choose tools. Attaching a server is the project's
+// allowance to reach it: the Network section says so (reach).
+SettingsSection {
     id: sec
-    spacing: 8
     property string projectId: ""
     property string network: "open"
     property var attached: [] // GET /projects/{id}/mcp servers
@@ -40,87 +39,87 @@ ColumnLayout {
         return { tint: Ui.muted, icon: "circle-dot", word: qsTr("Not signed in") }
     }
 
-    RowLayout {
-        spacing: 8
-        Icon { Layout.topMargin: 8; name: "plug"; size: 15; color: Ui.muted }
-        FieldLabel { text: qsTr("Connected tools") }
-    }
-    Text {
+    title: qsTr("Connected tools")
+    description: qsTr("Outside services its agents may use, with your sign-in.")
+    hint: qsTr("Servers are added and signed in to in Settings → Connections. Here a switch lets this project's chats, helpers and automations use one; Choose tools sets each of its tools to Allow, Ask or Off. Switchboard calls them itself, so the network policy above doesn't apply to them.")
+    actions: AtOnce { visible: sec.projectId !== "" && backend.mcpServers.length > 0 } // (switches don't wait for Save)
+
+    SettingsCard { // no network: nothing to reach them with
         visible: sec.network === "none"
-        Layout.fillWidth: true
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: qsTr("Turned off: this project has no network access.")
-        color: Ui.warn; font.pixelSize: Ui.fontSmall + 1
-    }
-    Text {
-        visible: sec.projectId === ""
-        Layout.fillWidth: true
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: qsTr("Once the project exists, choose here which connected tools its agents may use.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-    }
-    RowLayout {
-        visible: sec.projectId !== "" && backend.mcpServers.length === 0
-        Layout.fillWidth: true
-        spacing: 8
-        Text {
+        tone: Ui.warn
+        padding: 12
+        RowLayout {
             Layout.fillWidth: true
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            text: qsTr("None connected yet. Add one in Settings → Connections.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+            spacing: 8
+            Icon { name: "wifi-off"; size: 15; color: Ui.warn }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Turned off: this project has no network access.")
+                color: Ui.strong; font.pixelSize: Ui.fontSmall + 1
+            }
         }
-        PrimaryButton { text: qsTr("Open Settings"); icon: "settings"; quiet: true; onClicked: sec.openSettings() }
     }
-    Repeater {
-        model: sec.projectId !== "" ? backend.mcpServers : []
-        delegate: Rectangle {
-            id: srow
-            required property var modelData
-            readonly property var att: sec.attachedOf(modelData.id)
-            readonly property bool on: !!att && att.enabled
-            readonly property var lk: sec.look(modelData)
-            Layout.fillWidth: true
-            implicitHeight: 46
-            radius: Math.max(Ui.radius, 10)
-            color: on ? Qt.rgba(Ui.surface.r, Ui.surface.g, Ui.surface.b, 0.8) : "transparent"
-            border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35) : Ui.line
-            opacity: sec.network === "none" ? 0.55 : 1
-            Behavior on color { ColorAnimation { duration: Ui.normal } }
-            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12; anchors.rightMargin: 10
-                spacing: 10
-                MiniSwitch {
-                    checked: srow.on
-                    tip: srow.on ? qsTr("This project's agents may use it") : qsTr("Let this project's agents use it")
-                    onToggled: (v) => sec.setOn(srow.modelData, v)
-                }
-                Text { textFormat: Text.PlainText; text: srow.modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: 160 }
-                Row {
-                    spacing: 4
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: srow.lk.icon; size: 12; color: srow.lk.tint }
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: srow.lk.word; color: srow.lk.tint; font.pixelSize: Ui.fontSmall }
-                }
-                Text {
-                    Layout.fillWidth: true
-                    visible: srow.on
-                    textFormat: Text.PlainText
-                    text: srow.att ? qsTr("%1 allowed · %2 ask · %3 off").arg(srow.att.allowed).arg(srow.att.asked).arg(srow.att.off) : ""
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignRight
-                }
-                Item { visible: !srow.on; Layout.fillWidth: true }
-                PrimaryButton {
+    SettingsCard { // a new project: there's nothing to attach them to yet
+        visible: sec.projectId === ""
+        EmptyState {
+            Layout.topMargin: 6
+            Layout.bottomMargin: 6
+            icon: "plug"
+            title: qsTr("Available once it's created")
+            text: qsTr("Once the project exists, choose here which connected tools its agents may use.")
+        }
+    }
+    SettingsCard {
+        visible: sec.projectId !== "" && backend.mcpServers.length === 0
+        EmptyState {
+            Layout.topMargin: 6
+            Layout.bottomMargin: 6
+            icon: "plug"
+            title: qsTr("No connected tools")
+            text: qsTr("None connected yet. Add one in Settings → Connections.")
+            actionText: qsTr("Open Settings")
+            actionIcon: "settings"
+            onAction: sec.openSettings()
+        }
+    }
+    SettingsCard {
+        visible: sec.projectId !== "" && backend.mcpServers.length > 0
+        padding: 0
+        spacing: 0
+        opacity: sec.network === "none" ? 0.55 : 1
+        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+        Repeater {
+            model: sec.projectId !== "" ? backend.mcpServers : []
+            delegate: SettingsListRow {
+                id: srow
+                required property var modelData
+                required property int index
+                readonly property var att: sec.attachedOf(modelData.id)
+                readonly property bool on: !!att && att.enabled
+                readonly property var lk: sec.look(modelData)
+                divider: index > 0
+                title: modelData.name
+                subtitle: srow.on && srow.att ? qsTr("%1 allowed · %2 ask · %3 off").arg(srow.att.allowed).arg(srow.att.asked).arg(srow.att.off)
+                                              : String(modelData.host || "").split(":")[0]
+                leadingWidth: 34
+                leading: IconTile { icon: "plug"; tint: srow.on ? Ui.accent : Ui.muted }
+                badges: Chip { icon: srow.lk.icon; text: srow.lk.word; tint: srow.lk.tint }
+                actionsWidth: 136
+                actions: PrimaryButton {
                     visible: srow.on
                     text: qsTr("Choose tools")
                     icon: "list-checks"
                     quiet: true
+                    implicitHeight: 28
                     onClicked: toolsDlg.openFor(sec.projectId, srow.modelData.id)
+                }
+                trailingWidth: 40
+                trailing: MiniSwitch {
+                    checked: srow.on
+                    tip: srow.on ? qsTr("This project's agents may use it") : qsTr("Let this project's agents use it")
+                    onToggled: (v) => sec.setOn(srow.modelData, v)
                 }
             }
         }
@@ -131,9 +130,9 @@ ColumnLayout {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
         text: qsTr("Every chat, helper and automation in this project acts with these sign-ins. Switches apply at once.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall
+        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
     }
-    Text { visible: sec.err !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: sec.err; color: Ui.bad; font.pixelSize: Ui.fontSmall }
+    ErrorBanner { text: sec.err; onDismissed: sec.err = "" }
 
     McpTools { id: toolsDlg; parent: Overlay.overlay; onChanged: sec.load() }
 }

@@ -65,14 +65,18 @@ make app        # the desktop app
 
 ## 3. A project
 
-1. **＋ New project** (or Ctrl+N). Name it.
+1. **＋ New project** (or Ctrl+N): a panel with its sections on the left, open on General.
+   Name it.
 2. **＋ Add repository** → pick from GitHub/GitLab (search works) or paste any URL.
    Add two repos to try a multi-repo project.
 3. Optional **bootstrap script**, e.g. `apt-get update && apt-get install -y golang-go`.
-   It builds once (watch the build log in project settings); later chats reuse the image.
-4. Optional variables, secrets (scope `chat`, `start` or `build`), network policy
-   (Full internet / Allowlist with presets like npm, PyPI, GitHub / No network).
-5. **Create project**. The project's chat opens automatically.
+   It builds once (watch the build log in project settings → Image); later chats reuse the image.
+4. Optional variables (Environment), network policy (Network & tools: Full internet /
+   Allowlist with presets like npm, PyPI, GitHub / No network). Switch sections: what you
+   typed stays. Secrets and connected tools come once the project exists.
+5. **Create project** (or Ctrl+S, or Enter in the name). The project's chat opens automatically.
+6. Ctrl+, opens it again: change something in two sections, and each gets a dot and the
+   footer says *Unsaved changes*; Esc drops them, **Save** (Ctrl+S) keeps them.
 
 For QualiBooth: open its settings (Ctrl+,), remove the old SSH “Portal” entry and add Portal
 from the GitLab list.
@@ -108,7 +112,7 @@ from the GitLab list.
   ↑/↓, Tab or Enter to complete, Esc to close). Send `/bootstrap` in a project with a
   repository: the message shows a **skill /bootstrap** chip and the agent writes the bootstrap
   script (one bash block, a list of what it installs, what it verified, and an artifact).
-  Paste it into Project settings → Bootstrap script (or press **Ask the agent** there) and
+  Paste it into Project settings → Image → Bootstrap script (or press **Ask the agent** there) and
   Rebuild. `/unknown text` is sent as an ordinary message.
 - **Found by the agent:** ask in your own words ("write the script that installs the toolchain
   into the image"): the transcript shows a `switchboard_skill` call before the work.
@@ -182,7 +186,7 @@ merge their branches, run the tests.”*
 Click the model chip (or Ctrl+K), pick another model. A “Switched model” line appears; the
 next answer continues with the conversation's context.
 
-**Fallback.** In the project's settings, set *When its provider keeps limiting requests* to
+**Fallback.** In the project's settings (Models), set *When rate-limited* to
 another model. When the chat's provider asks it to wait a minute or more, or limits it three
 times in two minutes, the chat shows “Rate limited: switched model A → B” and carries on with
 the task on B (verified with a stand-in provider that always answers 429).
@@ -215,7 +219,7 @@ mid-turn or while it waits carry their files the same way.
 
 ## 7b. Ask mode
 
-Project settings → **Commands and edits** → **Ask me first**. From the next chat start,
+Project settings → Permissions → **Commands and edits** → **Ask me first**. From the next chat start,
 every command and file edit the agent wants waits as a card in the chat (and under **Needs you**) with
 the exact command or file: **Allow** or **Deny**. OpenCode sometimes asks twice for one
 command (for example once because it touches files outside the project). Unanswered
@@ -278,7 +282,7 @@ an answered card keeps your choice highlighted.
    sending a message starts it again from its branch.
 2. Hover the archived chat → **×**, click again: it disappears with its helpers; its branch
    is gone from Changes of other chats' views and `git show-ref` in the project's mirror.
-3. Project settings → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
+3. Project settings → Danger zone → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
    and `docker images switchboard/p-<id>` are gone.
 
 ## 8e. Backups and restore
@@ -317,3 +321,22 @@ Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine
 "task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`,
 `skills <project> [name]`, `skill save <project> <name> <file.md>`, `skill rm <project> <name>`
 (`send <chat> "/bootstrap"` runs a skill from the terminal too).
+
+## Pictures of the settings panels
+
+Opt-in client tests save PNGs of Settings and Project settings, to look at a change in both
+themes and at several sizes. They only read from the server (no save, build or delete).
+
+```sh
+cd clients/desktop/build/tests   # after ./bin/test has built it
+# every Settings section, and every Project settings section of a project, plus New project
+SB_SETTINGS_SERVER=https://<server> SB_SHOTS=/tmp/shots ./switchboard_tests settingsShots
+SB_SETTINGS_SERVER=https://<server> SB_SHOTS=/tmp/shots SB_SHOT_PROJECT=<name or id> ./switchboard_tests projectShots
+# states a server rarely shows (made up, nothing sent): a failed build, secrets, a refused repository, …
+SB_SHOTS=/tmp/shots SB_STATE_SHOTS=1 ./switchboard_tests settingsStateShots projectStateShots
+```
+
+`SB_SHOT_W` / `SB_SHOT_H` set the window (default 1280×860; below about 860 wide the
+section list becomes a rail of icons), `SB_SHOT_THEME` a folder with `theme/colors.toml` for
+another theme (a light one, say), and `SB_SHOT_WAIT` how long to wait for the server's answers.
+Run them with `QT_QPA_PLATFORM=offscreen` on a machine without a display.
