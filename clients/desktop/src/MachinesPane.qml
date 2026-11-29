@@ -9,7 +9,7 @@ import QtQuick.Layouts
 // install command for it; removing one lets its running chats finish first.
 ColumnLayout {
     id: pane
-    spacing: 10
+    spacing: 28
     property var added: null     // the machine just added: its token is shown once
     property string err: ""
     property string editing: ""  // the machine whose labels, capacity and price are open
@@ -60,189 +60,204 @@ ColumnLayout {
     // a price per hour as typed: "0.12", "1.5", "3" (0: nothing extra, shown empty)
     function priceText(p) { return p > 0 ? String(Math.round(p * 10000) / 10000) : "" }
     Component.onCompleted: backend.loadMachines()
-
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Chats run in Docker on these machines. A new chat goes to the one with the most room (CPU, memory, disk and chats) among those that run chats, are online and have the labels its project asks for, preferring one that already has its image, then the cheaper one; it stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    // the list's columns (the header names them)
+    readonly property int loadW: 120
+    readonly property int actW: 66
+    readonly property int runsW: 72
+    function stateTint(m) { return !m.online ? Ui.bad : m.state === "draining" ? Ui.warn : Ui.ok }
+    function subtitle(m) {
+        const parts = [detail(m)]
+        if ((m.price || 0) > 0) parts.push(qsTr("%1 an hour").arg(priceText(m.price)))
+        return parts.filter(s => s).join(" · ")
     }
 
-    Repeater {
-        model: backend.machines
-        Rectangle {
-            id: row
-            required property var modelData
-            readonly property var m: modelData
-            readonly property bool open: pane.editing === m.id
-            Layout.fillWidth: true
-            implicitHeight: col.implicitHeight + 20
-            radius: Math.max(Ui.radius, 10)
-            color: Ui.surface
-            border.color: Ui.line
-            Column {
-                id: col
-                x: 14; y: 10
-                width: parent.width - 28
-                spacing: 8
-                RowLayout {
-                    width: parent.width
-                    spacing: 10
-                    Rectangle {
-                        width: 8; height: 8; radius: 4
-                        color: !row.m.online ? Ui.bad : row.m.state === "draining" ? Ui.warn : Ui.ok
-                    }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 2
-                        RowLayout {
-                            spacing: 8
-                            Text { text: row.m.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: 220 }
-                            IconButton { // its live usage
-                                Layout.preferredWidth: 22
-                                Layout.preferredHeight: 22
-                                Layout.leftMargin: -4
-                                icon: "activity"
-                                iconSize: 14
-                                tint: Ui.muted
-                                tip: qsTr("CPU, memory and disks")
-                                onClicked: usageSheet.show(row.m)
-                            }
-                            Chip {
-                                visible: !row.m.online || row.m.state === "draining"
-                                text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
-                                tint: !row.m.online ? Ui.bad : Ui.warn
-                            }
-                            Repeater {
-                                model: row.m.labels || []
-                                Chip { required property string modelData; text: modelData; tint: Ui.accent }
-                            }
-                            Item { Layout.fillWidth: true } // lets this column take the row's free space
+    SettingsSection {
+        title: qsTr("Where chats run")
+        description: qsTr("A new chat starts on the online machine with the most room that has its project's labels, and stays there.")
+        hint: qsTr("Chats run in Docker on these machines. A new chat goes to the one with the most room (CPU, memory, disk and chats) among those that run chats, are online and have the labels its project asks for, preferring one that already has its image, then the cheaper one; it stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
+
+        SettingsCard {
+            padding: 0
+            spacing: 0
+            SettingsListRow { // the columns
+                header: true
+                title: qsTr("Machine")
+                leadingWidth: 34
+                metaWidth: pane.loadW
+                meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: qsTr("Chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+                actionsWidth: pane.actW
+                trailingWidth: pane.runsW
+                trailing: Text { textFormat: Text.PlainText; text: qsTr("Runs chats"); color: Ui.muted; font.pixelSize: Ui.fontSmall; font.weight: Font.Medium }
+            }
+            Repeater {
+                model: backend.machines
+                SettingsListRow {
+                    id: row
+                    required property var modelData
+                    readonly property var m: modelData
+                    readonly property bool open: pane.editing === m.id
+                    divider: true
+                    title: m.name
+                    subtitle: pane.subtitle(m)
+                    leadingWidth: 34
+                    leading: IconTile { icon: row.m.id === "local" ? "server" : "monitor"; tint: Ui.accent; status: pane.stateTint(row.m) }
+                    badges: [
+                        Chip {
+                            visible: !row.m.online || row.m.state === "draining"
+                            text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
+                            tint: !row.m.online ? Ui.bad : Ui.warn
+                        },
+                        Repeater {
+                            model: row.m.labels || []
+                            Chip { required property string modelData; text: modelData; tint: Ui.accent }
                         }
-                        RowLayout {
-                            spacing: 10
-                            Text { text: pane.detail(row.m); color: Ui.muted; font.pixelSize: Ui.fontSmall; visible: text !== ""; textFormat: Text.PlainText }
-                            Row { // what it costs, when set
-                                visible: (row.m.price || 0) > 0
-                                spacing: 4
-                                Icon { name: "coins"; size: 12; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
-                                Text { textFormat: Text.PlainText; text: qsTr("%1 an hour").arg(pane.priceText(row.m.price)); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
-                                HoverHandler { id: priceHover }
-                                ToolTip.visible: priceHover.hovered
-                                ToolTip.delay: 500
-                                ToolTip.text: qsTr("Between machines with as much room, new chats go to the cheaper one")
-                            }
-                        }
-                    }
+                    ]
                     // load: running chats out of its capacity
-                    ColumnLayout {
-                        Layout.fillWidth: false // layouts fill by default
-                        Layout.preferredWidth: 96
-                        spacing: 3
-                        Text { textFormat: Text.PlainText; Layout.alignment: Qt.AlignRight; text: qsTr("%1 of %2 chats").arg(row.m.running).arg(row.m.capacity); color: Ui.text; font.pixelSize: Ui.fontSmall }
+                    metaWidth: pane.loadW
+                    meta: ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.alignment: Qt.AlignRight
+                            text: qsTr("%1 of %2").arg(row.m.running).arg(row.m.capacity)
+                            color: row.m.running >= row.m.capacity ? Ui.warn : Ui.text
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.family: Ui.mono
+                        }
                         Rectangle {
-                            Layout.preferredWidth: 90; height: 4; radius: 2
+                            Layout.fillWidth: true
+                            implicitHeight: 4; radius: 2
                             color: Ui.line
                             Rectangle {
                                 width: parent.width * Math.min(1, row.m.running / Math.max(1, row.m.capacity)); height: parent.height; radius: 2
                                 color: row.m.running >= row.m.capacity ? Ui.warn : Ui.accent
+                                Behavior on width { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                             }
                         }
                     }
-                    RowLayout {
-                    Layout.fillWidth: false
-                    layoutDirection: Qt.RightToLeft
-                    spacing: 6
-                    Switch { // off: no new chats start here; the ones running finish here
+                    actionsWidth: pane.actW
+                    actions: [
+                        IconButton { // its live usage
+                            icon: "activity"
+                            tip: qsTr("CPU, memory and disks")
+                            onClicked: usageSheet.show(row.m)
+                        },
+                        IconButton {
+                            icon: "pencil"
+                            active: row.open
+                            tip: row.open ? qsTr("Close") : qsTr("Labels, chats at once and price")
+                            onClicked: {
+                                if (row.open) { pane.editing = ""; return }
+                                pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0) }
+                                pane.editing = row.m.id
+                            }
+                        }
+                    ]
+                    trailingWidth: pane.runsW
+                    trailing: MiniSwitch { // off: no new chats start here; the ones running finish here
                         visible: !row.m.removing
-                        Layout.preferredWidth: 140 // the same place on every row
-                        text: qsTr("Runs chats")
-                        font.pixelSize: Ui.fontSmall + 1
                         checked: row.m.state === "active"
-                        onToggled: pane.patch(row.m.id, { state: checked ? "active" : "draining" })
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: checked ? qsTr("New chats can start here") : qsTr("No new chats start here; running ones finish here, then move elsewhere when they next start")
+                        tip: checked ? qsTr("New chats can start here") : qsTr("No new chats start here; running ones finish here, then move elsewhere when they next start")
+                        onToggled: (on) => pane.patch(row.m.id, { state: on ? "active" : "draining" })
                     }
-                    ConfirmButton {
-                        flat: true
-                        visible: !row.m.removing
-                        // the server itself can't be removed: the space stays, so the rows line up
-                        opacity: row.m.id !== "local" ? 1 : 0
-                        enabled: row.m.id !== "local"
-                        text: qsTr("Remove")
-                        confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
-                        onConfirmed: backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() })
-                    }
-                    ConfirmButton {
-                        flat: true // its chats stop now; their committed work is safe here
-                        visible: row.m.removing
-                        text: qsTr("Remove now")
-                        confirmText: qsTr("Stop its chats?")
-                        onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
-                    }
-                    PrimaryButton {
-                        visible: row.m.removing
-                        quiet: true
-                        flat: true
-                        text: qsTr("Keep")
-                        onClicked: pane.patch(row.m.id, { state: "active" })
-                    }
-                    PrimaryButton {
-                        quiet: true
-                        flat: true
-                        text: row.open ? qsTr("Close") : qsTr("Edit")
-                        onClicked: {
-                            if (row.open) { pane.editing = ""; return }
-                            pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0) }
-                            pane.editing = row.m.id
+
+                    Rectangle { // being removed: it goes once its chats finish
+                        visible: !!row.m.removing
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 48
+                        implicitHeight: remRow.implicitHeight + 16
+                        radius: Math.max(Ui.smallRadius, 8)
+                        color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
+                        border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.35)
+                        RowLayout {
+                            id: remRow
+                            x: 12; y: 8
+                            width: parent.width - 20
+                            spacing: 8
+                            Icon { name: "clock"; size: 14; color: Ui.warn }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Removed once its chats finish."); color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+                            PrimaryButton { quiet: true; flat: true; implicitHeight: 28; text: qsTr("Keep"); onClicked: pane.patch(row.m.id, { state: "active" }) }
+                            ConfirmButton { // its chats stop now; their committed work is safe here
+                                implicitHeight: 28
+                                text: qsTr("Remove now")
+                                confirmText: qsTr("Stop its chats?")
+                                onConfirmed: backend.request("DELETE", "/machines/" + row.m.id + "?force=1", null, (e) => { pane.err = e || ""; backend.loadMachines() })
+                            }
                         }
                     }
-                    }
-                }
-                RowLayout { // labels, capacity and price
-                    visible: row.open
-                    width: parent.width
-                    spacing: 8
-                    Text { textFormat: Text.PlainText; text: qsTr("Labels"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
-                    Field {
-                        id: lbl
+                    Rectangle { // labels, capacity and price, open in place
+                        visible: row.open
                         Layout.fillWidth: true
-                        placeholderText: qsTr("Labels, separated by commas")
-                        text: row.open ? pane.edit.labels : ""
-                        onTextEdited: pane.edit.labels = text // kept when the list refreshes
-                    }
-                    Text { textFormat: Text.PlainText; Layout.leftMargin: 6; text: qsTr("Chats at once"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
-                    Field {
-                        id: cap
-                        Layout.preferredWidth: 56
-                        horizontalAlignment: TextInput.AlignHCenter
-                        text: row.open ? pane.edit.capacity : ""
-                        onTextEdited: pane.edit.capacity = text
-                        validator: IntValidator { bottom: 1; top: 256 }
-                    }
-                    Icon { Layout.leftMargin: 6; name: "coins"; size: 14; color: Ui.muted }
-                    Field {
-                        id: price
-                        Layout.preferredWidth: 84
-                        horizontalAlignment: TextInput.AlignHCenter
-                        placeholderText: qsTr("Free")
-                        text: row.open ? pane.edit.price : ""
-                        onTextEdited: pane.edit.price = text
-                        // a dot or a comma, up to four decimals; empty: costs nothing extra
-                        validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 500
-                        ToolTip.text: qsTr("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
-                    }
-                    Text { textFormat: Text.PlainText; text: qsTr("an hour"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
-                    PrimaryButton {
-                        text: qsTr("Save")
-                        enabled: cap.acceptableInput && price.acceptableInput
-                        onClicked: {
-                            pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text),
-                                                   price: parseFloat(price.text.replace(",", ".")) || 0 })
-                            pane.editing = ""
+                        Layout.leftMargin: 48
+                        implicitHeight: editCol.implicitHeight + 24
+                        radius: Math.max(Ui.smallRadius, 8)
+                        color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
+                        border.color: Ui.line
+                        ColumnLayout {
+                            id: editCol
+                            x: 12; y: 12
+                            width: parent.width - 24
+                            spacing: 12
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 3
+                                columnSpacing: 10
+                                rowSpacing: 4
+                                FieldLabel { text: qsTr("Labels"); topPadding: 0 }
+                                FieldLabel { text: qsTr("Chats at once"); topPadding: 0 }
+                                FieldLabel { text: qsTr("Price an hour"); topPadding: 0 }
+                                Field {
+                                    id: lbl
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Separated by commas")
+                                    text: row.open ? pane.edit.labels : ""
+                                    onTextEdited: pane.edit.labels = text // kept when the list refreshes
+                                }
+                                Field {
+                                    id: cap
+                                    Layout.preferredWidth: 96
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    text: row.open ? pane.edit.capacity : ""
+                                    onTextEdited: pane.edit.capacity = text
+                                    validator: IntValidator { bottom: 1; top: 256 }
+                                }
+                                Field {
+                                    id: price
+                                    Layout.preferredWidth: 110
+                                    horizontalAlignment: TextInput.AlignHCenter
+                                    placeholderText: qsTr("Free")
+                                    text: row.open ? pane.edit.price : ""
+                                    onTextEdited: pane.edit.price = text
+                                    // a dot or a comma, up to four decimals; empty: costs nothing extra
+                                    validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: qsTr("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
+                                }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                ConfirmButton { // the server itself can't be removed
+                                    visible: row.m.id !== "local"
+                                    text: qsTr("Remove machine")
+                                    icon: "trash-2"
+                                    confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
+                                    onConfirmed: { pane.editing = ""; backend.request("DELETE", "/machines/" + row.m.id, null, (e) => { pane.err = e || ""; backend.loadMachines() }) }
+                                }
+                                Item { Layout.fillWidth: true }
+                                PrimaryButton { quiet: true; flat: true; text: qsTr("Cancel"); onClicked: pane.editing = "" }
+                                PrimaryButton {
+                                    text: qsTr("Save")
+                                    enabled: cap.acceptableInput && price.acceptableInput
+                                    onClicked: {
+                                        pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text),
+                                                               price: parseFloat(price.text.replace(",", ".")) || 0 })
+                                        pane.editing = ""
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -251,44 +266,52 @@ ColumnLayout {
     }
 
     // ---- add a machine: set up over SSH (or by hand) ----
-    FieldLabel { visible: !pane.added && !pane.settingUp; text: qsTr("Add a machine") }
-    ColumnLayout {
+    SettingsSection {
         visible: !pane.added && !pane.settingUp
-        Layout.fillWidth: true
-        spacing: 8
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
-            Field { id: mlabels; Layout.preferredWidth: 200; placeholderText: qsTr("Labels (optional)") }
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Field { id: mssh; Layout.fillWidth: true; placeholderText: qsTr("Its SSH address, like user@host"); onAccepted: if (mname.text.trim() && text.trim()) pane.setUp() }
-            PrimaryButton { text: qsTr("Set it up"); enabled: mname.text.trim() !== "" && mssh.text.trim() !== ""; onClicked: pane.setUp() }
-        }
-        RowLayout {
-            spacing: 6
-            Text {
-                textFormat: Text.PlainText
-                text: qsTr("It installs what's missing there over SSH, with your keys, and joins the pool.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall
+        title: qsTr("Add a machine")
+        description: qsTr("Any Linux computer with Docker on your tailnet.")
+        SettingsCard {
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field { id: mname; Layout.fillWidth: true; placeholderText: qsTr("Machine name") }
+                Field { id: mlabels; Layout.preferredWidth: 200; placeholderText: qsTr("Labels (optional)") }
             }
-            Text {
-                textFormat: Text.PlainText
-                text: qsTr("Install it by hand")
-                color: byHand.hovered ? Ui.strong : Ui.link
-                font.pixelSize: Ui.fontSmall
-                HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
-                TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field { id: mssh; Layout.fillWidth: true; placeholderText: qsTr("Its SSH address, like user@host"); onAccepted: if (mname.text.trim() && text.trim()) pane.setUp() }
+                PrimaryButton { text: qsTr("Set it up"); icon: "rocket"; enabled: mname.text.trim() !== "" && mssh.text.trim() !== ""; onClicked: pane.setUp() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                Icon { name: "terminal"; size: 13; color: Ui.muted }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Installs what's missing there over SSH, with your keys, and joins the pool.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    elide: Text.ElideRight
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    text: qsTr("Install it by hand")
+                    color: byHand.hovered ? Ui.strong : Ui.link
+                    opacity: mname.text.trim() !== "" ? 1 : 0.6
+                    font.pixelSize: Ui.fontSmall + 1
+                    HoverHandler { id: byHand; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { enabled: mname.text.trim() !== ""; onTapped: pane.create((r) => { pane.added = r }) }
+                    ToolTip.visible: byHand.hovered && mname.text.trim() === ""
+                    ToolTip.text: qsTr("Name the machine first")
+                }
             }
         }
     }
     SetupProgress { // the setup, live
         visible: pane.settingUp
         Layout.fillWidth: true
-        Layout.topMargin: 6
         title: qsTr("Adding %1").arg(pane.setupName)
         target: pane.setupTarget
         onBack: pane.abandon()
@@ -298,41 +321,35 @@ ColumnLayout {
         text: qsTr("Done")
         onClicked: { hostSetup.cancel(); pane.setupMachine = null }
     }
-    Rectangle { // how to connect the new machine, shown once
+    SettingsCard { // how to connect the new machine, shown once
         visible: pane.added !== null
-        Layout.fillWidth: true
-        implicitHeight: addedCol.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
-        color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.5)
-        ColumnLayout {
-            id: addedCol
-            x: 14; y: 12
-            width: parent.width - 28
-            spacing: 8
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on your tailnet), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
-            Repeater {
-                model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
-                RowLayout {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                    Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
-                    IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
-                }
-            }
-            Text {
-                textFormat: Text.PlainText
+        tone: Ui.accent
+        spacing: 10
+        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on your tailnet), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+        Repeater {
+            model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
+            RowLayout {
+                required property var modelData
                 Layout.fillWidth: true
-                visible: pane.added && pane.added.server.indexOf("127.0.0.1") >= 0
-                text: qsTr("This server only knows its local address, which other machines can't reach. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) and add the machine again.")
-                color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
+                IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
             }
-            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+        }
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: pane.added && pane.added.server.indexOf("127.0.0.1") >= 0
+            text: qsTr("This server only knows its local address, which other machines can't reach. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) and add the machine again.")
+            color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("The token is shown only now. The machine appears above as soon as it connects."); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
             PrimaryButton { quiet: true; text: qsTr("Done"); onClicked: pane.added = null }
         }
     }
     TextEdit { id: clip; visible: false }
     MachineUsage { id: usageSheet }
-    Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    ErrorBanner { text: pane.err; onDismissed: pane.err = "" }
 }

@@ -7,9 +7,9 @@ tags: [reference, settings]
 
 This page lists every setting you can change in Switchboard: for the whole server, for a project, a model, a machine and a single chat, plus the few that live only in the desktop app. For each one you get its default, where to change it in the app, and the API field or `sbctl` flag. The last section lists the built-in values (timeouts, limits, sizes) that you can't change but that shape how Switchboard behaves. The `switchboardd` command-line flags, such as `-idle-stop`, are on the [environment page](./environment.md).
 
-In the app, **Settings** has eight tabs: Models, Connections (Git hosts, repositories, connected tools), Usage, Server, Machines, Chat, Backups and Web search. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
+In the app, **Settings** (Ctrl+Shift+S) is a panel with its sections listed on the left, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage). The open section is on the right, with its own scroll; Esc or the close button in its corner closes the panel. **Connections** has three parts, picked at its top: Git hosts, Connected tools and Repositories. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
 
-<!-- source: clients/desktop/src/Settings.qml:83, clients/desktop/src/ChatPane.qml:155 -->
+<!-- source: clients/desktop/src/Settings.qml:15-43, clients/desktop/src/ChatPane.qml:155 -->
 
 ## Server-wide settings
 
@@ -26,7 +26,7 @@ These apply to every project on the server. They are stored in the server's data
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
 | Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
 
-<!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/Settings.qml:102-129, clients/desktop/src/Settings.qml:208-245, clients/desktop/src/Settings.qml:515-565 -->
+<!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/ModelsPane.qml:47-225, clients/desktop/src/ModelsPane.qml:228-287, clients/desktop/src/ChatSettingsPane.qml:55-99 -->
 
 ### Model providers
 
@@ -37,7 +37,7 @@ sbctl provider add local http://localhost:8000/v1
 sbctl provider add claude --kind anthropic --key sk-ant-...
 ```
 
-<!-- source: internal/core/kinds.go:34-39, internal/store/vault.go:16-19, clients/desktop/src/Settings.qml:18-23 -->
+<!-- source: internal/core/kinds.go:34-39, internal/store/vault.go:16-19, clients/desktop/src/ModelsPane.qml:17-24 -->
 
 ### Memory search
 
@@ -73,7 +73,7 @@ curl -X PUT http://127.0.0.1:7777/api/v1/settings/retention \
   -H 'Content-Type: application/json' -d '{"days": 30}'
 ```
 
-<!-- source: internal/core/retention.go:141-345, internal/core/cleanup.go:133, clients/desktop/src/Settings.qml:44-68, clients/desktop/src/Settings.qml:537-565 -->
+<!-- source: internal/core/retention.go:141-345, internal/core/cleanup.go:133, clients/desktop/src/ChatSettingsPane.qml:12-34, clients/desktop/src/ChatSettingsPane.qml:55-99 -->
 
 ### Repository policy
 
@@ -156,7 +156,7 @@ The debug view is for debugging agents. When it's off, a chat shows what the age
 
 The app has no theme or language setting of its own. It follows Omarchy: colours come from `~/.local/state/omarchy/current/theme/colors.toml`, the language from the first line of `~/.config/omarchy/language` (English when there is none), and window corners from Hyprland's rounding.
 
-<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/Settings.qml:484-511, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
+<!-- source: clients/desktop/src/main.cpp:31-33, clients/desktop/src/prefs.cpp, clients/desktop/src/backend.cpp:49-63, clients/desktop/src/backend.cpp:97-103, clients/desktop/src/backend.cpp:140-148, clients/desktop/src/backend.cpp:807, clients/desktop/src/TodoPanel.qml:24-26, clients/desktop/src/ChatSettingsPane.qml:37-53, clients/desktop/src/theme.cpp:14-28, clients/desktop/src/translator.cpp:12-31 -->
 
 ## Project settings
 
@@ -344,7 +344,7 @@ sbctl skill save pj_abc release release.md
 
 ## Model settings
 
-Change these per model in Settings → Models, with the price button next to each model. Through the API, use `PATCH /api/v1/models/{id}` (the id is `provider_id/name`).
+Change these per model in Settings → Models: the tag button on a model's row (or its context chip) opens its context size and prices in place. Through the API, use `PATCH /api/v1/models/{id}` (the id is `provider_id/name`).
 
 | Setting | API field | Default | Allowed values |
 |---|---|---|---|
@@ -364,11 +364,11 @@ curl -X PATCH http://127.0.0.1:7777/api/v1/models/pv_abc/qwen3-coder \
   -H 'Content-Type: application/json' -d '{"context": 131072, "price_in": 0.3, "price_out": 1.2}'
 ```
 
-<!-- source: internal/api/api.go:84-132, internal/store/store.go:220-249, internal/core/providers.go:78-180, clients/desktop/src/Settings.qml:138-203 -->
+<!-- source: internal/api/api.go:84-132, internal/store/store.go:220-249, internal/core/providers.go:78-180, clients/desktop/src/ModelsPane.qml:99-225 -->
 
 ## Machine settings
 
-Change these in Settings → Machines (Edit, and the Runs chats switch). With `sbctl`, use `sbctl machine add`, `drain`, `resume` and `rm`. Through the API, use `PATCH /api/v1/machines/{id}`.
+Change these in Settings → Machines: a machine's pencil button opens its labels, chats at once and price (and **Remove machine**), and the **Runs chats** switch is at the end of its row. With `sbctl`, use `sbctl machine add`, `drain`, `resume` and `rm`. Through the API, use `PATCH /api/v1/machines/{id}`.
 
 | Setting | API field | Default | Notes |
 |---|---|---|---|
@@ -384,7 +384,7 @@ sbctl machine add gpu-box --label gpu --capacity 2
 sbctl machine drain mc_abc
 ```
 
-<!-- source: internal/api/machines.go:29-85, internal/core/machines.go:258-263, internal/core/machines.go:380-415, internal/store/store.go:94-97, clients/desktop/src/MachinesPane.qml:64, clients/desktop/src/MachinesPane.qml:126-209 -->
+<!-- source: internal/api/machines.go:29-85, internal/core/machines.go:258-263, internal/core/machines.go:380-415, internal/store/store.go:94-97, clients/desktop/src/MachinesPane.qml:74-77, clients/desktop/src/MachinesPane.qml:92-265 -->
 
 ## Chat settings
 

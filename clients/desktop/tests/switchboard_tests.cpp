@@ -1600,7 +1600,7 @@ private slots:
         h.backend.m_mcpServers = {};
         emit h.backend.mcpServersChanged();
         QTest::qWait(20);
-        QVERIFY(h.texts().contains("None yet."));
+        QVERIFY(h.texts().contains("No tools connected yet"));
     }
 
     // Choose tools: reading and changing things apart, each tool's policy, and the badges.
@@ -2872,6 +2872,96 @@ Rectangle {
         }
     }
 
+    // Opt-in pictures of Settings in states a live server rarely shows (SB_SHOTS: the folder):
+    // a machine being edited and one being removed, a model's prices open, no usage, backups
+    // set up with stored ones, and a running web search with an update. Nothing is sent.
+    void settingsStateShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_STATE_SHOTS"))
+            QSKIP("set SB_SHOTS and SB_STATE_SHOTS");
+        HostSetup hostSetup; // (made first: the view goes before them)
+        Clipboard clipboard;
+        QmlHarness h(qEnvironmentVariableIntValue("SB_SHOT_W") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_W") : 1280,
+                     qEnvironmentVariableIntValue("SB_SHOT_H") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_H") : 860);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        h.backend.m_providers = {QVariantMap{{"id", "pv_1"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"base_url", ""}, {"has_key", true}},
+                                 QVariantMap{{"id", "pv_2"}, {"name", "Lab box"}, {"kind", "openai-compatible"}, {"base_url", "http://lab.example.ts.net:8000/v1"}, {"has_key", false}}};
+        h.backend.m_models = {
+            QVariantMap{{"id", "pv_1/claude-opus-5-5"}, {"provider_id", "pv_1"}, {"name", "claude-opus-5-5"}, {"tested", true},
+                        {"caps", QVariantMap{{"tools", true}, {"vision", true}, {"reasoning", true}, {"context", 1000000}, {"price_in", 5}, {"price_out", 25}}}},
+            QVariantMap{{"id", "pv_1/claude-haiku-5"}, {"provider_id", "pv_1"}, {"name", "claude-haiku-5"}, {"tested", false},
+                        {"caps", QVariantMap{{"tools", false}, {"vision", false}, {"reasoning", true}, {"context", 200000}}}},
+        };
+        h.backend.m_machines = {
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"running", 4}, {"capacity", 4}, {"price", 0.42}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}}}},
+            QVariantMap{{"id", "m_3"}, {"name", "old-laptop"}, {"online", true}, {"state", "draining"}, {"removing", true}, {"running", 1}, {"capacity", 2}, {"labels", QVariantList{}}, {"info", QVariantMap{{"hostname", "old-laptop"}, {"cpus", 4}, {"memory_mb", 8192}}}},
+            QVariantMap{{"id", "m_4"}, {"name", "nas"}, {"online", false}, {"state", "active"}, {"running", 0}, {"capacity", 2}, {"labels", QVariantList{"storage"}}, {"info", QVariantMap{{"hostname", "nas"}, {"cpus", 2}, {"memory_mb", 4096}}}},
+        };
+        h.backend.m_backup = QVariantMap{
+            {"settings", QVariantMap{{"configured", true}, {"key_saved", true}, {"enabled", true}, {"daily", true}, {"hour", 3}, {"keep", 14}, {"bucket", "sb-backups"}, {"prefix", "home/"}, {"endpoint", "https://s3.eu-central-1.amazonaws.com"}, {"key_id", "a1b2c3"}}},
+            {"status", QVariantMap{{"last_success", QVariantMap{{"at", QDateTime::currentMSecsSinceEpoch() - 3 * 3600 * 1000}, {"size", 48200000}, {"files", 1312}}}}},
+            {"next", QDateTime::currentMSecsSinceEpoch() + 20 * 3600 * 1000},
+        };
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                       " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"));
+        QObject *settings = h.find("settings");
+        QVERIFY(settings);
+        auto pane = [&](const char *name) { return h.view.rootObject()->findChild<QObject *>(name); };
+        // machines: one open for editing
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 4));
+        QTest::qWait(300);
+        QObject *machines = nullptr;
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("loadW").isValid()) machines = o;
+        QVERIFY(machines);
+        machines->setProperty("edit", QVariantMap{{"labels", "gpu, linux"}, {"capacity", "4"}, {"price", "0.42"}});
+        machines->setProperty("editing", "m_2");
+        h.shot("state-machines");
+        // models: prices open
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0));
+        QTest::qWait(300);
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("priceFor").isValid())
+                QMetaObject::invokeMethod(o, "editPrices", Q_ARG(QVariant, h.backend.m_models[0]));
+        h.shot("state-models");
+        // an action that failed, on a page that scrolls: the banner comes into view
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("priceFor").isValid()) { o->setProperty("priceFor", ""); o->setProperty("err", "Connection refused"); }
+        QTest::qWait(300);
+        h.shot("state-error");
+        // usage: nothing in the period
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 2));
+        QTest::qWait(300);
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("numW").isValid()) { o->setProperty("err", ""); o->setProperty("days", 7); o->setProperty("loaded", true); }
+        h.shot("state-usage-empty");
+        // backups set up
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 6));
+        QTest::qWait(300);
+        if (QObject *b = pane("backupsPane")) {
+            b->setProperty("list", QVariantList{QVariantMap{{"name", "b2"}, {"created", "2026-11-29T03:00:00Z"}, {"size", 48200000}},
+                                                QVariantMap{{"name", "b1"}, {"created", "2026-11-28T03:00:00Z"}, {"size", 47100000}}});
+            b->setProperty("err", "");
+        }
+        h.shot("state-backups");
+        // web search running, behind its pinned version
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 7));
+        QTest::qWait(300);
+        if (QObject *w = pane("webSearchPane")) {
+            w->setProperty("st", QVariantMap{{"mode", "builtin"}, {"state", "running"}, {"healthy", true}, {"version", "2026.10.02"}, {"pinned_version", "2026.11.20"},
+                                             {"container", "switchboard-searxng"}, {"up_to_date", false}, {"engines", QVariantList{"duckduckgo", "brave", "wikipedia", "github"}}});
+            w->setProperty("err", "");
+        }
+        h.shot("state-websearch");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused") && !w.contains("setBackend"))
+                bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // Opt-in pictures of every Settings tab, as a server shows them: SB_SETTINGS_SERVER is
     // that server's address (only read from), SB_SHOTS the folder for the pictures.
     void settingsShots() {
@@ -2880,7 +2970,7 @@ Rectangle {
             QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        Theme theme;
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
         Markdown md(&theme);
         PreviewSandbox preview;
         Clipboard clipboard;
@@ -2895,6 +2985,7 @@ Rectangle {
         backend.loadMcpServers();
         QTest::qWait(2500);
         QQuickView view;
+        backend.setEngine(view.engine()); // (request() answers reach QML only through it)
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
@@ -2902,7 +2993,11 @@ Rectangle {
             view.rootContext()->setContextProperty(name, obj);
         QQmlComponent c(view.engine());
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
-        c.setData("import QtQuick\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg; Settings { id: s; objectName: \"settings\" } }",
+        // (the window's Material settings, as Main.qml sets them)
+        c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
+                  " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Settings { id: s; objectName: \"settings\" } }",
                   QUrl("qrc:/settingsharness.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
@@ -2912,10 +3007,21 @@ Rectangle {
         QObject *settings = root->findChild<QObject *>("settings");
         QVERIFY(settings);
         const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 8;
+        const QStringList only = qEnvironmentVariable("SB_SHOT_ONLY").split(',', Qt::SkipEmptyParts); // e.g. "2,7"
         for (int i = 0; i < tabs; ++i) {
+            if (!only.isEmpty() && !only.contains(QString::number(i)))
+                continue;
             QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, i));
-            QTest::qWait(1500);
+            QTest::qWait(qEnvironmentVariableIntValue("SB_SHOT_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_WAIT") : 1500);
             view.grabWindow().save(dir + QString("/settings-%1.png").arg(i));
+            if (QObject *parts = i == 1 ? root->findChild<QObject *>("connectionsPane") : nullptr) { // Connections' other parts
+                for (const char *part : {"tools", "repos"}) {
+                    parts->setProperty("part", QString(part));
+                    QTest::qWait(400);
+                    view.grabWindow().save(dir + QString("/settings-1-%1.png").arg(part));
+                }
+                parts->setProperty("part", QString("git"));
+            }
         }
     }
 

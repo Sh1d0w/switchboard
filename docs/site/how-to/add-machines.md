@@ -109,7 +109,7 @@ API: `GET /api/v1/machines/{id}/usage`.
 
 ## Change capacity and labels
 
-**Edit** a machine to rename it, change its labels, its capacity (1–256; new machines
+The pencil button on a machine's row opens it in place, to rename it, change its labels, its capacity (1–256; new machines
 default to 4) or its price per hour (any currency, the same for every machine; empty means
 free). Capacity is a preference, not a limit: a machine at capacity comes after the ones
 with room. The price only breaks near-ties.
@@ -122,8 +122,8 @@ with room. The price only breaks near-ties.
 |---|---|---|---|
 | Stop new chats | **Runs chats** off | `sbctl machine drain <id>` | Running chats carry on; new ones go elsewhere. |
 | Undo | **Runs chats** on / **Keep** | `sbctl machine resume <id>` | Takes chats again. |
-| Remove when idle | **Remove** | `sbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
-| Remove now | **Remove now** | `sbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
+| Remove when idle | pencil → **Remove machine** | `sbctl machine rm <id>` | Drains it (idle chats stop at once), then deletes it and revokes its token once its chats are done. |
+| Remove now | **Remove now** (under a machine being removed) | `sbctl machine rm <id> --now` | Deletes it at once; its token stops working. |
 
 A chat whose machine is drained or removed moves on its next start: it starts from its
 branch on another machine with a hand-off brief. **Uncommitted work stays behind**, and the
