@@ -56,7 +56,7 @@ Retention never deletes the main chat, a working chat, a chat with unsaved work,
 whose commits aren't yet in `sb/main`, its parent's branch or upstream. Such a chat says so
 once.
 
-<!-- source: internal/core/retention.go; clients/desktop/src/Settings.qml:525-580 -->
+<!-- source: internal/core/retention.go; clients/desktop/src/ChatSettingsPane.qml:12-34,55-99 -->
 
 ## Tidy artifacts
 

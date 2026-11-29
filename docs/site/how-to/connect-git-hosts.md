@@ -62,7 +62,7 @@ curl -s -H 'Content-Type: application/json' \
   http://127.0.0.1:7777/api/v1/connections/gitlab
 ```
 
-<!-- source: clients/desktop/src/GitConnections.qml:310-335; internal/core/connections.go:350-365; internal/api/api.go:617-630 -->
+<!-- source: clients/desktop/src/GitConnections.qml:330-341; internal/core/connections.go:350-365; internal/api/api.go:617-630 -->
 
 ## Use it in a project
 
