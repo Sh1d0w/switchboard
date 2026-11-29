@@ -283,11 +283,28 @@ func TestMarkDoneUnsavedKinds(t *testing.T) {
 	tag := strings.Repeat("b", 40) // an upstream tag on a commit no branch has
 	_ = os.MkdirAll(d.e.upstreamPath(d.p.ID, "app"), 0o700)
 	_ = os.WriteFile(filepath.Join(d.e.upstreamPath(d.p.ID, "app"), "packed-refs"), []byte(tag+" refs/tags/vrelease_1.x.x\n"), 0o600)
+	// a screenshot the agent attached is kept already; a file only another chat shows, or
+	// one whose stored copy is gone, isn't
+	put := func(name string, show string) *store.Blob {
+		b, err := d.e.PutBlob(d.p.ID, name, []byte(name+" bytes"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.e.Emit(d.p.ID, show, "media", map[string]any{"sha": b.SHA, "name": name}, false)
+		return b
+	}
+	shot, theirs, gone := put("shot.png", d.sibl.ID), put("theirs.png", d.helper.ID), put("gone.png", d.sibl.ID)
+	_ = os.Remove(d.e.BlobPath(gone.SHA))
+	unknown := strings.Repeat("c", 64)
 	var refusal *DoneRefusal
 	for _, c := range []struct {
 		ws   RepoStatus
 		want string
 	}{
+		{RepoStatus{Repo: "shot.png", NotRepo: true, Sums: []string{shot.SHA}}, "shot.png"}, // not hashed: an older machine
+		{RepoStatus{Repo: "shots", NotRepo: true, Sums: []string{shot.SHA, unknown}, Hashed: true}, "shots"},
+		{RepoStatus{Repo: "theirs.png", NotRepo: true, Sums: []string{theirs.SHA}, Hashed: true}, "theirs.png"},
+		{RepoStatus{Repo: "gone.png", NotRepo: true, Sums: []string{gone.SHA}, Hashed: true}, "gone.png"},
 		{RepoStatus{Repo: "app", Commits: 2, Files: []string{}}, "2 commit(s) not published"},
 		{RepoStatus{Repo: "scratch", Commits: 1, Files: []string{}}, "not one of the project's repositories"},
 		{RepoStatus{Repo: "app", Stashes: 1, Files: []string{}}, "1 stash"},
@@ -304,9 +321,10 @@ func TestMarkDoneUnsavedKinds(t *testing.T) {
 	if !slices.Contains(d.tips["app"], tag) {
 		t.Errorf("the check wasn't told the upstream's tags: %v", d.tips)
 	}
-	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Files: []string{}})
+	d.setWS(d.sibl.ID, RepoStatus{Repo: "app", Files: []string{}}, RepoStatus{Repo: "shot.png", NotRepo: true, Sums: []string{shot.SHA}, Hashed: true},
+		RepoStatus{Repo: ".attachments", NotRepo: true, Sums: []string{shot.SHA, shot.SHA}, Hashed: true}, RepoStatus{Repo: "empty", NotRepo: true, Hashed: true})
 	if _, err := d.e.MarkDone(context.Background(), d.sibl.ID, "user", false); err != nil {
-		t.Fatalf("clean: %v", err)
+		t.Fatalf("clean, with only attached files outside the repositories: %v", err)
 	}
 }
 
@@ -608,18 +626,24 @@ func TestParseWorkspace(t *testing.T) {
 	sep := "SB-x"
 	l := func(s string) string { return sep + " " + s + "\n" }
 	out := l("repo app") + l("commits 1") + l("stashes 2") + l("file  M main.go") + "a warning\n" + l("file ?? new file.txt") +
-		l("other notes.md") + l("repo empty") + l("commits 0") + l("stashes 0") + l("end")
+		l("other notes.md") + l("repo empty") + l("commits 0") + l("stashes 0") +
+		l("other shot.png") + l("sum "+strings.Repeat("ab", 32)) + l("hashed") + l("end")
 	got, err := parseWorkspace(out, sep)
-	if err != nil || len(got) != 3 {
+	if err != nil || len(got) != 4 {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if a := got[0]; a.Repo != "app" || a.Commits != 1 || a.Stashes != 2 || strings.Join(a.Files, "|") != "M main.go|?? new file.txt" {
 		t.Errorf("%+v", a)
 	}
-	if b := got[1]; b.Repo != "notes.md" || !b.NotRepo {
+	if b := got[1]; b.Repo != "notes.md" || !b.NotRepo || b.Hashed || len(b.Sums) != 0 {
 		t.Errorf("%+v", b)
 	}
-	for _, bad := range []string{l("repo app") + l("commits 1"), l("repo app") + l("commits x") + l("end"), l("file x") + l("end"), l("end") + l("repo late")} {
+	if s := got[3]; s.Repo != "shot.png" || !s.Hashed || len(s.Sums) != 1 || s.Sums[0] != strings.Repeat("ab", 32) {
+		t.Errorf("%+v", s)
+	}
+	for _, bad := range []string{l("repo app") + l("commits 1"), l("repo app") + l("commits x") + l("end"), l("file x") + l("end"), l("end") + l("repo late"),
+		l("repo app") + l("commits 0") + l("stashes 0") + l("sum "+strings.Repeat("ab", 32)) + l("end"), // a sum belongs to an entry outside the repositories
+		l("other x") + l("sum not-a-sum") + l("end"), l("other x") + l("hashed") + l("sum "+strings.Repeat("ab", 32)) + l("end"), l("hashed") + l("end")} {
 		if _, err := parseWorkspace(bad, sep); err == nil {
 			t.Errorf("accepted: %q", bad)
 		}

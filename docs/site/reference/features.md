@@ -845,7 +845,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### LIFE-002 · Mark done
 
 - **Behaviour:** From the agent's header or card; refused with 409 and a list of unsaved work ("Keep it" / "Discard and mark done" with confirm); never offered for the main chat.
-- **Acceptance:** a refusal lists the unsaved files per repository and discard needs a confirmation.
+- **Acceptance:** a refusal lists the unsaved files per repository and discard needs a confirmation. Throwaway output in `/work/.scratch`, and files outside the repositories whose contents the chat keeps already (attached by its agent, or sent by the user), don't count as unsaved (within the check's limits: 200 files an entry, 256 MB in all).
 - **API / events / tools:** API: `POST /threads/{id}/done[?discard=1]`; events: `chat_done`, `thread`; tools: `mark_done`.
 - **Desktop:** agent header → Mark done; hover an agent card.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (API only)

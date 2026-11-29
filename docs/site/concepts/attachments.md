@@ -76,7 +76,9 @@ each up to 3.5 MB and 8000 pixels a side. Larger or extra images are still files
 ## Files from agents
 
 An agent shows you a file it made with `switchboard_attach(path, caption)`; the path must be
-under `/work`. Images show inline (click for full size), videos play in place (they load
+under `/work`. Agents keep such files in `/work/.scratch`, which isn't checked for unsaved work;
+an attached file elsewhere in `/work` doesn't hold the workspace either, since Switchboard
+keeps a copy. Images show inline (click for full size), videos play in place (they load
 when you click), and other files appear as cards.
 
 For your safety the app opens only inert files directly (images, PDF, text). Anything else

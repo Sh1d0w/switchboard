@@ -49,10 +49,20 @@ Before freeing a workspace, Switchboard checks it for anything its copies don't 
 - commits that no branch or tag of the project's copies (mirror or upstream) has, so a
   failed publish counts (and an upstream release tag on a commit no branch has doesn't);
 - stashes;
-- anything in `/work` outside the repositories, except Switchboard's own read-only stand-ins
-  there (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `opencode.json`, `opencode.jsonc`,
-  `.opencode`, which keep the agent's tools from reading instructions it could plant) while
-  they are empty. One with something in it dates from before the stand-ins and counts.
+- anything in `/work` outside the repositories, except:
+  - `/work/.scratch`, where agents are told to put throwaway output (logs, screenshots,
+    recordings, downloads): it goes with the workspace;
+  - files the chat keeps already: an entry (a file or a folder) whose every non-empty file
+    has the contents of a file shown or sent in that chat (a screenshot the agent attached,
+    a file you sent, which is copied to `/work/.attachments`). The check hashes them, up to
+    200 files an entry and 256 MB for all entries together; an entry it can't hash (one with
+    a link or a special file in it, or over those limits) counts. Its file names and empty
+    files aren't kept. A machine that runs an older Switchboard doesn't hash, so there
+    these (and `/work/.scratch`) count until the machine is updated;
+  - Switchboard's own read-only stand-ins there (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`,
+    `opencode.json`, `opencode.jsonc`, `.opencode`, which keep the agent's tools from
+    reading instructions it could plant) while they are empty. One with something in it
+    dates from before the stand-ins and counts.
 
 Files git ignores and the chat's home aren't checked. The check runs git in a throwaway,
 read-only container with no network, where the workspace is, with the repository's filters
@@ -62,7 +72,7 @@ machine is offline, the answer is "can't tell", never a guess, and nothing is fr
 Nothing is freed that changed while it was being checked: a chat that started a turn
 meanwhile is left alone.
 
-<!-- source: internal/core/done.go:21-35,413-560; internal/core/cleanup.go:136-187 -->
+<!-- source: internal/core/done.go:21-35,413-495,680-830; internal/core/cleanup.go:136-187; internal/core/prompts/workspace.md -->
 
 ## Archive
 
