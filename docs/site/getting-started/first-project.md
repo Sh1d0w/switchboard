@@ -47,24 +47,30 @@ Press **New project** at the bottom of the sidebar (Ctrl+N).
 
 ![Project settings: name, repositories, bootstrap script, start hook, variables](../assets/project-settings.png)
 
-Fill in what you need; only the name is required.
+<!-- screenshot needed: the New project panel (sections on the left, General open); project-settings.png shows the old single-column dialog -->
 
-| Field | What it does |
-|---|---|
-| **Name** | The project's name. |
-| **Repositories** | Each chat gets its own copy under `/work/<name>`, on its own branch. Add one by URL, or pick from GitHub or GitLab once you've [connected them](../how-to/connect-git-hosts.md). Leave it empty for a fresh repository named after the project. Put no credentials in URLs: connect the host instead. |
-| **Bootstrap script** | Runs once, as root, to build this project's image (for example `apt-get install -y golang-go`). Every chat reuses the image until the script changes. See [Write a bootstrap script](../how-to/bootstrap-script.md). |
-| **Start hook** | Optional quick steps for each chat before the agent starts, such as fetching dependencies. |
-| **Environment variables** | `KEY=VALUE` lines every chat gets. |
-| **Secrets** | Write-only values, masked in every transcript, with a scope: **Chat** (the agent can read it), **Start** (only the start hook), **Build** (only the bootstrap). |
-| **Commands and edits** | **Run freely** (default) or **Ask me first**: every command and file edit waits for your approval. |
-| **Runs on** | Any machine, or only machines with these labels. |
-| **Network** | **Full internet**, an **Allowlist** with presets, or **No network**. Your LAN and tailnet are always blocked. |
-| **Default model** | The model new chats use. |
-| **When its provider keeps limiting requests** | Wait and retry, or switch to another model. |
-| **Automations** | How many automations the project has and the next run, with **Open Automations** (see [Automations](../concepts/automations.md)). |
+It's a panel like Settings, with its sections on the left. The first one, **General**, is all
+you need to start: only the name is required, and the rest can wait until later (Ctrl+, opens
+the same panel for an existing project).
 
-Press **Create project**. The project's main chat, its **coordinator**, opens.
+| Section | Field | What it does |
+|---|---|---|
+| General | **Name** | The project's name. |
+| General | **Repositories** | Each chat gets its own copy under `/work/<name>`, on its own branch. Add one by URL, or pick from GitHub or GitLab once you've [connected them](../how-to/connect-git-hosts.md). Leave it empty for a fresh repository named after the project. Put no credentials in URLs: connect the host instead. |
+| Image | **Bootstrap script** | Runs once, as root, to build this project's image (for example `apt-get install -y golang-go`). Every chat reuses the image until the script changes. See [Write a bootstrap script](../how-to/bootstrap-script.md). |
+| Environment | **Start hook** | Optional quick steps for each chat before the agent starts, such as fetching dependencies. |
+| Environment | **Variables** | `KEY=VALUE` lines every chat gets. |
+| Environment | **Secrets** | Once the project exists: write-only values, masked in every transcript, with a scope: **Chat** (the agent can read it), **Start** (only the start hook), **Build** (only the bootstrap). |
+| Models | **Default model** | The model new chats use. |
+| Models | **When rate-limited** | When its provider keeps limiting requests: wait and retry, or switch to another model. |
+| Models | **Advisor** | The server's default, off, or a model of its own (see [The advisor](../concepts/advisor.md)). |
+| Permissions | **Commands and edits** | **Run freely** (default) or **Ask me first**: every command and file edit waits for your approval. |
+| Network & tools | **Network** | **Full internet**, an **Allowlist** with presets, or **No network**. Your LAN and tailnet are always blocked. |
+| Network & tools | **Connected tools** | Once the project exists: which [connected tools](../concepts/connected-tools.md) its agents may use. |
+| Machines | **Runs on** | Any machine, or only machines with these labels; the machines that fit are listed. |
+| Automations | | The project's automations and the next run, with **Open Automations** (see [Automations](../concepts/automations.md)). |
+
+Press **Create project** (or Enter in the name). The project's main chat, its **coordinator**, opens.
 
 <!-- source: clients/desktop/src/ProjectDialog.qml; internal/store/store.go:433-449; internal/core/env.go:242-272 -->
 
@@ -86,7 +92,7 @@ sbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
   **upstream** copy for repositories with a URL). Chats clone from the mirror.
 - If you gave a bootstrap script, it builds the project's **image** from the base image
   (Debian 12 with Node 24, Python 3, git, curl, jq, ripgrep, make and g++, plus OpenCode).
-  The build log shows in project settings; **Rebuild** forces a new build.
+  The build log shows in project settings (Image → Show log); **Rebuild** forces a new build.
 - The project gets an empty **memory** with two sections, `## Rules` and `## Facts`.
 
 <!-- source: internal/core/env.go:342-393,514; internal/core/images.go; images/base/Dockerfile -->

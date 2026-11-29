@@ -424,7 +424,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 - **Behaviour:** A button next to the bootstrap script starts `/bootstrap` in the project's chat.
 - **Acceptance:** the button sends /bootstrap to the project's chat.
-- **Desktop:** Project settings → Bootstrap script → Ask the agent.
+- **Desktop:** Project settings → Image → Bootstrap script → Ask the agent.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/bootstrap"`)
 
 
@@ -538,8 +538,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### PROJ-001 · Create and edit a project
 
-- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model, and a **Connected tools** section (MCP-005, MCP-006). Under Network, a line lists the hosts the project's chats also reach through Switchboard's connected tools: "Also reachable through Switchboard: mcp.atlassian.com (Jira)" (MCP-009).
-- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover; the Network line lists `mcp_reach` from `GET /projects/{id}` (each `host (name)`, comma separated) and is hidden when it's empty.
+- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model, advisor, and a **Connected tools** section (MCP-005, MCP-006). Under Network, a line lists the hosts the project's chats also reach through Switchboard's connected tools: "Also reachable through Switchboard: mcp.atlassian.com (Jira)" (MCP-009). In the desktop app it's a panel like Settings, its sections on the left: **Project** (General: name and repositories; Image: build status, log, Rebuild and the bootstrap script; Environment: start hook, variables, secrets), **Agents** (Models: default, when rate-limited, advisor; Permissions: commands and edits; Network & tools: network, allowlist presets and hosts, connected tools), **Running** (Machines: labels, and which machines fit them; Automations) and the **Danger zone** (delete). It's one form saved at once (Save, Ctrl+S): what's typed in one section stays while another is open, the sections with unsaved changes carry a dot, and the footer says "Unsaved changes". A new project (Ctrl+N) opens on General with the name focused; Enter or Create project creates it, and Automations, the Danger zone, secrets and connected tools wait until it exists.
+- **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; an edit survives switching sections and only the sections it touched are marked; a variables line that isn't `KEY=VALUE` is flagged under the field and Save opens Environment with the error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover; the Network line lists `mcp_reach` from `GET /projects/{id}` (each `host (name)`, comma separated) and is hidden when it's empty.
 - **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}` (`mcp_reach`, `mcp_hosts`), `GET /presets`, `GET /connections/{id}/repos`.
 - **Desktop:** Ctrl+N; Ctrl+, (project settings).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project create/set/show/list`)
@@ -549,20 +549,20 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Add write-only secrets with a scope (chat, start, build); delete them; values never shown again and masked everywhere.
 - **Acceptance:** a value is never displayed after saving and deleting removes it.
 - **API / events / tools:** API: `PUT`/`DELETE /projects/{id}/secrets/{name}`.
-- **Desktop:** Project settings → Secrets.
+- **Desktop:** Project settings → Environment → Secrets.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`project secret`; no delete)
 
 ### PROJ-003 · Build the project image
 
-- **Behaviour:** Show build status (ready · hash, building, failed, not built) and the log; Rebuild.
+- **Behaviour:** Show build status (ready · hash, building, failed, not built) and the log (Show log; open by itself after a failed build); Rebuild.
 - **Acceptance:** the status follows build events live and Rebuild forces a new build.
 - **API / events / tools:** API: `POST /projects/{id}/build`; events: `build`, `build_log`.
-- **Desktop:** Project settings → Bootstrap script → Rebuild.
+- **Desktop:** Project settings → Image → Rebuild.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project build`)
 
 ### PROJ-004 · Scheduled runs (replaced by Automations)
 
-- **Behaviour:** Replaced by [Automations](#auto-automations): the project settings show one Automations row that opens them (AUTO-010).
+- **Behaviour:** Replaced by [Automations](#auto-automations): project settings has an Automations section listing the project's automations (name, timetable, next run, paused), each opening in Automations, with Open Automations (AUTO-010).
 - **Acceptance:** see AUTO-001…AUTO-010.
 - **API / events / tools:** the schedules routes remain as aliases (AUTO-010).
 - **Desktop:** Project settings → Automations.
@@ -573,7 +573,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Confirm, then everything goes here and on every machine.
 - **Acceptance:** deletion needs confirmation and the project disappears from every client.
 - **API / events / tools:** API: `DELETE /projects/{id}`; events: `project_deleted`.
-- **Desktop:** Project settings → Delete project.
+- **Desktop:** Project settings → Danger zone → Delete project.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project rm`)
 
 ### PROJ-006 · Repositories the policy doesn't allow
@@ -581,7 +581,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** A project's repository that the server's repository policy doesn't allow (saved before the policy, or since a folder or host was removed) is flagged, never changed or deleted: project settings shows the message on that repository's row, and the project's chats refuse to start with the same message. A host found to resolve to a private address when a chat starts is flagged too, until it passes again or the server restarts.
 - **Acceptance:** a flagged repository shows "This repository is outside the allowed folders / hosts: add it in Settings or change it" (with the reason) on its row; starting a chat shows that message as the chat's error; the project's other settings still save; allowing the folder or host (or changing the address) clears the flag and chats start again.
 - **API / events / tools:** API: `GET /projects/{id}` (`repo_problems`: repository name → message), `PATCH /projects/{id}` (checks only new or changed repositories); events: `error` (the chat's start refused), `status`.
-- **Desktop:** Project settings → Repositories (a warning under the repository).
+- **Desktop:** Project settings → General → Repositories (a warning under the repository).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (chat start shows the error; `project show` doesn't list the flags)
 
 
@@ -618,7 +618,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** A chat switches once to the project's fallback model when its provider keeps limiting it.
 - **Acceptance:** the rate-limited and switched-model lines appear in the chat.
 - **API / events / tools:** events: `rate_limited`, `handoff`.
-- **Desktop:** Project settings → When its provider keeps limiting requests.
+- **Desktop:** Project settings → Models → When rate-limited.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project set --fallback-model`)
 
 ### MODEL-005 · OpenRouter
@@ -678,7 +678,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** A repository URL may be a local path (plain or `file://`) inside a local folder, symlinks resolved and no `..`; or `https://`, `ssh://` or `user@host:path` (no `#`, `?`, `%` or `\`) on a public host (no loopback, private, link-local, CGNAT/tailnet or reserved address, no `.local`/`.internal`-style, single-label or numeric name) or on a private git host. Anything else is refused. Clones, fetches and pushes check again, resolve the host and pin git to the checked address, allow only the `https` and `ssh` protocols (`file` only for an allowed local path), follow no redirects, fetch no submodules, and never use the server user's SSH agent or keys, SSH or git config, credential helpers or `.netrc`: authenticated access is only through a connection, whose token goes to its own host.
 - **Acceptance:** saving a project with a refused URL shows the server's error naming the repository and the reason (ending with what to do when a folder or host would allow it); a public `https://` URL and a local path inside a folder are accepted; an `ssh://` URL that needs a key fails to clone with a message saying keys aren't used.
 - **API / events / tools:** API: `POST /projects`, `PATCH /projects/{id}` (errors), `GET`/`PUT /settings/repositories`; events: `warning` (a fetch that failed).
-- **Desktop:** Project settings → Add repository → Git URL (the hint says what's accepted).
+- **Desktop:** Project settings → General → Add repository → Git URL (the hint says what's accepted).
 - **Parity:** Desktop ✅ · Android ☐ (the Git URL hint) · sbctl ✅
 
 
@@ -1065,7 +1065,7 @@ See [Web search](../how-to/web-search.md) and [Security model → Web search](..
   - an Allowlist project's results outside the list carry the mark, those on it don't;
   - a policy change applies to the next search.
 - **API / events / tools:** tool `switchboard_web_search`; `PATCH /projects/{id}` (`network`, `allow`).
-- **Desktop:** Project settings → Network.
+- **Desktop:** Project settings → Network & tools → Network.
 - **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
 
 ### SEARCH-003 · The built-in SearXNG
@@ -1202,11 +1202,11 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-010 · Scheduled runs from before
 
-- **Behaviour:** Schedules became automations unchanged (helper, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings show one Automations row ("3 active · next today 03:00" or "None yet") with Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
+- **Behaviour:** Schedules became automations unchanged (helper, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings → Automations sums them up ("3 active · next today 03:00" or "None yet"), lists them, and has Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
 - **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer; after a backup restore every automation is paused and each affected project has an inbox notice (`action: "automations_paused"`) with Open Automations.
 - **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
 - **Desktop:** Project settings → Automations.
-- **Parity:** Desktop ✅ · Android ☐ (the project settings row and the one-time hint) · sbctl ✅ (`schedule …`)
+- **Parity:** Desktop ✅ · Android ☐ (the project settings section and the one-time hint) · sbctl ✅ (`schedule …`)
 
 ---
 
@@ -1266,13 +1266,13 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-005 · Attach servers to a project
 
-- **Behaviour:** Project settings → Connected tools lists every server with a switch; on attaches it to the project (applies at once, no Save), and every chat, helper and automation run of the project can then use it. Each row shows the status and "14 allowed · 7 ask · 2 off" with **Choose tools**. With no servers: "None connected yet. Add one in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access."
+- **Behaviour:** Project settings → Network & tools → Connected tools lists every server with a switch; on attaches it to the project (applies at once, no Save), and every chat, helper and automation run of the project can then use it. Each row shows the status and "14 allowed · 7 ask · 2 off" with **Choose tools**. With no servers: "None connected yet. Add one in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access."
 - **Acceptance:**
   - switching a server on or off takes effect on agents' next call, without restarting chats;
   - switching it off keeps the tool choices; detaching drops them;
   - the section follows `project_mcp` events from other devices.
 - **API / events / tools:** API: `GET /projects/{id}/mcp`, `PUT /projects/{id}/mcp/{server}` `{enabled}`, `DELETE /projects/{id}/mcp/{server}`; events: `project_mcp`, `mcp_servers`.
-- **Desktop:** Project settings (Ctrl+,) → Connected tools.
+- **Desktop:** Project settings (Ctrl+,) → Network & tools → Connected tools.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp list`, `attach [--off]`, `detach`)
 
 ### MCP-006 · Choose tools: Allow, Ask, Off
@@ -1284,7 +1284,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
   - a too-large tool can't be set to Allow or Ask;
   - Off tools are hidden from agents.
 - **API / events / tools:** API: `GET /projects/{id}/mcp` (`tools`: `policy`, `read_only`, `destructive`, `new`, `changed`, `too_large`), `PUT /projects/{id}/mcp/{server}` `{tools}`; events: `project_mcp`.
-- **Desktop:** Project settings → Connected tools → Choose tools.
+- **Desktop:** Project settings → Network & tools → Connected tools → Choose tools.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp policy`, `project mcp list`)
 
 ### MCP-007 · Agents look up and call connected tools
@@ -1320,7 +1320,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
   - `mcp_reach` lists the hosts of the servers switched on for the project;
   - a policy change applies to the next call.
 - **API / events / tools:** API: `PATCH /projects/{id}` (`network`), `GET /projects/{id}` (`mcp_reach`, `mcp_hosts`); tools: `switchboard_mcp_call`.
-- **Desktop:** Project settings → Network (the "Also reachable through Switchboard" line, Desktop ✅; see PROJ-001) and Connected tools.
+- **Desktop:** Project settings → Network & tools → Network (the "Also reachable through Switchboard" line, Desktop ✅; see PROJ-001) and Connected tools.
 - **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server); the Network line is a client item in PROJ-001 (Desktop ✅ · Android ☐)
 
 ### MCP-010 · Connected tools in the transcript
@@ -1339,7 +1339,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
   - deleting a chat removes its rows;
   - paging with `before` returns older rows.
 - **API / events / tools:** API: `GET /projects/{id}/mcp/calls?limit=&before=`; events: `mcp_call`.
-- **Desktop:** Project settings → Connected tools → Choose tools → Activity.
+- **Desktop:** Project settings → Network & tools → Connected tools → Choose tools → Activity.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp calls`)
 
 ### MCP-012 · Helpers and automation runs use connected tools
@@ -1385,7 +1385,7 @@ See [The advisor](../concepts/advisor.md).
 - **Behaviour:** Each project picks **Server default**, **Off for this project**, or a model of its own.
 - **Acceptance:** `advisor` is `""`, `"off"` or a model id; an unknown model is refused; off refuses the next call at once; running chats of the project reload their tools and instructions after their current turn (so do those on the server's default when it changes); a removed model means no advisor; the dialog keeps the choice when the server's default arrives after it opened.
 - **API / events / tools:** API: `advisor` on `PATCH /projects/{id}` (and in the project); sbctl: `project set <id> --advisor <model>|off|default`.
-- **Desktop:** Project settings → Advisor (the server's default is named in the first option).
+- **Desktop:** Project settings → Models → Advisor (the server's default is named in the first option).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
 ### ADV-003 · Consulting the advisor

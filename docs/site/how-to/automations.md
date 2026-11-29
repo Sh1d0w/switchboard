@@ -118,6 +118,6 @@ sbctl automation rm <id>
 - **The run waits for approvals**: in a project that asks before commands and edits, each
   command waits for you. Switch the project's permission mode if runs should work unattended.
 - **The run waits for a connected tool**: the tool is set to **Ask** for the project. Approve
-  it in the inbox, set the tool to **Allow** (Project settings → Connected tools → Choose
+  it in the inbox, set the tool to **Allow** (Project settings → Network & tools → Connected tools → Choose
   tools), or turn on **May use 'Ask' tools without asking** for the automation. In an **Ask
   me first** project every connected tool call still waits.

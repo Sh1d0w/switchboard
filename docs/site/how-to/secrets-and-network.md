@@ -9,7 +9,7 @@ tags: [how-to, security, network, secrets]
 
 ## Variables
 
-**Project settings → Environment variables** takes `KEY=VALUE` lines. Every chat of the
+**Project settings → Environment → Variables** takes `KEY=VALUE` lines. Every chat of the
 project gets them in its environment. They're not secret: use them for settings such as
 `GOFLAGS=-mod=mod` or `NODE_ENV=test`. Values can't contain newlines.
 
@@ -23,7 +23,7 @@ sbctl project set <project-id> --env GOFLAGS=-mod=mod --env NODE_ENV=test
 
 ## Secrets
 
-**Project settings → Secrets.** Values are write-only (the app never shows them again) and
+**Project settings → Environment → Secrets.** Values are write-only (the app never shows them again) and
 masked in every transcript, build log and event before anything is stored or sent. Each
 secret has a **scope** that decides who can read it:
 
@@ -58,7 +58,7 @@ Things to know:
 
 ## Network policy
 
-**Project settings → Network** decides what a chat's container can reach on the internet:
+**Project settings → Network & tools → Network** decides what a chat's container can reach on the internet:
 
 | Policy | API value | What chats can reach |
 |---|---|---|
@@ -120,9 +120,9 @@ So you can see everything a project reaches, the Network section lists each atta
 server's host under the policy: "Also reachable through Switchboard: mcp.atlassian.com
 (Jira)".
 
-![Project settings → Connected tools: Jira switched on, Linear waiting for a new sign-in](../assets/connected-tools-project.png)
+![Project settings → Network & tools → Connected tools: Jira switched on, Linear waiting for a new sign-in](../assets/connected-tools-project.png)
 
-<!-- screenshot needed: Project settings → Network with an Allowlist and the line "Also reachable through Switchboard: mcp.atlassian.com (Jira)" -->
+<!-- screenshot needed: Project settings → Network & tools → Network with an Allowlist and the line "Also reachable through Switchboard: mcp.atlassian.com (Jira)" -->
 
 <!-- source: internal/core/mcp.go (mcpAllowed, network check); internal/api/api.go (mcp_reach on GET /projects/{id}); clients/desktop/src/ProjectDialog.qml ("Also reachable through Switchboard") -->
 
