@@ -829,8 +829,8 @@ func (e *Engine) mcpRefresh(ctx context.Context, id, failed string, background b
 	return nc.Access, nil
 }
 
-// mcpNeedsAuth marks a server as needing the user, with one inbox item per project it is
-// attached to (none twice), and tells the apps.
+// mcpNeedsAuth marks a server as needing the user, with one inbox item per project whose
+// agents get it (none twice), and tells the apps.
 func (e *Engine) mcpNeedsAuth(id, reason string) {
 	srv, err := e.st.UpdateMcpServer(id, func(x *store.McpServer) error {
 		x.Status, x.StatusDetail = "needs_auth", cleanLabel(reason, 200)
@@ -840,18 +840,18 @@ func (e *Engine) mcpNeedsAuth(id, reason string) {
 		return
 	}
 	forgetPeer(id)
-	atts, _ := e.st.McpAttachments("")
-	for _, at := range atts {
-		if at.ServerID != id || !at.Enabled || e.st.PendingMcpAuth(at.ProjectID, id) != "" {
+	using, _ := e.mcpUse().users(srv)
+	for _, pid := range using {
+		if e.st.PendingMcpAuth(pid, id) != "" {
 			continue
 		}
 		body := jsonString(map[string]string{"action": "mcp_auth", "server_id": id, "server_name": srv.Name, "reason": srv.StatusDetail})
-		it := &store.InboxItem{ProjectID: at.ProjectID, Kind: "mcp_auth", Body: body}
+		it := &store.InboxItem{ProjectID: pid, Kind: "mcp_auth", Body: body}
 		if e.st.PutInbox(it) == nil {
-			e.Emit(at.ProjectID, "", "mcp_auth", map[string]string{"id": it.ID, "server_id": id, "server_name": srv.Name, "reason": srv.StatusDetail}, false)
+			e.Emit(pid, "", "mcp_auth", map[string]string{"id": it.ID, "server_id": id, "server_name": srv.Name, "reason": srv.StatusDetail}, false)
 		}
 	}
-	e.emitMcpServers()
+	e.emitMcpChanged(srv)
 }
 
 // mcpRevoke tells the authorization server to forget the tokens (refresh first, then
@@ -887,7 +887,7 @@ func (e *Engine) mcpRevoke(ctx context.Context, srv *store.McpServer) {
 	}
 }
 
-// RunMcpKeepAlive renews, once a week, the sign-ins of servers attached to a project, so
+// RunMcpKeepAlive renews, once a week, the sign-ins of servers some project uses, so
 // refresh tokens that expire when idle survive a monthly automation.
 func (e *Engine) RunMcpKeepAlive(ctx context.Context) {
 	tick := time.NewTicker(time.Hour)
@@ -907,15 +907,10 @@ func (e *Engine) mcpKeepAlive(ctx context.Context, now time.Time) {
 	if err != nil {
 		return
 	}
-	atts, _ := e.st.McpAttachments("")
-	used := map[string]bool{}
-	for _, a := range atts {
-		if a.Enabled {
-			used[a.ServerID] = true
-		}
-	}
+	use := e.mcpUse()
 	for _, s := range srvs {
-		if s.Auth != "oauth" || s.Status != "connected" || !used[s.ID] || readCred(&s).Refresh == "" ||
+		using, _ := use.users(&s)
+		if s.Auth != "oauth" || s.Status != "connected" || len(using) == 0 || readCred(&s).Refresh == "" ||
 			now.Sub(time.UnixMilli(s.LastRefresh)) < 7*24*time.Hour {
 			continue
 		}
