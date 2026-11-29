@@ -24,11 +24,12 @@ Otherwise do it yourself, starting with a todo list: investigate, write, verify,
 
 ## 1. What the image already has
 
-The image is built `FROM switchboard/base`, which is `node:24-bookworm-slim`:
+The image is built `FROM switchboard/base`, which is `node:24-trixie-slim`:
 
-- Debian 12 (bookworm), on amd64 or arm64 (`dpkg --print-architecture`).
+- Debian 13 (trixie), on amd64 or arm64 (`dpkg --print-architecture`). Its packages are
+  current enough for most projects (Qt 6.8, Python 3.13, GCC 14).
 - Node.js 24 with npm and corepack.
-- Python 3.11 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
+- Python 3.13 (`python3`) but **no pip and no working venv** (`python3-pip` and `python3-venv`
   aren't installed: `python3 -m venv` fails).
 - git, ca-certificates, curl, jq, ripgrep (`rg`), unzip, xz-utils, procps, less, make, g++/gcc.
 
@@ -39,8 +40,15 @@ keep what is still needed). Don't reinstall what's there.
 ## 2. How the script runs
 
 - As **root**, at image build time (`docker build`), with internet access. Switchboard puts
-  `#!/usr/bin/env bash` and `set -euo pipefail` above it: any failing command fails the build.
-  Don't add a shebang.
+  `#!/usr/bin/env bash` and `set -euo pipefail` above it: a failing command fails the build,
+  **except one inside a `&&` or `||` chain**: bash's `set -e` ignores those (only the chain's
+  last command counts). `apt-get install … && rm -rf …` that fails goes on as if nothing
+  happened, and the image is built without the packages. So write **one command per line**,
+  never `&&`/`||` chains at the top level. Don't add a shebang.
+- Switchboard also fails the build when apt prints an error (`E: …`), but other tools'
+  failures inside a chain would still slip through. (A script that handles an apt error on
+  purpose, `apt-get install a || apt-get install b`, needs the comment
+  `# switchboard: apt errors handled`; avoid that unless a package really differs by release.)
 - It doesn't see the repositories: it can't install the projects' own dependencies (npm, pip,
   Go modules). Install the toolchains and package managers those need; the agents fetch the
   dependencies themselves.
@@ -100,9 +108,9 @@ Rules:
   build, or worse. If a vendor publishes none, say so in a comment.
 - **Idempotent**: running it twice works (check before installing, `mkdir -p`, `ln -sf`,
   remove an old copy before extracting).
-- Debian packages in one `apt-get update` / `apt-get install -y --no-install-recommends`, ending
-  with `rm -rf /var/lib/apt/lists/*`. Prefer Debian's package when its version fits; a vendor
-  release otherwise. A third-party apt repository gets its key in `/etc/apt/keyrings` and
+- Debian packages: `apt-get update`, then one `apt-get install -y --no-install-recommends …`,
+  then `rm -rf /var/lib/apt/lists/*`, **each on its own line** (no `&&`). Prefer Debian's
+  package when its version fits; a vendor release otherwise. A third-party apt repository gets its key in `/etc/apt/keyrings` and
   `signed-by=` on that source only.
 - Both architectures where the vendor ships both (`arch="$(dpkg --print-architecture)"`), or a
   clear error for the other.
@@ -110,6 +118,9 @@ Rules:
 - Don't start services (there's no init system in the image). If the tests need Postgres or
   Redis, install them and say in your notes how a chat starts them (for example a start hook).
 - Remove downloads from `/tmp` when done.
+- **End with a verification block**: each tool's version command (`go version`,
+  `qmake6 --version`, `command -v xvfb-run`…), one per line. A tool that didn't install then
+  fails the build at once, with its name in the build log, instead of surprising a chat later.
 
 Skeleton (adapt it; the Go step shows the checksum pattern):
 
@@ -120,6 +131,7 @@ arch="$(dpkg --print-architecture)" # amd64 or arm64
 fetch() { curl -fsSL --retry 3 "$1" -o "$2" && echo "$3  $2" | sha256sum -c --quiet -; }
 
 # System packages: pkg-config and libpq for the api's Postgres driver (api/README.md)
+# (one command per line: set -e doesn't stop at a failure inside a && chain)
 apt-get update
 apt-get install -y --no-install-recommends pkg-config libpq-dev
 rm -rf /var/lib/apt/lists/*
@@ -130,9 +142,15 @@ if [ "$(/usr/local/go/bin/go env GOVERSION 2>/dev/null)" != "go$go_version" ]; t
   go_file="go$go_version.linux-$arch.tar.gz"
   go_sha="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$go_file" '.[].files[] | select(.filename == $f) | .sha256')"
   fetch "https://go.dev/dl/$go_file" /tmp/go.tgz "${go_sha:?no checksum for $go_file}"
-  rm -rf /usr/local/go && tar -xzf /tmp/go.tgz -C /usr/local && rm /tmp/go.tgz
+  rm -rf /usr/local/go
+  tar -xzf /tmp/go.tgz -C /usr/local
+  rm /tmp/go.tgz
 fi
 ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+
+# Verify: a missing tool fails the build here
+go version
+pkg-config --modversion libpq
 ```
 
 Patterns for common tools:
@@ -169,13 +187,17 @@ what you can, and say exactly what you checked:
    lookups, extracted under `$HOME/bootstrap-check/`, then the tool's version command from
    there (for example `$HOME/bootstrap-check/go/bin/go version`). That proves the URLs,
    checksums and archive layouts. The project's network policy may block a host: say so.
-3. Check the Debian package names exist in bookworm, without root:
+3. Check **every** Debian package name exists in trixie, without root (a name from another
+   release, or a module Debian doesn't ship, fails the build; don't skip this):
 
    ```bash
    mkdir -p ~/apt/lists/partial ~/apt/cache/archives/partial
    o="-o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache=$HOME/apt/cache -o Debug::NoLocking=1"
    apt-get $o update -qq 2>/dev/null; apt-cache $o policy <package>…   # "Candidate: (none)": no such package
    ```
+
+   Report each package you checked; never write "checked at name level" for names you didn't
+   look up.
 
 4. Read the script once more as root would run it: absolute paths, nothing that depends on your
    HOME or the repositories, no step that fails on a second run.

@@ -34,7 +34,7 @@ func TestSystemBootstrapSkillParses(t *testing.T) {
 	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
 		t.Errorf("bootstrap skill frontmatter: %+v", s)
 	}
-	for _, want := range []string{"bookworm", "/run/secrets/", "/usr/local/bin", "```bash", "bash -n", "Never write a checksum from memory", "switchboard_spawn_agent", "artifact"} {
+	for _, want := range []string{"trixie", "one command per line", "verification block", "/run/secrets/", "/usr/local/bin", "```bash", "bash -n", "Never write a checksum from memory", "switchboard_spawn_agent", "artifact"} {
 		if !strings.Contains(s.Body, want) {
 			t.Errorf("bootstrap skill doesn't mention %q", want)
 		}
@@ -134,7 +134,7 @@ func TestProjectSkillsSaveOverrideDelete(t *testing.T) {
 	if s, _ := e.Skill(p.ID, "bootstrap", ""); s.Body != "Our way.\n" {
 		t.Errorf("the project's bootstrap isn't the one in effect: %q", s.Body)
 	}
-	if s, _ := e.Skill(p.ID, "bootstrap", "system"); !strings.Contains(s.Body, "bookworm") || !s.Shadowed {
+	if s, _ := e.Skill(p.ID, "bootstrap", "system"); !strings.Contains(s.Body, "trixie") || !s.Shadowed {
 		t.Error("the system bootstrap can't be read for copying")
 	}
 	if strings.Count(e.skillIndex(p.ID), "`bootstrap`") != 1 {
@@ -244,7 +244,7 @@ func TestSkillTools(t *testing.T) {
 		t.Fatal("skill tools not offered")
 	}
 	out, err := call("skill", map[string]any{"name": "bootstrap"})
-	if err != nil || !strings.Contains(out, "<skill name=\"bootstrap\"") || !strings.Contains(out, "bookworm") {
+	if err != nil || !strings.Contains(out, "<skill name=\"bootstrap\"") || !strings.Contains(out, "trixie") {
 		t.Fatalf("skill tool: %v %.200s", err, out)
 	}
 	if out, _ := call("skill", map[string]any{}); !strings.Contains(out, "`bootstrap`") {
