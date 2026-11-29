@@ -14,7 +14,7 @@ Popup {
     // the sections in the order the list shows them, under their group's name
     readonly property var sections: [
         { group: qsTr("Agents") },
-        { tab: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, and memory search.") },
+        { tab: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, the advisor and memory search.") },
         { tab: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
         { tab: 7, icon: "globe", name: qsTr("Web search"), blurb: qsTr("How agents search the web. Only the search words leave this server.") },
         { tab: 5, icon: "messages-square", name: qsTr("Chat"), blurb: qsTr("How chats look, and how long archived ones are kept.") },
@@ -29,7 +29,8 @@ Popup {
     // what a page loads when it's opened
     function loadTab(i) {
         tab = i
-        if (i === 0) modelsPane.loadMemSearch()
+        modelsPane.err = usagePane.err = serverPane.err = chatPane.err = "" // (an old error isn't news)
+        if (i === 0) { modelsPane.loadMemSearch(); modelsPane.loadAdvisor() }
         if (i === 1) connectionsPane.loadPolicy() // (the repository policy)
         if (i === 2) usagePane.load()
         if (i === 3) backend.loadServer()
@@ -288,7 +289,7 @@ Popup {
                 }
                 Page {
                     current: dlg.tab === 3
-                    ServerPane { Layout.fillWidth: true }
+                    ServerPane { id: serverPane; Layout.fillWidth: true }
                 }
                 Page {
                     id: machinesPage

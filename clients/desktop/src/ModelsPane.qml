@@ -37,6 +37,11 @@ ColumnLayout {
     property var memSearch: ({})
     property bool memBusy: false
     function loadMemSearch() { backend.request("GET", "/memory-search", null, (e, r) => pane.memSearch = e ? {} : r) }
+    // the server's default advisor model ("": none); loaded with the page
+    property string advisor: ""
+    property bool advisorBusy: false
+    function loadAdvisor() { backend.request("GET", "/settings/advisor", null, (e, r) => { if (!e && r) pane.advisor = r.model || "" }) }
+    Connections { target: backend; function onAdvisorChanged(model) { pane.advisor = model } }
     Timer { // follow the background embedding while it runs
         interval: 3000
         repeat: true
@@ -155,9 +160,11 @@ ColumnLayout {
                             }
                         ]
 
-                        Rectangle { // its prices and context size, open in place
-                            visible: pane.priceFor === mrow.modelData.id
+                        Loader { // its prices and context size, open in place (made only when opened)
+                            active: pane.priceFor === mrow.modelData.id
                             Layout.fillWidth: true
+                            sourceComponent: Component {
+                        Rectangle {
                             implicitHeight: priceGrid.implicitHeight + 24
                             radius: Math.max(Ui.smallRadius, 8)
                             color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.35)
@@ -209,6 +216,8 @@ ColumnLayout {
                                 }
                             }
                         }
+                            }
+                        }
                     }
                 }
                 Text { // a provider with no models yet
@@ -220,6 +229,53 @@ ColumnLayout {
                     text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : qsTr("No models found yet: refresh once the server is up.")
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
+    // ===== the advisor =====
+    SettingsSection {
+        title: qsTr("Advisor")
+        SettingsCard {
+            padding: 0
+            spacing: 0
+            SettingRow {
+                title: qsTr("Second opinions")
+                description: qsTr("A model helpers and plain chats consult on their plan, when stuck, or when you ask. Projects can choose their own or turn it off.")
+                hint: qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
+                controlWidth: 300
+                Select {
+                    id: advisorModel
+                    objectName: "advisorDefault"
+                    Layout.preferredWidth: 220
+                    readonly property var ids: [""].concat(backend.models.map(m => m.id))
+                    model: [qsTr("None")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                    // shows what's saved: when it loads or changes, and when the list of models
+                    // changes (a new list starts at 0, "None", which Use would then save)
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.advisor)) }
+                    Component.onCompleted: sync()
+                    onModelChanged: sync() // (after the list reset the index)
+                    Connections { target: pane; function onAdvisorChanged() { advisorModel.sync() } }
+                }
+                PrimaryButton {
+                    text: qsTr("Use")
+                    quiet: true
+                    busy: pane.advisorBusy
+                    enabled: advisorModel.ids[advisorModel.currentIndex] !== pane.advisor
+                    onClicked: {
+                        pane.advisorBusy = true
+                        backend.request("PUT", "/settings/advisor", { model: advisorModel.ids[advisorModel.currentIndex] }, (e, r) => {
+                            pane.advisorBusy = false
+                            pane.err = e || ""
+                            if (!e) {
+                                pane.advisor = r.model || ""
+                                advisorModel.sync()
+                                backend.toast(pane.advisor ? qsTr("Chats now consult %1").arg(backend.modelLabel(pane.advisor))
+                                                           : qsTr("No default advisor"))
+                            }
+                        })
+                    }
                 }
             }
         }
@@ -241,7 +297,11 @@ ColumnLayout {
                     Layout.preferredWidth: 220
                     readonly property var ids: [""].concat(backend.models.map(m => m.id))
                     model: [qsTr("Keywords only")].concat(backend.models.map(m => backend.modelLabel(m.id)))
-                    currentIndex: Math.max(0, ids.indexOf(pane.memSearch.embedding_model || ""))
+                    // (as the advisor's: kept in step with what's saved, not reset by a new list)
+                    function sync() { currentIndex = Math.max(0, ids.indexOf(pane.memSearch.embedding_model || "")) }
+                    Component.onCompleted: sync()
+                    onModelChanged: sync() // (after the list reset the index)
+                    Connections { target: pane; function onMemSearchChanged() { embModel.sync() } }
                 }
                 PrimaryButton {
                     text: qsTr("Use")

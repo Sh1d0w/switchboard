@@ -917,6 +917,55 @@ private slots:
         }
     }
 
+    // In the default view the agents' back-and-forth is counted in the run, not shown as cards
+    // (a helper's task stays: what it was asked); the debug view shows every message.
+    void agentMessagesFoldInTidyView() {
+        auto feed = [](ChatModel &m) {
+            m.apply(ev(1, "agent_message", {{"from", "lead"}, {"to", "h1"}, {"kind", "task"}, {"text", "Fix the pill"}}));
+            m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_send_message"}, {"status", "completed"}}));
+            m.apply(ev(3, "agent_message", {{"from", "lead"}, {"to", "h1"}, {"text", "Push and open a PR"}}));
+            m.apply(ev(4, "agent_message", {{"from", "h1"}, {"to", "lead"}, {"kind", "report"}, {"text", "PR #1 is open"}}));
+            m.apply(ev(5, "tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "git push"}, {"status", "completed"}}));
+        };
+        ChatModel tidy;
+        feed(tidy);
+        QStringList kinds;
+        for (const auto &it : tidy.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"agent", "work"}));
+        QCOMPARE(tidy.items()[0].text, QString("Fix the pill"));
+        const QVariantMap w = tidy.items()[1].meta;
+        QCOMPARE(w.value("message").toInt(), 2); // (the send_message call isn't counted again)
+        QCOMPARE(w.value("execute").toInt(), 1);
+        QCOMPARE(w.value("steps").toInt(), 3);
+        ChatModel debug;
+        debug.setTidy(false);
+        feed(debug);
+        int agentRows = 0;
+        for (const auto &it : debug.items())
+            agentRows += it.kind == "agent";
+        QCOMPARE(agentRows, 3);
+    }
+
+    // Settings → Models: the advisor shown is the one saved, also after the list of models
+    // changes (a new list would otherwise show "None", which Use would then save).
+    void advisorDefaultSurvivesNewModels() {
+        QmlHarness h(900, 900);
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}},
+                              QVariantMap{{"id", "pv/b"}, {"name", "b"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 900; height: 900; ModelsPane { objectName: \"mp\"; width: 860 } }"), qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        QVERIFY(mp);
+        mp->setProperty("advisor", "pv/b");
+        QObject *sel = h.find("advisorDefault");
+        QVERIFY(sel);
+        QCOMPARE(sel->property("currentIndex").toInt(), 2);
+        h.backend.m_models.append(QVariantMap{{"id", "pv/c"}, {"name", "c"}, {"provider_id", "pv"}, {"caps", QVariantMap{}}});
+        emit h.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QCOMPARE(sel->property("currentIndex").toInt(), 2); // still b, not "None"
+    }
+
     // In the default view too, a compaction's summary is never shown as an answer.
     void compactionFoldsInTidyView() {
         ChatModel m;

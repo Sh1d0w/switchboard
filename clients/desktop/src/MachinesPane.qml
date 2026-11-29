@@ -239,8 +239,8 @@ ColumnLayout {
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                ConfirmButton { // the server itself can't be removed
-                                    visible: row.m.id !== "local"
+                                ConfirmButton { // the server itself can't be removed; one being removed has Keep / Remove now
+                                    visible: row.m.id !== "local" && !row.m.removing
                                     text: qsTr("Remove machine")
                                     icon: "trash-2"
                                     confirmText: row.m.running > 0 ? qsTr("Remove after its chats?") : qsTr("Remove?")
