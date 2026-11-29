@@ -9,7 +9,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pane
     objectName: "webSearchPane"
-    spacing: 10
+    spacing: 28
     property alias testText: testQuery.text
     property var st: ({})          // GET /websearch
     property string mode: "builtin" // the mode picked here (custom is saved with its fields)
@@ -89,21 +89,32 @@ ColumnLayout {
             pane.refresh() // a first search starts the instance
         })
     }
-    function stateText() {
+    // what the instance is doing, in a few words, and the line under them
+    function stateTitle() {
         switch (st.state) {
         case "running": return st.healthy ? qsTr("Running") : qsTr("Running, not answering yet")
         case "starting": return qsTr("Starting…")
-        case "not_started": return qsTr("Not started: it starts with the first search")
-        case "stopped": return qsTr("Stopped: it starts again with the next search")
+        case "not_started": return qsTr("Not started yet")
+        case "stopped": return qsTr("Stopped")
         case "unhealthy": return qsTr("Not answering")
         case "error": return qsTr("Couldn't start")
         case "external": return st.healthy ? qsTr("Reachable") : qsTr("Not reachable")
-        default: return ""
+        default: return qsTr("Checking…")
         }
     }
+    function stateNote() {
+        const when = st.state === "not_started" ? qsTr("Starts with the first search")
+                   : st.state === "stopped" ? qsTr("Starts again with the next search") : ""
+        const what = builtin
+            ? [st.version ? qsTr("SearXNG %1").arg(st.version) : st.pinned_version ? qsTr("SearXNG %1 (pinned)").arg(st.pinned_version) : "", st.container || ""]
+            : [st.url || "", st.version ? qsTr("SearXNG %1").arg(st.version) : ""]
+        return [when].concat(what).filter(s => s).join(" · ")
+    }
+    // the built-in container runs an older image than the pinned one
+    readonly property bool outdated: builtin && st.up_to_date === false && (!!st.container || st.state === "stopped")
     readonly property color lampTint: busyState ? Ui.accent
                                      : (st.state === "running" || st.state === "external") && st.healthy ? Ui.ok
-                                     : st.state === "not_started" || st.state === "stopped" ? Ui.muted
+                                     : !st.state || st.state === "not_started" || st.state === "stopped" ? Ui.muted
                                      : Ui.bad
 
     // poll while it starts (a first start downloads the image)
@@ -115,45 +126,61 @@ ColumnLayout {
     }
     onVisibleChanged: if (visible) load()
 
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Agents can search the web, then read what they find with webfetch. Only the search words leave this server: pages are opened under each project's network policy, and projects with no network don't get web search at all. Results reach agents marked as untrusted.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-    }
-
     // ---- the mode ----
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 8
-        Repeater {
-            model: [
-                { id: "off", icon: "power", name: qsTr("Off"), hint: qsTr("No web search for any agent") },
-                { id: "builtin", icon: "server", name: qsTr("Built-in SearXNG"), hint: qsTr("Recommended. Runs on this server, reachable only by it") },
-                { id: "custom", icon: "globe", name: qsTr("My own SearXNG"), hint: qsTr("An instance you run, with JSON results on") }
-            ]
-            Rectangle {
-                id: card
-                required property var modelData
-                readonly property bool on: pane.mode === modelData.id
-                Layout.fillWidth: true
-                Layout.preferredWidth: 1 // equal widths
-                implicitHeight: cardCol.implicitHeight + 22
-                radius: Math.max(Ui.radius, 10)
-                color: on ? Ui.accentSoft : cardHover.hovered ? Ui.selection : Ui.surface
-                border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
-                Behavior on color { ColorAnimation { duration: Ui.normal } }
-                Behavior on border.color { ColorAnimation { duration: Ui.normal } }
-                scale: cardTap.pressed ? 0.98 : 1
-                Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
-                ColumnLayout {
-                    id: cardCol
-                    x: 12; y: 11
-                    width: parent.width - 24
-                    spacing: 4
-                    RowLayout {
-                        spacing: 8
-                        Icon { name: card.modelData.icon; size: 16; color: card.on ? Ui.accent : Ui.text; Behavior on color { ColorAnimation { duration: Ui.normal } } }
+    SettingsSection {
+        title: qsTr("Search with")
+        description: qsTr("Results reach agents marked as untrusted. Projects with no network don't get web search.")
+        hint: qsTr("Agents search, then read what they find with webfetch. Only the search words leave this server: pages are opened under each project's network policy.")
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Repeater {
+                model: [
+                    { id: "off", icon: "power", name: qsTr("Off"), hint: qsTr("No web search for any agent.") },
+                    { id: "builtin", icon: "server", name: qsTr("Built-in SearXNG"), hint: qsTr("Recommended. Runs on this server, reachable only by it.") },
+                    { id: "custom", icon: "globe", name: qsTr("My own SearXNG"), hint: qsTr("An instance you run, with JSON results on.") }
+                ]
+                Rectangle {
+                    id: card
+                    required property var modelData
+                    readonly property bool on: pane.mode === modelData.id
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true // the three as tall as the tallest
+                    Layout.preferredWidth: 1 // equal widths
+                    implicitHeight: cardCol.implicitHeight + 28
+                    radius: Math.max(Ui.radius, 10)
+                    color: on ? Ui.accentSoft : cardHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
+                    border.color: on ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                    Behavior on color { ColorAnimation { duration: Ui.normal } }
+                    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+                    scale: cardTap.pressed ? 0.98 : 1
+                    Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                    ColumnLayout {
+                        id: cardCol
+                        x: 14; y: 14
+                        width: parent.width - 28
+                        spacing: 10
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            IconTile { size: 30; icon: card.modelData.icon; tint: card.on ? Ui.accent : Ui.muted }
+                            Item { Layout.fillWidth: true }
+                            Rectangle { // the pick
+                                implicitWidth: 18; implicitHeight: 18; radius: 9
+                                color: card.on ? Ui.accent : "transparent"
+                                border.width: card.on ? 0 : 1.5
+                                border.color: Ui.line
+                                Behavior on color { ColorAnimation { duration: Ui.normal } }
+                                Icon {
+                                    anchors.centerIn: parent
+                                    name: "check"; size: 12; color: Ui.accentText
+                                    opacity: card.on ? 1 : 0
+                                    scale: card.on ? 1 : 0.5
+                                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                                    Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
+                                }
+                            }
+                        }
                         Text {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
@@ -162,99 +189,99 @@ ColumnLayout {
                             font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        Icon {
-                            name: "check"; size: 14; color: Ui.accent
-                            opacity: card.on ? 1 : 0
-                            scale: card.on ? 1 : 0.5
-                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                            Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            Layout.topMargin: -6
+                            text: card.modelData.hint
+                            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                         }
                     }
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: card.modelData.hint
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-                    }
+                    HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { id: cardTap; enabled: !pane.saving; onTapped: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
                 }
-                HoverHandler { id: cardHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { id: cardTap; enabled: !pane.saving; onTapped: if (!card.on || card.modelData.id === "custom") pane.pick(card.modelData.id) }
             }
         }
     }
 
     // ---- your own instance ----
-    ColumnLayout {
-        Layout.fillWidth: true
-        spacing: 8
+    SettingsSection {
         visible: pane.custom
-        opacity: visible ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-        FieldLabel { text: qsTr("Address") }
-        Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("https://search.example.org"); onAccepted: if (saveCustom.enabled) pane.save("custom") }
-        FieldLabel { text: qsTr("Sign-in") }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Select {
-                id: authSel
-                Layout.preferredWidth: 150
-                model: [qsTr("None"), qsTr("Basic (user, password)"), qsTr("Header token")]
-                readonly property var kinds: ["none", "basic", "header"]
-                currentIndex: Math.max(0, kinds.indexOf(pane.authKind))
-                onActivated: (i) => pane.authKind = kinds[i]
-            }
-            Field {
-                id: authUser
-                visible: pane.authKind !== "none"
-                Layout.preferredWidth: 150
-                placeholderText: pane.authKind === "basic" ? qsTr("User name") : qsTr("Header, e.g. X-Api-Key")
-            }
-            Field {
-                id: secret
-                visible: pane.authKind !== "none"
+        title: qsTr("Your instance")
+        description: qsTr("It needs JSON results on (search: formats: [html, json] in its settings.yml).")
+        SettingsCard {
+            spacing: 6
+            FieldLabel { text: qsTr("Address"); topPadding: 0 }
+            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("https://search.example.org"); onAccepted: if (saveCustom.enabled) pane.save("custom") }
+            FieldLabel { text: qsTr("Sign-in"); topPadding: 6 }
+            RowLayout {
                 Layout.fillWidth: true
-                echoMode: TextInput.Password
-                placeholderText: pane.st.has_secret ? qsTr("Saved: type to replace") : pane.authKind === "basic" ? qsTr("Password") : qsTr("Token")
+                spacing: 8
+                Select {
+                    id: authSel
+                    Layout.preferredWidth: 170
+                    model: [qsTr("None"), qsTr("Basic (user, password)"), qsTr("Header token")]
+                    readonly property var kinds: ["none", "basic", "header"]
+                    currentIndex: Math.max(0, kinds.indexOf(pane.authKind))
+                    onActivated: (i) => pane.authKind = kinds[i]
+                }
+                Field {
+                    id: authUser
+                    visible: pane.authKind !== "none"
+                    Layout.preferredWidth: 150
+                    placeholderText: pane.authKind === "basic" ? qsTr("User name") : qsTr("Header, e.g. X-Api-Key")
+                }
+                Field {
+                    id: secret
+                    visible: pane.authKind !== "none"
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    placeholderText: pane.st.has_secret ? qsTr("Saved: type to replace") : pane.authKind === "basic" ? qsTr("Password") : qsTr("Token")
+                }
+                Item { visible: pane.authKind === "none"; Layout.fillWidth: true }
             }
-            Item { visible: pane.authKind === "none"; Layout.fillWidth: true }
-            PrimaryButton {
-                id: saveCustom
-                text: qsTr("Save")
-                icon: "check"
-                busy: pane.saving
-                enabled: /^https?:\/\/\S+$/.test(url.text.trim()) && (pane.authKind === "none" || authUser.text.trim() !== "")
-                onClicked: pane.save("custom")
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                spacing: 8
+                Icon { name: "lock"; size: 13; color: Ui.muted }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("The password or token is kept encrypted on the server and never shown again.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                }
+                PrimaryButton {
+                    id: saveCustom
+                    text: qsTr("Save")
+                    icon: "check"
+                    busy: pane.saving
+                    enabled: /^https?:\/\/\S+$/.test(url.text.trim()) && (pane.authKind === "none" || authUser.text.trim() !== "")
+                    onClicked: pane.save("custom")
+                }
             }
-        }
-        Text {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            text: qsTr("The instance needs JSON results enabled (search: formats: [html, json] in its settings.yml). The password or token is kept encrypted on the server and never shown again.")
-            color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
         }
     }
 
     // ---- status ----
-    Rectangle {
-        Layout.fillWidth: true
+    SettingsSection {
         visible: pane.mode !== "off" && (pane.builtin || pane.st.mode === "custom")
-        implicitHeight: statusCol.implicitHeight + 24
-        radius: Math.max(Ui.radius, 10)
-        color: Ui.surface
-        border.color: Ui.line
-        Behavior on implicitHeight { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-        clip: true
-        ColumnLayout {
-            id: statusCol
-            x: 14; y: 12
-            width: parent.width - 28
-            spacing: 8
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Item { // the light; it pulses while starting
-                    implicitWidth: 10; implicitHeight: 10
+        title: qsTr("Status")
+        SettingsCard {
+            padding: 0
+            spacing: 0
+            SettingsListRow {
+                title: pane.acting ? qsTr("Restarting…") : pane.stateTitle()
+                subtitle: pane.stateNote()
+                leadingWidth: 34
+                leading: Item { // the light; it pulses while starting
+                    width: 34; height: 34
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 34; height: 34; radius: Math.round(34 * 0.28)
+                        color: Qt.rgba(pane.lampTint.r, pane.lampTint.g, pane.lampTint.b, 0.12)
+                        Behavior on color { ColorAnimation { duration: Ui.normal } }
+                    }
                     Rectangle {
                         anchors.centerIn: parent
                         width: 10; height: 10; radius: 5
@@ -264,211 +291,216 @@ ColumnLayout {
                         SequentialAnimation on scale { running: pane.busyState; loops: Animation.Infinite; NumberAnimation { from: 1; to: 2.2; duration: 1100; easing.type: Easing.OutCubic } PauseAnimation { duration: 300 } }
                         SequentialAnimation on opacity { running: pane.busyState; loops: Animation.Infinite; NumberAnimation { from: 0.45; to: 0; duration: 1100; easing.type: Easing.OutCubic } PauseAnimation { duration: 300 } }
                     }
-                    Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: pane.lampTint; Behavior on color { ColorAnimation { duration: Ui.normal } } }
+                    Rectangle { anchors.centerIn: parent; width: 9; height: 9; radius: 4.5; color: pane.lampTint; Behavior on color { ColorAnimation { duration: Ui.normal } } }
                 }
-                ColumnLayout {
+                badges: [
+                    Chip { // only a running container can be behind its pinned version
+                        visible: pane.builtin && !!pane.st.container && !pane.st.up_to_date
+                        icon: "download"
+                        text: qsTr("update available")
+                        tint: Ui.warn
+                    }
+                ]
+                actionsWidth: pane.outdated ? 150 : 40
+                actions: [
+                    PrimaryButton {
+                        visible: pane.outdated
+                        quiet: true
+                        implicitHeight: 28
+                        icon: "download"
+                        text: qsTr("Update")
+                        busy: pane.acting
+                        enabled: !pane.busyState
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Restart it on the pinned version (%1)").arg(pane.st.pinned_version || "")
+                        onClicked: pane.restart(true)
+                    },
+                    IconButton {
+                        icon: "rotate-ccw"
+                        tip: pane.builtin ? qsTr("Restart (and apply changed settings)") : qsTr("Check again")
+                        enabled: !pane.busyState
+                        opacity: enabled ? 1 : 0.4
+                        onClicked: pane.builtin ? pane.restart(false) : pane.refresh()
+                    }
+                ]
+
+                RowLayout { // the last error
                     Layout.fillWidth: true
-                    spacing: 2
+                    Layout.leftMargin: 48
+                    visible: !!pane.st.last_error
+                    spacing: 6
+                    Icon { name: "triangle-alert"; size: 14; color: Ui.bad; Layout.alignment: Qt.AlignTop }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: pane.acting ? qsTr("Restarting…") : pane.stateText()
-                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        visible: text !== ""
-                        text: pane.builtin
-                              ? [pane.st.version ? qsTr("SearXNG %1").arg(pane.st.version) : "", pane.st.up_to_date ? "" : qsTr("pinned %1").arg(pane.st.pinned_version || ""), pane.st.container || ""].filter(s => s).join(" · ")
-                              : [pane.st.url || "", pane.st.version ? qsTr("SearXNG %1").arg(pane.st.version) : ""].filter(s => s).join(" · ")
-                        color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
-                        elide: Text.ElideMiddle
+                        text: (pane.st.last_error || "") + (pane.st.last_error_at ? "  ·  " + new Date(pane.st.last_error_at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : "")
+                        color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                     }
                 }
-                Chip {
-                    visible: pane.builtin && !!pane.st.container
-                    icon: pane.st.up_to_date ? "circle-check" : "download"
-                    text: pane.st.up_to_date ? qsTr("pinned version") : qsTr("update available")
-                    tint: pane.st.up_to_date ? Ui.ok : Ui.warn
-                }
-                IconButton {
-                    icon: "rotate-ccw"
-                    tip: pane.builtin ? qsTr("Restart (and apply changed settings)") : qsTr("Check again")
-                    enabled: !pane.busyState
-                    onClicked: pane.builtin ? pane.restart(false) : pane.refresh()
-                }
-            }
-            RowLayout { // the last error
-                Layout.fillWidth: true
-                visible: !!pane.st.last_error
-                spacing: 6
-                Icon { name: "triangle-alert"; size: 14; color: Ui.bad; Layout.alignment: Qt.AlignTop }
-                Text {
-                    textFormat: Text.PlainText
+                Flow { // the engines it searches
                     Layout.fillWidth: true
-                    text: (pane.st.last_error || "") + (pane.st.last_error_at ? "  ·  " + new Date(pane.st.last_error_at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat) : "")
-                    color: Ui.bad; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                    Layout.leftMargin: 48
+                    visible: (pane.st.engines || []).length > 0
+                    spacing: 4
+                    Repeater {
+                        model: pane.st.engines || []
+                        Chip { required property string modelData; text: modelData }
+                    }
                 }
             }
-            Flow { // the engines it searches
-                Layout.fillWidth: true
-                visible: (pane.st.engines || []).length > 0
-                spacing: 4
-                Repeater {
-                    model: pane.st.engines || []
-                    Chip { required property string modelData; text: modelData }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
+            RowLayout { // how it's kept to itself
                 visible: pane.builtin
-                spacing: 8
+                Layout.fillWidth: true
+                Layout.leftMargin: 16
+                Layout.rightMargin: 16
+                Layout.bottomMargin: 12
+                spacing: 6
+                Icon { name: "shield-check"; size: 13; color: Ui.muted }
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: qsTr("No port is published: the server reaches it over a private socket. It uses Docker's default network, at most 512 MB of memory and one CPU.")
-                    color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                    text: qsTr("Private: no port is published. At most 512 MB of memory and one CPU.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    elide: Text.ElideRight
                 }
-                PrimaryButton {
-                    quiet: true
-                    icon: "download"
-                    text: qsTr("Update to the pinned version")
-                    busy: pane.acting
-                    enabled: !pane.busyState
-                    onClicked: pane.restart(true)
-                }
+                InfoTip { text: qsTr("The server reaches it over a private socket. It uses Docker's default network.") }
             }
         }
     }
 
     // ---- built-in: a proxy for engine requests ----
-    ColumnLayout {
-        Layout.fillWidth: true
+    SettingsSection {
         visible: pane.builtin
-        spacing: 4
-        FieldLabel { text: qsTr("Proxy for the search engines (optional)") }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            Field { id: proxy; Layout.fillWidth: true; placeholderText: qsTr("e.g. socks5h://127.0.0.1:9050 (Tor); several separated by commas") }
-            PrimaryButton {
-                quiet: true
-                text: qsTr("Save")
-                busy: pane.saving
-                enabled: proxy.text.trim() !== (pane.st.proxy || "")
-                onClicked: pane.save("builtin")
+        title: qsTr("Proxy")
+        description: qsTr("Optional: send the search engines' requests through a proxy, such as Tor.")
+        SettingsCard {
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field { id: proxy; Layout.fillWidth: true; placeholderText: qsTr("e.g. socks5h://127.0.0.1:9050; several separated by commas") }
+                PrimaryButton {
+                    quiet: true
+                    text: qsTr("Save")
+                    busy: pane.saving
+                    enabled: proxy.text.trim() !== (pane.st.proxy || "")
+                    onClicked: pane.save("builtin")
+                }
             }
         }
     }
 
     // ---- a test search ----
-    FieldLabel { visible: pane.mode !== "off"; text: qsTr("Test search") }
-    RowLayout {
-        Layout.fillWidth: true
+    SettingsSection {
         visible: pane.mode !== "off"
-        spacing: 8
-        Field {
-            id: testQuery
-            Layout.fillWidth: true
-            placeholderText: qsTr("e.g. golang context cancellation")
-            onAccepted: pane.search()
-            leftPadding: 32
-            Icon { name: "search"; size: 14; color: Ui.muted; x: 11; anchors.verticalCenter: parent.verticalCenter }
-        }
-        Select {
-            id: testCat
-            Layout.preferredWidth: 120
-            model: [qsTr("General"), qsTr("Code"), qsTr("Science"), qsTr("News")]
-        }
-        PrimaryButton {
-            text: qsTr("Search")
-            icon: "search"
-            busy: pane.searching
-            enabled: testQuery.text.trim() !== "" && !pane.searching
-            onClicked: pane.search()
-        }
-    }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        visible: pane.found !== null
-        text: pane.found ? qsTr("%n result(s) in %1 s", "", (pane.found.results || []).length).arg(((pane.found.took_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
-                           + ((pane.found.unresponsive || []).length ? "  ·  " + qsTr("didn't answer: %1").arg(pane.found.unresponsive.join(", ")) : "") : ""
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-    Repeater {
-        model: pane.found ? pane.found.results : []
-        Rectangle {
-            id: hit
-            required property var modelData
-            required property int index
-            Layout.fillWidth: true
-            implicitHeight: hitCol.implicitHeight + 18
-            radius: Math.max(Ui.radius, 8)
-            color: hitHover.hovered ? Ui.selection : Ui.surface
-            border.color: Ui.line
-            Behavior on color { ColorAnimation { duration: Ui.fast } }
-            // results arrive one after another
-            opacity: 0
-            transform: Translate { id: slide; y: 8 }
-            Component.onCompleted: appear.start()
-            SequentialAnimation {
-                id: appear
-                PauseAnimation { duration: hit.index * 45 }
-                ParallelAnimation {
-                    NumberAnimation { target: hit; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-                    NumberAnimation { target: slide; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
+        title: qsTr("Try it")
+        description: qsTr("A search as agents make it. The first one starts the built-in instance.")
+        SettingsCard {
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Field {
+                    id: testQuery
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("e.g. golang context cancellation")
+                    onAccepted: pane.search()
+                    leftPadding: 32
+                    Icon { name: "search"; size: 14; color: Ui.muted; x: 11; anchors.verticalCenter: parent.verticalCenter }
+                }
+                Select {
+                    id: testCat
+                    Layout.preferredWidth: 120
+                    model: [qsTr("General"), qsTr("Code"), qsTr("Science"), qsTr("News")]
+                }
+                PrimaryButton {
+                    text: qsTr("Search")
+                    icon: "search"
+                    busy: pane.searching
+                    enabled: testQuery.text.trim() !== "" && !pane.searching
+                    onClicked: pane.search()
                 }
             }
-            ColumnLayout {
-                id: hitCol
-                x: 12; y: 9
-                width: parent.width - 24
-                spacing: 3
-                RowLayout {
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: pane.found !== null
+                text: pane.found ? qsTr("%n result(s) in %1 s", "", (pane.found.results || []).length).arg(((pane.found.took_ms || 0) / 1000).toLocaleString(Qt.locale(), 'f', 1))
+                                   + ((pane.found.unresponsive || []).length ? "  ·  " + qsTr("didn't answer: %1").arg(pane.found.unresponsive.join(", ")) : "") : ""
+                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+            }
+            Repeater {
+                model: pane.found ? pane.found.results : []
+                Rectangle {
+                    id: hit
+                    required property var modelData
+                    required property int index
                     Layout.fillWidth: true
-                    spacing: 6
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: hit.modelData.title
-                        color: hitHover.hovered ? Ui.link : Ui.strong
-                        font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
-                        elide: Text.ElideRight
+                    implicitHeight: hitCol.implicitHeight + 18
+                    radius: Math.max(Ui.radius, 8)
+                    color: hitHover.hovered ? Ui.selection : Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.3)
+                    border.color: Ui.line
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    // results arrive one after another
+                    opacity: 0
+                    transform: Translate { id: slide; y: 8 }
+                    Component.onCompleted: appear.start()
+                    SequentialAnimation {
+                        id: appear
+                        PauseAnimation { duration: hit.index * 45 }
+                        ParallelAnimation {
+                            NumberAnimation { target: hit; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: slide; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
+                        }
                     }
-                    Icon { name: "external-link"; size: 13; color: Ui.muted; opacity: hitHover.hovered ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.fast } } }
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    text: hit.modelData.url
-                    color: Ui.link; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
-                    elide: Text.ElideMiddle
-                }
-                Text {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    visible: text !== ""
-                    text: hit.modelData.snippet
-                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
-                    maximumLineCount: 3; elide: Text.ElideRight
-                }
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Repeater {
-                        model: hit.modelData.engines || []
-                        Chip { required property string modelData; text: modelData; tint: Ui.accent }
+                    ColumnLayout {
+                        id: hitCol
+                        x: 12; y: 9
+                        width: parent.width - 24
+                        spacing: 3
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: hit.modelData.title
+                                color: hitHover.hovered ? Ui.link : Ui.strong
+                                font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Icon { name: "external-link"; size: 13; color: Ui.muted; opacity: hitHover.hovered ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.fast } } }
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: hit.modelData.url
+                            color: Ui.link; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                            elide: Text.ElideMiddle
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            visible: text !== ""
+                            text: hit.modelData.snippet
+                            color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            maximumLineCount: 3; elide: Text.ElideRight
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Repeater {
+                                model: hit.modelData.engines || []
+                                Chip { required property string modelData; text: modelData; tint: Ui.accent }
+                            }
+                            Chip { visible: !!hit.modelData.published; icon: "calendar-clock"; text: hit.modelData.published || "" }
+                        }
                     }
-                    Chip { visible: !!hit.modelData.published; icon: "calendar-clock"; text: hit.modelData.published || "" }
+                    HoverHandler { id: hitHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: backend.openLink(hit.modelData.url) }
                 }
             }
-            HoverHandler { id: hitHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: backend.openLink(hit.modelData.url) }
         }
     }
 
-    Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    ErrorBanner { text: pane.err; onDismissed: pane.err = "" }
 }

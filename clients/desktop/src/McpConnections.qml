@@ -47,31 +47,11 @@ ColumnLayout {
     Component.onCompleted: backend.loadMcpServers()
 
     // ---- header ----
-    Rectangle { Layout.fillWidth: true; Layout.topMargin: 10; height: 1; color: Ui.line }
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 12
-        Rectangle {
-            implicitWidth: 40; implicitHeight: 40; radius: 11
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.darker(Ui.accent, 1.25) }
-                GradientStop { position: 1; color: Ui.accent }
-            }
-            Icon { anchors.centerIn: parent; name: "plug"; size: 20; color: Ui.accentText }
-        }
-        Column {
-            Layout.fillWidth: true
-            spacing: 2
-            Text { textFormat: Text.PlainText; text: qsTr("Connected tools"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
-            Text {
-                textFormat: Text.PlainText
-                width: parent.width
-                wrapMode: Text.Wrap
-                text: qsTr("Outside services agents can use, such as Jira. Sign-ins stay on the Switchboard machine; agents never see them. Anyone who can reach this server can use them.")
-                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
-            }
-        }
+    SettingsSection {
+        title: qsTr("Connected tools")
+        description: qsTr("Outside services agents can use, such as Jira. Sign-ins stay on the Switchboard machine; agents never see them.")
+        hint: qsTr("Anyone who can reach this server can use them. Pick, per project, which tools its agents may use.")
+        actions: PrimaryButton { visible: mc.servers.length > 0; text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
     }
 
     // ---- the servers ----
@@ -80,9 +60,8 @@ ColumnLayout {
         visible: mc.servers.length > 0
         implicitHeight: list.implicitHeight
         radius: Math.max(Ui.radius, 10)
-        color: "transparent"
+        color: Ui.surface
         border.color: Ui.line
-        clip: true
         ColumnLayout {
             id: list
             width: parent.width
@@ -97,7 +76,7 @@ ColumnLayout {
                     property bool replacing: false // a new key for a key server
                     Layout.fillWidth: true
                     implicitHeight: rowCol.implicitHeight + 22
-                    color: rh.hovered ? Qt.rgba(Ui.surface.r, Ui.surface.g, Ui.surface.b, 0.7) : "transparent"
+                    color: "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
                     // rows arrive gently
                     opacity: 0
@@ -210,19 +189,19 @@ ColumnLayout {
             }
         }
     }
-    Text {
+    SettingsCard {
         visible: mc.servers.length === 0
-        Layout.fillWidth: true
-        textFormat: Text.PlainText
-        wrapMode: Text.Wrap
-        text: qsTr("None yet. Add Jira, Linear, GitHub or any MCP server on the public internet; then pick, per project, which tools its agents may use.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        padding: 28
+        EmptyState {
+            icon: "plug"
+            title: qsTr("No tools connected yet")
+            text: qsTr("Add Jira, Linear, GitHub or any MCP server on the public internet; then pick, per project, which tools its agents may use.")
+            actionText: qsTr("Add a tool server")
+            actionIcon: "plus"
+            onAction: connectDlg.openNew()
+        }
     }
-    RowLayout {
-        spacing: 8
-        PrimaryButton { text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
-    }
-    Text { visible: mc.err !== ""; Layout.fillWidth: true; textFormat: Text.PlainText; wrapMode: Text.Wrap; text: mc.err; color: Ui.bad; font.pixelSize: Ui.fontSmall }
+    ErrorBanner { text: mc.err; onDismissed: mc.err = "" }
 
     McpConnect { id: connectDlg; parent: Overlay.overlay }
 }
