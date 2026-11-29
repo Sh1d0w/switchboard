@@ -39,7 +39,7 @@ sbctl models --test <model-id>
 The server makes the calls, so give an address the **server** can reach, not one that only
 works from your laptop. More in [Add providers and models](../how-to/providers-and-models.md).
 
-<!-- source: clients/desktop/src/Settings.qml:19-22,104-167; internal/core/providers.go:78-82; cmd/sbctl/main.go:37-40 -->
+<!-- source: clients/desktop/src/ModelsPane.qml:17-24,47-157; internal/core/providers.go:78-82; cmd/sbctl/main.go:37-40 -->
 
 ## 2. Create the project
 

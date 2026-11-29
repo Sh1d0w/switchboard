@@ -41,7 +41,7 @@ and offers what fits, in the sidebar and in **Settings → Server**:
 | "installed there by a package" | The server's binary is where only root can write | Update the package on the server. |
 | **This app is older than the server** | — | Update the app (`make install`). |
 
-<!-- source: clients/desktop/src/Settings.qml:440-460; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-188 -->
+<!-- source: clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:108; internal/api/update.go:21-188 -->
 
 **Chats keep running** across the restart and reconnect. The previous server is kept beside
 the new one as `switchboardd.old`, so you can go back by hand.

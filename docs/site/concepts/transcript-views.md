@@ -30,7 +30,7 @@ view** when you want to see everything.
 
 ![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
 
-<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/Settings.qml:498-503; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
+<!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/ChatSettingsPane.qml:37-53; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
 
 ## The debug view
 
@@ -50,7 +50,7 @@ its own branch; today a helper does both.*
 The setting is kept by the app on this computer, not on the server: another device can
 show the tidy view of the same chat.
 
-<!-- source: clients/desktop/src/Settings.qml:495-507; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
+<!-- source: clients/desktop/src/ChatSettingsPane.qml:37-53; clients/desktop/src/backend.cpp:59-71 (QSettings chat/showDetails) -->
 
 ## Code and copying
 

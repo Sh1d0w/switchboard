@@ -11,7 +11,7 @@ A **provider** is a model endpoint plus an optional API key. Switchboard reads i
 list, and every model becomes something a chat can use. Keys stay on the control plane:
 containers reach models only through the gateway, which adds the key.
 
-<!-- source: internal/core/providers.go; internal/core/kinds.go:18-63; clients/desktop/src/Settings.qml:104 -->
+<!-- source: internal/core/providers.go; internal/core/kinds.go:18-63; clients/desktop/src/ModelsPane.qml:47 -->
 
 ## Kinds of provider
 
@@ -43,7 +43,7 @@ from its catalog): see [Connect OpenRouter](openrouter.md).
 The provider appears as a card with its models. Use ↻ to re-read the model list, and the
 trash icon to remove it.
 
-<!-- source: clients/desktop/src/Settings.qml:104-312 -->
+<!-- source: clients/desktop/src/ModelsPane.qml:47-375 -->
 
 ## Add one from the terminal
 
@@ -76,7 +76,7 @@ The results show as chips: **tools** / **no tools**, **vision** / **no vision**,
 **reasoning**. Agents need tool calling: the model picker shows models without it as
 **chat only**.
 
-<!-- source: internal/core/providers.go:78-186; clients/desktop/src/Settings.qml:138-140; clients/desktop/src/ModelPicker.qml -->
+<!-- source: internal/core/providers.go:78-186; clients/desktop/src/ModelsPane.qml:99-157; clients/desktop/src/ModelPicker.qml -->
 
 ## Context size and compaction
 
@@ -95,7 +95,8 @@ chats' agents after their current turn, keeping the conversation.
 
 Press the price tag next to a model to set its prices in USD per million tokens: input,
 cached input and output. **Settings → Usage** then shows tokens per project and model for
-today, 7 or 30 days, with costs for priced models. Costs use the prices a model had when it
+today, 7 or 30 days: the totals first (cost, input, cached and output tokens), then a row
+per project and model, with costs for priced models. Costs use the prices a model had when it
 was used. The gateway reads usage from every response, streamed or not.
 
 ![Settings → Usage](../assets/settings-usage.png)
@@ -103,7 +104,7 @@ was used. The gateway reads usage from every response, streamed or not.
 API: `PATCH /api/v1/models/{id}` with `price_in`, `price_cached`, `price_out` and/or
 `context`; `GET /api/v1/usage`.
 
-<!-- source: internal/api/api.go:85-131,345-356; clients/desktop/src/Settings.qml:147-197,327-392; internal/core/meter.go -->
+<!-- source: internal/api/api.go:85-131,345-356; clients/desktop/src/ModelsPane.qml:158-225; clients/desktop/src/UsagePane.qml; internal/core/meter.go -->
 
 ## Switch a chat's model
 

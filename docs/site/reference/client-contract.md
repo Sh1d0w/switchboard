@@ -36,7 +36,7 @@ When you enter an address, the desktop normalises and checks it before saving an
 
 Where the choice is stored: the desktop keeps it in files, not in its settings store. `$XDG_CONFIG_HOME/switchboard/server` (default `~/.config/switchboard/server`) holds the URL; an empty file named `local` in the same folder means "this computer" (`http://127.0.0.1:7777`). A legacy `server-token` file is deleted whenever the choice changes. The environment variable `SB_ADDR` overrides both (development). **Settings → Server → Change server** (asks once more) deletes all three files and restarts into the first-run screen. A mobile client keeps the same single value in its own preferences.
 
-<!-- source: clients/desktop/src/backend.cpp:140-148, 218-228, 269-290; clients/desktop/src/main.cpp:44-47; clients/desktop/src/Settings.qml:421 -->
+<!-- source: clients/desktop/src/backend.cpp:140-148, 218-228, 269-290; clients/desktop/src/main.cpp:44-47; clients/desktop/src/ServerPane.qml:116-150 -->
 
 ### Startup and connection state
 
@@ -79,7 +79,7 @@ What the desktop offers (`serverUpdate`):
 - **Update server** uploads the server binaries the desktop carries for the server's `arch` (`PUT /server/update/switchboardd`, then `PUT /server/update/sbctl`, raw bytes, 10 min timeout), sends `POST /server/update {"version": "<app version>"}`, then polls `/health` once a second, up to 90 times, until it reports that version. A client that doesn't carry server binaries has nothing to upload.
 - **Restart server** sends `POST /server/restart`, waits 1.5 s, then polls `/health` once a second, up to 60 times.
 
-<!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/Settings.qml:425-463; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:162-188 -->
+<!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:162-188 -->
 
 ### No tokens, on purpose
 
@@ -390,7 +390,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Git connections | `GET /connections`, `POST /connections/github` → `{url}`, `POST /connections/gitlab` `{base_url, token}`, `GET /connections/{id}/repos?q=`, `DELETE /connections/{id}` | GitHub setup finishes in the browser |
 | Machines | `GET /machines`, `POST /machines` `{name, labels, capacity}` → `{machine, token, install, server}`, `PATCH /machines/{id}` `{name, labels, capacity, state}`, `DELETE /machines/{id}`, `?force=1`, `GET /machines/{id}/usage` (503 when not available) | |
 
-<!-- source: internal/api/api.go:51-658; internal/api/artifacts.go:15-104; internal/api/machines.go:20-108; internal/api/update.go:162-188; clients/desktop/src/backend.cpp:610-641, 826-861, 972-982, 1080-1154; clients/desktop/src/ChangesView.qml:5-46; clients/desktop/src/MemoryView.qml:23-83; clients/desktop/src/ProjectDialog.qml:15, 23, 81-101, 210, 264-279, 409-471; clients/desktop/src/Settings.qml:36-70, 128-234, 316; clients/desktop/src/GitConnections.qml:23, 210, 257, 379; clients/desktop/src/MachinesPane.qml:23-59, 159-166; internal/api/skills.go:10-79; internal/core/cleanup.go:205 -->
+<!-- source: internal/api/api.go:51-658; internal/api/artifacts.go:15-104; internal/api/machines.go:20-108; internal/api/update.go:162-188; clients/desktop/src/backend.cpp:610-641, 826-861, 972-982, 1080-1154; clients/desktop/src/ChangesView.qml:5-46; clients/desktop/src/MemoryView.qml:23-83; clients/desktop/src/ProjectDialog.qml:15, 23, 81-101, 210, 264-279, 409-471; clients/desktop/src/ModelsPane.qml:36-45, 99-225; clients/desktop/src/UsagePane.qml:16-18; clients/desktop/src/GitConnections.qml:23, 210, 257, 379; clients/desktop/src/MachinesPane.qml:23-59, 159-166; internal/api/skills.go:10-79; internal/core/cleanup.go:205 -->
 
 ### Uploads
 
@@ -476,7 +476,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 **Subject** (what it's working on): empty for an empty title, a bare tool name (`bash`, `read`, `write`, `edit`, `multiedit`, `patch`, `grep`, `glob`, `list`, `ls`, `webfetch`, `fetch`, `websearch`, `task`, `todowrite`, `todoread`), a Switchboard tool (except `web_search` and `mcp_call`) or a todo tool. A `switchboard_web_search` step's subject is the `query` from the event's `input` JSON (found in the text when the JSON was clipped), followed by " · " and the `site` when there is one. A `switchboard_mcp_call` step's subject is the `tool` from its `input` the same way. A connected tool step counts as `other`. For `read`, `edit` and `delete` with a title without spaces, it is the last path segment. Otherwise the first line of the title with spaces collapsed. Cut at 90 characters plus "…".
 
-<!-- source: clients/desktop/src/chatmodel.cpp:155-336; clients/desktop/src/backend.cpp:51-52, 59-71; clients/desktop/src/Settings.qml:483-512 -->
+<!-- source: clients/desktop/src/chatmodel.cpp:155-336; clients/desktop/src/backend.cpp:51-52, 59-71; clients/desktop/src/ChatSettingsPane.qml:37-53 -->
 
 **How the work row looks** (`MessageDelegate.qml`, `workC`):
 
@@ -703,7 +703,7 @@ On hover, an agent row shows its actions over its right end:
 
 Deleting a project (Project settings, confirmed) sends `DELETE /projects/{id}` and toasts "Project deleted".
 
-<!-- source: clients/desktop/src/Sidebar.qml:249-484; clients/desktop/src/backend.cpp:752-772, 826-861; clients/desktop/src/Settings.qml:46-62, 513-575; clients/desktop/src/ProjectDialog.qml:486; internal/api/api.go:480-526; internal/core/titles.go:102-117 -->
+<!-- source: clients/desktop/src/Sidebar.qml:249-484; clients/desktop/src/backend.cpp:752-772, 826-861; clients/desktop/src/ChatSettingsPane.qml:12-34, 55-99; clients/desktop/src/ProjectDialog.qml:486; internal/api/api.go:480-526; internal/core/titles.go:102-117 -->
 
 ### Code review on the diff
 

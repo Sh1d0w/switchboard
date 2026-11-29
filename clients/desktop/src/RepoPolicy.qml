@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // on public hosts, or on the user's own git servers listed here.
 ColumnLayout {
     id: pane
-    spacing: 10
+    spacing: 14
 
     property var folders: []
     property var hosts: []
@@ -48,16 +48,20 @@ ColumnLayout {
         signal removed(int index)
         Layout.fillWidth: true
         enabled: pane.loaded
-        implicitHeight: col.implicitHeight + 24
+        implicitHeight: col.implicitHeight + 32
         radius: Math.max(Ui.radius, 10)
         color: Ui.surface
         border.color: Ui.line
         ColumnLayout {
             id: col
-            x: 14; y: 12
-            width: parent.width - 28
+            x: 16; y: 16
+            width: parent.width - 32
             spacing: 6
-            Text { textFormat: Text.PlainText; text: list.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+            RowLayout {
+                spacing: 8
+                Icon { name: list.iconName; size: 15; color: Ui.accent }
+                Text { textFormat: Text.PlainText; text: list.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+            }
             Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: list.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
             Text {
                 visible: list.items.length === 0
@@ -99,12 +103,10 @@ ColumnLayout {
         }
     }
 
-    Text { textFormat: Text.PlainText; Layout.topMargin: 8; text: qsTr("Repositories"); color: Ui.strong; font.pixelSize: Ui.fontBody + 2; font.weight: Font.DemiBold }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("What a project's repository address may name. Other https:// and ssh:// addresses must be on public hosts, and are cloned without this computer's SSH keys or saved passwords: private repositories come through a connection above.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+    SettingsSection {
+        title: qsTr("Repositories")
+        description: qsTr("What a project's repository address may name. Private repositories come through a Git connection.")
+        hint: qsTr("Other https:// and ssh:// addresses must be on public hosts, and are cloned without this computer's SSH keys or saved passwords.")
     }
     PolicyList {
         title: qsTr("Local repository folders")
@@ -126,5 +128,5 @@ ColumnLayout {
         onAdded: (v, clear) => pane.save({ private_hosts: pane.hosts.concat(v.split(/[,\s]+/).filter(s => s)) }, clear)
         onRemoved: (i) => pane.save({ private_hosts: pane.hosts.filter((_, k) => k !== i) })
     }
-    Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
+    ErrorBanner { text: pane.err; onDismissed: pane.err = "" }
 }

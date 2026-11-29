@@ -47,6 +47,19 @@
         <file>MiniSwitch.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
+        <file>SettingsCard.qml</file>
+        <file>SettingsSection.qml</file>
+        <file>SettingRow.qml</file>
+        <file>SettingsListRow.qml</file>
+        <file>InfoTip.qml</file>
+        <file>EmptyState.qml</file>
+        <file>IconTile.qml</file>
+        <file>ErrorBanner.qml</file>
+        <file>ModelsPane.qml</file>
+        <file>ConnectionsPane.qml</file>
+        <file>UsagePane.qml</file>
+        <file>ServerPane.qml</file>
+        <file>ChatSettingsPane.qml</file>
         <file>GitConnections.qml</file>
         <file>RepoPolicy.qml</file>
         <file>OpenRouterConnect.qml</file>
