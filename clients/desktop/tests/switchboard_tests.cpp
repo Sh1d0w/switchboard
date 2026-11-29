@@ -1822,24 +1822,27 @@ private slots:
     // grouped by project, with the way to that project's settings.
     void mcpConnectionsRows() {
         QmlHarness h(860, 720);
-        h.backend.m_projects = {QVariantMap{{"id", "pj_1"}, {"name", "Checkout"}}, QVariantMap{{"id", "pj_2"}, {"name", "Mobile app"}}};
+        h.backend.m_projects = {QVariantMap{{"id", "pj_1"}, {"name", "Checkout"}}, QVariantMap{{"id", "pj_2"}, {"name", "Mobile app"}},
+                                QVariantMap{{"id", "pj_3"}, {"name", "Docs site"}}, QVariantMap{{"id", "pj_4"}, {"name", "Infra"}}};
         h.backend.m_mcpServers = {
             QVariantMap{{"id", "ms_g"}, {"name", "Google"}, {"slug", "google"}, {"host", "mcp.google.example"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 12}, {"listed", 12},
-                        {"global_on", true}, {"project_id", ""}, {"projects", QVariantList{"pj_1"}}, {"off_in", QVariantList{"pj_2"}}, {"status_detail", ""}},
+                        {"global_on", true}, {"project_id", ""}, {"projects", QVariantList{"pj_1", "pj_3"}}, {"off_in", QVariantList{"pj_2", "pj_4"}}, {"status_detail", ""}},
             QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 23}, {"listed", 23},
                         {"global_on", false}, {"project_id", ""}, {"projects", QVariantList{"pj_1", "pj_2"}}, {"off_in", QVariantList{}}, {"status_detail", ""}},
             QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 18}, {"projects", QVariantList{}}, {"status_detail", "The sign-in expired or was revoked"}},
             QVariantMap{{"id", "ms_3"}, {"name", "Internal wiki"}, {"slug", "internal-wiki"}, {"host", "wiki-mcp.example.com"}, {"auth", "header"}, {"status", "error"}, {"tool_count", 0}, {"projects", QVariantList{}}, {"status_detail", "Timed out after 60 s"}},
             QVariantMap{{"id", "ms_4"}, {"name", "Sentry"}, {"slug", "sentry"}, {"host", "mcp.sentry.dev"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 9}, {"project_id", "pj_1"}, {"projects", QVariantList{"pj_1"}}},
+            QVariantMap{{"id", "ms_6"}, {"name", "Checkout Jira"}, {"slug", "jira-2"}, {"host", "checkout.atlassian.example"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 27}, {"project_id", "pj_1"}, {"projects", QVariantList{"pj_1"}}},
             QVariantMap{{"id", "ms_5"}, {"name", "Acme Jira"}, {"slug", "acme-jira"}, {"host", "acme.atlassian.example"}, {"auth", "header"}, {"status", "connected"}, {"tool_count", 31}, {"project_id", "pj_2"}, {"projects", QVariantList{"pj_2"}}},
+            QVariantMap{{"id", "ms_7"}, {"name", "Acme Sentry"}, {"slug", "sentry-2"}, {"host", "acme.sentry.example"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 14}, {"project_id", "pj_2"}, {"projects", QVariantList{"pj_2"}}},
         };
         QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.raised; McpConnections { x: 20; y: 4; width: parent.width - 40 } }"));
         QTest::qWait(50);
         const QString t = h.texts();
-        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Signed in · 12 tools · used by 1 project", ", switched off in 1",
+        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Signed in · 12 tools · used by 2 projects, switched off in 2 projects",
                                  "Sign in again", "The sign-in expired or was revoked", "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Replace key",
                                  "Add a tool server", "mcp.linear.app", "Everywhere", "On everywhere: Google. Every project's agents carry up to 12 tool names",
-                                 "Projects' own tools", "Checkout", "Mobile app", "Sentry", "Acme Jira", "servers of its own", "Open its settings", "mcp.sentry.dev · 9 tools"})
+                                 "Projects' own tools", "Checkout", "Mobile app", "Sentry", "Acme Jira", "2 servers of its own", "Open its settings", "mcp.sentry.dev · 9 tools"})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-settings");

@@ -3,7 +3,7 @@
   "Installed. %n repositories available.": { "one": "Installed. %n repository available.", "other": "Installed. %n repositories available." },
   "%n tools": { "one": "%n tool", "other": "%n tools" },
   "used by %n projects": { "one": "used by %n project", "other": "used by %n projects" },
-  "switched off in %n": { "one": "switched off in %n project", "other": "switched off in %n projects" },
+  "switched off in %n projects": { "one": "switched off in %n project", "other": "switched off in %n projects" },
   "%n servers of its own": { "one": "%n server of its own", "other": "%n servers of its own" },
   "%n tools in agents' instructions": { "one": "%n tool in agents' instructions", "other": "%n tools in agents' instructions" },
   "from %n servers": { "one": "from %n server", "other": "from %n servers" },

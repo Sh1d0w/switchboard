@@ -44,7 +44,7 @@ ColumnLayout {
     function usage(s) {
         const n = (s.projects || []).length, off = (s.off_in || []).length
         const parts = [n ? qsTr("used by %n projects", "", n) : qsTr("not used by a project yet")]
-        if (s.global_on && off) parts.push(qsTr("switched off in %n", "", off))
+        if (s.global_on && off) parts.push(qsTr("switched off in %n projects", "", off))
         return parts.join(", ")
     }
     function detail(s) {
