@@ -152,6 +152,53 @@ void ChatModel::update(int row, bool live) {
 }
 
 // A pull or merge request's cards: whose request (the helper's chat), repository and number.
+// A compaction's summary, compared without its layout (the gateway's capture and the
+// agent's message can differ in spacing).
+static QString summaryKey(const QString &s) { return s.simplified(); }
+
+// Does an answer read like a compaction summary (headed sections such as Objective,
+// Important Details, Work State)? The chat folds one even when the gateway's event and the
+// agent's text don't match.
+static bool looksLikeSummary(const QString &text) {
+    static const QStringList heads = {"objective", "goal", "important details", "work state", "instructions", "discoveries", "accomplished", "relevant files"};
+    int found = 0;
+    bool first = true;
+    for (const QString &raw : text.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        if (!line.startsWith('#')) {
+            if (first)
+                return false; // it must open with a heading
+            continue;
+        }
+        QString h = line;
+        while (h.startsWith('#'))
+            h.remove(0, 1);
+        h = h.trimmed().toLower();
+        if (h.endsWith(':'))
+            h.chop(1);
+        const bool known = heads.contains(h);
+        if (first && !known)
+            return false;
+        first = false;
+        found += known;
+    }
+    return found >= 2;
+}
+
+// "Context compacted" and a line of stats under it: the size it was at and the summary's.
+static QString compactionStats(qint64 from, qint64 limit, const QString &summary) {
+    QStringList parts;
+    const QLocale loc;
+    if (from > 0)
+        parts << (limit > 0 ? QObject::tr("%1 of %2 tokens").arg(loc.toString(from), loc.toString(limit)) : QObject::tr("%1 tokens").arg(loc.toString(from)));
+    const int words = summary.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts).size();
+    if (words > 0)
+        parts << (words == 1 ? QObject::tr("summary of 1 word") : QObject::tr("summary of %1 words").arg(loc.toString(words)));
+    return parts.join(" · ");
+}
+
 static QString prKey(const QString &owner, const QString &repo, int number) {
     return owner + '|' + repo + '#' + QString::number(number);
 }
@@ -481,9 +528,24 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         const QString kind = type == "assistant_text" ? "assistant" : "reasoning";
         const QString key = text("message_id");
         const int row = find(kind, key);
-        if (kind == "assistant" && m_summaries.contains(text("text").trimmed())) { // a compaction's summary
+        if (kind == "assistant" && (m_summaries.contains(summaryKey(text("text"))) || looksLikeSummary(text("text")))) { // a compaction's summary
             if (row >= 0)
                 removeRow(row);
+            if (m_summaries.contains(summaryKey(text("text"))))
+                return true; // its compaction row is there already
+            for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 6; --r)
+                if (m_items[r].kind == "compaction") { // the gateway's, with another capture of it
+                    if (m_items[r].detail.isEmpty()) {
+                        m_items[r].detail = text("text").trimmed();
+                        update(r, live);
+                    }
+                    return true;
+                }
+            Item it{"compaction", "sum:" + key, compactionStats(0, 0, text("text"))}; // (the gateway's event may follow)
+            it.title = tr("Context compacted");
+            it.detail = text("text").trimmed();
+            it.ts = ts;
+            append(std::move(it), live);
             return true;
         }
         if (row >= 0) {
@@ -721,16 +783,25 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "compaction";
         it.key = QString::number(id);
         const qint64 from = p.value("from").toLongLong();
-        it.title = from > 0 ? tr("Context compacted at %1 tokens: the conversation so far was summarised").arg(QLocale().toString(from))
-                            : tr("Context compacted: the conversation so far was summarised");
         const QString summary = text("summary").trimmed();
+        it.title = tr("Context compacted");
+        it.text = compactionStats(from, p.value("limit").toLongLong(), summary);
         it.detail = summary;
         if (!summary.isEmpty()) {
-            m_summaries.insert(summary);
+            m_summaries.insert(summaryKey(summary));
             for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 200; --r) // already shown as an answer
-                if (m_items[r].kind == "assistant" && m_items[r].text.trimmed() == summary) {
+                if (m_items[r].kind == "assistant" && summaryKey(m_items[r].text) == summaryKey(summary)) {
                     removeRow(r);
                     break;
+                }
+            for (int r = m_items.size() - 1; r >= 0 && r >= m_items.size() - 6; --r) // folded from the agent's text already
+                if (m_items[r].kind == "compaction" && m_items[r].key.startsWith("sum:")) {
+                    m_items[r].key = it.key;
+                    const QString &longer = m_items[r].detail.size() > summary.size() ? m_items[r].detail : summary;
+                    m_items[r].text = compactionStats(from, p.value("limit").toLongLong(), longer);
+                    reindex();
+                    update(r, live);
+                    return true;
                 }
         }
     } else if (type == "schedule_ran") {
