@@ -170,6 +170,10 @@ An agent's final action: delivers its result to the chat that started it. Agents
 |---|---|---|---|
 | `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
 
+### `switchboard_read_issue`, `switchboard_list_issues`, `switchboard_create_issue`, `switchboard_comment_issue`, `switchboard_set_issue_state`, `switchboard_set_issue_labels`, `switchboard_read_pull_request`, `switchboard_list_pull_requests`, `switchboard_comment_pull_request`, `switchboard_merge_pull_request`
+
+Tools that operate on the repositories this chat works on (GitHub and GitLab): read issues and PRs/MRs, list them, create issues, comment, add/remove labels, close/reopen issues, and merge a PR/MR. `merge_pull_request` is irreversible and takes an optional `sha` (expected head commit; the merge is refused if the branch moved).
+
 **Returns** `Report delivered. Your task is complete; end your turn now.`
 
 **Refused** while the agent's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. An agent that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.
