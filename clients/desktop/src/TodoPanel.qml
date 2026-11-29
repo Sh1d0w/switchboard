@@ -42,22 +42,23 @@ Item {
     ListModel { id: model }
     onItemsChanged: sync()
     function sync() {
-        const want = items.map(i => ({ content: String(i.content || ""), status: String(i.status || "pending") }))
+        const want = items.map(i => ({ id: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending") }))
         // first drop what's gone (so the rest don't animate as moved), then insert and order
         const counts = {}
-        for (const w of want) counts[w.content] = (counts[w.content] || 0) + 1
+        for (const w of want) counts[w.id || w.content] = (counts[w.id || w.content] || 0) + 1
         for (let j = model.count - 1; j >= 0; --j) {
-            const c = model.get(j).content
-            if (counts[c] > 0) counts[c]--
+            const k = model.get(j).id || model.get(j).content
+            if (counts[k] > 0) counts[k]--
         }
         for (let j = model.count - 1; j >= 0; --j) {
-            const c = model.get(j).content
-            if (!want.some(w => w.content === c) || counts[c] < 0) { model.remove(j); if (counts[c] < 0) counts[c]++ }
+            const k = model.get(j).id || model.get(j).content
+            if (!want.some(w => (w.id || w.content) === k) || counts[k] < 0) { model.remove(j); if (counts[k] < 0) counts[k]++ }
         }
         for (let i = 0; i < want.length; ++i) {
+            const k = want[i].id || want[i].content
             let at = -1
             for (let j = i; j < model.count; ++j)
-                if (model.get(j).content === want[i].content) { at = j; break }
+                if ((model.get(j).id || model.get(j).content) === k) { at = j; break }
             if (at < 0)
                 model.insert(i, want[i])
             else {
@@ -239,6 +240,7 @@ Item {
 
             delegate: Item {
                 id: row
+                property string id: ""
                 required property string content
                 required property string status
                 readonly property bool active: status === "in_progress"

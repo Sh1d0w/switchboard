@@ -130,7 +130,7 @@ QVariantList Backend::teamPlan() const {
                              : st == "idle"                         ? "pending" // waiting, not reported back
                                                                     : "in_progress";
         const QString title = t.value("title").toString();
-        out.append(QVariantMap{{"content", title.isEmpty() ? t.value("role").toString() : title}, {"status", status}});
+        out.append(QVariantMap{{"id", id}, {"content", title.isEmpty() ? t.value("role").toString() : title}, {"status", status}});
     }
     return out;
 }
