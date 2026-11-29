@@ -21,18 +21,52 @@ func roleTag(role string) string {
 	return " (" + role + ")"
 }
 
-// fallbackTitle names a helper right away from its role and the start of its task; the
+// fallbackTitle names a helper right away from the first meaningful line of its task; the
 // model-written title replaces it a moment later.
 func fallbackTitle(role, task string) string {
-	words := strings.Fields(task)
-	if len(words) > 7 {
-		words = words[:7]
+	lines := strings.Split(task, "\n")
+	t := ""
+	for _, ln := range lines {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		ln = strings.TrimLeft(ln, "#*- ")
+		if ln == "" {
+			continue
+		}
+		if ln = skipPreamble(ln); ln == "" {
+			continue
+		}
+		t = strings.TrimRight(ln, ".,:;")
+		break
 	}
-	t := strings.TrimRight(strings.Join(words, " "), ".,:;")
 	if t == "" {
 		return role
 	}
-	return plainTitle(clip(role+": "+t, 60))
+	return plainTitle(clip(t, 60))
+}
+
+// skipPreamble drops a leading context sentence such as "In the repo /work/x (Go daemon).",
+// which every delegated task starts with and which says nothing about the task itself.
+func skipPreamble(ln string) string {
+	if !strings.HasPrefix(strings.ToLower(ln), "in the repo") {
+		return ln
+	}
+	depth := 0
+	for i, r := range ln {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '.', ':':
+			if depth <= 0 && (i+1 == len(ln) || ln[i+1] == ' ') {
+				return strings.TrimSpace(ln[i+1:])
+			}
+		}
+	}
+	return ""
 }
 
 // plainTitle drops markup characters and control characters: titles are plain text.
@@ -80,7 +114,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			return // (the request would evict a chat's cached prompt on the same GPU; the fallback title stays)
 		}
 		ans, used, err := complete(ctx, pv, m.Name,
-			"You write short titles for tasks. Reply with only the title: 3 to 6 words, sentence case, no quotes, no final full stop.",
+			"You write short titles for tasks. Name the task's main topic (what is to be done), ignoring context such as which repository or project it is in. Reply with only the title: 2 to 6 words, sentence case, no quotes, no final full stop. Examples: Screenshot the app; Fix Latest pill; Fix Agents panel race.",
 			clip(task, 3000))
 		if err != nil {
 			log.Printf("title for %s: %v", t.ID, err)

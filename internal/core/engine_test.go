@@ -117,8 +117,17 @@ func TestSafeMemPath(t *testing.T) {
 }
 
 func TestTitles(t *testing.T) {
-	if got := fallbackTitle("tester", "Write table-driven tests for Add and Sub in calc.go please"); got != "tester: Write table-driven tests for Add and Sub" {
+	if got := fallbackTitle("tester", "Write table-driven tests for Add and Sub in calc.go please"); got != "Write table-driven tests for Add and Sub in calc.go please" {
 		t.Errorf("fallback: %q", got)
+	}
+	if got := fallbackTitle("dev", "\n\nScreenshot the desktop app\nwith extra detail"); got != "Screenshot the desktop app" {
+		t.Errorf("fallback multiline: %q", got)
+	}
+	if got := fallbackTitle("agent", "In the repo /work/switchboard (switchboard project: Go daemon + Qt6 QML desktop client). Bug: chat titles are long.\nMore"); got != "Bug: chat titles are long" {
+		t.Errorf("fallback preamble: %q", got)
+	}
+	if got := fallbackTitle("agent", "In the repo /work/x (a. b):\nScreenshot the app"); got != "Screenshot the app" {
+		t.Errorf("fallback preamble line: %q", got)
 	}
 	for in, want := range map[string]string{
 		"\"Add rate limiting tests\"\n": "Add rate limiting tests",
