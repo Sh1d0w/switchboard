@@ -1152,6 +1152,14 @@ private slots:
                 QTest::qWait(300);
                 const QString tag = narrow ? "narrow-" + pal.key() : pal.key();
                 h.shot("pulls-" + tag);
+                auto noWarnings = [&] {
+                    QStringList bad;
+                    for (const QString &w : h.warnings)
+                        if (!w.contains("Connection refused") && !w.contains("setBackend"))
+                            bad << w;
+                    return bad.join("\n");
+                };
+                QVERIFY2(noWarnings().isEmpty(), qPrintable(noWarnings()));
                 if (narrow)
                     continue;
                 QObject *pp = h.find("pullsPanel");
@@ -1183,11 +1191,7 @@ private slots:
                 h.backend.m_pulls.clear();
                 emit h.backend.pullsChanged();
                 h.shot("pulls-empty-" + tag);
-                QStringList bad;
-                for (const QString &w : h.warnings)
-                    if (!w.contains("Connection refused") && !w.contains("setBackend"))
-                        bad << w;
-                QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+                QVERIFY2(noWarnings().isEmpty(), qPrintable(noWarnings()));
             }
         }
     }
