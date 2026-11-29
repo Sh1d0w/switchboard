@@ -424,6 +424,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "review_reply": // (review.go)
 		return e.reviewReply(t, raw)
 
+	case "read_issue", "list_issues", "create_issue", "comment_issue", "set_issue_state", "set_issue_labels",
+		"read_pull_request", "list_pull_requests", "comment_pull_request", "merge_pull_request":
+		return e.issueTool(ctx, t, name, a)
+
 	case "advise":
 		return e.advise(ctx, rt, t, raw)
 
