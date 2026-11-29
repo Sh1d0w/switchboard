@@ -165,7 +165,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				_ = json.Unmarshal(ev.Payload, &p)
 				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
-				rt.busy, rt.lastWork = true, time.Now()
+				rt.busy, rt.lastWork, rt.afterTurn = true, time.Now(), ""
 				rt.mu.Unlock()
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
@@ -182,8 +182,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.st.EndGrant(t.ID)               // a message's permission lasts for the turn it started
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
+				after := rt.afterTurn
+				rt.afterTurn = ""
 				rt.mu.Unlock()
-				if cur, err := thread(); err == nil && cur.Status == "running" {
+				if cur, err := thread(); err == nil && after != "" && cur.Status == "running" {
+					e.setStatus(cur, after) // it reported during the turn (reportStatus)
+				} else if err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 					e.backToArchive(cur, userTurn)
 					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)

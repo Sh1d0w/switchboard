@@ -275,3 +275,20 @@ func TestGrantsArrivingWhileWaitingAndOldOnes(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// A chat working on another machine publishes there; its commits reach this copy when its
+// turn ends. Until then guard must not call its newer tip lost (nor touch its branch).
+func TestGuardWaitsForAMachinesTip(t *testing.T) {
+	e := &Engine{rts: map[string]*threadRT{}}
+	local := &store.Thread{ID: "th_l", Status: "running"}
+	remote := &store.Thread{ID: "th_r", Status: "running"}
+	idle := &store.Thread{ID: "th_i", Status: "idle"}
+	e.rts[local.ID] = &threadRT{machine: store.LocalMachine}
+	e.rts[remote.ID] = &threadRT{machine: "mc_1"}
+	e.rts[idle.ID] = &threadRT{machine: "mc_1"}
+	for th, want := range map[*store.Thread]string{local: "forward", remote: "syncing", idle: "forward", {ID: "th_none", Status: "running"}: "forward"} {
+		if got := e.tipCheck(th); got != want {
+			t.Errorf("%s: %s, want %s", th.ID, got, want)
+		}
+	}
+}

@@ -94,7 +94,11 @@ public:
     QVariantMap artifact() const { return m_artifact; }
     QVariantList pulls() const { return m_pulls; }
     int openPulls() const;
-    Q_INVOKABLE void loadPulls();
+    Q_INVOKABLE void loadPulls(bool refresh = false);
+    // threadId is ancestor, or one of its helpers (theirs too)
+    Q_INVOKABLE bool isUnder(const QString &threadId, const QString &ancestor) const;
+    Q_PROPERTY(bool pullsLoading READ pullsLoading NOTIFY pullsLoadingChanged)
+    bool pullsLoading() const { return m_pullsLoading; }
     QVariantList automations() const { return m_automations; }
     QString serverTz() const { return m_serverTz; }
     QString buildLog() const { return m_buildLog; }
@@ -308,6 +312,7 @@ signals:
     void inboxChanged();
     void artifactsChanged();
     void pullsChanged();
+    void pullsLoadingChanged();
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
@@ -398,7 +403,7 @@ private:
     QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_pulls;
-    bool m_pullsLoading = false, m_pullsAgain = false;
+    bool m_pullsLoading = false, m_pullsAgain = false, m_pullsRefresh = false;
     QTimer m_pullsTimer;
     QVariantList m_automations;
     QString m_serverTz;
