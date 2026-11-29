@@ -12,7 +12,9 @@ Rectangle {
     signal openImage(string url)
     signal editProject()
     signal toggleInspector()
+    signal openPulls()
     property bool inspectorOpen: false
+    property bool pullsOpen: false // the side panel shows the Pull requests tab
     property alias composer: input
     readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
@@ -193,10 +195,46 @@ Rectangle {
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
+                Item { // the project's pull requests: how many are open (red when one needs a look)
+                    objectName: "pullsButton"
+                    readonly property bool trouble: backend.pulls.some(pr => pr.state === "open" && (pr.conflict || pr.changes_requested || pr.checks === "failing"))
+                    visible: backend.pulls.length > 0
+                    implicitWidth: 28
+                    implicitHeight: 28
+                    IconButton {
+                        anchors.fill: parent
+                        icon: "git-pull-request"
+                        active: pane.pullsOpen
+                        tip: backend.openPulls === 1 ? qsTr("Pull requests: 1 open (Ctrl+Shift+P)")
+                                                     : qsTr("Pull requests: %1 open (Ctrl+Shift+P)").arg(backend.openPulls)
+                        onClicked: pane.openPulls()
+                    }
+                    Rectangle {
+                        objectName: "pullsBadge"
+                        visible: backend.openPulls > 0
+                        x: parent.width - width / 2 - 4
+                        y: -3
+                        width: Math.max(15, bt.implicitWidth + 8)
+                        height: 15
+                        radius: 7.5
+                        color: parent.trouble ? Ui.bad : Ui.accent
+                        border.width: 2
+                        border.color: Ui.bg
+                        Text {
+                            id: bt
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: backend.openPulls > 99 ? "99+" : backend.openPulls
+                            color: parent.parent.trouble ? Ui.bg : Ui.accentText
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                        }
+                    }
+                }
                 IconButton {
                     icon: "panel-right"
                     active: pane.inspectorOpen
-                    tip: qsTr("Changes, artifacts and memory (Ctrl+B)")
+                    tip: qsTr("Side panel: changes, artifacts, memory, skills and pull requests (Ctrl+B)")
                     onClicked: pane.toggleInspector()
                 }
                 IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }

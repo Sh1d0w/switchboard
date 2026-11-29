@@ -64,4 +64,19 @@ QtObject {
     function artifactIcon(kind) {
         return ({ plan: "list-todo", markdown: "file-text", code: "file-code", html: "app-window", mermaid: "workflow" })[kind] || "file"
     }
+    // A pull or merge request's state as words, icon and tint: Draft, Open, Merged, Closed.
+    function prLook(state, draft) {
+        if (state === "merged") return { text: qsTr("Merged"), icon: "git-merge", tint: agent }
+        if (state === "closed") return { text: qsTr("Closed"), icon: "git-pull-request-closed", tint: bad }
+        if (draft) return { text: qsTr("Draft"), icon: "git-pull-request-draft", tint: text }
+        return { text: qsTr("Open"), icon: "git-pull-request", tint: ok }
+    }
+    // Its checks (GitHub check runs and statuses, GitLab's pipeline) on the latest commit.
+    function checksLook(checks) {
+        return ({ passing: { text: qsTr("Checks passing"), icon: "circle-check", tint: ok },
+                  failing: { text: qsTr("Checks failing"), icon: "circle-x", tint: bad },
+                  pending: { text: qsTr("Checks running"), icon: "loader", tint: warn },
+                  none: { text: qsTr("No checks"), icon: "circle-dashed", tint: muted } })[checks]
+            || { text: qsTr("Checks unknown"), icon: "circle-help", tint: muted }
+    }
 }

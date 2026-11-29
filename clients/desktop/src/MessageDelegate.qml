@@ -1305,36 +1305,78 @@ Item {
         }
     }
 
-    // ---- pushed branch / opened PR ----
+    // ---- pushed branch / opened PR: a request's card shows how it stands (pr_status) ----
     Component {
         id: gitC
         Rectangle {
-            implicitHeight: 56
+            id: gitCard
+            objectName: "gitCard"
+            readonly property bool isPR: !!msg.meta.number
+            readonly property var look: Ui.prLook(msg.meta.state || "open", !!msg.meta.draft)
+            readonly property color tint: isPR ? look.tint : Ui.ok
+            readonly property string from: msg.meta.from || "" // in the coordinator's chat: the helper's
+            implicitHeight: gcol.implicitHeight + 24
             radius: Math.max(Ui.radius, 12)
             color: gHover.hovered ? Ui.raised : Ui.surface
-            border.color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, gHover.hovered ? 0.6 : 0.35)
+            border.color: Qt.rgba(tint.r, tint.g, tint.b, gHover.hovered ? 0.6 : 0.35)
             Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Behavior on border.color { ColorAnimation { duration: Ui.normal } }
             RowLayout {
-                anchors.fill: parent
-                anchors.margins: 12
+                id: gcol
+                x: 12; y: 12
+                width: parent.width - 24
                 spacing: 12
                 Rectangle {
+                    Layout.alignment: Qt.AlignTop
                     implicitWidth: 32; implicitHeight: 32; radius: 9
-                    color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.15)
-                    Icon { anchors.centerIn: parent; name: msg.meta.number ? "git-pull-request" : "cloud-upload"; size: 18; color: Ui.ok }
+                    color: Qt.rgba(gitCard.tint.r, gitCard.tint.g, gitCard.tint.b, 0.15)
+                    Behavior on color { ColorAnimation { duration: Ui.normal } }
+                    Icon { anchors.centerIn: parent; name: gitCard.isPR ? gitCard.look.icon : "cloud-upload"; size: 18; color: gitCard.tint }
                 }
-                Column {
+                ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    Text { text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; width: parent.width; textFormat: Text.PlainText }
+                    Item { // the title, then who opened it (in the coordinator's chat)
+                        Layout.fillWidth: true
+                        implicitHeight: gTitle.implicitHeight
+                        Text {
+                            id: gTitle
+                            width: Math.min(implicitWidth, parent.width - (gBy.visible ? Math.min(gBy.implicitWidth, parent.width / 2) + 6 : 0))
+                            text: msg.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight; textFormat: Text.PlainText
+                        }
+                        Text {
+                            id: gBy
+                            objectName: "gitCardBy"
+                            visible: gitCard.from !== ""
+                            x: gTitle.width + 6
+                            width: Math.min(implicitWidth, parent.width - x)
+                            anchors.baseline: gTitle.baseline
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            text: qsTr("by %1").arg((backend.threads, backend.chatTitle(gitCard.from)) || qsTr("a helper"))
+                            color: byHover.hovered ? Ui.link : Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: msg.openThread(gitCard.from) }
+                        }
+                    }
                     Text {
-                        width: parent.width
-                        text: msg.text || (msg.meta.url || "")
+                        Layout.fillWidth: true
+                        text: (gitCard.isPR && msg.meta.repo ? msg.meta.repo + "  ·  " : "") + (msg.text || (msg.meta.url || ""))
                         textFormat: Text.PlainText
                         color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight
                     }
+                    PrStatusChips {
+                        objectName: "gitCardStatus"
+                        visible: gitCard.isPR
+                        Layout.fillWidth: true
+                        Layout.topMargin: 5
+                        pr: msg.meta
+                    }
                 }
                 Row {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 2
                     visible: !!msg.meta.url
                     spacing: 4
                     Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.link; font.pixelSize: Ui.fontSmall + 1 }

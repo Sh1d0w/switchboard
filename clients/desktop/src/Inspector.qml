@@ -3,10 +3,10 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The panel beside the chat: the open chat's changes, the project's artifacts (an artifact
-// opens here) and its memory.
+// opens here), its memory, skills and pull requests.
 Rectangle {
     id: ins
-    property string tab: "changes" // changes | artifacts | memory | skills
+    property string tab: "changes" // changes | artifacts | memory | skills | pulls
     signal close()
     signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
@@ -36,12 +36,13 @@ Rectangle {
                         { key: "changes", label: qsTr("Changes"), keys: "Ctrl+Shift+D" },
                         { key: "artifacts", label: qsTr("Artifacts"), keys: "Ctrl+Shift+A" },
                         { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" },
-                        { key: "skills", label: qsTr("Skills"), keys: "Ctrl+Shift+K" }
+                        { key: "skills", label: qsTr("Skills"), keys: "Ctrl+Shift+K" },
+                        { key: "pulls", label: qsTr("Pull requests"), keys: qsTr("Pull requests (Ctrl+Shift+P)") }
                     ]
                     Rectangle {
                         required property var modelData
                         readonly property bool on: ins.tab === modelData.key
-                        implicitWidth: tl.implicitWidth + 24
+                        implicitWidth: tl.implicitWidth + (ins.width >= 440 ? 24 : 16)
                         implicitHeight: 30
                         radius: Math.max(Ui.smallRadius, 6)
                         color: on ? Ui.selection : th.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
@@ -50,7 +51,10 @@ Rectangle {
                             textFormat: Text.PlainText
                             id: tl
                             anchors.centerIn: parent
-                            text: modelData.label + (modelData.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length : "")
+                            // (a narrow panel says "PRs")
+                            text: (modelData.key === "pulls" && ins.width < 500 ? qsTr("PRs") : modelData.label)
+                                  + (modelData.key === "artifacts" && backend.artifacts.length ? "  " + backend.artifacts.length
+                                                   : modelData.key === "pulls" && backend.openPulls ? "  " + backend.openPulls : "")
                             color: on ? Ui.strong : Ui.muted
                             font.pixelSize: Ui.fontSmall + 1
                             font.weight: on ? Font.DemiBold : Font.Normal
@@ -71,7 +75,7 @@ Rectangle {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: ["changes", "artifacts", "memory", "skills"].indexOf(ins.tab)
+            currentIndex: ["changes", "artifacts", "memory", "skills", "pulls"].indexOf(ins.tab)
             ChangesView { visible: ins.visible && ins.tab === "changes" }
             Item {
                 // the project's artifacts, newest first; one opens in place
@@ -163,6 +167,7 @@ Rectangle {
             }
             MemoryView { visible: ins.visible && ins.tab === "memory" }
             SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
+            PullsPanel { visible: ins.visible && ins.tab === "pulls" }
         }
     }
 }
