@@ -286,7 +286,13 @@ Rectangle {
             // Stick to the bottom while the user is there; leave them alone when they
             // scroll up (by wheel, drag, flick or the scrollbar).
             property bool atEnd: true
-            onContentYChanged: if (moving || dragging || vbar.pressed) atEnd = (contentY + height >= contentHeight - 40)
+            // Once the user deliberately reaches the bottom (via the pill or by scrolling
+            // there), never show the pill again on later scrolling.
+            property bool latestPinned: false
+            onContentYChanged: if (moving || dragging || vbar.pressed) {
+                atEnd = (contentY + height >= contentHeight - 40)
+                if (atEnd) latestPinned = true
+            }
             // One jump per event-loop pass, however many height changes come in it: callLater
             // coalesces calls of the same function (a new arrow each time would not be).
             function stickToEnd() { if (atEnd && !moving) positionViewAtEnd() }
@@ -294,11 +300,11 @@ Rectangle {
             onCountChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
             Connections {
                 target: backend
-                function onThreadSelected() { list.atEnd = true; Qt.callLater(list.stickToEnd) }
+                function onThreadSelected() { list.atEnd = true; list.latestPinned = false; Qt.callLater(list.stickToEnd) }
             }
             Connections { // a whole chat at once (opened, or from its copy): start at its end, not its top
                 target: backend.chat
-                function onModelReset() { list.atEnd = true; list.positionViewAtEnd() }
+                function onModelReset() { list.atEnd = true; list.latestPinned = false; list.positionViewAtEnd() }
             }
             // a live message's entrance (MessageDelegate), made for it alone and gone after
             Component {
@@ -330,8 +336,8 @@ Rectangle {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: list.atEnd ? -40 : 14
-                opacity: list.atEnd ? 0 : 1
+                anchors.bottomMargin: (list.atEnd || list.latestPinned) ? -40 : 14
+                opacity: (list.atEnd || list.latestPinned) ? 0 : 1
                 width: jl.implicitWidth + 26; height: 30
                 radius: 15
                 color: Ui.raised
@@ -345,7 +351,7 @@ Rectangle {
                     Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-down"; size: 14; color: Ui.strong }
                     Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
                 }
-                TapHandler { onTapped: { list.atEnd = true; list.positionViewAtEnd() } }
+                TapHandler { onTapped: { list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
 
@@ -649,7 +655,7 @@ Rectangle {
         input.text = ""
         strip.clear()
         resetGrants()
-        list.atEnd = true
+        list.atEnd = true; list.latestPinned = true
     }
 
     // Files dragged over the chat attach to the message being written.
