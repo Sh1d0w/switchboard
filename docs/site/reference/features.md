@@ -554,7 +554,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### PROJ-003 · Build the project image
 
-- **Behaviour:** Show build status (ready · hash, building, failed, not built) and the log (Show log; open by itself after a failed build); Rebuild.
+- **Behaviour:** Show build status (ready · hash, building, failed, not built) and the log (Show log; open by itself while a build runs or after one failed); Rebuild.
 - **Acceptance:** the status follows build events live and Rebuild forces a new build.
 - **API / events / tools:** API: `POST /projects/{id}/build`; events: `build`, `build_log`.
 - **Desktop:** Project settings → Image → Rebuild.

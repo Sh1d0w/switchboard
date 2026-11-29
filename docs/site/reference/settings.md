@@ -197,7 +197,7 @@ A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters
 
 ### Bootstrap script
 
-Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself after a failed build); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
+Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
 
 For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script, which you paste here.
 
