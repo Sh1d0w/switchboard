@@ -643,6 +643,12 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		if err := json.Unmarshal(c.Secret, &sec); err != nil {
 			return nil, "", err
 		}
+		if sec.isPAT() {
+			if sec.Expires != 0 && sec.Expires <= time.Now().Unix() {
+				return nil, "", fmt.Errorf("the GitHub token of the %q connection has expired: add a new one in Settings → Git connections", c.Name)
+			}
+			return c, sec.Token, nil
+		}
 		owner, repo, ok := githubOwnerRepo(r.URL)
 		if !ok {
 			return nil, "", fmt.Errorf("not a GitHub URL: %s", r.URL)

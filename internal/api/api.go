@@ -811,7 +811,50 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/connections/github", func(w http.ResponseWriter, r *http.Request) error {
 		// The user's browser finishes the setup on github.com; see connectRoutes.
-		writeJSON(w, 200, map[string]string{"url": a.base + "/connect/github/start?state=" + a.e.NewGitHubSetup()})
+		var req struct {
+			Name string `json:"name"`
+		}
+		if r.ContentLength != 0 { // older clients send no body
+			if err := decode(r, &req); err != nil {
+				return err
+			}
+		}
+		name, err := a.e.GitHubSetupName(req.Name)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"url": a.base + "/connect/github/start?state=" + a.e.NewGitHubSetup(name)})
+		return nil
+	})
+	h("POST /api/v1/connections/github/token", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Name  string `json:"name"`
+			Token string `json:"token"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		c, err := a.e.ConnectGitHubToken(r.Context(), req.Name, req.Token)
+		if err != nil {
+			return err
+		}
+		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": "github"}, true)
+		writeJSON(w, 201, c)
+		return nil
+	})
+	h("PATCH /api/v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		c, err := a.e.RenameConnection(r.PathValue("id"), req.Name)
+		if err != nil {
+			return err
+		}
+		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": c.Kind}, true)
+		writeJSON(w, 200, c)
 		return nil
 	})
 	h("GET /api/v1/connections/{id}/repos", func(w http.ResponseWriter, r *http.Request) error {
@@ -855,23 +898,24 @@ func (a *API) connectRoutes(mux *http.ServeMux) {
 		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>%s</title><body style="font:16px system-ui;background:#1a1b26;color:#c0caf5;display:grid;place-items:center;height:90vh"><div style="max-width:520px;text-align:center"><h2>%s</h2>%s</div>`, html.EscapeString(title), html.EscapeString(title), body)
 	}
 	mux.HandleFunc("GET /connect/github/start", func(w http.ResponseWriter, r *http.Request) {
-		state := r.URL.Query().Get("state")
-		if !a.e.TakeGitHubState(state) {
+		name, valid := a.e.TakeGitHubState(r.URL.Query().Get("state"))
+		if !valid {
 			page(w, "Link expired", "<p>Start again from Switchboard's settings.</p>")
 			return
 		}
-		next := a.e.NewGitHubSetup() // the callback step gets its own state
+		next := a.e.NewGitHubSetup(name) // the callback step gets its own state
 		manifest, _ := json.Marshal(core.GitHubManifest(a.base))
 		page(w, "Creating your Switchboard GitHub App…", fmt.Sprintf(`<p>GitHub will ask you to confirm. The app is private to your account.</p>
 <form id="f" method="post" action="https://github.com/settings/apps/new?state=%s"><input type="hidden" name="manifest" value="%s"><button>Continue to GitHub</button></form>
 <script>document.getElementById("f").submit()</script>`, url.QueryEscape(next), html.EscapeString(string(manifest))))
 	})
 	mux.HandleFunc("GET /connect/github/callback", func(w http.ResponseWriter, r *http.Request) {
-		if !a.e.TakeGitHubState(r.URL.Query().Get("state")) {
+		name, valid := a.e.TakeGitHubState(r.URL.Query().Get("state"))
+		if !valid {
 			page(w, "Link expired", "<p>Start again from Switchboard's settings.</p>")
 			return
 		}
-		c, slug, err := a.e.CompleteGitHubApp(r.Context(), r.URL.Query().Get("code"))
+		c, slug, err := a.e.CompleteGitHubApp(r.Context(), r.URL.Query().Get("code"), name)
 		if err != nil {
 			page(w, "GitHub setup failed", "<p>"+html.EscapeString(err.Error())+"</p>")
 			return
