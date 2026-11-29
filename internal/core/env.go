@@ -132,6 +132,92 @@ func pruneImages(repo, keep, owner string) {
 	}
 }
 
+// pruneDangling removes the untagged images this server's builds left (Rebuild builds under
+// the same tag, and the image it replaces loses its name). Only images labelled as owner's.
+// pruneAllButNewest removes a repository's images but its newest, only owner's: a machine
+// can't tell which image of a project is current (the control plane decides), but the newest
+// is the one it built last.
+func pruneAllButNewest(repo, owner string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := docker(ctx, "images", "--filter", "reference="+repo+":*", "--filter", "label=switchboard.host="+owner, "--format", "{{.Repository}}:{{.Tag}}")
+	if err != nil {
+		return
+	}
+	for _, ref := range strings.Fields(out) { // (newest first)
+		if _, tag, ok := strings.Cut(ref, ":"); ok && generatedTag.MatchString(tag) {
+			pruneImages(repo, ref, owner)
+			return
+		}
+	}
+}
+
+func pruneDangling(owner string) {
+	if owner == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, _ = docker(ctx, "image", "prune", "-f", "--filter", "label=switchboard.host="+owner)
+}
+
+// sweepImages removes, every hour, this server's images that no project needs any more:
+// those built from an earlier script or base (a base change leaves every project's image
+// stale, and a project nobody opens again would keep its old one for good) and the untagged
+// ones. An image a container still uses stays until a later sweep. (Old bases go when a new
+// base is built: another version of Switchboard on this Docker may still build on one.)
+func (e *Engine) sweepImages() {
+	e.goBG(func() {
+		ctx, cancel := context.WithTimeout(e.bgCtx, 5*time.Minute)
+		defer cancel()
+		e.sweepImagesNow(ctx)
+	})
+}
+
+func (e *Engine) sweepImagesNow(ctx context.Context) {
+	baseID := imageID(ctx, e.images.BaseTag())
+	owner := e.hostLabel()
+	if baseID == "" || owner == "" {
+		return // (no base built here yet: nothing of ours to tell from stale)
+	}
+	ps, err := e.st.Projects()
+	if err != nil {
+		return
+	}
+	for _, listed := range ps {
+		e.sweepProjectImages(listed.ID, baseID, owner)
+	}
+	pruneDangling(owner)
+}
+
+// sweepProjectImages prunes one project's images but its current one, under the builder's
+// lock (a build finishing meanwhile mustn't lose its new image) and with the project as it
+// is now (its script may have just changed).
+func (e *Engine) sweepProjectImages(id, baseID, owner string) {
+	l := e.images.lock("p:" + id)
+	l.Lock()
+	defer l.Unlock()
+	p, err := e.st.Project(id)
+	if err != nil {
+		return // (deleted meanwhile: its deletion removes its images)
+	}
+	keep := ""
+	if strings.TrimSpace(p.Bootstrap) != "" {
+		secs, err := e.st.Secrets(p.ID)
+		if err != nil {
+			return // (can't tell which image is current: next time)
+		}
+		var names []string
+		for _, s := range secs {
+			if s.Scope == "build" {
+				names = append(names, s.Name)
+			}
+		}
+		keep = "switchboard/p-" + p.ID + ":" + projectImageHash(baseID, p.Bootstrap, names)
+	}
+	pruneImages("switchboard/p-"+p.ID, keep, owner)
+}
+
 // ImageUpToDate reports whether the project's image for its current bootstrap exists.
 func (e *Engine) ImageUpToDate(ctx context.Context, projectID string) bool {
 	p, err := e.st.Project(projectID)

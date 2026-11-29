@@ -352,6 +352,11 @@ func (a *Agent) gc(threads, projects []string) {
 			l.Unlock()
 		}
 	}
+	for id := range keep { // the projects still here: their newest image only, no leftovers
+		if validID(id) && strings.HasPrefix(id, "pj_") {
+			core.TidyProjectImages(id, a.hostLabel())
+		}
+	}
 }
 
 // inUse: a chat (or a project's chat) runs here, is starting, or has a command waiting.

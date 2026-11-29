@@ -27,7 +27,9 @@ var longClient = &http.Client{CheckRedirect: httpClient.CheckRedirect}
 type longCallKey struct{}
 
 // longCall marks a context whose provider requests may run until the context ends.
-func longCall(ctx context.Context) context.Context { return context.WithValue(ctx, longCallKey{}, true) }
+func longCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, longCallKey{}, true)
+}
 
 func clientFor(ctx context.Context) *http.Client {
 	if ctx.Value(longCallKey{}) != nil {

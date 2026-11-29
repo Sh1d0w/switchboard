@@ -177,7 +177,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 			case "run_finished":
 				userTurn := e.st.Grant(t.ID).User // (before it ends with the turn)
-				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
+				e.st.EndGrant(t.ID)               // a message's permission lasts for the turn it started
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				rt.mu.Unlock()
