@@ -44,7 +44,7 @@ Sheet {
     }
     function setPolicy(map) {
         err = ""
-        backend.request("PUT", "/projects/" + projectId + "/mcp/" + serverId, { enabled: true, tools: map }, (e) => {
+        backend.request("PUT", "/projects/" + projectId + "/mcp/" + serverId, { tools: map }, (e) => { // (its switch stays as it is)
             dlg.err = e || ""
             dlg.load()
             dlg.changed()

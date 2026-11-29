@@ -189,8 +189,10 @@ Sheet {
     // project's list); anything else, its chat
     function openItem(item, req) {
         dlg.close()
-        if (item.kind === "mcp_auth") {
-            backend.openSettings(1)
+        if (item.kind === "mcp_auth") { // a project's own server is signed in to in that project's settings
+            const srv = req ? backend.mcpServers.find(s => s.id === req.server_id) : null
+            if (srv && srv.project_id) backend.openProjectSettings(srv.project_id, "network")
+            else backend.openSettings(1)
             return
         }
         if (item.kind === "automation" && req) {

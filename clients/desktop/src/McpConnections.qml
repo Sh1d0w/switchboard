@@ -3,14 +3,35 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Settings → Connections → Connected tools: the MCP servers signed in on the Switchboard
-// machine, each with its state and what can be done about it. Everything a server says
-// (its name, errors) is shown as plain text.
+// machine. First the global ones, each with its state, what can be done about it, and its
+// switch for every project: on, every project's agents get it (a project can switch it off
+// for itself); off, only the projects that switch it on in their own settings do, and the
+// others' agents don't carry its tools in their instructions. Then each project's own
+// servers, read only and grouped by project: they're added, signed in to and removed in that
+// project's settings, where each group links. They're listed here too because every sign-in
+// on this machine is yours, wherever it's used. Everything a server says is plain text.
 ColumnLayout {
     id: mc
     spacing: 12
     property string err: ""
     property string busyId: ""
     readonly property var servers: backend.mcpServers
+    readonly property var globals: servers.filter(s => !s.project_id)
+    readonly property var owned: servers.filter(s => !!s.project_id)
+    readonly property var everywhere: globals.filter(s => s.global_on)
+    // what the servers on everywhere put in every agent's instructions (at most)
+    readonly property int listedEverywhere: everywhere.reduce((n, s) => n + (s.listed || 0), 0)
+    // the projects with servers of their own, in the order of the project list
+    readonly property var owners: {
+        const ids = []
+        for (const s of owned) if (ids.indexOf(s.project_id) < 0) ids.push(s.project_id)
+        const order = (backend.projects || []).map(p => p.id)
+        return ids.sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    }
+    function projectName(id) {
+        const p = (backend.projects || []).find(x => x.id === id)
+        return p ? p.name : id
+    }
 
     // what a row says about its state: tint, icon, words
     function look(s) {
@@ -19,11 +40,18 @@ ColumnLayout {
         if (s.status === "error") return { tint: Ui.bad, icon: "circle-x", word: qsTr("Can't be reached") }
         return { tint: Ui.muted, icon: "circle-dot", word: s.auth === "oauth" ? qsTr("Not signed in") : qsTr("Not checked") }
     }
+    // who uses it: "used by 3 projects", "off in 1", "not used by a project yet"
+    function usage(s) {
+        const n = (s.projects || []).length, off = (s.off_in || []).length
+        const parts = [n ? qsTr("used by %n projects", "", n) : qsTr("not used by a project yet")]
+        if (s.global_on && off) parts.push(qsTr("switched off in %n", "", off))
+        return parts.join(", ")
+    }
     function detail(s) {
         if (s.status === "connected") {
             const parts = [s.auth === "oauth" ? qsTr("Signed in") : s.auth === "header" ? qsTr("With a key") : qsTr("No sign-in")]
             parts.push(qsTr("%n tools", "", s.tool_count))
-            parts.push(s.projects.length ? qsTr("used by %n projects", "", s.projects.length) : qsTr("not used by a project yet"))
+            parts.push(usage(s))
             if (s.status_detail) parts.push(s.status_detail)
             return parts.join(" · ")
         }
@@ -35,11 +63,12 @@ ColumnLayout {
         backend.request("POST", "/mcp/servers/" + s.id + "/refresh-tools", null, (e, r) => {
             mc.busyId = ""
             if (e) { mc.err = e; return }
-            const n = (r.added || []).length + (r.removed || []).length + (r.changed || []).length
-            mc.err = ""
             backend.loadMcpServers()
-            if (n === 0) return
         })
+    }
+    function setEverywhere(s, on) {
+        err = ""
+        backend.request("PATCH", "/mcp/servers/" + s.id, { global_on: on }, (e) => { mc.err = e || ""; backend.loadMcpServers() })
     }
     function remove(s) { backend.request("DELETE", "/mcp/servers/" + s.id, null, (e) => { mc.err = e || ""; backend.loadMcpServers() }) }
     function disconnectServer(s) { backend.request("POST", "/mcp/servers/" + s.id + "/disconnect", null, (e) => { mc.err = e || ""; backend.loadMcpServers() }) }
@@ -50,14 +79,32 @@ ColumnLayout {
     SettingsSection {
         title: qsTr("Connected tools")
         description: qsTr("Outside services agents can use, such as Jira. Sign-ins stay on the Switchboard machine; agents never see them.")
-        hint: qsTr("Anyone who can reach this server can use them. Pick, per project, which tools its agents may use.")
-        actions: PrimaryButton { visible: mc.servers.length > 0; text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
+        hint: qsTr("Anyone who can reach this server can use them. A server on everywhere reaches every project; one that's off reaches only the projects that switch it on. Each project picks which of its tools its agents may use, and can add servers of its own in its settings.")
+        actions: PrimaryButton { visible: mc.globals.length > 0; text: qsTr("Add a tool server"); icon: "plus"; quiet: true; onClicked: connectDlg.openNew() }
     }
 
-    // ---- the servers ----
+    // what the servers on everywhere cost every agent's instructions
+    RowLayout {
+        visible: mc.globals.length > 0
+        Layout.fillWidth: true
+        spacing: 8
+        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "brain"; size: 14; color: Ui.muted }
+        Text {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: mc.everywhere.length === 0
+                  ? qsTr("None is on everywhere: only projects that switch one on carry its tools in their agents' instructions.")
+                  : qsTr("On everywhere: %1. Every project's agents carry up to %2 tool names from them in their instructions; switch off what most projects don't need, and switch it on in those that do.")
+                        .arg(mc.everywhere.map(s => s.name).join(", ")).arg(mc.listedEverywhere)
+            color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+        }
+    }
+
+    // ---- the global servers ----
     Rectangle {
         Layout.fillWidth: true
-        visible: mc.servers.length > 0
+        visible: mc.globals.length > 0
         implicitHeight: list.implicitHeight
         radius: Math.max(Ui.radius, 10)
         color: Ui.surface
@@ -67,7 +114,7 @@ ColumnLayout {
             width: parent.width
             spacing: 0
             Repeater {
-                model: mc.servers
+                model: mc.globals
                 delegate: Rectangle {
                     id: row
                     required property var modelData
@@ -83,7 +130,6 @@ ColumnLayout {
                     Component.onCompleted: fadeIn.start()
                     NumberAnimation { id: fadeIn; target: row; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
                     Rectangle { visible: row.index > 0; width: parent.width; height: 1; color: Ui.line }
-                    HoverHandler { id: rh }
                     RowLayout {
                         id: rowCol
                         x: 14; y: 11
@@ -108,6 +154,26 @@ ColumnLayout {
                                     spacing: 5
                                     Icon { anchors.verticalCenter: parent.verticalCenter; name: row.lk.icon; size: 13; color: row.lk.tint }
                                     Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: row.lk.word; color: row.lk.tint; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                                }
+                                // its switch for every project
+                                Rectangle { implicitWidth: 1; implicitHeight: 18; color: Ui.line }
+                                Row {
+                                    spacing: 7
+                                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "globe"; size: 13; color: row.modelData.global_on ? Ui.accent : Ui.muted }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText
+                                        text: qsTr("Everywhere")
+                                        color: row.modelData.global_on ? Ui.strong : Ui.muted
+                                        font.pixelSize: Ui.fontSmall + 1
+                                    }
+                                    MiniSwitch {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        checked: !!row.modelData.global_on
+                                        tip: row.modelData.global_on ? qsTr("On for every project; a project can switch it off for itself")
+                                                                     : qsTr("Only the projects that switch it on get it. Switch on for every project")
+                                        onToggled: (v) => mc.setEverywhere(row.modelData, v)
+                                    }
                                 }
                             }
                             RowLayout {
@@ -190,18 +256,65 @@ ColumnLayout {
         }
     }
     SettingsCard {
-        visible: mc.servers.length === 0
+        visible: mc.globals.length === 0
         padding: 28
         EmptyState {
             icon: "plug"
-            title: qsTr("No tools connected yet")
-            text: qsTr("Add Jira, Linear, GitHub or any MCP server on the public internet; then pick, per project, which tools its agents may use.")
+            title: mc.owned.length ? qsTr("No tools for every project yet") : qsTr("No tools connected yet")
+            text: qsTr("Add Google, Jira, Linear, GitHub or any MCP server on the public internet, for every project or only those that switch it on. A tool only one project uses is added in that project's settings.")
             actionText: qsTr("Add a tool server")
             actionIcon: "plus"
             onAction: connectDlg.openNew()
         }
     }
     ErrorBanner { text: mc.err; onDismissed: mc.err = "" }
+
+    // ---- each project's own (managed in that project's settings) ----
+    SettingsSection {
+        visible: mc.owned.length > 0
+        Layout.topMargin: 12
+        title: qsTr("Projects' own tools")
+        description: qsTr("Added in a project's settings: only that project's agents can use them. Sign in, choose tools and remove them there.")
+        Repeater {
+            model: mc.owners
+            delegate: SettingsCard {
+                id: group
+                required property string modelData
+                readonly property var mine: mc.owned.filter(s => s.project_id === modelData)
+                padding: 0
+                spacing: 0
+                SettingsListRow {
+                    title: mc.projectName(group.modelData)
+                    subtitle: qsTr("%n servers of its own", "", group.mine.length)
+                    leadingWidth: 30
+                    leading: IconTile { icon: "folder-git-2"; size: 30; tint: Ui.accent }
+                    actionsWidth: 160
+                    actions: PrimaryButton {
+                        text: qsTr("Open its settings")
+                        trailingIcon: "arrow-right"
+                        quiet: true
+                        flat: true
+                        implicitHeight: 28
+                        onClicked: backend.openProjectSettings(group.modelData, "network")
+                    }
+                }
+                Repeater {
+                    model: group.mine
+                    delegate: SettingsListRow {
+                        id: orow
+                        required property var modelData
+                        readonly property var lk: mc.look(modelData)
+                        divider: true
+                        title: modelData.name
+                        subtitle: String(modelData.host || "").split(":")[0] + (modelData.status === "connected" ? " · " + qsTr("%n tools", "", modelData.tool_count) : "")
+                        leadingWidth: 30
+                        leading: Item { implicitWidth: 30; implicitHeight: 16; Icon { anchors.centerIn: parent; name: orow.modelData.status === "connected" ? "plug" : "unplug"; size: 15; color: orow.lk.tint } }
+                        badges: Chip { icon: orow.lk.icon; text: orow.lk.word; tint: orow.lk.tint }
+                    }
+                }
+            }
+        }
+    }
 
     McpConnect { id: connectDlg; parent: Overlay.overlay }
 }
