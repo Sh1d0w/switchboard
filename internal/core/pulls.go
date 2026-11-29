@@ -83,6 +83,28 @@ func (e *Engine) PullRequests(projectID, threadID string) ([]store.PullRequest, 
 	return e.st.PullRequests(projectID, threadID)
 }
 
+// RefreshPulls reads a project's open requests from their hosts now (the apps' Reload), then
+// lists them. A host that doesn't answer in time leaves what was known.
+func (e *Engine) RefreshPulls(ctx context.Context, projectID string) ([]store.PullRequest, error) {
+	if !e.pullWatching.CompareAndSwap(false, true) { // a sweep is reading them already (never two at once: one notice per change)
+		return e.st.PullRequests(projectID, "")
+	}
+	defer e.pullWatching.Store(false)
+	prs, err := e.st.OpenPullRequests("")
+	if err != nil {
+		return nil, err
+	}
+	for i := range prs {
+		if prs[i].ProjectID != projectID {
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 20*time.Second)
+		e.checkPull(c, &prs[i])
+		cancel()
+	}
+	return e.st.PullRequests(projectID, "")
+}
+
 // watchPulls reads every open request once (one sweep at a time, in the background).
 func (e *Engine) watchPulls() {
 	if !e.pullWatching.CompareAndSwap(false, true) {
