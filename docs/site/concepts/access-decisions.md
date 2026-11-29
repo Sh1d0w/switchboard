@@ -51,6 +51,7 @@ Each entry is an explicit owner decision. Accounts work should revisit every one
 | 2026-11-28 | **Attaching a server to a project is its network allowance**, including for Allowlist projects; calls leave from the control plane, not the chat's egress proxy. "No network" still means no connected tools. | Tokens stay on the control plane; the attachment is an explicit act per project. |
 | 2026-11-28 | **An automation may be allowed to use "Ask" tools without asking**, by a user-only switch any caller can set. | Unattended runs need it; same shape as Allow push. |
 | 2026-11-28 | **Agents can't add MCP servers by any route**: vendor-side `mcp_servers` is refused in every network mode. | One audited path only. |
+| 2026-11-29 | **The advisor is set by any caller**, server-wide or per project (including off). A consultation sends the chat's record (task, the user's messages, steps, the workspace's uncommitted changes, with project secrets masked) to the advisor model's provider, and the project pays for it. | Consistent with the no-tokens model; the choice of model already decides where a chat's work goes. |
 | 2026-11-28 | **Closed: the approval card shows the staged commit's diff.** It was a gap: you approved "commit X" by its id while the Changes panel showed the mirror as it is now, which an agent could move or rewrite after asking. Now the card's **Show changes** reads the staged commit's own diff on the host, from the stage repository a verified bundle filled, and the Changes panel only shows objects a fetch re-hashed. | What you read is what approving publishes. |
 
 ## What any caller can do today, and the permission it should need
@@ -113,6 +114,7 @@ When accounts exist, every event and memory commit authored "user" should record
 | Chats: stop, mark done, delete, bulk-delete archived, rename or change model | `POST /threads/{id}/stop`, `…/done`, `DELETE /threads/{id}`, `POST /projects/{id}/archive/delete`, `PATCH /threads/{id}` | Member for their own chats; Maintainer for any |
 | Attachments upload and delete | `POST`/`DELETE /threads/{id}/attachments…` | Member |
 | Warm up the coordinator | `POST /projects/{id}/main` | Member |
+| A project's advisor (or none) | `advisor` on `PATCH /projects/{id}` | Maintainer |
 | Attach or detach a connected server (binds that account's identity to every chat, helper and automation of the project) | `PUT`/`DELETE /projects/{id}/mcp/{server}` | Maintainer, and only servers shared with the project |
 | Connected tools policy: Allow / Ask / Off per tool; "always allow" from an approval card | `PUT /projects/{id}/mcp/{server}`, `POST /inbox/{id}/answer` (`always`) | Maintainer |
 | Automations: **May use 'Ask' tools without asking** | `allow_mcp_ask` on `POST`/`PATCH /automations…` | **Maintainer only** (as with the push/PR toggles) |
@@ -127,6 +129,7 @@ When accounts exist, every event and memory commit authored "user" should record
 | Git connections (GitHub App, GitLab token) | `POST /connections/github`, `/connections/gitlab`, `DELETE /connections/{id}` | Tokens pinned to their host | Admin |
 | Machines: add (issues a machine token), change, remove | `POST /machines`, `PATCH`/`DELETE /machines/{id}` | Machines authenticate with their token | Admin |
 | Repository rules (allowed local folders, private git hosts) | `PUT /settings/repositories` | Open by decision (see log) | Admin, **needs re-auth** (they decide what files a chat can read) |
+| The server's default advisor (where chats' records go for a second opinion, and what it costs) | `PUT /settings/advisor` | Open by decision (see log); secrets masked in the brief | Admin |
 | Retention (auto-delete archived chats) | `PUT /settings/retention` | Never deletes unsaved or unaccepted work | Admin |
 | Web search (mode, own instance, proxy) | `PUT /websearch`, `POST /websearch/test`, `/websearch/restart` | Instance never exposed beyond the server | Admin |
 | Memory search model | `PUT /memory-search` | — | Admin |
