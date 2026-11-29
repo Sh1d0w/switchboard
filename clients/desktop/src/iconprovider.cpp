@@ -31,11 +31,11 @@ QByteArray IconProvider::tinted(const QString &id) {
     QByteArray svg = source(name);
     if (svg.isEmpty())
         return {};
-    // #rrggbbaa isn't SVG 1.1: colour and opacity go separately
-    const QByteArray color = "#" + hex.left(6).toLatin1();
+    // aarrggbb (QML's own form) isn't SVG 1.1: colour and opacity go separately
+    const QByteArray color = "#" + hex.right(6).toLatin1();
     svg.replace("currentColor", color);
     if (hex.size() == 8) {
-        const double a = hex.right(2).toInt(nullptr, 16) / 255.0;
+        const double a = hex.left(2).toInt(nullptr, 16) / 255.0;
         svg.replace("<svg", "<svg opacity=\"" + QByteArray::number(a, 'f', 3) + "\"");
     }
     return svg;

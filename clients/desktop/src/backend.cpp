@@ -71,8 +71,10 @@ void Backend::setShowDetails(bool on) {
     QSettings().setValue("chat/showDetails", on);
     m_chat.setTidy(!on);
     emit showDetailsChanged();
+    m_history.clear(); // (lean copies: the details view needs everything)
+    m_historyOrder.clear();
     if (!m_threadId.isEmpty()) { // replay the open chat in the other view
-        m_historyLoading = true;
+        setHistoryLoading(true);
         m_historyBuffer.clear();
         loadThreadHistory(m_threadId, 0, {}, ++m_historyGeneration);
     }
@@ -1116,6 +1118,7 @@ void Backend::selectProject(const QString &id) {
         return;
     switchProject(id);
     m_threadId.clear();
+    setHistoryLoading(false); // (a load under way for the chat that was open is dropped)
     m_todos.clear();
     m_chat.clear();
     emit threadSelected();
@@ -1132,7 +1135,6 @@ void Backend::selectThread(const QString &id) {
     if (!pid.isEmpty() && pid != m_projectId) // a chat of another project
         switchProject(pid);
     m_threadId = id;
-    m_chat.clear();
     m_todos.clear();
     m_stats.clear();
     emit statsChanged();
@@ -1142,6 +1144,16 @@ void Backend::selectThread(const QString &id) {
         t.insert("unread", false);
         m_threads.insert(id, t);
         scheduleTree();
+    }
+    const auto cached = m_history.constFind(id);
+    if (cached != m_history.constEnd()) { // shown at once, as it was; then whatever is newer
+        m_chat.load(cached->events);
+        if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+            m_chat.endStreaming();
+        m_historyOrder.removeOne(id);
+        m_historyOrder.append(id);
+    } else {
+        m_chat.clear();
     }
     emit threadSelected();
     emit threadChanged();
@@ -1162,21 +1174,27 @@ void Backend::selectThread(const QString &id) {
             }
         }
     });
-    m_historyLoading = true;
     m_historyBuffer.clear();
-    loadThreadHistory(id, 0, {}, ++m_historyGeneration);
+    if (cached != m_history.constEnd()) {
+        setHistoryLoading(false); // live events go straight to the chat (and the copy)
+        catchUp(id, cached->last, {}, ++m_historyGeneration);
+    } else {
+        setHistoryLoading(true);
+        loadThreadHistory(id, 0, {}, ++m_historyGeneration);
+    }
     loadHelperTodos(id);
 }
 
 // History is paged (the server returns up to 5000 events per call). Live events for
 // the chat are buffered meanwhile and applied after the load; ids de-duplicate.
 void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen) {
-    call("GET", "/threads/" + id + "/events?since=" + QString::number(since), {},
+    const QString lean = m_showDetails ? QString() : QStringLiteral("&lean=1");
+    call("GET", "/threads/" + id + "/events?since=" + QString::number(since) + lean, {},
          [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
              if (id != m_threadId || gen != m_historyGeneration)
                  return;
              if (!err.isEmpty() && acc.isEmpty() && m_chat.rowCount() > 0) { // keep what's shown
-                 m_historyLoading = false;
+                 setHistoryLoading(false);
                  for (const auto &ev : std::as_const(m_historyBuffer))
                      m_chat.apply(ev.toMap());
                  m_historyBuffer.clear();
@@ -1189,11 +1207,98 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
                  return;
              }
              m_chat.load(acc);
-             m_historyLoading = false;
-             for (const auto &ev : std::as_const(m_historyBuffer))
+             if (err.isEmpty())
+                 rememberHistory(id, acc);
+             setHistoryLoading(false);
+             for (const auto &ev : std::as_const(m_historyBuffer)) {
+                 cacheLive(id, ev.toMap());
                  m_chat.apply(ev.toMap());
+             }
              m_historyBuffer.clear();
              if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+                 m_chat.endStreaming();
+         });
+}
+
+void Backend::setHistoryLoading(bool on) {
+    if (on == m_historyLoading)
+        return;
+    m_historyLoading = on;
+    emit historyLoadingChanged();
+}
+
+// What the tidy view reads of an event: tool calls without their output, reasoning without
+// its text (the server's lean=1 drops the same).
+QVariantMap Backend::leanEvent(const QVariantMap &ev) {
+    const QString type = ev.value("type").toString();
+    const char *drop = type == QLatin1String("tool_call") ? "output" : type == QLatin1String("reasoning") ? "text" : nullptr;
+    if (!drop)
+        return ev;
+    QVariantMap p = ev.value("payload").toMap();
+    if (!p.contains(drop))
+        return ev;
+    p.remove(drop);
+    QVariantMap out = ev;
+    out.insert("payload", p);
+    return out;
+}
+
+void Backend::rememberHistory(const QString &id, const QVariantList &events) {
+    if (m_showDetails || id.isEmpty())
+        return;
+    CachedHistory h;
+    h.events.reserve(events.size());
+    for (const auto &v : events) {
+        const QVariantMap ev = v.toMap();
+        const qint64 eid = ev.value("id").toLongLong();
+        if (eid > h.last) { // (stored events only, in order)
+            h.events.append(leanEvent(ev));
+            h.last = eid;
+        }
+    }
+    m_history.insert(id, h);
+    m_historyOrder.removeOne(id);
+    m_historyOrder.append(id);
+    while (m_historyOrder.size() > kHistoryChats)
+        m_history.remove(m_historyOrder.takeFirst());
+}
+
+// A stored event of a chat with a copy joins the copy. The stream brings every event in
+// order (after a reconnect, from the last one seen), so the copy has no gaps.
+void Backend::cacheLive(const QString &tid, const QVariantMap &ev) {
+    auto it = m_history.find(tid);
+    if (it == m_history.end())
+        return;
+    const qint64 id = ev.value("id").toLongLong();
+    if (id <= it->last)
+        return; // ephemeral (progress, deltas), or already in it
+    it->events.append(leanEvent(ev));
+    it->last = id;
+}
+
+// After a chat was shown from its copy: anything newer the server has (normally nothing:
+// the stream kept the copy current). Those join the copy and the chat as if the stream had
+// brought them, without reloading what's shown.
+void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen) {
+    call("GET", "/threads/" + id + "/events?lean=1&since=" + QString::number(since), {},
+         [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
+             if (!err.isEmpty())
+                 return; // the copy stays as shown; the stream goes on adding to it
+             const QVariantList page = data.toList();
+             acc += page;
+             if (page.size() >= 5000) {
+                 catchUp(id, page.last().toMap().value("id").toLongLong(), acc, gen);
+                 return;
+             }
+             const bool shown = id == m_threadId && gen == m_historyGeneration;
+             for (const auto &v : std::as_const(acc)) { // (all newer than the copy was: since=)
+                 const QVariantMap ev = v.toMap();
+                 cacheLive(id, ev); // (one the stream brought meanwhile is skipped by id, here and below)
+                 if (shown)
+                     m_chat.apply(ev);
+             }
+             // (late arrivals show as live ones would; a run they leave open closes unless it runs)
+             if (shown && !acc.isEmpty() && !QStringList{"running", "starting"}.contains(thread().value("status").toString()))
                  m_chat.endStreaming();
          });
 }
@@ -1907,6 +2012,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
         const QString id = p.value("id").toString();
         m_todosOf.remove(id);
         m_stageOf.remove(id);
+        m_history.remove(id);
+        m_historyOrder.removeOne(id);
         if (m_threads.remove(id) > 0) {
             emit threadsChanged();
             scheduleTree();
@@ -1918,6 +2025,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "project_deleted") {
         const QString id = p.value("id").toString();
+        m_history.clear(); // (its chats' copies among them)
+        m_historyOrder.clear();
         for (auto it = m_threads.begin(); it != m_threads.end();) {
             if (it.value().toMap().value("project_id").toString() == id)
                 it = m_threads.erase(it);
@@ -1926,6 +2035,7 @@ void Backend::handleEvent(const QVariantMap &ev) {
         }
         if (!m_threads.contains(m_threadId)) {
             m_threadId.clear();
+            setHistoryLoading(false);
             emit threadSelected();
         }
         emit threadsChanged();
@@ -2064,6 +2174,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
 
     if (tid.isEmpty())
         return;
+    if (!(tid == m_threadId && m_historyLoading))
+        cacheLive(tid, ev); // (while its history loads, the buffered events join after it)
     if (tid == m_threadId) {
         if (type == "tool_progress")
             setActivity(ChatModel::stage(p.value("kind").toString(), p.value("title").toString()));

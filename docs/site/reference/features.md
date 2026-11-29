@@ -132,9 +132,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-004 · Read a chat's history
 
-- **Behaviour:** Load a chat's stored events and render them; then follow live events.
-- **Acceptance:** a reopened chat shows the same transcript as before, including attachments, artifacts and cards, after an app restart.
-- **API / events / tools:** API: `GET /threads/{id}`, `GET /threads/{id}/events`.
+- **Behaviour:** Load a chat's stored events and render them; then follow live events. The tidy view asks for the lean history (`lean=1`: no tool output or reasoning text, which it never shows) and keeps a copy of the last 16 chats opened, kept current by the live stream: opening one again shows it at once and asks only for events newer than the copy. The debug view loads everything and isn't cached. JSON answers come gzip-compressed to clients that accept it.
+- **Acceptance:** a reopened chat shows the same transcript as before, including attachments, artifacts and cards, after an app restart. Switching back to a chat opened before shows it in the same frame, with no wait on the network and no empty-chat welcome in between. A chat opened for the first time never shows the welcome while its history loads.
+- **API / events / tools:** API: `GET /threads/{id}`, `GET /threads/{id}/events?since=&lean=1`.
 - **Desktop:** select a chat.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log`)
 

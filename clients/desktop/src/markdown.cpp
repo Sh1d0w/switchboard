@@ -259,6 +259,10 @@ QVariantList Markdown::segments(const QString &markdown, int px, bool streaming)
     return out;
 }
 
+QString Markdown::renderCached(const QString &markdown, int px) const {
+    return cached(m_prose, {QString::number(px), markdown}, [&] { return render(markdown, px); }, true);
+}
+
 QString Markdown::highlight(const QString &code, const QString &lang, int lines, bool keep) const {
     return cached(m_code, {lang, QString::number(lines), code},
                   [&] { return Highlight::toHtml(code, lang, m_palette, lines); }, keep);

@@ -23,7 +23,7 @@ Item {
     onShownChanged: sync()
     Timer { id: throttle; interval: 120; onTriggered: root.shown = root.text }
     Connections { target: markdown; function onChanged() { root.sync() } } // the theme changed: new colours
-    Component.onCompleted: sync()
+    Component.onCompleted: if (segments.count === 0) sync() // (a text set at creation has synced already)
 
     ListModel { id: segments }
 

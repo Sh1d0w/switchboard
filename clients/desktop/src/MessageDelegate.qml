@@ -31,26 +31,47 @@ Item {
     readonly property real colW: Math.min(columnWidth, width - 48)
     readonly property real colX: (width - colW) / 2
 
-    // Messages that arrive live rise in gently; history appears at rest.
-    opacity: fresh ? 0 : 1
-    transform: Translate { id: lift; y: msg.fresh ? 10 : 0 }
-    Component.onCompleted: if (fresh) entrance.start()
-    ParallelAnimation {
-        id: entrance
-        NumberAnimation { target: msg; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
-        NumberAnimation { target: lift; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
-    }
+    // Messages that arrive live rise in gently; history appears at rest. The animation is
+    // made only for those (from the view's shared `entrance`): a row of history scrolled into
+    // view makes nothing for it.
+    property Component entrance: null
+    opacity: fresh && entrance ? 0 : 1
+    Component.onCompleted: if (fresh && entrance) entrance.createObject(msg, {row: msg, lift: loader}).start()
 
     Loader {
         id: loader
         x: msg.colX
+        y: msg.fresh && msg.entrance ? 10 : 0
         width: msg.colW
-        sourceComponent: ({
-            user: userC, assistant: assistantC, reasoning: reasoningC, tool: toolC, work: workC, helper: helperC, agent: agentC,
-            system: systemC, compaction: compactionC, media: mediaC, helperMedia: helperMediaC, artifact: artifactC, question: questionC, error: errorC, memoryTidy: tidyC,
-            approval: msg.meta.action === "skill_save" ? skillApprovalC : msg.meta.action === "automation_save" ? automationApprovalC : msg.meta.action === "mcp_call" ? mcpApprovalC : approvalC,
-            git: gitC, automation: automationC, reviewreply: reviewReplyC
-        })[msg.kind] || systemC
+        // (a switch, not an object literal: nothing allocated per row, and only an approval's
+        // choice depends on its meta)
+        sourceComponent: {
+            switch (msg.kind) {
+            case "user": return userC
+            case "assistant": return assistantC
+            case "reasoning": return reasoningC
+            case "tool": return toolC
+            case "work": return workC
+            case "helper": return helperC
+            case "agent": return agentC
+            case "compaction": return compactionC
+            case "media": return mediaC
+            case "helperMedia": return helperMediaC
+            case "artifact": return artifactC
+            case "question": return questionC
+            case "error": return errorC
+            case "memoryTidy": return tidyC
+            case "git": return gitC
+            case "automation": return automationC
+            case "reviewreply": return reviewReplyC
+            case "approval": {
+                const action = msg.meta.action
+                return action === "skill_save" ? skillApprovalC : action === "automation_save" ? automationApprovalC
+                     : action === "mcp_call" ? mcpApprovalC : approvalC
+            }
+            }
+            return systemC
+        }
     }
 
     // ---- user ----
@@ -66,20 +87,28 @@ Item {
                 id: userCol
                 anchors.right: parent.right
                 spacing: 6
-                AttachmentGrid {
+                Loader { // (made only for a message that has files: most have none)
                     anchors.right: parent.right
-                    visible: userRow.attachments.length > 0
-                    items: userRow.attachments
-                    maxWidth: msg.colW * 0.82
-                    onOpenImage: (url) => msg.openImage(url)
+                    active: userRow.attachments.length > 0
+                    sourceComponent: Component {
+                        AttachmentGrid {
+                            items: userRow.attachments
+                            maxWidth: msg.colW * 0.82
+                            onOpenImage: (url) => msg.openImage(url)
+                        }
+                    }
                 }
-                ReviewCard { // a code review (it shows its own message), or the comment a reply is on
+                Loader { // a code review (it shows its own message), or the comment a reply is on
                     anchors.right: parent.right
-                    visible: review !== null || replyTo !== null
-                    review: (msg.meta && msg.meta.review) || null
-                    replyTo: (msg.meta && msg.meta.reply_to) || null
-                    text: msg.text
-                    maxWidth: msg.colW * 0.82
+                    active: !!(msg.meta && (msg.meta.review || msg.meta.reply_to))
+                    sourceComponent: Component {
+                        ReviewCard {
+                            review: (msg.meta && msg.meta.review) || null
+                            replyTo: (msg.meta && msg.meta.reply_to) || null
+                            text: msg.text
+                            maxWidth: msg.colW * 0.82
+                        }
+                    }
                 }
                 Rectangle {
                     id: bubble
@@ -190,22 +219,26 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: !rz.open
                         width: col.width - 120
-                        text: msg.text.replace(/\s+/g, " ").slice(0, 140)
+                        text: msg.text.slice(0, 600).replace(/\s+/g, " ").slice(0, 140) // (not the whole text)
                         color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.8)
                         font.pixelSize: Ui.fontSmall; font.italic: true
                         elide: Text.ElideRight
                     }
                 }
-                Text {
-                    textFormat: Text.PlainText
-                    visible: rz.open
+                Loader { // laid out only when opened: a long thought costs nothing folded
+                    active: rz.open
                     width: parent.width
-                    leftPadding: 20
-                    text: msg.text
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                    font.italic: true
-                    wrapMode: Text.Wrap
+                    sourceComponent: Component {
+                        Text {
+                            textFormat: Text.PlainText
+                            leftPadding: 20
+                            text: msg.text
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            font.italic: true
+                            wrapMode: Text.Wrap
+                        }
+                    }
                 }
             }
             TapHandler { onTapped: rz.open = !rz.open }
@@ -219,6 +252,7 @@ Item {
         Item {
             id: tc
             property bool open: false
+            readonly property bool hasDetail: msg.detail !== "" // (read once: the output can be long)
             implicitHeight: tcol.implicitHeight
             Column {
                 id: tcol
@@ -230,63 +264,67 @@ Item {
                     radius: Ui.smallRadius
                     color: tcHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
                     Behavior on color { ColorAnimation { duration: Ui.fast } }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 6
-                        anchors.rightMargin: 6
-                        spacing: 8
-                        Item {
-                            readonly property bool busy: msg.status === "running" || msg.status === "pending" || msg.status === "in_progress"
-                            implicitWidth: 14; implicitHeight: 14
-                            Loader { anchors.centerIn: parent; active: parent.busy; sourceComponent: Spinner { size: 12 } }
-                            Icon {
-                                anchors.centerIn: parent
-                                visible: !parent.busy
-                                name: msg.status === "failed" ? "x" : "check"
-                                size: 14
-                                color: msg.status === "failed" ? Ui.bad : Ui.ok
-                            }
+                    // laid out by hand (no RowLayout): a details view makes hundreds of these rows
+                    Item {
+                        id: tcState
+                        readonly property bool busy: msg.status === "running" || msg.status === "pending" || msg.status === "in_progress"
+                        x: 6; width: 14; height: 14
+                        anchors.verticalCenter: parent.verticalCenter
+                        Loader { anchors.centerIn: parent; active: tcState.busy; sourceComponent: Spinner { size: 12 } }
+                        Icon {
+                            anchors.centerIn: parent
+                            visible: !tcState.busy
+                            name: msg.status === "failed" ? "x" : "check"
+                            size: 14
+                            color: msg.status === "failed" ? Ui.bad : Ui.ok
                         }
-                        Icon { name: Ui.toolIcon(msg.meta.toolKind); size: 14; color: Ui.muted }
-                        Text {
-                            textFormat: Text.PlainText
-                            Layout.fillWidth: true
-                            text: msg.title.replace(/^switchboard_/, "switchboard · ").replace(/\s*\n\s*/g, " ⏎ ")
-                            color: Ui.text
-                            font.pixelSize: Ui.fontSmall + 1
-                            font.family: Ui.mono
-                            maximumLineCount: 1
-                            elide: Text.ElideRight
-                        }
-                        Icon { visible: msg.detail !== ""; name: "chevron-right"; size: 14; color: tcHover.hovered ? Ui.text : Ui.muted; rotation: tc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
                     }
-                    HoverHandler { id: tcHover; cursorShape: msg.detail !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                    TapHandler { onTapped: if (msg.detail !== "") tc.open = !tc.open }
+                    Icon { x: 28; anchors.verticalCenter: parent.verticalCenter; name: Ui.toolIcon(msg.meta.toolKind); size: 14; color: Ui.muted }
+                    Text {
+                        textFormat: Text.PlainText
+                        x: 50
+                        width: parent.width - x - (tc.hasDetail ? 28 : 6)
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: msg.title.replace(/^switchboard_/, "switchboard · ").replace(/\s*\n\s*/g, " ⏎ ")
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                        font.family: Ui.mono
+                        maximumLineCount: 1
+                        elide: Text.ElideRight
+                    }
+                    Icon { visible: tc.hasDetail; x: parent.width - 20; anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: tcHover.hovered ? Ui.text : Ui.muted; rotation: tc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+                    HoverHandler { id: tcHover; cursorShape: tc.hasDetail ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler { onTapped: if (tc.hasDetail) tc.open = !tc.open }
                 }
-                Rectangle {
-                    visible: tc.open
+                Loader { // the output (up to tens of KB) is laid out only when opened
+                    active: tc.open
                     width: parent.width
-                    height: Math.min(out.implicitHeight + 16, 320)
-                    radius: Ui.smallRadius
-                    color: Ui.sidebar
-                    border.color: Ui.line
-                    clip: true
-                    Flickable {
-                        anchors.fill: parent
-                        anchors.margins: 8
-                        contentHeight: out.implicitHeight
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar {}
-                        TextEdit {
-                            id: out
-                            width: parent.width
-                            text: msg.detail
-                            color: Ui.text
-                            font.pixelSize: Ui.fontSmall
-                            font.family: Ui.mono
-                            wrapMode: Text.WrapAnywhere
-                            readOnly: true
-                            selectByMouse: true
+                    sourceComponent: Component {
+                        Rectangle {
+                            width: parent ? parent.width : 0
+                            height: Math.min(out.implicitHeight + 16, 320)
+                            radius: Ui.smallRadius
+                            color: Ui.sidebar
+                            border.color: Ui.line
+                            clip: true
+                            Flickable {
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                contentHeight: out.implicitHeight
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar {}
+                                TextEdit {
+                                    id: out
+                                    width: parent.width
+                                    text: msg.detail
+                                    color: Ui.text
+                                    font.pixelSize: Ui.fontSmall
+                                    font.family: Ui.mono
+                                    wrapMode: Text.WrapAnywhere
+                                    readOnly: true
+                                    selectByMouse: true
+                                }
+                            }
                         }
                     }
                 }
@@ -622,7 +660,7 @@ Item {
                 Text {
                     width: parent.width
                     // collapsed, only the start is typeset
-                    text: (theme.accent, markdown.render(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
+                    text: (theme.accent, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
                     color: Ui.text
                     font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
@@ -823,7 +861,7 @@ Item {
                     id: sumText
                     x: 14; y: 12
                     width: parent.width - 28
-                    text: cc.open ? (theme.accent, markdown.render(msg.detail || "", Ui.fontSmall + 1)) : ""
+                    text: cc.open ? (theme.accent, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1)) : ""
                     textFormat: Text.RichText
                     wrapMode: Text.Wrap
                     color: Ui.text

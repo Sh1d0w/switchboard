@@ -203,14 +203,15 @@ The client remembers the highest `id` it has seen. When the stream ends for any 
 When the user opens a chat:
 
 1. `GET /threads/{id}` → `{"thread", "todos", "stats"}`: the chat, its todo list, and its context stats (when known).
-2. `GET /threads/{id}/events?since=0`: up to 5000 stored events, oldest first. If a page has 5000, ask again with `since=<last id of the page>` and add it up.
+2. `GET /threads/{id}/events?since=0`: up to 5000 stored events, oldest first. If a page has 5000, ask again with `since=<last id of the page>` and add it up. The tidy view adds `lean=1`: `tool_call` events come without `output` and `reasoning` events without `text`, which it never shows (for a long coordinator chat, about a fifth of the bytes). JSON answers are gzip-compressed when the request accepts gzip (Qt's network access does, and unpacks them).
 3. While the history loads, live events for this chat are buffered and applied after it. Events are de-duplicated by id: an event whose id isn't greater than the newest one shown is dropped.
-4. After loading, nothing is marked streaming any more. If the chat isn't `running` or `starting`, any open work row is closed.
-5. If loading fails and rows are already on screen, they stay.
+4. **Copies of opened chats (tidy view).** The desktop keeps the lean history of the last 16 chats opened. Every stored event the stream brings for one of them joins its copy, made lean the same way (the stream brings every stored event in order, resuming after a reconnect from the last id seen, so a copy has no gaps). Opening such a chat again shows its copy at once, then asks `GET /threads/{id}/events?lean=1&since=<newest id of the copy>` and merges anything the copy lacked by id. A deleted chat's copy goes with it, and every copy goes when a project is deleted or the view is switched. `historyLoading` is true only while a chat with no copy loads: the empty-chat welcome waits for it.
+5. After loading, nothing is marked streaming any more. If the chat isn't `running` or `starting`, any open work row is closed.
+6. If loading fails and rows are already on screen, they stay.
 
 The desktop also fetches `GET /threads/{child}` for each helper of the opened chat that isn't archived and whose todos it doesn't have yet, so helper cards show progress at once.
 
-Switching **Show every tool call and thought** reloads the open chat's history in the other view.
+Switching **Show every tool call and thought** reloads the open chat's history in the other view (in full: the debug view isn't cached).
 
 <!-- source: clients/desktop/src/backend.cpp:59-71, 124-138, 904-968; clients/desktop/src/chatmodel.cpp:69-87, 320-326; internal/api/api.go:391-403, 436-444 -->
 

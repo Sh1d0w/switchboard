@@ -28,6 +28,9 @@ public:
     explicit Markdown(Theme *theme, QObject *parent = nullptr);
     int revision() const { return m_revision; }
     Q_INVOKABLE QString render(const QString &markdown, int fontPixelSize) const;
+    // render(), kept: for finished text shown again and again (a delegate is made each time
+    // its row scrolls into view)
+    Q_INVOKABLE QString renderCached(const QString &markdown, int fontPixelSize) const;
 
     struct Segment {
         enum Kind { Prose, Code } kind = Prose;

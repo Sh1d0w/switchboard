@@ -5,6 +5,12 @@ should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
 `scripts/smoke.sh` (32 checks against a real model, including real pushes; 36 with
 `SMOKE_MACHINE=1`, which adds a second machine).
 
+Transcript performance: save a long chat's history (`curl -s <server>/api/v1/threads/<id>/events > chat.json`)
+and run `SB_BENCH_HISTORY=$PWD/chat.json QT_QPA_PLATFORM=offscreen clients/desktop/build/tests/switchboard_tests chatPaneBenchmark`
+after `clients/desktop/bin/test` has built it. It prints the model load, the first frame of opening the chat, and per-frame
+times scrolling it through (300 px a frame), in the tidy and the details view. It runs with software rendering, so read it
+for comparisons, not absolute times.
+
 ## 0. Start
 
 ```sh
