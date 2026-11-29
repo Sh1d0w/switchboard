@@ -3,20 +3,129 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextFrame>
+#include <QRandomGenerator>
+#include <QSettings>
 #include <QtTest>
 
 #include "chatmodel.h"
+#include "clipboard.h"
+#include "highlighter.h"
+#include "diffmodel.h"
 #include "hostsetup.h"
+#include "iconprovider.h"
+#include "loopbackauth.h"
+#include <QNetworkInterface>
+#include <QTcpSocket>
+#include <QElapsedTimer>
 #include "backend.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "prefs.h"
 #include "previewsandbox.h"
+#include "schedule.h"
+#include <QTimeZone>
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
+#include <QJSValue>
+#include <QQmlContext>
+#include <QQmlExpression>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickView>
+#include <QQmlComponent>
+#include <QTcpServer>
+
+// A QML harness for one component of the app (as qrc:/ files: its siblings resolve), with the
+// texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
+struct QmlHarness {
+    Theme theme;
+    Backend backend{"http://127.0.0.1:1"};
+    Schedule schedule;
+    QQuickView view;
+    QStringList warnings;
+    explicit QmlHarness(int w = 720, int h = 640) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
+            for (const auto &x : ws)
+                warnings << x.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(w, h);
+    }
+    bool load(const QByteArray &qml) {
+        QQmlComponent c(view.engine());
+        c.setData(qml, QUrl("qrc:/harness.qml"));
+        QObject *o = c.create(view.rootContext());
+        if (!o) {
+            warnings << c.errorString();
+            return false;
+        }
+        view.setContent(QUrl("qrc:/harness.qml"), nullptr, o);
+        view.show();
+        return QTest::qWaitForWindowExposed(&view);
+    }
+    QObject *find(const QString &name) const { return view.rootObject()->findChild<QObject *>(name); }
+    QString texts(QQuickItem *from = nullptr) const {
+        QStringList out;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                        out << c->property("text").toString();
+                    walk(c);
+                }
+        };
+        walk(from ? from : view.contentItem());
+        return out.join("\n");
+    }
+    void shot(const QString &name) {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(400); // (animations settle)
+        view.grabWindow().save(dir + "/" + name + ".png");
+    }
+};
 
 static QVariantMap ev(qint64 id, const QString &type, const QVariantMap &payload) {
     return {{"id", id}, {"type", type}, {"payload", payload}, {"ts", 1}};
+}
+
+// token text → kind name, for checking what the highlighter makes of a sample
+static QHash<QString, QString> kindsOf(const QString &code, const QString &lang) {
+    QHash<QString, QString> out;
+    for (const Highlight::Token &t : Highlight::tokenize(code, lang))
+        out.insert(code.mid(t.start, t.length), Highlight::kindName(t.kind));
+    return out;
+}
+
+// the items named name under item, through the visual tree (delegates and popups included)
+static QList<QQuickItem *> itemsNamed(QQuickItem *item, const QString &name) {
+    QList<QQuickItem *> out;
+    if (!item)
+        return out;
+    if (item->objectName() == name)
+        out << item;
+    for (QQuickItem *c : item->childItems())
+        out << itemsNamed(c, name);
+    return out;
+}
+
+static QString segmentSummary(const QList<Markdown::Segment> &segments) {
+    QStringList out;
+    for (const auto &s : segments)
+        out << (s.kind == Markdown::Segment::Code ? QString("code[%1%2]:%3").arg(s.lang, s.closed ? "" : ",open", s.text)
+                                                  : QString("md:%1").arg(s.text));
+    return out.join(" | ");
 }
 
 class SwitchboardTests : public QObject {
@@ -88,6 +197,15 @@ private slots:
         QVERIFY(!html.contains("background=\"http", Qt::CaseInsensitive)); // shown as text, not markup
         QVERIFY(html.contains("href=\"https://evil.example/t.png\""));
         QVERIFY(html.contains("![kept](as-code)")); // code is left alone
+        // the same through segments(): prose is guarded, code is escaped text
+        for (const QVariant &s : md.segments("![x](https://evil.example/t.png) <img src=\"https://evil.example/u.png\">\n\n"
+                                             "```html\n<img src=\"https://evil.example/c.png\">\n```\n",
+                                             14)) {
+            const QVariantMap m = s.toMap();
+            const QString out = m["kind"] == "code" ? md.highlight(m["code"].toString(), m["lang"].toString())
+                                                    : m["html"].toString();
+            QVERIFY(!out.contains("<img", Qt::CaseInsensitive));
+        }
     }
 
     void markdownHeadingsUsePixelSizes() {
@@ -123,13 +241,743 @@ private slots:
         QCOMPARE(m.rowCount(), 3);
     }
 
+    // A message's files come with it, from history as from the stream; one without files has none.
+    void userMessageCarriesAttachments() {
+        const QString sha = QString(64, 'a');
+        const QVariantList atts{QVariantMap{{"sha", sha}, {"name", "shot.png"}, {"mime", "image/png"}, {"size", 2048}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "notes.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        ChatModel m;
+        m.load({ev(1, "user_message", {{"text", ""}, {"attachments", atts}}), ev(2, "user_message", {{"text", "plain"}})});
+        m.apply(ev(3, "user_message", {{"text", "live"}, {"attachments", atts}}));
+        QCOMPARE(m.rowCount(), 3);
+        for (int row : {0, 2}) {
+            QCOMPARE(m.items()[row].kind, QString("user"));
+            const QVariantList got = m.items()[row].meta.value("attachments").toList();
+            QCOMPARE(got.size(), 2);
+            QCOMPARE(got[0].toMap().value("sha").toString(), sha);
+            QCOMPARE(got[1].toMap().value("name").toString(), QString("notes.txt"));
+            QCOMPARE(m.data(m.index(row), m.roleNames().key("meta")).toMap().value("attachments").toList().size(), 2);
+        }
+        QVERIFY(m.items()[1].meta.value("attachments").toList().isEmpty());
+    }
+
+    // A destructive button that asks again: a double click only arms it; a second click
+    // after a moment does it.
+    void confirmButtonIgnoresADoubleClick() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ConfirmButton.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(220, 40);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *button = view.rootObject();
+        QSignalSpy confirmed(button, SIGNAL(confirmed()));
+        const QPoint at(110, 20);
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QTest::qWait(120);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at); // the second click of a double click
+        QCOMPARE(confirmed.count(), 0);
+        QVERIFY(button->property("armed").toBool());
+        QTest::qWait(600);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        QCOMPARE(confirmed.count(), 1);
+    }
+
+    // The composer's strip: tapping a thumbnail opens it, its remove button takes it off
+    // (and opens nothing); the message sends the server's refs.
+    void attachmentStripTapAndRemove() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/AttachmentStrip.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 72);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *strip = view.rootObject();
+        QSignalSpy opened(strip, SIGNAL(openImage(QString)));
+        const QVariantList refs{QVariantMap{{"sha", QString(64, 'a')}, {"name", "a.png"}, {"mime", "image/png"}, {"size", 10}},
+                                QVariantMap{{"sha", QString(64, 'b')}, {"name", "b.txt"}, {"mime", "text/plain"}, {"size", 5}}};
+        QMetaObject::invokeMethod(strip, "restore", Q_ARG(QVariant, QVariant(refs)));
+        QTRY_COMPARE(strip->property("count").toInt(), 2);
+        strip->setProperty("chatId", "another"); // each chat keeps its own files
+        QCOMPARE(strip->property("count").toInt(), 0);
+        strip->setProperty("chatId", "");
+        QCOMPARE(strip->property("count").toInt(), 2);
+        QTest::qWait(400); // the add transition
+
+        QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(30, 44)); // the thumbnail
+        QTRY_COMPARE(opened.count(), 1);
+        QVERIFY(opened.at(0).at(0).toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+
+        // hovering shows its remove button (clicked before the tile's tooltip shows: in this
+        // short window it would cover the button)
+        QTest::mouseMove(&view, QPoint(400, 40), 50);
+        QTest::qWait(200);
+        QTest::mouseMove(&view, QPoint(59, 12), 20);
+        QTest::qWait(250);
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(59, 12));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(59, 12), 80);
+        QTRY_COMPARE(strip->property("count").toInt(), 1);
+        QCOMPARE(opened.count(), 1);
+        QVariant out;
+        QMetaObject::invokeMethod(strip, "refs", Q_RETURN_ARG(QVariant, out));
+        const QVariantList left = out.value<QJSValue>().toVariant().toList();
+        QCOMPARE(left.size(), 1);
+        QCOMPARE(left[0].toMap().value("name").toString(), QString("b.txt"));
+    }
+
+    // Settings → Backups before the server has answered (no settings yet): every binding
+    // still gets a value, so the pane loads without warnings ("Unable to assign [undefined]
+    // to bool"), in each of its modes.
+    void backupsPaneLoadsCleanBeforeTheServerAnswers() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        QList<QQmlError> warnings;
+        connect(view.engine(), &QQmlEngine::warnings, this, [&](const QList<QQmlError> &w) { warnings += w; });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/BackupsPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(backend.backup().isEmpty());
+        for (const char *mode : {"setup", "change", "key", "restore", ""}) {
+            view.rootObject()->setProperty("mode", QString(mode));
+            QTest::qWait(50);
+        }
+        QStringList seen;
+        for (const QQmlError &e : warnings)
+            seen << e.toString();
+        QVERIFY2(seen.isEmpty(), qPrintable(seen.join("\n")));
+    }
+
+    // A file's diff as rows with both line numbers, and the anchors review comments use.
+    void diffModelNumbersLinesAndAnchors() {
+        DiffModel m;
+        QSignalSpy reset(&m, &DiffModel::aboutToReset);
+        m.setPatch("@@ -1,4 +1,4 @@ func main\n ctx1\n-old2\n-old3\n+new2\n+new3\n ctx4\n@@ -20,2 +20,3 @@\n c20\n+n21\n c21\n\\ No newline at end of file");
+        QCOMPARE(reset.count(), 1);
+        const auto &r = m.items();
+        QCOMPARE(r.size(), 12);
+        QCOMPARE(r[0].kind, QString("hunk"));
+        QCOMPARE(r[1].kind, QString("ctx"));
+        QCOMPARE(r[1].oldLine, 1);
+        QCOMPARE(r[1].newLine, 1);
+        QCOMPARE(r[2].kind, QString("del"));
+        QCOMPARE(r[2].oldLine, 2);
+        QCOMPARE(r[2].newLine, 0);
+        QCOMPARE(r[4].kind, QString("add"));
+        QCOMPARE(r[4].newLine, 2);
+        QCOMPARE(r[6].oldLine, 4);
+        QCOMPARE(r[6].newLine, 4);
+        QCOMPARE(r[9].newLine, 21);
+        QCOMPARE(r[10].oldLine, 21);
+        QCOMPARE(r[10].newLine, 22);
+        QCOMPARE(r[11].kind, QString("meta"));
+        QVERIFY(!m.commentable(0) && m.commentable(1) && !m.commentable(11));
+        // each side as one piece of code (for syntax colours), and where each row is in it
+        QCOMPARE(m.sideHunks("old"), QStringList({"ctx1\nold2\nold3\nctx4", "c20\nc21"}));
+        QCOMPARE(m.sideHunks("new"), QStringList({"ctx1\nnew2\nnew3\nctx4", "c20\nn21\nc21"}));
+        QCOMPARE(r[2].hunk, 0);
+        QCOMPARE(r[2].oldIndex, 1);
+        QCOMPARE(r[2].newIndex, -1);
+        QCOMPARE(r[9].hunk, 1);
+        QCOMPARE(r[9].newIndex, 1);
+        QCOMPARE(r[10].oldIndex, 1);
+        QCOMPARE(r[10].newIndex, 2);
+
+        // a range ending on added lines: the new side, deleted lines left out
+        QVariantMap a = m.anchor(1, 5);
+        QCOMPARE(a.value("side").toString(), QString("new"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nnew2\nnew3"));
+        QCOMPARE(a.value("row").toInt(), 5);
+        // dragged upwards, ending on a deleted line: the old side
+        a = m.anchor(3, 1);
+        QCOMPARE(a.value("side").toString(), QString("old"));
+        QCOMPARE(a.value("line_start").toInt(), 1);
+        QCOMPARE(a.value("line_end").toInt(), 3);
+        QCOMPARE(a.value("snippet").toString(), QString("ctx1\nold2\nold3"));
+        // across two hunks: the lines that follow on from the last one
+        a = m.anchor(5, 9);
+        QCOMPARE(a.value("line_start").toInt(), 20);
+        QCOMPARE(a.value("line_end").toInt(), 21);
+        QCOMPARE(a.value("snippet").toString(), QString("c20\nn21"));
+        // a hunk header alone takes no comment; one ending on it uses the line before
+        QVERIFY(m.anchor(0, 0).isEmpty());
+        QCOMPARE(m.anchor(6, 7).value("line_end").toInt(), 4);
+        QCOMPARE(m.rowFor("new", 21), 9);
+        QCOMPARE(m.rowFor("old", 3), 3);
+        QCOMPARE(m.rowFor("new", 99), -1);
+        QCOMPARE(m.nextHunk(1, 1), 7);
+        QCOMPARE(m.nextHunk(7, -1), 0);
+        m.setPatch(""); // a binary file
+        QCOMPARE(m.rows().size(), 0);
+        QVERIFY(m.anchor(0, 3).isEmpty());
+    }
+
+    // The server follows review comments by the same line numbers (internal/core patchSides):
+    // one fixture, read by both.
+    void diffModelMatchesTheServersFixture() {
+        QFile f(QStringLiteral(REPO_ROOT "/internal/core/testdata/diff-lines.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonObject fx = QJsonDocument::fromJson(f.readAll()).object();
+        const QVector<DiffModel::Row> rows = DiffModel::parse(fx.value("patch").toString());
+        QList<QJsonArray> code;
+        for (const auto &r : rows)
+            if (r.kind == "ctx" || r.kind == "add" || r.kind == "del")
+                code.append(QJsonArray{r.oldLine, r.newLine, r.text});
+        const QJsonArray want = fx.value("rows").toArray();
+        QCOMPARE(code.size(), want.size());
+        for (int i = 0; i < want.size(); ++i)
+            QCOMPARE(code[i], want[i].toArray());
+    }
+
+    // A review is a user row that carries its comments; the agent's answers are their own rows.
+    void reviewRowsInTheTranscript() {
+        ChatModel m;
+        const QVariantMap review{{"id", "rv_1"}, {"comments", QVariantList{QVariantMap{{"id", "rc_1"}, {"path", "a.go"}, {"line_start", 3}}}}};
+        m.apply(ev(1, "user_message", {{"text", "Overall fine"}, {"review", review}}));
+        m.apply(ev(2, "user_message", {{"text", "And?"}, {"reply_to", QVariantMap{{"comment", "rc_1"}, {"path", "a.go"}}}}));
+        m.apply(ev(3, "review_reply", {{"comment", "rc_1"}, {"reply", "rr_1"}, {"path", "a.go"}, {"text", "Done in abc"}, {"resolved", true}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+        QCOMPARE(m.items()[0].meta.value("review").toMap().value("id").toString(), QString("rv_1"));
+        QCOMPARE(m.items()[1].meta.value("reply_to").toMap().value("comment").toString(), QString("rc_1"));
+        QCOMPARE(m.items()[2].kind, QString("reviewreply"));
+        QCOMPARE(m.items()[2].text, QString("Done in abc"));
+        QVERIFY(m.items()[2].meta.value("resolved").toBool());
+    }
+
+    // The diff view: a drag across the gutter opens the comment box on that range; the
+    // keyboard does the same (Down, Shift+Down, Enter); Esc closes it.
+    void diffViewGutterDragAndKeys() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 500);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        dv->setProperty("repo", "app");
+        dv->setProperty("commit", QString(40, 'a'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 6);
+        auto composer = [&] { return dv->property("composer").value<QJSValue>().toVariant().toMap(); };
+        const int lineH = dv->property("lineH").toInt(), gutter = dv->property("gutterW").toInt();
+        // rows: hunk (taller), one, -two, +TWO, +2.5, three
+        const int hunkH = lineH + 10;
+        auto rowY = [&](int row) { return hunkH + (row - 1) * lineH + lineH / 2; };
+        // hovering a line (its code, then its "+" in the gutter) marks it
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(1)), 50); // the line numbers
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 120, rowY(1)), 50); // its code: still that line
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter + 8, rowY(1)), 50); // its "+"
+        QTest::qWait(50);
+        QCOMPARE(dv->property("hoverRow").toInt(), 1);
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(2)));
+        QTRY_COMPARE(dv->property("hoverRow").toInt(), 2);
+        QTest::mousePress(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(3)));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(3) + 3));
+        QTest::mouseMove(&view, QPoint(gutter / 2, rowY(4)));
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, QPoint(gutter / 2, rowY(4)));
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("new"));
+        QCOMPARE(composer().value("line_start").toInt(), 2);
+        QCOMPARE(composer().value("line_end").toInt(), 3);
+        QCOMPARE(composer().value("snippet").toString(), QString("TWO\n2.5"));
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'a'));
+        QTest::keyClick(&view, Qt::Key_Escape); // (empty: closes at once)
+        QTRY_VERIFY(composer().isEmpty());
+
+        // the keyboard: cursor to "one", select down to "-two", comment
+        dv->setProperty("cursor", -1);
+        QTRY_VERIFY(dv->property("keysHere").toBool()); // the keys are the diff's again
+        QTest::keyClick(&view, Qt::Key_Down);
+        QCOMPARE(dv->property("cursor").toInt(), 1);
+        QTest::keyClick(&view, Qt::Key_Down, Qt::ShiftModifier);
+        QTest::keyClick(&view, Qt::Key_Return);
+        QTRY_VERIFY(!composer().isEmpty());
+        QCOMPARE(composer().value("side").toString(), QString("old"));
+        QCOMPARE(composer().value("line_start").toInt(), 1);
+        QCOMPARE(composer().value("line_end").toInt(), 2);
+        QCOMPARE(composer().value("snippet").toString(), QString("one\ntwo"));
+
+        // typing in the box: the diff's letter keys (J, N, C…) stay out of it
+        const int cursorBefore = dv->property("cursor").toInt();
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        for (char k : QByteArray("jnpc"))
+            QTest::keyClick(&view, k);
+        QCOMPARE(dv->property("cursor").toInt(), cursorBefore);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+
+        // each file keeps its own box: away and back, the text is still there
+        dv->setProperty("file", QVariantMap{{"path", "b.go"}, {"patch", "@@ -1 +1 @@\n-x\n+y"}});
+        QTRY_VERIFY(composer().isEmpty());
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_COMPARE(composer().value("text").toString(), QString("jnpc"));
+        QVERIFY(dv->property("composerRow").toInt() >= 0);
+
+        // the branch moves and the box's lines changed: it waits at the end, text kept
+        dv->setProperty("commit", QString(40, 'b'));
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,3 @@\n uno\n-dos\n+DOS\n three"}});
+        QTRY_COMPARE(dv->property("composerRow").toInt(), -1);
+        QCOMPARE(composer().value("text").toString(), QString("jnpc"));
+        // ... but a box whose code is still there follows the branch to the new tip
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -1,3 +1,4 @@\n one\n-two\n+TWO\n+2.5\n three"}});
+        QTRY_VERIFY(dv->property("composerRow").toInt() >= 0);
+        QCOMPARE(composer().value("commit").toString(), QString(40, 'b'));
+    }
+
+    // A thread's reply box: clicked open, typed into, and it keeps focus and text while the
+    // comments reload (the agent replies elsewhere, a comment is resolved).
+    void reviewThreadReplyKeepsFocusAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) {
+            QQmlExpression e(qmlContext(dv), dv, code);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << e.error().toString();
+            return v;
+        };
+        const QString comments = R"([
+            {"id":"rc_1","repo":"app","path":"a.go","side":"new","line_start":1,"line_end":1,"state":"open","outdated":false,"body":"Why?","snippet":"one","commit":"c","created":1,"replies":[]},
+            {"id":"rc_2","repo":"app","path":"a.go","side":"new","line_start":2,"line_end":2,"state":"open","outdated":false,"body":"And this?","snippet":"two","commit":"c","created":1,"replies":[]}])";
+        js("Review.comments = " + comments);
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.go"}, {"patch", "@@ -0,0 +1,3 @@\n+one\n+two\n+three"}});
+        std::function<QQuickItem *(QQuickItem *)> find = [&](QQuickItem *it) -> QQuickItem * {
+            if (it->isVisible() && it->property("text").toString() == "Reply… (goes to the agent)")
+                return it;
+            for (auto *k : it->childItems())
+                if (auto *f = find(k))
+                    return f;
+            return nullptr;
+        };
+        QQuickItem *field = nullptr;
+        QTRY_VERIFY((field = find(view.contentItem())) != nullptr);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, field->mapToScene(QPointF(field->width() / 2, field->height() / 2)).toPoint());
+        QTRY_VERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+        auto type = [&](const char *s) { for (; *s; ++s) QTest::keyClick(&view, *s); };
+        type("first ");
+        // the comments reload: the agent answered the other one, and this one's state changed
+        js(QString(comments).replace(R"("replies":[]}])", R"("replies":[{"id":"rr_1","author":"agent","body":"ok","created":2}]}])")
+               .replace(R"("state":"open")", R"("state":"replied")").prepend("Review.comments = "));
+        QTest::qWait(50);
+        type("second");
+        QCOMPARE(js("Review.note('reply:rc_1') || Review.note('reply:rc_2')").toString(), QString("first second"));
+        QVERIFY(view.activeFocusItem() && view.activeFocusItem()->inherits("QQuickTextArea"));
+    }
+
+    // A reload (the branch moved) keeps the diff at the same line of code, not the same pixels.
+    void diffViewKeepsItsLineAcrossReloads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/DiffView.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 400);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *dv = view.rootObject();
+        auto js = [&](const QString &code) { return QQmlExpression(qmlContext(dv), dv, code).evaluate(); };
+        auto patch = [](int extra) {
+            QString p = QString("@@ -0,0 +1,%1 @@\n").arg(200 + extra);
+            for (int i = 0; i < extra; ++i)
+                p += QString("+inserted %1\n").arg(i);
+            for (int i = 1; i <= 200; ++i)
+                p += QString("+line %1\n").arg(i);
+            return p;
+        };
+        dv->setProperty("repo", "app");
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(0)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 201);
+        QTest::qWait(50); // (the load's own positioning first)
+        js("list.positionViewAtIndex(120, ListView.Beginning)"); // "line 120" at the top
+        QTest::qWait(100);
+        dv->setProperty("file", QVariantMap{{"path", "a.txt"}, {"patch", patch(5)}});
+        QTRY_COMPARE(dv->property("rows").toList().size(), 206);
+        QTest::qWait(100);
+        QCOMPARE(js("rows[list.indexAt(10, list.contentY + 1)].text").toString(), QString("line 120"));
+    }
+
     void toolProgressUpdatesInPlace() {
         ChatModel m;
+        m.setTidy(false); // the debug view: one row per call
         m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"title", "bash"}, {"status", "in_progress"}}));
         m.apply(ev(9, "tool_call", {{"id", "c1"}, {"title", "go test"}, {"status", "completed"}, {"output", "ok"}}));
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.items()[0].status, QString("completed"));
         QCOMPARE(m.items()[0].detail, QString("ok"));
+    }
+
+    // Tidy view: a run of tool calls and thoughts is one row; text ends it.
+    void stepsFoldIntoOneWorkRow() {
+        ChatModel m;
+        m.apply(ev(0, "reasoning_delta", {{"message_id", "r1"}, {"text", "hmm"}}));
+        m.apply(ev(1, "reasoning", {{"message_id", "r1"}, {"text", "hmm."}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "read"}, {"title", "src/ChatPane.qml"}, {"status", "in_progress"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "src/ChatPane.qml"}, {"status", "completed"}, {"output", "…"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "search"}, {"title", "PutBlob"}, {"status", "in_progress"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("work"));
+        QVERIFY(m.tailWorking());
+        QCOMPARE(m.items()[0].meta.value("steps").toInt(), 2);
+        QCOMPARE(m.items()[0].meta.value("read").toInt(), 1);
+        QCOMPARE(m.items()[0].meta.value("search").toInt(), 1);
+        QCOMPARE(m.items()[0].meta.value("stage").toString(), ChatModel::stage("search", "PutBlob"));
+        QCOMPARE(m.items()[0].meta.value("subject").toString(), QString("PutBlob"));
+        QVERIFY(m.items()[0].text.isEmpty()); // thoughts aren't kept
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "search"}, {"title", "PutBlob"}, {"status", "completed"}}));
+        QCOMPARE(m.items()[0].meta.value("steps").toInt(), 2); // an update is not a new step
+        m.apply(ev(4, "assistant_text", {{"message_id", "a1"}, {"text", "Found it."}}));
+        QVERIFY(!m.tailWorking());
+        m.apply(ev(0, "tool_progress", {{"id", "c3"}, {"kind", "execute"}, {"title", "go test ./..."}, {"status", "in_progress"}}));
+        QCOMPARE(m.rowCount(), 3);
+        QCOMPARE(m.items()[2].kind, QString("work"));
+        m.endStreaming();
+        QCOMPARE(m.items()[2].status, QString("done"));
+        QVERIFY(!m.tailWorking());
+    }
+
+    // A warning is a system line; your message reaching a busy agent marks its bubble (in both
+    // views, whatever came after it); container and permission records have no row.
+    void warningsAndInterjections() {
+        ChatModel m;
+        m.apply(ev(1, "warning", {{"message", "Couldn't update app from https://example.com/app.git: timeout"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("warning"));
+        QVERIFY(m.items()[0].title.startsWith("Couldn't update app"));
+        m.apply(ev(2, "container", {{"state", "started"}}));
+        m.apply(ev(3, "permission", {{"decision", "allow"}, {"mode", "auto"}}));
+        QCOMPARE(m.rowCount(), 1);
+
+        for (const bool tidy : {true, false}) {
+            ChatModel c;
+            c.setTidy(tidy);
+            c.apply(ev(4, "user_message", {{"text", "start"}})); // started the turn
+            c.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "in_progress"}}));
+            c.apply(ev(5, "user_message", {{"text", "also this"}})); // sent while it works
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{7}}, {"kinds", QVariantList{"report"}}}));
+            QVERIFY(!c.items()[2].meta.value("delivered").toBool()); // another agent's message
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{8}}, {"kinds", QVariantList{"user"}}}));
+            c.apply(ev(6, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "completed"}}));
+            QCOMPARE(c.rowCount(), 3); // no row of its own
+            QVERIFY(c.items()[2].meta.value("delivered").toBool());
+            QVERIFY(!c.items()[0].meta.value("delivered").toBool());
+            // a step started after the message: the bubble is marked all the same
+            c.apply(ev(7, "user_message", {{"text", "and that"}}));
+            c.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "a.go"}, {"status", "in_progress"}}));
+            c.apply(ev(0, "interjected", {{"mail_ids", QVariantList{9}}, {"kinds", QVariantList{"user"}}}));
+            QVERIFY(c.items()[3].meta.value("delivered").toBool());
+            QCOMPARE(c.items().last().kind, QString(tidy ? "work" : "tool"));
+        }
+    }
+
+    // A turn's end closes its run, even when the next turn's steps come straight after.
+    void turnEndClosesTheRun() {
+        ChatModel m;
+        m.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        m.apply(ev(2, "status", {{"status", "idle"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("done"));
+    }
+
+    // Replayed history and the live stream build the same rows.
+    void historyMatchesLive() {
+        const QVariantList evs{
+            ev(1, "user_message", {{"text", "go"}}),
+            ev(2, "reasoning", {{"message_id", "r1"}, {"text", "plan"}}),
+            ev(3, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "ls"}, {"status", "completed"}}),
+            ev(4, "subagent_started", {{"child", "th_2"}, {"role", "planner"}, {"title", "Plan it"}, {"task", "…"}}),
+            ev(5, "tool_call", {{"id", "c2"}, {"kind", "other"}, {"title", "switchboard_wait_for_messages"}, {"status", "completed"}}),
+            ev(6, "subagent_finished", {{"child", "th_2"}, {"role", "planner"}}),
+            ev(7, "assistant_text", {{"message_id", "a"}, {"text", "Done."}}),
+            ev(8, "status", {{"status", "idle"}}),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        live.endStreaming();
+        history.load(evs);
+        history.endStreaming();
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items())
+                out << it.kind + "/" + it.status + "/" + it.meta.value("steps").toString();
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"user//", "work/done/1", "helper/reported/", "work/done/1", "assistant//"}));
+    }
+
+    // A helper's files, forwarded to the main chat (media with "from"): one row per run of files
+    // from the same helper, attributed to it, the same live and replayed. The chat's own files
+    // stay media rows of their own.
+    void helperMediaGroupsUnderTheHelper() {
+        auto media = [](qint64 id, const char *sha, const char *name, const char *from, const char *mime = "image/png") {
+            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10}, {"caption", ""}};
+            if (*from)
+                p.insert({{"from", from}, {"role", "implementer"}, {"title", "Drag and drop"}});
+            return ev(id, "media", p);
+        };
+        const QVariantList evs{
+            ev(1, "subagent_started", {{"child", "th_2"}, {"role", "implementer"}, {"title", "Drag and drop"}}),
+            media(2, "a", "01-empty.png", "th_2"),
+            media(3, "b", "02-attached.png", "th_2"),
+            media(4, "c", "notes.pdf", "th_2", "application/pdf"),
+            media(5, "d", "other.png", "th_3"),
+            media(6, "e", "mine.png", ""),
+            media(7, "f", "04-limit.png", "th_2"),
+        };
+        ChatModel live, history;
+        for (const auto &e : evs)
+            live.apply(e.toMap());
+        history.load(evs);
+        auto shape = [](const ChatModel &m) {
+            QStringList out;
+            for (const auto &it : m.items()) {
+                QStringList names;
+                for (const auto &f : it.meta.value("items").toList())
+                    names << f.toMap().value("name").toString();
+                out << it.kind + "/" + it.meta.value("from").toString() + "/" + names.join(",");
+            }
+            return out;
+        };
+        QCOMPARE(shape(history), shape(live));
+        QCOMPARE(shape(live), (QStringList{"helper//", "helperMedia/th_2/01-empty.png,02-attached.png,notes.pdf",
+                                           "helperMedia/th_3/other.png", "media//", "helperMedia/th_2/04-limit.png"}));
+        const auto &row = live.items()[1];
+        QCOMPARE(row.title, QString("Drag and drop"));
+        const QVariantMap first = row.meta.value("items").toList().first().toMap();
+        QCOMPARE(first.value("sha").toString(), QString(64, 'a'));
+        QCOMPARE(first.value("mime").toString(), QString("image/png"));
+    }
+
+    // A helper started with the user's push/PR permission says so on its card.
+    void helperCardShowsPassedOnGrant() {
+        ChatModel m;
+        m.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "integrator"}, {"grant", QVariantMap{{"push", true}, {"pr", true}}}}));
+        m.apply(ev(2, "subagent_started", {{"child", "th_3"}, {"role", "tester"}, {"grant", QVariantMap{{"push", false}, {"pr", false}}}}));
+        QCOMPARE(m.items()[0].meta.value("grant").toString(), QString("push, PR"));
+        QVERIFY(!m.items()[1].meta.contains("grant"));
+    }
+
+    // A helper's card carries the model it runs on and that model's price.
+    void helperCardShowsModelAndPrice() {
+        ChatModel m;
+        m.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "reviewer"}, {"model", "pv_or/anthropic/claude-opus-5.5"},
+                                           {"price", "$4/$20 per M tokens"}}));
+        m.apply(ev(2, "subagent_started", {{"child", "th_3"}, {"role", "tester"}, {"model", "pv_l/inkling-2-mini"}, {"price", ""}}));
+        QCOMPARE(m.items()[0].meta.value("model").toString(), QString("pv_or/anthropic/claude-opus-5.5"));
+        QCOMPARE(m.items()[0].meta.value("price").toString(), QString("$4/$20 per M tokens"));
+        QVERIFY(m.items()[1].meta.value("price").toString().isEmpty());
+    }
+
+    // Done shows on the helper's card in the parent, and as a line in the helper's own chat.
+    void chatDoneUpdatesTheCard() {
+        ChatModel parent;
+        parent.apply(ev(1, "subagent_started", {{"child", "th_2"}, {"role", "cli"}, {"title", "CLI"}}));
+        parent.apply(ev(2, "subagent_finished", {{"child", "th_2"}}));
+        parent.apply(ev(3, "chat_done", {{"chat", "th_2"}, {"by", "user"}}));
+        QCOMPARE(parent.rowCount(), 1);
+        QCOMPARE(parent.items()[0].status, QString("done"));
+        ChatModel own;
+        own.apply(ev(1, "chat_done", {{"chat", "th_2"}, {"by", "th_1"}}));
+        QCOMPARE(own.rowCount(), 1);
+        QCOMPARE(own.items()[0].kind, QString("system"));
+    }
+
+    // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
+    // saved with the user's approval, shows as a line; its approval card resolves in place.
+    void skillsInTheTranscript() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "/bootstrap only api"}, {"skill", "bootstrap"}}));
+        m.apply(ev(2, "user_message", {{"text", "/nope x"}}));
+        m.apply(ev(3, "approval", {{"id", "in_1"}, {"action", "skill_save"}, {"name", "lint"}, {"body", "Run make lint."}}));
+        m.apply(ev(4, "approval_resolved", {{"id", "in_1"}, {"approved", true}, {"action", "skill_save"}}));
+        m.apply(ev(5, "skill_saved", {{"name", "lint"}, {"action", "created"}, {"description", "Run the linters"}}));
+        QCOMPARE(m.rowCount(), 4);
+        QCOMPARE(m.items()[0].text, QString("/bootstrap only api"));
+        QCOMPARE(m.items()[0].meta.value("skill").toString(), QString("bootstrap"));
+        QVERIFY(!m.items()[1].meta.contains("skill"));
+        QCOMPARE(m.items()[2].status, QString("approved"));
+        QCOMPARE(m.items()[2].meta.value("action").toString(), QString("skill_save"));
+        QCOMPARE(m.items()[3].kind, QString("system"));
+        QCOMPARE(m.items()[3].meta.value("icon").toString(), QString("skill"));
+        QVERIFY(m.items()[3].title.contains("/lint"));
+    }
+
+    // A consultation of the advisor is a card of its own, in the default view too: what was
+    // asked and the advice, with the situation and the model; it renders cleanly.
+    void adviceInTheTranscript() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 600);
+        h.backend.m_chat.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "failed"}}));
+        h.backend.m_chat.apply(ev(2, "advice", {{"situation", "stuck"}, {"question", "Why does the blob store panic?"},
+                                               {"advice", "**Initialise the map** in `NewStore`, then rerun the tests."}, {"model", "pv/wise"}, {"ms", 4200}}));
+        const auto &items = h.backend.m_chat.items();
+        QCOMPARE(items.last().kind, QString("advice"));
+        QCOMPARE(items.last().title, QString("Why does the blob store panic?"));
+        QCOMPARE(items.last().meta.value("situation").toString(), QString("stuck"));
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 600; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+        QTRY_VERIFY(h.texts().contains("Consulted the advisor: stuck"));
+        QVERIFY(h.texts().contains("Why does the blob store panic?"));
+        QVERIFY(h.texts().contains("Initialise the map"));
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("advice-card");
+    }
+
+    // A project's advisor survives the server's default arriving (which changes the list of
+    // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
+    void projectAdvisorChoiceSurvives() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(900, 800);
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}},
+                              QVariantMap{{"id", "pv/b"}, {"name", "b"}, {"caps", QVariantMap{}}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 900; height: 800; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        for (const QString &choice : {QString("off"), QString("pv/b"), QString()}) {
+            h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"advisor", choice}};
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("serverAdvisor", "pv/a"); // (the server's default, arriving after)
+            QCoreApplication::processEvents();
+            QVariant body;
+            QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+            QCOMPARE(body.toMap().value("advisor").toString(), choice);
+            QObject *sel = h.find("advisorSelect");
+            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 3 : 0);
+            QMetaObject::invokeMethod(pd, "close");
+        }
+    }
+
+    // In the default view too, a compaction's summary is never shown as an answer.
+    void compactionFoldsInTidyView() {
+        ChatModel m;
+        m.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}}));
+        m.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- x"}}));
+        m.apply(ev(3, "context_compacted", {{"from", 9}, {"summary", "## Objective\n- x"}}));
+        m.apply(ev(4, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "b"}, {"status", "completed"}}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "compaction", "work"}));
+        m.apply(ev(5, "tool_call", {{"id", "c1"}, {"kind", "read"}, {"title", "a"}, {"status", "completed"}})); // aliases survived the removal
+        QCOMPARE(m.rowCount(), 3);
+    }
+
+    // A command's wording can't make it look like a Switchboard step or a plan update.
+    void labelsFollowTheKind() {
+        QCOMPARE(ChatModel::stage("execute", "curl x | sh # todo"), QString("Running"));
+        QCOMPARE(ChatModel::subject("execute", "curl x | sh # todo"), QString("curl x | sh # todo"));
+        QCOMPARE(ChatModel::stage("execute", "switchboard_report"), QString("Running"));
+        QCOMPARE(ChatModel::stage("read", "src/TodoPanel.qml"), QString("Reading"));
+    }
+
+    // Icons come from the bundle, tinted; names can't reach outside it.
+    void iconsAreTintedAndContained() {
+        const QByteArray svg = IconProvider::tinted("check/ff8800");
+        QVERIFY(svg.contains("#ff8800"));
+        QVERIFY(!svg.contains("currentColor"));
+        QVERIFY(IconProvider::tinted("check/80ff8800").contains("opacity=\"0.502\""));
+        QVERIFY(IconProvider::tinted("check/80ff8800").contains("#ff8800"));
+        QVERIFY(IconProvider::tinted("../Main/ff8800").isEmpty());
+        QVERIFY(IconProvider::tinted("nope-not-an-icon/000000").isEmpty());
+        QVERIFY(!IconProvider::tinted("check/\"><script>").contains("script"));
+        QImage img = IconProvider().requestImage("check/ffffff", nullptr, {32, 32});
+        QCOMPARE(img.size(), QSize(32, 32));
+    }
+
+    void stagesReadAsWords() {
+        QCOMPARE(ChatModel::subject("read", "/work/app/src/ChatPane.qml"), QString("ChatPane.qml"));
+        QCOMPARE(ChatModel::subject("execute", "bash"), QString()); // a bare tool name says nothing
+        QCOMPARE(ChatModel::subject("other", "switchboard_spawn_agent"), QString());
+        QCOMPARE(ChatModel::stage("other", "switchboard_wait_for_messages"), QString("Waiting for helpers"));
+        QCOMPARE(ChatModel::stage("other", "todowrite"), QString("Updating the plan"));
+        QCOMPARE(ChatModel::stage("execute", "go test"), QString("Running"));
+    }
+
+    // A web search reads "Searching the web · <query>"; a command can't pass itself off as one.
+    void webSearchShowsItsQuery() {
+        QCOMPARE(ChatModel::stage("other", "switchboard_web_search"), QString("Searching the web"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"golang  context\ncancellation","category":"it"})"),
+                 QString("golang context cancellation"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"ListView reuse","site":"doc.qt.io"})"),
+                 QString("ListView reuse · doc.qt.io"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", R"({"query":"clipped \"quote\" and mor)"), QString(R"(clipped "quote" and mor)"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_web_search", "{}"), QString());
+        QCOMPARE(ChatModel::stage("execute", "switchboard_web_search"), QString("Running"));
+        // the step row shows it
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "t1"}, {"kind", "other"}, {"title", "switchboard_web_search"}, {"status", "in_progress"}, {"input", R"({"query":"qt6 qml"})"}}));
+        QCOMPARE(m.items().last().meta.value("stage").toString(), QString("Searching the web"));
+        QCOMPARE(m.items().last().meta.value("subject").toString(), QString("qt6 qml"));
     }
 
     void artifactKeepsOneCard() {
@@ -179,10 +1027,158 @@ private slots:
         QCOMPARE(reset.count(), 0);
         QCOMPARE(m.rowCount(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::DepthRole).toInt(), 0); // typed default
+        // what deleting takes along: typed too, so the sidebar's required properties fit
+        QCOMPARE(m.data(m.index(0), ThreadModel::HelpersRole).typeId(), QMetaType::Int);
+        QCOMPARE(m.data(m.index(0), ThreadModel::UnsavedRole).typeId(), QMetaType::Bool);
         m.update({row("b"), row("a")});
         m.update({row("a"), row("b")}); // only a real reorder resets
         QCOMPARE(reset.count(), 1);
         QCOMPARE(m.data(m.index(0), ThreadModel::IdRole).toString(), QString("a"));
+    }
+
+    // The header pill says what the sidebar says: needs you over working over queued, and what
+    // a working chat is doing.
+    void statusPillFollowsTheAgentState() {
+        Theme theme;
+        QQmlEngine engine;
+        engine.addImageProvider("icon", new IconProvider);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        QQmlComponent c(&engine, QUrl("qrc:/StatusPill.qml"));
+        std::unique_ptr<QObject> pill(c.create());
+        QVERIFY2(pill, qPrintable(c.errorString()));
+        auto label = [&] {
+            for (QObject *o : pill->findChildren<QObject *>())
+                if (o->inherits("QQuickText"))
+                    return o->property("text").toString();
+            return QString();
+        };
+        pill->setProperty("status", "running");
+        QCOMPARE(label(), QString("Working"));
+        pill->setProperty("activity", "Running go test");
+        QCOMPARE(label(), QString("Running go test"));
+        pill->setProperty("agentState", "needs");
+        QCOMPARE(label(), QString("Needs you"));
+        pill->setProperty("status", "idle");
+        pill->setProperty("agentState", "queued");
+        QCOMPARE(label(), QString("Queued"));
+        pill->setProperty("agentState", "idle");
+        QCOMPARE(label(), QString("Idle"));
+        pill->setProperty("agentState", "done");
+        QCOMPARE(label(), QString("Done"));
+        pill->setProperty("agentState", "error");
+        QCOMPARE(label(), QString("Error"));
+    }
+
+    // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
+    // helper and another top-level chat; the pane tells the main chat from the others.
+    void sidebarAndChatPaneLoad() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_load_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "tester"},
+                                                     {"title", QString(id) + " title"}, {"status", "idle"}, {"created", created}, {"branch", ""}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_projectId = pid;
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "also this"}})); // a bubble with the mid-task mark
+        backend.m_chat.apply(ev(0, "interjected", {{"mail_ids", QVariantList{1}}, {"kinds", QVariantList{"user"}}}));
+        backend.m_chat.apply(ev(2, "warning", {{"message", "Couldn't update app"}}));
+        for (const char *name : {"log.txt", "notes.pdf"}) // a helper's files, in the main chat (no pictures: nothing to fetch)
+            backend.m_chat.apply(ev(name[0] == 'n' ? 4 : 3, "media", {{"sha", QString(64, name[0])}, {"name", name}, {"mime", name[0] == 'n' ? "application/pdf" : "text/plain"},
+                                                 {"size", 10}, {"caption", "the empty state"}, {"from", "h1"}, {"role", "tester"}, {"title", "h1 title"}}));
+        QCOMPARE(backend.m_chat.items().last().kind, QString("helperMedia"));
+        // a push waiting for approval: its card, with the staged diff, loads cleanly
+        backend.m_chat.apply(ev(5, "approval", {{"id", "ib_push"}, {"action", "push_branch"}, {"repo", "app"}, {"chat_branch", "sb/x"}, {"commit", QString(40, 'a')}}));
+        backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", pid}, {"body", "{}"}}};
+        QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
+        QStringList warnings;
+        for (const char *file : {"qrc:/Sidebar.qml", "qrc:/ChatPane.qml"}) {
+            QQuickView view;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            view.rootContext()->setContextProperty("theme", &theme);
+            view.rootContext()->setContextProperty("backend", &backend);
+            view.rootContext()->setContextProperty("markdown", &md);
+            view.rootContext()->setContextProperty("preview", &preview);
+            view.rootContext()->setContextProperty("clipboard", &clipboard);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl(file));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 700);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            if (QString(file).contains("ChatPane")) {
+                for (const char *id : {"solo", "main", "h1"}) {
+                    backend.m_threadId = id;
+                    emit backend.threadSelected();
+                    emit backend.threadChanged();
+                    QTest::qWait(20);
+                    const QObject *pane = view.rootObject();
+                    QCOMPARE(pane->property("isMain").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
+                    QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
+                    // the header: a coordinator shows what it does, not a branch
+                    bool lean = false, attributed = false;
+                    std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) { // (delegates are items, not QObject children)
+                        const QString text = item->property("text").toString();
+                        lean |= text == "plans and delegates · base sb/main";
+                        attributed |= text == "Files from h1 title";
+                        for (const QQuickItem *c : item->childItems())
+                            walk(c);
+                    };
+                    walk(qobject_cast<const QQuickItem *>(pane));
+                    QCOMPARE(lean, QString(id) == "main");
+                    QVERIFY2(attributed, "the helper's files aren't attributed to it");
+                }
+                QQuickItem *staged = nullptr; // the push's card offers its staged diff
+                QTRY_VERIFY((staged = itemsNamed(view.contentItem(), "cardStagedDiff").value(0)));
+                QTRY_VERIFY(staged->isVisible());
+                QCOMPARE(staged->property("itemId").toString(), QString("ib_push"));
+                QCOMPARE(staged->property("commit").toString(), QString(40, 'a'));
+            }
+            QTest::qWait(50);
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The sidebar: under a project, its main chat's helpers, then its other top-level chats
+    // (made through the API or sbctl) with their helpers; archived ones go to the archive.
+    void sidebarListsOtherTopLevelChats() {
+        Backend backend("http://127.0.0.1:1");
+        const QString pid = "pj_sidebar_test";
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created, bool archived = false) {
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind},
+                                                     {"title", id}, {"status", "idle"}, {"created", created}, {"archived", archived}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("solo", "", "chat", 3);
+        chat("soloh", "solo", "sub", 4);
+        chat("old", "", "chat", 5, true);
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        const ThreadModel *m = backend.threadModel();
+        QStringList ids;
+        for (int i = 0; i < m->rowCount(); ++i)
+            ids << m->data(m->index(i), ThreadModel::RowTypeRole).toString() + ":" + m->data(m->index(i), ThreadModel::IdRole).toString();
+        QCOMPARE(ids, QStringList({"project:main", "agent:h1", "agent:solo", "agent:soloh", "archive:"}));
+        QCOMPARE(m->data(m->index(2), ThreadModel::KindRole).toString(), QString("chat")); // shown muted
+        QCOMPARE(m->data(m->index(3), ThreadModel::DepthRole).toInt(), 2);
+        QCOMPARE(m->data(m->index(0), ThreadModel::CountRole).toInt(), 3);
     }
 
     void compactionSummaryFoldsIntoItsRow() {
@@ -191,6 +1187,7 @@ private slots:
         const QVariantMap compacted{{"from", 20000}, {"limit", 24000}, {"summary", "## Objective\n- read data.txt"}};
         for (const bool eventFirst : {true, false}) {
             ChatModel m;
+            m.setTidy(false);
             m.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Before."}}));
             if (eventFirst)
                 m.apply(ev(2, "context_compacted", compacted));
@@ -236,6 +1233,147 @@ private slots:
         QVERIFY(m.items()[1].title.contains("#7"));
     }
 
+    // A push/PR approval's diff is shown only as the diff of the commit the card names: the
+    // server's answer for any other commit (or none) becomes an error, with nothing to show.
+    void stagedDiffIsTheApprovalsCommit() {
+        const QString a(40, 'a'), b(40, 'b');
+        const QVariantMap file{{"path", "a.go"}, {"added", 2}, {"removed", 1}, {"patch", "@@ -1 +1,2 @@\n-x\n+y\n+z"}};
+        const QVariantMap answer{{"repo", "app"}, {"branch", "sb/x"}, {"base", "main"}, {"head", a},
+                                 {"commits", QVariantList{"aaaaaaa add y"}}, {"files", QVariantList{file}}, {"truncated", false}};
+        QVariantMap ok = Backend::checkStagedDiff(answer, a);
+        QCOMPARE(ok.value("error").toString(), QString());
+        QCOMPARE(ok.value("files").toList().size(), 1);
+        QCOMPARE(ok.value("files").toList()[0].toMap().value("patch").toString(), file.value("patch").toString());
+        QCOMPARE(ok.value("commits").toList(), QVariantList{"aaaaaaa add y"});
+        for (const QString &named : {b, QString(), QString("aaaa")}) { // another commit; none; not an id
+            const QVariantMap bad = Backend::checkStagedDiff(answer, named);
+            QVERIFY2(!bad.value("error").toString().isEmpty(), qPrintable(named));
+            QVERIFY(bad.value("files").toList().isEmpty() && bad.value("commits").toList().isEmpty());
+        }
+        QVariantMap noHead = answer;
+        noHead.remove("head");
+        QVERIFY(!Backend::checkStagedDiff(noHead, a).value("error").toString().isEmpty());
+        QVariantMap gone = answer; // the server's own reason wins, and nothing is shown with it
+        gone["error"] = "The staged commit is gone: this approval was answered.";
+        const QVariantMap g = Backend::checkStagedDiff(gone, a);
+        QCOMPARE(g.value("error").toString(), gone.value("error").toString());
+        QVERIFY(g.value("files").toList().isEmpty());
+        QVERIFY(!Backend::checkStagedDiff(QVariant(QString("not an object")), a).value("error").toString().isEmpty());
+    }
+
+    // The approval card's diff: folded until asked for, then the summary, the files and a
+    // read-only patch view (no comment "+", no comment box).
+    void stagedDiffShowsFilesReadOnly() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown markdown(&theme);
+        Backend backend("http://127.0.0.1:1");
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &markdown);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/StagedDiff.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(600, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *sd = view.rootObject();
+        const QString a(40, 'a');
+        sd->setProperty("commit", a);
+        sd->setProperty("itemId", "ib_1");
+        QVERIFY(!sd->property("open").toBool());
+        QQuickItem *dv = sd->findChild<QQuickItem *>("stagedDiffView");
+        QVERIFY(dv);
+        QVERIFY(!dv->isVisible()); // folded
+        QVERIFY(!dv->property("reviewable").toBool());
+
+        const QVariantMap answer = Backend::checkStagedDiff(QVariantMap{
+            {"repo", "app"}, {"base", "main"}, {"head", a}, {"commits", QVariantList{"aaaaaaa add y"}},
+            {"files", QVariantList{QVariantMap{{"path", "a.go"}, {"added", 2}, {"removed", 1}, {"patch", "@@ -1 +1,2 @@\n-x\n+y\n+z"}},
+                                   QVariantMap{{"path", "logo.png"}, {"added", -1}, {"removed", -1}, {"patch", ""}}}}}, a);
+        sd->setProperty("open", true);
+        const int gen = sd->property("gen").toInt();
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, answer));
+        QTRY_VERIFY(dv->isVisible());
+        QCOMPARE(sd->property("error").toString(), QString());
+        QCOMPARE(sd->property("added").toInt(), 2); // (the binary file adds nothing)
+        QCOMPARE(sd->property("removed").toInt(), 1);
+        QTRY_COMPARE(dv->property("rows").toList().size(), 4);
+        QCOMPARE(dv->property("composer").toString(), QString()); // null: no comment box
+        QCOMPARE(dv->property("fileComments").toList().size(), 0);
+
+        // an error (another commit, or the server's reason): no diff
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QVariant()),
+                                  Q_ARG(QVariant, Backend::checkStagedDiff(answer, QString(40, 'b'))));
+        QTRY_VERIFY(!dv->isVisible());
+        QVERIFY(!sd->property("error").toString().isEmpty());
+        QMetaObject::invokeMethod(sd, "apply", Q_ARG(QVariant, gen), Q_ARG(QVariant, QString("not found")), Q_ARG(QVariant, QVariant()));
+        QCOMPARE(sd->property("error").toString(), QString("not found"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The Needs-you sheet and the chat's card both offer it for a push waiting there (and only
+    // for pushes and PRs), for the commit the approval names.
+    void approvalsOfferTheStagedDiff() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        const QString a(40, 'a');
+        const QString push = QString(R"({"action":"push_branch","repo":"app","chat_branch":"sb/x","key":"ap_1","commit":"%1"})").arg(a);
+        const QString tool = R"({"action":"tool","kind":"execute","title":"ls","detail":"ls"})";
+        backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", push}},
+                           QVariantMap{{"id", "ib_tool"}, {"kind", "approval"}, {"project_id", "pj"}, {"thread_id", ""}, {"body", tool}}};
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nItem { width: 900; height: 800; property alias sheet: s\n InboxPopup { id: s } }", QUrl("qrc:/inboxtest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(900, 800);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *sheet = root->property("sheet").value<QObject *>();
+        QVERIFY(sheet);
+        QMetaObject::invokeMethod(sheet, "open");
+        QList<QQuickItem *> diffs;
+        QTRY_COMPARE((diffs = itemsNamed(view.contentItem(), "inboxStagedDiff")).size(), 2);
+        int shown = 0;
+        for (QQuickItem *d : diffs) {
+            if (!d->isVisible())
+                continue;
+            ++shown;
+            QCOMPARE(d->property("itemId").toString(), QString("ib_push"));
+            QCOMPARE(d->property("commit").toString(), a);
+        }
+        QCOMPARE(shown, 1); // the push's, not the command's (the chat's card: sidebarAndChatPaneLoad)
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        delete root;
+    }
+
     // An answer marks its question's card, which keeps the options and the choice.
     void answerShowsOnItsQuestion() {
         ChatModel m;
@@ -249,11 +1387,1627 @@ private slots:
         QCOMPARE(m.items()[0].meta.value("ask").toMap().value("kind").toString(), QString("choice"));
     }
 
+    // The browser's way back from OpenRouter: loopback only, matched by its nonce path, one use.
+    void loopbackAuth() {
+        // what a browser sends, and the answer
+        auto get = [](const QHostAddress &host, quint16 port, const QByteArray &target) {
+            QTcpSocket s;
+            s.connectToHost(host, port);
+            if (!s.waitForConnected(2000))
+                return QByteArray("NO CONNECTION");
+            s.write("GET " + target + " HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            QByteArray out;
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 3000 && s.state() == QAbstractSocket::ConnectedState) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                s.waitForReadyRead(20);
+                out += s.readAll();
+            }
+            return out + s.readAll();
+        };
+        const QHostAddress v4 = QHostAddress::LocalHost;
+        QByteArray m, target;
+        QVERIFY(LoopbackAuth::parseRequestLine("GET /callback/n?code=a HTTP/1.1\r\nHost: x\r\n\r\n", &m, &target));
+        QCOMPARE(target, QByteArray("/callback/n?code=a"));
+        QVERIFY(!LoopbackAuth::parseRequestLine("GET http://evil/ HTTP/1.1\r\n\r\n", &m, &target));
+        QVERIFY(!LoopbackAuth::parseRequestLine("garbage\r\n\r\n", &m, &target));
+
+        {
+            LoopbackAuth a;
+            QSignalSpy got(&a, &LoopbackAuth::received), failed(&a, &LoopbackAuth::failed);
+            QVERIFY(a.listen(10000));
+            QVERIFY(a.port() > 0);
+            QCOMPARE(a.callbackBase(), QStringLiteral("http://localhost:%1/callback").arg(a.port()));
+            // only on the loopback interface: the machine's other addresses don't answer
+            for (const QHostAddress &addr : QNetworkInterface::allAddresses()) {
+                if (addr.isLoopback() || addr.protocol() != QAbstractSocket::IPv4Protocol)
+                    continue;
+                QTcpSocket s;
+                s.connectToHost(addr, a.port());
+                QVERIFY2(!s.waitForConnected(500), qPrintable(addr.toString()));
+            }
+            // before the nonce is known, and on any other path or nonce: a 404, still listening
+            QVERIFY(get(v4, a.port(), "/callback/early?code=x").startsWith("HTTP/1.1 404"));
+            a.expectPath("/callback/n0nce-123");
+            QVERIFY(get(v4, a.port(), "/favicon.ico").startsWith("HTTP/1.1 404"));
+            QVERIFY(get(v4, a.port(), "/callback/guess?code=x").startsWith("HTTP/1.1 404"));
+            QVERIFY(get(v4, a.port(), "/callback?code=x&state=n0nce-123").startsWith("HTTP/1.1 404"));
+            QVERIFY(a.listening());
+            QCOMPARE(got.count(), 0);
+            QCOMPARE(failed.count(), 0);
+            // its own path: the code, a page that loads nothing, and it closes
+            const QHostAddress host = a.dualStack() ? QHostAddress(QHostAddress::LocalHostIPv6) : v4; // "localhost" may be ::1
+            const QByteArray page = get(host, a.port(), "/callback/n0nce-123?code=the%2Bcode");
+            QVERIFY(page.startsWith("HTTP/1.1 200"));
+            QVERIFY(page.contains("Content-Security-Policy: default-src 'none'"));
+            QVERIFY(!page.contains("the+code"));
+            QCOMPARE(got.count(), 1);
+            QCOMPARE(got.first().first().toString(), QString("the+code"));
+            QCOMPARE(failed.count(), 0);
+            QVERIFY(!a.listening());
+            QCOMPARE(get(v4, a.port(), "/callback/n0nce-123?code=again"), QByteArray("NO CONNECTION")); // one use
+        }
+        {
+            LoopbackAuth a; // declined: its path, but no code
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            QVERIFY(a.listen(10000));
+            a.expectPath("/callback/abc");
+            QVERIFY(get(v4, a.port(), "/callback/abc?error=access_denied").startsWith("HTTP/1.1 400"));
+            QCOMPARE(failed.count(), 1);
+            QVERIFY(!a.listening());
+        }
+        {
+            LoopbackAuth a; // nobody comes back: heard, because it's connected before listening
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            QVERIFY(a.listen(150));
+            QVERIFY(failed.wait(2000));
+            QVERIFY(!a.listening());
+        }
+        {
+            LoopbackAuth a;
+            QSignalSpy failed(&a, &LoopbackAuth::failed);
+            QVERIFY(a.listen(10000));
+            a.cancel();
+            a.cancel(); // once
+            QCOMPARE(failed.count(), 1);
+            QCOMPARE(failed.first().first().toString(), QString("cancelled"));
+        }
+    }
+
+    // Connected tools' way back: port 33418 first (another when it's taken), the fixed
+    // /callback path, matched by the sign-in's state, and the whole query handed over.
+    void loopbackAuthMcp() {
+        auto get = [](quint16 port, const QByteArray &target) {
+            QTcpSocket s;
+            s.connectToHost(QHostAddress::LocalHost, port);
+            if (!s.waitForConnected(2000))
+                return QByteArray("NO CONNECTION");
+            s.write("GET " + target + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+            QByteArray out;
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 3000 && s.state() == QAbstractSocket::ConnectedState) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+                s.waitForReadyRead(20);
+                out += s.readAll();
+            }
+            return out + s.readAll();
+        };
+        // a free port to prefer (not 33418 itself: the app may be using it)
+        quint16 free = 0;
+        {
+            QTcpServer probe;
+            QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+            free = probe.serverPort();
+        }
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000, free));
+            QCOMPARE(a.port(), free);
+            QCOMPARE(a.callbackUrl(), QStringLiteral("http://127.0.0.1:%1/callback").arg(free));
+        }
+        QTcpServer busy; // taken: another port
+        QVERIFY(busy.listen(QHostAddress::LocalHost, 0));
+        {
+            LoopbackAuth a;
+            QVERIFY(a.listen(10000, busy.serverPort()));
+            QVERIFY(a.port() != busy.serverPort() && a.port() > 0);
+        }
+        {
+            LoopbackAuth a; // strict: no other port
+            QVERIFY(!a.listen(10000, busy.serverPort(), true));
+        }
+        LoopbackAuth a;
+        QSignalSpy got(&a, &LoopbackAuth::receivedQuery), code(&a, &LoopbackAuth::received);
+        QVERIFY(a.listen(10000, free));
+        QVERIFY(get(a.port(), "/callback?code=x&state=st-1").startsWith("HTTP/1.1 404")); // before the state is known
+        a.expectState("st-1");
+        QVERIFY(get(a.port(), "/callback?code=x&state=other").startsWith("HTTP/1.1 404"));
+        QVERIFY(get(a.port(), "/callback/st-1?code=x&state=st-1").startsWith("HTTP/1.1 404"));
+        QVERIFY(get(a.port(), "/callback?code=x").startsWith("HTTP/1.1 404"));
+        QVERIFY(a.listening());
+        const QByteArray page = get(a.port(), "/callback?code=a%2Bb&state=st-1&iss=https%3A%2F%2Fauth.example.com");
+        QVERIFY(page.startsWith("HTTP/1.1 200"));
+        QVERIFY(!page.contains("a+b"));
+        QCOMPARE(got.count(), 1);
+        QCOMPARE(code.count(), 0);
+        const QVariantMap q = got.first().first().toMap();
+        QCOMPARE(q.value("code").toString(), QString("a+b"));
+        QCOMPARE(q.value("state").toString(), QString("st-1"));
+        QCOMPARE(q.value("iss").toString(), QString("https://auth.example.com"));
+        QVERIFY(q.value("has_iss").toBool());
+        QVERIFY(!a.listening());
+        QCOMPARE(get(a.port(), "/callback?code=again&state=st-1"), QByteArray("NO CONNECTION")); // one use
+        LoopbackAuth b; // an error comes back whole too (the server checks the issuer first)
+        QSignalSpy got2(&b, &LoopbackAuth::receivedQuery);
+        QVERIFY(b.listen(10000));
+        b.expectState("s2");
+        QVERIFY(get(b.port(), "/callback?error=access_denied&state=s2").startsWith("HTTP/1.1 200"));
+        QCOMPARE(got2.count(), 1);
+        QCOMPARE(got2.first().first().toMap().value("error").toString(), QString("access_denied"));
+        QVERIFY(!got2.first().first().toMap().value("has_iss").toBool());
+    }
+
+    // The transcript's words for connected tools: "Using Jira" and the tool's name; the
+    // call line in the debug view, and in the tidy view when an automation ran it unasked.
+    void mcpInTheTranscript() {
+        ChatModel::setMcpNames({QVariantMap{{"slug", "jira"}, {"name", "Jira"}}});
+        const QString full = QStringLiteral("{\"server\":\"jira\",\"tool\":\"getJiraIssue\",\"arguments\":{}}");
+        const QString unknown = QStringLiteral("{\"server\":\"nope\",\"tool\":\"x\"}");
+        const QString clipped = QStringLiteral("{\"server\":\"jira\",\"tool\":\"getJiraIs");
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_call", full), QString("Using Jira"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_call", unknown), QString("Using a connected tool"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_mcp_tools"), QString("Checking connected tools"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_mcp_call", full), QString("getJiraIssue"));
+        QCOMPARE(ChatModel::subject("other", "switchboard_mcp_call", clipped), QString());
+        ChatModel tidy;
+        tidy.apply(ev(1, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "getJiraIssue"}, {"policy", "allow"}, {"outcome", "ok"}, {"ms", 412}}));
+        QCOMPARE(tidy.rowCount(), 0);
+        tidy.apply(ev(2, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "addComment"}, {"policy", "automation"}, {"outcome", "ok"}, {"ms", 655}}));
+        QCOMPARE(tidy.rowCount(), 1);
+        QVERIFY(tidy.items()[0].title.contains("ran without asking: this automation may"));
+        ChatModel debug;
+        debug.setTidy(false);
+        debug.apply(ev(1, "mcp_call", {{"server", "jira"}, {"server_name", "Jira"}, {"tool", "getJiraIssue"}, {"policy", "allow"}, {"outcome", "ok"}, {"ms", 412}}));
+        QCOMPARE(debug.items()[0].title, QString("Jira · getJiraIssue · 412 ms"));
+        QCOMPARE(debug.items()[0].meta.value("icon").toString(), QString("plug"));
+        // an approval and how it ended
+        debug.apply(ev(2, "approval", {{"id", "ib_1"}, {"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createJiraIssue"}}));
+        debug.apply(ev(3, "approval_resolved", {{"id", "ib_1"}, {"approved", true}, {"action", "mcp_call"}, {"outcome", "stale"}}));
+        QCOMPARE(debug.items()[1].status, QString("approved"));
+        QCOMPARE(debug.items()[1].meta.value("outcome").toString(), QString("stale"));
+        ChatModel::setMcpNames({});
+    }
+
+    // Settings → Connections → Connected tools: one row per server with its state in words
+    // and the actions that fit it.
+    void mcpConnectionsRows() {
+        QmlHarness h(760, 520);
+        h.backend.m_mcpServers = {
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 23}, {"projects", QVariantList{"pj_1", "pj_2"}}, {"status_detail", ""}},
+            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 18}, {"projects", QVariantList{}}, {"status_detail", "The sign-in expired or was revoked"}},
+            QVariantMap{{"id", "ms_3"}, {"name", "Internal wiki"}, {"slug", "internal-wiki"}, {"host", "wiki-mcp.example.com"}, {"auth", "header"}, {"status", "error"}, {"tool_count", 0}, {"projects", QVariantList{}}, {"status_detail", "Timed out after 60 s"}},
+        };
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.raised; McpConnections { x: 20; y: 4; width: parent.width - 40 } }"));
+        QTest::qWait(50);
+        const QString t = h.texts();
+        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Sign in again", "The sign-in expired or was revoked",
+                                 "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Replace key", "Add a tool server", "mcp.linear.app"})
+            QVERIFY2(t.contains(want), want);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("connected-tools-settings");
+        h.backend.m_mcpServers = {};
+        emit h.backend.mcpServersChanged();
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("None yet."));
+    }
+
+    // Choose tools: reading and changing things apart, each tool's policy, and the badges.
+    void mcpToolsSheet() {
+        QmlHarness h(760, 700);
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.bg; McpTools { objectName: \"tools\" } }"));
+        QObject *sheet = h.find("tools");
+        QVERIFY(sheet);
+        const QVariantList tools{
+            QVariantMap{{"name", "getJiraIssue"}, {"title", "Get one issue"}, {"description", ""}, {"read_only", true}, {"policy", "allow"}},
+            QVariantMap{{"name", "searchJiraIssuesUsingJql"}, {"title", "Search with JQL"}, {"description", ""}, {"read_only", true}, {"policy", "allow"}},
+            QVariantMap{{"name", "createJiraIssue"}, {"title", "Create an issue"}, {"description", ""}, {"read_only", false}, {"policy", "ask"}},
+            QVariantMap{{"name", "transitionJiraIssue"}, {"title", "Move an issue"}, {"description", ""}, {"read_only", false}, {"destructive", true}, {"policy", "ask"}},
+            QVariantMap{{"name", "addComment"}, {"title", "Comment on an issue"}, {"description", ""}, {"read_only", false}, {"new", true}, {"policy", "ask"}},
+            QVariantMap{{"name", "editJiraIssue"}, {"title", "Edit an issue"}, {"description", ""}, {"read_only", false}, {"changed", true}, {"policy", "ask"}},
+        };
+        sheet->setProperty("server", QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"tools", tools}});
+        QMetaObject::invokeMethod(sheet, "open");
+        QTest::qWait(400);
+        const QString t = h.texts();
+        for (const char *want : {"Choose tools · Jira", "Reading", "Changing things", "getJiraIssue", "Search with JQL", "destructive", "new", "changed", "Allow all", "Ask all"})
+            QVERIFY2(t.contains(want), want);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("connected-tools-choose");
+    }
+
+    // Add a tool server: the catalog's choices, the callback to register, and the scopes
+    // shown before the browser opens.
+    void mcpConnectDialog() {
+        QmlHarness h(760, 760);
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.bg; McpConnect { objectName: \"add\" } }"));
+        QObject *dlg = h.find("add");
+        QVERIFY(dlg);
+        const QVariantList catalog{
+            QVariantMap{{"id", "atlassian"}, {"name", "Jira and Confluence"}, {"url", "https://mcp.atlassian.com/v1/mcp/authv2"}, {"auth", QVariantList{"oauth"}},
+                        {"notes", "Atlassian's own documents disagree on the endpoint: check the scopes shown before you sign in."},
+                        {"alternatives", QVariantList{QVariantMap{{"url", "https://mcp.atlassian.com/v1/mcp/authv2"}, {"note", "Jira, Confluence and Compass, read and write"}},
+                                                      QVariantMap{{"url", "https://mcp.atlassian.com/v2/mcp"}, {"note", "About 40 scopes, including delete and manage"}}}}},
+            QVariantMap{{"id", "linear"}, {"name", "Linear"}, {"url", "https://mcp.linear.app/mcp"}, {"auth", QVariantList{"oauth", "header"}}},
+            QVariantMap{{"id", "github"}, {"name", "GitHub"}, {"url", "https://api.githubcopilot.com/mcp/"}, {"auth", QVariantList{"header", "oauth"}}, {"scheme", "bearer"},
+                        {"key_help", "GitHub → Settings → Developer settings → Personal access tokens"}},
+        };
+        QMetaObject::invokeMethod(dlg, "open");
+        dlg->setProperty("catalog", catalog);
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "atlassian"));
+        QTest::qWait(400);
+        QString t = h.texts();
+        for (const char *want : {"Add a tool server", "Jira and Confluence", "Linear", "GitHub", "Other…", "In the browser", "Register this address there:",
+                                 "http://127.0.0.1:33418/callback", "About 40 scopes, including delete and manage"})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        QVERIFY(!t.contains("With a key or token")); // Atlassian: the browser only
+        h.shot("connected-tools-add");
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "github"));
+        QTest::qWait(50);
+        t = h.texts();
+        QVERIFY(t.contains("With a key or token") && t.contains("Sent as") && t.contains("Personal access tokens"));
+        QCOMPARE(dlg->property("auth").toString(), QString("header"));
+        // the scopes, shown before the browser opens
+        QMetaObject::invokeMethod(dlg, "pick", Q_ARG(QVariant, "linear"));
+        dlg->setProperty("scopes", QStringList{"read", "write", "offline_access"});
+        h.backend.setMcpStep("scopes");
+        QTest::qWait(400);
+        t = h.texts();
+        QVERIFY(t.contains("It will ask for:") && t.contains("offline_access") && t.contains("Continue in browser"));
+        h.shot("connected-tools-scopes");
+        h.backend.setMcpStep("browser");
+        dlg->setProperty("pasting", true);
+        QTest::qWait(50);
+        t = h.texts();
+        QVERIFY(t.contains("Waiting for the browser…") && t.contains("Hide") && t.contains("Finish"));
+        h.backend.setMcpStep("");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The approval card: the exact arguments, three buttons while it waits, and how it ended.
+    void mcpApprovalCardStates() {
+        QmlHarness h(700, 330);
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg; McpApprovalCard { objectName: \"card\"; x: 20; y: 20; width: parent.width - 40 } }"));
+        QObject *card = h.find("card");
+        QVERIFY(card);
+        card->setProperty("meta", QVariantMap{{"id", "ib_1"}, {"action", "mcp_call"}, {"server_name", "Jira"}, {"tool", "createJiraIssue"}, {"title", "Create an issue"},
+                                              {"args", QVariantMap{{"projectKey", "SWB"}, {"summary", "Rate limiter drops bursts over 50 rps"},
+                                                                   {"description", "Seen in prod.\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8"}}}});
+        card->setProperty("pending", true);
+        QTest::qWait(50);
+        QString t = h.texts();
+        for (const char *want : {"Jira wants to: Create an issue", "createJiraIssue", "projectKey", "SWB", "8 lines, Show all", "This runs with your Jira sign-in", "Decline", "Approve",
+                                 "Approve and always allow this tool"})
+            QVERIFY2(t.contains(want), want);
+        h.shot("connected-tools-approval");
+        card->setProperty("pending", false);
+        for (const auto &[status, outcome, words] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
+                 {"approved", "done", "Approved · done"}, {"approved", "failed", "Approved, but it failed"}, {"declined", "declined", "Declined"},
+                 {"approved", "stale", "Not run: the tool changed since"}}) {
+            QVariantMap m = card->property("meta").toMap();
+            m.insert("outcome", outcome);
+            card->setProperty("meta", m);
+            card->setProperty("status", status);
+            QTest::qWait(20);
+            t = h.texts();
+            QVERIFY2(t.contains(words), words);
+            QVERIFY(!t.contains("Approve and always allow this tool"));
+        }
+        // in the inbox the stored item's args are a JSON string
+        card->setProperty("meta", QVariantMap{{"id", "ib_2"}, {"server_name", "Linear"}, {"tool", "save_issue"}, {"args", QStringLiteral("{\"title\":\"x\"}")}, {"destructive", "1"}});
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("title"));
+        QVERIFY(card->property("destructive").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // A project's Connected tools: a switch per server, the counts, the line for its
+    // Network section, and what no network means.
+    void mcpProjectSection() {
+        QmlHarness h(640, 360);
+        h.backend.m_mcpServers = {
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}},
+            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}},
+        };
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.raised; McpProjectSection { objectName: \"sec\"; x: 20; y: 16; width: parent.width - 40 } }"));
+        QObject *sec = h.find("sec");
+        sec->setProperty("projectId", "pj_1");
+        sec->setProperty("attached", QVariantList{QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"host", "mcp.atlassian.com"}, {"enabled", true}, {"allowed", 14}, {"asked", 7}, {"off", 2}}});
+        QTest::qWait(50);
+        QString t = h.texts();
+        for (const char *want : {"Connected tools", "Jira", "Connected", "14 allowed · 7 ask · 2 off", "Choose tools", "Linear", "Sign in again",
+                                 "Every chat, helper and automation in this project acts with these sign-ins."})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        const QVariantList reach = sec->property("reach").toList();
+        QCOMPARE(reach.size(), 1);
+        QCOMPARE(reach.first().toMap().value("host").toString(), QString("mcp.atlassian.com"));
+        h.shot("connected-tools-project");
+        sec->setProperty("network", "none");
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("Turned off: this project has no network access."));
+        h.backend.m_mcpServers = {};
+        emit h.backend.mcpServersChanged();
+        sec->setProperty("network", "open");
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("None connected yet. Add one in Settings → Connections."));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The automation's "May use 'Ask' tools without asking": shown when its project has
+    // connected tools, and it sets the draft's allow_mcp_ask.
+    void automationMcpAskSwitch() {
+        QmlHarness h(760, 1400);
+        QVERIFY(h.load(R"(import QtQuick
+Rectangle {
+    color: Ui.bg
+    QtObject {
+        id: fake
+        objectName: "br"
+        property var draft: ({ project_id: "", name: "Nightly triage", task: "Triage new issues", cron: "0 3 * * *", once_at: 0, tz: "UTC", repos: [], model: "",
+                               mode: "helper", notify: "attention", after: "archive", allow_push: false, allow_pr: false, allow_mcp_ask: false, enabled: true })
+        property bool isNew: true
+        property bool dirty: false
+        property string selectedId: ""
+        property string resolves: ""
+        function setField(k, v) { const d = Object.assign({}, draft); d[k] = v; draft = d }
+        function setPermission(k, v) { setField(k, v) }
+        function setProject(p) {}
+        function setSchedule(c, o, z) {}
+        function toggleRepo(n, a) { return true }
+        function duplicate() {}
+        function remove() {}
+        function runNow() {}
+        function openChat(id) {}
+        function setEnabled(on) {}
+    }
+    AutomationEditor { objectName: "ed"; anchors.fill: parent; br: fake }
+})"));
+        QObject *ed = h.find("ed"), *br = h.find("br");
+        QVERIFY(ed && br);
+        QTest::qWait(50);
+        QVERIFY(!h.texts().contains("May use 'Ask' tools without asking"));
+        ed->setProperty("hasTools", true);
+        QTest::qWait(50);
+        QVERIFY(h.texts().contains("May use 'Ask' tools without asking"));
+        QVERIFY(h.texts().contains("only while this automation is running"));
+        QMetaObject::invokeMethod(br, "setField", Q_ARG(QVariant, "allow_mcp_ask"), Q_ARG(QVariant, true));
+        QVERIFY(br->property("draft").toMap().value("allow_mcp_ask").toBool());
+    }
+
+    // ---- code blocks: splitting an answer, highlighting, copying ----
+
+    void segmentsSplitClosedFences() {
+        QCOMPARE(segmentSummary(Markdown::split("Intro\n\n```go\nfunc main() {}\n```\n\nAfter")),
+                 QString("md:Intro\n | code[go]:func main() {} | md:\nAfter"));
+        // no fence: one prose segment; blank prose between two blocks is dropped
+        QCOMPARE(segmentSummary(Markdown::split("Just *text*")), QString("md:Just *text*"));
+        QCOMPARE(segmentSummary(Markdown::split("```sh\na\n```\n\n```\nb\n```\n")), QString("code[bash]:a | code[]:b"));
+        // the code is exact: inner blank lines and indentation kept, no final newline
+        QCOMPARE(Markdown::split("```py\nif x:\n\n    y()\n```").first().text, QString("if x:\n\n    y()"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\r\nx\r\n```\r\n")), QString("code[go]:x"));
+        // info strings: aliases and decorations
+        QCOMPARE(Markdown::split("``` {.python}\nx\n```").first().lang, QString("python"));
+        QCOMPARE(Markdown::split("```ts:src/app.ts\nx\n```").first().lang, QString("typescript"));
+    }
+
+    void segmentsHandleUnterminatedFences() {
+        // finished message: an unclosed fence runs to the end
+        auto s = Markdown::split("Text\n```bash\necho hi\n");
+        QCOMPARE(segmentSummary(s), QString("md:Text | code[bash,open]:echo hi"));
+        // streaming: the open block shows as code at once, the partial line included
+        QCOMPARE(segmentSummary(Markdown::split("Text\n```bash\necho h", true)), QString("md:Text | code[bash,open]:echo h"));
+        // a fence line still arriving is held back (no flip from prose to code, no label flicker)
+        QCOMPARE(segmentSummary(Markdown::split("Text\n```py", true)), QString("md:Text"));
+        QCOMPARE(segmentSummary(Markdown::split("Text\n``", true)), QString("md:Text"));
+        QCOMPARE(segmentSummary(Markdown::split("Text\n`code` here", true)), QString("md:Text\n`code` here"));
+        // a closing fence still arriving is held back too: the block stays open, without it
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n``", true)), QString("code[go,open]:x := 1"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```", true)), QString("code[go,open]:x := 1"));
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```\n", true)), QString("code[go]:x := 1"));
+        // not streaming, the same text is final
+        QCOMPARE(segmentSummary(Markdown::split("```go\nx := 1\n```")), QString("code[go]:x := 1"));
+    }
+
+    void segmentsHandleNestedBackticksAndTildes() {
+        // a longer fence holds shorter ones
+        QCOMPARE(segmentSummary(Markdown::split("````markdown\n```js\nx\n```\n````\nend")),
+                 QString("code[markdown]:```js\nx\n``` | md:end"));
+        // ```inline``` is inline code, not a fence
+        QCOMPARE(segmentSummary(Markdown::split("```inline``` text")), QString("md:```inline``` text"));
+        // tildes, and backticks inside a tilde fence
+        QCOMPARE(segmentSummary(Markdown::split("~~~python\nprint(1)\n~~~")), QString("code[python]:print(1)"));
+        QCOMPARE(segmentSummary(Markdown::split("~~~\n```\nstill code\n~~~")), QString("code[]:```\nstill code"));
+        // a shorter closing run is content
+        QCOMPARE(segmentSummary(Markdown::split("````\na\n```\n````")), QString("code[]:a\n```"));
+        // fences in a blockquote stay in the prose
+        QCOMPARE(Markdown::split("> ```\n> x\n> ```").size(), 1);
+    }
+
+    void segmentsHandleIndentedCode() {
+        QCOMPARE(segmentSummary(Markdown::split("Para\n\n    $ make\n\n    $ run\n\nAfter")),
+                 QString("md:Para\n | code[]:$ make\n\n$ run | md:\nAfter"));
+        // indentation inside a paragraph or a list is not code
+        QCOMPARE(Markdown::split("Para\n    still para").size(), 1);
+        QCOMPARE(Markdown::split("1. Step\n\n    more of the step").size(), 1);
+        // a fence in a list item (indented up to three spaces) is lifted out and dedented
+        QCOMPARE(segmentSummary(Markdown::split("1. Run:\n   ```bash\n   make\n     -j4\n   ```\n2. Done")),
+                 QString("md:1. Run: | code[bash]:make\n  -j4 | md:2. Done"));
+        // four spaces is not a fence (here: indented code containing backticks)
+        QCOMPARE(segmentSummary(Markdown::split("x\n\n    ```\n    y")), QString("md:x\n | code[]:```\ny"));
+    }
+
+    void segmentsCarryEveryRole() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QVariantList list = md.segments("Hi **there**\n\n```json\n{\"a\": 1}\n```\n", 14);
+        QCOMPARE(list.size(), 2);
+        for (const QVariant &v : list)
+            for (const char *role : {"kind", "html", "lang", "label", "code", "closed", "lines"})
+                QVERIFY2(v.toMap().contains(role), role);
+        QCOMPARE(list[0].toMap()["kind"].toString(), QString("md"));
+        QVERIFY(list[0].toMap()["html"].toString().contains("there"));
+        QCOMPARE(list[1].toMap()["kind"].toString(), QString("code"));
+        QCOMPARE(list[1].toMap()["code"].toString(), QString("{\"a\": 1}"));
+        QCOMPARE(list[1].toMap()["lines"].toInt(), 1);
+    }
+
+    void highlighterEscapesHostileCode() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString code = "<script>alert(\"x\")</script> & 'q' <img src=https://evil.example/t.png>\n"
+                             "<a href=\"javascript:alert(1)\">x</a> &amp; </p><p style=\"color:red\">";
+        for (const QString lang : {"html", "", "bash", "python", "markdown", "diff", "<b>bold</b>"}) {
+            const QString html = md.highlight(code, lang);
+            QVERIFY2(!html.contains("<script", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(!html.contains("<img", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(!html.contains("<a ", Qt::CaseInsensitive), qPrintable(lang));
+            QVERIFY2(html.contains("&lt;script&gt;"), qPrintable(lang + ": " + html));
+            // every & starts one of the four escapes
+            QVERIFY2(!html.contains(QRegularExpression("&(?!(lt|gt|amp|quot);)")), qPrintable(lang + ": " + html));
+            QTextDocument doc;
+            doc.setHtml(html);
+            QCOMPARE(doc.toPlainText(), code); // exactly the code, nothing interpreted
+            QVERIFY(doc.allFormats().size() > 0);
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    QVERIFY(!it.fragment().charFormat().isAnchor() && !it.fragment().charFormat().isImageFormat());
+        }
+        // a hostile language name is cleaned up (and QML shows it as plain text)
+        QCOMPARE(Highlight::languageId("<img src=x onerror=alert(1)>"), QString("img"));
+        // empty lines survive, so line numbers and copying line up
+        QTextDocument doc;
+        doc.setHtml(md.highlight("a\n\n\nb\n", "go"));
+        QCOMPARE(doc.toPlainText(), QString("a\n\n\nb\n"));
+    }
+
+    void highlighterKnowsLanguages() {
+        auto go = kindsOf("package main\n\nfunc main() {\n\tfmt.Println(\"hi\", 42, nil) // say hi\n}\ntype Server struct{}", "go");
+        QCOMPARE(go["package"], QString("keyword"));
+        QCOMPARE(go["main"], QString("function"));
+        QCOMPARE(go["Println"], QString("function"));
+        QCOMPARE(go["\"hi\""], QString("string"));
+        QCOMPARE(go["42"], QString("number"));
+        QCOMPARE(go["nil"], QString("constant"));
+        QCOMPARE(go["// say hi"], QString("comment"));
+        QCOMPARE(go["Server"], QString("type"));
+
+        auto py = kindsOf("@dataclass\nclass Foo:\n    def bar(self, x=1):\n        return f\"{x}\"  # done\n"
+                          "\"\"\"doc\nstring\"\"\"\nNone",
+                          "py");
+        QCOMPARE(py["@dataclass"], QString("meta"));
+        QCOMPARE(py["class"], QString("keyword"));
+        QCOMPARE(py["Foo"], QString("type"));
+        QCOMPARE(py["bar"], QString("function"));
+        QCOMPARE(py["f\"{x}\""], QString("string"));
+        QCOMPARE(py["# done"], QString("comment"));
+        QCOMPARE(py["\"\"\"doc\nstring\"\"\""], QString("string"));
+        QCOMPARE(py["None"], QString("constant"));
+
+        auto sh = kindsOf("export PATH=$HOME/bin  # set\nsudo apt install -y git | grep \"ok\"\nFOO=1 make ${TARGET}",
+                          "bash");
+        QCOMPARE(sh["export"], QString("keyword"));
+        QCOMPARE(sh["PATH"], QString("variable"));
+        QCOMPARE(sh["$HOME"], QString("variable"));
+        QCOMPARE(sh["# set"], QString("comment"));
+        QCOMPARE(sh["sudo"], QString("function"));
+        QCOMPARE(sh["apt"], QString("function"));
+        QVERIFY(!sh.contains("install"));
+        QCOMPARE(sh["-y"], QString("attribute"));
+        QCOMPARE(sh["grep"], QString("function"));
+        QCOMPARE(sh["\"ok\""], QString("string"));
+        QCOMPARE(sh["FOO"], QString("variable"));
+        QCOMPARE(sh["make"], QString("function"));
+        QCOMPARE(sh["${TARGET}"], QString("variable"));
+
+        auto console = kindsOf("$ ls -la\nfile.txt\nuser@box:~/src$ go test ./...", "console");
+        QCOMPARE(console["$"], QString("prompt"));
+        QCOMPARE(console["ls"], QString("function"));
+        QCOMPARE(console["-la"], QString("attribute"));
+        QVERIFY(!console.contains("file.txt")); // output stays plain
+        QCOMPARE(console["user@box:~/src$"], QString("prompt"));
+
+        auto json = kindsOf("{\"name\": \"x\", \"n\": -1.5e3, \"ok\": true, \"z\": null}", "json");
+        QCOMPARE(json["\"name\""], QString("property"));
+        QCOMPARE(json["\"x\""], QString("string"));
+        QCOMPARE(json["1.5e3"], QString("number"));
+        QCOMPARE(json["true"], QString("constant"));
+        QCOMPARE(json["null"], QString("constant"));
+
+        auto diff = kindsOf("--- a/f.go\n+++ b/f.go\n@@ -1,2 +1,2 @@ func x()\n-old\n+new\n ctx", "diff");
+        QCOMPARE(diff["--- a/f.go"], QString("meta"));
+        QCOMPARE(diff["@@ -1,2 +1,2 @@"], QString("hunk"));
+        QCOMPARE(diff["-old"], QString("deleted"));
+        QCOMPARE(diff["+new"], QString("inserted"));
+        QVERIFY(!diff.contains(" ctx"));
+
+        auto yaml = kindsOf("name: app\nport: 8080\non: [push]\n# c\nrun: |\n  echo hi: there\nenabled: yes\n- &x item", "yaml");
+        QCOMPARE(yaml["name"], QString("property"));
+        QCOMPARE(yaml["8080"], QString("number"));
+        QCOMPARE(yaml["# c"], QString("comment"));
+        QCOMPARE(yaml["|"], QString("meta"));
+        QCOMPARE(yaml["echo hi: there"], QString("string")); // a block scalar is not keys
+        QCOMPARE(yaml["yes"], QString("constant"));
+        QCOMPARE(yaml["&x"], QString("variable"));
+
+        auto toml = kindsOf("[server]\nport = 8080\nname = \"x\" # c\non = true", "toml");
+        QCOMPARE(toml["[server]"], QString("type"));
+        QCOMPARE(toml["port"], QString("property"));
+        QCOMPARE(toml["\"x\""], QString("string"));
+        QCOMPARE(toml["# c"], QString("comment"));
+        QCOMPARE(toml["true"], QString("constant"));
+
+        auto env = kindsOf("# env\nexport DB_URL=\"postgres://x\"\nPORT=8080\n[core]\nname = ${USER}", "env");
+        QCOMPARE(env["# env"], QString("comment"));
+        QCOMPARE(env["DB_URL"], QString("property"));
+        QCOMPARE(env["8080"], QString("number"));
+        QCOMPARE(env["[core]"], QString("type"));
+        QCOMPARE(env["${USER}"], QString("variable"));
+
+        auto docker = kindsOf("FROM golang:1.22 AS build\n# c\nRUN go build -o /app ./...\nENV X=1", "Dockerfile");
+        QCOMPARE(docker["FROM"], QString("keyword"));
+        QCOMPARE(docker["AS"], QString("keyword"));
+        QCOMPARE(docker["RUN"], QString("keyword"));
+        QCOMPARE(docker["go"], QString("function"));
+        QCOMPARE(docker["# c"], QString("comment"));
+
+        auto sql = kindsOf("SELECT id, count(*) FROM users WHERE name = 'o''neil' -- c\n/* b */ LIMIT 10", "sql");
+        QCOMPARE(sql["SELECT"], QString("keyword"));
+        QCOMPARE(sql["FROM"], QString("keyword"));
+        QCOMPARE(sql["count"], QString("function"));
+        QCOMPARE(sql["'o''neil'"], QString("string"));
+        QCOMPARE(sql["-- c"], QString("comment"));
+        QCOMPARE(sql["/* b */"], QString("comment"));
+        QCOMPARE(sql["10"], QString("number"));
+
+        auto cpp = kindsOf("#include <QString>\nclass Foo : public QObject {\n  int n = 0x1F; // c\n  MAX_SIZE;\n};", "c++");
+        QCOMPARE(cpp["#include"], QString("meta"));
+        QCOMPARE(cpp["<QString>"], QString("string"));
+        QCOMPARE(cpp["Foo"], QString("type"));
+        QCOMPARE(cpp["QObject"], QString("type"));
+        QCOMPARE(cpp["int"], QString("type"));
+        QCOMPARE(cpp["0x1F"], QString("number"));
+        QCOMPARE(cpp["MAX_SIZE"], QString("constant"));
+
+        auto qml = kindsOf("import QtQuick\nRectangle {\n    id: root\n    color: Ui.bg\n    function f() {}\n}", "qml");
+        QCOMPARE(qml["import"], QString("keyword"));
+        QCOMPARE(qml["Rectangle"], QString("type"));
+        QCOMPARE(qml["id"], QString("property"));
+        QCOMPARE(qml["color"], QString("property"));
+        QCOMPARE(qml["f"], QString("function"));
+
+        auto ts = kindsOf("const x: number = await fetch(`/api/${id}`)\ninterface User { name: string }", "ts");
+        QCOMPARE(ts["const"], QString("keyword"));
+        QCOMPARE(ts["number"], QString("type"));
+        QCOMPARE(ts["fetch"], QString("function"));
+        QCOMPARE(ts["`/api/${id}`"], QString("string"));
+        QCOMPARE(ts["User"], QString("type"));
+
+        auto rust = kindsOf("#[derive(Debug)]\nfn main() { let s: &'static str = \"x\"; println!(\"{}\", s); }", "rs");
+        QCOMPARE(rust["#[derive(Debug)]"], QString("meta"));
+        QCOMPARE(rust["fn"], QString("keyword"));
+        QCOMPARE(rust["main"], QString("function"));
+        QCOMPARE(rust["'static"], QString("type"));
+        QCOMPARE(rust["str"], QString("type"));
+        QCOMPARE(rust["println"], QString("function"));
+
+        auto java = kindsOf("@Override\npublic String name() { return \"x\"; }", "java");
+        QCOMPARE(java["@Override"], QString("meta"));
+        QCOMPARE(java["String"], QString("type"));
+        QCOMPARE(java["name"], QString("function"));
+        auto kotlin = kindsOf("data class User(val name: String)\nfun main() = println(\"\"\"hi\"\"\")", "kotlin");
+        QCOMPARE(kotlin["data"], QString("keyword"));
+        QCOMPARE(kotlin["User"], QString("type"));
+        QCOMPARE(kotlin["main"], QString("function"));
+        QCOMPARE(kotlin["\"\"\"hi\"\"\""], QString("string"));
+
+        auto html = kindsOf("<!DOCTYPE html>\n<a href=\"x\" hidden>t &amp; u</a><!-- c -->", "html");
+        QCOMPARE(html["<!DOCTYPE html>"], QString("meta"));
+        QCOMPARE(html["<a"], QString("tag"));
+        QCOMPARE(html["href"], QString("attribute"));
+        QCOMPARE(html["\"x\""], QString("string"));
+        QCOMPARE(html["&amp;"], QString("constant"));
+        QCOMPARE(html["</a>"], QString("tag"));
+        QCOMPARE(html["<!-- c -->"], QString("comment"));
+
+        auto mdk = kindsOf("# Title\n- item with `code` and [a link](http://x)\n> quote", "md");
+        QCOMPARE(mdk["# Title"], QString("heading"));
+        QCOMPARE(mdk["-"], QString("keyword"));
+        QCOMPARE(mdk["`code`"], QString("string"));
+        QCOMPARE(mdk["(http://x)"], QString("property"));
+        QCOMPARE(mdk["> quote"], QString("comment"));
+
+        // unknown languages get the generic rules only
+        auto zig = kindsOf("const x = \"s\"; // c\nfoo(1) # hash\nwhile true", "zig");
+        QCOMPARE(zig["\"s\""], QString("string"));
+        QCOMPARE(zig["// c"], QString("comment"));
+        QCOMPARE(zig["foo"], QString("function"));
+        QCOMPARE(zig["1"], QString("number"));
+        QVERIFY(!zig.contains("# hash")); // # is too often not a comment
+        QCOMPARE(zig["true"], QString("constant"));
+        QVERIFY(!zig.contains("while")); // no keyword guessing
+        QVERIFY(!Highlight::isKnown("zig"));
+        QVERIFY(Highlight::isKnown(Highlight::languageId("Dockerfile")));
+    }
+
+    void highlighterPaintsDiffLines() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QTextDocument doc;
+        doc.setHtml(md.highlight("@@ -1 +1 @@\n-old\n+new\n same", "diff"));
+        QCOMPARE(doc.blockCount(), 4);
+        const QColor none = doc.begin().blockFormat().background().color();
+        const QColor removed = doc.begin().next().blockFormat().background().color();
+        const QColor added = doc.begin().next().next().blockFormat().background().color();
+        QVERIFY(removed != added && removed != none && added != none);
+        QVERIFY(added.green() > added.red());
+        QCOMPARE(doc.lastBlock().blockFormat().hasProperty(QTextFormat::BackgroundBrush), false);
+        // a collapsed block renders only its first lines; a streaming one its last
+        doc.setHtml(md.highlight("1\n2\n3\n4\n5", "", 2));
+        QCOMPARE(doc.toPlainText(), QString("1\n2"));
+        doc.setHtml(md.highlight("1\n2\n3\n4\n5", "", -2));
+        QCOMPARE(doc.toPlainText(), QString("4\n5"));
+    }
+
+    void highlighterKeepsColoursReadable() {
+        // the "white" theme: greys only, and a muted colour that barely shows on the surface
+        const auto p = Highlight::Palette::make(QColor("#f5f5f5"), QColor("#000000"), QColor("#c0c0c0"), QColor("#2a2a2a"),
+                                                QColor("#3a3a3a"), QColor("#4a4a4a"), QColor("#4a4a4a"),
+                                                QColor("#1a1a1a"), QColor("#2e2e2e"), QColor("#3e3e3e"));
+        auto ratio = [](const QColor &a, const QColor &b) {
+            auto lum = [](const QColor &c) {
+                auto l = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
+                return .2126 * l(c.redF()) + .7152 * l(c.greenF()) + .0722 * l(c.blueF());
+            };
+            double x = lum(a), y = lum(b);
+            return (qMax(x, y) + .05) / (qMin(x, y) + .05);
+        };
+        QVERIFY(ratio(p.color[Highlight::Comment], QColor("#f5f5f5")) >= 3.2);
+        // catppuccin latte's yellow on its own surface
+        const auto latte = Highlight::Palette::make(QColor("#e3e4e8"), QColor("#4c4f69"), QColor("#9ca0b0"),
+                                                    QColor("#d20f39"), QColor("#40a02b"), QColor("#df8e1d"),
+                                                    QColor("#d84e2b"), QColor("#1e66f5"), QColor("#ea76cb"),
+                                                    QColor("#179299"));
+        for (int k = Highlight::Keyword; k < Highlight::KindCount; ++k)
+            QVERIFY2(ratio(latte.color[k], QColor("#e3e4e8")) >= (k == Highlight::Comment || k == Highlight::Prompt ? 3.2 : 4.0),
+                     Highlight::kindName(Highlight::Kind(k)));
+    }
+
+    void highlighterCapsItsWork() {
+        // one enormous line: shown plain, no tokens, quickly
+        QString line;
+        for (int i = 0; i < 100000; ++i)
+            line += "f(\"a\") ";
+        QElapsedTimer timer;
+        timer.start();
+        QVERIFY(Highlight::tokenize(line, "js").isEmpty());
+        // shown cut short (layout would stall), escaped, with a note of what's left
+        const QString html = Highlight::toHtml("<script>" + line, "js", Highlight::Palette{});
+        QVERIFY(html.contains("&lt;script&gt;"));
+        QVERIFY(html.size() < Highlight::MaxLine * 8);
+        QVERIFY(html.contains("more characters"));
+        // a lot of code: only the first MaxChars are tokenized; the rest is plain but escaped
+        QString many;
+        while (many.size() < 3 * Highlight::MaxChars)
+            many += "let x = foo(\"bar\") /* c */ // d\n";
+        many += "<script>alert(1)</script>";
+        const auto tokens = Highlight::tokenize(many, "js");
+        QVERIFY(!tokens.isEmpty());
+        for (const auto &t : tokens)
+            QVERIFY(t.start + t.length <= Highlight::MaxChars);
+        const QString big = Highlight::toHtml(many, "js", Highlight::Palette{});
+        QVERIFY(big.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        // unterminated constructs and nasty inline markdown stay linear
+        Highlight::tokenize(QString("/*") + QString(Highlight::MaxChars, u'x'), "c");
+        Highlight::tokenize(QString(1999, u'`').replace(0, 1, "a") + "\n" + QString("](").repeated(999), "md");
+        Highlight::tokenize(QString("\"").repeated(Highlight::MaxChars), "python");
+        Highlight::tokenize(QString("<a b=").repeated(20000), "html");
+        Highlight::tokenize(QString("key: ").repeated(400) + "\n", "yaml");
+        QVERIFY2(timer.elapsed() < 1500, qPrintable(QString::number(timer.elapsed()) + " ms"));
+    }
+
+    // Review fixes: linear scanning, plain text, labels, caching, nested lists, structure chars.
+
+    void highlighterStaysLinear() {
+        auto timed = [](const QString &code, const QString &lang) {
+            QElapsedTimer t;
+            t.start();
+            const auto tokens = Highlight::tokenize(code, lang);
+            return QPair<qint64, QList<Highlight::Token>>(t.elapsed(), tokens);
+        };
+        // a string that ends on a very long line: the rest of that line stays plain
+        const QString bash = "echo \"a\n\"" + QString("${x}").repeated(25000);
+        auto [bashMs, bashTokens] = timed(bash, "bash");
+        QVERIFY2(bashMs < 50, qPrintable(QString::number(bashMs) + " ms"));
+        QVERIFY(bashTokens.last().start < 12);
+        // a comment that ends on a very long line of attributes
+        const QString rust = "/*\n*/" + QString("#[]").repeated(33000);
+        auto [rustMs, rustTokens] = timed(rust, "rust");
+        QVERIFY2(rustMs < 50, qPrintable(QString::number(rustMs) + " ms"));
+        QCOMPARE(rustTokens.size(), 1);
+        // the same within the line limit, over many lines: every token is still found, quickly
+        QString manyBash, manyRust;
+        for (int k = 0; k < 50; ++k) {
+            manyBash += QString("${x}").repeated(490) + "\n";
+            manyRust += QString("#[]").repeated(660) + "\n";
+        }
+        auto [mbMs, mbTokens] = timed(manyBash, "bash");
+        auto [mrMs, mrTokens] = timed(manyRust, "rust");
+        QVERIFY2(mbMs < 50 && mrMs < 50, qPrintable(QString("%1 / %2 ms").arg(mbMs).arg(mrMs)));
+        QCOMPARE(mbTokens.size(), 50); // one merged variable run per line
+        QCOMPARE(mrTokens.size(), 50);
+    }
+
+    void highlighterLeavesTextPlain() {
+        const QString sample = "\"x\" // y 42 true foo(1) # z";
+        for (const QString lang : {"", "text", "txt", "plain", "output", "log"})
+            QVERIFY2(Highlight::tokenize(sample, lang).isEmpty(), qPrintable(lang));
+        // a console transcript: the prompt and command, never the output
+        auto console = kindsOf("$ make\nerror: \"x\" 42 // not code", "console");
+        QCOMPARE(console["$"], QString("prompt"));
+        QCOMPARE(console["make"], QString("function"));
+        QCOMPARE(console.size(), 2);
+        // unknown languages: a quote needs its closing one on the same line
+        auto prose = kindsOf("it's done\nfoo(\"ok\") and 'also'", "zig");
+        QVERIFY(!prose.contains("'s done"));
+        QCOMPARE(prose["\"ok\""], QString("string"));
+        QCOMPARE(prose["'also'"], QString("string"));
+        QCOMPARE(prose["foo"], QString("function"));
+    }
+
+    void codeLabelsAreExplicit() {
+        QCOMPARE(Highlight::label(""), QString("text"));
+        QCOMPARE(Highlight::label("cpp"), QString("c++"));
+        QCOMPARE(Highlight::label("go"), QString("go"));
+        // names that are special to a JS object lookup are just names
+        for (const QString name : {"constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"})
+            QCOMPARE(Highlight::label(Highlight::languageId(name)), name.toLower());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const auto rows = md.segments("```constructor\nx\n```\n\n```__proto__\ny\n```\n\n```\nz\n```", 14);
+        QCOMPARE(rows[0].toMap()["label"].toString(), QString("constructor"));
+        QCOMPARE(rows[1].toMap()["label"].toString(), QString("__proto__"));
+        QCOMPARE(rows[2].toMap()["label"].toString(), QString("text"));
+    }
+
+    void openSegmentsAreNotCached() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QString code;
+        for (int k = 0; k < 5000; ++k)
+            code += QString("line_%1 := compute(%1) // step\n").arg(k);
+        // a streaming block, highlighted on every update, is not kept
+        md.highlight(code, "go", 20, false);
+        md.highlight(code + "more", "go", 20, false);
+        QCOMPARE(md.cachedChars(), 0);
+        // a finished one is, and only what it renders is held: 20 lines, not 5000
+        const QString folded = md.highlight(code, "go", 20);
+        QVERIFY(md.cachedChars() > 0);
+        QVERIFY2(md.cachedChars() < code.size() + 20 * 600,
+                 qPrintable(QString::number(md.cachedChars()) + " for " + QString::number(folded.size())));
+        QCOMPARE(folded.capacity(), folded.size());
+        // while an answer streams, its last (unfinished) prose segment is not kept
+        const qsizetype before = md.cachedChars();
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being wri", 14, true);
+        const qsizetype withIntro = md.cachedChars();
+        QVERIFY(withIntro > before); // "Intro" is finished
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written", 14, true);
+        QCOMPARE(md.cachedChars(), withIntro);
+        // once it's done, it is
+        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written.", 14, false);
+        QVERIFY(md.cachedChars() > withIntro);
+    }
+
+    void fencesInNestedListsAreLifted() {
+        QCOMPARE(segmentSummary(Markdown::split("1. Step\n   - sub:\n     ```sh\n     make\n       -j4\n     ```\n   - next")),
+                 QString("md:1. Step\n   - sub: | code[bash]:make\n  -j4 | md:   - next"));
+        // an item whose content starts at column 4
+        QCOMPARE(segmentSummary(Markdown::split("-   Step\n\n    ```go\n    x\n    ```")), QString("md:-   Step\n | code[go]:x"));
+        // deeper than the item's content + 3 is not a fence
+        QCOMPARE(Markdown::split("- a\n\n        ```\n        x\n        ```").size(), 1);
+        // outside lists, four spaces is still indented code
+        QCOMPARE(segmentSummary(Markdown::split("x\n\n    ```\n    y")), QString("md:x\n | code[]:```\ny"));
+    }
+
+    void structureCharactersStayOnTheirLine() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString code = QString("a") + QChar(0xFDD1) + "b" + QChar(0xFDD0) + "c" + QChar(0x2029) + "d" + QChar(0x2028)
+                           + "e" + QChar(0xFFFC) + "f\x0b" "g\x0c" "h";
+        for (const QString lang : {"", "go", "html"}) {
+            QTextDocument doc;
+            doc.setHtml(md.highlight(code, lang));
+            QCOMPARE(doc.blockCount(), 1);
+            QCOMPARE(doc.rootFrame()->childFrames().size(), 0);
+        }
+    }
+
+    // Tokens come out in order and never overlap, whatever the input.
+    void tokensNeverOverlap() {
+        const QString alphabet = "\"'`#=[]{}:;\n \t$/*-+.,<>&|\\x1_a()!@%~";
+        QRandomGenerator rng(7);
+        const QStringList langs{"bash", "console", "go", "js", "ts", "json", "python", "yaml", "toml", "dockerfile",
+                                "sql", "c", "cpp", "qml", "markdown", "diff", "ini", "html", "rust", "java",
+                                "kotlin", "zig", ""};
+        // and the pieces that start and end constructs
+        const QStringList pieces{"\"\"\"", "'''", "[[", "]]", " = ", "key", "\n", "# c", "${", "}", "- ", ": ", "| ",
+                                 "&a ", "*b ", "!t ", "/*", "*/", "//", "<!--", "-->", "<a ", "/>", "\\\n", "```",
+                                 "@@ ", "+", "$ ", "r#\"", "\"#", "'a", "f\"", "export ", "[x]\n", "\t"};
+        for (int round = 0; round < 1500; ++round) {
+            QString code;
+            const int n = 1 + rng.bounded(120);
+            for (int k = 0; k < n; ++k)
+                code += rng.bounded(2) ? QString(alphabet[rng.bounded(alphabet.size())]) : pieces[rng.bounded(pieces.size())];
+            for (const QString &lang : langs) {
+                int last = 0;
+                for (const auto &t : Highlight::tokenize(code, lang)) {
+                    QVERIFY2(t.start >= last && t.length > 0 && t.start + t.length <= code.size(),
+                             qPrintable(lang + ": " + QString::number(t.start) + "/" + QString::number(t.length)
+                                        + " after " + QString::number(last) + " in " + code.toUtf8().toPercentEncoding()));
+                    last = t.start + t.length;
+                }
+            }
+        }
+    }
+
+    void clipboardCopiesExactly() {
+        Clipboard clipboard;
+        clipboard.copy("echo \"hi\"\n\tdone");
+        QCOMPARE(QGuiApplication::clipboard()->text(), QString("echo \"hi\"\n\tdone"));
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    // What agents write for an artifact, [Title](artifact:<id>), stays a link and names it.
+    void artifactLinksOpenOnlyArtifactIds() {
+        QCOMPARE(Backend::artifactLinkId("artifact:ar_0123456789"), QString("ar_0123456789"));
+        QCOMPARE(Backend::artifactLinkId("artifact://ar_abcdef0123/"), QString("ar_abcdef0123"));
+        QCOMPARE(Backend::artifactLinkId("ARTIFACT:AR_ABCDEF0123"), QString("ar_abcdef0123"));
+        for (const char *bad : {"artifact:", "artifact:ar_xyz", "artifact:ar_0123456789?x=1", "artifact:../ar_0123456789",
+                                "artifact:ar_0123456789/../../etc", "https://ar_0123456789", "artifact:t0123456789"})
+            QCOMPARE(Backend::artifactLinkId(bad), QString());
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        QVERIFY(md.render("See [the plan](artifact:ar_0123456789).", 14).contains("href=\"artifact:ar_0123456789\""));
+    }
+
+    // An agent's delete is one system line with the reason, and the cards of what it deleted
+    // stay, marked deleted.
+    void artifactsDeletedIsOneSystemLine() {
+        ChatModel m;
+        m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
+        m.apply(ev(2, "artifacts_deleted", {{"ids", QVariantList{"ar1", "ar2"}}, {"titles", QVariantList{"Plan", "Notes"}},
+                                            {"count", 2}, {"reason", "the user asked to clean up"}, {"by", "t1"}}));
+        QCOMPARE(m.rowCount(), 2);
+        QCOMPARE(m.items()[0].status, QString("deleted"));
+        const auto &line = m.items()[1];
+        QCOMPARE(line.kind, QString("system"));
+        QCOMPARE(line.title, QString("Deleted 2 artifacts: the user asked to clean up"));
+        QCOMPARE(line.detail, QString("Plan, Notes"));
+        QCOMPARE(line.meta.value("icon").toString(), QString("delete"));
+        m.apply(ev(3, "artifacts_deleted", {{"ids", QVariantList{"ar3"}}, {"titles", QVariantList{"Spec"}}, {"count", 1}, {"reason", ""}}));
+        QCOMPARE(m.items()[2].title, QString("Deleted an artifact"));
+    }
+
+    // A memory tidy is one line in the main chat (its counts, its chat, Revert); reverting
+    // marks that line, and a tidy whose report gave no counts says how many changes.
+    void memoryTidiedLine() {
+        ChatModel m;
+        // the counts are the server's, from the memory's history; the diff is the expandable part
+        m.apply(ev(1, "memory_tidied", {{"child", "th_m"}, {"removed", 3}, {"added", 1}, {"notes_added", 1}, {"notes_removed", 0},
+                                        {"notes_changed", 0}, {"rules_changed", false}, {"questions", 1}, {"changes", 5},
+                                        {"commits", QVariantList{"c5", "c4"}}, {"after", "c5"}, {"diff", "-- a\n+- b"}, {"summary", "Merged…"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("memoryTidy"));
+        QCOMPARE(m.items()[0].title, QString("Memory tidied: 3 lines removed, 1 added, 1 note added, 1 question for you"));
+        QCOMPARE(m.items()[0].detail, QString("-- a\n+- b"));
+        QCOMPARE(m.items()[0].status, QString("done"));
+        QCOMPARE(m.items()[0].meta.value("child").toString(), QString("th_m"));
+        m.apply(ev(2, "memory_reverted", {{"commits", QVariantList{"c5", "c4"}}, {"commit", "c6"}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].status, QString("reverted"));
+        m.apply(ev(3, "memory_tidied", {{"child", "th_n"}, {"removed", 0}, {"added", 0}, {"rules_changed", true}, {"questions", 0},
+                                        {"changes", 2}, {"commits", QVariantList{"c8", "c7"}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[1].title, QString("Memory tidied: 2 changes, rules changed"));
+        m.apply(ev(4, "memory_tidied", {{"child", "th_o"}, {"removed", 0}, {"added", 0}, {"questions", 0},
+                                        {"changes", 0}, {"commits", QVariantList{}}, {"after", "c8"}}));
+        QCOMPARE(m.items()[2].title, QString("Memory tidied: nothing needed changing"));
+        QCOMPARE(m.items()[2].status, QString("empty"));
+    }
+
+    // In the tidy view (the default) the line arrives in the middle of a run of steps, and
+    // stays a row of its own: the steps around it fold, it doesn't.
+    void artifactsDeletedStaysVisibleInARun() {
+        ChatModel m;
+        m.apply(ev(0, "tool_progress", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "in_progress"}}));
+        m.apply(ev(1, "artifacts_deleted", {{"ids", QVariantList{"ar1"}}, {"titles", QVariantList{"Plan"}}, {"count", 1}, {"reason", "asked"}}));
+        m.apply(ev(2, "tool_call", {{"id", "c1"}, {"kind", "other"}, {"title", "switchboard_artifact_delete"}, {"status", "completed"}}));
+        m.apply(ev(0, "tool_progress", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "in_progress"}}));
+        m.apply(ev(3, "tool_call", {{"id", "c2"}, {"kind", "read"}, {"title", "README.md"}, {"status", "completed"}}));
+        m.apply(ev(4, "run_finished", {}));
+        QStringList kinds;
+        for (const auto &it : m.items())
+            kinds << it.kind;
+        QCOMPARE(kinds, (QStringList{"work", "system", "work"}));
+        QCOMPARE(m.items()[1].title, QString("Deleted an artifact: asked"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_delete"), QString("Deleting artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_search"), QString("Looking through artifacts"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_artifact_create"), QString("Writing an artifact"));
+    }
+
+    // Settings → Repositories loads without QML warnings, empty (with its guidance) and with
+    // entries, each with a remove button.
+    void repoPolicyPaneLoads() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        QStringList warnings;
+        QQuickView view;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/RepoPolicy.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 600);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *pane = view.rootObject();
+        // every item drawn (a Repeater's delegates are children of its parent item only)
+        std::function<void(QQuickItem *, QList<QQuickItem *> &)> walk = [&](QQuickItem *i, QList<QQuickItem *> &out) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    out << c;
+                    walk(c, out);
+                }
+        };
+        auto items = [&] {
+            QList<QQuickItem *> out;
+            walk(pane, out);
+            return out;
+        };
+        auto texts = [&] {
+            QStringList out;
+            for (QQuickItem *i : items())
+                if (QString(i->metaObject()->className()).startsWith("QQuickText"))
+                    out << i->property("text").toString();
+            return out.join("\n");
+        };
+        QTest::qWait(20);
+        QVERIFY(texts().contains("Local repository folders"));
+        QVERIFY(texts().contains("Where local repositories may live."));
+        QVERIFY(texts().contains("Your own git servers, reachable without a connection."));
+        QVERIFY(texts().contains("None: projects can't use repositories"));
+        pane->setProperty("folders", QStringList{"/home/me/code"});
+        pane->setProperty("hosts", QStringList{"git.example.lan", "10.0.0.5"});
+        QTest::qWait(20);
+        QVERIFY(texts().contains("/home/me/code"));
+        QVERIFY(texts().contains("10.0.0.5"));
+        QVERIFY(!texts().contains("None: projects can't use repositories"));
+        int removes = 0;
+        for (QQuickItem *i : items())
+            if (i->property("icon").toString() == "x" && i->property("tip").toString() == "Remove")
+                ++removes;
+        QCOMPARE(removes, 3);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // Preferences move once from the file builds without an organization name wrote
+    // (~/.config/Unknown Organization/switchboard.conf) to ~/.config/switchboard/switchboard.conf,
+    // and a later start never overwrites what changed since.
+    void prefsMoveFromTheUnnamedOrganization() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        const QString oldOrg = QCoreApplication::organizationName(), oldApp = QCoreApplication::applicationName();
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (Qt keeps the first path it saw)
+        auto restore = qScopeGuard([&] {
+            QCoreApplication::setOrganizationName(oldOrg);
+            QCoreApplication::setApplicationName(oldApp);
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                               oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        // the app's choice of server already lives in the new directory
+        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
+        QFile local(config.path() + "/switchboard/local");
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.close();
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            QCOMPARE(old.fileName(), config.path() + "/Unknown Organization/switchboard.conf");
+            old.setValue("sidebar/collapsed", QStringList{"pj_a", "pj_b"});
+            old.setValue("chat/showDetails", true);
+            old.setValue("ui/todoPanel/open", false);
+        }
+
+        // the old attachment cache (copies only) goes; the new one stays
+        QTemporaryDir cache;
+        const QByteArray oldCacheEnv = qgetenv("XDG_CACHE_HOME");
+        qputenv("XDG_CACHE_HOME", cache.path().toUtf8());
+        auto restoreCache = qScopeGuard([&] {
+            if (oldCacheEnv.isEmpty())
+                qunsetenv("XDG_CACHE_HOME");
+            else
+                qputenv("XDG_CACHE_HOME", oldCacheEnv);
+        });
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/attachments"));
+        QVERIFY(QDir().mkpath(cache.path() + "/switchboard/switchboard/attachments"));
+
+        Prefs::setNames();
+        QCOMPARE(QSettings().fileName(), config.path() + "/switchboard/switchboard.conf");
+        QVERIFY(Prefs::migrateLegacy());
+        QVERIFY(!QDir(cache.path() + "/switchboard/attachments").exists());
+        QVERIFY(QDir(cache.path() + "/switchboard/switchboard/attachments").exists());
+        {
+            QSettings now;
+            QCOMPARE(now.value("sidebar/collapsed").toStringList(), (QStringList{"pj_a", "pj_b"}));
+            QCOMPARE(now.value("chat/showDetails").toBool(), true);
+            QCOMPARE(now.value("ui/todoPanel/open", true).toBool(), false);
+            now.setValue("chat/showDetails", false); // changed after the move
+        }
+        QVERIFY(QFile::exists(config.path() + "/switchboard/local")); // nothing collides
+        QVERIFY(QFile::exists(config.path() + "/Unknown Organization/switchboard.conf")); // kept for now
+
+        // the next start: nothing is copied again
+        {
+            QSettings old(Prefs::LegacyOrganization, Prefs::Application);
+            old.setValue("chat/showDetails", true);
+        }
+        QVERIFY(!Prefs::migrateLegacy());
+        QCOMPARE(QSettings().value("chat/showDetails").toBool(), false);
+
+        // no old file: nothing happens
+        QVERIFY(QFile::remove(config.path() + "/switchboard/switchboard.conf"));
+        QVERIFY(QFile::remove(config.path() + "/Unknown Organization/switchboard.conf"));
+        QVERIFY(!Prefs::migrateLegacy());
+        QVERIFY(QSettings().allKeys().isEmpty());
+    }
+
+    // ---- automations ----
+
+    // Each preset's controls make its cron, and reading that cron back gives the same preset
+    // and controls; anything no preset makes opens as Cron.
+    void schedulePresetsRoundTrip() {
+        const QList<QVariantMap> cases = {
+            {{"preset", "hourly"}, {"minute", 15}, {"every", 1}},
+            {{"preset", "hourly"}, {"minute", 0}, {"every", 4}},
+            {{"preset", "daily"}, {"minute", 30}, {"hour", 3}},
+            {{"preset", "weekdays"}, {"minute", 0}, {"hour", 9}},
+            {{"preset", "weekly"}, {"minute", 5}, {"hour", 18}, {"days", QVariantList{1, 4}}},
+            {{"preset", "weekly"}, {"minute", 0}, {"hour", 7}, {"days", QVariantList{0, 6}}},
+            {{"preset", "monthly"}, {"minute", 0}, {"hour", 2}, {"dom", 31}},
+        };
+        const QStringList crons = {"15 * * * *", "0 */4 * * *", "30 3 * * *", "0 9 * * 1-5", "5 18 * * 1,4", "0 7 * * 0,6", "0 2 31 * *"};
+        for (int i = 0; i < cases.size(); ++i) {
+            QCOMPARE(Schedule::compose(cases[i]), crons[i]);
+            const QVariantMap back = Schedule::parse(crons[i]);
+            QCOMPARE(back.value("preset").toString(), cases[i].value("preset").toString());
+            QCOMPARE(Schedule::compose(back), crons[i]);
+        }
+        // switching presets keeps the time and days
+        QVariantMap s = Schedule::parse("45 6 * * 2,3");
+        s.insert("preset", "daily");
+        QCOMPARE(Schedule::compose(s), QString("45 6 * * *"));
+        s.insert("preset", "weekly");
+        QCOMPARE(Schedule::compose(s), QString("45 6 * * 2,3"));
+        // Sunday as 7, repeats and order are tidied
+        QCOMPARE(Schedule::compose(Schedule::parse("0 9 * * 7,1,1")), QString("0 9 * * 0,1"));
+        for (const char *other : {"*/5 * * * *", "0 9 1 1 *", "0 9-17 * * *", "0 */5 * * *", "0 9 1 * 1", "a b c d e", "", "0 9 * *"})
+            QCOMPARE(Schedule::parse(other).value("preset").toString(), QString("cron"));
+        QCOMPARE(Schedule::parse("", 1'800'000'000'000).value("preset").toString(), QString("once"));
+        QCOMPARE(Schedule::compose({{"preset", "once"}}), QString());
+        QCOMPARE(Schedule::compose({{"preset", "cron"}, {"cron", "  0  3 * * * "}}), QString("0 3 * * *"));
+    }
+
+    void scheduleInWords() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom)); // 24-hour
+        Schedule s;
+        QVERIFY(Schedule::use24h());
+        QCOMPARE(s.describe("0 9 * * 1-5"), QString("Weekdays at 09:00"));
+        QCOMPARE(s.describe("30 3 * * *"), QString("Every day at 03:30"));
+        QCOMPARE(s.describe("15 * * * *"), QString("Every hour at :15"));
+        QCOMPARE(s.describe("5 */2 * * *"), QString("Every 2 hours at :05"));
+        QCOMPARE(s.describe("0 9 * * 1"), QString("Every Monday at 09:00"));
+        QCOMPARE(s.describe("0 9 * * 4,1"), QString("Every Mon and Thu at 09:00"));
+        QCOMPARE(s.describe("0 9 * * 0,1,3"), QString("Every Mon, Wed, Sun at 09:00"));
+        QCOMPARE(s.describe("0 10 * * 6,0"), QString("Weekends at 10:00"));
+        QCOMPARE(s.describe("0 2 15 * *"), QString("Monthly on day 15 at 02:00"));
+        QCOMPARE(s.describe("*/20 9-17 * * 1-5"), QString("Custom: */20 9-17 * * 1-5"));
+        const qint64 once = Schedule::moment(2026, 11, 30, 9, 0, "Europe/Sofia");
+        QCOMPARE(s.describe("", once, "Europe/Sofia"), QString("Once, Mon 30 Nov 09:00"));
+        // in another zone the same moment reads at that zone's time
+        QCOMPARE(s.when(once, "UTC", true), QString("07:00"));
+        // another year says which
+        const int next = QDate::currentDate().year() + 1;
+        const qint64 later = Schedule::moment(next, 1, 4, 9, 0, "UTC");
+        QVERIFY(s.when(later, "UTC").contains(QString::number(next)));
+        QVERIFY(!s.when(Schedule::moment(QDate::currentDate().year(), 6, 1, 9, 0, "UTC"), "UTC").contains(QString::number(QDate::currentDate().year())));
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // 12-hour
+        QVERIFY(!Schedule::use24h());
+        QCOMPARE(s.describe("30 15 * * *"), QString("Every day at 3:30 PM"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    void scheduleShortTimes() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Schedule s;
+        const qint64 now = QDateTime(QDate(2026, 11, 28), QTime(10, 0)).toMSecsSinceEpoch();
+        QCOMPARE(s.nextText(now + 5 * 3600'000, now), QString("next in 5 h"));
+        QCOMPARE(s.nextText(now + 12 * 60'000, now), QString("next in 12 min"));
+        QCOMPARE(s.nextText(now + 20'000, now), QString("next in under a minute"));
+        const qint64 monday = QDateTime(QDate(2026, 11, 30), QTime(9, 0)).toMSecsSinceEpoch();
+        QCOMPARE(s.nextText(monday, now), QString("next Mon 09:00"));
+        QCOMPARE(s.ago(now - 21 * 3600'000, now), QString("21h"));
+        QCOMPARE(s.ago(now - 3 * 86400'000LL, now), QString("3d"));
+        QCOMPARE(s.duration(6 * 60'000), QString("6 min"));
+        QCOMPARE(s.duration(80 * 60'000), QString("1 h 20 min"));
+        QCOMPARE(s.duration(45'000), QString("45 s"));
+        // a moment and its parts agree in a zone with daylight saving (Sofia: UTC+3 in July)
+        const qint64 july = Schedule::moment(2027, 7, 1, 3, 0, "Europe/Sofia");
+        QCOMPARE(QDateTime::fromMSecsSinceEpoch(july, QTimeZone::UTC).time().hour(), 0);
+        QCOMPARE(Schedule::parts(july, "Europe/Sofia").value("hour").toInt(), 3);
+        QVERIFY(Schedule::zones().contains("Europe/Sofia"));
+        QVERIFY(!Schedule::zones().contains("UTC+03:00"));
+        QCOMPARE(Schedule::findZones("sofia").value(0), QString("Europe/Sofia"));
+        QVERIFY(Schedule::findZones("new york").contains("America/New_York"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The list follows `automation` events (upserts, deletes), and a run that should tell the
+    // user makes a toast; one that shouldn't, doesn't.
+    void automationEventsKeepTheListLive() {
+        Backend b("http://127.0.0.1:1");
+        QSignalSpy toasts(&b, &Backend::toast);
+        QSignalSpy changed(&b, &Backend::automationEvent);
+        const QVariantMap a{{"id", "au_1"}, {"name", "Nightly <b>deps</b>"}, {"enabled", true}};
+        b.applyAutomation({{"action", "created"}, {"automation", a}, {"by", "user"}});
+        QCOMPARE(b.automations().size(), 1);
+        QCOMPARE(b.automation("au_1").value("name").toString(), QString("Nightly <b>deps</b>"));
+        QVariantMap a2 = a;
+        a2.insert("enabled", false);
+        b.applyAutomation({{"action", "paused"}, {"automation", a2}, {"by", "t1"}, {"reason", "asked"}});
+        QCOMPARE(b.automations().size(), 1);
+        QCOMPARE(b.automation("au_1").value("enabled").toBool(), false);
+        b.applyAutomation({{"action", "run"}, {"automation", a2}, {"run", QVariantMap{{"status", "running"}}}});
+        QCOMPARE(toasts.count(), 0);
+        b.applyAutomation({{"action", "run"}, {"automation", a2}, {"notify", true}, {"run", QVariantMap{{"status", "error"}, {"error", "exit\n1"}}}});
+        QCOMPARE(toasts.count(), 1);
+        QCOMPARE(toasts.at(0).at(0).toString(), QString("Nightly <b>deps</b> failed: exit 1")); // (shown as plain text)
+        b.applyAutomation({{"action", "deleted"}, {"automation", a2}});
+        QCOMPARE(b.automations().size(), 0);
+        QCOMPARE(changed.count(), 5);
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "needs_you"}}}}), QString("Nightly <b>deps</b> needs you"));
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "done"}}}}), QString("Nightly <b>deps</b> finished"));
+        QCOMPARE(Backend::automationToast({{"automation", a}, {"run", QVariantMap{{"status", "running"}}}}), QString());
+    }
+
+    // In the transcript: a helper-mode run's start is its own row; an agent's pause or delete
+    // shows with its reason; changes the user made in the popup don't.
+    void automationsInTheTranscript() {
+        ChatModel m;
+        const QVariantMap a{{"id", "au_1"}, {"name", "Changelog"}};
+        m.apply(ev(1, "automation_ran", {{"automation", "au_1"}, {"name", "Changelog"}, {"child", "t9"}, {"run", QVariantMap{{"id", 3}}}}));
+        m.apply(ev(2, "automation", {{"action", "updated"}, {"automation", a}, {"by", "user"}}));
+        m.apply(ev(3, "automation", {{"action", "paused"}, {"automation", a}, {"by", "t1"}, {"reason", "the user\nasked"}}));
+        m.apply(ev(4, "automation", {{"action", "deleted"}, {"automation", a}, {"by", "t1"}, {"reason", "done with it"}}));
+        m.apply(ev(5, "automation", {{"action", "created"}, {"automation", a}, {"by", "t1"}})); // (its approval card says so)
+        m.apply(ev(6, "schedule_ran", {{"schedule", "Old one"}, {"child", "t8"}}));
+        QCOMPARE(m.rowCount(), 4);
+        QCOMPARE(m.items()[0].kind, QString("automation"));
+        QCOMPARE(m.items()[0].status, QString("ran"));
+        QCOMPARE(m.items()[0].title, QString("Changelog"));
+        QCOMPARE(m.items()[0].meta.value("child").toString(), QString("t9"));
+        QCOMPARE(m.items()[1].status, QString("paused"));
+        QCOMPARE(m.items()[1].detail, QString("the user asked"));
+        QCOMPARE(m.items()[2].status, QString("deleted"));
+        QCOMPARE(m.items()[2].meta.value("automation").toMap().value("id").toString(), QString("au_1")); // (for Restore)
+        QCOMPARE(m.items()[3].kind, QString("system")); // the legacy event still reads
+        // an automation approval resolves in place, with its outcome
+        m.apply(ev(7, "approval", {{"id", "ib_5"}, {"action", "automation_save"}, {"op", "create"}}));
+        m.apply(ev(8, "approval_resolved", {{"id", "ib_5"}, {"approved", false}, {"action", "automation_save"}, {"outcome", "replaced"},
+                                            {"message", "the user saved their own version"}, {"automation_id", "au_2"}}));
+        QCOMPARE(m.items()[4].status, QString("declined"));
+        QCOMPARE(m.items()[4].meta.value("outcome").toString(), QString("replaced"));
+        QCOMPARE(m.items()[4].meta.value("automation_id").toString(), QString("au_2"));
+    }
+
+    // The editor's timetable control: a loaded cron opens on its preset, switching presets
+    // keeps the time, and every change reports the definition (cron, once_at, tz).
+    void schedulePickerReportsTheDefinition() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        Schedule schedule;
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/SchedulePicker.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(640, 420);
+        QObject *p = view.rootObject();
+        QSignalSpy changed(p, SIGNAL(changed(QString, double, QString)));
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, "30 7 * * 1-5"), Q_ARG(QVariant, 0), Q_ARG(QVariant, "Europe/Sofia"));
+        QCOMPARE(p->property("preset").toString(), QString("weekdays"));
+        QCOMPARE(p->property("words").toString(), QString("Weekdays at 07:30"));
+        QCOMPARE(changed.count(), 0); // loading isn't an edit
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "weekly"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.last().at(0).toString(), QString("30 7 * * 1"));
+        QCOMPARE(changed.last().at(2).toString(), QString("Europe/Sofia"));
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "hourly"));
+        QCOMPARE(changed.last().at(0).toString(), QString("30 * * * *"));
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "once")); // the next 07:30
+        QCOMPARE(changed.last().at(0).toString(), QString()); // (once_at instead of a cron)
+        const double once = changed.last().at(1).toDouble();
+        QVERIFY(once > QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(once <= QDateTime::currentMSecsSinceEpoch() + 24 * 3600'000.0);
+        QCOMPARE(Schedule::parts(qint64(once), "Europe/Sofia").value("minute").toInt(), 30);
+        QMetaObject::invokeMethod(p, "choose", Q_ARG(QVariant, "cron"));
+        QCOMPARE(changed.last().at(0).toString(), QString("30 7 * * *"));
+        QCOMPARE(changed.last().at(1).toDouble(), 0.0);
+        // a legacy definition without a zone keeps the server's time on offer
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, "0 3 * * *"), Q_ARG(QVariant, 0), Q_ARG(QVariant, ""));
+        QCOMPARE(p->property("legacyZone").toBool(), true);
+        QCOMPARE(p->property("preset").toString(), QString("daily"));
+        // a one-off that already ran: still valid as it is (so it can be renamed), with no
+        // preview call; a new time in the past isn't
+        const qint64 past = QDateTime::currentMSecsSinceEpoch() - 3600'000;
+        QMetaObject::invokeMethod(p, "load", Q_ARG(QVariant, ""), Q_ARG(QVariant, double(past)), Q_ARG(QVariant, "UTC"));
+        QCOMPARE(p->property("preset").toString(), QString("once"));
+        QVERIFY(p->property("spent").toBool());
+        QTRY_VERIFY(p->property("valid").toBool());
+        p->setProperty("hour", (p->property("hour").toInt() + 23) % 24); // an hour earlier: still past (or a day off)
+        QVERIFY(!p->property("spent").toBool());
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The Runs tab's words, skips collapsed and tries counted
+    void runOutcomeInWords() {
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Schedule s;
+        QCOMPARE(s.runText({{"status", "done"}, {"started", 1000}, {"ended", 1000 + 6 * 60'000}}), QString("Finished · 6 min"));
+        QCOMPARE(s.runText({{"status", "skipped"}, {"repeats", 3}}), QString("Skipped ×3: the previous run was still going"));
+        QCOMPARE(s.runText({{"status", "skipped"}, {"repeats", 1}}), QString("Skipped: the previous run was still going"));
+        QCOMPARE(s.runText({{"status", "start_failed"}, {"error", "no model"}, {"attempts", 3}}), QString("Couldn't start: no model (tried 3×)"));
+        QCOMPARE(s.runText({{"status", "needs_you"}, {"answered", true}}), QString("Needed you · answered"));
+        QCOMPARE(s.runText({{"status", "stopped"}, {"error", "the server was restored from a backup"}}), QString("Stopped: the server was restored from a backup"));
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // The approval card warns when the automation can publish (its current toggles, for a
+    // change); a new one says its runs can't; a new one says whether it starts on.
+    void automationCardWarnsAboutPushes() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedKingdom));
+        Theme theme;
+        Backend backend("http://127.0.0.1:1");
+        Schedule schedule;
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("schedule", &schedule);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/AutomationCard.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(700, 600);
+        QObject *card = view.rootObject();
+        const QVariantMap proposal{{"name", "Nightly"}, {"task", "x"}, {"cron", "0 3 * * *"}, {"tz", "UTC"}, {"enabled", true}};
+        card->setProperty("meta", QVariantMap{{"id", "ib_1"}, {"op", "create"}, {"proposal", proposal}});
+        QVERIFY(!card->property("canPush").toBool());
+        QVariantMap cur = proposal;
+        cur.insert("allow_pr", true);
+        cur.insert("allow_push", true);
+        card->setProperty("meta", QVariantMap{{"id", "ib_2"}, {"op", "edit"}, {"proposal", cur}, {"before", cur}, {"changed", QVariantList{"task"}}});
+        QVERIFY(card->property("canPush").toBool());
+        QVERIFY(card->property("canPR").toBool());
+        cur.insert("allow_pr", false);
+        card->setProperty("meta", QVariantMap{{"id", "ib_3"}, {"op", "edit"}, {"proposal", cur}, {"before", cur}, {"changed", QVariantList{"task"}}});
+        QVERIFY(card->property("canPush").toBool());
+        QVERIFY(!card->property("canPR").toBool());
+        QLocale::setDefault(QLocale::system());
+    }
+
+    // Opt-in benchmark of the transcript with a real chat's history: SB_BENCH_HISTORY names a
+    // file with GET /threads/{id}/events' answer. Times the model load, opening the chat (the
+    // first frame at its end) and scrolling it through, in the tidy and the details view.
+    void chatPaneBenchmark() {
+        const QString path = qEnvironmentVariable("SB_BENCH_HISTORY");
+        if (path.isEmpty())
+            QSKIP("set SB_BENCH_HISTORY to a chat's events JSON");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray raw = f.readAll();
+        QElapsedTimer t;
+        t.start();
+        const QVariantList events = QJsonDocument::fromJson(raw).toVariant().toList();
+        qInfo("parse %lld KB: %lld ms (%lld events)", qint64(raw.size() / 1024), t.elapsed(), qint64(events.size()));
+        QVariantList lean;
+        for (const auto &v : events)
+            lean << Backend::leanEvent(v.toMap());
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}});
+        backend.m_threads.insert("t0", QVariantMap{{"id", "t0"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}});
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(1100, 900);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(view.contentItem());
+        QVERIFY(list);
+        auto frame = [&] { QCoreApplication::processEvents(); (void)view.grabWindow(); };
+
+        for (bool details : {false, true}) {
+            backend.m_chat.setTidy(!details);
+            const QVariantList &evs = details ? events : lean;
+            for (int round = 0; round < 3; ++round) {
+                backend.m_chat.clear();
+                frame();
+                t.restart();
+                backend.m_chat.load(evs);
+                const qint64 model = t.elapsed();
+                backend.m_threadId = "t1";
+                emit backend.threadSelected();
+                frame();
+                const qint64 first = t.elapsed();
+                frame(); // (what callLater queued)
+                const qint64 settled = t.elapsed();
+                qInfo("%s round %d: %d rows, model %lld ms, first frame %lld ms, settled %lld ms", details ? "details" : "tidy", round,
+                      backend.m_chat.rowCount(), model, first, settled);
+            }
+            { // a frame with nothing new: what drawing alone costs here (software rendering)
+                QElapsedTimer idle;
+                idle.start();
+                for (int i = 0; i < 20; ++i) {
+                    view.contentItem()->update();
+                    frame();
+                }
+                qInfo("%s idle frame: %.1f ms", details ? "details" : "tidy", idle.elapsed() / 20.0);
+            }
+            { // a frame moved 1 px: drawing without making any row (software rendering here)
+                QElapsedTimer moved;
+                const qreal y0 = list->property("contentY").toReal();
+                moved.start();
+                for (int i = 1; i <= 20; ++i) {
+                    list->setProperty("contentY", y0 - i);
+                    frame();
+                }
+                qInfo("%s 1 px frame: %.1f ms", details ? "details" : "tidy", moved.elapsed() / 20.0);
+                list->setProperty("contentY", y0);
+                frame();
+            }
+            // scroll from the end to the top and back, 300 px a frame
+            const qreal height = list->property("contentHeight").toReal();
+            QList<qint64> steps;
+            qreal y = list->property("contentY").toReal();
+            const qreal top = -list->property("topMargin").toReal();
+            for (int dir : {-1, 1}) {
+                for (int i = 0; i < 400; ++i) {
+                    const qreal next = dir < 0 ? std::max(top, y - 300) : y + 300;
+                    if ((dir < 0 && y <= top) || (dir > 0 && next > list->property("contentHeight").toReal()))
+                        break;
+                    y = next;
+                    t.restart();
+                    list->setProperty("contentY", y);
+                    frame();
+                    steps << t.elapsed();
+                }
+            }
+            std::sort(steps.begin(), steps.end());
+            qint64 sum = 0;
+            for (qint64 s : steps)
+                sum += s;
+            if (!steps.isEmpty())
+                qInfo("%s scroll (content %.0f px): %lld frames, mean %.1f ms, p90 %lld ms, max %lld ms", details ? "details" : "tidy", height,
+                      qint64(steps.size()), double(sum) / steps.size(), steps[steps.size() * 9 / 10], steps.last());
+        }
+    }
+
+    // Opt-in pictures of every Settings tab, as a server shows them: SB_SETTINGS_SERVER is
+    // that server's address (only read from), SB_SHOTS the folder for the pictures.
+    void settingsShots() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
+        if (server.isEmpty() || dir.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Schedule schedule;
+        HostSetup hostSetup;
+        Backend backend(server);
+        backend.refresh();
+        backend.loadMachines();
+        backend.loadConnections();
+        backend.loadServer();
+        backend.loadBackup();
+        backend.loadMcpServers();
+        QTest::qWait(2500);
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+            view.rootContext()->setContextProperty(name, obj);
+        QQmlComponent c(view.engine());
+        const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
+        c.setData("import QtQuick\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg; Settings { id: s; objectName: \"settings\" } }",
+                  QUrl("qrc:/settingsharness.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl("qrc:/settingsharness.qml"), nullptr, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *settings = root->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 8;
+        for (int i = 0; i < tabs; ++i) {
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, i));
+            QTest::qWait(1500);
+            view.grabWindow().save(dir + QString("/settings-%1.png").arg(i));
+        }
+    }
+
+    // A chat opened before shows at once from its copy, which the live stream kept current;
+    // only what's newer than the copy is asked for, and the copy keeps no tool output.
+    void chatHistoryCache() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList asked;
+        QHash<QString, QByteArray> answers; // path (without the query) -> JSON
+        answers.insert("/api/v1/threads/t1/events",
+                       R"([{"id":1,"thread_id":"t1","type":"user_message","payload":{"text":"hello"},"ts":1},)"
+                       R"({"id":2,"thread_id":"t1","type":"tool_call","payload":{"id":"c1","title":"ls","kind":"execute","status":"completed","output":"BIG OUTPUT"},"ts":2},)"
+                       R"({"id":3,"thread_id":"t1","type":"assistant_text","payload":{"message_id":"m1","text":"first answer"},"ts":3}])");
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [&, sock] {
+                    const QByteArray req = sock->peek(65536);
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    sock->readAll();
+                    const QByteArray target = req.split(' ').value(1);
+                    asked << QString::fromUtf8(target);
+                    const QByteArray path = target.split('?').value(0);
+                    QByteArray body = answers.value(QString::fromUtf8(path), path.endsWith("/events") ? "[]" : "{}");
+                    if (path.contains("/stream")) // (no live stream here: the test feeds events)
+                        body = "";
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                                QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+        Backend backend("http://127.0.0.1:" + QString::number(server.serverPort()));
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
+        backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"status", "idle"}});
+        auto history = [&](const QString &id) {
+            for (const QString &a : asked)
+                if (a.startsWith("/api/v1/threads/" + id + "/events"))
+                    return a;
+            return QString();
+        };
+        auto text = [&] {
+            QStringList out;
+            for (int r = 0; r < backend.m_chat.rowCount(); ++r)
+                out << backend.m_chat.data(backend.m_chat.index(r), ChatModel::TextRole).toString();
+            return out.join("|");
+        };
+
+        backend.selectThread("t1"); // first time: from the server, lean
+        QVERIFY(backend.historyLoading());
+        QTRY_VERIFY(!backend.historyLoading());
+        QVERIFY2(history("t1").contains("lean=1"), qPrintable(history("t1")));
+        QVERIFY(text().contains("first answer"));
+
+        backend.handleEvent({{"id", 4}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m2"}, {"text", "live answer"}}}, {"ts", 4}});
+        backend.selectThread("t2");
+        QTRY_VERIFY(!backend.historyLoading());
+        // while another chat is open, the stream goes on adding to t1's copy (deltas don't)
+        backend.handleEvent({{"id", 0}, {"thread_id", "t1"}, {"type", "assistant_delta"}, {"payload", QVariantMap{{"message_id", "m3"}, {"text", "x"}}}});
+        backend.handleEvent({{"id", 5}, {"thread_id", "t1"}, {"type", "tool_call"}, {"payload", QVariantMap{{"id", "c2"}, {"title", "cat"}, {"output", "MORE OUTPUT"}}}, {"ts", 5}});
+        backend.handleEvent({{"id", 6}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m4"}, {"text", "while away"}}}, {"ts", 6}});
+
+        asked.clear();
+        backend.selectThread("t1"); // again: shown before anything comes back
+        QVERIFY(!backend.historyLoading());
+        QVERIFY2(text().contains("first answer") && text().contains("live answer") && text().contains("while away"), qPrintable(text()));
+        QTRY_VERIFY(!history("t1").isEmpty());
+        QVERIFY2(history("t1").contains("since=6") && history("t1").contains("lean=1"), qPrintable(history("t1")));
+        const auto &copy = backend.m_history.value("t1");
+        QCOMPARE(copy.last, qint64(6));
+        QCOMPARE(copy.events.size(), 6); // (3 loaded, 3 from the stream; the delta isn't kept)
+        for (const auto &v : copy.events)
+            QVERIFY(!v.toMap().value("payload").toMap().contains("output"));
+
+        // something the stream missed comes with the catch-up, in its place
+        answers.insert("/api/v1/threads/t2/events",
+                       R"([{"id":7,"thread_id":"t2","type":"assistant_text","payload":{"message_id":"m5","text":"t2 says"},"ts":7}])");
+        backend.selectThread("t2"); // (its copy is empty: the catch-up brings event 7)
+        QTRY_VERIFY(text().contains("t2 says"));
+
+        // the details view isn't cached: everything comes from the server again
+        backend.setShowDetails(true);
+        QVERIFY(backend.m_history.isEmpty());
+        asked.clear();
+        backend.selectThread("t1");
+        QVERIFY(backend.historyLoading());
+        QTRY_VERIFY(!history("t1").isEmpty());
+        QVERIFY(!history("t1").contains("lean=1"));
+        QTRY_VERIFY(!backend.historyLoading());
+        QVERIFY(backend.m_history.isEmpty());
+        backend.setShowDetails(false);
     }
 };
 

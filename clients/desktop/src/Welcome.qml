@@ -13,6 +13,7 @@ Rectangle {
     property bool manual: false // "On a server": connect to one already running, not set one up
     property string sshTarget: ""
     readonly property bool settingUp: hostSetup.state !== "idle"
+    property bool restoring: false // "Restore from a backup" (WelcomeRestore.qml)
 
     function setUp(target) {
         err = ""
@@ -56,14 +57,14 @@ Rectangle {
             y: Math.max(60, (parent.height - implicitHeight) / 2 - 20)
             spacing: 14
             visible: opacity > 0
-            opacity: welcome.settingUp ? 0 : 1
+            opacity: welcome.settingUp || welcome.restoring ? 0 : 1
             Behavior on opacity { NumberAnimation { duration: Ui.slow; easing.type: Easing.InOutCubic } }
 
             Rectangle { // the app's mark
                 width: 44; height: 44
                 radius: Math.max(Ui.radius, 10)
                 color: Ui.accent
-                Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
+                Icon { anchors.centerIn: parent; name: "arrow-left-right"; size: 24; color: Ui.accentText }
             }
             Text {
                 textFormat: Text.PlainText
@@ -215,7 +216,26 @@ Rectangle {
                 text: qsTr("You can change this later in Settings → Server.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
+            Row { // lost a server? a new one picks up from its backup
+                Layout.topMargin: 10
+                spacing: 7
+                Icon { name: "archive-restore"; size: 14; color: rsHover.hovered ? Ui.strong : Ui.link; anchors.verticalCenter: parent.verticalCenter }
+                Text {
+                    textFormat: Text.PlainText
+                    text: qsTr("Restore from a backup")
+                    color: rsHover.hovered ? Ui.strong : Ui.link
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+                HoverHandler { id: rsHover; cursorShape: Qt.PointingHandCursor }
+                TapHandler { onTapped: if (!welcome.busy) { welcome.restoring = true; welcome.err = "" } }
+            }
         }
+    }
+
+    WelcomeRestore {
+        anchors.fill: parent
+        shown: welcome.restoring
+        onBack: welcome.restoring = false
     }
 
     // ---- setting a server up: the whole screen follows it ----

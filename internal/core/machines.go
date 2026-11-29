@@ -34,7 +34,7 @@ const (
 // MachineCommand is work for a machine.
 type MachineCommand struct {
 	ID      string          `json:"id"`
-	Type    string          `json:"type"` // start | stop | forget | config | memory | policy
+	Type    string          `json:"type"` // start | stop | forget | config | memory | policy | gc | usage | load
 	Payload json.RawMessage `json:"payload"`
 	expires time.Time       // not delivered by then: dropped
 	seq     int64           // order of sending
@@ -43,8 +43,9 @@ type MachineCommand struct {
 var commandSeq atomic.Int64
 
 type commandResult struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	OK    bool            `json:"ok"`
+	Error string          `json:"error,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"` // what the command answers, if anything (usage, a workspace check)
 }
 
 // machineConn is what the control plane knows of a connected machine.
@@ -145,9 +146,15 @@ func (c *machineConn) take() []MachineCommand {
 // machine that goes offline fails its waiters. A command lost on the way heals with the
 // machine's next poll (reconcileMachine).
 func (e *Engine) command(ctx context.Context, machineID, typ string, payload any) error {
+	_, err := e.commandData(ctx, machineID, typ, payload)
+	return err
+}
+
+// commandData is command, returning what the machine answered.
+func (e *Engine) commandData(ctx context.Context, machineID, typ string, payload any) (json.RawMessage, error) {
 	b, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	id := make([]byte, 8)
 	_, _ = rand.Read(id)
@@ -170,7 +177,7 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 	default:
 	}
 	if ctx == nil {
-		return nil
+		return nil, nil
 	}
 	defer func() {
 		c.mu.Lock()
@@ -185,15 +192,15 @@ func (e *Engine) command(ctx context.Context, machineID, typ string, payload any
 		select {
 		case r := <-wait:
 			if !r.OK {
-				return errors.New(r.Error)
+				return nil, errors.New(r.Error)
 			}
-			return nil
+			return r.Data, nil
 		case <-tick.C:
 			if !c.online() {
-				return fmt.Errorf("the machine went offline")
+				return nil, fmt.Errorf("the machine went offline")
 			}
 		case <-ctx.Done():
-			return fmt.Errorf("the machine didn't answer: %w", ctx.Err())
+			return nil, fmt.Errorf("the machine didn't answer: %w", ctx.Err())
 		}
 	}
 }
@@ -297,8 +304,8 @@ func (e *Engine) homeMachine(t *store.Thread) string {
 // placeChat picks the machine a chat's container starts on. A chat stays on its home
 // machine (its uncommitted work and agent session are there) unless that machine is
 // draining or gone, or no longer has the project's labels; it waits for an offline home
-// machine rather than leave its work behind. Otherwise: the least loaded (relative to
-// capacity) active, online machine with the project's labels.
+// machine rather than leave its work behind. Otherwise: the best scored of the active,
+// online machines with the project's labels (placement.go).
 func (e *Engine) placeChat(t *store.Thread, p *store.Project) (string, error) {
 	// Machines that fit but are offline may be reconnecting (after either side restarted):
 	// a new chat waits a minute for one rather than fail.
@@ -329,7 +336,8 @@ func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, e
 		return true
 	}
 	home := e.homeMachine(t)
-	best, bestScore, offline := "", 0.0, false
+	var candidates []store.Machine
+	offline := false
 	for _, m := range ms {
 		if !fits(m) {
 			continue
@@ -344,18 +352,15 @@ func (e *Engine) pickMachine(t *store.Thread, p *store.Project) (string, bool, e
 			offline = true
 			continue
 		}
-		score := float64(e.machineLoad(m.ID)) / float64(max(1, m.Capacity))
-		if best == "" || score < bestScore || (score == bestScore && m.ID == store.LocalMachine) {
-			best, bestScore = m.ID, score
-		}
+		candidates = append(candidates, m)
 	}
-	if best == "" {
+	if len(candidates) == 0 {
 		if len(p.MachineLabels) > 0 {
 			return "", offline, fmt.Errorf("no online machine has the labels this project needs (%v)", p.MachineLabels)
 		}
 		return "", offline, fmt.Errorf("no machine is available to run this chat")
 	}
-	return best, false, nil
+	return e.placeNew(t, p, candidates), false, nil
 }
 
 // awaitMachine waits a while for a machine to come online (it reconnects within seconds
@@ -390,13 +395,16 @@ func CleanLabels(labels []string) []string {
 	return out
 }
 
-// UpdateMachine changes a machine's name, labels, capacity or state (active | draining).
+// UpdateMachine changes a machine's name, labels, capacity, price or state (active | draining).
 func (e *Engine) UpdateMachine(m *store.Machine) error {
 	if m.State != "active" && m.State != "draining" {
 		return fmt.Errorf("state is active or draining")
 	}
 	if m.Capacity < 1 || m.Capacity > 256 {
 		return fmt.Errorf("capacity is 1 to 256 chats")
+	}
+	if !(m.Price >= 0 && m.Price <= maxPrice) { // (NaN fails both)
+		return fmt.Errorf("the price per hour is 0 to %d", maxPrice)
 	}
 	m.Labels = CleanLabels(m.Labels)
 	if err := e.st.UpdateMachine(m); err != nil {
@@ -463,6 +471,7 @@ func (e *Engine) reapMachines() {
 			_ = e.st.DeleteMachine(m.ID)
 			_ = e.st.SetSetting("remove_machine:"+m.ID, "")
 			e.machineConns.Delete(m.ID)
+			e.forgetMachine(m.ID)
 			log.Printf("machine %s (%s) removed from the pool", m.ID, m.Name)
 			e.machinesChanged()
 		}
@@ -481,11 +490,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	if err != nil {
 		return err
 	}
-	if err := e.ensureMirrors(p); err != nil { // the source of truth the machine syncs from
-		return err
-	}
-	e.refreshUpstream(ctx, p)
-	if err := e.ensureMemory(p.ID); err != nil {
+	if err := e.prepareProject(ctx, t, p); err != nil { // the source of truth the machine syncs from
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID)
@@ -500,6 +505,7 @@ func (e *Engine) startRemote(ctx context.Context, t *store.Thread, p *store.Proj
 	c.mu.Lock()
 	c.running[t.ID] = true
 	c.mu.Unlock()
+	e.markWarm(t.MachineID, p) // it built the image and fetched the repositories
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "machine": t.MachineID}, false)
 	return nil
 }

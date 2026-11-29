@@ -131,7 +131,8 @@ func (s *Store) UseVaultKey(key []byte) error {
 	return nil
 }
 
-var sealedColumns = []struct{ table, col string }{{"providers", "api_key"}, {"secrets", "value"}, {"connections", "secret"}}
+var sealedColumns = []struct{ table, col string }{{"providers", "api_key"}, {"secrets", "value"}, {"connections", "secret"},
+	{"mcp_servers", "client"}, {"mcp_servers", "credential"}}
 
 func (s *Store) sealColumn(table, col string) (int, error) {
 	rows, err := s.db.Query(`SELECT rowid, ` + col + ` FROM ` + table + ` WHERE ` + col + ` != '' AND ` + col + ` NOT LIKE '` + sealedPrefix + `%'`)
@@ -188,4 +189,26 @@ func (s *Store) unseal(where, v string) (string, error) {
 		return "", fmt.Errorf("%s: can't decrypt (wrong vault key?)", where)
 	}
 	return string(out), nil
+}
+
+// SealedSetting reads a setting stored encrypted with SetSealedSetting ("" when unset).
+func (s *Store) SealedSetting(key string) (string, error) {
+	v := s.Setting(key)
+	if v == "" {
+		return "", nil
+	}
+	return s.unseal("settings."+key, v)
+}
+
+// SetSealedSetting stores a credential among the settings, encrypted like the other secrets
+// and bound to its key; "" removes it.
+func (s *Store) SetSealedSetting(key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value == "" {
+		_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, key)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, s.seal("settings."+key, value))
+	return err
 }

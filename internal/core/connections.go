@@ -150,8 +150,11 @@ func GitHubManifest(base string) map[string]any {
 		"redirect_url": base + "/connect/github/callback",
 		"setup_url":    base + "/connect/github/installed",
 		"public":       false,
+		// No webhooks: Switchboard needs no events from GitHub, and serves no webhook route.
+		// The block stays to switch them off (GitHub defaults to active, and its docs don't say
+		// what leaving the block out does); its url is required, but never called.
 		"hook_attributes": map[string]any{
-			"url": base + "/connect/github/hook", "active": false,
+			"url": base, "active": false,
 		},
 		// Contents: clone and push agent branches. Pull requests: open them. Nothing else.
 		"default_permissions": map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
@@ -468,7 +471,8 @@ func (e *Engine) fetchRepos(ctx context.Context, c *store.Connection) ([]RepoInf
 
 // gitCredentials returns environment for one git command that authenticates to the repo's
 // host through its connection (an extra HTTP header scoped to that host). Repositories
-// without a connection use the machine's own git setup.
+// without a connection get no credentials at all: git reaching them never uses the server
+// user's SSH keys, agent or credential helpers (remoteGitEnv).
 func (e *Engine) gitCredentials(ctx context.Context, r store.Repo) ([]string, error) {
 	if r.Conn == "" {
 		return nil, nil

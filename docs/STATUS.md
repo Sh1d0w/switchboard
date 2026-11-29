@@ -19,7 +19,7 @@ is built and connects to the same daemon.
 | Vision | **No.** Endpoint drops images silently; model hallucinates a description |
 | Container → host TCP `:8000` | **Blocked** by the host firewall. Hence unix sockets |
 | `opencode run` / `opencode acp` in a container | Works; fixes a failing Go test end to end |
-| ACP wire format (OpenCode 1.19.6) | `agent_thought_chunk`, `agent_message_chunk` (with `messageId`), `tool_call` / `tool_call_update` (`rawInput`, `rawOutput`, status), todos via the `todowrite` tool's `rawInput.todos`; MCP tools appear as `switchboard_<name>`; `session/prompt` returns `stopReason` + usage |
+| ACP wire format (OpenCode 1.19.6) | `agent_thought_chunk`, `agent_message_chunk` (with `messageId`), `tool_call` / `tool_call_update` (`rawInput`, `rawOutput`, status), todos via the `todowrite` tool's `rawInput.todos` (the runner takes any tool call whose title contains "todo" and whose `rawInput` has a `todos` list); MCP tools appear as `switchboard_<name>`; `session/prompt` returns `stopReason` + usage |
 | `--network none` | OpenCode works fully offline against the socket gateway |
 | Global `~/.config/opencode/AGENTS.md` | Read by OpenCode → memory/role preamble injection works |
 | OpenCode hosted models | Listed by default (privacy) → disabled with `"disabled_providers": ["opencode"]` |
@@ -44,7 +44,38 @@ is built and connects to the same daemon.
   starts a turn with them; a crash or restart requeues them.
 - **Multiple repositories per project**, each cloned to `/work/<name>`, one branch `sb/<chat>` each.
   Switchboard publishes a chat's committed branch to the project mirror after every turn; helpers
-  start from their parent's published branch.
+  start from their parent's published branch (the orchestrator's from the project's base, below).
+  A published branch only moves forward: a chat reopened after its workspace was freed continues
+  from it, and a rewritten history is refused (the agent is told), never forced over it.
+- **The orchestrator is lean**: a project's main chat coordinates and never checks anything out.
+  Its container runs the plain base image (no project build, no start hook), has no repositories
+  mounted and nothing fetched before it starts or before its turns. Its container is up in under
+  a second (a new project's used to wait 5–20 s for the image and the clone); OpenCode then takes
+  about 9 s to be ready, so it starts when an app opens the project, ahead of the first message
+  (which then gets its first event in about 2 s, the model's time). An idle one holds about
+  600 MB, so the 3 most recently used stay up for 2 hours idle; others, and any on a machine that
+  doesn't take chats, stop after the usual 30 minutes.
+  Helpers do all code work, integration (merging helpers' branches, tests, push, PR) included;
+  `push_branch` and `open_pull_request` tell an orchestrator to ask a helper. The user's
+  push/PR permission on a message to the main chat passes to the helpers it starts or messages
+  during that turn (each still only for its own branch), and approvals for those helpers reach
+  the orchestrator too.
+- **The project's base, `sb/main`**: a branch in each repository's mirror that the
+  orchestrator's helpers (and scheduled runs) start from. It's made from the default branch's
+  head (upstream's) when first needed, and only moves forward: the orchestrator's `accept` tool
+  fast-forwards it to a helper's verified branch, and refuses otherwise (an integrator helper,
+  starting from the base, merges instead). Helpers take newer upstream work with
+  `git merge upstream/<default>`. Deleting chats never touches it. `accept` takes the commits a
+  helper's report was made at (or a named commit on its branch), from the orchestrator's own
+  helpers only, and moves every repository or none. The mirrors are agent-writable, so the
+  base's tip and each chat's last published tip are recorded outside them: before a helper
+  starts, on accept and every 10 minutes, a base that differs or a branch that lost published
+  commits is put back, and the orchestrator's chat says so.
+- **Orchestrators from before** come up lean on their next start, keeping their session. Their
+  branch, holding the work they merged, becomes the base when it fast-forwards it (or there's
+  none yet), and they get a one-time note saying how things work now. Their checkouts move to
+  `threads/<id>/work-before-lean` (nothing is deleted); ones with uncommitted changes are named
+  in the chat. Until then, a container still running from before works the old way.
 - **npm**: the user's `~/.npmrc` has `min-release-age="7d"`, which this npm rejects. Not edited;
   only versions ≥7 days old are pinned (`opencode-ai@1.19.6`, `modernc.org/sqlite v1.62.0`).
 - **Runner has zero npm dependencies**: hand-written ACP client and MCP server, TypeScript run by
@@ -107,9 +138,58 @@ Rankings are merged with Reciprocal Rank Fusion; without the model, or when it i
 search is BM25 alone. Vectors are keyed by chunk content and model (nothing is embedded
 twice) and searched exactly in Go (memory is small; no vector index needed).
 
+## Memory housekeeping
+
+User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
+
+- **Duplicates are refused when written.** An agent's `memory_edit`/`memory_write` that adds a
+  line to `MEMORY.md` very like an entry already there isn't saved; the error quotes that entry
+  (to update it with old/new), or, for one of the user's rules, says to ask the user; `force:
+  true` saves anyway. Lines are compared without list markers, dates and common words, as sets
+  of stemmed words: Jaccard ≥ 0.7, or ≥ 0.5 when one line's words all occur in the other. Lines
+  that differ in a negation, a number or a name-like token (digits, `-`, `_`, `.`, `/`,
+  backticks) are never duplicates. A new notes file whose title (two or more words, with its
+  name) matches another note's is refused the same way. No agent may empty `MEMORY.md`. The
+  user's own edits are never checked. No model is asked (an embedding comparison was dropped
+  until it can be measured).
+- **The memory tidy** (`internal/core/memtidy.go`, instructions in `prompts/memory-tidy.md`,
+  added to its system prompt): a helper (role `memory`) under the main chat, from the
+  project's base `sb/main`, that merges duplicate facts, checks them against the repositories,
+  moves long facts into `notes/`, deletes notes nothing points to and keeps `MEMORY.md` under
+  6 KB. Its tools: the memory tools (`memory_delete` is its alone), `report`, and an
+  `ask_user` limited to one rule (`rule`, `found`, `update_to`). Agents can't message it.
+- **Rules are guarded in code:** the server refuses a tidy write (force or not) that drops,
+  changes or adds a line under `## Rules`, removes that heading, or grows `MEMORY.md` by more
+  than a tenth (256 bytes for a small one); only exact repeats of a rule may go. The user's
+  answer to a rule question (Keep / Update / Remove) is applied by the server as a commit by
+  the user, without waking any agent.
+- **Facts too (`checkTidyFacts`):** a tidy may not drop a fact. One goes only when a line
+  saying the same stays (exact or near-duplicate), when a new line in the same write updates
+  it (≥ 0.5 of its stemmed words; one new line for several only if those were
+  near-duplicates), or when it moved in full to a note the tidy wrote this run and
+  `MEMORY.md` points to that note. Force doesn't bypass it.
+- **Triggers:** weekly by default, or monthly, at a minute per project between 01:00 and 05:00
+  (its own sweep, `RunMemoryTidies`; skipped when memory is unchanged since the last tidy);
+  on its own past 8 KB (and past its size after the last tidy or revert) or after 20 agent
+  writes (the user's and its own don't count), at most once a day, and not for a week after a
+  tidy that left it over budget; and by hand ("Tidy memory now", `sbctl memory tidy`,
+  `POST /projects/{id}/memory-tidy`). "Only when I ask" (`off`) turns every automatic start
+  off. It runs on the project's housekeeping model (default: the project's model) and is
+  skipped when there is none.
+- **Result:** its report becomes one `memory_tidied` line in the main chat (it doesn't wake the
+  main chat's agent), with counts worked out by the server from the memory's history (entry
+  lines added and removed, notes added, changed and deleted, a "rules changed" flag) and the
+  git diff, shown when the line is opened. The helper is then marked done and freed (workspace
+  leftovers discarded: it changes memory only). A failed or stopped turn isn't counted as a
+  tidy and isn't freed.
+- **Revert:** the line's Revert (`POST /projects/{id}/memory/revert {commits}`, `sbctl memory
+  revert`) undoes the tidy's commits, ordered by ancestry, with one new commit and keeps later
+  changes by others. When a later change touched the same lines, or memory has uncommitted
+  changes, nothing is reverted and it says so. The next tidy doesn't redo what was undone.
+
 ## Providers
 
-- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys). OpenCode's
+- Kinds: self-hosted OpenAI-compatible, Anthropic, OpenAI, Google (API keys), OpenRouter (account or key). OpenCode's
   bundled SDK for each kind talks to the gateway socket; the gateway forwards only inference
   and model-list paths, drops every credential the container sent and adds the real key.
   Verified against stub servers only; no real vendor keys were used while building.
@@ -123,6 +203,41 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   input, cache reads, cache writes and output, per project and model, with the cost fixed at
   the model's prices when used. A 429/529 shows a notice in the chat (OpenCode retries by
   itself); there is no automatic switch to another model yet.
+- OpenRouter (kind `openrouter`): connected in the browser with OAuth + PKCE (S256). The app
+  listens on `localhost` (127.0.0.1, and ::1 on the same port) on a random port; the control
+  plane keeps the verifier under a one-time nonce (10 minutes, oldest dropped past 16) and
+  gives the sign-in page `http://localhost:<port>/callback/<nonce>`, so the browser's return is
+  matched by its path (OpenRouter doesn't document echoing a `state`). Other paths get a 404;
+  the listener closes after one use or five minutes. The server exchanges the code at
+  `/api/v1/auth/keys`: the key and verifier stay on the server. A pasted key works too, and is
+  checked with `GET /key` first. OpenRouter's address is fixed (a provider can't name its
+  own), and a replaced key for any vendor provider goes only to the vendor's own address.
+  The catalog (`GET /models`, ~480 models) is parsed into context, $/M prices, tools,
+  reasoning and vision (names cleaned to one short line, ids of a strict shape); batch-only,
+  non-text and tool-less models are shown as unusable with the reason. Only the models the
+  user ticks become models; their prices follow OpenRouter, and the recorded cost is
+  OpenRouter's own `usage.cost`. Chats use OpenCode's bundled `@openrouter/ai-sdk-provider`
+  (`reasoning: {effort}`, `usage: {include: true}`). The gateway forwards only a chat
+  completion's own fields (model, messages, tools, sampling, reasoning, usage…): routing
+  (`provider`, `models`, `route`, `preset`, `transforms`) and `plugins` are refused on every
+  network; files or audio given by URL, and `:online` models, need full internet. It adds
+  only `X-OpenRouter-Title: Switchboard` (no referer). A 402 tells the chat it lacks credits
+  (once a minute); a limit OpenRouter reports inside a stream (an `error` event under HTTP
+  200) counts like a 429 for the rate-limit notice and the fallback model. Verified against
+  a stand-in in front of the local model (the real catalog; no real account or key).
+  `SB_OPENROUTER_API` points the daemon at such a stand-in (https, or http on loopback only;
+  logged loudly at start).
+- Helper models: `spawn_agent(model=…)` takes an id or a name ("Fable 5.2", "opus 5.5"),
+  resolved in tiers (exact id; exact name or label; the same words; all words with the fewest
+  left over; versions are whole words) among models that call tools and aren't embedding
+  models. The last tier only picks when the name says enough (a family and a version, or all
+  but one of the name's words): "pro", "o3" or "mini" alone are refused with candidates.
+  Ties between providers go to the spawning chat's; otherwise it refuses with the
+  candidates. Without a model a helper inherits its parent's. The result, the
+  `subagent_started` event (`price`) and the helper card give the model's price. Agents that
+  can spawn see a short "Models you can give helpers" list in their instructions.
+  `sbctl models --resolve` and `GET /models/resolve` resolve a name the same way; switching
+  a chat's model (`PATCH /threads/{id}`) takes exact ids.
 - Subscription sign-in (Claude, ChatGPT) is not built: it needs a vendor token inside chat
   containers (see the plan's warning). ACP adapters exist for both
   (`@agentclientprotocol/claude-agent-acp`, `@zed-industries/codex-acp`), so the runner could
@@ -145,9 +260,23 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
   dials them. Commands (start, stop, config, memory, policy) arrive on a 20-second long poll.
   Versions must match (a hash of the binary's runner, image and protocol); an outdated machine
   downloads the control plane's binary and restarts itself.
-- Placement: a chat starts on the least busy (running ÷ capacity) active, online machine
-  that has all of its project's labels, and stays there (its workspace, uncommitted work and
-  agent session live there). If that machine is offline the chat waits for it (a minute,
+- Placement: a chat starts on the best scored active, online machine that has all of its
+  project's labels, and stays there (its workspace, uncommitted work and agent session live
+  there); running chats are never moved to rebalance. The score (`internal/core/placement.go`)
+  weighs headroom from usage samples taken every 30 s while there's a choice of machines:
+  CPU 0.35 (busy, smoothed, and 1-minute load per core), memory 0.25, disk on Docker's data
+  root 0.10, chats against capacity 0.30; plus 0.10 where the project's current image is
+  built and 0.03 where its repositories are, and up to 0.03 for the cheaper machine (an
+  optional price per hour; unset is free). Machines under 5 GiB disk or 1 GiB memory are
+  skipped, full ones come after ones with room; if every one is short, the least short is
+  used and the chat shows a warning. Chats placed moments ago count against a machine (a
+  chat each, one core and 1 GiB until sampled), so a burst of helpers spreads out. A single
+  candidate is used without reading anything. Each placement's reason is a `placed` event,
+  shown as the chat header's "on <machine>" tooltip. Verified live with two machine agents
+  on this computer (same /proc, so the spread came from chats, pending placements, locality
+  and price): a burst of six went 3/2/1 (the server, which always has the image, took 3),
+  and a later chat went to the machine with the fewest chats, its reason naming that and
+  its lower price; price as a tie-breaker is covered by the unit tests. If that machine is offline the chat waits for it (a minute,
   then says so); it moves only when its machine is drained or removed, or loses the
   project's labels, and then starts from its branch with a hand-off brief (uncommitted work
   stays behind and the old machine deletes its copy).
@@ -171,6 +300,11 @@ twice) and searched exactly in Go (memory is small; no vector index needed).
 - Drain stops new chats going to a machine; Remove drains it (its idle chats stop at once)
   and deletes it, revoking its token, once its chats are done; Remove now doesn't wait. Resume
   or Keep undoes either. A removed machine's agent exits and its service stays stopped.
+- Usage: Settings → Machines → ⓘ shows a machine's CPU, memory, swap, disks (the root,
+  Docker's data root and Switchboard's data, once per filesystem), Docker and host facts,
+  live while open (`GET /api/v1/machines/{id}/usage`). Read from /proc and statfs by the
+  machine itself (the `usage` command, which takes no arguments), so nothing a caller sends
+  picks a path.
 - Not yet: branch deletions don't propagate between copies, and a removed machine's project
   copies stay on its disk (`~/.local/share/switchboard-machine`).
 
@@ -214,6 +348,85 @@ own words. Answers are checked against the options on the server, reach the agen
 message, and the question's card keeps the choice. Agents talk to each other with
 `send_message`, `wait_for_messages` and `report`; "Needs you" is only for the user.
 
+## Skills
+
+Instructions for a kind of task, used by any agent of a project and run by the user with
+`/name` (`internal/core/skills.go`):
+
+- **Format:** markdown with a frontmatter of `name` (a slug, `[a-z0-9-]`, at most 40),
+  `description` (one line, at most 200 characters) and optional `arguments` (a one-line hint);
+  the instructions follow, at most 32 KB.
+- **Where:** system skills are embedded in the binary (`internal/core/skills/*.md`, read-only;
+  `bootstrap` so far). Project skills are files on the control plane,
+  `projects/<id>/skills/<name>.md`, in their own git repository (history, authors), at most
+  100 a project; one with a system skill's name replaces it. They are never read from the
+  repositories, and the directory is never mounted into a container.
+- **Lazy:** agents' instructions carry only an index (name, arguments, description; 6 KB at
+  most, then "…and N more"). `switchboard_skill(name)` returns a skill's text, framed as
+  `<skill name source>`; with no name, the current list (the index is written when a chat
+  starts). The prompt says to load a skill when a task matches it.
+- **`/name`:** the server expands a user message starting with a known skill's name when it
+  arrives (any app, sbctl): the agent gets a `[Switchboard]` note, the message as typed and the
+  skill; the transcript keeps the message with a `skill` field (the app shows a chip). An
+  unknown `/word` stays plain text. No prompt handed to OpenCode starts with `/` (it would take
+  it for one of its own commands and skip the model).
+- **Agents saving skills** (`switchboard_skill_save`): only when the user asks (prompt), and
+  never without the user's approval: an approval card shows the whole skill, and it's saved
+  (git author: the agent's chat) only when approved.
+- **Security:** names can't be paths; files that aren't regular files are ignored; a skill
+  containing a project secret's value is refused; text from agents can't open or close a
+  `<skill>` frame; a skill never grants a push or PR (only the user's message does); OpenCode's
+  own skill tool, which reads `SKILL.md` files an agent can write (workspace, home), is denied
+  in its config. Verified with a logging proxy and planted `SKILL.md` files: with the deny the
+  model gets no `skill` tool and no planted description; without it, it gets both.
+- **Approval everywhere:** the chat card, the inbox and `sbctl watch` all show the whole skill;
+  Save stays off until a long one was read in full; skills can't hold control or invisible
+  characters; an approval saves nothing if the skill changed after the agent asked.
+- **OpenCode's own configuration** (`internal/core/shadow.go`): OpenCode reads config,
+  commands, plugins, skills and instructions from the workspace and the agent's home (a
+  planted `/work/opencode.json` turned ask mode into allow). `~/.config/opencode` is now the
+  chat's cfg dir, read-only, and read-only stand-ins cover `/work/opencode.json(c)`,
+  `/work/.opencode`, `/work/AGENTS.md|CLAUDE.md|CONTEXT.md`, `~/.opencode`, `~/.claude/skills`,
+  `~/.claude/CLAUDE.md` and `~/.agents/skills`; repository names can't start with a dot.
+  Verified with `opencode debug config`/`debug skill` and a live chat. The repositories' own
+  `AGENTS.md` files still reach the agent when it reads files there (the project's convention).
+- **App:** `/` in the composer lists the skills; Inspector → Skills (Ctrl+Shift+K) to view,
+  create, edit, delete, and copy a built-in one to the project; Project settings → Bootstrap
+  script → **Ask the agent** starts `/bootstrap`.
+- **`bootstrap`:** the agent reads the repositories broadly (docs, CI, containers, version pins,
+  build files, tests), writes a pinned, checksum-verified, idempotent script for the base image
+  (Debian 12, Node 24, Python 3.11 without pip or venv…), checks what it can without root (syntax,
+  each download and checksum into a scratch dir and the tool's version, Debian package names
+  with a user-level apt), and delivers one bash block plus an artifact. Live run against
+  `inkling-2-mini` on a small Go repository: the script built the image in 22 s and the tools
+  ran as the agent user. An orchestrator hands the work to a helper, which loads the skill.
+
+## Files the user sends
+
+The app uploads each file to the chat (`POST /threads/{id}/attachments?name=`, raw bytes, at
+most 20 MB; the type is sniffed on the server) and sends the message with their refs (`sha`,
+`name`; at most 10 and 50 MB a message). Uploads are recorded per chat (`uploads` table): a
+message may carry only files uploaded to its chat, the server takes type and size from the
+blob and cleans the name to one path element (at most 200 bytes, no control, format or
+line-separator characters). Removing a file in the composer deletes it at once
+(`DELETE /threads/{id}/attachments/{sha}`); one never sent goes after a day. The
+`user_message` event and the mail carry `attachments: [{sha, name, mime, size}]`.
+
+The host never writes into the workspace: the runner (or, for messages mid-turn and in
+`wait_for_messages`, the agent's plugin and MCP bridge) fetches each file over the control
+socket, which serves only files the user sent that chat, and writes
+`/work/.attachments/<sha12>/<name>` (outside every repository; `.attachments` is a reserved
+repo name) before the agent reads the message, which lists the quoted paths. Chats on other
+machines get the files streamed (`GET /machine/v1/t/{id}/attachments/{sha}`), not through the
+call relay. A fresh workspace (after a move, or a cleanup) gets the files sent before. On a
+model with vision the agent config declares image input and images that start a turn
+(png/jpeg/gif/webp sniffed from the bytes, up to 3.5 MB and 8000 px a side, at most 4 in each batch of messages
+that starts a turn) also
+go as ACP image blocks, from the bytes the runner fetched. `store.UnreferencedBlobs` is the
+one check before a blob goes (no upload, event payload or artifact refers to it); deleting
+chats and projects takes their uploads. Verified live with a non-vision model on all three
+delivery paths and the re-delivery; image blocks and remote machines are covered by tests.
+
 ## Disk space
 
 Everything a chat makes lives in places tied to it, and goes with it, wherever it ran:
@@ -222,8 +435,29 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   left alone 10 minutes: its container, workspace and home go (build and tool caches, test
   output, temp files), on this computer and on its machine. Its transcript, artifacts and
   committed branch stay, so it can be reopened; it then starts fresh from its branch.
-- **Deleted** (an archived chat's ×, or `sbctl rm`): the chat and its helpers with all of
-  that plus their branches, transcripts, artifacts and the attachments nothing else uses.
+  Its workspace is checked first, as for Done (below): with unsaved work it's kept, and the
+  chat and its parent are told once; an offline machine means it's tried again next time
+  (machines keep a finished chat's copy until it was checked and freed).
+- **Done** (`POST /api/v1/threads/{id}/done`, or an agent's `switchboard_mark_done` for
+  itself or its own helpers once the user confirmed the job): the chat and its finished
+  helpers are archived and their disk goes at once, as above. Refused while a helper is
+  working or a workspace holds changed or untracked files (in any worktree), commits that
+  no branch of the project's copies has, stashes, or entries in `/work` outside the
+  repositories (checked with git in a throwaway, read-only, network-less container where the
+  workspace is, with the repository's filters switched off; an offline machine means no;
+  files git ignores and the chat's home aren't checked). A chat in a turn is freed after the
+  turn, once its branch is published, and nothing is freed that changed while it was being
+  checked. The user can choose to discard unsaved work (`?discard=1`). A message brings it
+  back.
+- **Deleted** (a chat's trash button, "Delete archived…" for a project's archive with
+  `POST /api/v1/projects/{id}/archive/delete`, or `sbctl rm`): the chat and its helpers with
+  all of that plus their branches, transcripts, artifacts and the attachments and images
+  nothing else uses (in messages, media, artifacts and uploads).
+- **Retention** (Settings → Chat, `GET/PUT /api/v1/settings/retention`, off by default):
+  archived chats are deleted this many days after they were archived or last active. Only
+  chats whose workspace was checked and freed go; one holding unsaved work, or committed
+  work that isn't in the project base (`sb/main`), its parent's branch or upstream yet,
+  stays and says so once; never the main chat, an active chat or a working one.
 - **Deleted project** (Project settings → Delete project, or `sbctl project rm`): all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
   on every machine.
@@ -232,6 +466,18 @@ Everything a chat makes lives in places tied to it, and goes with it, wherever i
   are removed. Old base and project images go when a newer one is built. The desktop app
   keeps opened attachments two weeks. Usage records stay (they're what was spent).
 - Not removed: Docker's build cache (shared with your other builds; `docker builder prune`).
+
+## Backups and restore
+
+Off by default. Once set up in Settings → Backups, the server backs itself up to
+S3-compatible storage. The backup is encrypted on the server before upload (AES-256-GCM
+STREAM chunks under a random 256-bit recovery key shown once), runs daily with the newest N
+kept, and can be checked on demand. A new server is restored from the app's first screen or
+with `switchboardd restore`. Changing the destination needs the current key. The restore
+checks every file against the manifest and never runs anything from the archive. Chats come
+back stopped. Details, the inventory and the exact steps: [`disaster-recovery.md`](disaster-recovery.md).
+Verified end to end against an S3 server in Docker (Zenko CloudServer): back up, delete the
+data directory, restore with the CLI and through the app's API, and a new chat works.
 
 ## Security model (audited 2026-11-28)
 
@@ -243,7 +489,8 @@ What can reach what:
 - **No accounts or tokens:** the server is reached on the tailnet (or this computer) only, and
   everything that reaches it may use and manage it: the user's own apps, from any device.
 - **Web pages in your browser:** no cookies, no CORS; the daemon answers only requests
-  addressed to its own names (loopback, the public URL, `*.ts.net`, tailnet IPs), so DNS
+  addressed to its own names (loopback, the public URL, `*.ts.net`, or any IP address, which
+  can't be rebound), so DNS
   rebinding gets nothing, and refuses requests that change something when a web page sent
   them (Origin or Sec-Fetch-Site from another site).
 - **Agents (prompt injection):** each chat runs in `--network none` with all capabilities
@@ -261,7 +508,7 @@ What can reach what:
 - **The desktop app:** agent text is shown as plain text; previews run in a sandbox with no
   network; QML fetches only the daemon's blobs; agent attachments open directly only when
   inert (images, PDF, text), anything else is saved and its folder shown; videos load on
-  click; links lose credentials; redirects aren't followed.
+  click; links that carry credentials (`user:pass@`) are refused; redirects aren't followed.
 - **Pool machines:** an `sbm_` token works only on `/machine/v1/`, for the chats placed on
   that machine; machines need https (or loopback/tailnet), and everything they receive is
   validated on both sides.
@@ -290,5 +537,5 @@ Worth knowing:
   subscriptions may not be meant for third-party tools. Use API keys or your own model.
 - Old project and base images are removed after a newer build; chat history (events) is kept.
 - Provider keys, project secrets and Git connection secrets are encrypted in SQLite with a
-  key in `vault.key` beside it (a copy of the database alone reveals none of them; keep the
-  key with your backups).
+  key in `vault.key` beside it (a copy of the database alone reveals none of them). Backups
+  (disaster-recovery.md) include `vault.key`, inside their own encryption.

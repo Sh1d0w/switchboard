@@ -62,6 +62,49 @@ func ReadRefs(dir string) map[string]string {
 	return refs
 }
 
+// ReadTagTips lists what a bare repository's tags point at, read from its ref files like
+// ReadRefs (never with git): each tag's id and, for an annotated tag, the commit it peels to.
+// Only ids are returned, so a tag's name needs no checking beyond being a tag's.
+func ReadTagTips(dir string) []string {
+	const max = 20000
+	seen := map[string]bool{}
+	var out []string
+	add := func(sha string) {
+		if ValidSHA(sha) && !seen[sha] && len(out) < max {
+			seen[sha] = true
+			out = append(out, sha)
+		}
+	}
+	if b, err := readSmall(filepath.Join(dir, "packed-refs"), 64<<20); err == nil {
+		tag := false // (a "^<id>" line peels the ref on the line before it)
+		for _, line := range strings.Split(string(b), "\n") {
+			line = strings.TrimSpace(line)
+			if peeled, ok := strings.CutPrefix(line, "^"); ok {
+				if tag {
+					add(peeled)
+				}
+				continue
+			}
+			sha, ref, ok := strings.Cut(line, " ")
+			tag = ok && strings.HasPrefix(ref, "refs/tags/")
+			if tag {
+				add(sha)
+			}
+		}
+	}
+	tags := filepath.Join(dir, "refs", "tags")
+	_ = filepath.WalkDir(tags, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || len(out) >= max {
+			return nil
+		}
+		if b, err := readSmall(p, 200); err == nil {
+			add(strings.TrimSpace(string(b)))
+		}
+		return nil
+	})
+	return out
+}
+
 // readSmall reads a regular file of at most max bytes without following a symlink or
 // blocking on a FIFO.
 func readSmall(path string, max int64) ([]byte, error) {
@@ -174,10 +217,45 @@ func (e *Engine) serveBundle(w http.ResponseWriter, r *http.Request, p *store.Pr
 }
 
 // The container scripts. A hostile repository config can't make git run anything or reach
-// anywhere: no network, hooks and fsmonitor off, protocols off except reading the bundle
-// file, objects checked, and tags never followed.
+// anywhere: no network; no system or user config; hooks, fsmonitor, signatures, diff
+// drivers, alternate-ref commands and automatic gc off; every protocol off (so a promisor
+// remote can't fetch, and run its upload-pack or an ext:: command, for an object an agent
+// made a branch point at); replace refs and grafts ignored, as is the commit-graph; objects
+// checked, and tags never followed. Fetches (which need the file protocol) go through
+// gitFetch.
+//
+// The protocols are off by the environment, not by config: git reads protocol.<name>.allow
+// before protocol.allow, so a repository's own [protocol "file"] allow = always would win
+// over -c protocol.allow=never. GIT_ALLOW_PROTOCOL, when set, is the whole list (empty:
+// none), whatever any config says. GIT_NO_LAZY_FETCH (git 2.39.4 and later) also stops a
+// promisor fetch before any transport is chosen.
 const (
-	gitSafe = `git -c protocol.allow=never -c protocol.file.allow=always -c core.fsmonitor= -c core.hooksPath=/dev/null -c transfer.fsckObjects=true`
+	gitSafeEnv = `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/nonexistent GIT_TERMINAL_PROMPT=0 ` +
+		`GIT_ALLOW_PROTOCOL= GIT_NO_LAZY_FETCH=1`
+	gitSafeArgs = `git -c protocol.allow=never -c core.fsmonitor=false -c core.hooksPath=/dev/null -c transfer.fsckObjects=true ` +
+		`-c core.commitGraph=false -c log.showSignature=false -c gpg.program=false -c core.alternateRefsCommand= ` +
+		`-c diff.external= -c core.attributesFile=/dev/null -c gc.auto=0 -c maintenance.auto=false`
+	gitSafe = `env ` + gitSafeEnv + ` ` + gitSafeArgs
+	// gitSafeFetch is gitSafe with only the file protocol on (for a clean repository's fetch).
+	gitSafeFetch = `env ` + gitSafeEnv + ` GIT_ALLOW_PROTOCOL=file ` + gitSafeArgs + ` -c protocol.file.allow=always`
+
+	// gitFetch defines fetch, run in a mirror: fetch <source> <refspec>... brings the objects
+	// into the mirror's object store through a clean repository in /tmp, whose refs the
+	// refspecs update, so none of the mirror's config (its remotes, promisors, url
+	// rewrites) applies while the file protocol is on; fetched <ref> is the commit a ref
+	// there points at. The mirror's refs are then moved with update-ref, the commit there.
+	// The mirror's branch tips that it has are refs there too (refs/have/*), so a fetch
+	// asks for and checks only what's new.
+	gitFetch = `fetch() {
+  fr=/tmp/fetch.git; rm -rf "$fr"
+  ` + gitSafe + ` init -q --bare --object-format="$(` + gitSafe + ` rev-parse --show-object-format)" "$fr" >/dev/null
+  ` + gitSafe + ` for-each-ref --format='%(objectname)' refs/heads 2>/dev/null |
+    GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null |
+    awk '$2 == "commit" && $1 ~ /^[0-9a-f]+$/ { print $1 " refs/have/" NR }' > "$fr/packed-refs" || :
+  GIT_DIR="$fr" GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafeFetch + ` fetch -q --no-tags --no-write-fetch-head "$@"
+}
+fetched() { GIT_DIR=/tmp/fetch.git GIT_OBJECT_DIRECTORY="$PWD/objects" ` + gitSafe + ` rev-parse -q --verify "$1^{commit}" 2>/dev/null || true; }
+`
 
 	// exportBranchesScript bundles a mirror's branches, minus what the machine has (/out/not).
 	exportBranchesScript = `set -e
@@ -189,9 +267,10 @@ cd "/sb/repos/$1.git" 2>/dev/null || exit 0
 repo="$1"; ref="$2"; tip="$3"
 cd "/sb/repos/$repo.git"
 G="` + gitSafe + `"
+` + gitFetch + `
 if [ -s /in/x.bundle ]; then
   $G bundle verify -q /in/x.bundle >/dev/null 2>&1 || { echo "BAD_BUNDLE" >&2; exit 3; }
-  $G fetch -q --no-tags --no-write-fetch-head /in/x.bundle "+$ref:$ref"
+  fetch /in/x.bundle "+$ref:$ref"
 fi
 $G cat-file -e "$tip^{commit}" 2>/dev/null || { echo "NO_COMMIT" >&2; exit 4; }
 $G update-ref "$ref" "$tip"`
@@ -202,12 +281,13 @@ $G update-ref "$ref" "$tip"`
 	MachineImportScript = `set -e
 repo="$1"
 mkdir -p /sb/repos && cd /sb/repos
-[ -d "$repo.git" ] || git init -q --bare "$repo.git"
+[ -d "$repo.git" ] || ` + gitSafe + ` init -q --bare "$repo.git"
 cd "$repo.git"
 G="` + gitSafe + `"
+` + gitFetch + `
 if [ -s /in/x.bundle ]; then
   $G bundle verify -q /in/x.bundle >/dev/null 2>&1 || { echo "BAD_BUNDLE" >&2; exit 3; }
-  $G fetch -q --no-tags --no-write-fetch-head /in/x.bundle '+refs/heads/*:refs/sb-sync/*'
+  fetch /in/x.bundle '+refs/heads/*:refs/sb-sync/*'
 fi
 while read -r sha ref; do
   grep -qxF "$ref" /in/skip && continue
@@ -295,7 +375,8 @@ func GitContainer(ctx context.Context, image string, uid, gid int, reposDir stri
 	}
 	cmd := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
-		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", reposDir + ":/sb/repos" + mode, "-v", dir + ":" + mountAt,
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1",
+		"-v", reposDir + ":/sb/repos" + mode, "-v", dir + ":" + mountAt,
 		image, "sh", "-c", script, "sh"}
 	return docker(ctx, append(cmd, args...)...)
 }

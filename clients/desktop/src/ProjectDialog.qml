@@ -10,32 +10,26 @@ Sheet {
     property bool editing: false
     property string err: ""
     property bool saving: false
+    signal compose(string text) // start a message in the project's chat (/bootstrap)
     readonly property var p: editing ? backend.project : ({})
-    readonly property var presets: ["@npm", "@pypi", "@go", "@crates", "@pub", "@docker", "@github", "@gitlab", "@debian", "@unity"]
+    property var presetHosts: ({}) // the server's network presets: "@name" → the hosts it allows (GET /presets)
+    readonly property var presets: Object.keys(presetHosts).sort()
     title: editing ? qsTr("Project settings") : qsTr("New project")
     subtitle: editing ? "" : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.")
 
     ListModel { id: repoRows }
-    property var schedules: []
-    function loadSchedules() {
-        if (!editing) { schedules = []; return }
-        backend.request("GET", "/projects/" + backend.projectId + "/schedules", null, (e, r) => dlg.schedules = e ? [] : r)
-    }
-    // A timetable in words, for the common shapes; anything else shows as cron.
-    function describe(cron) {
-        const f = cron.split(" ")
-        const at = /^\d+$/.test(f[0]) && /^\d+$/.test(f[1]) ? ("0" + f[1]).slice(-2) + ":" + ("0" + f[0]).slice(-2) : ""
-        if (at && f[2] === "*" && f[3] === "*") {
-            if (f[4] === "*") return qsTr("Every day at %1").arg(at)
-            if (f[4] === "1-5") return qsTr("Weekdays at %1").arg(at)
-            if (/^[0-7]$/.test(f[4])) return qsTr("Every %1 at %2").arg(Qt.locale().dayName(Number(f[4]) % 7)).arg(at)
-        }
-        if (cron === "0 * * * *") return qsTr("Every hour")
-        return cron
-    }
     property string network: "open"
     property string permission: "auto"
     property var allow: []
+    property string serverAdvisor: "" // the server's default advisor model ("": none set)
+    // the project's advisor as chosen: "" the server's default, "off", or a model id (the
+    // Select shows it; its list changes when the server's default arrives, so it's kept here)
+    property string advisorChoice: ""
+    function advisorIndex() {
+        if (advisorChoice === "off") return 1
+        const i = backend.models.findIndex(m => m.id === advisorChoice)
+        return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
+    }
 
     function openFor(edit) {
         editing = edit
@@ -51,11 +45,15 @@ Sheet {
         permission = src.permission || "auto"
         allow = (src.allow || []).slice()
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
+        backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
         fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
-        loadSchedules()
+        // the advisor: the server's default, off, or a model of its own
+        advisorChoice = src.advisor || ""
+        advisorSel.currentIndex = advisorIndex()
+        backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
         open()
     }
 
@@ -82,6 +80,7 @@ Sheet {
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
+            advisor: advisorChoice,
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -118,8 +117,10 @@ Sheet {
             required property string url
             required property string conn
             readonly property var connection: backend.connections.find(c => c.id === conn)
+            // the server's repository policy refuses it (saved before the policy, or since)
+            readonly property string problem: dlg.editing ? ((dlg.p.repo_problems || {})[rname] || "") : ""
             Layout.fillWidth: true
-            implicitHeight: 48
+            implicitHeight: Math.max(48, repoCol.implicitHeight + 16)
             radius: Math.max(Ui.radius, 10)
             color: Ui.surface
             border.color: Ui.line
@@ -131,18 +132,31 @@ Sheet {
                 Rectangle {
                     implicitWidth: 26; implicitHeight: 26; radius: 7
                     color: !connection ? Ui.selection : connection.kind === "github" ? "#24292f" : "#fc6d26"
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: !connection ? "⎇" : connection.kind === "github" ? "GH" : "GL"; color: "white"; font.pixelSize: 10; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: connection ? "folder-git-2" : "git-branch"; size: 14; color: connection ? "white" : Ui.muted }
+                    ToolTip.visible: badgeHover.hovered
+                    ToolTip.text: !connection ? qsTr("Repository by URL") : connection.kind === "github" ? qsTr("From GitHub") : qsTr("From GitLab")
+                    ToolTip.delay: 400
+                    HoverHandler { id: badgeHover }
                 }
                 Column {
+                    id: repoCol
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                     Text { textFormat: Text.PlainText; width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
+                    Row {
+                        visible: problem !== ""
+                        width: parent.width
+                        spacing: 6
+                        topPadding: 3
+                        Icon { name: "triangle-alert"; size: 12; color: Ui.warn; y: 5 }
+                        Text { textFormat: Text.PlainText; width: parent.width - 18; text: problem; color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+                    }
                 }
-                IconButton { glyph: "✕"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
+                IconButton { icon: "x"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
             }
         }
     }
-    PrimaryButton { text: qsTr("＋ Add repository"); quiet: true; onClicked: repoPicker.open() }
+    PrimaryButton { text: qsTr("Add repository"); icon: "plus"; quiet: true; onClicked: repoPicker.open() }
     RepoPicker {
         id: repoPicker
         onPicked: (name, url, conn) => {
@@ -161,6 +175,37 @@ Sheet {
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
     CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
+    // an agent reads the repositories and writes the script (the built-in bootstrap skill)
+    Rectangle {
+        Layout.fillWidth: true
+        visible: dlg.editing && (dlg.p.repos || []).length > 0
+        implicitHeight: bsRow.implicitHeight + 18
+        radius: Math.max(Ui.smallRadius, 8)
+        color: Ui.accentSoft
+        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
+        RowLayout {
+            id: bsRow
+            x: 12; y: 9
+            width: parent.width - 24
+            spacing: 10
+            Icon { name: "wand-sparkles"; size: 16; color: Ui.accent }
+            Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
+                color: Ui.text
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            PrimaryButton {
+                text: qsTr("Ask the agent")
+                icon: "sparkles"
+                quiet: true
+                implicitHeight: 30
+                onClicked: { dlg.close(); dlg.compose("/bootstrap ") }
+            }
+        }
+    }
     RowLayout {
         Layout.fillWidth: true
         visible: dlg.editing
@@ -225,7 +270,7 @@ Sheet {
             Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
             Chip { text: modelData.scope }
             Text { textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
-            IconButton { glyph: "✕"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
+            IconButton { icon: "trash-2"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
         }
     }
     RowLayout {
@@ -321,6 +366,7 @@ Sheet {
             delegate: Chip {
                 required property string modelData
                 text: modelData.slice(1)
+                tip: (dlg.presetHosts[modelData] || []).join(", ")
                 tint: dlg.allow.includes(modelData) ? Ui.accent : Ui.muted
                 filled: dlg.allow.includes(modelData)
                 clickable: true
@@ -339,6 +385,29 @@ Sheet {
         Layout.fillWidth: true
         placeholderText: "api.example.com, *.internal-mirror.io"
     }
+    // connected tools are reached by Switchboard itself, not through this policy
+    RowLayout {
+        visible: dlg.editing && dlg.network !== "none" && mcpSection.reach.length > 0
+        Layout.fillWidth: true
+        spacing: 6
+        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 13; color: Ui.muted }
+        Text {
+            Layout.fillWidth: true
+            textFormat: Text.PlainText // server names are the user's, hosts from their addresses
+            wrapMode: Text.Wrap
+            text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
+            color: Ui.muted; font.pixelSize: Ui.fontSmall
+        }
+    }
+
+    McpProjectSection {
+        id: mcpSection
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        projectId: dlg.editing && dlg.visible ? backend.projectId : ""
+        network: dlg.network
+        onOpenSettings: { dlg.close(); backend.openSettings(1) }
+    }
 
     FieldLabel { text: qsTr("Default model") }
     Select {
@@ -353,89 +422,63 @@ Sheet {
         model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
     }
 
-    FieldLabel { text: qsTr("Scheduled runs"); visible: dlg.editing }
+    FieldLabel { text: qsTr("Advisor") }
+    Select {
+        id: advisorSel
+        objectName: "advisorSelect"
+        Layout.fillWidth: true
+        model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
+                qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+        onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
+        onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.models[i - 2].id
+    }
     Text {
         textFormat: Text.PlainText
-        visible: dlg.editing
         Layout.fillWidth: true
-        text: qsTr("A helper starts with the task at these times, in its own container and branch, and reports to the project's chat. Times are the server's.")
-              + (dlg.permission === "ask" ? " " + qsTr("This project asks before commands and edits: a scheduled helper waits for your approval at each one.") : "")
+        text: qsTr("A model its helpers and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
-    Repeater {
-        model: dlg.editing ? dlg.schedules : []
-        delegate: RowLayout {
-            required property var modelData
-            Layout.fillWidth: true
-            spacing: 8
-            Switch {
-                checked: modelData.enabled
-                onToggled: backend.request("PUT", "/schedules/" + modelData.id, { name: modelData.name, cron: modelData.cron, task: modelData.task, enabled: checked },
-                                           (e) => { dlg.err = e || ""; dlg.loadSchedules() })
-            }
+
+    // Scheduled work lives in Automations (Ctrl+Shift+T): one line here leads there.
+    Rectangle {
+        id: autoRow
+        visible: dlg.editing
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        implicitHeight: 52
+        radius: Math.max(Ui.smallRadius, 8)
+        color: Ui.surface
+        border.color: Ui.line
+        readonly property var mine: backend.automations.filter(a => a.project_id === backend.projectId)
+        readonly property var on: mine.filter(a => a.enabled)
+        readonly property real next: on.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 14
+            anchors.rightMargin: 10
+            spacing: 10
+            Icon { name: "calendar-clock"; size: 18; color: Ui.accent }
             Column {
                 Layout.fillWidth: true
-                Text { width: parent.width; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight; textFormat: Text.PlainText }
+                spacing: 2
+                Text { textFormat: Text.PlainText; text: qsTr("Automations"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Text {
-                    textFormat: Text.PlainText
                     width: parent.width
+                    textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    color: modelData.last_error ? Ui.bad : Ui.muted
-                    font.pixelSize: Ui.fontSmall
-                    text: dlg.describe(modelData.cron)
-                          + (modelData.enabled && modelData.next ? qsTr(" · next %1").arg(new Date(modelData.next).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
-                          + (modelData.last_error ? qsTr(" · last run failed: %1").arg(modelData.last_error) : "")
+                    readonly property var box: autoRow
+                    text: box.mine.length === 0 ? qsTr("None yet: recurring work on a timetable")
+                        : (box.on.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(box.on.length))
+                          + (box.next > 0 ? "  ·  " + schedule.nextText(box.next, Date.now()) : "")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
                 }
             }
             PrimaryButton {
-                text: qsTr("Run now"); quiet: true
-                onClicked: backend.request("POST", "/schedules/" + modelData.id + "/run", null, (e) => { dlg.err = e || ""; dlg.loadSchedules() })
-            }
-            IconButton { glyph: "✕"; tip: qsTr("Delete schedule"); onClicked: backend.request("DELETE", "/schedules/" + modelData.id, null, () => dlg.loadSchedules()) }
-        }
-    }
-    RowLayout {
-        visible: dlg.editing
-        Layout.fillWidth: true
-        spacing: 8
-        Field { id: schName; Layout.preferredWidth: 160; placeholderText: qsTr("Name") }
-        Select {
-            id: schWhen
-            Layout.preferredWidth: 150
-            model: [qsTr("Every day"), qsTr("Weekdays"), qsTr("Every Monday"), qsTr("Every hour"), qsTr("Custom (cron)")]
-        }
-        Field {
-            id: schAt
-            visible: schWhen.currentIndex < 3
-            Layout.preferredWidth: 80
-            text: "03:00"
-            inputMask: "99:99"
-        }
-        Field {
-            id: schCron
-            visible: schWhen.currentIndex === 4
-            Layout.fillWidth: true
-            placeholderText: "0 3 * * *"
-            font.family: Ui.mono
-        }
-        Item { visible: schWhen.currentIndex !== 4; Layout.fillWidth: true }
-    }
-    RowLayout {
-        visible: dlg.editing
-        Layout.fillWidth: true
-        spacing: 8
-        CodeArea { id: schTask; Layout.fillWidth: true; rows: 2; placeholder: qsTr("Task, e.g. Update dependencies, run the tests and open a PR if they pass.") }
-        PrimaryButton {
-            text: qsTr("Add schedule"); quiet: true
-            enabled: schName.text.trim() !== "" && schTask.text.trim() !== ""
-            onClicked: {
-                const hm = schAt.text.split(":"), h = Number(hm[0]), m = Number(hm[1])
-                if (schWhen.currentIndex < 3 && !(h >= 0 && h < 24 && m >= 0 && m < 60)) { dlg.err = qsTr("Enter a time like 03:00"); return }
-                const cron = [m + " " + h + " * * *", m + " " + h + " * * 1-5", m + " " + h + " * * 1", "0 * * * *", schCron.text][schWhen.currentIndex]
-                backend.request("POST", "/projects/" + backend.projectId + "/schedules", { name: schName.text, cron: cron, task: schTask.text, enabled: true }, (e) => {
-                    dlg.err = e || ""
-                    if (!e) { schName.text = ""; schTask.text = ""; schCron.text = ""; dlg.loadSchedules() }
-                })
+                text: qsTr("Open Automations")
+                trailingIcon: "chevron-right"
+                quiet: true
+                onClicked: { dlg.close(); backend.openAutomation("") }
             }
         }
     }

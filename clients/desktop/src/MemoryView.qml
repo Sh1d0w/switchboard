@@ -23,6 +23,7 @@ Item {
     function fileUrl(p) { return "/projects/" + backend.projectId + "/memory/" + p.split("/").map(encodeURIComponent).join("/") }
     function load() {
         if (!backend.projectId) return
+        tidyCard.load()
         const g = ++listGen
         backend.request("GET", "/projects/" + backend.projectId + "/memory", null, (err, data) => {
             if (g !== listGen) return
@@ -165,6 +166,14 @@ Item {
                 font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
             }
+            MemoryTidyCard { // merges duplicates, drops stale facts (now, weekly or monthly)
+                id: tidyCard
+                visible: msearch.text.trim() === ""
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.bottomMargin: 6
+            }
             ListView {
                 id: list
                 visible: msearch.text.trim() === ""
@@ -182,8 +191,8 @@ Item {
                         x: 14
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 8
-                        Text { textFormat: Text.PlainText; text: modelData === "MEMORY.md" ? "★" : "▤"; color: modelData === "MEMORY.md" ? Ui.accent : Ui.muted; font.pixelSize: 12 }
-                        Text { textFormat: Text.PlainText; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: modelData === "MEMORY.md" ? "star" : "file-text"; size: 14; color: modelData === "MEMORY.md" ? Ui.accent : Ui.muted }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.family: Ui.mono }
                     }
                     HoverHandler { id: h; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: mv.open(modelData) }
@@ -191,7 +200,8 @@ Item {
             }
             PrimaryButton {
                 Layout.margins: 14
-                text: qsTr("＋ New note")
+                text: qsTr("New note")
+                icon: "plus"
                 quiet: true
                 onClicked: { mv.path = ""; editor.text = "# \n"; newName.text = "notes/"; mv.editing = true; newName.forceActiveFocus() }
             }
@@ -204,7 +214,7 @@ Item {
             Layout.leftMargin: 6
             visible: mv.path !== "" || mv.editing
             spacing: 4
-            IconButton { glyph: "‹"; tip: qsTr("All memory files"); onClicked: { mv.editing = false; mv.path = ""; mv.error = "" } }
+            IconButton { icon: "arrow-left"; tip: qsTr("All memory files"); onClicked: { mv.editing = false; mv.path = ""; mv.error = "" } }
             Text {
                 textFormat: Text.PlainText
                 visible: mv.path !== ""
@@ -230,7 +240,7 @@ Item {
                 onConfirmed: mv.remove()
             }
             IconButton {
-                glyph: mv.saving ? "…" : mv.editing ? "✓" : "✎"
+                icon: mv.saving ? "loader" : mv.editing ? "check" : "pencil"
                 tip: mv.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
                 active: mv.editing
                 onClicked: mv.editing ? mv.save() : (editor.text = mv.content, mv.editing = true, editor.forceActiveFocus())
@@ -283,5 +293,5 @@ Item {
             }
         }
     }
-    Shortcut { sequence: "Ctrl+S"; enabled: mv.visible && mv.editing; onActivated: mv.save() }
+    Shortcut { sequence: "Ctrl+S"; enabled: mv.visible && mv.editing && !(mv.Window.window && mv.Window.window.automationsOpen); onActivated: mv.save() }
 }

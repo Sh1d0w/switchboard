@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,30 +59,52 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 				}
 			}
 		}
-		if evs, err := e.st.RecentEvents(h.ID, []string{"tool_call", "assistant_text", "report"}, 3); err == nil && len(evs) > 0 {
+		if latest := e.latestSteps(h.ID, 3); len(latest) > 0 {
 			b.WriteString("Latest:\n")
-			for _, ev := range evs {
-				var p map[string]any
-				_ = json.Unmarshal(ev.Payload, &p)
-				what := ""
-				switch ev.Type {
-				case "tool_call":
-					what, _ = p["title"].(string)
-					what = "ran: " + what
-				case "assistant_text":
-					what, _ = p["text"].(string)
-					what = "said: " + what
-				case "report":
-					what, _ = p["result"].(string)
-					what = "reported: " + what
-				}
-				fmt.Fprintf(&b, "  (%s ago) %s\n", since(ev.TS), clip(strings.Join(strings.Fields(what), " "), 200))
-			}
+			b.WriteString(strings.Join(latest, ""))
 		}
 		b.WriteString("\n")
 	}
 	b.WriteString("To tell a helper something, or ask it, use switchboard_send_message: it reaches it after its current step, even mid-task.")
 	return b.String(), nil
+}
+
+// latestSteps is a helper's last n steps, oldest first: the commands it ran, what it said,
+// and its report. A report is the agent_message (kind "report") the report tool sends on the
+// helper's own chat as well as its parent's; messages the helper received are left out.
+func (e *Engine) latestSteps(id string, n int) []string {
+	evs, err := e.st.RecentEvents(id, []string{"tool_call", "assistant_text"}, n)
+	if err != nil {
+		return nil
+	}
+	// its report: among its last few messages (most it received; a helper reports once)
+	if msgs, err := e.st.RecentEvents(id, []string{"agent_message"}, 10); err == nil {
+		evs = append(evs, msgs...)
+		sort.Slice(evs, func(i, j int) bool { return evs[i].ID < evs[j].ID })
+	}
+	var out []string
+	for _, ev := range evs {
+		var p map[string]any
+		_ = json.Unmarshal(ev.Payload, &p)
+		str := func(k string) string { v, _ := p[k].(string); return v }
+		what := ""
+		switch ev.Type {
+		case "tool_call":
+			what = "ran: " + str("title")
+		case "assistant_text":
+			what = "said: " + str("text")
+		case "agent_message":
+			if str("kind") != "report" || str("from") != id {
+				continue
+			}
+			what = "reported: " + str("text")
+		}
+		out = append(out, fmt.Sprintf("  (%s ago) %s\n", since(ev.TS), clip(strings.Join(strings.Fields(what), " "), 200)))
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
 }
 
 func since(ms int64) string {

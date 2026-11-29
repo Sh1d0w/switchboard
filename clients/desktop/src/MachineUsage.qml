@@ -1,0 +1,266 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// A machine's live usage (Settings → Machines, the activity button): CPU, memory, its disks and Docker, with
+// facts about the host. It asks again a couple of seconds after each answer while open.
+Sheet {
+    id: dlg
+    parent: Overlay.overlay // over Settings, not inside the pane that opens it
+    width: Math.min(600, (parent ? parent.width : 800) - 60)
+    property var machine: null
+    property var usage: null    // the last good reading
+    property string err: ""
+    property int gen: 0         // answers to an earlier opening are dropped
+    readonly property bool live: usage !== null && err === ""
+    readonly property var u: usage || ({ cpu: { load: [] }, memory: {}, disks: [{ roles: ["system"] }] })
+    Behavior on height { enabled: dlg.visible; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+
+    title: machine ? machine.name : ""
+    // (what the machine said when it connected, until it answers: the line stays put)
+    subtitle: usage ? [usage.hostname, usage.os, qsTr("up %1").arg(dlg.uptime(usage.uptime_s))].filter(s => s).join("  ·  ")
+                    : machine && machine.info && machine.info.hostname ? machine.info.hostname : machine && machine.id === "local" ? qsTr("The server itself") : " "
+
+    function show(m) {
+        machine = m; usage = null; err = ""
+        gen++
+        open()
+        fetch()
+    }
+    function fetch() {
+        const g = gen
+        backend.request("GET", "/machines/" + encodeURIComponent(machine.id) + "/usage", null, (e, r) => {
+            if (g !== dlg.gen) return
+            if (e) dlg.err = e.charAt(0).toUpperCase() + e.slice(1) + (e.endsWith(".") ? "" : ".")
+            else { dlg.usage = r; dlg.err = "" }
+            if (dlg.visible) tick.restart()
+        })
+    }
+    onClosed: { gen++; tick.stop() }
+    Timer { id: tick; interval: 2500; onTriggered: if (dlg.visible) dlg.fetch() }
+
+    // ---- human units ----
+    function bytes(n) {
+        n = Number(n || 0)
+        const units = ["B", "KB", "MB", "GB", "TB", "PB"]
+        let i = 0
+        while (n >= 1024 && i < units.length - 1) { n /= 1024; i++ }
+        return n.toLocaleString(Qt.locale(), 'f', i === 0 || n >= 10 ? 0 : 1) + " " + units[i]
+    }
+    function uptime(s) {
+        const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60)
+        if (d > 0) return (d === 1 ? qsTr("1 day") : qsTr("%1 days").arg(d)) + (h > 0 ? " " + qsTr("%1 h").arg(h) : "")
+        if (h > 0) return qsTr("%1 h %2 min").arg(h).arg(m)
+        return qsTr("%1 min").arg(m)
+    }
+    function roleName(r) {
+        return r === "system" ? qsTr("System") : r === "docker" ? qsTr("Docker") : r === "data" ? qsTr("Switchboard data") : r
+    }
+    function dockerTiles(d) { // [number, what it counts]; sizes only when Docker reported them
+        const t = [[String(d.chats), qsTr("chats running")], [String(d.containers), qsTr("containers running")],
+                   [String(d.images), d.images_bytes ? qsTr("images, %1").arg(bytes(d.images_bytes)) : qsTr("images")]]
+        if (d.cache_bytes) t.push([bytes(d.cache_bytes), qsTr("build cache")])
+        return t
+    }
+    function fixed(x, d) { return Number(x || 0).toLocaleString(Qt.locale(), 'f', d) }
+
+    // ---- nothing read yet, and it failed ----
+    Rectangle {
+        visible: dlg.err !== "" && dlg.usage === null
+        Layout.fillWidth: true
+        implicitHeight: errCol.implicitHeight + 28
+        radius: Math.max(Ui.radius, 10)
+        color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
+        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
+        ColumnLayout {
+            id: errCol
+            x: 16; y: 14
+            width: parent.width - 32
+            spacing: 4
+            Text { textFormat: Text.PlainText; text: qsTr("Can't read this machine"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.err; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("Trying again every few seconds while this is open."); color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+        }
+    }
+
+    // ---- the readings (shown at once, filling in when the first answer comes) ----
+    GridLayout {
+        visible: !(dlg.err !== "" && dlg.usage === null)
+        Layout.fillWidth: true
+        columns: dlg.width > 480 ? 2 : 1
+        columnSpacing: 12
+        rowSpacing: 12
+        Rectangle { // CPU
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredWidth: 1
+            implicitHeight: cpuCol.implicitHeight + 28
+            radius: Math.max(Ui.radius, 10)
+            color: Ui.surface
+            border.color: Ui.line
+            ColumnLayout {
+                id: cpuCol
+                x: 14; y: 14
+                width: parent.width - 28
+                spacing: 6
+                UsageMeter {
+                    Layout.fillWidth: true
+                    large: true
+                    label: qsTr("CPU")
+                    highText: qsTr("busy")
+                    fullText: qsTr("very busy")
+                    known: dlg.usage !== null
+                    value: (dlg.u.cpu.percent || 0) / 100
+                    detail: dlg.u.cpu.cores === 1 ? qsTr("1 core") : qsTr("%1 cores").arg(dlg.u.cpu.cores || 0)
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: dlg.usage ? qsTr("Load %1  %2  %3").arg(dlg.fixed(dlg.u.cpu.load[0], 2)).arg(dlg.fixed(dlg.u.cpu.load[1], 2)).arg(dlg.fixed(dlg.u.cpu.load[2], 2)) : " "
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono
+                    HoverHandler { id: loadHover }
+                    ToolTip.visible: loadHover.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("Processes waiting for a CPU, on average over the last 1, 5 and 15 minutes. Above the number of cores, work queues up.")
+                }
+            }
+        }
+        Rectangle { // memory and swap
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredWidth: 1
+            implicitHeight: memCol.implicitHeight + 28
+            radius: Math.max(Ui.radius, 10)
+            color: Ui.surface
+            border.color: Ui.line
+            ColumnLayout {
+                id: memCol
+                x: 14; y: 14
+                width: parent.width - 28
+                spacing: 10
+                UsageMeter {
+                    Layout.fillWidth: true
+                    large: true
+                    label: qsTr("Memory")
+                    known: dlg.usage !== null
+                    value: dlg.u.memory.total ? dlg.u.memory.used / dlg.u.memory.total : 0
+                    detail: qsTr("%1 of %2  ·  %3 available").arg(dlg.bytes(dlg.u.memory.used)).arg(dlg.bytes(dlg.u.memory.total)).arg(dlg.bytes(dlg.u.memory.available))
+                }
+                UsageMeter {
+                    Layout.fillWidth: true
+                    visible: !dlg.usage || dlg.u.memory.swap_total > 0
+                    label: qsTr("Swap")
+                    known: dlg.usage !== null
+                    value: dlg.u.memory.swap_total ? dlg.u.memory.swap_used / dlg.u.memory.swap_total : 0
+                    detail: qsTr("%1 of %2").arg(dlg.bytes(dlg.u.memory.swap_used)).arg(dlg.bytes(dlg.u.memory.swap_total))
+                }
+            }
+        }
+    }
+
+    // ---- disks ----
+    FieldLabel { visible: !(dlg.err !== "" && dlg.usage === null); text: qsTr("Disks") }
+    Rectangle {
+        visible: !(dlg.err !== "" && dlg.usage === null)
+        Layout.fillWidth: true
+        implicitHeight: diskCol.implicitHeight + 28
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        ColumnLayout {
+            id: diskCol
+            x: 14; y: 14
+            width: parent.width - 28
+            spacing: 14
+            Repeater {
+                model: (dlg.u.disks || []).length // a count: the meters stay, and ease to each reading
+                UsageMeter {
+                    required property int index
+                    readonly property var modelData: dlg.u.disks[index] || {}
+                    Layout.fillWidth: true
+                    label: (modelData.roles || []).map(r => dlg.roleName(r)).join(", ")
+                    sublabel: modelData.mount ? modelData.mount + (modelData.fs ? "  " + modelData.fs : "") : ""
+                    highText: qsTr("filling up")
+                    fullText: qsTr("nearly full")
+                    known: dlg.usage !== null
+                    value: (modelData.percent || 0) / 100
+                    detail: qsTr("%1 free of %2").arg(dlg.bytes(modelData.free)).arg(dlg.bytes(modelData.total))
+                }
+            }
+        }
+    }
+
+    // ---- Docker ----
+    FieldLabel { visible: dlg.usage !== null && !!dlg.usage.docker; text: qsTr("Docker") }
+    RowLayout {
+        visible: dlg.usage !== null && !!dlg.usage.docker
+        Layout.fillWidth: true
+        spacing: 10
+        Repeater {
+            model: dlg.usage && dlg.usage.docker ? dlg.dockerTiles(dlg.usage.docker) : []
+            Rectangle {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                implicitHeight: tileCol.implicitHeight + 22
+                radius: Math.max(Ui.radius, 10)
+                color: Ui.surface
+                border.color: Ui.line
+                Column {
+                    id: tileCol
+                    x: 12; y: 11
+                    width: parent.width - 24
+                    spacing: 2
+                    Text { textFormat: Text.PlainText; text: modelData[0]; color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold; font.family: Ui.mono }
+                    Text { textFormat: Text.PlainText; width: parent.width; text: modelData[1]; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight }
+                }
+            }
+        }
+    }
+
+    // ---- the host ----
+    FieldLabel { visible: dlg.usage !== null; text: qsTr("Host") }
+    ColumnLayout {
+        visible: dlg.usage !== null
+        Layout.fillWidth: true
+        Layout.bottomMargin: 8
+        spacing: 5
+        Repeater {
+            model: dlg.usage ? [
+                [qsTr("Hostname"), dlg.usage.hostname],
+                [qsTr("System"), dlg.usage.os],
+                [qsTr("Kernel"), dlg.usage.kernel + (dlg.usage.arch ? "  (" + dlg.usage.arch + ")" : "")],
+                [qsTr("Up for"), dlg.uptime(dlg.usage.uptime_s)],
+                [qsTr("Docker data"), dlg.usage.docker ? dlg.usage.docker.root : ""],
+                [qsTr("Switchboard"), dlg.machine && dlg.machine.info ? dlg.machine.info.build || "" : ""]
+            ].filter(f => f[1]) : []
+            RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                spacing: 16
+                Text { textFormat: Text.PlainText; Layout.preferredWidth: 110; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData[1]; color: Ui.text; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
+            }
+        }
+    }
+
+    // ---- footer: live, and close ----
+    footer: [
+        Item { implicitWidth: 6 },
+        StatusLamp {
+            status: dlg.live ? "running" : dlg.err !== "" ? "error" : "idle"
+        },
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            text: dlg.live ? qsTr("Live, every few seconds")
+                : dlg.err !== "" && dlg.usage !== null ? qsTr("Couldn't refresh: %1").arg(dlg.err)
+                : dlg.err !== "" ? qsTr("Not answering")
+                : qsTr("Reading…")
+            color: dlg.err !== "" && dlg.usage !== null ? Ui.warn : Ui.muted
+            font.pixelSize: Ui.fontSmall + 1
+            elide: Text.ElideRight
+        },
+        PrimaryButton { quiet: true; text: qsTr("Close"); onClicked: dlg.close() }
+    ]
+}

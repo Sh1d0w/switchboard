@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { ctl } from "./ctl.ts";
-import { publishBranches } from "./git.ts";
+import { ctl, saveFiles } from "./ctl.ts";
+import { publishBranches, uncommitted, workspaceChanges } from "./git.ts";
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -42,8 +42,22 @@ async function handle(msg: any) {
       case "tools/call": {
         const name: string = params?.name;
         const args: Record<string, unknown> = { ...(params?.arguments ?? {}) };
-        // Helpers start from, and pushes/PRs carry, our latest commits.
-        if (name === "spawn_agent" || name === "push_branch" || name === "open_pull_request") await publishBranches();
+        // Helpers start from, pushes/PRs carry, a report points to and marking done checks, our latest commits.
+        const refuse = (text: string) => reply(id, { content: [{ type: "text", text: `Error: ${text}` }], isError: true });
+        if (name === "report") {
+          // what's merged is what's committed: work left uncommitted would be lost
+          const dirty = await uncommitted();
+          if (dirty.length)
+            return refuse(
+              `uncommitted changes in ${dirty.join(", ")}. Commit them (your branch is what gets merged), or delete or ignore files that shouldn't be kept, then report.`,
+            );
+        }
+        if (["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
+          const problems = await publishBranches();
+          // (a helper started now just doesn't see the unpublished commits)
+          if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
+        }
+        if (name === "advise") args.workspace = await workspaceChanges().catch((e) => `(couldn't read: ${e?.message ?? e})`);
         if (name === "attach") {
           try {
             args.data_b64 = readAttachment(String(args.path ?? ""));
@@ -52,7 +66,8 @@ async function handle(msg: any) {
           }
         }
         const r = await ctl("POST", "/tool", { name, args });
-        const text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
+        let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
+        if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over
         return reply(id, { content: [{ type: "text", text }], isError: r.status !== 200 || !!r.json?.is_error });
       }
       default:

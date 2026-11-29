@@ -2,7 +2,14 @@
 
 A walk through everything the app does, in the order you'd use it. Each step says what you
 should see. Automated coverage: `go test ./...`, `clients/desktop/bin/test`, and
-`scripts/smoke.sh` (26 checks against a real model, including real pushes).
+`scripts/smoke.sh` (32 checks against a real model, including real pushes; 36 with
+`SMOKE_MACHINE=1`, which adds a second machine).
+
+Transcript performance: save a long chat's history (`curl -s <server>/api/v1/threads/<id>/events > chat.json`)
+and run `SB_BENCH_HISTORY=$PWD/chat.json QT_QPA_PLATFORM=offscreen clients/desktop/build/tests/switchboard_tests chatPaneBenchmark`
+after `clients/desktop/bin/test` has built it. It prints the model load, the first frame of opening the chat, and per-frame
+times scrolling it through (300 px a frame), in the tidy and the details view. It runs with software rendering, so read it
+for comparisons, not absolute times.
 
 ## 0. Start
 
@@ -28,7 +35,18 @@ make app        # the desktop app
    the real vendor APIs yet (no keys were available while building): tested against stub
    servers that check the key header, that container credentials are dropped and that only
    inference and model-list paths are forwarded.*
-4. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
+4. **OpenRouter**: pick the card, **Connect with OpenRouter**. The browser opens
+   openrouter.ai; sign in and approve (set a credit limit there if you like). The card shows
+   “Waiting for you in the browser…” with **Cancel**, then “Connected · key …, $… used”, and
+   the model chooser opens: search (“claude 5”), filter (Agent-ready, Vision, Reasoning,
+   Free, Chosen), sort (Name, Price, Context, Newest), tick models, **Save**. Models without
+   tool calling, batch-only and image-only ones are greyed out with the reason and can't be
+   ticked. **Paste a key instead** takes a key from openrouter.ai/settings/keys (a wrong one
+   is refused). The provider card's **Choose models** reopens the chooser. Usage shows the
+   cost OpenRouter charged for each request. *Not verified against a real OpenRouter account
+   (the flow was run against a stand-in: `SB_OPENROUTER_API=http://127.0.0.1:<port>/api/v1`
+   on the daemon).*
+5. **$** next to a model sets its prices (USD per million tokens). **Usage** shows tokens per
    project and model for today / 7 / 30 days, with costs for priced models.
 
 ## 2. Git connections (Settings → Git connections)
@@ -84,6 +102,43 @@ from the GitLab list.
   Self-hosted provider (`http://localhost:8001/v1`), then Settings → Models → Memory search →
   pick it → **Use**. Memory is embedded in the background ("N of M passages embedded").
 
+## 4c. Skills
+
+- **Run one:** in the composer type `/`: the project's skills open above it (filter by typing,
+  ↑/↓, Tab or Enter to complete, Esc to close). Send `/bootstrap` in a project with a
+  repository: the message shows a **skill /bootstrap** chip and the agent writes the bootstrap
+  script (one bash block, a list of what it installs, what it verified, and an artifact).
+  Paste it into Project settings → Bootstrap script (or press **Ask the agent** there) and
+  Rebuild. `/unknown text` is sent as an ordinary message.
+- **Found by the agent:** ask in your own words ("write the script that installs the toolchain
+  into the image"): the transcript shows a `switchboard_skill` call before the work.
+- **Skills panel** (Ctrl+Shift+K): built-in skills are read-only, **Copy to project** makes an
+  editable copy that replaces the built-in one (marked on both); create, edit, delete your own.
+- **An agent saving a skill:** ask "save this as a skill called lint": an approval card shows the
+  whole skill; nothing is saved until you press **Save skill**.
+
+## 4d. Code review on the diff
+
+Open a chat that committed something (a helper is the usual case) and open **Changes**.
+
+1. Hover a line: a blue comment button appears next to its number. Click it, or press on a
+   line number and drag over several, to open a comment box under the last line. With the
+   diff focused, the keys work too: Up/Down move a line cursor, Shift+Up/Down select lines,
+   Enter or C comments, N/P jump between comments, Esc clears.
+2. Write (Markdown; the eye icon previews it). **Ctrl+Enter** adds it to your review,
+   **Ctrl+Shift+Enter** sends just this comment now, **Esc** cancels (twice when it has text).
+3. Drafts show as amber threads and gather in a bar at the bottom: "2 comments in your review",
+   an optional overall message, **Send review** (Ctrl+Enter in the message) and **Discard**.
+   They're kept on the server: close the panel or switch chats and they're still there.
+4. After sending, the chat shows a **Code review** card; its file:line chips open Changes at
+   that line. The agent amends, commits and answers each comment: the reply shows in the
+   thread and as a "Replied on" row in the chat. Resolved threads fold to one line.
+5. On a thread: **Reply** (goes to the agent, which answers there), **Resolve** / **Reopen**.
+   When the agent changes the commented lines, the comment moves with its code, or lands in
+   **Outdated comments** at the end of the file, with the code it was about.
+6. In a helper's chat, the coordinator hears one line ("the user sent 2 review comments to your
+   helper … on greet.py"), not the code.
+
 ## 5. Helpers in parallel
 
 Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,
@@ -96,17 +151,31 @@ merge their branches, run the tests.”*
   the archive / restore button; a new message to an archived helper brings it back.
 - Click a helper to open its chat (breadcrumb back at the top). Each has its own container
   and branch.
-- Their reports arrive in the main chat; the agent merges and reports back.
+- Their reports arrive in the main chat, which has no checkout of its own: it gives the merge
+  and the test run to another helper (`sb/<id>` branches named in its task) and reports back.
+  Once you're happy with the result, it accepts it: the project's base (`sb/main`) moves
+  to it, and the next helpers build on it.
 - **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
+- **A helper on another model**: with two or more models set up, ask *“Have a reviewer on
+  Opus 5.5 check it”* (any name from Settings works: “fable 5.2”, “inkling mini”). The helper
+  card reads “Helper · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
+  helpers run on the model of the chat that started them. A name that fits several models
+  (“opus” with two Opus models) or none makes the agent pick from the list it gets back.
+  `sbctl models --resolve "opus 5.5"` shows what a name resolves to.
 
 ## 6. Push and pull requests
 
-1. Type *“Push your branch and open a PR.”* The composer offers **Allow: push / open PR/MR**
+1. In a plain chat or a helper's chat (each has its own branch), type *“Push your branch and
+   open a PR.”* The composer offers **Allow: push / open PR/MR**
    chips — click them to give that permission with this message (words alone never grant).
 2. Expect a “Pushed sb/… to …” card and an “Opened pull request #N” card with links.
 3. Without the chips, ask again: an **approval card** appears in the chat (and under **Needs you** at the bottom of the sidebar,
    Ctrl+I) showing the exact commit; **Approve** publishes exactly that commit.
 4. Anything but the chat's own branch always asks first.
+5. In the project's main chat, a helper does the push or PR on its branch. The chips on your
+   message pass to the helpers the main chat starts or messages for it, so the push happens
+   without asking; without them, the approval card appears in the main chat's tree and the
+   main chat hears the result too.
 
 ## 7. Model switching
 
@@ -133,6 +202,16 @@ the task on B (verified with a stand-in provider that always answers 429).
 
 Ask the agent to create an image or video in the repo and attach it with its attach tool.
 Images show inline (click for full size); videos play in place.
+
+The other way: drag files onto the chat (it dims under a dashed "Drop to attach"), press the
+paperclip in the composer, or paste an image or copied files with Ctrl+V. They line up above the
+text as thumbnails and file cards, upload at once (a ring or bar shows progress) and show a
+remove button on hover. Files over 20 MB, folders and empty files show in red and must be removed to send;
+Enter while uploads run sends when they finish. Send with or without text: the message shows
+its images as a grid (click for full size) and files as cards (click to open or save), also
+after a restart. The agent finds them in `/work/.attachments/<id>/<name>` (outside the
+repositories) and, on a model with vision, sees the images too. Messages that arrive
+mid-turn or while it waits carry their files the same way.
 
 ## 7b. Ask mode
 
@@ -202,6 +281,28 @@ an answered card keeps your choice highlighted.
 3. Project settings → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
    and `docker images switchboard/p-<id>` are gone.
 
+## 8e. Backups and restore
+
+Use any S3-compatible storage: a bucket on R2 or B2, or MinIO on another machine.
+[`disaster-recovery.md`](disaster-recovery.md) has the details.
+
+1. Settings → **Backups** says "Backups are off". Nothing is uploaded yet.
+2. **Set up backups** → fill in the storage → **Test connection** (expect "Connected") →
+   **Continue**. A key `sbk1-…` appears once: copy it, tick **I've saved the key**, then
+   **Turn on backups**. Within a minute, "Last backup just now" appears, and the backup is
+   listed under Stored backups. Press **Verify** on it: expect "all N files check out".
+3. **Change** the destination without the key: refused. With the key: saved, and every
+   connected app shows "Backups now go to …".
+4. Restore on a fresh data directory, as if the server were lost: stop the daemon, then run
+   `switchboardd restore -data /tmp/sb-restored` with the `SB_BACKUP_*` variables set. Start
+   a daemon on it with its own runtime directory, so it never shares chat sockets with
+   another server: `switchboardd -data /tmp/sb-restored -addr 127.0.0.1:7790 -run /tmp/sbr`. The
+   projects, chats, memory and artifacts are there, and chats are stopped. A message starts
+   a chat again from its branch.
+5. App restore: with an empty config (`XDG_CONFIG_HOME=$(mktemp -d)`), the first screen →
+   **Restore from a backup** → this computer or a new server → storage and key → pick →
+   watch it download, check and restart. The app then opens on the restored server.
+
 ## 9. Things that should never happen
 
 - Agents can't see your Git tokens or API keys (`docker exec` into a chat container and
@@ -213,4 +314,6 @@ an answered card keeps your choice highlighted.
 
 `./bin/sbctl help` — everything above from the terminal: `provider add`, `models --test`,
 `project create --repo name=url --bootstrap-file f`, `chat new <project> --orchestrator --wait
-"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`.
+"task"`, `send <chat> --allow push,pr "push it"`, `inbox`, `approve`/`deny`, `chats`, `watch`,
+`skills <project> [name]`, `skill save <project> <name> <file.md>`, `skill rm <project> <name>`
+(`send <chat> "/bootstrap"` runs a skill from the terminal too).

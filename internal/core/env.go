@@ -3,9 +3,9 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -34,27 +34,32 @@ func git(dir string, args ...string) (string, error) { return gitEnv(dir, nil, a
 
 // gitEnv runs git non-interactively: the daemon has no terminal, so SSH must neither prompt
 // for passphrases (BatchMode) nor for unknown host keys (accept-new: trust on first use,
-// still refusing a key that changed). extra adds environment, e.g. per-command credentials
-// passed as GIT_CONFIG_* so tokens never appear in process arguments.
+// still refusing a key that changed). extra adds environment.
 func gitEnv(dir string, extra []string, args ...string) (string, error) {
 	return gitEnvCtx(context.Background(), dir, extra, args...)
 }
 
 // gitEnvCtx is gitEnv bounded by ctx as well as an overall 10 minutes (a hung remote must
-// not hold locks forever).
+// not hold locks forever). It is for git on the server's own repositories: git that reaches
+// a project's repository URL runs through remoteGit (repopolicy.go) instead.
 func gitEnvCtx(ctx context.Context, dir string, extra []string, args ...string) (string, error) {
+	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=")
+	if ssh := sshCommand(); ssh != "" {
+		env = append(env, "GIT_SSH_COMMAND="+ssh)
+	}
+	return runGit(ctx, dir, append(env, extra...), args...)
+}
+
+// runGit runs git with exactly env (plus Switchboard as author and committer), bounded by
+// ctx and 10 minutes.
+func runGit(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "GIT_ASKPASS=",
-		"GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
+	cmd.Env = append(env, "GIT_AUTHOR_NAME=Switchboard", "GIT_AUTHOR_EMAIL=switchboard@localhost",
 		"GIT_COMMITTER_NAME=Switchboard", "GIT_COMMITTER_EMAIL=switchboard@localhost")
-	if ssh := sshCommand(); ssh != "" {
-		cmd.Env = append(cmd.Env, "GIT_SSH_COMMAND="+ssh)
-	}
-	cmd.Env = append(cmd.Env, extra...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
@@ -103,10 +108,16 @@ var generatedTag = regexp.MustCompile(`^[0-9a-f]{12}$`)
 // pruneImages removes the older images Switchboard built for one repository (a project's
 // previous bootstraps, previous base images), keeping keep. Only tags Switchboard generates
 // are touched, and an image a container still uses stays (docker refuses to remove it).
-func pruneImages(repo, keep string) {
+// With an owner, only images labelled as that host's go: another control plane on this
+// Docker has the same project ids (a project image's tag isn't unique to a server).
+func pruneImages(repo, keep, owner string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := docker(ctx, "images", "--filter", "reference="+repo+":*", "--format", "{{.Repository}}:{{.Tag}}")
+	args := []string{"images", "--filter", "reference=" + repo + ":*", "--format", "{{.Repository}}:{{.Tag}}"}
+	if owner != "" {
+		args = append(args, "--filter", "label=switchboard.host="+owner)
+	}
+	out, err := docker(ctx, args...)
 	if err != nil {
 		return
 	}
@@ -184,6 +195,7 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
 		return "", err
 	}
+	e.markWarm(store.LocalMachine, p)
 	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
 		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
 		_ = e.st.UpdateProject(p)
@@ -230,12 +242,13 @@ func tail(s string, n int) string {
 //
 // Each project repo has a bare mirror at projects/<id>/repos/<name>.git, mounted into
 // containers at /sb/repos/<name>.git and used as `origin`. The host only ever creates a
-// mirror (cloning the user's URL with the user's own credentials, before any agent can
-// touch it). Everything else — cloning into /work/<name>, checking out sb/<chat-id>,
+// mirror (from the host-only upstream copy of the user's URL, cloned under the repository
+// policy, before any agent can touch it). Everything else — cloning into /work/<name>, checking out sb/<chat-id>,
 // publishing the branch — runs inside the chat's container, because the mirrors and
 // workspaces are agent-writable and host git there would run agent-planted hooks/config.
 
-var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+// (never starting with a dot: /work/.opencode, .claude, .agents… are read as configuration)
+var repoNameRe = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
 // ProjectRepos returns the project's repos, or one implicit repo named after the project.
 func ProjectRepos(p *store.Project) []store.Repo {
@@ -246,7 +259,8 @@ func ProjectRepos(p *store.Project) []store.Repo {
 }
 
 // ValidateRepos checks names are unique and path-safe, and that URLs carry no credentials
-// (those belong in a connection; a URL is stored and shown in places).
+// (those belong in a connection; a URL is stored and shown in places). What a URL may name
+// is the repository policy's (CheckNewRepos, repopolicy.go).
 func ValidateRepos(repos []store.Repo) error {
 	seen := map[string]bool{}
 	for _, r := range repos {
@@ -256,7 +270,10 @@ func ValidateRepos(repos []store.Repo) error {
 			}
 		}
 		if !repoNameRe.MatchString(r.Name) || r.Name == "." || r.Name == ".." {
-			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only)", r.Name)
+			return fmt.Errorf("invalid repo name %q (letters, digits, . _ - only, not starting with a dot)", r.Name)
+		}
+		if "/work/"+r.Name == AttachmentsDir {
+			return fmt.Errorf("the repo name %q is reserved (the user's attachments go there)", r.Name)
 		}
 		if seen[r.Name] {
 			return fmt.Errorf("duplicate repo name %q", r.Name)
@@ -264,46 +281,6 @@ func ValidateRepos(repos []store.Repo) error {
 		seen[r.Name] = true
 	}
 	return nil
-}
-
-// RemoteRepoURL: a repository on a Git host (https, http, ssh or user@host:path), not a
-// path on this computer (file://, /path, ../path), which the host would read with its own
-// access.
-func RemoteRepoURL(raw string) bool {
-	if strings.Contains(raw, "://") { // a URL: only these schemes, and only if it parses cleanly
-		u, err := url.Parse(raw)
-		ok := strings.HasPrefix(raw, "https://") || strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "ssh://")
-		return ok && err == nil && u.Host != "" && !strings.ContainsAny(u.Host, "%[]")
-	}
-	host, path, ok := strings.Cut(raw, ":") // scp-like: [user@]host:path
-	// (not git's transport::address form, which can run commands)
-	return ok && host != "" && path != "" && !strings.HasPrefix(path, ":") && !strings.ContainsAny(host, "/\\ ") && !strings.HasPrefix(raw, "-")
-}
-
-// PublicRepoHost: a repository URL's host resolves to public addresses only (not this
-// computer, its networks or the tailnet, which the server would reach with its own access).
-func PublicRepoHost(ctx context.Context, raw string) bool {
-	host := ""
-	if u, err := url.Parse(raw); err == nil && strings.Contains(raw, "://") {
-		host = u.Hostname()
-	} else if h, _, ok := strings.Cut(raw, ":"); ok {
-		host = h[strings.LastIndex(h, "@")+1:]
-	}
-	if host == "" {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(addrs) == 0 {
-		return false
-	}
-	for _, a := range addrs {
-		if !publicAddr(a) {
-			return false
-		}
-	}
-	return true
 }
 
 func slug(s string) string {
@@ -340,13 +317,28 @@ func (e *Engine) mirrorPath(projectID, name string) string {
 // and renamed into place, and one that's been damaged (no HEAD) is moved aside, never
 // repaired in place (git there could run a planted hook).
 func (e *Engine) ensureMirrors(p *store.Project) error {
+	whole := func(m string) bool {
+		fi, err := os.Lstat(m)
+		hd, herr := os.Lstat(filepath.Join(m, "HEAD"))
+		return err == nil && herr == nil && fi.IsDir() && hd.Mode().IsRegular()
+	}
+	missing := false
+	for _, r := range ProjectRepos(p) {
+		missing = missing || !whole(e.mirrorPath(p.ID, r.Name))
+	}
+	if !missing {
+		return nil
+	}
+	l := e.lock("make-mirrors:" + p.ID) // a new project's first helpers start together
+	l.Lock()
+	defer l.Unlock()
 	if err := os.MkdirAll(e.reposDir(p.ID), 0o700); err != nil {
 		return err
 	}
 	for _, r := range ProjectRepos(p) {
 		m := e.mirrorPath(p.ID, r.Name)
-		if fi, err := os.Lstat(m); err == nil {
-			if hd, err := os.Lstat(filepath.Join(m, "HEAD")); err == nil && fi.IsDir() && hd.Mode().IsRegular() {
+		if _, err := os.Lstat(m); err == nil {
+			if whole(m) {
 				continue
 			}
 			aside := fmt.Sprintf("%s.damaged-%d", m, time.Now().Unix())
@@ -380,7 +372,11 @@ func (e *Engine) buildMirror(p *store.Project, r store.Repo, m string) error {
 	if r.URL != "" {
 		// The mirror starts as a local copy of the host-only upstream cache. --no-hardlinks:
 		// the mirror must not share files with it.
-		if err := e.ensureUpstream(context.Background(), p, r); err != nil {
+		l := e.lock("upstream:" + e.upstreamPath(p.ID, r.Name)) // (as refreshUpstream, which may clone it too)
+		l.Lock()
+		err := e.ensureUpstream(context.Background(), p, r)
+		l.Unlock()
+		if err != nil {
 			return err
 		}
 		if _, err := git(stage, "clone", "--bare", "--quiet", "--no-hardlinks", "--", e.upstreamPath(p.ID, r.Name), built); err != nil {
@@ -417,6 +413,8 @@ func seedRepo(stage, dst, name string) error {
 	return err
 }
 
+// parentBranch is the branch a helper starts from: its parent's latest committed work. A
+// lean parent has none: its helpers start from the project's base, sb/main (base.go).
 func (e *Engine) parentBranch(t *store.Thread) string {
 	if t.ParentID == "" {
 		return ""
@@ -424,6 +422,9 @@ func (e *Engine) parentBranch(t *store.Thread) string {
 	p, err := e.st.Thread(t.ParentID)
 	if err != nil {
 		return ""
+	}
+	if e.leanNow(p) || e.isTidy(t) { // (a memory tidy checks facts against the base)
+		return mainBranch
 	}
 	return p.Branch
 }
@@ -438,7 +439,7 @@ func (e *Engine) ensureMemory(projectID string) error {
 	if err := os.MkdirAll(filepath.Join(d, "notes"), 0o700); err != nil {
 		return err
 	}
-	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte("# Project memory\n\nStanding facts about this project. Agents keep this short and current.\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(d, "MEMORY.md"), []byte(memoryTemplate), 0o644)
 	if _, err := git(d, "init", "-q", "-b", "main"); err != nil {
 		return err
 	}
@@ -479,10 +480,96 @@ func (e *Engine) MemoryRead(projectID, rel string) (string, error) {
 	return string(b), err
 }
 
+// memoryTemplate starts a project's MEMORY.md with its two sections: rules (the user's
+// decisions, which every agent follows) and facts. The prompt explains them; no prose here,
+// so nothing generic turns up in memory search.
+const memoryTemplate = "# Project memory\n\n## Rules\n\n## Facts\n"
+
 func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) error {
 	l := e.lock("memory:" + projectID) // parallel helpers would collide on git's index.lock
 	l.Lock()
 	defer l.Unlock()
+	return e.memoryWriteLocked(projectID, threadID, rel, content, reason)
+}
+
+// MemoryEdit changes one memory file in place under the memory lock, so agents saving at
+// the same time never overwrite each other's entries: old (which must occur exactly once)
+// becomes new, or with old empty, new is appended as a line (creating the file).
+// It isn't checked (agents' edits go through AgentMemoryEdit); the user's answer to a
+// memory tidy's question about a rule is applied with it.
+func (e *Engine) MemoryEdit(projectID, threadID, rel, old, new, reason string) error {
+	return e.AgentMemoryEdit(projectID, threadID, rel, old, new, reason, true)
+}
+
+// AgentMemoryWrite is an agent's memory_write: unless force, it's refused when it adds a
+// near-duplicate of an entry (memdedup.go).
+func (e *Engine) AgentMemoryWrite(projectID, threadID, rel, content, reason string, force bool) error {
+	return e.agentMemoryChange(projectID, threadID, rel, reason, force, func(string) (string, error) { return content, nil })
+}
+
+// AgentMemoryEdit is an agent's memory_edit (see MemoryEdit), checked for duplicates
+// unless force.
+func (e *Engine) AgentMemoryEdit(projectID, threadID, rel, old, new, reason string, force bool) error {
+	return e.agentMemoryChange(projectID, threadID, rel, reason, force, func(cur string) (string, error) {
+		return applyMemoryEdit(rel, cur, old, new)
+	})
+}
+
+func (e *Engine) agentMemoryChange(projectID, threadID, rel, reason string, force bool, change func(cur string) (string, error)) error {
+	read := func() (string, bool, error) {
+		cur, err := e.MemoryRead(projectID, rel)
+		if errors.Is(err, store.ErrNotFound) {
+			return "", false, nil
+		}
+		return cur, err == nil, err
+	}
+	var tidy *tidyRun // a memory tidy: it keeps every rule, force or not
+	if threadID != "" {
+		tidy = e.tidyRunOf(threadID)
+	}
+	l := e.lock("memory:" + projectID)
+	l.Lock()
+	defer l.Unlock()
+	cur, existed, err := read()
+	if err != nil {
+		return err
+	}
+	next, err := change(cur)
+	if err != nil {
+		return err
+	}
+	if threadID != "" {
+		if err := e.checkMemoryWrite(tidy, projectID, threadID, rel, cur, next, existed, force); err != nil {
+			return err
+		}
+	}
+	return e.memoryWriteLocked(projectID, threadID, rel, next, reason)
+}
+
+// applyMemoryEdit is MemoryEdit's change to a file's text: old (exactly once) becomes new,
+// or with old empty, new is appended as a line.
+func applyMemoryEdit(rel, cur, old, new string) (string, error) {
+	switch n := strings.Count(cur, old); {
+	case old == "":
+		if cur != "" && !strings.HasSuffix(cur, "\n") {
+			cur += "\n"
+		}
+		return cur + strings.TrimRight(new, "\n") + "\n", nil
+	case n == 0:
+		return "", fmt.Errorf("the text to replace isn't in %s (read it again: it may have changed)", rel)
+	case n > 1:
+		return "", fmt.Errorf("the text to replace occurs %d times in %s: include more of the surrounding text", n, rel)
+	default:
+		i := strings.Index(cur, old)
+		end := i + len(old)
+		if new == "" && (i == 0 || cur[i-1] == '\n') && strings.HasPrefix(cur[end:], "\n") {
+			end++ // a whole line removed: its line break goes too
+		}
+		return cur[:i] + new + cur[end:], nil
+	}
+}
+
+func (e *Engine) memoryWriteLocked(projectID, threadID, rel, content, reason string) error {
 	if err := e.ensureMemory(projectID); err != nil {
 		return err
 	}
@@ -502,22 +589,41 @@ func (e *Engine) MemoryWrite(projectID, threadID, rel, content, reason string) e
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
 	}
-	author := "user"
-	if threadID != "" {
-		author = "agent " + threadID
-	}
 	if reason == "" {
 		reason = "update " + rel
 	}
-	if out, err := git(d, "commit", "-q", "-m", reason, "--author", author+" <"+strings.ReplaceAll(author, " ", "-")+"@switchboard.local>"); err != nil && !strings.Contains(out, "nothing to commit") {
+	if out, err := git(d, "commit", "-q", "-m", reason, "--author", memAuthor(threadID)); err != nil && !strings.Contains(out, "nothing to commit") {
 		return err
 	}
-	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": author}, false)
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": reason, "by": memBy(threadID)}, false)
+	e.memoryWritten(projectID, threadID)
 	return nil
+}
+
+// memBy is who changed memory, as events say it: "user" or "agent <chat id>".
+func memBy(threadID string) string {
+	if threadID == "" {
+		return "user"
+	}
+	return "agent " + threadID
+}
+
+// memAuthor is a memory commit's author (memoryTidyCommits finds an agent's by it).
+func memAuthor(threadID string) string {
+	if threadID == "" {
+		return "user <user@switchboard.local>"
+	}
+	return "agent " + threadID + " <agent-" + threadID + "@switchboard.local>"
 }
 
 // MemoryDelete removes a memory file (the user's editor); git keeps its history.
 func (e *Engine) MemoryDelete(projectID, rel string) error {
+	return e.memoryDelete(projectID, "", rel, "")
+}
+
+// memoryDelete removes a memory file for the user ("" threadID) or an agent (the memory
+// tidy, which removes notes nothing points to).
+func (e *Engine) memoryDelete(projectID, threadID, rel, reason string) error {
 	l := e.lock("memory:" + projectID)
 	l.Lock()
 	defer l.Unlock()
@@ -531,6 +637,17 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 	if p == filepath.Join(e.memoryDir(projectID), "MEMORY.md") {
 		return fmt.Errorf("MEMORY.md is the memory's index; edit it instead")
 	}
+	if threadID != "" { // an agent (the memory tidy) deletes only notes nothing relies on
+		base := ""
+		if r := e.tidyRunOf(threadID); r != nil {
+			base = r.Base
+		}
+		mem, _ := os.ReadFile(filepath.Join(e.memoryDir(projectID), indexFile))
+		if e.keptNote(projectID, threadID, base, rel) || slicesContains(ruleNotes(string(mem)), memRel(rel)) {
+			return fmt.Errorf("%s isn't deleted: MEMORY.md points to it, or you moved facts into it this run. "+
+				"Delete only notes nothing in memory points to", memRel(rel))
+		}
+	}
 	if err := os.Remove(p); err != nil {
 		if os.IsNotExist(err) {
 			return store.ErrNotFound
@@ -543,10 +660,15 @@ func (e *Engine) MemoryDelete(projectID, rel string) error {
 	if _, err := git(d, "add", "-A"); err != nil {
 		return err
 	}
-	if _, err := git(d, "commit", "-q", "-m", "delete "+rel, "--author", "user <user@switchboard.local>"); err != nil {
+	msg := "delete " + rel
+	if reason != "" {
+		msg += ": " + reason
+	}
+	if _, err := git(d, "commit", "-q", "-m", msg, "--author", memAuthor(threadID)); err != nil {
 		return err
 	}
-	e.Emit(projectID, "", "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": "user"}, false)
+	e.Emit(projectID, threadID, "memory_write", map[string]string{"path": rel, "reason": "deleted", "by": memBy(threadID)}, false)
+	e.memoryWritten(projectID, threadID)
 	return nil
 }
 

@@ -1,4 +1,4 @@
-QT += core gui network qml quick quickcontrols2 multimedia webenginequick
+QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg
 
 CONFIG += c++17 release
 # this build's version (the server it carries is the same one), in version.h: rewritten only
@@ -12,11 +12,18 @@ TEMPLATE = app
 
 HEADERS += \
     src/backend.h \
+    src/clipboard.h \
+    src/highlighter.h \
     src/hostsetup.h \
+    src/iconprovider.h \
+    src/loopbackauth.h \
     src/chatmodel.h \
+    src/diffmodel.h \
     src/markdown.h \
     src/netguard.h \
+    src/prefs.h \
     src/previewsandbox.h \
+    src/schedule.h \
     src/threadmodel.h \
     src/theme.h \
     src/translator.h
@@ -24,12 +31,18 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/backend.cpp \
+    src/highlighter.cpp \
     src/hostsetup.cpp \
+    src/iconprovider.cpp \
+    src/loopbackauth.cpp \
     src/chatmodel.cpp \
+    src/diffmodel.cpp \
     src/markdown.cpp \
+    src/prefs.cpp \
     src/previewsandbox.cpp \
+    src/schedule.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \
     src/translator.cpp
 
-RESOURCES += src/resources.qrc src/preview/preview.qrc
+RESOURCES += src/resources.qrc src/preview/preview.qrc src/icons/icons.qrc

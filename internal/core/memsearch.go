@@ -208,7 +208,7 @@ func (e *Engine) MemorySearch(ctx context.Context, projectID, q string, limit in
 func ftsQuery(q string) string {
 	var terms []string
 	seen := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' }) {
+	for _, w := range splitWords(q) {
 		if len([]rune(w)) < 2 || seen[w] || len(w) > 64 {
 			continue
 		}
@@ -222,6 +222,12 @@ func ftsQuery(q string) string {
 		terms[len(terms)-1] += "*"
 	}
 	return strings.Join(terms, " OR ")
+}
+
+// splitWords is how memory text splits into words (lower case; letters, digits and _),
+// for the keyword search and the duplicate check (memdedup.go).
+func splitWords(s string) []string {
+	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' })
 }
 
 // fuse merges rankings with Reciprocal Rank Fusion (k = 60).
@@ -337,7 +343,7 @@ func documentText(model string, c store.MemoryChunk) string {
 func (e *Engine) kickEmbedding() {
 	e.embedOnce.Do(func() {
 		e.embedKick = make(chan struct{}, 1)
-		go e.embedWorker()
+		e.goBG(e.embedWorker)
 	})
 	select {
 	case e.embedKick <- struct{}{}:
@@ -358,9 +364,11 @@ func (e *Engine) embedWorker() {
 		select {
 		case <-e.embedKick:
 		case <-retry.C:
+		case <-e.bgCtx.Done(): // closed
+			return
 		}
 		failed := false
-		for {
+		for e.bgCtx.Err() == nil {
 			m, pv := e.embeddingModel() // re-read: the model may change mid-pass
 			if m == nil {
 				break
@@ -418,7 +426,7 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 		for i, c := range cs {
 			texts[i] = documentText(m.Name, c)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(e.bgCtx, 2*time.Minute)
 		defer cancel()
 		vecs, err := embedTexts(ctx, pv, m.Name, texts)
 		if err != nil {

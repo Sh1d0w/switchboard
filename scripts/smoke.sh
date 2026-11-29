@@ -7,6 +7,8 @@
 #   SMOKE_MACHINE=1 scripts/smoke.sh  the same, with every chat on a second machine (a
 #                                     machine agent on this computer, own data and runtime)
 #
+#   SMOKE_PORT=7799 scripts/smoke.sh  another port for the isolated server (default 7788)
+#
 # Results are checked inside throwaway containers (never with host git/go in
 # agent-written directories).
 set -uo pipefail
@@ -15,7 +17,8 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 ENDPOINT="${1:-http://localhost:8000/v1}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sbsmoke.XXXXXX")"
 export XDG_DATA_HOME="$WORK/data"
-export SB_ADDR="http://127.0.0.1:7788"
+PORT="${SMOKE_PORT:-7788}"
+export SB_ADDR="http://127.0.0.1:$PORT"
 RUN="${XDG_RUNTIME_DIR:-/tmp}/sbsmoke-$$"
 SB="$ROOT/bin/sbctl"
 PASS=0 FAIL=0
@@ -52,9 +55,11 @@ inspect() {
 log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'); grep -qiE "$2" <<<"$out"; }
 
 ( cd "$ROOT" && go build -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
+# (after the build, which keeps Go's own cache: nothing below reads your config or cache)
+export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 # the daemon runs its built-in runner and base image (as an installed one does)
 start_daemon() {
-  "$ROOT/bin/switchboardd" -addr 127.0.0.1:7788 -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
+  "$ROOT/bin/switchboardd" -addr "127.0.0.1:$PORT" -run "$RUN" >>"$WORK/daemon.log" 2>&1 &
   DPID=$!
   for _ in $(seq 50); do curl -s "$SB_ADDR/api/v1/health" >/dev/null 2>&1 && break; sleep 0.2; done
 }
@@ -131,14 +136,16 @@ if [ "${SMOKE_MACHINE:-}" = 1 ]; then
 fi
 
 step "5. Orchestrator: two helpers in parallel, reports, merge, artifact, todos"
-timeout 1200 "$SB" chat new "$PROJ" --orchestrator --wait "The calc module is on branch sb/$C1. Fetch and merge origin/sb/$C1 into your branch first. Then use two helpers in parallel: one adds Mul, one adds Div (returns an error on divide by zero), each with table-driven tests. Wait for both reports, merge their branches, run go test, commit, and write a short plan artifact describing the work." >"$WORK/orch.log" 2>&1
+timeout 1200 "$SB" chat new "$PROJ" --orchestrator --wait "The calc module is on branch sb/$C1. Use two helpers in parallel, each first merging origin/sb/$C1 into its branch: one adds Mul, one adds Div (returns an error on divide by zero), each with table-driven tests. Wait for both reports, then have one more helper merge their two branches, run go test and commit. Write a short plan artifact describing the work." >"$WORK/orch.log" 2>&1
 O=$(head -1 "$WORK/orch.log")
 "$SB" chats "$PROJ" >"$WORK/tree.txt"
 HELPERS=$(grep -c "^  t" "$WORK/tree.txt" || true)
 [ "$HELPERS" -ge 2 ] && ok "orchestrator started $HELPERS helpers" || bad "helpers started" "$(cat "$WORK/tree.txt")"
 log_has "$O" "\[report\]|helper .* reported" && ok "helpers reported back to the orchestrator" || bad "helper reports"
-inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && git checkout -q sb/$O && grep -q 'func Mul' *.go && grep -q 'func Div' *.go && go test ./... 2>&1" >"$WORK/test2.log" 2>&1 \
-  && ok "merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
+# the orchestrator has no checkout: one of its helpers merged the others' work
+KIDS=$(awk -v o="$O" '$1==o{f=1;next} f&&/^  t/{print $1;next} f{exit}' "$WORK/tree.txt" | tr '\n' ' ')
+inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && for k in $KIDS; do git checkout -q sb/\$k 2>/dev/null && grep -q 'func Mul' *.go && grep -q 'func Div' *.go && go test ./... 2>&1 && exit 0; done; exit 1" >"$WORK/test2.log" 2>&1 \
+  && ok "a helper's merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
 "$SB" artifacts "$PROJ" | grep -q "ar_" && ok "plan artifact created" || bad "artifact created"
 if curl -s "$SB_ADDR/api/v1/threads/$O" | grep -q '"todos":\[{'; then ok "todo list recorded"
 else RESULTS+=("WARN  orchestrator did not write a todo list (model's choice)"); printf '\033[33m! orchestrator did not write a todo list (model choice; not a failure)\033[0m\n'; fi
@@ -185,8 +192,11 @@ step "9. Push to the real remote: with your message's permission, and with appro
 REMOTE="$WORK/remote.git"
 git init -q --bare -b main "$REMOTE" && SEED="$WORK/seed" && git clone -q "$REMOTE" "$SEED" 2>/dev/null
 echo "# pushdemo" >"$SEED/README.md" && git -C "$SEED" add -A && git -C "$SEED" -c user.name=t -c user.email=t@t commit -qm init && git -C "$SEED" push -q origin main
+# local repositories must live in a folder the repository policy allows
+curl -s -o /dev/null -X PUT -d "{\"local_folders\":[\"$WORK\"]}" "$SB_ADDR/api/v1/settings/repositories"
 PP=$("$SB" project create push-demo --repo "app=$REMOTE")
-timeout 400 "$SB" chat new "$PP" --orchestrator --wait "Create NOTES.md with one line 'hello from switchboard', commit it, and stop." >"$WORK/push0.log" 2>&1
+[ -n "$PP" ] && ok "local repository in an allowed folder accepted" || bad "project with a local repository"
+timeout 400 "$SB" chat new "$PP" --wait "Create NOTES.md with one line 'hello from switchboard', commit it, and stop." >"$WORK/push0.log" 2>&1
 MAIN=$(head -1 "$WORK/push0.log")
 timeout 300 "$SB" send "$MAIN" --wait --allow push "Push your branch now." >"$WORK/push1.log" 2>&1
 git -C "$REMOTE" rev-parse -q --verify "refs/heads/sb/$MAIN" >/dev/null && ok "pushed to the remote when the message allowed it" || bad "push with permission" "$(tail -3 "$WORK/push1.log")"

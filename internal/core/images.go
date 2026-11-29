@@ -21,7 +21,18 @@ type ImageBuilder struct {
 	ImagesDir string // the base image's build context (images/)
 	WorkDir   string // scratch space for project builds
 	SecretDir string // where build secrets are written for a build (tmpfs)
-	locks     sync.Map
+	// Owner is the host label project images are built with (switchboard.host), and the
+	// only owner whose old project images are pruned: another server on this Docker has
+	// the same project ids. nil: no label.
+	Owner func() string
+	locks sync.Map
+}
+
+func (b *ImageBuilder) owner() string {
+	if b.Owner == nil {
+		return ""
+	}
+	return b.Owner()
 }
 
 func (b *ImageBuilder) lock(key string) *sync.Mutex {
@@ -62,7 +73,7 @@ func (b *ImageBuilder) Base(ctx context.Context, logf func(string)) (tag, id str
 	if err != nil {
 		return "", "", fmt.Errorf("base image build failed: %v", err)
 	}
-	go pruneImages("switchboard/base", tag)
+	go pruneImages("switchboard/base", tag, "") // (the same for every server of this version)
 	return tag, imageID(ctx, tag), nil
 }
 
@@ -124,6 +135,9 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	}
 	var mounts []string
 	args := []string{"build", "--progress=plain", "--label", "switchboard=1", "--label", "switchboard.project=" + req.ProjectID, "-t", tag}
+	if b.owner() != "" {
+		args = append(args, "--label", "switchboard.host="+b.owner())
+	}
 	secDir := filepath.Join(b.SecretDir, req.ProjectID)
 	_ = os.RemoveAll(secDir)
 	if err := os.MkdirAll(secDir, 0o700); err != nil {
@@ -154,6 +168,8 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	if err != nil {
 		return ImageResult{}, fmt.Errorf("bootstrap build failed (see build log): %v", err)
 	}
-	go pruneImages("switchboard/p-"+req.ProjectID, tag)
+	if b.owner() != "" { // (a builder without an owner can't tell its images from another server's)
+		go pruneImages("switchboard/p-"+req.ProjectID, tag, b.owner())
+	}
 	return ImageResult{Tag: tag, Hash: hash, Took: time.Since(start)}, nil
 }

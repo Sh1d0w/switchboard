@@ -45,7 +45,8 @@ type Agent struct {
 	identity  string // the machine-id file all chat containers here share
 	uid, gid  int
 
-	boot string // this process, for the control plane
+	boot     string // this process, for the control plane
+	instance string // this data directory's own id: with the machine id, it labels the containers
 
 	mu       sync.Mutex
 	id       string                           // this machine's id (persisted: it labels the containers)
@@ -121,7 +122,10 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.identity, err = core.HostIdentity(a.DataDir); err != nil {
 		return err
 	}
-	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b")}
+	if a.instance, err = pairingInstance(a.DataDir); err != nil {
+		return err
+	}
+	a.images = &core.ImageBuilder{ImagesDir: imagesDir, WorkDir: filepath.Join(a.DataDir, "build"), SecretDir: filepath.Join(a.RunDir, "b"), Owner: a.hostLabel}
 	if b, err := os.ReadFile(filepath.Join(a.DataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
 		a.id = strings.TrimSpace(string(b))
 	}
@@ -165,7 +169,18 @@ func (a *Agent) session(ctx context.Context) error {
 	if !validID(hello.MachineID) {
 		return fmt.Errorf("bad hello")
 	}
-	if a.machineID() != hello.MachineID {
+	if old := a.machineID(); old != hello.MachineID {
+		if old != "" { // paired anew: the old pairing's containers serve no one now
+			// (this agent's: a twin with the same old id, from a copied data directory, keeps its own)
+			if boxes, err := core.HostContainers(ctx, a.labelFor(old), a.DataDir); err == nil && len(boxes) > 0 {
+				ids := []string{"rm", "-f"}
+				for id := range boxes {
+					ids = append(ids, id)
+				}
+				_, _ = core.Docker(ctx, ids...)
+				log.Printf("removed the containers of this machine's previous pairing (%s)", old)
+			}
+		}
 		a.mu.Lock()
 		a.id = hello.MachineID
 		a.mu.Unlock()
@@ -174,7 +189,7 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 	}
 	log.Printf("connected to %s as %q (%s)", a.Server, hello.Name, hello.MachineID)
-	running, err := core.RunningChats(ctx, a.hostLabel())
+	running, err := core.RunningChats(ctx, a.hostLabel(), a.DataDir)
 	if err != nil {
 		return fmt.Errorf("docker: %v", err)
 	}
@@ -182,13 +197,17 @@ func (a *Agent) session(ctx context.Context) error {
 	var acked []string
 	for ctx.Err() == nil {
 		served := a.served() // before listing containers: one that starts meanwhile isn't a death
-		running, err := core.RunningChats(ctx, a.hostLabel())
+		running, old, err := core.ChatsRunning(ctx, a.hostLabel(), a.DataDir)
 		if err != nil {
 			return fmt.Errorf("docker: %v", err)
 		}
+		var oldRunner []string // (the control plane restarts them when they're next given work)
+		for id := range old {
+			oldRunner = append(oldRunner, id)
+		}
 		var cmds []core.MachineCommand
 		pctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked}, &cmds)
+		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked, "old_runner": oldRunner}, &cmds)
 		cancel()
 		if err != nil {
 			return err
@@ -250,8 +269,11 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	_ = json.Unmarshal(c.Payload, &p)
 	key := "chat:" + p.ThreadID
-	if c.Type == "memory" || c.Type == "policy" {
+	switch c.Type {
+	case "memory", "policy":
 		key = "project:" + p.ProjectID
+	case "usage", "load", "gc": // their own queues: a gc can take a while, usage is asked for live
+		key = c.Type
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -266,6 +288,9 @@ func (a *Agent) enqueue(ctx context.Context, c core.MachineCommand) {
 	}
 	a.seen[c.ID] = now
 	q, busy := a.queues[key]
+	if c.Type == "usage" { // only the newest waiting one: whoever asked before has stopped waiting
+		q = q[:0]
+	}
 	a.queues[key] = append(q, c)
 	if busy {
 		return // its worker takes it in turn
@@ -319,7 +344,7 @@ func (a *Agent) gc(threads, projects []string) {
 			if kind == "threads" {
 				a.stop(id)
 			} else {
-				core.PruneImages("switchboard/p-"+id, "")
+				core.PruneImages("switchboard/p-"+id, "", a.hostLabel())
 			}
 			if err := core.RemoveTree(filepath.Join(dir, id), a.images.BaseTag()); err == nil {
 				log.Printf("removed the copy of %s %s (no longer needed here)", strings.TrimSuffix(kind, "s"), id)
@@ -347,7 +372,7 @@ func (a *Agent) inUse(id string) bool {
 // removeAll clears this machine once it has left the pool: its chats' containers stop and
 // their sockets and secrets go (workspaces stay on disk).
 func (a *Agent) removeAll() {
-	running, err := core.RunningChats(context.Background(), a.hostLabel())
+	running, err := core.RunningChats(context.Background(), a.hostLabel(), a.DataDir)
 	if err != nil {
 		running = map[string]bool{}
 	}
@@ -373,8 +398,39 @@ func (a *Agent) machineID() string {
 	return a.id
 }
 
-// hostLabel marks this machine's containers (a control plane may share the Docker).
-func (a *Agent) hostLabel() string { return "machine:" + a.machineID() }
+// hostLabel marks this machine's containers (a control plane may share the Docker):
+// "machine:<id>@<instance>". The instance tells apart two agents with the same machine id on
+// one Docker (a data directory copied elsewhere). Containers labelled "machine:<id>", from
+// before, are this agent's when they mount its workspace of their chat (core's owns).
+func (a *Agent) hostLabel() string { return a.labelFor(a.machineID()) }
+
+func (a *Agent) labelFor(machineID string) string {
+	if a.instance == "" {
+		return "machine:" + machineID
+	}
+	return "machine:" + machineID + "@" + a.instance
+}
+
+// pairingInstance is this data directory's instance id, made once and kept in it with the
+// directory's path: a copy of the directory somewhere else makes its own.
+func pairingInstance(dataDir string) (string, error) {
+	abs, err := filepath.Abs(dataDir)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dataDir, "instance")
+	if b, err := os.ReadFile(path); err == nil {
+		if id, at, ok := strings.Cut(strings.TrimSpace(string(b)), " "); ok && at == abs && len(id) == 16 && validID(id) {
+			return id, nil
+		}
+	}
+	id := make([]byte, 8)
+	if _, err := rand.Read(id); err != nil {
+		return "", err
+	}
+	s := hex.EncodeToString(id)
+	return s, os.WriteFile(path, []byte(s+" "+abs+"\n"), 0o600)
+}
 
 func (a *Agent) lock(key string) *sync.Mutex {
 	v, _ := a.locks.LoadOrStore(key, &sync.Mutex{})
@@ -384,15 +440,17 @@ func (a *Agent) lock(key string) *sync.Mutex {
 // handle runs one command and reports its result. Commands for one chat run one at a time.
 func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 	var p struct {
-		ThreadID  string            `json:"thread_id"`
-		ProjectID string            `json:"project_id"`
-		Files     map[string]string `json:"files"`
-		Policy    core.NetPolicy    `json:"policy"`
+		ThreadID  string              `json:"thread_id"`
+		ProjectID string              `json:"project_id"`
+		Files     map[string]string   `json:"files"`
+		Policy    core.NetPolicy      `json:"policy"`
+		Tips      map[string][]string `json:"tips"`
 	}
+	var data any // what a query answers
 	err := json.Unmarshal(c.Payload, &p)
 	if err == nil && c.Type != "start" {
 		switch {
-		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config") && !validID(p.ThreadID):
+		case (c.Type == "stop" || c.Type == "forget" || c.Type == "config" || c.Type == "workspace") && !validID(p.ThreadID):
 			err = fmt.Errorf("bad chat id")
 		case (c.Type == "memory" || c.Type == "policy") && !validID(p.ProjectID):
 			err = fmt.Errorf("bad project id")
@@ -438,6 +496,14 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			l.Lock()
 			err = core.WriteConfigFiles(a.paths(p.ThreadID, "").Cfg, p.Files)
 			l.Unlock()
+		case "workspace": // what a chat's workspace holds that its published branch doesn't
+			var image string
+			if image, err = a.baseImage(ctx); err == nil {
+				l := a.lock("chat:" + p.ThreadID)
+				l.Lock()
+				data, err = core.WorkspaceStatus(ctx, image, a.uid, a.gid, a.paths(p.ThreadID, "").Work, p.Tips)
+				l.Unlock()
+			}
 		case "memory":
 			err = a.syncMemory(ctx, p.ProjectID)
 		case "policy":
@@ -450,11 +516,18 @@ func (a *Agent) handle(ctx context.Context, c core.MachineCommand) {
 			if err = json.Unmarshal(c.Payload, &keep); err == nil {
 				a.gc(keep.Threads, keep.Projects)
 			}
+		case "usage": // read-only, of fixed paths: nothing in the payload is used
+			data, err = core.CollectHostUsage(ctx, a.DataDir, a.hostLabel())
+		case "load": // the same, light: CPU, memory and disks for placement
+			data, err = core.CollectHostLoad(ctx, a.DataDir)
 		default:
 			err = fmt.Errorf("unknown command %q", c.Type)
 		}
 	}
 	out := map[string]any{"ok": err == nil}
+	if err == nil && data != nil {
+		out["data"] = data
+	}
 	if err != nil {
 		out["error"] = err.Error()
 		log.Printf("%s: %v", c.Type, err)
