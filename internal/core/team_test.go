@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -109,5 +110,38 @@ func TestWaitWithIdleHelpers(t *testing.T) {
 	_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, Kind: "user", Body: "drop the todo list"})
 	if out, _ := wait("1"); !strings.Contains(out, "The user wrote to you") || !strings.Contains(out, "drop the todo list") {
 		t.Fatalf("user's message: %q", out)
+	}
+}
+
+// A coordinator that starts a helper without having said anything to the user that turn is
+// reminded to (the user sees its words, not its helpers'); one that already did isn't.
+func TestSpawnRemindsToAcknowledge(t *testing.T) {
+	e := newTestEngine(t)
+	m, _ := e.st.Machine(store.LocalMachine) // (helpers started here don't start a container)
+	m.State = "draining"
+	_ = e.st.UpdateMachine(m)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	rt := &threadRT{id: lead.ID, ch: make(chan struct{})}
+	rt.ctl = e.ctlHandler(rt)
+	events := func(body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rt.ctl.ServeHTTP(rec, httptest.NewRequest("POST", "/events", strings.NewReader(body)))
+	}
+	events(`[{"type":"run_started","payload":{}}]`)
+	out, err := e.callTool(context.Background(), rt, lead, "spawn_agent", json.RawMessage(`{"role":"fixer","task":"fix the pill"}`))
+	if err != nil || !strings.Contains(out, "tell the user") {
+		t.Fatalf("silent so far: %q %v", out, err)
+	}
+	events(`[{"type":"assistant_text","payload":{"message_id":"m1","text":"On it: a fixer is looking at the pill."}}]`)
+	if out, _ := e.callTool(context.Background(), rt, lead, "spawn_agent", json.RawMessage(`{"role":"tester","task":"test it"}`)); strings.Contains(out, "tell the user") {
+		t.Errorf("reminded though it had replied: %q", out)
+	}
+	events(`[{"type":"run_started","payload":{}}]`)
+	if out, _ := e.callTool(context.Background(), rt, lead, "spawn_agent", json.RawMessage(`{"role":"x","task":"y"}`)); !strings.Contains(out, "tell the user") {
+		t.Errorf("a new turn didn't start silent: %q", out)
 	}
 }

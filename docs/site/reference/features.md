@@ -281,8 +281,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-001 · The lean coordinator
 
-- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included. Its header says "plans and delegates · base sb/main" where other chats show their branch. Its tools may take up to 300 s each (the agent's MCP timeout), above the longest `wait_for_messages` (240 s).
-- **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete).
+- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included. Its header says "plans and delegates · base sb/main" where other chats show their branch. Its tools may take up to 300 s each (the agent's MCP timeout), above the longest `wait_for_messages` (240 s). It answers every request at once: what it understood, what it set in motion (which helpers, doing what) and what comes next, and says when something worth knowing comes back. Starting a helper before it has written to the user in that turn returns a reminder to do so.
+- **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete); `spawn_agent`'s result asks a coordinator that hasn't replied yet in the turn to tell the user, and doesn't once it has.
 - **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
 - **Desktop:** the project's row in the sidebar opens it.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅

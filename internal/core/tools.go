@@ -179,7 +179,17 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID)), nil
+		out := fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID))
+		if t.Kind == "orchestrator" && rt != nil {
+			rt.mu.Lock()
+			spoke := rt.spoke
+			rt.mu.Unlock()
+			if !spoke { // the user sees nothing of this otherwise: helpers' messages are folded away
+				out += " Before you wait: tell the user in a sentence or two what you understood and what you've set in motion " +
+					"(which helper, doing what) and what comes next."
+			}
+		}
+		return out, nil
 
 	case "send_message":
 		to, err := e.st.Thread(s("to"))

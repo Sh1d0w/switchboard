@@ -218,6 +218,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if ev.Type == "run_started" || ev.Type == "tool_call" {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 			}
+			if ev.Type == "run_started" || ev.Type == "assistant_text" {
+				rt.mu.Lock()
+				rt.spoke = ev.Type == "assistant_text"
+				rt.mu.Unlock()
+			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
 		w.WriteHeader(http.StatusNoContent)
