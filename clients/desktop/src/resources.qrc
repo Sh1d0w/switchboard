@@ -34,6 +34,8 @@
         <file>TodoPanel.qml</file>
         <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
+        <file>PullsPanel.qml</file>
+        <file>PrStatusChips.qml</file>
         <file>ArtifactsBrowser.qml</file>
         <file>AutomationsBrowser.qml</file>
         <file>AutomationsEntry.qml</file>

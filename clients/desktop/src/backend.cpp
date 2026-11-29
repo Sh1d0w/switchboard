@@ -48,6 +48,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_buildLogTimer.setSingleShot(true);
     m_buildLogTimer.setInterval(150);
     connect(&m_buildLogTimer, &QTimer::timeout, this, &Backend::buildLogChanged);
+    // A watcher's look sends pr_status (to two chats) and then pulls: one reload for them all.
+    m_pullsTimer.setSingleShot(true);
+    m_pullsTimer.setInterval(150);
+    connect(&m_pullsTimer, &QTimer::timeout, this, &Backend::loadPulls);
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
@@ -641,6 +645,7 @@ void Backend::refresh() {
     loadServer();
     loadAutomations();
     loadBackup();
+    loadPulls(); // (the open project's: a missed pulls event isn't replayed)
     if (!m_stream && !m_streamStarting)
         startStream();
 }
@@ -706,6 +711,51 @@ QString Backend::chatLabel(const QString &threadId) const {
             return title == project ? project : tr("%1, %2").arg(title, project); // the main chat is named after it
     }
     return title;
+}
+
+QString Backend::chatTitle(const QString &threadId) const {
+    const QVariantMap t = m_threads.value(threadId).toMap();
+    return t.value("title").toString().isEmpty() ? t.value("role").toString() : t.value("title").toString();
+}
+
+QString Backend::rootChat(const QString &threadId) const {
+    QString cur = threadId;
+    for (int depth = 0; depth < 64; ++depth) { // (a cycle can't hang it)
+        const QString parent = m_threads.value(cur).toMap().value("parent_id").toString();
+        if (parent.isEmpty() || !m_threads.contains(parent))
+            return cur;
+        cur = parent;
+    }
+    return cur;
+}
+
+int Backend::openPulls() const {
+    int n = 0;
+    for (const auto &v : m_pulls)
+        n += v.toMap().value("state").toString() == "open";
+    return n;
+}
+
+void Backend::loadPulls() {
+    if (m_projectId.isEmpty())
+        return;
+    if (m_pullsLoading) { // (one at a time: an older answer can't overwrite a newer one)
+        m_pullsAgain = true;
+        return;
+    }
+    m_pullsLoading = true;
+    const QString pid = m_projectId;
+    call("GET", "/projects/" + pid + "/pulls", {}, [this, pid](const QString &err, const QVariant &data) {
+        m_pullsLoading = false;
+        if (err.isEmpty() && pid == m_projectId) {
+            m_pulls = data.toList();
+            emit pullsChanged();
+        }
+        if (m_pullsAgain || pid != m_projectId) {
+            m_pullsAgain = false;
+            loadPulls();
+        }
+    });
 }
 
 QString Backend::machineName(const QString &machineId) const {
@@ -1099,6 +1149,7 @@ void Backend::switchProject(const QString &id) {
     m_mainError.clear();
     m_artifacts.clear();
     m_artifact.clear();
+    m_pulls.clear();
     m_buildLog.clear();
     m_collapsed.remove(id); // the open project is always expanded
     scheduleTree();
@@ -1106,11 +1157,13 @@ void Backend::switchProject(const QString &id) {
     emit projectChanged();
     emit artifactsChanged();
     emit artifactChanged();
+    emit pullsChanged();
     emit buildLogChanged();
     if (id.isEmpty())
         return;
     loadProject();
     loadArtifacts();
+    loadPulls();
 }
 
 void Backend::selectProject(const QString &id) {
@@ -2117,6 +2170,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
+    } else if (type == "pulls" || type == "pr_status") { // the project's pull requests (the panel, the header's count)
+        if (ev.value("project_id") == m_projectId && !m_pullsTimer.isActive())
+            m_pullsTimer.start();
     } else if (ev.value("project_id") != m_projectId && (type == "build_log" || type == "build" || type == "artifact" || type == "artifacts_deleted")) {
         // another project's build or artifacts: nothing on screen to update
     } else if (type == "build_log") {

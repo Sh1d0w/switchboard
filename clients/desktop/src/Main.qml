@@ -86,6 +86,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
     Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
+    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; onActivated: win.inspect("pulls") }
     Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
@@ -143,7 +144,9 @@ ApplicationWindow {
                 onOpenImage: (url) => lightbox.show(url)
                 onEditProject: projectDlg.openFor(true)
                 inspectorOpen: win.inspectorOpen
+                pullsOpen: win.inspectorOpen && inspector.tab === "pulls"
                 onToggleInspector: win.toggleInspector()
+                onOpenPulls: win.inspect("pulls")
             }
             Inspector {
                 id: inspector

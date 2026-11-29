@@ -1,0 +1,219 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// The side panel's Pull requests tab: the project's pull and merge requests (helpers'
+// drafts, followed by Switchboard until they're merged), grouped by the helper that opened
+// them. "This chat" shows the open chat's tree (its top-level chat and every helper under
+// it), "Project" every request, the open chat's tree first. A row opens the request in the
+// browser; its chat button opens the helper's chat.
+Item {
+    id: pp
+    objectName: "pullsPanel"
+    property string scope: "chat" // chat | project
+    property double now: Date.now()
+    Timer { interval: 30000; running: pp.visible; repeat: true; triggeredOnStart: true; onTriggered: pp.now = Date.now() }
+
+    // (backend.threads: a chat's parent can arrive after its requests. The strings change, and
+    // so rebuild the list, only when a tree does: not on every status the sidebar hears of.)
+    readonly property string root: (backend.threads, backend.threadId !== "" ? backend.rootChat(backend.threadId) : "")
+    readonly property string roots: (backend.threads, all.map(pr => backend.rootChat(pr.thread_id)).join("|"))
+    function inTree(pr) { return pp.root !== "" && backend.rootChat(pr.thread_id) === pp.root }
+    readonly property var all: pp.visible ? backend.pulls : []
+    readonly property var mine: (pp.roots, all.filter(pr => pp.inTree(pr)))
+    readonly property bool scoped: scope === "chat" && root !== ""
+    readonly property var shown: scoped ? mine : all
+    // by helper: the open chat's own, then the rest of its tree, then the newest first (the list's order)
+    readonly property var groups: {
+        const out = [], at = {}
+        for (const pr of pp.shown) {
+            let g = at[pr.thread_id]
+            if (!g) {
+                g = at[pr.thread_id] = { thread: pr.thread_id, items: [], own: pr.thread_id === backend.threadId, tree: pp.inTree(pr), order: out.length }
+                out.push(g)
+            }
+            g.items.push(pr)
+        }
+        out.sort((a, b) => (b.own - a.own) || (b.tree - a.tree) || (a.order - b.order))
+        return out
+    }
+    readonly property int openCount: shown.filter(pr => pr.state === "open").length
+    readonly property int mergedCount: shown.filter(pr => pr.state === "merged").length
+    function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("A helper") }
+    // a chat the app knows (one gone with its project can't be opened)
+    function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        RowLayout { // what's shown, and which
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 10
+            Layout.topMargin: 12
+            Layout.bottomMargin: 4
+            visible: pp.all.length > 0
+            spacing: 8
+            Text {
+                objectName: "pullsSummary"
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: {
+                    const parts = [pp.openCount === 1 ? qsTr("1 open") : qsTr("%1 open").arg(pp.openCount)]
+                    if (pp.mergedCount > 0) parts.push(qsTr("%1 merged").arg(pp.mergedCount))
+                    const rest = pp.shown.length - pp.openCount - pp.mergedCount
+                    if (rest > 0) parts.push(qsTr("%1 closed").arg(rest))
+                    return parts.join("  ·  ")
+                }
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            Segmented {
+                objectName: "pullsScope"
+                visible: pp.root !== ""
+                small: true
+                options: [{ key: "chat", label: qsTr("This chat") }, { key: "project", label: qsTr("Project") }]
+                cellMin: pp.width >= 440 ? 72 : 62
+                current: pp.scope
+                onPicked: (k) => pp.scope = k
+            }
+            IconButton { icon: "refresh-cw"; iconSize: 14; tip: qsTr("Reload"); onClicked: backend.loadPulls() }
+        }
+
+        ScrollView {
+            id: scroller
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: pp.shown.length > 0
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                width: scroller.availableWidth
+                spacing: 0
+                Repeater {
+                    model: pp.groups
+                    delegate: ColumnLayout {
+                        id: grp
+                        required property var modelData
+                        required property int index
+                        readonly property bool firstElsewhere: !pp.scoped && !modelData.tree && pp.root !== ""
+                                                              && index > 0 && pp.groups[index - 1].tree
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 14
+                        Layout.rightMargin: 14
+                        Layout.topMargin: index === 0 ? 8 : 0
+                        Layout.bottomMargin: 14
+                        spacing: 8
+
+                        Text { // the project view: the open chat's tree, then the rest
+                            visible: grp.firstElsewhere
+                            Layout.topMargin: 6
+                            textFormat: Text.PlainText
+                            text: qsTr("Elsewhere in the project")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall
+                            font.weight: Font.Medium
+                            font.capitalization: Font.AllUppercase
+                            font.letterSpacing: 0.6
+                        }
+                        RowLayout { // the helper that opened them
+                            Layout.fillWidth: true
+                            spacing: 8
+                            IconTile { icon: "bot"; size: 22; tint: Ui.agent }
+                            Text {
+                                objectName: "pullsHelper"
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: pp.who(grp.modelData.thread)
+                                elide: Text.ElideRight
+                                color: hh.hovered && pp.known(grp.modelData.thread) ? Ui.link : Ui.strong
+                                font.pixelSize: Ui.fontBody
+                                font.weight: Font.DemiBold
+                                HoverHandler { id: hh; cursorShape: pp.known(grp.modelData.thread) ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                                TapHandler { enabled: pp.known(grp.modelData.thread); onTapped: backend.selectThread(grp.modelData.thread) }
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                visible: grp.modelData.thread === backend.threadId
+                                text: qsTr("this chat")
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                            }
+                        }
+                        SettingsCard {
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: grp.modelData.items
+                                delegate: Item {
+                                    id: rowItem
+                                    objectName: "pullRow"
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var look: Ui.prLook(modelData.state, !!modelData.draft)
+                                    Layout.fillWidth: true
+                                    implicitHeight: lr.implicitHeight
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 3
+                                        anchors.topMargin: rowItem.index > 0 ? 4 : 3
+                                        radius: Math.max(Ui.smallRadius, 6)
+                                        color: lr.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6) : "transparent"
+                                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                                    }
+                                    SettingsListRow {
+                                        id: lr
+                                        width: parent.width
+                                        divider: rowItem.index > 0
+                                        inset: 14
+                                        title: rowItem.modelData.title || qsTr("Untitled request")
+                                        subtitle: qsTr("%1 #%2").arg(rowItem.modelData.repo).arg(rowItem.modelData.number)
+                                                  + (rowItem.modelData.branch ? "  ·  " + rowItem.modelData.branch + " → " + (rowItem.modelData.base || "") : "")
+                                        leadingWidth: 32
+                                        leading: IconTile { icon: rowItem.look.icon; tint: rowItem.look.tint; size: 32 }
+                                        actionsWidth: 30
+                                        actions: IconButton {
+                                            objectName: "pullOpenChat"
+                                            visible: pp.known(rowItem.modelData.thread_id)
+                                            icon: "message-square"
+                                            tip: qsTr("Open the helper's chat") // (static: a tooltip may render rich text)
+                                            onClicked: backend.selectThread(rowItem.modelData.thread_id)
+                                        }
+                                        PrStatusChips {
+                                            Layout.fillWidth: true
+                                            Layout.leftMargin: 32 + 14
+                                            pr: rowItem.modelData
+                                            now: pp.now
+                                        }
+                                    }
+                                    HoverHandler { cursorShape: rowItem.modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                                    TapHandler { onTapped: if (rowItem.modelData.url) backend.openLink(rowItem.modelData.url) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Item { // nothing (here) yet
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: pp.shown.length === 0
+            EmptyState {
+                objectName: "pullsEmpty"
+                anchors.centerIn: parent
+                width: Math.min(parent.width - 48, 380)
+                icon: "git-pull-request"
+                title: pp.all.length > 0 ? qsTr("None from this chat yet") : qsTr("No pull requests yet")
+                text: pp.all.length > 0 ? qsTr("This chat's helpers haven't opened a request. Others in the project have.")
+                                        : qsTr("Helpers open a draft when their work is ready, and Switchboard follows it until it's merged.")
+                actionText: pp.all.length > 0 ? (pp.all.length === 1 ? qsTr("Show the project's request") : qsTr("Show the project's %1 requests").arg(pp.all.length)) : ""
+                actionIcon: "git-pull-request"
+                onAction: pp.scope = "project"
+            }
+        }
+    }
+}

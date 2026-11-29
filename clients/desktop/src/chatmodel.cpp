@@ -151,6 +151,13 @@ void ChatModel::update(int row, bool live) {
         emit dataChanged(index(row), index(row));
 }
 
+// A pull or merge request's cards: whose request (the helper's chat), repository and number.
+static QString prKey(const QString &owner, const QString &repo, int number) {
+    return owner + '|' + repo + '#' + QString::number(number);
+}
+// what a pr_status event says about the request, copied onto its cards
+static const char *const kPrStatus[] = {"state", "draft", "checks", "conflict", "reviews", "changes_requested", "checked", "title", "url"};
+
 static QString oneLine(const QString &s, int n) {
     QString t = s.simplified();
     return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
@@ -794,6 +801,34 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                                               : tr("Opened %1 #%2").arg(word).arg(p.value("number").toInt());
         it.text = text("title");
         it.meta = p;
+        // the request's cards are keyed by whose it is (the helper: `from` in its coordinator's
+        // chat, else this chat), repository and number: pr_status updates them in place
+        const QString owner = text("from").isEmpty() ? e.value("thread_id").toString() : text("from");
+        it.key = prKey(owner, text("repo"), p.value("number").toInt());
+        const int prev = find("git", it.key);
+        if (prev >= 0) // new commits on it: this card starts from how it stood
+            for (const char *k : {"state", "checks", "conflict", "reviews", "changes_requested", "checked", "watched"})
+                if (m_items[prev].meta.contains(k))
+                    it.meta.insert(k, m_items[prev].meta.value(k));
+    } else if (type == "pr_status") {
+        // Switchboard's watcher saw the request change: its cards show it, and nothing is added
+        const QString key = prKey(text("thread_id"), text("repo"), p.value("number").toInt());
+        const int row = find("git", key);
+        if (row < 0)
+            return false;
+        for (int r = row; r >= 0; --r) {
+            Item &card = m_items[r];
+            if (card.kind != "git" || card.key != key)
+                continue;
+            for (const char *k : kPrStatus)
+                if (p.contains(k))
+                    card.meta.insert(k, p.value(k));
+            card.meta.insert("watched", true);
+            if (!text("title").isEmpty())
+                card.text = text("title");
+            update(r, live);
+        }
+        return true;
     } else if (type == "runner" && text("state") == "fresh_session") {
         it.kind = "system";
         it.title = tr("The agent's session couldn't be restored; it continues from a summary of this chat.");

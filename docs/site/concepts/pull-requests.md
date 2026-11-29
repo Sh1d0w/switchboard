@@ -76,7 +76,28 @@ A new app gets both from the start.
 
 ## Where you see them
 
-- In the chat: the **Opened pull request #N** card, in the helper's chat and in its
-  coordinator's, and its status (draft, checks, conflicts, merged) as it changes.
-- `GET /api/v1/projects/{id}/pulls` (`?chat=` for one chat's) lists a project's requests and how
-  they stand. The `pulls` event says the list changed.
+- **In the chat.** The **Opened pull request #N** card appears in the helper's chat, and in its
+  coordinator's with **by** and the helper's name (click it to open the helper's chat). Its chips
+  follow the request as Switchboard sees it change, in place:
+  - its state: **Draft**, **Open**, **Merged** or **Closed**;
+  - its checks: passing, failing, running, none, or unknown (hover for why);
+  - **Conflicts** and **Changes requested** while it's open;
+  - the number of reviews and review comments.
+
+  Checks show from Switchboard's first look, within 2 minutes of the request opening. Click
+  the card to open the request in your browser.
+- **In the side panel.** The **Pull requests** tab lists the project's requests by the helper
+  that opened them. Open it with **Ctrl+Shift+P**, or with the pull-request button in the chat
+  header, whose badge counts the open ones (red when one has conflicts, failing checks or
+  changes requested).
+  - **This chat** shows the open chat's feature: its top-level chat and every helper under it.
+  - **Project** shows every request, the open chat's first.
+
+  Each row shows the request's title, repository, number and branch, the same chips, and when
+  Switchboard last checked it. Click a row to open the request in your browser, or its chat
+  button to open the helper's chat.
+- **Over the API.** `GET /api/v1/projects/{id}/pulls` (`?chat=` for one chat's) lists a
+  project's requests and how they stand. The `pulls` event says the list changed, and
+  `pr_status` carries one request's new status to its helper's chat and its coordinator's.
+
+<!-- source: clients/desktop/src/PullsPanel.qml, PrStatusChips.qml, MessageDelegate.qml (gitC), chatmodel.cpp (pull_request, pr_status), backend.cpp (loadPulls) -->
