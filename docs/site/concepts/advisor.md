@@ -85,7 +85,7 @@ for up to 200 seconds (a reasoning model thinks first).
 
 | Where | What |
 |---|---|
-| **Settings → Models → Advisor** (the server's default) | A model, or none. `sbctl advisor set <model>` / `sbctl advisor off`; `PUT /api/v1/settings/advisor`. |
+| **Settings → Models → Advisor** (the server's default) | A model, or **None**, then **Use**. `sbctl advisor set <model>` / `sbctl advisor off`; `PUT /api/v1/settings/advisor`. |
 | **Project settings → Advisor** | **Server default**, **Off for this project**, or a model of its own. `sbctl project set <id> --advisor <model>\|off\|default`; `advisor` on `PATCH /projects/{id}`. |
 
 Changing the setting takes effect at once for consultations (turning it off refuses the next

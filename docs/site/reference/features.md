@@ -201,9 +201,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-002 · Tidy folding of steps
 
-- **Behaviour:** Each run of tool calls and thinking folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 7s" or "Thought for 4s".
+- **Behaviour:** Each run of tool calls, thinking and messages between agents folds into one line: live ("what it's doing now" with elapsed time) while working, then a summary such as "Read 1 file · ran 2 commands · 2 messages between agents · 7s" or "Thought for 4s".
 - **Acceptance:** the summary counts match the steps and categories of the [client contract](client-contract.md).
-- **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `run_started`, `run_finished`.
+- **API / events / tools:** events: `tool_call`, `tool_progress`, `reasoning`, `reasoning_delta`, `agent_message`, `run_started`, `run_finished`.
 - **Desktop:** default transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
@@ -297,8 +297,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-003 · Messages between agents
 
-- **Behaviour:** Agent messages and reports appear in both chats as framed cards ("A → B · report").
-- **Acceptance:** a report and a forwarded message appear in both chats, with sender and recipient.
+- **Behaviour:** In the debug view, agent messages and reports appear in both chats as framed cards ("A → B · report"). In the default view they're steps of the run ("2 messages between agents"), so the chat shows only what the user needs: a helper's card shows that it reported, and the coordinator says what came of it. A helper's task stays a card in that helper's chat.
+- **Acceptance:** debug view: a report and a forwarded message appear in both chats, with sender and recipient. Default view: no message cards except a helper's task; each message counts once in the run's summary (the `send_message`/`report` tool calls aren't counted again); while it's the newest step the live line says "Messaging between agents" or "Hearing back from a helper".
 - **API / events / tools:** events: `agent_message`; tools: `send_message`, `report`.
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
@@ -767,8 +767,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### LIFE-001 · Archive and restore
 
-- **Behaviour:** Archive a chat; helpers archive themselves when finished; "Archived · N" collapsed with search; a message brings a chat back.
-- **Acceptance:** archiving moves the chat under Archived and a message brings it back.
+- **Behaviour:** Archive a chat; helpers archive themselves when finished; "Archived · N" collapsed with search; a message brings a chat back. A reported helper an agent brought back returns to the archive (status done) when that turn ends.
+- **Acceptance:** archiving moves the chat under Archived and a message brings it back; a reported helper woken by an agent's message is archived again after the turn, unless the user spoke in that turn or more messages wait for it.
 - **API / events / tools:** API: `PATCH /threads/{id}` (`archived`); events: `thread`.
 - **Desktop:** hover a chat in the sidebar.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
@@ -1377,8 +1377,8 @@ See [The advisor](../concepts/advisor.md).
 - **Behaviour:** One model (or none) that helpers and plain chats consult for a second opinion, unless their project chooses otherwise.
 - **Acceptance:** an unknown model is refused; the choice survives a restart; every app hears of a change (`advisor`); a model used as the advisor can't be switched off in OpenRouter's list.
 - **API / events / tools:** API: `GET`/`PUT /settings/advisor` (`{"model"}`); events: `advisor`; sbctl: `advisor [set <model> | off]`.
-- **Desktop:** Settings → Models → Advisor.
-- **Parity:** Desktop ☐ (after the Settings redesign) · Android ☐ · sbctl ✅
+- **Desktop:** Settings → Models → Advisor (None, or a model; **Use** saves it; follows changes from other apps).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
 ### ADV-002 · A project's advisor, or none
 
