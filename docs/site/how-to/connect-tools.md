@@ -1,6 +1,6 @@
 ---
 title: Connect Jira, Linear, GitHub and other tools
-description: Add a remote MCP server, sign in to it, choose which of its tools a project's agents may use, and sign in again when you need to.
+description: Add a remote MCP server for every project or for one project, sign in to it, choose which projects and tools its agents may use, and sign in again when you need to.
 sidebar_position: 6.5
 tags: [how-to, connected-tools, mcp]
 ---
@@ -8,8 +8,10 @@ tags: [how-to, connected-tools, mcp]
 # Connect Jira, Linear, GitHub and other tools
 
 Agents can use outside services, such as Jira, Linear and GitHub, through their remote MCP
-servers. You add a server and sign in once, in Settings; then each project picks which of its
-tools its agents may use. How it works and why it's safe: [Connected tools](../concepts/connected-tools.md).
+servers. You add a server and sign in once: in **Settings** for every project (your Google
+account, say), or in a **project's settings** for that project alone (one client's Jira, one
+app's Sentry). Each project then picks which of its tools its agents may use. How it works
+and why it's safe: [Connected tools](../concepts/connected-tools.md).
 
 What you need: the desktop app (or `sbctl`), an account on the service, and a project whose
 network policy isn't **No network**.
@@ -31,18 +33,24 @@ network policy isn't **No network**.
    - `https://mcp.atlassian.com/v2/mcp`: about 40 scopes, including delete and manage.
 
    Pick the first unless you need more.
-4. Leave **Client ID** empty: Atlassian registers Switchboard on its own. Press **Continue**.
-5. The dialog shows **It will ask for:** and the scopes. Check them, then press **Continue in
+4. Decide **On for every project**. On, every project's agents get it (a project can switch
+   it off for itself). Off, only the projects you switch it on in do, and the others' agents
+   don't carry its tool names in their instructions. For a Jira only one project uses, add
+   it [in that project instead](#give-one-project-its-own-server).
+5. Leave **Client ID** empty: Atlassian registers Switchboard on its own. Press **Continue**.
+6. The dialog shows **It will ask for:** and the scopes. Check them, then press **Continue in
    browser**.
-6. Your browser opens Atlassian's sign-in page. Sign in and approve Switchboard. The browser
+7. Your browser opens Atlassian's sign-in page. Sign in and approve Switchboard. The browser
    then says you can close the tab, and the dialog carries on by itself. The row in Settings
-   shows **Connected** with "Signed in · 23 tools".
-7. Open the project's settings (Ctrl+,), go to **Network & tools** and find **Connected tools**. Switch **Jira and
-   Confluence** on. Every chat, helper and automation in the project can now use it.
+   shows **Connected** with "Signed in · 23 tools", and its **Everywhere** switch.
+8. Open the project's settings (Ctrl+,), go to **Network & tools** and find **Connected tools**.
+   The server is under **Everywhere** (switched on for this project) or **Off everywhere**
+   (switch it on here). Every chat, helper and automation in the project can use the servers
+   switched on.
 
-   ![Project settings → Network & tools → Connected tools](../assets/connected-tools-project.png)
+   ![Project settings → Network & tools → Connected tools: Google on everywhere, the project's own Sentry and Jira, Linear off everywhere](../assets/connected-tools-project.png)
 
-8. Press **Choose tools** to see each tool. Reading tools start at **Allow** and the rest at
+9. Press **Choose tools** to see each tool. Reading tools start at **Allow** and the rest at
    **Ask**; change any of them, or use **Allow all** / **Ask all** for a group. Changes apply
    at once.
 
@@ -57,6 +65,36 @@ something, an approval card shows the exact arguments:
 **Approve** runs exactly that, **Approve and always allow this tool** also lets the tool run
 without asking in this project from now on, and **Decline** refuses. The agent doesn't wait:
 it carries on, and the result reaches it when you decide.
+
+## Give one project its own server
+
+For a service each project uses with a different account or site (a Jira per client, a
+Sentry per app), add it in the project rather than in Settings:
+
+1. Open the project's settings (Ctrl+,) → **Network & tools** → **Connected tools**.
+2. Under **This project's own**, press **Add a tool server for this project**. The dialog is
+   the same as in Settings, and says **This project's own**: only this project's agents can
+   use it, and it's removed with the project.
+
+   ![Add a tool server for this project](../assets/connected-tools-add-project.png)
+
+3. Sign in as above. Its row has **Sign in**, **Choose tools**, **Remove** and a switch.
+
+Settings → Connections → Connected tools lists these under **Projects' own tools**, grouped by
+project and read only, with **Open its settings** to manage them. Two projects can each have a
+"Jira": agents see them as `jira` and `jira-2`, each only in its own project.
+
+## Keep a server out of most projects
+
+Every server a project gets puts its tool names in each agent's instructions. The project's
+Connected tools section says what that costs, for example "41 tools in agents' instructions
+from 4 servers · about 370 tokens", and Settings names the servers on everywhere.
+
+- Rarely needed everywhere: switch its **Everywhere** switch off in Settings, then switch it
+  on in the projects that need it. (Settings says "used by 2 projects".)
+- Needed almost everywhere: leave it on, and switch it off in the projects that don't. A
+  project's own choice stays when the Everywhere switch changes.
+- Tools a project never uses: set them to **Off** in **Choose tools**; they leave the list.
 
 ## Connect Linear
 
@@ -131,13 +169,15 @@ server), paste the address instead:
 - **With `sbctl`:**
 
   ```sh
-  sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth
+  sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth --scope project:<project-id>
   sbctl mcp connect <server-id>
   # It will ask for: …
   # Open this address in a browser and sign in: https://…
   # Paste the whole address it ended on: http://127.0.0.1:33418/callback?code=…&state=…
-  sbctl project mcp attach <project-id> <server-id>
   sbctl project mcp policy <project-id> <server-id> createJiraIssue=ask getJiraIssue=allow
+  # a server for every project: --on, or switch it on project by project
+  sbctl mcp on <server-id>
+  sbctl project mcp off <other-project-id> <server-id>
   ```
 
 A sign-in has to finish within 10 minutes, and its address works once.
@@ -150,10 +190,12 @@ sign-in (you revoked it, changed your password, or it expired after a long time)
 - The server's row in Settings shows **Sign in again** with the reason (for example "The
   sign-in expired or was revoked").
 - **Needs you** shows "Jira needs you to sign in again" in each project that uses it, with
-  **Sign in** (opens Settings) and **Dismiss**.
+  **Sign in** (opens Settings, or the project's settings for a project's own server) and
+  **Dismiss**.
 - Meanwhile agents are told the server needs a new sign-in and carry on without it.
 
-Press **Sign in again** on the row and go through the browser once more. The items in Needs
+Press **Sign in again** on the row (in Settings, or in the project for its own server) and go
+through the browser once more. The items in Needs
 you close by themselves.
 
 For a server that uses a key, the row says **Key refused** instead: press **Replace key**
@@ -165,9 +207,11 @@ browser shows **Sign in again** ("Restored from a backup: sign in again").
 - **Disconnect** (or **Forget key**) signs out: Switchboard asks the service to revoke the
   sign-in, and keeps the server and your choices in each project. Press it twice to confirm.
 - **Remove** (shown when it isn't connected) deletes the server, its place in every project
-  and your tool choices. The call log stays with the chats.
+  and your tool choices. The call log stays with the chats. A project's own server has
+  **Remove** in the project; deleting the project removes it too.
 - **Read its tools again** (the refresh button) picks up tools the server added or changed.
 - To stop one project using a server, switch it off in that project's **Connected tools**.
+  To stop every project that hasn't chosen for itself, switch **Everywhere** off in Settings.
 
 ## Troubleshooting
 

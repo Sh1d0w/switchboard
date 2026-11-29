@@ -1,6 +1,6 @@
 ---
 title: Connected tools
-description: How agents use outside services such as Jira, Linear and GitHub through remote MCP servers, where the sign-ins live, how each tool is allowed, and what leaves the machine.
+description: How agents use outside services such as Jira, Linear and GitHub through remote MCP servers, which servers reach which projects (everywhere, switched on, or a project's own), where the sign-ins live, how each tool is allowed, and what leaves the machine.
 sidebar_position: 16
 tags: [concepts, connected-tools, mcp, security]
 ---
@@ -10,10 +10,11 @@ tags: [concepts, connected-tools, mcp, security]
 A **connected tool** is a tool on an outside service, such as "search Jira issues" or
 "create a Linear issue", that agents can call. Services offer their tools through a **remote
 MCP server** (MCP is the Model Context Protocol, a standard way to offer tools to AI agents).
-You add a server once, sign in to it once, and then pick, per project, which of its tools the
-project's agents may use.
+You add a server once and sign in to it once. A server is either **for every project**
+(added in Settings) or **one project's own** (added in that project's settings), and each
+project picks which of its tools its agents may use.
 
-![Settings → Connections → Connected tools: Jira connected, Linear waiting for a new sign-in, a server that can't be reached](../assets/connected-tools-settings.png)
+![Settings → Connections → Connected tools: Google on everywhere, Jira used by two projects that switched it on, Linear waiting for a new sign-in, and two projects' own servers](../assets/connected-tools-settings.png)
 
 To set one up, see [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
 
@@ -31,7 +32,7 @@ flowchart LR
     a[Agent]
   end
   subgraph plane[Control plane]
-    chk[Checks: network, attached,<br/>signed in, no secrets, policy]
+    chk[Checks: network, on for the project,<br/>signed in, no secrets, policy]
     v[(Sign-ins, encrypted)]
     log[(Call log)]
   end
@@ -43,17 +44,66 @@ flowchart LR
   chk --> log
 ```
 
-- **Servers are global; projects attach them.** You add Jira once, in **Settings → Git
-  connections → Connected tools**. Each project then switches on the servers it uses, in
-  **Project settings → Network & tools → Connected tools**. Every chat in that project gets them: the
-  coordinator, helpers, plain chats and automation runs.
+- **Two kinds of server** (see [Which projects get a server](#which-projects-get-a-server)):
+  - **For every project** (global): added in **Settings → Connections → Connected tools**,
+    such as your Google account. Its **Everywhere** switch decides whether every project gets
+    it; a project can still switch it off, or on, for itself.
+  - **A project's own**: added in **Project settings → Network & tools → Connected tools →
+    Add a tool server for this project**, such as one client's Jira or one app's Sentry. Only
+    that project sees it, and it's deleted with the project.
+- **Every chat of a project gets the same servers**: the coordinator, helpers, plain chats and
+  automation runs.
 - **Two tools, not dozens.** Agents get `switchboard_mcp_tools`, to look up what a server
   offers and a tool's arguments, and `switchboard_mcp_call`, to call one. Each agent's
-  instructions also list each attached server's tool names, briefly. So a server you attach
-  mid-chat works at once, without restarting the chat. See
+  instructions also list each server's tool names, briefly. So a server switched on mid-chat
+  works at once, without restarting the chat. See
   [Agent tools → Connected tools](../reference/agent-tools.md#connected-tools).
 - **One account per server.** A server entry signs in as one account. For a second account on
-  the same service, add a second entry.
+  the same service, add a second entry: a project's own server is the way to give each
+  project its own Jira.
+
+## Which projects get a server
+
+<!-- source: internal/core/mcp.go (mcpUses, mcpDefault, SetProjectMcpChoice) -->
+
+A project's agents get a server when one of these holds:
+
+1. It's **the project's own** and the project hasn't switched it off.
+2. It's **for every project** and the project **switched it on** for itself.
+3. It's **for every project**, its **Everywhere** switch is on, and the project hasn't
+   **switched it off** for itself.
+
+A project with **No network** gets none of them. Another project's own server is never
+used, whatever else is set.
+
+So the **Everywhere** switch in Settings sets what a project gets **when it hasn't chosen**,
+and a project's own switch wins over it:
+
+| Everywhere | The project's switch | The project gets it |
+|---|---|---|
+| On | not touched | yes |
+| On | switched off | no |
+| Off | not touched | no |
+| Off | switched on | yes |
+
+Switching a server in a project to what it would get anyway forgets that project's choice:
+it follows the Everywhere switch again. Turning **Everywhere** off takes the server away from
+every project that hadn't switched it on itself, which is how you keep a server you rarely
+need out of most agents' instructions. Settings shows who still uses it: "used by 2
+projects".
+
+**Servers from before** this choice existed are for every project, with **Everywhere** off.
+Each project that had one switched on keeps it (its switch says on); a project that had one
+attached but switched off keeps it switched off, so turning **Everywhere** on later leaves it
+out. Nothing a project used disappears.
+
+### What they cost agents' instructions
+
+Each server a project gets adds a line to every agent's instructions: its name and up to 40
+of its tool names (tools set to Off aren't listed), at most 2,000 characters in all. Project
+settings shows the total, for example "41 tools in agents' instructions from 4 servers ·
+about 370 tokens"; Settings says how many tool names the servers on everywhere put in every
+project's agents. Switch off what a project doesn't need; set tools it never uses to Off.
 
 ## Where the sign-ins live
 
@@ -84,7 +134,8 @@ Each tool has a policy per project:
 | **Ask** | An approval card shows in the chat and in **Needs you**, with the exact arguments. Nothing runs until you approve. |
 | **Off** | Refused. Agents don't see the tool at all. |
 
-When you attach a server to a project, the policies start safe:
+When a project first gets a server, the policies start safe (they're stored then, against
+each tool's definition, so a server on everywhere starts the same way in every project):
 
 - **A built-in server** (Jira and Confluence, Linear, GitHub, at the catalog's own address):
   tools that say they only read are **Allow**; everything else is **Ask**. A tool that doesn't
@@ -104,9 +155,9 @@ When you attach a server to a project, the policies start safe:
 
 **Approving a call** runs exactly the arguments the card showed. **Approve and always allow
 this tool** also sets the tool to Allow for the project. If in the meantime the tool changed
-or was switched off, its server was detached, the project lost its network, a project secret
-now matches the arguments, or the chat was stopped, it doesn't run: the card says **Not run:
-the tool changed since**. See
+or was switched off, its server was switched off for the project (or removed), the project
+lost its network, a project secret now matches the arguments, or the chat was stopped, it
+doesn't run: the card says **Not run: the tool or its server changed since**. See
 [Grants and approvals](grants-and-approvals.md#connected-tool-calls).
 
 A few rules always hold:
@@ -127,10 +178,10 @@ proxy.
 
 - **No network**: no connected tools. Agents aren't offered them, and the project's Connected
   tools section says "Turned off: this project has no network access."
-- **Allowlist** and **Full internet**: the attached servers. For an Allowlist project,
-  **attaching a server is the allowance**, even when its host isn't on the list. So you can
-  see it, the Network section adds a line: "Also reachable through Switchboard:
-  mcp.atlassian.com (Jira)".
+- **Allowlist** and **Full internet**: the servers the project gets. For an Allowlist
+  project, **a server being on for it is the allowance**, even when its host isn't on the
+  list: its own, one it switched on, or one on everywhere. So you can see it, the Network
+  section adds a line: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
 
 ![Project settings → Network & tools → Connected tools](../assets/connected-tools-project.png)
 
@@ -163,9 +214,9 @@ entry goes when its chat is deleted.
 ## No accounts: who can use them
 
 Switchboard has [no user accounts](access-decisions.md) on purpose. So anyone who can reach
-your server (any device on your tailnet) can add servers, attach your Jira account to any
-project (every chat, helper and automation there then acts as you), set tools to Allow,
-approve waiting calls, and turn on an automation's switch. They can't read your tokens or
+your server (any device on your tailnet) can add servers, switch one on for every project or
+for any project (every chat, helper and automation there then acts as you), add a server to
+a project, set tools to Allow, approve waiting calls, and turn on an automation's switch. They can't read your tokens or
 keys: the API never returns them. Agents can do none of this: they can't reach the API, and
 no agent tool adds or attaches a server. Keep your tailnet to your own devices.
 
@@ -179,8 +230,12 @@ no agent tool adds or attaches a server. Keep your tailnet to your own devices.
 - **Calls are rate limited**: 30 a minute and 1,500 a day per chat, 90 a minute and 6,000 a
   day per project, 4 at once per server, 60 seconds each (10 to 300, per server). A call that
   times out isn't sent again; the agent is told whether it ran is unknown.
+- **Names are unique across all servers.** Two projects' own "Jira" servers are `jira` and
+  `jira-2` to agents (they find either by its name too).
+- **A server can't move** between being for every project and being a project's own: add it
+  again where you want it.
 - **The desktop app** has all of this; **Android** doesn't yet. `sbctl` covers servers,
-  sign-in (by pasting the address), projects and approvals: see
+  scopes, sign-in (by pasting the address), projects and approvals: see
   [sbctl → Connected tools](../reference/sbctl.md#connected-tools).
 
 ## See also

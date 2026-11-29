@@ -538,7 +538,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### PROJ-001 · Create and edit a project
 
-- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model, advisor, and a **Connected tools** section (MCP-005, MCP-006). Under Network, a line lists the hosts the project's chats also reach through Switchboard's connected tools: "Also reachable through Switchboard: mcp.atlassian.com (Jira)" (MCP-009). In the desktop app it's a panel like Settings, its sections on the left: **Project** (General: name and repositories; Image: build status, log, Rebuild and the bootstrap script; Environment: start hook, variables, secrets), **Agents** (Models: default, when rate-limited, advisor; Permissions: commands and edits; Network & tools: network, allowlist presets and hosts, connected tools), **Running** (Machines: labels, and which machines fit them; Automations) and the **Danger zone** (delete). It's one form saved at once (Save, Ctrl+S): what's typed in one section stays while another is open, the sections with unsaved changes carry a dot, and the footer says "Unsaved changes". A new project (Ctrl+N) opens on General with the name focused; Enter or Create project creates it, and Automations, the Danger zone, secrets and connected tools wait until it exists.
+- **Behaviour:** Name, repositories (URL, or picked from GitHub/GitLab with search), bootstrap script, start hook, variables, commands and edits (run freely / ask first), runs on (labels), network (open / allowlist with presets / none), default model, fallback model, advisor, and a **Connected tools** section (MCP-005, MCP-006, MCP-015, MCP-016). Under Network, a line lists the hosts the project's chats also reach through Switchboard's connected tools: "Also reachable through Switchboard: mcp.atlassian.com (Jira)" (MCP-009). In the desktop app it's a panel like Settings, its sections on the left: **Project** (General: name and repositories; Image: build status, log, Rebuild and the bootstrap script; Environment: start hook, variables, secrets), **Agents** (Models: default, when rate-limited, advisor; Permissions: commands and edits; Network & tools: network, allowlist presets and hosts, connected tools), **Running** (Machines: labels, and which machines fit them; Automations) and the **Danger zone** (delete). It's one form saved at once (Save, Ctrl+S): what's typed in one section stays while another is open, the sections with unsaved changes carry a dot, and the footer says "Unsaved changes". A new project (Ctrl+N) opens on General with the name focused; Enter or Create project creates it, and Automations, the Danger zone, secrets and connected tools wait until it exists.
 - **Acceptance:** every field round-trips (create, reopen, same values) and invalid input shows the server's error; an edit survives switching sections and only the sections it touched are marked; a variables line that isn't `KEY=VALUE` is flagged under the field and Save opens Environment with the error; the network preset chips are the server's (`GET /presets`), with each preset's hosts on hover; the Network line lists `mcp_reach` from `GET /projects/{id}` (each `host (name)`, comma separated) and is hidden when it's empty.
 - **API / events / tools:** API: `POST /projects`, `GET`/`PATCH /projects/{id}` (`mcp_reach`, `mcp_hosts`), `GET /presets`, `GET /connections/{id}/repos`.
 - **Desktop:** Ctrl+N; Ctrl+, (project settings).
@@ -1138,7 +1138,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-002 · Create and edit an automation
 
-- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), May use 'Ask' tools without asking (off by default; shown when the project has a connected tool switched on, or when it's on; MCP-013), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
+- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), May use 'Ask' tools without asking (off by default; shown when the project's agents get a connected tool, a server on for it with network access, or when it's on; MCP-013), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
 - **Acceptance:** every field round-trips through `GET`; a save with a stale `if_rev` gets 409 and the user is told; the server's validation message is shown; the project can't change after creation.
 - **API / events / tools:** API: `POST /automations` (201), `PATCH /automations/{id}` (partial; `if_rev`); events: `automation` (`created`, `updated`).
 - **Desktop:** Automations → New (Ctrl+N), select a row, Save (Ctrl+S), ⋯ → Duplicate (Ctrl+D).
@@ -1216,15 +1216,16 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-001 · Add and remove tool servers
 
-- **Behaviour:** Settings → Connections → Connected tools lists every remote MCP server with its status (Connected, Sign in again, Key refused, Can't be reached, Not signed in, Not checked), host, a detail line ("Signed in · 23 tools · used by 2 projects", or the status detail) and its actions. **Add a tool server** offers the catalog (Jira and Confluence, Linear, GitHub) and Other…; Atlassian shows its two endpoints with what each asks for. Servers are global and each is one account. Remove asks for a second click and takes the server out of every project, with its tool choices (the call log stays). Only `https` addresses on the public internet are accepted.
+- **Behaviour:** Settings → Connections → Connected tools lists every global remote MCP server with its status (Connected, Sign in again, Key refused, Can't be reached, Not signed in, Not checked), host, its **Everywhere** switch (MCP-014), a detail line ("Signed in · 23 tools · used by 2 projects, switched off in 1", or the status detail) and its actions. Below, **Projects' own tools** lists each project's own servers (MCP-015) grouped by project, read only, with **Open its settings**. **Add a tool server** offers the catalog (Jira and Confluence, Linear, GitHub) and Other…, and **On for every project** (on by default in the app); Atlassian shows its two endpoints with what each asks for. Each server is one account. Remove asks for a second click and takes the server out of every project, with its tool choices (the call log stays). Only `https` addresses on the public internet are accepted. With no global server: "No tools connected yet" (or "No tools for every project yet" when only projects' own exist) and **Add a tool server**.
 - **Acceptance:**
   - the catalog comes from `GET /mcp/catalog`;
+  - `GET /mcp/servers` returns every server, a project's own too (`project_id`), so the transcript can name any of them; the global list shows only `project_id: ""`;
   - an `http://`, user-info, LAN, tailnet or loopback address is refused with the server's error ("This address isn't public…"), checked at save and at every connection;
   - a new server appears without reloading (`mcp_servers`);
   - no response ever carries a token, key or client secret (`has_key`, `client_id` only);
   - Remove needs a second click and the server leaves every project.
 - **API / events / tools:** API: `GET /mcp/catalog`, `GET`/`POST /mcp/servers`, `PATCH`/`DELETE /mcp/servers/{id}`, `POST /mcp/servers/{id}/refresh-tools`; events: `mcp_servers`.
-- **Desktop:** Settings → Connections → Connected tools; Add a tool server.
+- **Desktop:** Settings → Connections → Connected tools; Add a tool server; Projects' own tools → Open its settings.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `catalog`, `add`, `rm`, `tools`)
 
 ### MCP-002 · Sign in to a server in the browser
@@ -1254,26 +1255,30 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-004 · Sign-ins renew themselves
 
-- **Behaviour:** A browser sign-in renews 60 seconds before it expires and once after a refusal, one renewal at a time per server, saving a new refresh token before using it; servers attached to a project are renewed weekly. Network trouble is retried and the server stays connected. Only when renewing truly fails (or a key is refused, or after a backup restore) does the server become `needs_auth`: its row says Sign in again (or Key refused) with the reason, and each project using it gets one `mcp_auth` inbox item, closed by itself when the server signs in again. Agents are told the server needs a new sign-in and carry on. A call refused for a missing scope sets "Needs more access: …".
+- **Behaviour:** A browser sign-in renews 60 seconds before it expires and once after a refusal, one renewal at a time per server, saving a new refresh token before using it; servers some project uses (MCP-014) are renewed weekly. Network trouble is retried and the server stays connected. Only when renewing truly fails (or a key is refused, or after a backup restore) does the server become `needs_auth`: its row says Sign in again (or Key refused) with the reason, and each project whose agents get it gets one `mcp_auth` inbox item, closed by itself when the server signs in again. Agents are told the server needs a new sign-in and carry on. A call refused for a missing scope sets "Needs more access: …".
 - **Acceptance:**
   - a failed renewal makes exactly one `mcp_auth` item per project and server, not repeated while open;
   - signing in again closes them (`inbox_resolved`);
-  - **Sign in** on the item opens Settings → Connections; **Dismiss** answers `dismiss`;
+  - **Sign in** on the item opens Settings → Connections, or for a project's own server that project's settings on Network & tools; **Dismiss** answers `dismiss`;
+  - a project that switched a server off gets no item for it;
   - a restored backup shows every browser sign-in as "Restored from a backup: sign in again".
 - **API / events / tools:** API: `GET /inbox`, `POST /inbox/{id}/answer` (`dismiss`), `GET /mcp/servers` (`status`, `status_detail`); events: `mcp_auth`, `inbox_resolved`, `mcp_servers`.
 - **Desktop:** Needs you; Settings → Connections → Connected tools.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp list`, `inbox`, `answer … dismiss`, `mcp connect`)
 
-### MCP-005 · Attach servers to a project
+### MCP-005 · Switch servers on or off for a project
 
-- **Behaviour:** Project settings → Network & tools → Connected tools lists every server with a switch; on attaches it to the project (applies at once, no Save), and every chat, helper and automation run of the project can then use it. Each row shows the status and "14 allowed · 7 ask · 2 off" with **Choose tools**. With no servers: "None connected yet. Add one in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access."
+- **Behaviour:** Project settings → Network & tools → Connected tools lists, in three cards: **Everywhere** (global servers on for every project; "On for every project in Settings. Switch one off and this project's agents don't get it."), **This project's own** (MCP-015) and **Off everywhere** (global servers switched off in Settings; "Switch one on for this project only."). Each row has an icon (globe, or folder for its own), the status chip, "14 allowed · 7 ask · 2 off" when on ("Switched off for this project" when a server on everywhere or its own is off here), **Choose tools** when on, and a switch that applies at once (no Save). Every chat, helper and automation run of the project uses the servers on. The rule is MCP-014's. A line under the cards says "Every chat, helper and automation in this project acts with these sign-ins. Switches apply at once." With no global servers: "Tools for every project are added in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access." and the cards dimmed.
 - **Acceptance:**
   - switching a server on or off takes effect on agents' next call, without restarting chats;
-  - switching it off keeps the tool choices; detaching drops them;
-  - the section follows `project_mcp` events from other devices.
-- **API / events / tools:** API: `GET /projects/{id}/mcp`, `PUT /projects/{id}/mcp/{server}` `{enabled}`, `DELETE /projects/{id}/mcp/{server}`; events: `project_mcp`, `mcp_servers`.
+  - switching it off keeps the tool choices; forgetting the project's choices (`DELETE`) drops them and the server follows its Everywhere switch;
+  - switching a server to what the project would get anyway leaves no choice behind (`choice: ""`);
+  - setting a tool's policy never switches a server on (`enabled` left out);
+  - another project's own server is never listed (`404` on `PUT`);
+  - the section follows `project_mcp` and `mcp_servers` events from other devices.
+- **API / events / tools:** API: `GET /projects/{id}/mcp` (`servers[].enabled`, `choice`, `project_id`, `global_on`), `PUT /projects/{id}/mcp/{server}` `{enabled?}`, `DELETE /projects/{id}/mcp/{server}`; events: `project_mcp`, `mcp_servers`.
 - **Desktop:** Project settings (Ctrl+,) → Network & tools → Connected tools.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp list`, `attach [--off]`, `detach`)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp list`, `on`, `off`, `attach [--off]`, `detach`)
 
 ### MCP-006 · Choose tools: Allow, Ask, Off
 
@@ -1289,9 +1294,10 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-007 · Agents look up and call connected tools
 
-- **Behaviour:** Agents get `switchboard_mcp_tools` (the index; a search; the full description and input schema of up to 8 tools inside `<mcp-tools>`) and `switchboard_mcp_call` (server, tool, arguments), plus a short "Connected tools" index in their instructions (40 names per server, 2 KB). A call is checked in order: network not none, server attached and on, signed in, tool exists, no project secret in the arguments, then the policy. Results come back framed in `<mcp-result>` as untrusted (text joined, images and audio omitted, links listed and never fetched, 60,000 characters, secrets masked); an error result is a tool error the agent can correct. Limits: 30 calls a minute and 1,500 a day per chat, 90 and 6,000 per project, 4 at once per server, 60 s per call (10–300 per server), 64 KB arguments, 4 MB responses; a timed-out call isn't resent. Server instructions never reach a prompt; a tool needing interactive input fails. A model request naming vendor-side MCP servers is refused in every mode.
+- **Behaviour:** Agents get `switchboard_mcp_tools` (the index; a search; the full description and input schema of up to 8 tools inside `<mcp-tools>`) and `switchboard_mcp_call` (server, tool, arguments), plus a short "Connected tools" index in their instructions (40 names per server, 2 KB). A call is checked in order: network not none, server on for the project, signed in, tool exists, no project secret in the arguments, then the policy. Results come back framed in `<mcp-result>` as untrusted (text joined, images and audio omitted, links listed and never fetched, 60,000 characters, secrets masked); an error result is a tool error the agent can correct. Limits: 30 calls a minute and 1,500 a day per chat, 90 and 6,000 per project, 4 at once per server, 60 s per call (10–300 per server), 64 KB arguments, 4 MB responses; a timed-out call isn't resent. Server instructions never reach a prompt; a tool needing interactive input fails. A model request naming vendor-side MCP servers is refused in every mode.
 - **Acceptance:**
-  - the tools are offered only when the project's network isn't `none` and a server is attached and on (never to a memory tidy);
+  - the tools are offered only when the project's network isn't `none` and a server is on for it (MCP-014; never to a memory tidy);
+  - another project's own server can't be looked up or called ("no connected server …");
   - result text can't close `<mcp-result>` or open another frame;
   - a call carrying a project secret's value is refused;
   - an approved call's result arrives as a system message that opens no user-only tool.
@@ -1301,10 +1307,11 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-008 · Approve a tool call
 
-- **Behaviour:** A call to an Ask tool (or any call in an ask-mode project) raises an approval bound to the server, tool, exact arguments and the tool's definition hash, and returns to the agent at once. The card: "Jira wants to: Create an issue", the tool name, each argument (long ones fold: "N lines, Show all"), a destructive badge, "This runs with your Jira sign-in, with exactly these arguments.", an automation note when the chat is a run's, and **Decline**, **Approve**, **Approve and always allow this tool** (also sets the tool to Allow for the project). On approve the server re-checks that the server is attached and on, the project has network access, the tool isn't Off, its definition is unchanged, the arguments hold no project secret and the chat isn't stopped, then runs exactly the stored arguments. Resolved: "Approved · done", "Approved, but it failed", "Declined", "Not run: the tool changed since". Stopping a chat declines its waiting calls; at most 3 wait per chat.
+- **Behaviour:** A call to an Ask tool (or any call in an ask-mode project) raises an approval bound to the server, tool, exact arguments and the tool's definition hash, and returns to the agent at once. The card: "Jira wants to: Create an issue", the tool name, each argument (long ones fold: "N lines, Show all"), a destructive badge, "This runs with your Jira sign-in, with exactly these arguments.", an automation note when the chat is a run's, and **Decline**, **Approve**, **Approve and always allow this tool** (also sets the tool to Allow for the project). On approve the server re-checks that the server is still on for the project (MCP-014), the project has network access, the tool isn't Off, its definition is unchanged, the arguments hold no project secret and the chat isn't stopped, then runs exactly the stored arguments. Resolved: "Approved · done", "Approved, but it failed", "Declined", "Not run: the tool or its server changed since". Stopping a chat declines its waiting calls; at most 3 wait per chat.
 - **Acceptance:**
   - the arguments shown are exactly the ones run;
-  - a definition change between asking and approving gives `stale` and runs nothing;
+  - a definition change between asking and approving gives `stale` and runs nothing; so does the project switching the server off;
+  - a server on everywhere (no choice stored for the project) runs when approved;
   - "always" sets the tool to Allow;
   - the card renders every string as plain text.
 - **API / events / tools:** API: `POST /inbox/{id}/answer` `{text: "approve" | "deny", always?}`; events: `approval` (`action: "mcp_call"`), `approval_resolved` (`outcome`: done, failed, stale, declined).
@@ -1313,11 +1320,11 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-009 · Connected tools follow the network policy
 
-- **Behaviour:** **No network**: no connected tools (not offered; a call fails "connected tools are unavailable: this project has no network access"; a waiting approval no longer runs). **Allowlist** and **Full internet**: attaching a server is the allowance, even for a host not on the allowlist; calls leave from the control plane, not the egress proxy. Every plane-side request is `https` to a public address, pinned to the address checked, with no redirects, proxy or cookies. `GET /projects/{id}` returns `mcp_reach` so the Network section can say "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
+- **Behaviour:** **No network**: no connected tools (not offered; a call fails "connected tools are unavailable: this project has no network access"; a waiting approval no longer runs). **Allowlist** and **Full internet**: a server being on for the project (its own, switched on there, or on everywhere and not switched off) is the allowance, even for a host not on the allowlist; calls leave from the control plane, not the egress proxy. Every plane-side request is `https` to a public address, pinned to the address checked, with no redirects, proxy or cookies. `GET /projects/{id}` returns `mcp_reach` so the Network section can say "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
 - **Acceptance:**
   - a No-network project's chats have no `switchboard_mcp_*` tools;
-  - an Allowlist project can call an attached server whose host isn't listed;
-  - `mcp_reach` lists the hosts of the servers switched on for the project;
+  - an Allowlist project can call a server on for it whose host isn't listed, a server on everywhere included;
+  - `mcp_reach` lists the hosts of the servers on for the project, and nothing with no network;
   - a policy change applies to the next call.
 - **API / events / tools:** API: `PATCH /projects/{id}` (`network`), `GET /projects/{id}` (`mcp_reach`, `mcp_hosts`); tools: `switchboard_mcp_call`.
 - **Desktop:** Project settings → Network & tools → Network (the "Also reachable through Switchboard" line, Desktop ✅; see PROJ-001) and Connected tools.
@@ -1344,9 +1351,9 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-012 · Helpers and automation runs use connected tools
 
-- **Behaviour:** Every chat of a project with an attached server gets the tools: the coordinator, plain chats, helpers and automation runs (not a memory tidy). A helper's approvals show in its own chat and in Needs you; a lean coordinator relaying a helper's approved call hears only the outcome, never the result. An automation run whose call waits for approval shows as needs you.
+- **Behaviour:** Every chat of a project with a server on for it gets the tools: the coordinator, plain chats, helpers and automation runs (not a memory tidy). A helper's approvals show in its own chat and in Needs you; a lean coordinator relaying a helper's approved call hears only the outcome, never the result. An automation run whose call waits for approval shows as needs you.
 - **Acceptance:**
-  - a helper and a run can call an attached server's tools;
+  - a helper and a run can call the tools of a server on for the project;
   - a run waiting on an approval is `needs_you`;
   - the relayed line carries no result text.
 - **API / events / tools:** tools: `switchboard_mcp_tools`, `switchboard_mcp_call`; events: `approval`, `automation` (`run`).
@@ -1355,7 +1362,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-013 · An automation may use 'Ask' tools without asking
 
-- **Behaviour:** A per-automation, user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, off by default), in the editor's Permissions beside Allow push and Allow pull request. While a run is going, its chat and the helpers it starts may call Ask tools without waiting; each such call is logged with policy `automation`, the agent sees "[Ran without asking: this automation may use 'Ask' tools]", and the chat shows the line in the tidy view. Off tools stay off and ask-mode projects still ask. It's read at each call (switching it off holds from the next call) and has no effect outside an active run. Agents' proposals never set it. The editor shows it when the project has a connected tool switched on (or when it's on); the automations list marks such an automation with a plug icon; a run's approval card names the automation and the switch. Cross-reference: AUTO-009.
+- **Behaviour:** A per-automation, user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, off by default), in the editor's Permissions beside Allow push and Allow pull request. While a run is going, its chat and the helpers it starts may call Ask tools without waiting; each such call is logged with policy `automation`, the agent sees "[Ran without asking: this automation may use 'Ask' tools]", and the chat shows the line in the tidy view. Off tools stay off and ask-mode projects still ask. It's read at each call (switching it off holds from the next call) and has no effect outside an active run. Agents' proposals never set it. The editor shows it when the project's agents get a connected tool (a server on for it, and network access) or when it's on; the automations list marks such an automation with a plug icon; a run's approval card names the automation and the switch. Cross-reference: AUTO-009.
 - **Acceptance:**
   - off: a run's Ask call waits and the run becomes `needs_you`;
   - on: it runs and is logged as `automation`;
@@ -1366,7 +1373,44 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 - **Desktop:** Automations → editor → Permissions; the list's plug icon.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation add`/`set --allow-mcp-ask`)
 
-<!-- source: internal/core/mcp.go, internal/core/mcpclient.go, internal/core/mcpoauth.go, internal/api/mcp.go, internal/store/mcp.go, cmd/sbctl/mcp.go, clients/desktop/src (McpConnections.qml, McpConnect.qml, McpProjectSection.qml, McpTools.qml, McpApprovalCard.qml, AutomationEditor.qml, InboxPopup.qml, chatmodel.cpp) -->
+### MCP-014 · Servers for every project, with an Everywhere switch
+
+- **Behaviour:** A server added in Settings is global (`project_id: ""`). Its **Everywhere** switch (`global_on`) decides what a project gets when it hasn't chosen: on, every project's agents get it; off, only the projects that switched it on. A project's own switch wins either way, and survives later changes of the Everywhere switch. The rule: a project's agents get a server that is its own and not switched off there, or global and switched on there, or global, on everywhere and not switched off there; never another project's own; none without network access. Switching a server in a project to what it would get anyway forgets that project's choice. The Add dialog from Settings has **On for every project** (on by default in the app; `global_on` defaults to `false` in the API, as before scopes). The first time a project gets a server, its tools' starting policies (MCP-006) are stored, also for a server on everywhere. Settings' row shows "used by N projects" (projects with network access that get it) and "switched off in N". Servers from before scopes are global with Everywhere off: the projects that had one switched on keep it, and one attached but switched off stays off when Everywhere is later switched on.
+- **Acceptance:**
+  - Everywhere on: a project that never chose gets the server, with its starting policies stored;
+  - Everywhere off: only projects that switched it on get it;
+  - a project that switched it off doesn't get it when Everywhere is on; one that switched it on keeps it when Everywhere goes off;
+  - a project with no network gets none, and isn't counted in "used by";
+  - a project's own server refuses `global_on` ("this server is one project's own…");
+  - after the upgrade, every server is global with `global_on` false, and the projects that used it still do.
+- **API / events / tools:** API: `POST /mcp/servers` (`scope: "global"`, `global_on`), `PATCH /mcp/servers/{id}` `{global_on}`, `GET /mcp/servers` (`project_id`, `global_on`, `projects`, `off_in`, `listed`); events: `mcp_servers`.
+- **Desktop:** Settings → Connections → Connected tools: the Everywhere switch on each row; Add a tool server → On for every project.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp add --on`, `mcp on`, `mcp off`, `mcp list` shows the scope)
+
+### MCP-015 · A project's own tool servers
+
+- **Behaviour:** Project settings → Network & tools → Connected tools → **This project's own**: **Add a tool server for this project** opens the Add dialog (title "Add a tool server for this project", "This project's own: only this project's agents can use it, and it's removed with the project"); the server is `scope: "project:<id>"`. Only that project lists, switches, looks up and calls it; another project's `PUT` answers `404` and a stray choice row elsewhere changes nothing. Its row has **Sign in** / **Sign in again** (browser sign-in, as MCP-002), **Choose tools** when on, **Remove** (click again) and its switch (on by default). With none: an empty state, "No tool servers of its own", "Add one that only this project uses: a client's Jira, this app's Sentry." and **Add a tool server for this project**. Deleting the project revokes (best effort) and deletes its own servers with their choices and policies. In Settings they're listed under **Projects' own tools**, read only (MCP-001). A sign-in item for one opens that project's settings. Slugs are unique across all servers (a second "Jira" is `jira-2`; agents find it by name too).
+- **Acceptance:**
+  - a project's own server is used only by its project, whatever rows exist elsewhere;
+  - `DELETE /projects/{id}/mcp/{server}` on it is refused ("… is this project's own: remove it instead");
+  - deleting the project deletes the server (`mcp_servers` event) and leaves global servers alone;
+  - an unknown project in `scope` is refused before the address is checked ("no project …").
+- **API / events / tools:** API: `POST /mcp/servers` (`scope: "project:<id>"`), `DELETE /mcp/servers/{id}`, `GET /projects/{id}/mcp` (`project_id`); events: `project_mcp`, `mcp_servers`.
+- **Desktop:** Project settings → Network & tools → Connected tools → This project's own.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`mcp add --scope project:<id>`, `project mcp on|off`, `mcp rm`)
+
+### MCP-016 · What connected tools cost agents' instructions
+
+- **Behaviour:** Each server a project gets adds a line to every agent's instructions (its slug, name and up to 40 tool names not set to Off; 2,000 characters in all). Project settings → Connected tools says so above its cards: "41 tools in agents' instructions from 4 servers · about 370 tokens. Switch off what this project doesn't need." (tokens: characters / 4), or "No connected tools are on for this project: nothing is added to its agents' instructions." Settings says which servers are on everywhere and how many tool names they put in every project's agents ("On everywhere: Google. Every project's agents carry up to 12 tool names…"), or "None is on everywhere…".
+- **Acceptance:**
+  - `context` matches the index agents get (servers and tool names listed, its length);
+  - it's all `0` with no network access;
+  - switching a server or a tool off lowers it at once.
+- **API / events / tools:** API: `GET /projects/{id}/mcp` (`context: {servers, tools, chars}`), `GET /mcp/servers` (`listed`).
+- **Desktop:** Project settings → Network & tools → Connected tools (the line at the top); Settings → Connections → Connected tools.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp list` prints it)
+
+<!-- source: internal/core/mcp.go (mcpUses, McpContext), internal/core/mcpclient.go, internal/core/mcpoauth.go, internal/core/cleanup.go (DeleteProject), internal/api/mcp.go, internal/store/mcp.go, internal/store/cleanup.go, cmd/sbctl/mcp.go, clients/desktop/src (McpConnections.qml, McpConnect.qml, McpProjectSection.qml, McpTools.qml, McpApprovalCard.qml, AutomationEditor.qml, InboxPopup.qml, chatmodel.cpp) -->
 
 ## ADV: the advisor
 
