@@ -166,7 +166,7 @@ once in the chat (and its parent's). Your own delete doesn't ask: you decide.
 
 API: `GET/PUT /api/v1/settings/retention` with `{"days": N}` (0 = never).
 
-<!-- source: internal/core/retention.go (applyRetention, holdsUnaccepted, retentionNotice); internal/api/api.go:514-526; clients/desktop/src/Settings.qml:525-580 -->
+<!-- source: internal/core/retention.go (applyRetention, holdsUnaccepted, retentionNotice); internal/api/api.go:514-526; clients/desktop/src/ChatSettingsPane.qml:12-34,55-99 -->
 
 ## Machines catch up
 

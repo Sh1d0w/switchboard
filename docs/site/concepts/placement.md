@@ -60,7 +60,7 @@ third of a machine's CPU, so a busy machine with the image still loses to an idl
 without it. A new bootstrap script, or a new base image, makes every built image stale
 until it's built again.
 
-**Price** is a tie-breaker. Set a machine's cost per hour in **Settings → Machines → Edit**,
+**Price** is a tie-breaker. Set a machine's cost per hour in **Settings → Machines** (the machine's pencil button),
 in any currency (use the same one for every machine). It decides between machines with
 about as much room. It never sends a chat to a crowded machine because it's cheap.
 

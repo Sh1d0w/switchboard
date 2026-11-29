@@ -706,7 +706,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Rename a machine, change its labels or capacity (1–256), turn Runs chats off (drain) or on (resume), and remove it when idle or at once.
 - **Acceptance:** draining stops new chats there, and removal shows removing when idle until it's gone.
 - **API / events / tools:** API: `PATCH /machines/{id}` (name, labels, capacity, state), `DELETE /machines/{id}[?force=1]`.
-- **Desktop:** Settings → Machines → Edit, Runs chats, Remove.
+- **Desktop:** Settings → Machines: a machine's pencil button (labels, chats at once, price, **Remove machine**), the **Runs chats** switch; a machine being removed shows **Keep** and **Remove now** under its row.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`drain`, `resume`, `rm`; no edit)
 
 ### MACH-004 · Live machine usage
@@ -811,7 +811,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SET-001 · Usage
 
-- **Behaviour:** Tokens per project and model for today / 7 / 30 days, with costs for priced models.
+- **Behaviour:** Tokens per project and model for today / 7 / 30 days, with costs for priced models: the totals first (cost, input, cached, output), then a table with a row per project and model. With nothing in the period it says so, and offers the last 30 days.
 - **Acceptance:** the totals match the server's report for each period.
 - **API / events / tools:** API: `GET /usage`.
 - **Desktop:** Settings → Usage.
@@ -837,6 +837,13 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** a theme change applies while the app runs (the desktop watches the theme files). (theme.cpp:14-28)
 - **Desktop:** automatic.
 - **Parity:** Desktop ✅ · Android ☐ (follow the system theme and language) · sbctl n/a
+
+### SET-005 · The Settings panel
+
+- **Behaviour:** One panel for the app's and the server's settings. Its sections are listed on the left with an icon each, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage); on a narrow window the list shows only the icons. The open section is on the right with its title, one line on what it's for, and its own scroll. Every section is built from the same parts: titled groups, cards, setting rows (name and a short line on the left, the control in a column on the right; the longer story in an info tooltip), list rows with aligned columns, and a friendly empty state. **Connections** has three parts picked at its top: Git hosts, Connected tools and Repositories.
+- **Acceptance:** each section loads what it shows when it's opened, and keeps its number for links from elsewhere (0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search); Esc and the close button close it; what's typed in one section survives a visit to another.
+- **Desktop:** the gear in the sidebar, or Ctrl+Shift+S. (Settings.qml, SettingsSection.qml, SettingsCard.qml, SettingRow.qml, SettingsListRow.qml, EmptyState.qml)
+- **Parity:** Desktop ✅ · Android ☐ (the same sections and groups; a list that opens each section full screen) · sbctl n/a
 
 
 ---
@@ -975,8 +982,8 @@ See [Where a chat runs](../concepts/placement.md).
 - **API / events:** `GET /api/v1/machines` → `price` per machine;
   `PATCH /api/v1/machines/{id}` with `{"price": 0.12}`.
 - **Desktop:**
-  - Settings → Machines → a machine's **Edit** row: the price field (coins icon,
-    "an hour", empty means free);
+  - Settings → Machines → a machine's pencil button: the **Price an hour** field
+    (empty means free);
   - the machine's row shows "N an hour" when it is set.
 - **Parity:** Desktop ✅ · Android ☐
 
@@ -1085,14 +1092,14 @@ See [Web search](../how-to/web-search.md) and [Security model → Web search](..
 
 ### SEARCH-005 · Web search settings, status and a test search
 
-- **Behaviour:** Settings → Web search picks Off, Built-in or My own; shows whether it runs and answers, its version, its engines and the last error; restarts it, downloads the pinned version again, sets a proxy for the engines, and runs a test search with the results inline.
+- **Behaviour:** Settings → Web search picks Off, Built-in or My own; shows whether it runs and answers, its version, its engines and the last error; restarts it, updates a container that is behind its pinned version (**Update**, shown only then), sets a proxy for the engines, and runs a test search with the results inline.
 - **Acceptance:**
   - Off removes the tool from every chat;
   - the status follows a start (starting → running);
-  - Restart and Update to the pinned version recreate the container;
+  - Restart and Update recreate the container;
   - a test search shows titles, links, snippets, engines and the time taken.
 - **API / events / tools:** `GET`/`PUT /websearch`, `POST /websearch/test`, `POST /websearch/restart`.
-- **Desktop:** Settings → Web search (the last tab, after Backups).
+- **Desktop:** Settings → Web search (in the Agents group).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (REST only)
 
 ### SEARCH-006 · Limits, cache and outages

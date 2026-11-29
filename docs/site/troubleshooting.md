@@ -53,7 +53,7 @@ make status                                # running? which chat containers are 
 
 - **A file from an agent was saved instead of opened**: On purpose: only inert files (images, PDF, text) open directly.
 
-<!-- source: clients/desktop/src/Settings.qml:440-460; docs/STATUS.md "The desktop app" -->
+<!-- source: clients/desktop/src/ServerPane.qml:81-114; docs/STATUS.md "The desktop app" -->
 
 ## Models
 
