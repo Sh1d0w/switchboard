@@ -58,7 +58,7 @@ async function handle(msg: any) {
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
         }
         if (name === "advise") args.workspace = await workspaceChanges().catch((e) => `(couldn't read: ${e?.message ?? e})`);
-        if (name === "attach") {
+        if (name === "attach" || name === "upload_image") {
           try {
             args.data_b64 = readAttachment(String(args.path ?? ""));
           } catch (e: any) {
