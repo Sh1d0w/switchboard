@@ -4,7 +4,7 @@
 #include <QMutex>
 #include <QQuickImageProvider>
 
-// "image://icon/<name>/<rrggbb[aa]>": a bundled Lucide icon (src/icons, ISC licence)
+// "image://icon/<name>/<[aa]rrggbb>" (QML's colour form): a bundled Lucide icon (src/icons, ISC licence)
 // drawn in that colour at the requested size, so icons stay crisp at any scale and
 // follow the live theme. Unknown names draw nothing.
 class IconProvider : public QQuickImageProvider {

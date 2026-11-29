@@ -894,7 +894,8 @@ private slots:
         const QByteArray svg = IconProvider::tinted("check/ff8800");
         QVERIFY(svg.contains("#ff8800"));
         QVERIFY(!svg.contains("currentColor"));
-        QVERIFY(IconProvider::tinted("check/ff880080").contains("opacity=\"0.502\""));
+        QVERIFY(IconProvider::tinted("check/80ff8800").contains("opacity=\"0.502\""));
+        QVERIFY(IconProvider::tinted("check/80ff8800").contains("#ff8800"));
         QVERIFY(IconProvider::tinted("../Main/ff8800").isEmpty());
         QVERIFY(IconProvider::tinted("nope-not-an-icon/000000").isEmpty());
         QVERIFY(!IconProvider::tinted("check/\"><script>").contains("script"));
@@ -2702,6 +2703,260 @@ Rectangle {
         QVERIFY(card->property("canPush").toBool());
         QVERIFY(!card->property("canPR").toBool());
         QLocale::setDefault(QLocale::system());
+    }
+
+    // Opt-in benchmark of the transcript with a real chat's history: SB_BENCH_HISTORY names a
+    // file with GET /threads/{id}/events' answer. Times the model load, opening the chat (the
+    // first frame at its end) and scrolling it through, in the tidy and the details view.
+    void chatPaneBenchmark() {
+        const QString path = qEnvironmentVariable("SB_BENCH_HISTORY");
+        if (path.isEmpty())
+            QSKIP("set SB_BENCH_HISTORY to a chat's events JSON");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray raw = f.readAll();
+        QElapsedTimer t;
+        t.start();
+        const QVariantList events = QJsonDocument::fromJson(raw).toVariant().toList();
+        qInfo("parse %lld KB: %lld ms (%lld events)", qint64(raw.size() / 1024), t.elapsed(), qint64(events.size()));
+        QVariantList lean;
+        for (const auto &v : events)
+            lean << Backend::leanEvent(v.toMap());
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}});
+        backend.m_threads.insert("t0", QVariantMap{{"id", "t0"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}});
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(1100, 900);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(view.contentItem());
+        QVERIFY(list);
+        auto frame = [&] { QCoreApplication::processEvents(); (void)view.grabWindow(); };
+
+        for (bool details : {false, true}) {
+            backend.m_chat.setTidy(!details);
+            const QVariantList &evs = details ? events : lean;
+            for (int round = 0; round < 3; ++round) {
+                backend.m_chat.clear();
+                frame();
+                t.restart();
+                backend.m_chat.load(evs);
+                const qint64 model = t.elapsed();
+                backend.m_threadId = "t1";
+                emit backend.threadSelected();
+                frame();
+                const qint64 first = t.elapsed();
+                frame(); // (what callLater queued)
+                const qint64 settled = t.elapsed();
+                qInfo("%s round %d: %d rows, model %lld ms, first frame %lld ms, settled %lld ms", details ? "details" : "tidy", round,
+                      backend.m_chat.rowCount(), model, first, settled);
+            }
+            { // a frame with nothing new: what drawing alone costs here (software rendering)
+                QElapsedTimer idle;
+                idle.start();
+                for (int i = 0; i < 20; ++i) {
+                    view.contentItem()->update();
+                    frame();
+                }
+                qInfo("%s idle frame: %.1f ms", details ? "details" : "tidy", idle.elapsed() / 20.0);
+            }
+            { // a frame moved 1 px: drawing without making any row (software rendering here)
+                QElapsedTimer moved;
+                const qreal y0 = list->property("contentY").toReal();
+                moved.start();
+                for (int i = 1; i <= 20; ++i) {
+                    list->setProperty("contentY", y0 - i);
+                    frame();
+                }
+                qInfo("%s 1 px frame: %.1f ms", details ? "details" : "tidy", moved.elapsed() / 20.0);
+                list->setProperty("contentY", y0);
+                frame();
+            }
+            // scroll from the end to the top and back, 300 px a frame
+            const qreal height = list->property("contentHeight").toReal();
+            QList<qint64> steps;
+            qreal y = list->property("contentY").toReal();
+            const qreal top = -list->property("topMargin").toReal();
+            for (int dir : {-1, 1}) {
+                for (int i = 0; i < 400; ++i) {
+                    const qreal next = dir < 0 ? std::max(top, y - 300) : y + 300;
+                    if ((dir < 0 && y <= top) || (dir > 0 && next > list->property("contentHeight").toReal()))
+                        break;
+                    y = next;
+                    t.restart();
+                    list->setProperty("contentY", y);
+                    frame();
+                    steps << t.elapsed();
+                }
+            }
+            std::sort(steps.begin(), steps.end());
+            qint64 sum = 0;
+            for (qint64 s : steps)
+                sum += s;
+            if (!steps.isEmpty())
+                qInfo("%s scroll (content %.0f px): %lld frames, mean %.1f ms, p90 %lld ms, max %lld ms", details ? "details" : "tidy", height,
+                      qint64(steps.size()), double(sum) / steps.size(), steps[steps.size() * 9 / 10], steps.last());
+        }
+    }
+
+    // Opt-in pictures of every Settings tab, as a server shows them: SB_SETTINGS_SERVER is
+    // that server's address (only read from), SB_SHOTS the folder for the pictures.
+    void settingsShots() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
+        if (server.isEmpty() || dir.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Schedule schedule;
+        HostSetup hostSetup;
+        Backend backend(server);
+        backend.refresh();
+        backend.loadMachines();
+        backend.loadConnections();
+        backend.loadServer();
+        backend.loadBackup();
+        backend.loadMcpServers();
+        QTest::qWait(2500);
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+            view.rootContext()->setContextProperty(name, obj);
+        QQmlComponent c(view.engine());
+        const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
+        c.setData("import QtQuick\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg; Settings { id: s; objectName: \"settings\" } }",
+                  QUrl("qrc:/settingsharness.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl("qrc:/settingsharness.qml"), nullptr, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *settings = root->findChild<QObject *>("settings");
+        QVERIFY(settings);
+        const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 8;
+        for (int i = 0; i < tabs; ++i) {
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, i));
+            QTest::qWait(1500);
+            view.grabWindow().save(dir + QString("/settings-%1.png").arg(i));
+        }
+    }
+
+    // A chat opened before shows at once from its copy, which the live stream kept current;
+    // only what's newer than the copy is asked for, and the copy keeps no tool output.
+    void chatHistoryCache() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList asked;
+        QHash<QString, QByteArray> answers; // path (without the query) -> JSON
+        answers.insert("/api/v1/threads/t1/events",
+                       R"([{"id":1,"thread_id":"t1","type":"user_message","payload":{"text":"hello"},"ts":1},)"
+                       R"({"id":2,"thread_id":"t1","type":"tool_call","payload":{"id":"c1","title":"ls","kind":"execute","status":"completed","output":"BIG OUTPUT"},"ts":2},)"
+                       R"({"id":3,"thread_id":"t1","type":"assistant_text","payload":{"message_id":"m1","text":"first answer"},"ts":3}])");
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                connect(sock, &QTcpSocket::readyRead, sock, [&, sock] {
+                    const QByteArray req = sock->peek(65536);
+                    if (!req.contains("\r\n\r\n"))
+                        return;
+                    sock->readAll();
+                    const QByteArray target = req.split(' ').value(1);
+                    asked << QString::fromUtf8(target);
+                    const QByteArray path = target.split('?').value(0);
+                    QByteArray body = answers.value(QString::fromUtf8(path), path.endsWith("/events") ? "[]" : "{}");
+                    if (path.contains("/stream")) // (no live stream here: the test feeds events)
+                        body = "";
+                    sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                                QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+        Backend backend("http://127.0.0.1:" + QString::number(server.serverPort()));
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
+        backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"status", "idle"}});
+        auto history = [&](const QString &id) {
+            for (const QString &a : asked)
+                if (a.startsWith("/api/v1/threads/" + id + "/events"))
+                    return a;
+            return QString();
+        };
+        auto text = [&] {
+            QStringList out;
+            for (int r = 0; r < backend.m_chat.rowCount(); ++r)
+                out << backend.m_chat.data(backend.m_chat.index(r), ChatModel::TextRole).toString();
+            return out.join("|");
+        };
+
+        backend.selectThread("t1"); // first time: from the server, lean
+        QVERIFY(backend.historyLoading());
+        QTRY_VERIFY(!backend.historyLoading());
+        QVERIFY2(history("t1").contains("lean=1"), qPrintable(history("t1")));
+        QVERIFY(text().contains("first answer"));
+
+        backend.handleEvent({{"id", 4}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m2"}, {"text", "live answer"}}}, {"ts", 4}});
+        backend.selectThread("t2");
+        QTRY_VERIFY(!backend.historyLoading());
+        // while another chat is open, the stream goes on adding to t1's copy (deltas don't)
+        backend.handleEvent({{"id", 0}, {"thread_id", "t1"}, {"type", "assistant_delta"}, {"payload", QVariantMap{{"message_id", "m3"}, {"text", "x"}}}});
+        backend.handleEvent({{"id", 5}, {"thread_id", "t1"}, {"type", "tool_call"}, {"payload", QVariantMap{{"id", "c2"}, {"title", "cat"}, {"output", "MORE OUTPUT"}}}, {"ts", 5}});
+        backend.handleEvent({{"id", 6}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m4"}, {"text", "while away"}}}, {"ts", 6}});
+
+        asked.clear();
+        backend.selectThread("t1"); // again: shown before anything comes back
+        QVERIFY(!backend.historyLoading());
+        QVERIFY2(text().contains("first answer") && text().contains("live answer") && text().contains("while away"), qPrintable(text()));
+        QTRY_VERIFY(!history("t1").isEmpty());
+        QVERIFY2(history("t1").contains("since=6") && history("t1").contains("lean=1"), qPrintable(history("t1")));
+        const auto &copy = backend.m_history.value("t1");
+        QCOMPARE(copy.last, qint64(6));
+        QCOMPARE(copy.events.size(), 6); // (3 loaded, 3 from the stream; the delta isn't kept)
+        for (const auto &v : copy.events)
+            QVERIFY(!v.toMap().value("payload").toMap().contains("output"));
+
+        // something the stream missed comes with the catch-up, in its place
+        answers.insert("/api/v1/threads/t2/events",
+                       R"([{"id":7,"thread_id":"t2","type":"assistant_text","payload":{"message_id":"m5","text":"t2 says"},"ts":7}])");
+        backend.selectThread("t2"); // (its copy is empty: the catch-up brings event 7)
+        QTRY_VERIFY(text().contains("t2 says"));
+
+        // the details view isn't cached: everything comes from the server again
+        backend.setShowDetails(true);
+        QVERIFY(backend.m_history.isEmpty());
+        asked.clear();
+        backend.selectThread("t1");
+        QVERIFY(backend.historyLoading());
+        QTRY_VERIFY(!history("t1").isEmpty());
+        QVERIFY(!history("t1").contains("lean=1"));
+        QTRY_VERIFY(!backend.historyLoading());
+        QVERIFY(backend.m_history.isEmpty());
+        backend.setShowDetails(false);
     }
 };
 

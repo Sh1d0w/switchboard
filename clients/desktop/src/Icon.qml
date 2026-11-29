@@ -11,15 +11,13 @@ Image {
     property color color: Ui.text
     width: size
     height: size
-    // (#aarrggbb from QML becomes rrggbbaa for the provider)
-    readonly property string hex: {
-        const s = String(color).slice(1)
-        return s.length === 8 ? s.slice(2) + s.slice(0, 2) : s
-    }
-    source: name !== "" ? "image://icon/" + name + "/" + hex : ""
+    // the colour as QML writes it, without the # (rrggbb, or aarrggbb when see-through): one
+    // short expression, since a transcript makes thousands of icons as it scrolls
+    source: name !== "" ? "image://icon/" + name + "/" + String(color).slice(1) : ""
     // in logical pixels: Image renders it at the screen's device pixel ratio itself, and
     // its implicit size (what layouts use) stays the icon's size
-    sourceSize: Qt.size(size, size)
+    sourceSize.width: size
+    sourceSize.height: size
     fillMode: Image.PreserveAspectFit
     smooth: true
     cache: true

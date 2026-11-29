@@ -60,6 +60,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
     // Debug view: every tool call and thought in its own row (off: folded into progress rows).
     Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
+    // the open chat's history is on its way and nothing of it is shown yet
+    Q_PROPERTY(bool historyLoading READ historyLoading NOTIFY historyLoadingChanged)
     // Bumped when any helper's progress changes; bind as (backend.helperRev, backend.helper(id)).
     Q_PROPERTY(int helperRev READ helperRev NOTIFY helpersChanged)
     // Why the project's main chat can't open (e.g. no default model), or empty.
@@ -94,6 +96,7 @@ public:
     Q_INVOKABLE void loadBackup();
     QString activity() const { return m_activity; }
     bool showDetails() const { return m_showDetails; }
+    bool historyLoading() const { return m_historyLoading; }
     void setShowDetails(bool on);
     int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
@@ -306,6 +309,7 @@ signals:
     void projectMcpChanged(const QString &projectId);
     void activityChanged();
     void showDetailsChanged();
+    void historyLoadingChanged();
     void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);
@@ -338,6 +342,21 @@ private:
     void scheduleTree();
     void rebuildTree();
     void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
+    void setHistoryLoading(bool on);
+    // Chats opened before, as the tidy view sees them (lean: no tool output or reasoning
+    // text), kept current by the live stream: opening one again shows it at once, and only
+    // what's newer than the copy is asked for. The details view isn't cached.
+    struct CachedHistory {
+        QVariantList events; // by id, ascending
+        qint64 last = 0;
+    };
+    QHash<QString, CachedHistory> m_history;
+    QStringList m_historyOrder; // least recently opened first
+    static constexpr int kHistoryChats = 16;
+    void rememberHistory(const QString &id, const QVariantList &events);
+    void cacheLive(const QString &tid, const QVariantMap &ev);
+    void catchUp(const QString &id, qint64 since, QVariantList acc, int gen);
+    static QVariantMap leanEvent(const QVariantMap &ev);
     void loadModels();
     void waitForLocal(int tries, std::function<void(const QString &)> done);
     void pruneCache();

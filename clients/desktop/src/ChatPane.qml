@@ -287,14 +287,34 @@ Rectangle {
             // scroll up (by wheel, drag, flick or the scrollbar).
             property bool atEnd: true
             onContentYChanged: if (moving || dragging || vbar.pressed) atEnd = (contentY + height >= contentHeight - 40)
-            onContentHeightChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
-            onCountChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
+            // One jump per event-loop pass, however many height changes come in it: callLater
+            // coalesces calls of the same function (a new arrow each time would not be).
+            function stickToEnd() { if (atEnd && !moving) positionViewAtEnd() }
+            onContentHeightChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
+            onCountChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
             Connections {
                 target: backend
-                function onThreadSelected() { list.atEnd = true; Qt.callLater(() => list.positionViewAtEnd()) }
+                function onThreadSelected() { list.atEnd = true; Qt.callLater(list.stickToEnd) }
+            }
+            Connections { // a whole chat at once (opened, or from its copy): start at its end, not its top
+                target: backend.chat
+                function onModelReset() { list.atEnd = true; list.positionViewAtEnd() }
+            }
+            // a live message's entrance (MessageDelegate), made for it alone and gone after
+            Component {
+                id: entranceAnim
+                ParallelAnimation {
+                    id: rise
+                    property Item row
+                    property Item lift
+                    NumberAnimation { target: rise.row; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: rise.lift; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
+                    onFinished: rise.destroy()
+                }
             }
             delegate: MessageDelegate {
                 columnWidth: 760
+                entrance: entranceAnim
                 working: pane.working
                 onOpenThread: (id) => backend.selectThread(id)
                 onMarkDone: (id, title) => pane.markDone(id, title, false)
@@ -334,7 +354,7 @@ Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(560, parent.width - 48)
                 spacing: 14
-                visible: list.count === 0 && !pane.working
+                visible: list.count === 0 && !pane.working && !backend.historyLoading // (not while it loads)
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.slow } }
                 Rectangle {
