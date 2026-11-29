@@ -526,7 +526,7 @@ What the card shows, from `Backend::helper(id)`:
 | `current` | The first `in_progress` item |
 | `stage`, `subject` | Only while working: from its latest `tool_progress` (or "Thinking" on `reasoning_delta`), cleared by `assistant_delta`, `run_started`, `run_finished` and `status` |
 
-Layout: a bot avatar, the title, "Agent · role · model label · $in/$out/M" (the price, muted, when `price` isn't empty: "$4/$20 per M tokens" shown as "$4/$20/M"), a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this agent's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the agent's chat.
+Layout: a bot avatar, the title, "Agent · role · model label · $in/$out/M" ("Agent" alone when the role is the default: `agent`, or `helper` from older chats; the price, muted, when `price` isn't empty: "$4/$20 per M tokens" shown as "$4/$20/M"), a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this agent's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the agent's chat.
 
 Card status changes: `subagent_finished` → `reported`; `chat_done` for that chat → `done`.
 
@@ -833,7 +833,7 @@ The summary also arrives as the agent's answer text; it must not show twice. On 
 - **Stop** in the header: an agent stops itself (`stop`), the main chat stops with its agents (`stop?tree=1`).
 - An empty main chat offers four suggestions that fill the composer: "Explain how this codebase is organised", "Find and fix failing tests", "Plan a new feature as a plan artifact", "Review recent changes for bugs".
 - The transcript sticks to the bottom while the user is within 40 px of it, and stays put when they scroll up; a **Latest** pill jumps back. Opening a chat jumps to the end.
-- An agent's header shows "project › role" (tap opens the main chat); the main chat's header has project settings.
+- An agent's header shows "project › role" (role `helper` from older chats reads `agent`; tap opens the main chat); the main chat's header has project settings.
 
 <!-- source: clients/desktop/src/ChatPane.qml:45-158, 225-352, 415-447, 518-523; clients/desktop/src/SendButton.qml:1-47 -->
 
