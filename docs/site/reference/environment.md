@@ -103,9 +103,9 @@ Every chat container gets, in this order:
 |---|---|
 | `HOME` | `/home/sb`, the chat's own home folder |
 | `SB_THREAD` | The chat's id. |
-| `SB_KIND` | The chat's kind: `orchestrator` (a project's main chat), `chat`, or `sub` (a helper). |
+| `SB_KIND` | The chat's kind: `orchestrator` (a project's main chat), `chat`, or `sub` (an agent). |
 | `SB_BRANCH` | The chat's branch, `sb/<chat id>`. |
-| `SB_REPOS` | A JSON array with one object per repository: `name`, `base` (the branch a helper starts from) and `upstream` (`true` when a read-only upstream copy is mounted). Empty for a lean coordinator. |
+| `SB_REPOS` | A JSON array with one object per repository: `name`, `base` (the branch an agent starts from) and `upstream` (`true` when a read-only upstream copy is mounted). Empty for a lean coordinator. |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://127.0.0.1:3128`, the egress proxy. Not set when the project's network is `none`. |
 | `NO_PROXY`, `no_proxy` | `127.0.0.1,localhost`. Not set when the network is `none`. |
 | `OPENCODE_DISABLE_CLAUDE_CODE_SKILLS`, `OPENCODE_DISABLE_EXTERNAL_SKILLS` | `1`. Passed with `-e` on `docker run`: OpenCode doesn't load skills from places the agent can write. The project's skills come from Switchboard's skill tool instead. |

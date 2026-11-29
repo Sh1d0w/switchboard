@@ -45,7 +45,7 @@ network policy isn't **No network**.
    shows **Connected** with "Signed in · 23 tools", and its **Everywhere** switch.
 8. Open the project's settings (Ctrl+,), go to **Network & tools** and find **Connected tools**.
    The server is under **Everywhere** (switched on for this project) or **Off everywhere**
-   (switch it on here). Every chat, helper and automation in the project can use the servers
+   (switch it on here). Every chat, agent and automation in the project can use the servers
    switched on.
 
    ![Project settings → Network & tools → Connected tools: Google on everywhere, the project's own Sentry and Jira, Linear off everywhere](../assets/connected-tools-project.png)

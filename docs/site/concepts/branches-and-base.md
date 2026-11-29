@@ -7,7 +7,7 @@ tags: [concepts, git, branches]
 
 # Branches, the mirror and the project base
 
-Every chat works on its own branch, so helpers never step on each other. Switchboard keeps
+Every chat works on its own branch, so agents never step on each other. Switchboard keeps
 the shared copies of your repositories on the control plane and moves work between them in
 a way agents can't abuse.
 
@@ -46,8 +46,8 @@ workspace is first made, it starts from:
 
 1. its own published branch, if it has one (a chat reopened after its disk was freed
    carries on from where it was);
-2. otherwise its **base**: for helpers of the coordinator, the project base `sb/main`; for
-   other helpers, their parent's published branch;
+2. otherwise its **base**: for agents of the coordinator, the project base `sb/main`; for
+   other agents, their parent's published branch;
 3. otherwise upstream's default branch (or the mirror's `HEAD` for repositories without a
    URL).
 
@@ -69,7 +69,7 @@ rewinds later can be put back (see [Guarded against tampering](#guarded-against-
 ## The project base, `sb/main`
 
 The coordinator has no checkout and no branch of its own. Instead, each repository's mirror
-has a branch **`sb/main`**, the project's base: the work accepted so far. Its helpers (and
+has a branch **`sb/main`**, the project's base: the work accepted so far. Its agents (and
 scheduled runs) start from it.
 
 - It's made from upstream's default branch (or the mirror's `HEAD` for a repository without
@@ -78,16 +78,16 @@ scheduled runs) start from it.
   then is set back to it. Once recorded, a `sb/main` that disappears is put back as
   recorded, not made again.
 - It only moves forward, and only through the coordinator's `switchboard_accept(chat)`.
-  Accept takes the commits the helper's **report** was made at (Switchboard records them
-  when the helper reports), or a commit the coordinator names that is on the helper's branch. Commits
-  the helper made after reporting aren't accepted by accident.
+  Accept takes the commits the agent's **report** was made at (Switchboard records them
+  when the agent reports), or a commit the coordinator names that is on the agent's branch. Commits
+  the agent made after reporting aren't accepted by accident.
 - It's **all or none** across repositories: either every repository with something new
   moves, or none does.
-- If the helper's work doesn't contain the current base, accept refuses: accepting it would
-  drop accepted work. An **integrator** helper (which starts from the base) merges the
+- If the agent's work doesn't contain the current base, accept refuses: accepting it would
+  drop accepted work. An **integrator** agent (which starts from the base) merges the
   branch, verifies, and the coordinator accepts the integrator instead. If the base already
   has the work, there's nothing to do.
-- Only the coordinator can accept, and only its own helpers' work. Deleting chats never
+- Only the coordinator can accept, and only its own agents' work. Deleting chats never
   touches `sb/main`.
 
 ### Guarded against tampering
@@ -105,8 +105,8 @@ the one that did it).
 ```mermaid
 flowchart LR
   up[(upstream copy<br/>read-only)] -->|first use| base[sb/main]
-  base -->|helpers start here| h1[sb/helper A]
-  base --> h2[sb/helper B]
+  base -->|agents start here| h1[sb/agent A]
+  base --> h2[sb/agent B]
   base --> int[sb/integrator]
   h1 -->|merge| int
   h2 -->|merge| int
@@ -129,7 +129,7 @@ nothing is lost.
 ## Getting work out
 
 Agents have no Git credentials; `git push` to the real remote doesn't work from a
-container. A helper uses `switchboard_push_branch` and `switchboard_open_pull_request`.
+container. An agent uses `switchboard_push_branch` and `switchboard_open_pull_request`.
 Switchboard exports the branch from the mirror in a throwaway container with no network,
 checks the objects as it imports them into a host-only staging repository, and pushes from
 there with your connection's token. Only the chat's own branch is force-updated on the
@@ -163,4 +163,4 @@ exactly what approving publishes, whatever the agent did to its branch since.
 <!-- source: internal/core/changes.go (changesScript) -->
 
 <!-- source: internal/core/changes.go; internal/api/api.go:383 (GET /threads/{id}/changes) -->
-<!-- screenshot needed: Changes panel showing a helper's committed files with a diff -->
+<!-- screenshot needed: Changes panel showing an agent's committed files with a diff -->

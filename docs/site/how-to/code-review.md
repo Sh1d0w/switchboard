@@ -7,7 +7,7 @@ tags: [how-to, git, review]
 
 # Review an agent's changes line by line
 
-When a helper (or any chat with a branch) has committed something, you can review it like a
+When an agent (or any chat with a branch) has committed something, you can review it like a
 pull request, in real time: comment on lines of its diff, send the comments, and the agent
 amends its work and answers each comment where you wrote it.
 
@@ -51,8 +51,8 @@ and commit, and reply per comment with what you did; ask if something is unclear
 ticked **Allow: push / open PR/MR** (shown when your text mentions them), that permission
 goes with it, as with any message.
 
-In a helper's chat, the coordinator hears one line ("The user sent 2 review comments to
-your helper … on `greet.py`"), not the code.
+In an agent's chat, the coordinator hears one line ("The user sent 2 review comments to
+your agent … on `greet.py`"), not the code.
 
 <!-- source: clients/desktop/src/ReviewBar.qml; internal/core/review.go:235-305, 440-470 -->
 

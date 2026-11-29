@@ -26,7 +26,7 @@ GitHub or GitLab (branches, pull requests) are never touched by any of these.
 ```mermaid
 stateDiagram-v2
   [*] --> Active
-  Active --> Archived: archive, or a helper finishes
+  Active --> Archived: archive, or an agent finishes
   Archived --> Active: a message brings it back
   Archived --> Freed: 10 min idle, workspace checked
   Active --> Freed: Mark done (checked)
@@ -66,9 +66,9 @@ meanwhile is left alone.
 
 ## Archive
 
-You archive a chat yourself (hover it in the sidebar), and **helpers are archived when they
+You archive a chat yourself (hover it in the sidebar), and **agents are archived when they
 finish**. Archived chats move under **Archived · N** in the sidebar, collapsed; open it to
-search them. A new message to an archived chat brings it back. A helper that has reported and
+search them. A new message to an archived chat brings it back. An agent that has reported and
 is brought back by its coordinator's (or another agent's) message goes back to the archive when
 that turn ends, unless more messages wait for it; if you write in its chat, it stays open.
 
@@ -81,26 +81,26 @@ and the chat and its parent are told once.
 
 ## Done
 
-**Mark done** says a job is finished. The chat and its finished helpers are archived and
+**Mark done** says a job is finished. The chat and its finished agents are archived and
 their disk is freed **at once**.
 
-- **In the app:** a helper's chat has a **Mark done** button in its header, and helper cards
+- **In the app:** an agent's chat has a **Mark done** button in its header, and agent cards
   in the coordinator's chat have one on hover.
-- **Agents:** `switchboard_mark_done` marks the agent itself (helpers only, as their last act)
-  or one of its own helpers. Agents are told to do this **only after you confirm** the job is
+- **Agents:** `switchboard_mark_done` marks the agent itself (agents only, as their last act)
+  or one of its own agents. Agents are told to do this **only after you confirm** the job is
   delivered (merged, PR opened, accepted).
 - **API:** `POST /api/v1/threads/{id}/done`.
 
 Done is **refused** (HTTP 409, with the reason and a list of unsaved files) when:
 
-- a helper in the tree is still working (stop it or wait), or
+- an agent in the tree is still working (stop it or wait), or
 - a workspace holds unsaved work, or can't be checked.
 
-The app then shows what's unsaved, with **Keep it** (nothing changes; ask the helper to
+The app then shows what's unsaved, with **Keep it** (nothing changes; ask the agent to
 commit it) or **Discard and mark done**, which asks you to confirm (`?discard=1`). A chat in the middle of a turn is freed once the turn ends
 and its branch is published.
 
-The project's main chat can't be marked done: it runs the project. Mark its helpers done
+The project's main chat can't be marked done: it runs the project. Mark its agents done
 instead.
 
 <!-- source: internal/core/done.go (ErrMainChat, DoneRefusal, MarkDone, markDoneTool); internal/api/api.go:527-539; clients/desktop/src/ChatPane.qml:29-41,131-141,206-221; clients/desktop/src/MessageDelegate.qml:541-556 -->
@@ -113,7 +113,7 @@ sequenceDiagram
   participant Box as Check container
   You->>App: Mark done
   App->>Server: POST /threads/ID/done
-  Server->>Server: helpers still working? → 409
+  Server->>Server: agents still working? → 409
   Server->>Box: read the workspace (read-only, no network)
   Box-->>Server: unsaved files / commits / stashes
   alt nothing unsaved
@@ -129,7 +129,7 @@ sequenceDiagram
 
 ## Delete
 
-Deleting removes a chat **and its helpers** with everything they made: container, workspace
+Deleting removes a chat **and its agents** with everything they made: container, workspace
 and home wherever they ran, their branches, transcripts, the artifacts they made, and the
 attachments and images nothing else refers to.
 
@@ -141,7 +141,7 @@ attachments and images nothing else refers to.
   archived more than 90 days ago (the default), 30 or 7 days ago, or all of them. API:
   `POST /api/v1/projects/{id}/archive/delete` with `{"ids": [...]}` or
   `{"older_than_days": N}`. Each chat is looked at once more just before it goes; a tree
-  with a member that isn't archived any more (a helper brought back) is skipped, and the
+  with a member that isn't archived any more (an agent brought back) is skipped, and the
   apps hear what was deleted and skipped (`archive_deleted`).
 - **A project:** **Project settings → Danger zone → Delete project**, or `sbctl project rm <id>`: all its
   chats, repositories, memory, secrets, schedules, its Docker image and build files, here and
@@ -159,7 +159,7 @@ only when:
 
 - its workspace was checked and freed (one not checked yet waits for the next sweep);
 - it isn't the main chat, isn't active, and isn't working;
-- all its helpers may go too;
+- all its agents may go too;
 - none of them holds committed work that isn't yet in the project base `sb/main`, its
   parent's branch or upstream.
 

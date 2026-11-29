@@ -21,7 +21,7 @@ You need a [connected Git host](connect-git-hosts.md) for the repository.
 
 ## The quick way: allow it in your message
 
-1. Open the chat that did the work: a helper, an integrator, or a plain chat. (Or ask the
+1. Open the chat that did the work: an agent, an integrator, or a plain chat. (Or ask the
    coordinator; see below.)
 2. Type *"Push your branch and open a PR."*
 3. The composer shows **Allow: push · open PR/MR**. Click **open PR/MR** (it turns on push
@@ -42,9 +42,9 @@ branch.
 
 ## Through the coordinator
 
-The coordinator has no branch, so it can't push. Ask it anyway: *"Merge the helpers' work,
+The coordinator has no branch, so it can't push. Ask it anyway: *"Merge the agents' work,
 run the tests, and open a PR."* With the chips on your message, it passes your permission on
-to the integrator helper it starts for this, which pushes its own branch without asking.
+to the integrator agent it starts for this, which pushes its own branch without asking.
 Without the chips, the approval card appears in the coordinator's tree, and the coordinator
 hears the result.
 
@@ -89,7 +89,7 @@ imperative, link the issue") and every agent follows them.
 ## Troubleshooting
 
 - **"you have no checkout or branch to push"**: you asked the coordinator to push directly.
-  It needs a helper; ask it to have one do it.
+  It needs an agent; ask it to have one do it.
 - **The push was rejected by the remote**: branch protection, or the GitHub App isn't
   installed on that repository. Check the installation on GitHub.
 - **No chips appear**: they show only when your text mentions push, publish, a pull request,

@@ -1,7 +1,7 @@
 # Switchboard
 
 A self-hosted agentic coding platform for your own machines. You chat with agents on any
-model (local or hosted). Each project has a coordinator that plans and delegates: helper
+model (local or hosted). Each project has a coordinator that plans and delegates: agent
 agents do the work in parallel, each in its own Docker container on its own git branch, and
 projects keep persistent memory, artifacts and todos that survive switching models.
 
@@ -18,9 +18,9 @@ are the original planning documents, kept for history.
 
 ## What it does
 
-- **A lean coordinator per project.** The main chat has no checkout: it plans, starts helpers,
-  integrates their results and reports. Helpers branch from the project base `sb/main`, and
-  the coordinator **accepts** a helper's reported work into it
+- **A lean coordinator per project.** The main chat has no checkout: it plans, starts agents,
+  integrates their results and reports. Agents branch from the project base `sb/main`, and
+  the coordinator **accepts** an agent's reported work into it
   ([branches and the base](docs/site/concepts/branches-and-base.md)).
 - **Skills**: written instructions every agent in a project can use; run one with `/name`
   ([skills](docs/site/concepts/skills.md)).
@@ -86,7 +86,7 @@ The first start builds the base image (about a minute). Then, from another termi
 # (OpenRouter: then `provider enable <id> <model>...`, or connect it in the app's Settings)
 ./bin/sbctl models --test <model-id>                           # checks tool calling and vision
 ./bin/sbctl project create myproj --repo api=https://github.com/me/api.git --bootstrap-file bootstrap.sh
-./bin/sbctl chats <project-id>                                 # the main chat (first) and its helpers
+./bin/sbctl chats <project-id>                                 # the main chat (first) and its agents
 ./bin/sbctl send <main-chat-id> --wait "Add rate limiting to the API, with tests"
 ./bin/sbctl watch <project-id>                                 # live activity
 ```
@@ -124,7 +124,7 @@ scripts/smoke.sh [http://localhost:8000/v1]
 
 Runs the checklist end to end against a real model with an isolated daemon (own port and
 data dir): provider and model test, bootstrap image build and reuse, a chat doing real work,
-project memory across chats, an orchestrator with parallel helpers, artifact conflict
+project memory across chats, an orchestrator with parallel agents, artifact conflict
 protection, the network policy, stop-tree, and real pushes (with permission and with
 approval) to a local repository standing in for GitHub/GitLab. `go test ./...` and
 `clients/desktop/bin/test` run the unit tests. `SMOKE_MACHINE=1 scripts/smoke.sh` runs the same

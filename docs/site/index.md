@@ -9,7 +9,7 @@ tags: [overview]
 
 Switchboard is a self-hosted platform for AI coding agents. You chat with agents on any
 model, local or hosted. Every chat runs in its own Docker container with its own Git branch.
-Each project has a coordinator that hands work to helper agents running in parallel, and
+Each project has a coordinator that hands work to agents running in parallel, and
 projects keep memory, artifacts and todos that survive switching models.
 
 Everything runs on machines you own, reachable only on your tailnet (or this computer).
@@ -27,8 +27,8 @@ flowchart LR
   end
   subgraph pool[Machines]
     c1[Chat container]
-    c2[Helper container]
-    c3[Helper container]
+    c2[Agent container]
+    c3[Agent container]
   end
   app -- REST + SSE --> plane
   cli -- REST + SSE --> plane
@@ -41,7 +41,7 @@ flowchart LR
 
 - **Any model.** Your own OpenAI-compatible server, or Anthropic, OpenAI and Google with an
   API key. Switch a chat's model mid-conversation.
-- **A coordinator and helpers.** Each project's main chat plans and delegates. Helpers do the
+- **A coordinator and agents.** Each project's main chat plans and delegates. Agents do the
   code work, each in its own container and branch, and report back.
 - **Isolation by default.** Containers have no network of their own. They reach models only
   through a gateway that adds the key, and the internet only through a proxy that enforces

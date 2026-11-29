@@ -5,7 +5,7 @@ sidebar_position: 4
 tags: [reference, agents]
 ---
 
-Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start helpers, message other agents, keep project memory, write artifacts, load the project's skills, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 29 tools, the rules the server enforces on each one, and what agents deliberately can't do.
+Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 29 tools, the rules the server enforces on each one, and what agents deliberately can't do.
 
 ## How the tools reach an agent
 
@@ -27,21 +27,21 @@ Some calls are checked inside the container before they reach the control plane,
 | Tool | What happens first |
 |---|---|
 | `report` | Refused if any repository in `/work` has uncommitted changes, including new files git doesn't ignore. A repository whose `git status` fails counts as not clean. Your branch is what gets merged, so uncommitted work would be lost. |
-| `spawn_agent`, `push_branch`, `open_pull_request`, `report`, `mark_done` | The chat's committed work is published to its branch on the project mirror first, so the helper, push, PR, report or Done check sees the latest commits. The runner then tells the control plane which commits it published, so a branch another agent rewrites can be put back. If publishing fails, the call is refused (except `spawn_agent`, which goes ahead; the new helper just doesn't see the unpublished commits). |
+| `spawn_agent`, `push_branch`, `open_pull_request`, `report`, `mark_done` | The chat's committed work is published to its branch on the project mirror first, so the new agent, push, PR, report or Done check sees the latest commits. The runner then tells the control plane which commits it published, so a branch another agent rewrites can be put back. If publishing fails, the call is refused (except `spawn_agent`, which goes ahead; the new agent just doesn't see the unpublished commits). |
 | `attach` | The runner reads the file itself (the control plane can't see inside the container) and sends it along, base64-encoded. The path must resolve, after symlinks, to a regular file under `/work`, at most 50 MB. |
 
 <!-- source: runner/mcp.ts:42-66, runner/git.ts:82-131, internal/core/ctl.go:118-135, internal/core/base.go:228-239 -->
 
 ## Who can use which tool
 
-There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent) is the project's coordinator. It is lean: no checkout and no branch of its own, so it hands all code work to helpers. A **plain chat** (kind `chat`) works directly with you in its own workspace. A **helper** (kind `sub`) is a sub-chat started with `spawn_agent`, with its own container and branch `sb/<chat id>`.
+There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent) is the project's coordinator. It is lean: no checkout and no branch of its own, so it hands all code work to agents. A **plain chat** (kind `chat`) works directly with you in its own workspace. An **agent** (kind `sub`) is a sub-chat started with `spawn_agent`, with its own container and branch `sb/<chat id>`.
 
-| Tool | Main chat | Plain chat | Helper |
+| Tool | Main chat | Plain chat | Agent |
 |---|---|---|---|
 | `spawn_agent` | yes | yes | no (asks its coordinator) |
 | `send_message`, `wait_for_messages`, `list_agents`, `team_status` | yes | yes | yes |
 | `report` | no | no | yes |
-| `mark_done` | its helpers only | its helpers only | itself |
+| `mark_done` | its agents only | its agents only | itself |
 | `memory_read`, `memory_write`, `memory_edit`, `memory_search`, `memory_list` | yes | yes | yes |
 | `artifact_create`, `artifact_update`, `artifact_read`, `artifact_list`, `artifact_search` | yes | yes | yes |
 | `artifact_delete` | yes, in a turn you spoke in | yes, in a turn you spoke in | no |
@@ -58,13 +58,13 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 
 How the list is filtered:
 
-- `report` is offered only to helpers.
+- `report` is offered only to agents.
 - `accept` is offered only to the main chat, once it runs lean. (A main chat from before lean chats keeps its checkout, and doesn't get `accept`, until its container next starts.)
-- `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Helpers can't start helpers: a helper that needs another agent, say on a different model, asks its coordinator, which starts it and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
-- `artifact_delete` is never offered to a helper.
+- `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Agents can't start agents: an agent that needs another agent, say on a different model, asks its coordinator, which starts it and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
+- `artifact_delete` is never offered to an agent.
 - The automation tools are offered only to the main chat and plain chats, never to a chat an automation started (even one you later write in).
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
-- `mcp_tools` and `mcp_call` are offered only when the project's network policy isn't **No network** and at least one [connected tool server](../concepts/connected-tools.md) is on for the project (its own, switched on there, or on everywhere and not switched off there). Every kind of chat gets them (the main chat, plain chats, helpers and automation runs), but never a memory tidy.
+- `mcp_tools` and `mcp_call` are offered only when the project's network policy isn't **No network** and at least one [connected tool server](../concepts/connected-tools.md) is on for the project (its own, switched on there, or on everywhere and not switched off there). Every kind of chat gets them (the main chat, plain chats, agents and automation runs), but never a memory tidy.
 - A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
 
 Other limits are checked when the tool runs. They are covered under each tool below.
@@ -76,9 +76,9 @@ Other limits are checked when the tool runs. They are covered under each tool be
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
 - **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask.
-- **Main chat**: never reads code or runs commands itself. It answers what it already knows, asks a running helper with `send_message`, and gives everything else to helpers with `spawn_agent`, with a planner helper first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the helpers they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks helpers done with `mark_done` once you confirm the job is finished.
-- **Plain chat**: works with you directly, and may start helpers with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
-- **Helper**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
+- **Main chat**: never reads code or runs commands itself. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
+- **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
+- **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
 
 <!-- source: internal/core/prompts/common.md:16-61, internal/core/prompts/common.md:74-92, internal/core/prompts/orchestrator.md:7-70, internal/core/prompts/chat.md:1-5, internal/core/prompts/subagent.md:5-31, internal/core/prompts/workspace-lean.md:1-12, internal/core/agentcfg.go:146-226 -->
 
@@ -86,30 +86,30 @@ Every agent gets the same shared instructions plus one role section. They decide
 
 ### `switchboard_spawn_agent`
 
-Starts a helper with its own container and git branch to do one self-contained task.
+Starts an agent with its own container and git branch to do one self-contained task.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `helper` if empty. Kept as one line of at most 40 letters, digits, spaces and `_ . -` (anything else becomes `-`): it appears in other agents' messages and lists. |
+| `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `agent` if empty. Kept as one line of at most 40 letters, digits, spaces and `_ . -` (anything else becomes `-`): it appears in other agents' messages and lists. |
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
-| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give helpers" list in the agent's instructions. Without it, the helper runs on the caller's model. |
+| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. |
 
-**Returns** `Started helper <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known)
+**Returns** `Started agent <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known)
 
 **Rules**
 
-- At most 4 helpers may be active (`running` or `starting`) in a project at once. Idle and finished helpers don't count. Past the limit you get `N helpers are already active in this project (limit 4); wait for one to report`.
-- `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for a helper](../how-to/helper-model.md). An empty `task` is refused.
-- The task reaches the helper as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
-- When the main chat starts a helper during a turn you started, the push or PR permission your message gave is passed on to that helper, for its own branch only. The parent's chat shows it on the helper's card (`subagent_started` carries a `grant`).
+- At most 4 agents may be active (`running` or `starting`) in a project at once. Idle and finished agents don't count. Past the limit you get `N agents are already active in this project (limit 4); wait for one to report`.
+- `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for an agent](../how-to/helper-model.md). An empty `task` is refused.
+- The task reaches the agent as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
+- When the main chat starts an agent during a turn you started, the push or PR permission your message gave is passed on to that agent, for its own branch only. The parent's chat shows it on the agent's card (`subagent_started` carries a `grant`).
 
-The main chat's prompt tells it to delegate all research, planning, coding, testing and review to helpers, and to run at most 4 at once.
+The main chat's prompt tells it to delegate all research, planning, coding, testing and review to agents, and to run at most 4 at once.
 
 <!-- source: internal/core/tools.go:37-38, internal/core/tools.go:141-146, internal/core/tools.go:492-540, internal/core/modelres.go:128-345, internal/core/ctl.go:370-372, internal/core/base.go:37-46, internal/core/prompts/orchestrator.md:13-22 -->
 
 ### `switchboard_send_message`
 
-Sends a message to another agent in the same project: the parent, a helper or a sibling.
+Sends a message to another agent in the same project: the parent, one of its agents or a sibling.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -124,7 +124,7 @@ Sends a message to another agent in the same project: the parent, a helper or a 
 - If the recipient is busy, the message reaches it after its current step: OpenCode's Switchboard plugin appends waiting messages to the next tool result. Otherwise it starts the recipient's next turn.
 - A recipient that was `done` or `stopped` goes back to `idle`, and an archived chat comes back out of the archive.
 - The message shows in both chats as an `agent_message` event.
-- When the main chat messages one of its own helpers during a turn you started, your push or PR permission travels with it.
+- When the main chat messages one of its own agents during a turn you started, your push or PR permission travels with it.
 
 <!-- source: internal/core/tools.go:39-40, internal/core/tools.go:148-159, internal/core/tools.go:538-559, runner/opencode-plugin.ts:1-56 -->
 
@@ -138,7 +138,7 @@ Waits for messages or reports from other agents, or from you. Agents use it inst
 
 The agent's MCP client waits up to 300 seconds for any Switchboard tool (`experimental.mcp_timeout` in the generated OpenCode config), so even the longest wait ends with its own result rather than OpenCode's `MCP error -32001: Request timed out` (its default is 60 seconds).
 
-**Returns** as soon as something arrives: up to 20 waiting messages, each framed by who sent it. Your own message is marked as yours and says it comes first (`[Switchboard] The user wrote to you…`), so the agent does what you ask before going on with its helpers. Files you attached to a message are saved into the workspace. If one of them is your message, the push or PR permission it carries joins the current turn's. When the agent has helpers and none of them is at work (in a turn, running, starting, or with a message waiting to start it; a helper whose start failed doesn't count), it returns at once that nothing is on its way, tells the agent not to wait again but to answer you and end its turn, and lists each helper's status; a helper that writes later starts a new turn. An agent that waits again within a minute of being told so waits for its timeout as usual (no instant answers to spin on). Otherwise, on timeout it returns `No new messages yet.` plus each helper's id, role and status. If you stop the chat while it waits, it returns `Interrupted by the user. Stop and end your turn.`
+**Returns** as soon as something arrives: up to 20 waiting messages, each framed by who sent it. Your own message is marked as yours and says it comes first (`[Switchboard] The user wrote to you…`), so the agent does what you ask before going on with its agents. Files you attached to a message are saved into the workspace. If one of them is your message, the push or PR permission it carries joins the current turn's. When the agent has agents and none of them is at work (in a turn, running, starting, or with a message waiting to start it; an agent whose start failed doesn't count), it returns at once that nothing is on its way, tells the agent not to wait again but to answer you and end its turn, and lists each agent's status; an agent that writes later starts a new turn. An agent that waits again within a minute of being told so waits for its timeout as usual (no instant answers to spin on). Otherwise, on timeout it returns `No new messages yet.` plus each agent's id, role and status. If you stop the chat while it waits, it returns `Interrupted by the user. Stop and end your turn.`
 
 <!-- source: internal/core/tools.go:41-42, internal/core/tools.go:161-191, internal/core/tools.go:431-441, internal/store/store.go:1144-1190 -->
 
@@ -152,9 +152,9 @@ Lists every agent in the project. No parameters.
 
 ### `switchboard_team_status`
 
-Shows what the caller's helpers (up to 50) are doing right now, without interrupting them. No parameters.
+Shows what the caller's agents (up to 50) are doing right now, without interrupting them. No parameters.
 
-**Returns**, for each helper: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the helper received aren't steps. If there are none: `You have no helpers.`
+**Returns**, for each agent: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the agent received aren't steps. If there are none: `You have no agents.`
 
 <!-- source: internal/core/team.go (teamStatus, latestSteps) -->
 
@@ -164,7 +164,7 @@ The main chat's prompt tells it to call this when you ask how things are going, 
 
 ### `switchboard_report`
 
-A helper's final action: delivers its result to the agent that started it. Helpers only.
+An agent's final action: delivers its result to the chat that started it. Agents (kind `sub`) only.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -172,9 +172,9 @@ A helper's final action: delivers its result to the agent that started it. Helpe
 
 **Returns** `Report delivered. Your task is complete; end your turn now.`
 
-**Refused** while the helper's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. A helper that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.
+**Refused** while the agent's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. An agent that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.
 
-**What happens:** Switchboard records the commits the helper had published when it reported, in every repository; that is what `accept` later takes. The report goes to the parent's mailbox as a `report` message. The helper's status becomes `done` and it moves to the project's archive. The parent's chat gets a `subagent_finished` event. The runner refuses the call while the workspace has uncommitted changes (see above).
+**What happens:** Switchboard records the commits the agent had published when it reported, in every repository; that is what `accept` later takes. The report goes to the parent's mailbox as a `report` message. The agent's status becomes `done` and it moves to the project's archive. The parent's chat gets a `subagent_finished` event. The runner refuses the call while the workspace has uncommitted changes (see above).
 
 <!-- source: internal/core/tools.go:45-46, internal/core/tools.go:211-223, internal/core/base.go:241-251, runner/mcp.ts:47-54, runner/git.ts:82-96, internal/core/prompts/subagent.md:27-31 -->
 
@@ -184,38 +184,38 @@ Marks a chat done once its job is finished. It is archived, and its container, w
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `chat` | string | no | The id of one of your helpers. Leave it out to mark yourself done. |
+| `chat` | string | no | The id of one of your agents. Leave it out to mark yourself done. |
 
-**Returns** `Marked done.` and which chats were freed now and which are freed when their current turn ends. A helper marking itself gets: `Marked done. Your workspace is freed once this turn ends (if all your work is committed and published by then). End your turn now.`
+**Returns** `Marked done.` and which chats were freed now and which are freed when their current turn ends. An agent marking itself gets: `Marked done. Your workspace is freed once this turn ends (if all your work is committed and published by then). End your turn now.`
 
 **Rules**
 
-- Without `chat`, only a helper can mark itself. The main chat and plain chats must name one of their helpers.
-- With `chat`, the target must be one of the caller's own helpers. (A helper from before the two-level rule may have helpers of its own: they are marked with it.)
+- Without `chat`, only an agent can mark itself. The main chat and plain chats must name one of their agents.
+- With `chat`, the target must be one of the caller's own agents. (An agent from before the two-level rule may have agents of its own: they are marked with it.)
 - The project's main chat can never be marked done.
-- It is refused while a helper in the tree is still working, and while any workspace holds work that isn't committed and published. The refusal lists the files and commits.
+- It is refused while an agent in the tree is still working, and while any workspace holds work that isn't committed and published. The refusal lists the files and commits.
 - The prompts tell agents to call it only after you have confirmed the job is delivered and finished.
 
 <!-- source: internal/core/tools.go:47-48, internal/core/done.go:37-38, internal/core/done.go:167-265, internal/core/done.go:383-411, internal/core/prompts/orchestrator.md:67-70, internal/core/prompts/subagent.md:29-31 -->
 
 ### `switchboard_accept`
 
-Makes one of the main chat's helpers' verified work the project's base, `sb/main`, which new helpers start from. The base fast-forwards to the commits the helper had published when it reported. Main chat only.
+Makes one of the main chat's agents' verified work the project's base, `sb/main`, which new agents start from. The base fast-forwards to the commits the agent had published when it reported. Main chat only.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `chat` | string | yes | The helper's id. |
-| `commit` | string | no | The exact commit to accept instead. It must be on the helper's branch. |
+| `chat` | string | yes | The agent's id. |
+| `commit` | string | no | The exact commit to accept instead. It must be on the agent's branch. |
 
-**Returns** `Accepted <id>'s work: it's now the project's base (sb/main) in <repos>. New helpers start from it.`, or `Nothing to accept: the base (sb/main) already has <id>'s work.`
+**Returns** `Accepted <id>'s work: it's now the project's base (sb/main) in <repos>. New agents start from it.`, or `Nothing to accept: the base (sb/main) already has <id>'s work.`
 
 **Rules**
 
-- The chat must be one of the caller's own direct helpers.
-- Without `commit`, the helper must have reported, and work it committed after its report isn't taken. Before a report you get `<id> hasn't reported yet: accept its work after its report, or name the commit to accept`.
-- With `commit`, it must be a commit id (7 to 64 hex characters) on the helper's branch in one of the project's repositories.
+- The chat must be one of the caller's own direct agents.
+- Without `commit`, the agent must have reported, and work it committed after its report isn't taken. Before a report you get `<id> hasn't reported yet: accept its work after its report, or name the commit to accept`.
+- With `commit`, it must be a commit id (7 to 64 hex characters) on the agent's branch in one of the project's repositories.
 - First, Switchboard puts back anything an agent changed behind its back: a `sb/main` that isn't the recorded base, or a chat's branch that lost commits it had published.
-- Every repository must be able to fast-forward, or nothing moves. If a move fails partway, the repositories already moved are put back. If the work doesn't contain the current base, the call is refused: have an integrator helper (it starts from `sb/main`) merge the branches, verify, and accept the integrator instead.
+- Every repository must be able to fast-forward, or nothing moves. If a move fails partway, the repositories already moved are put back. If the work doesn't contain the current base, the call is refused: have an integrator agent (it starts from `sb/main`) merge the branches, verify, and accept the integrator instead.
 
 <!-- source: internal/core/tools.go:78-79, internal/core/tools.go:326-327, internal/core/base.go:14-24, internal/core/base.go:151-251, internal/core/base.go:252-347, internal/core/prompts/workspace-lean.md:7-10, internal/core/prompts/orchestrator.md:54-58 -->
 
@@ -381,8 +381,8 @@ Deletes artifacts for good, with all their versions. This can't be undone.
 
 **Rules.** These protect you from an agent deleting your documents on its own, or because of text it read somewhere:
 
-- It works only in a turn in which you spoke: your message started the turn or arrived during it, or you answered the agent's question. A turn started by another agent's message, a helper's report, a schedule or an approval gets `deleting artifacts needs the user's request in this turn; nothing was deleted`.
-- Helpers can't delete artifacts at all.
+- It works only in a turn in which you spoke: your message started the turn or arrived during it, or you answered the agent's question. A turn started by another agent's message, an agent's report, a schedule or an approval gets `deleting artifacts needs the user's request in this turn; nothing was deleted`.
+- Agents can't delete artifacts at all.
 - At most 100 ids per call.
 - All or nothing: if any id isn't in this project, nothing is deleted.
 - The deletion and its reason show in the chat as an `artifacts_deleted` event.
@@ -475,7 +475,7 @@ Calls one tool on one server.
 6. The tool's policy for the project:
    - **Off**: refused, `this tool is turned off for this project`.
    - **Allow**: it runs now.
-   - **Ask**: an approval card goes to you and the call returns at once with `The user was asked to approve this call…`. The result arrives later as a system message: `[Approved by the user] ` and the framed result, `[The user declined: …]`, or `[Approved by the user, but not run: …]` when the tool, its attachment or the project's network changed in between, or a project secret now matches the arguments. At most 3 calls can wait per chat. A lean main chat that relays a helper's approval hears only the outcome, never the result.
+   - **Ask**: an approval card goes to you and the call returns at once with `The user was asked to approve this call…`. The result arrives later as a system message: `[Approved by the user] ` and the framed result, `[The user declined: …]`, or `[Approved by the user, but not run: …]` when the tool, its attachment or the project's network changed in between, or a project secret now matches the arguments. At most 3 calls can wait per chat. A lean main chat that relays an agent's approval hears only the outcome, never the result.
 
 In an **Ask me first** project every call asks, whatever the tool's policy. In an automation run whose automation **may use 'Ask' tools without asking**, an **Ask** tool runs at once, and the result starts with `[Ran without asking: this automation may use 'Ask' tools]`.
 
@@ -515,14 +515,14 @@ Every call that runs, is approved or declined, or is refused for a secret or an 
 
 ### `switchboard_attach`
 
-Shows you a file from the workspace (image, video, PDF, any file). It appears in the chat as a `media` event. A helper's file also appears in the project's main chat (the top-level chat it belongs to), attributed to the helper: a second `media` event there, with `from`, `role` and `title`. So screenshots a helper takes reach you where you talk to the coordinator, and the coordinator can point to them instead of saying it can't show them.
+Shows you a file from the workspace (image, video, PDF, any file). It appears in the chat as a `media` event. An agent's file also appears in the project's main chat (the top-level chat it belongs to), attributed to the agent: a second `media` event there, with `from`, `role` and `title`. So screenshots an agent takes reach you where you talk to the coordinator, and the coordinator can point to them instead of saying it can't show them.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Absolute path under `/work`. |
 | `caption` | string | no | Optional caption. |
 
-**Returns** `Shown to the user: <name>`; for a helper, `Shown to the user: <name>. The user can see this in the main chat too, under your name; mention it in your report.` Files over 50 MB, and paths outside `/work`, are refused.
+**Returns** `Shown to the user: <name>`; for an agent, `Shown to the user: <name>. The user can see this in the main chat too, under your name; mention it in your report.` Files over 50 MB, and paths outside `/work`, are refused.
 
 <!-- source: internal/core/tools.go:72-73, internal/core/tools.go:306-320, runner/mcp.ts:14-23 -->
 
@@ -547,18 +547,18 @@ Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) fo
 | `title` | string | yes | Title. |
 | `body` | string | no | Description (Markdown). |
 | `base` | string | no | Target branch; defaults to the repository's default branch. |
-| `draft` | boolean | no | Open it as a draft. Default: true for a helper, false otherwise. |
-| `review` | string | a helper's draft: yes | What its self-review checked and fixed; added to the description under **Self-review**. |
+| `draft` | boolean | no | Open it as a draft. Default: true for an agent, false otherwise. |
+| `review` | string | an agent's draft: yes | What its self-review checked and fixed; added to the description under **Self-review**. |
 
 **Returns** `Opened pull request #N: <url>` (or merge request), or `... #N was already open and now has your latest commits: <url>`, or the approval message as above.
 
 **Rules for both**
 
-- **A helper's own draft needs no permission.** A helper (not an automation's run) opens a draft of its own branch, and pushes that branch while its request is open, without asking: it's how its code work goes out ([Helpers' pull requests](../concepts/pull-requests.md)). It must give `review`. A request that isn't a draft still needs your permission.
-- **Your permission comes from your message, not the agent.** If your message for this turn allowed it (the app attaches push or PR permission to the message), the action runs at once. An agent can't grant it to itself: messages from other agents never carry permission. A message that waited more than 2 hours before its turn started no longer carries any. The exception is the main chat, which passes your permission on to the helpers it starts or messages in that turn. Push permission allows `push_branch`; PR permission allows both.
-- **Otherwise you are asked.** Switchboard stages the exact commit now and puts an approval in your inbox (an `approval` event). If you approve, exactly that commit is published, even if the agent committed more since. The agent gets the outcome as a message. When a helper of the main chat asked, the main chat also gets a one-line summary (approved and done, failed, or declined).
+- **An agent's own draft needs no permission.** An agent (not an automation's run) opens a draft of its own branch, and pushes that branch while its request is open, without asking: it's how its code work goes out ([Agents' pull requests](../concepts/pull-requests.md)). It must give `review`. A request that isn't a draft still needs your permission.
+- **Your permission comes from your message, not the agent.** If your message for this turn allowed it (the app attaches push or PR permission to the message), the action runs at once. An agent can't grant it to itself: messages from other agents never carry permission. A message that waited more than 2 hours before its turn started no longer carries any. The exception is the main chat, which passes your permission on to the agents it starts or messages in that turn. Push permission allows `push_branch`; PR permission allows both.
+- **Otherwise you are asked.** Switchboard stages the exact commit now and puts an approval in your inbox (an `approval` event). If you approve, exactly that commit is published, even if the agent committed more since. The agent gets the outcome as a message. When an agent of the main chat asked, the main chat also gets a one-line summary (approved and done, failed, or declined).
 - Pushing to a branch other than the chat's own always asks you, even with permission.
-- **The main chat refuses both.** It has no checkout or branch, so it gets: `you have no checkout or branch to push. Ask a helper (switchboard_spawn_agent) to merge the helpers' branches, run the tests and push; it uses these tools on its own branch`. A main chat from before this change keeps its checkout, and can still push, until its container next starts.
+- **The main chat refuses both.** It has no checkout or branch, so it gets: `you have no checkout or branch to push. Ask an agent (switchboard_spawn_agent) to merge the agents' branches, run the tests and push; it uses these tools on its own branch`. A main chat from before this change keeps its checkout, and can still push, until its container next starts.
 - The repository needs a remote URL. A pull request also needs the repository to come from a GitHub or GitLab connection.
 - Branch names are validated. A rejected non-fast-forward push says to merge `upstream/<branch>` first.
 - A successful push emits `pushed`; a pull request emits `pushed` and then `pull_request`.
@@ -669,7 +669,7 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 
 ## Automations
 
-Agents manage the project's [automations](../concepts/automations.md) when you ask them to. Every tool but `automation_list` works only in a turn your own message started (not one another agent's message, a helper's report, a scheduled run or an approval started); otherwise it fails with `changing automations needs the user's request in this turn; nothing was changed…`.
+Agents manage the project's [automations](../concepts/automations.md) when you ask them to. Every tool but `automation_list` works only in a turn your own message started (not one another agent's message, an agent's report, a scheduled run or an approval started); otherwise it fails with `changing automations needs the user's request in this turn; nothing was changed…`.
 
 ### `switchboard_automation_list`
 
@@ -689,7 +689,7 @@ Proposes a new automation, or a change to one (with `id`; only the fields given 
 | `tz` | string | no | IANA time zone; defaults to the server's. |
 | `repos` | array | no | Only these repositories; empty for all. |
 | `model` | string | no | A model id; the project's default otherwise. |
-| `mode` | string | no | `helper` (default) or `chat`. |
+| `mode` | string | no | `helper` (default: an agent under the coordinator that reports to it) or `chat` (a chat of its own). |
 | `notify` | string | no | `never`, `attention` (default) or `always`. |
 | `after` | string | no | `archive` (default) or `keep`. |
 | `enabled` | boolean | no | On (default for a new one) or paused. |
@@ -719,9 +719,9 @@ Deletes an automation and its run history at once (its runs' chats stay). Parame
 
 Switchboard has no todo tool of its own. The todo list you see live comes from OpenCode's built-in todo tool (`todowrite`, the name noted in `docs/STATUS.md`). The runner doesn't match that exact name. When a tool call's title contains `todo` and its input has a `todos` array, the runner turns it into a `todo_update` event. It does the same for ACP `plan` updates. Each item keeps `content`, `status` and `priority`.
 
-The control plane caps a list at 200 items of 500 bytes each, stores it, and sends it to every app. It also feeds the list back to agents. A chat's open todos are added to its instructions when its agent starts, and `team_status` shows each helper's list.
+The control plane caps a list at 200 items of 500 bytes each, stores it, and sends it to every app. It also feeds the list back to agents. A chat's open todos are added to its instructions when its agent starts, and `team_status` shows each agent's list.
 
-The prompts ask every agent to keep one: a helper writes it first, with one item `in_progress` at a time. The main chat keeps one item per helper.
+The prompts ask every agent to keep one: an agent writes it first, with one item `in_progress` at a time. The main chat keeps one item per agent.
 
 <!-- source: runner/main.ts:201-227, internal/core/ctl.go:196-206, internal/core/ctl.go:343-368, internal/core/agentcfg.go:204-207, internal/core/team.go:42-60, internal/core/prompts/common.md:58-61, internal/core/prompts/subagent.md:5-9, internal/core/prompts/orchestrator.md:29-31 -->
 
@@ -732,7 +732,7 @@ The 29 tools above are the whole list. None of them changes Switchboard's own se
 - change settings, providers, models or API keys;
 - add, remove or drain machines;
 - change a project's network policy, allowlist, permission mode, repositories, environment or secrets;
-- create or delete projects or chats (it can only start helpers, within the depth and active limits);
+- create or delete projects or chats (it can only start agents, within the depth and active limits);
 - answer its own approvals or questions, or approve another agent's;
 - add a connected tool server, switch one on for a project or for every project, or change a tool's policy (a model request naming vendor-side MCP servers is refused too);
 - save a skill without your approval;

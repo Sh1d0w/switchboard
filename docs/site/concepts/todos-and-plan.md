@@ -1,6 +1,6 @@
 ---
 title: Todos and the plan panel
-description: How agents keep a live todo list, and how the plan panel shows it or, for a coordinator, its helpers.
+description: How agents keep a live todo list, and how the plan panel shows it or, for a coordinator, its agents.
 sidebar_position: 9
 tags: [concepts, todos, chat]
 ---
@@ -17,14 +17,14 @@ to keep it current: exactly one item `in_progress` at a time, ticked as soon as 
 When the plan changes (you ask for something new, or drop something), the agent updates the
 list first, then carries on.
 
-- **Helpers** start with 5–10 items, each a visible outcome ("Upload endpoint for images",
-  not "look at code"). A helper can't report while its list has items `pending` or
+- **Agents** start with 5–10 items, each a visible outcome ("Upload endpoint for images",
+  not "look at code"). An agent can't report while its list has items `pending` or
   `in_progress`: `report` answers "Update your todo list first: mark finished items completed
-  and dropped ones cancelled", so a finished helper's list is always ticked off. A helper that
+  and dropped ones cancelled", so a finished agent's list is always ticked off. An agent that
   never wrote a list may still report; the reminder after its task asks for one.
-- **The coordinator** is encouraged to keep one item per helper (named after what it
+- **The coordinator** is encouraged to keep one item per agent (named after what it
   delivers), plus integrate and report. It isn't forced to: without a list of its own, the
-  plan panel shows its helpers instead (below).
+  plan panel shows its agents instead (below).
 
 The todo tool is the agent harness's own (OpenCode's). The runner picks up any tool call
 whose title mentions "todo" and whose input has a `todos` list, and ACP plan updates, and
@@ -53,11 +53,11 @@ The open chat's plan floats beside the transcript, at the top right.
 
 ### The team plan fallback
 
-A chat that hasn't written a todo list of its own but has helpers (typically the
-coordinator) still has a plan: its **helpers** stand in for it, under the heading **Helpers**. Each helper is one item, named by its title
+A chat that hasn't written a todo list of its own but has agents (typically the
+coordinator) still has a plan: its **agents** stand in for it, under the heading **Agents**. Each agent is one item, named by its title
 (or role):
 
-| Helper | Shown as |
+| Agent | Shown as |
 |---|---|
 | Reported back, or done | completed |
 | Error or stopped | cancelled |
@@ -66,13 +66,13 @@ coordinator) still has a plan: its **helpers** stand in for it, under the headin
 
 <!-- source: clients/desktop/src/TodoPanel.qml:11-13,182; clients/desktop/src/backend.cpp:105-122 (teamPlan) -->
 
-## Helpers' progress
+## Agents' progress
 
-In the coordinator's chat, each helper's card shows a progress bar and the step it's on
-("1 / 3 · Return an error on divide by zero"), from the helper's own todo list. The
+In the coordinator's chat, each agent's card shows a progress bar and the step it's on
+("1 / 3 · Return an error on divide by zero"), from the agent's own todo list. The
 coordinator reads the same lists with `switchboard_team_status` to answer "how's it going?".
 
-![Helper cards with their progress](../assets/helpers-working.png)
+![Agent cards with their progress](../assets/helpers-working.png)
 
 <!-- source: clients/desktop/src/backend.cpp:124-140 (loadHelperTodos); internal/core/team.go -->
 

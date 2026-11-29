@@ -11,8 +11,8 @@ Memory grows as agents save decisions and facts. Over months it collects near-du
 ("use table-driven tests" and "tests should be table-driven") and facts that drifted out of
 date. `MEMORY.md` goes into every agent's instructions, so every extra line costs context on
 every turn. Memory hygiene keeps it short and trustworthy in two ways: a check on every
-write, and a tidy-up helper now and then. Your rules are protected by the server, not only
-by the helper's instructions.
+write, and a tidy-up agent now and then. Your rules are protected by the server, not only
+by the agent's instructions.
 
 ## A near-duplicate check on every write
 
@@ -39,11 +39,11 @@ of adding a second one.
 
 No model is asked: the check is plain word comparison and takes no time.
 
-## The tidy helper
+## The tidy agent
 
 <!-- source: internal/core/memtidy.go:38-70, internal/core/memtidy.go:353-415, internal/core/memtidy.go:145-171, internal/core/prompts/memory-tidy.md, internal/core/env.go:447-459, internal/core/agentcfg.go:223-226 -->
 
-Now and then a **memory tidy** goes through the project's memory. It's a helper under the
+Now and then a **memory tidy** goes through the project's memory. It's an agent under the
 project's chat (role `memory`), on its own branch from the project's base (`sb/main`). It:
 
 - merges duplicate **facts**, keeping the newest information and date;
@@ -88,7 +88,7 @@ may only add to such a note, never take a line out of it. So a fact moved into a
 be dropped from there afterwards.
 
 It changes memory only. Its tools are the memory tools, a question about a rule, and its
-report: it can't start helpers, message agents, push, or write artifacts or skills, and no
+report: it can't start agents, message agents, push, or write artifacts or skills, and no
 agent can message it.
 
 ### When it runs
@@ -188,7 +188,7 @@ flowchart LR
   dup -- yes, of a fact --> edit[Update that entry instead]
   dup -- yes, of a rule --> askr[Ask you first]
   dup -- no --> add[Line added]
-  t[Weekly, memory too big,<br/>many writes, or you] --> tidy[Tidy helper]
+  t[Weekly, memory too big,<br/>many writes, or you] --> tidy[Tidy agent]
   tidy --> merge[Merge facts, check them,<br/>move detail to notes/]
   tidy --> rule{A rule looks outdated?}
   rule --> q[Question: Keep / Update / Remove]

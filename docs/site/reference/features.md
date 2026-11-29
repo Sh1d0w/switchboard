@@ -39,7 +39,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 | `SRV` | Connecting and the server | | `MEM` | Memory |
 | `CHAT` | Chats and the sidebar | | `PROJ` | Projects and project settings |
 | `TRANS` | Transcript | | `MODEL` | Providers and models |
-| `HELP` | Coordinator and helpers | | `GIT` | Git hosts, pushes and PRs |
+| `HELP` | Coordinator and agents | | `GIT` | Git hosts, pushes and PRs |
 | `PLAN` | Todos and the plan panel | | `MACH` | Machines |
 | `COMP` | Composer and attachments | | `NOTIF` | Needs you: approvals and questions |
 | `SKILL` | Skills | | `LIFE` | Done, archive, retention, deletion |
@@ -109,8 +109,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-001 · Project and chat tree
 
-- **Behaviour:** The sidebar lists projects; under each, its main chat and its helpers (nested), then the project's other top-level chats (made through the API or `sbctl chat new`; muted title) with their helpers, each with its title and state glyph (working, needs you, queued, idle, done, stopped, error). The project row counts working agents and items needing you; projects collapse.
-- **Acceptance:** states update live from events; counts match; collapsing is remembered; a top-level chat created through the API shows under its project, after the main chat's helpers.
+- **Behaviour:** The sidebar lists projects; under each, its main chat and its agents (nested), then the project's other top-level chats (made through the API or `sbctl chat new`; muted title) with their agents, each with its title and state glyph (working, needs you, queued, idle, done, stopped, error). The project row counts working agents and items needing you; projects collapse.
+- **Acceptance:** states update live from events; counts match; collapsing is remembered; a top-level chat created through the API shows under its project, after the main chat's agents.
 - **API / events / tools:** API: `GET /projects`, `GET /threads`, `GET /projects/{id}/threads`; events: `thread`, `status`, `thread_deleted`, `project`, `project_deleted`.
 - **Desktop:** sidebar.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`chats`)
@@ -146,9 +146,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** Ctrl+↑ / Ctrl+↓.
 - **Parity:** Desktop ✅ · Android n/a (touch navigation) · sbctl n/a
 
-### CHAT-006 · Stop a chat, or a chat and its helpers
+### CHAT-006 · Stop a chat, or a chat and its agents
 
-- **Behaviour:** Halt the agent's turn; "tree" also halts all helpers. Pending ask-mode requests are denied and the turn's grant ends.
+- **Behaviour:** Halt the agent's turn; "tree" also halts all agents. Pending ask-mode requests are denied and the turn's grant ends.
 - **Acceptance:** the status turns stopped for every chat in scope.
 - **API / events / tools:** API: `POST /threads/{id}/stop` (with tree); events: `status`.
 - **Desktop:** ■ in the header, Ctrl+. / Ctrl+Shift+.
@@ -156,7 +156,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-007 · Rename a chat
 
-- **Behaviour:** Helpers get a title from their task automatically; a chat can be renamed.
+- **Behaviour:** Agents get a title from their task automatically; a chat can be renamed.
 - **Acceptance:** a rename shows everywhere the chat's title appears, on every connected client.
 - **API / events / tools:** API: `PATCH /threads/{id}` (`title`); events: `thread`.
 - **Desktop:** not offered (automatic titles only).
@@ -172,7 +172,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-009 · Unread marks
 
-- **Behaviour:** A final answer, a question or a helper's report in a chat that isn't open marks it unread (bold in the sidebar); opening it clears the mark. Unread is kept in memory only.
+- **Behaviour:** A final answer, a question or an agent's report in a chat that isn't open marks it unread (bold in the sidebar); opening it clears the mark. Unread is kept in memory only.
 - **Acceptance:** an event in a closed chat bolds it and opening the chat clears it; nothing is stored on the server.
 - **API / events / tools:** events: `assistant_text`, `question`, `subagent_finished`. See the [client contract](client-contract.md).
 - **Desktop:** sidebar rows.
@@ -254,7 +254,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-009 · Suggestions in an empty chat
 
-- **Behaviour:** An empty chat (not a helper's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: a coordinator (the main chat, or another one made through the API) plans and delegates (helpers work on their own branches from the project base `sb/main`; it has no branch of its own); a helper or a plain chat names its branch. (ChatPane.qml:323-365)
+- **Behaviour:** An empty chat (not an agent's) shows four suggested first tasks; tapping one puts it in the composer to edit or send. Above them it says what the chat is: a coordinator (the main chat, or another one made through the API) plans and delegates (agents work on their own branches from the project base `sb/main`; it has no branch of its own); an agent or a plain chat names its branch. (ChatPane.qml:323-365)
 - **Acceptance:** tapping a suggestion fills the composer without sending.
 - **Desktop:** empty project chat.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
@@ -267,23 +267,23 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** under the message bubble.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
-### TRANS-011 · A helper's files in the main chat
+### TRANS-011 · An agent's files in the main chat
 
-- **Behaviour:** Screenshots and other files a helper attaches also appear in the main chat (the top-level chat it belongs to), under the helper's name: "Screenshots from <helper>" over a grid of pictures (tap for full size) and file cards; the heading opens the helper's chat. The helper is told so and names them in its report; the coordinator points to them.
-- **Acceptance:** a helper's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one helper share a row (live, a step streamed between two files can split them, which a reload merges); the files stay while the main chat refers to them, even after the helper is deleted.
+- **Behaviour:** Screenshots and other files an agent attaches also appear in the main chat (the top-level chat it belongs to), under the agent's name: "Screenshots from <agent>" over a grid of pictures (tap for full size) and file cards; the heading opens the agent's chat. The agent is told so and names them in its report; the coordinator points to them.
+- **Acceptance:** an agent's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one agent share a row (live, a step streamed between two files can split them, which a reload merges); the files stay while the main chat refers to them, even after the agent is deleted.
 - **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (with `from`); tools: `attach`.
 - **Desktop:** the main chat's transcript.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`▣ attached … by <helper>`)
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`▣ attached … by <agent>`)
 
 ---
 
-## HELP: coordinator and helpers
+## HELP: coordinator and agents
 
 ### HELP-001 · The lean coordinator
 
-- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through helpers and reports. Its `team_status` shows each helper's state, todos and last three steps, a helper's report included. Its header says "plans and delegates · base sb/main" where other chats show their branch. Its tools may take up to 300 s each (the agent's MCP timeout), above the longest `wait_for_messages` (240 s). It answers every request at once: what it understood, what it set in motion (which helpers, doing what) and what comes next, and says when something worth knowing comes back. Starting a helper before it has written to the user in that turn returns a reminder to do so.
+- **Behaviour:** Each project has one coordinator (main chat) with no checkout that plans, delegates, integrates through agents and reports. Its `team_status` shows each agent's state, todos and last three steps, an agent's report included. Its header says "plans and delegates · base sb/main" where other chats show their branch. Its tools may take up to 300 s each (the agent's MCP timeout), above the longest `wait_for_messages` (240 s). It answers every request at once: what it understood, what it set in motion (which agents, doing what) and what comes next, and says when something worth knowing comes back. Starting an agent before it has written to the user in that turn returns a reminder to do so.
 - **Acceptance:** the client marks the main chat as such and never offers actions that don't apply to it (Mark done, delete); `spawn_agent`'s result asks a coordinator that hasn't replied yet in the turn to tell the user, and doesn't once it has.
-- **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
+- **API / events / tools:** tools: `spawn_agent`, `wait_for_messages`, `team_status`, `send_message`, `accept`, `mark_done`. See [Projects, the coordinator and agents](../concepts/projects-and-agents.md).
 - **Desktop:** the project's row in the sidebar opens it.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
@@ -304,44 +304,44 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** n/a (the agents').
 - **Parity:** server-side.
 
-### HELP-002 · Helper cards
+### HELP-002 · Agent cards
 
-- **Behaviour:** In the parent's chat, each helper is a card: title, role, model, task, state, progress bar and current step from its todo list, "Reported back", a **push allowed** chip when the coordinator passed on your grant, and **Mark done** on hover. Tapping opens the helper.
-- **Acceptance:** cards update live from the helper's events. A helper can't report while its todo list has items pending or in progress ("Update your todo list first: mark finished items completed and dropped ones cancelled"), so a finished helper's card shows its list ticked off; a helper without a list may report.
-- **API / events / tools:** API: `GET /threads/{id}` (each helper's todos); events: `subagent_started`, `subagent_finished`, `todo_update` (helper's), `status`, `thread`.
+- **Behaviour:** In the parent's chat, each agent is a card: title, role, model, task, state, progress bar and current step from its todo list, "Reported back", a **push allowed** chip when the coordinator passed on your grant, and **Mark done** on hover. Tapping opens the agent.
+- **Acceptance:** cards update live from the agent's events. An agent can't report while its todo list has items pending or in progress ("Update your todo list first: mark finished items completed and dropped ones cancelled"), so a finished agent's card shows its list ticked off; an agent without a list may report.
+- **API / events / tools:** API: `GET /threads/{id}` (each agent's todos); events: `subagent_started`, `subagent_finished`, `todo_update` (agent's), `status`, `thread`.
 - **Desktop:** cards in the parent's transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`chats` tree)
 
 ### HELP-003 · Messages between agents
 
-- **Behaviour:** In the debug view, agent messages and reports appear in both chats as framed cards ("A → B · report"). In the default view they're steps of the run ("2 messages between agents"), so the chat shows only what the user needs: a helper's card shows that it reported, and the coordinator says what came of it. A helper's task stays a card in that helper's chat.
-- **Acceptance:** debug view: a report and a forwarded message appear in both chats, with sender and recipient. Default view: no message cards except a helper's task; each message counts once in the run's summary (the `send_message`/`report` tool calls aren't counted again); while it's the newest step the live line says "Messaging between agents" or "Hearing back from a helper".
+- **Behaviour:** In the debug view, agent messages and reports appear in both chats as framed cards ("A → B · report"). In the default view they're steps of the run ("2 messages between agents"), so the chat shows only what the user needs: an agent's card shows that it reported, and the coordinator says what came of it. An agent's task stays a card in that agent's chat.
+- **Acceptance:** debug view: a report and a forwarded message appear in both chats, with sender and recipient. Default view: no message cards except an agent's task; each message counts once in the run's summary (the `send_message`/`report` tool calls aren't counted again); while it's the newest step the live line says "Messaging between agents" or "Hearing back from an agent".
 - **API / events / tools:** events: `agent_message`; tools: `send_message`, `report`.
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
-### HELP-004 · Talk to a helper; relay to the coordinator
+### HELP-004 · Talk to an agent; relay to the coordinator
 
-- **Behaviour:** You can message any helper; it acts on it after its current step. The chat that runs the helper's work (the coordinator, or the user's own chat that started it) gets a copy (no grant), and the helper's chat shows "Shared with the chat that started this helper…".
-- **Acceptance:** a message to a helper is delivered mid-task and the helper's chat shows the shared note.
+- **Behaviour:** You can message any agent; it acts on it after its current step. The chat that runs the agent's work (the coordinator, or the user's own chat that started it) gets a copy (no grant), and the agent's chat shows "Shared with the chat that started this agent…".
+- **Acceptance:** a message to an agent is delivered mid-task and the agent's chat shows the shared note.
 - **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `relayed`, `interjected`.
-- **Desktop:** open the helper in the sidebar and type.
+- **Desktop:** open the agent in the sidebar and type.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send`)
 
 ### HELP-005 · Accept into the project base
 
-- **Behaviour:** The coordinator fast-forwards `sb/main` to a helper's reported work, all or none; tampered bases and rewound branches are put back with a warning.
+- **Behaviour:** The coordinator fast-forwards `sb/main` to an agent's reported work, all or none; tampered bases and rewound branches are put back with a warning.
 - **Acceptance:** a client shows the coordinator's accept results and tamper warnings as ordinary messages and error lines.
 - **API / events / tools:** events: `warning`, `error`. See [Branches](../concepts/branches-and-base.md); tools: `accept`.
 - **Desktop:** nothing to do (server and agent).
 - **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
 
-### HELP-006 · Choose a helper's model
+### HELP-006 · Choose an agent's model
 
-- **Behaviour:** without `model`, a helper inherits its parent's model. `spawn_agent(model=…)` takes an exact id or a name such as "Fable 5.2", among models that call tools and aren't embedding models: exact id; exact name or vendor label; the same words as a name; then every word present with the fewest left over, taken only when the name says enough (a family and a version, or all but one of the name's words). Versions are whole words; a tie between providers goes to the spawning chat's provider; ambiguous, too vague or unknown names are refused with the candidates, never substituted. Agents that can spawn get a "Models you can give helpers" list (at most 12) in their instructions. See [Choose a model for a helper](../how-to/helper-model.md).
-- **Acceptance:** "opus 5" never resolves to Opus 5.5; "fable 5.2" picks `claude-fable-5.2` over its `:batch` twin; "pro", "o3", "5", "gpt" or "mini" alone are refused with candidates; an ambiguous name returns the candidates instead of starting a helper; a model without tool calling is refused with the reason; the helper card shows the model and its price.
+- **Behaviour:** without `model`, an agent inherits its parent's model. `spawn_agent(model=…)` takes an exact id or a name such as "Fable 5.2", among models that call tools and aren't embedding models: exact id; exact name or vendor label; the same words as a name; then every word present with the fewest left over, taken only when the name says enough (a family and a version, or all but one of the name's words). Versions are whole words; a tie between providers goes to the spawning chat's provider; ambiguous, too vague or unknown names are refused with the candidates, never substituted. Agents that can spawn get a "Models you can give agents" list (at most 12) in their instructions. See [Choose a model for an agent](../how-to/helper-model.md).
+- **Acceptance:** "opus 5" never resolves to Opus 5.5; "fable 5.2" picks `claude-fable-5.2` over its `:batch` twin; "pro", "o3", "5", "gpt" or "mini" alone are refused with candidates; an ambiguous name returns the candidates instead of starting an agent; a model without tool calling is refused with the reason; the agent card shows the model and its price.
 - **API / events / tools:** tools: `spawn_agent` (its result names the model and price); API: `GET /api/v1/models/resolve?q=&prefer=`; events: `subagent_started` (`model`, `price`).
-- **Desktop:** helper cards show "Helper · role · provider · model · $in/$out/M".
+- **Desktop:** agent cards show "Agent · role · provider · model · $in/$out/M".
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`models --resolve`)
 
 ---
@@ -358,8 +358,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### PLAN-002 · Team plan fallback
 
-- **Behaviour:** A chat with no todo list of its own but with helpers shows **Helpers** as its plan: one item per helper; reported/done → completed, error/stopped → cancelled, idle → pending, else in progress. See [Todos and the plan panel](../concepts/todos-and-plan.md).
-- **Acceptance:** a chat without todos but with helpers shows a Helpers list whose states follow the mapping.
+- **Behaviour:** A chat with no todo list of its own but with agents shows **Agents** as its plan: one item per agent; reported/done → completed, error/stopped → cancelled, idle → pending, else in progress. See [Todos and the plan panel](../concepts/todos-and-plan.md).
+- **Acceptance:** a chat without todos but with agents shows an Agents list whose states follow the mapping.
 - **Desktop:** plan panel.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
@@ -542,7 +542,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### MEM-004 · Memory hygiene
 
 - **Status:** `shipped`
-- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy helper (weekly or monthly, past 8 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
+- **Behaviour:** Agents' near-duplicate lines are refused with the entry quoted (a rule's: "ask the user"); a tidy agent (weekly or monthly, past 8 KB, after 20 agent writes, or by hand) merges and checks facts, moves detail to notes. Rules are guarded by the server: questions are Keep / Update / Remove, applied by the server. One server-worked-out line per tidy, with the diff and Revert. Housekeeping card: last and next run, Tidy memory now, timetable (weekly, monthly, only when I ask) and model. See [Memory hygiene](../concepts/memory-hygiene.md).
 - **Acceptance:** a tidy's line shows counts and a diff that match the memory's history; Revert restores memory as before the tidy; no tidy write can change, drop or add a rule; no agent write changes, drops or adds a rule outside a turn the user's own message started (even with `force`), and nothing but rule lines goes under `## Rules`; any h1 or h2 whose text starts with "rules" (closing `#`s, tabs, indents, case, emphasis, setext `===`/`---` underlines) is a guarded Rules section, and outside the user's turn no agent adds a heading starting with "rules"; no agent writes a control character (but tab and CRLF), bare `\r`, U+2028/U+2029, an invisible format character or invalid UTF-8 into memory; outside the user's turn a note a rule points to only grows at its end, and a tidy never deletes it; no tidy write can drop a fact or fold different facts into one (even with `force`): a fact goes only when a line saying the same stays, a corrected version of it replaces it in the same edit (never one that only adds or removes a negation, and close to the fact as it was when the tidy started), or it moved in full to a note the tidy wrote, with a pointer left; a tidy only adds to, and never deletes, a note MEMORY.md points to or it moved facts into; answering a rule question changes `MEMORY.md` (as the user) without waking an agent; the card's timetable and model round-trip.
 - **API / events / tools:** API: `GET`/`PUT`/`POST /projects/{id}/memory-tidy`, `POST /projects/{id}/memory/revert`; events: `memory_tidied`, `memory_reverted`; tools: `memory_edit`/`memory_write` (`force`), `memory_delete` (tidy only), the tidy's `ask_user` (`rule`, `found`, `update_to`).
 - **Desktop:** memory view → Housekeeping card; the tidy line in the project's chat (opens the tidy's chat, shows what changed, Revert); rule questions in the inbox.
@@ -682,40 +682,40 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
-### GIT-007 · Helpers deliver code as self-reviewed draft requests
+### GIT-007 · Agents deliver code as self-reviewed draft requests
 
-- **Behaviour:** A helper's code work in a connected repository starts from the default branch's latest commit, and goes out as a draft pull/merge request after its self-review (unless project memory says otherwise). No permission is needed for that draft, or for pushing the helper's branch while its request is open.
+- **Behaviour:** An agent's code work in a connected repository starts from the default branch's latest commit, and goes out as a draft pull/merge request after its self-review (unless project memory says otherwise). No permission is needed for that draft, or for pushing the agent's branch while its request is open.
 - **Acceptance:**
-  - a helper's draft without `review` is refused;
+  - an agent's draft without `review` is refused;
   - `review` lands in the description under **Self-review**;
   - a GitHub draft is `draft: true`, a GitLab one has a `Draft:` title;
   - an automation's run still needs its Allow switches;
   - a non-draft request still asks.
-- **API / events / tools:** tools: `open_pull_request` (`draft`, `review`), `push_branch`; events: `pull_request` (in the helper's chat and its coordinator's, with `draft`, `from`).
+- **API / events / tools:** tools: `open_pull_request` (`draft`, `review`), `push_branch`; events: `pull_request` (in the agent's chat and its coordinator's, with `draft`, `from`).
 - **Desktop:** transcript cards (with the request's live status: GIT-009), the Pull requests panel (GIT-010).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
 ### GIT-008 · Switchboard watches open requests
 
-- **Behaviour:** Every 2 minutes the control plane reads each open request (state, draft, conflicts, checks, reviews) and wakes its helper on merge conflicts, failing checks on the latest commit, new reviews or comments (framed as untrusted), or closing without merge. Each piece of news is told once per head commit.
+- **Behaviour:** Every 2 minutes the control plane reads each open request (state, draft, conflicts, checks, reviews) and wakes its agent on merge conflicts, failing checks on the latest commit, new reviews or comments (framed as untrusted), or closing without merge. Each piece of news is told once per head commit.
 - **Acceptance:**
   - news isn't repeated for the same commit;
   - checks show `unknown` without the GitHub App's read permission;
-  - a helper with a request open isn't archived on report, nor by a turn another agent woke it for;
-  - on merge, the helper is marked done (by `merged`) and its coordinator is told.
-- **API / events / tools:** API: `GET /projects/{id}/pulls` (`?chat=`); events: `pr_status` (helper's and coordinator's chats), `pulls` (project).
+  - an agent with a request open isn't archived on report, nor by a turn another agent woke it for;
+  - on merge, the agent is marked done (by `merged`) and its coordinator is told.
+- **API / events / tools:** API: `GET /projects/{id}/pulls` (`?chat=`); events: `pr_status` (agent's and coordinator's chats), `pulls` (project).
 - **Desktop:** the request's card in the chat shows how it stands, live (GIT-009); the side panel's Pull requests tab lists them (GIT-010).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### GIT-009 · A request's card follows it
 
-- **Behaviour:** The "Opened pull request #N" card (in the helper's chat, and in its coordinator's with "by <helper>") shows the request's state and status as chips, updated in place as Switchboard's watcher sees it change: Draft / Open / Merged / Closed, checks, conflicts, changes requested and the number of reviews.
+- **Behaviour:** The "Opened pull request #N" card (in the agent's chat, and in its coordinator's with "by <agent>") shows the request's state and status as chips, updated in place as Switchboard's watcher sees it change: Draft / Open / Merged / Closed, checks, conflicts, changes requested and the number of reviews.
 - **Acceptance:**
-  - a `pr_status` event updates every card of that request (keyed by the helper's chat, repository and number) and never adds a transcript row, nor splits a run of steps; with no card it's ignored;
+  - a `pr_status` event updates every card of that request (keyed by the agent's chat, repository and number) and never adds a transcript row, nor splits a run of steps; with no card it's ignored;
   - an "Updated pull request #N" card (new commits) starts from how the request stood;
   - checks show only after the watcher's first look; conflicts, checks and changes requested only while the request is open;
   - unknown checks explain the GitHub App's missing Checks and Commit statuses read permissions (a merge request: its pipeline can't be read);
-  - in the coordinator's chat "by <helper title>" opens the helper's chat;
+  - in the coordinator's chat "by <agent title>" opens the agent's chat;
   - a reloaded chat shows exactly what it showed live.
 - **API / events / tools:** events: `pull_request` (`from`, `draft`), `pr_status`.
 - **Desktop:** transcript; see the [client contract](client-contract.md#pull-request-cards-and-the-pull-requests-panel).
@@ -723,12 +723,12 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### GIT-010 · Pull requests panel
 
-- **Behaviour:** The side panel's **Pull requests** tab lists the project's pull and merge requests, grouped by the helper that opened them: the open chat's own first, then the rest of its tree. **This chat** shows the open chat's tree (its top-level chat and every helper under it), **Project** every request, with the others under "Elsewhere in the project". Each row shows the request's title, repository and number, branch and target, state, checks, conflicts, changes requested, reviews and when Switchboard last checked it. A header button shows how many are open.
+- **Behaviour:** The side panel's **Pull requests** tab lists the project's pull and merge requests, grouped by the agent that opened them: the open chat's own first, then the rest of its tree. **This chat** shows the open chat's tree (its top-level chat and every agent under it), **Project** every request, with the others under "Elsewhere in the project". Each row shows the request's title, repository and number, branch and target, state, checks, conflicts, changes requested, reviews and when Switchboard last checked it. A header button shows how many are open.
 - **Acceptance:**
   - the list is `GET /projects/{id}/pulls`, reloaded when a project opens, on reconnecting, and on `pulls` and `pr_status` events for the open project (one reload for a burst);
-  - clicking a row opens the request in the browser; its chat button (and the group's title) opens the helper's chat;
+  - clicking a row opens the request in the browser; its chat button (and the group's title) opens the agent's chat;
   - the header button appears once the project has a request, with a badge counting the open ones (red when one has conflicts, failing checks or changes requested); the tab shows the same count;
-  - empty: "No pull requests yet" ("Helpers open a draft when their work is ready…"); none in this chat's tree: "None from this chat yet", with a button to show the project's;
+  - empty: "No pull requests yet" ("Agents open a draft when their work is ready…"); none in this chat's tree: "None from this chat yet", with a button to show the project's;
   - a narrow panel calls the tab "PRs".
 - **API / events / tools:** API: `GET /projects/{id}/pulls`; events: `pulls`, `pr_status`.
 - **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the pull-request button in the chat header.
@@ -836,18 +836,18 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### LIFE-001 · Archive and restore
 
-- **Behaviour:** Archive a chat; helpers archive themselves when finished; "Archived · N" collapsed with search; a message brings a chat back. A reported helper an agent brought back returns to the archive (status done) when that turn ends.
-- **Acceptance:** archiving moves the chat under Archived and a message brings it back; a reported helper woken by an agent's message is archived again after the turn, unless the user spoke in that turn or more messages wait for it.
+- **Behaviour:** Archive a chat; agents archive themselves when finished; "Archived · N" collapsed with search; a message brings a chat back. A reported agent that another agent's message brought back returns to the archive (status done) when that turn ends.
+- **Acceptance:** archiving moves the chat under Archived and a message brings it back; a reported agent woken by an agent's message is archived again after the turn, unless the user spoke in that turn or more messages wait for it.
 - **API / events / tools:** API: `PATCH /threads/{id}` (`archived`); events: `thread`.
 - **Desktop:** hover a chat in the sidebar.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### LIFE-002 · Mark done
 
-- **Behaviour:** From the helper's header or card; refused with 409 and a list of unsaved work ("Keep it" / "Discard and mark done" with confirm); never offered for the main chat.
+- **Behaviour:** From the agent's header or card; refused with 409 and a list of unsaved work ("Keep it" / "Discard and mark done" with confirm); never offered for the main chat.
 - **Acceptance:** a refusal lists the unsaved files per repository and discard needs a confirmation.
 - **API / events / tools:** API: `POST /threads/{id}/done[?discard=1]`; events: `chat_done`, `thread`; tools: `mark_done`.
-- **Desktop:** helper header → Mark done; hover a helper card.
+- **Desktop:** agent header → Mark done; hover an agent card.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐ (API only)
 
 ### LIFE-003 · Delete a chat
@@ -897,7 +897,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ### SET-003 · Keyboard shortcuts and help
 
 - **Behaviour:** F1 or Ctrl+/ shows the shortcuts. See [Keyboard shortcuts](keyboard-shortcuts.md).
-- **Acceptance:** every shortcut on the help screen works, and shows the keys it is bound to (Ctrl+Shift+> for stopping with helpers).
+- **Acceptance:** every shortcut on the help screen works, and shows the keys it is bound to (Ctrl+Shift+> for stopping with agents).
 - **Desktop:** F1 or Ctrl+/.
 - **Parity:** Desktop ✅ · Android n/a · sbctl n/a
 
@@ -1207,7 +1207,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-002 · Create and edit an automation
 
-- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), May use 'Ask' tools without asking (off by default; shown when the project's agents get a connected tool, a server on for it with network access, or when it's on; MCP-013), the timetable and time zone, run as (helper under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
+- **Behaviour:** An editor with name, instructions, project (only while new), model (project default or a tool-capable model), repositories (all, or a subset with an All button; hidden for a one-repository project; at least one), Allow push / Allow PR (off by default; Allow PR turns Allow push on, Allow push off turns Allow PR off), May use 'Ask' tools without asking (off by default; shown when the project's agents get a connected tool, a server on for it with network access, or when it's on; MCP-013), the timetable and time zone, run as (agent under the coordinator / own chat), notify (never / only when it needs me / every time) and after the run (archive / keep open). Unsaved changes show a save bar with Discard and Save; choosing another automation while dirty tints and shakes the bar instead of discarding; the first Esc asks to discard. Save sends `if_rev`. Duplicate makes an unsaved, paused "<Name> copy". In a project whose permission mode is *ask*, a note says runs wait for approvals.
 - **Acceptance:** every field round-trips through `GET`; a save with a stale `if_rev` gets 409 and the user is told; the server's validation message is shown; the project can't change after creation.
 - **API / events / tools:** API: `POST /automations` (201), `PATCH /automations/{id}` (partial; `if_rev`); events: `automation` (`created`, `updated`).
 - **Desktop:** Automations → New (Ctrl+N), select a row, Save (Ctrl+S), ⋯ → Duplicate (Ctrl+D).
@@ -1223,7 +1223,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-004 · Runs: start, modes, repositories, overlap
 
-- **Behaviour:** A due automation starts a run: a helper under the project's main chat (the coordinator shows "<Name> started" + Open chat) or a chat of its own. A run's chat carries `automation` and, with a subset, `repos`: only those repositories are mounted and checked out. A run due while one is starting or running is skipped (skips in a row share one row, `repeats`). A run that can't start for now is retried every 5 minutes; one that can't start until the user changes something (repositories or model gone, no default model) isn't retried; either is put in the inbox once (`kind: "automation"`). A chat that hasn't begun 35 minutes on is recorded as couldn't start. Run now starts one at once.
+- **Behaviour:** A due automation starts a run: an agent under the project's main chat (the coordinator shows "<Name> started" + Open chat) or a chat of its own. A run's chat carries `automation` and, with a subset, `repos`: only those repositories are mounted and checked out. A run due while one is starting or running is skipped (skips in a row share one row, `repeats`). A run that can't start for now is retried every 5 minutes; one that can't start until the user changes something (repositories or model gone, no default model) isn't retried; either is put in the inbox once (`kind: "automation"`). A chat that hasn't begun 35 minutes on is recorded as couldn't start. Run now starts one at once.
 - **Acceptance:** a Once automation two minutes ahead runs at its time and its run appears in the history; a subset run's `/work` holds only the chosen repositories; a run chat has a calendar-clock mark in the sidebar and a header chip with the automation's name that opens it; Run now is disabled while there are unsaved changes.
 - **API / events / tools:** API: `POST /automations/{id}/run` → `{thread, run}`; events: `automation_ran`, `automation` (`run`), `automation_notice`, `thread`, `user_message` (`automation`, `name`: a chat-mode run's instructions).
 - **Desktop:** editor header → Run now (Ctrl+Enter); a row's play button on hover.
@@ -1255,8 +1255,8 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-008 · Agents propose, pause and delete automations
 
-- **Behaviour:** The coordinator and the user's standalone chats have `automation_list`, `automation_save`, `automation_pause` and `automation_delete`; helpers and chats an automation started don't. All but listing need a turn the user's own message started. `automation_save` never saves: it raises an approval bound to the exact proposal and the automation's revision (at most 3 waiting per chat) and never sets Allow push / PR. The card (`approval`, `action: "automation_save"`) says create or change (changed fields old → new, old instructions struck through), name and project, the timetable in words with zone and next run, repositories, model, mode, notify, after, the instructions (plain text, 8 lines then Show all), the agent's reason and "It will run on its own, without you present."; buttons Approve, Review in editor, Decline. Resolved cards show "Approved · Open automation" or "Declined". Pause and delete show in the chat as system rows with Resume and Restore. The inbox lists "Approve automation: <Name>" with Open in chat and Decline.
-- **Acceptance:** approving saves exactly what the card showed; a change to the automation after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told; Review in editor opens the proposal as an unsaved draft and saving it answers the approval (`outcome: "replaced"`); a helper's or a run's attempt is refused; a proposal never sets `allow_push`, `allow_pr` or `allow_mcp_ask`, and its card says "Push, pull requests and 'Ask' tools stay off: only you can allow them."
+- **Behaviour:** The coordinator and the user's standalone chats have `automation_list`, `automation_save`, `automation_pause` and `automation_delete`; agents and chats an automation started don't. All but listing need a turn the user's own message started. `automation_save` never saves: it raises an approval bound to the exact proposal and the automation's revision (at most 3 waiting per chat) and never sets Allow push / PR. The card (`approval`, `action: "automation_save"`) says create or change (changed fields old → new, old instructions struck through), name and project, the timetable in words with zone and next run, repositories, model, mode, notify, after, the instructions (plain text, 8 lines then Show all), the agent's reason and "It will run on its own, without you present."; buttons Approve, Review in editor, Decline. Resolved cards show "Approved · Open automation" or "Declined". Pause and delete show in the chat as system rows with Resume and Restore. The inbox lists "Approve automation: <Name>" with Open in chat and Decline.
+- **Acceptance:** approving saves exactly what the card showed; a change to the automation after the proposal makes approving save nothing (`outcome: "stale"`) and the agent is told; Review in editor opens the proposal as an unsaved draft and saving it answers the approval (`outcome: "replaced"`); an agent's or a run's attempt is refused; a proposal never sets `allow_push`, `allow_pr` or `allow_mcp_ask`, and its card says "Push, pull requests and 'Ask' tools stay off: only you can allow them."
 - **API / events / tools:** API: `POST /inbox/{id}/answer` (`approve` / `deny`), `POST /automations` and `PATCH /automations/{id}` with `resolves: <inbox id>`; events: `approval`, `approval_resolved` (`outcome`: saved, stale, failed, declined, replaced), `automation` (in the agent's chat for pause and delete, with `by` and `reason`); tools: `automation_list`, `automation_save`, `automation_pause`, `automation_delete`.
 - **Desktop:** the chat's approval card; inbox.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (`log` shows the proposal; `approve`, `deny`)
@@ -1271,7 +1271,7 @@ See [Automations](../concepts/automations.md) and [Set up an automation](../how-
 
 ### AUTO-010 · Scheduled runs from before
 
-- **Behaviour:** Schedules became automations unchanged (helper, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings → Automations sums them up ("3 active · next today 03:00" or "None yet"), lists them, and has Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
+- **Behaviour:** Schedules became automations unchanged (agent, server time, every repository, notify attention, archive, no push or PR), marked `legacy`. Project settings → Automations sums them up ("3 active · next today 03:00" or "None yet"), lists them, and has Open Automations. `/projects/{id}/schedules` and `/schedules/{id}` keep working.
 - **Acceptance:** an old schedule runs at its old times after the upgrade; the "Scheduled runs now live here." hint shows once per computer; after a backup restore every automation is paused and each affected project has an inbox notice (`action: "automations_paused"`) with Open Automations.
 - **API / events / tools:** API: `GET`/`POST /projects/{id}/schedules`, `PUT`/`DELETE /schedules/{id}`, `POST /schedules/{id}/run`; events: `schedule_ran` (older transcripts).
 - **Desktop:** Project settings → Automations.
@@ -1337,7 +1337,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-005 · Switch servers on or off for a project
 
-- **Behaviour:** Project settings → Network & tools → Connected tools lists, in three cards: **Everywhere** (global servers on for every project; "On for every project in Settings. Switch one off and this project's agents don't get it."), **This project's own** (MCP-015) and **Off everywhere** (global servers switched off in Settings; "Switch one on for this project only."). Each row has an icon (globe, or folder for its own), the status chip, "14 allowed · 7 ask · 2 off" when on ("Switched off for this project" when a server on everywhere or its own is off here), **Choose tools** when on, and a switch that applies at once (no Save). Every chat, helper and automation run of the project uses the servers on. The rule is MCP-014's. A line under the cards says "Every chat, helper and automation in this project acts with these sign-ins. Switches apply at once." With no global servers: "Tools for every project are added in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access." and the cards dimmed.
+- **Behaviour:** Project settings → Network & tools → Connected tools lists, in three cards: **Everywhere** (global servers on for every project; "On for every project in Settings. Switch one off and this project's agents don't get it."), **This project's own** (MCP-015) and **Off everywhere** (global servers switched off in Settings; "Switch one on for this project only."). Each row has an icon (globe, or folder for its own), the status chip, "14 allowed · 7 ask · 2 off" when on ("Switched off for this project" when a server on everywhere or its own is off here), **Choose tools** when on, and a switch that applies at once (no Save). Every chat, agent and automation run of the project uses the servers on. The rule is MCP-014's. A line under the cards says "Every chat, agent and automation in this project acts with these sign-ins. Switches apply at once." With no global servers: "Tools for every project are added in Settings → Connections." and **Open Settings**. With **No network**: "Turned off: this project has no network access." and the cards dimmed.
 - **Acceptance:**
   - switching a server on or off takes effect on agents' next call, without restarting chats;
   - switching it off keeps the tool choices; forgetting the project's choices (`DELETE`) drops them and the server follows its Everywhere switch;
@@ -1418,11 +1418,11 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 - **Desktop:** Project settings → Network & tools → Connected tools → Choose tools → Activity.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`project mcp calls`)
 
-### MCP-012 · Helpers and automation runs use connected tools
+### MCP-012 · Agents and automation runs use connected tools
 
-- **Behaviour:** Every chat of a project with a server on for it gets the tools: the coordinator, plain chats, helpers and automation runs (not a memory tidy). A helper's approvals show in its own chat and in Needs you; a lean coordinator relaying a helper's approved call hears only the outcome, never the result. An automation run whose call waits for approval shows as needs you.
+- **Behaviour:** Every chat of a project with a server on for it gets the tools: the coordinator, plain chats, agents and automation runs (not a memory tidy). An agent's approvals show in its own chat and in Needs you; a lean coordinator relaying an agent's approved call hears only the outcome, never the result. An automation run whose call waits for approval shows as needs you.
 - **Acceptance:**
-  - a helper and a run can call the tools of a server on for the project;
+  - an agent and a run can call the tools of a server on for the project;
   - a run waiting on an approval is `needs_you`;
   - the relayed line carries no result text.
 - **API / events / tools:** tools: `switchboard_mcp_tools`, `switchboard_mcp_call`; events: `approval`, `automation` (`run`).
@@ -1431,7 +1431,7 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 
 ### MCP-013 · An automation may use 'Ask' tools without asking
 
-- **Behaviour:** A per-automation, user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, off by default), in the editor's Permissions beside Allow push and Allow pull request. While a run is going, its chat and the helpers it starts may call Ask tools without waiting; each such call is logged with policy `automation`, the agent sees "[Ran without asking: this automation may use 'Ask' tools]", and the chat shows the line in the tidy view. Off tools stay off and ask-mode projects still ask. It's read at each call (switching it off holds from the next call) and has no effect outside an active run. Agents' proposals never set it. The editor shows it when the project's agents get a connected tool (a server on for it, and network access) or when it's on; the automations list marks such an automation with a plug icon; a run's approval card names the automation and the switch. Cross-reference: AUTO-009.
+- **Behaviour:** A per-automation, user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, off by default), in the editor's Permissions beside Allow push and Allow pull request. While a run is going, its chat and the agents it starts may call Ask tools without waiting; each such call is logged with policy `automation`, the agent sees "[Ran without asking: this automation may use 'Ask' tools]", and the chat shows the line in the tidy view. Off tools stay off and ask-mode projects still ask. It's read at each call (switching it off holds from the next call) and has no effect outside an active run. Agents' proposals never set it. The editor shows it when the project's agents get a connected tool (a server on for it, and network access) or when it's on; the automations list marks such an automation with a plug icon; a run's approval card names the automation and the switch. Cross-reference: AUTO-009.
 - **Acceptance:**
   - off: a run's Ask call waits and the run becomes `needs_you`;
   - on: it runs and is logged as `automation`;
@@ -1487,7 +1487,7 @@ See [The advisor](../concepts/advisor.md).
 
 ### ADV-001 · The server's default advisor
 
-- **Behaviour:** One model (or none) that helpers and plain chats consult for a second opinion, unless their project chooses otherwise.
+- **Behaviour:** One model (or none) that agents and plain chats consult for a second opinion, unless their project chooses otherwise.
 - **Acceptance:** an unknown model is refused; the choice survives a restart; every app hears of a change (`advisor`); a model used as the advisor can't be switched off in OpenRouter's list.
 - **API / events / tools:** API: `GET`/`PUT /settings/advisor` (`{"model"}`); events: `advisor`; sbctl: `advisor [set <model> | off]`.
 - **Desktop:** Settings → Models → Advisor (None, or a model; **Use** saves it; follows changes from other apps).
@@ -1503,7 +1503,7 @@ See [The advisor](../concepts/advisor.md).
 
 ### ADV-003 · Consulting the advisor
 
-- **Behaviour:** Helpers and plain chats (never the coordinator) call `switchboard_advise` with a situation (`plan`, `stuck`, `asked`) and a question. The control plane builds the brief from the record (task, the user's messages, todos, recent steps with failures, the workspace's uncommitted changes, the earlier advice, then the question), asks the advisor, and returns the advice framed as a second opinion.
+- **Behaviour:** Agents and plain chats (never the coordinator) call `switchboard_advise` with a situation (`plan`, `stuck`, `asked`) and a question. The control plane builds the brief from the record (task, the user's messages, todos, recent steps with failures, the workspace's uncommitted changes, the earlier advice, then the question), asks the advisor, and returns the advice framed as a second opinion.
 - **Acceptance:**
   - the coordinator's tools and instructions never include it;
   - the brief never includes the agent's reasoning, and project secrets are masked;

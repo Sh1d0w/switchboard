@@ -27,7 +27,7 @@ make one, check its runs and let agents manage them for you. For how runs work, 
 4. **When**: pick **Once**, **Hourly**, **Daily**, **Weekdays**, **Weekly**, **Monthly** or
    **Cron**, set the time, and check the time zone. The preview under it says the timetable
    in words and lists the next three runs.
-5. **What happens**: run it as a **helper under the coordinator** (it reports to the
+5. **What happens**: run it as an **agent under the coordinator** (it reports to the
    project's main chat) or in its **own chat**; choose when to be notified and whether a
    finished run's chat is archived or kept open.
 6. **Permissions** (only you can turn these on):
@@ -82,7 +82,7 @@ You can also ask an agent to list, pause ("pause the nightly check while I'm awa
 delete automations; pausing and deleting happen at once and the chat shows **Resume** or
 **Restore**.
 
-Agents can't switch on pushes, pull requests or 'Ask' tools for an automation, and helpers
+Agents can't switch on pushes, pull requests or 'Ask' tools for an automation, and agents
 and runs can't touch automations at all.
 
 ## From the terminal
@@ -112,7 +112,7 @@ sbctl automation rm <id>
 - **"automations can run at most every 15 minutes"**: the timetable would start runs closer
   together than that. Use a longer interval.
 - **A run "couldn't start"**: the run history and the inbox say why (often: no default model
-  for the project, or the project's helper limit reached). It's tried again every 5 minutes.
+  for the project, or the project's agent limit reached). It's tried again every 5 minutes.
 - **"Skipped: previous run still going"**: the previous run was still working when the next
   came due. Give it a longer interval, or check why runs take long.
 - **The run waits for approvals**: in a project that asks before commands and edits, each

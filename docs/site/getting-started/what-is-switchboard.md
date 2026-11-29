@@ -88,14 +88,14 @@ security boundary. See [Security model](../concepts/security-model.md).
 1. You open a project. Its **coordinator** (the project's main chat) starts in a second or
    so: it has no checkout, so it's always quick to answer.
 2. You ask for something. The coordinator writes a plan as a todo list and starts
-   **helpers**, each with its own container and branch `sb/<helper id>`.
-3. Helpers do the work, commit, and **report** back. You can open any helper's chat and talk
+   **agents**, each with its own container and branch `sb/<agent id>`.
+3. Agents do the work, commit, and **report** back. You can open any agent's chat and talk
    to it directly.
 4. When the work is verified and you want it kept, the coordinator **accepts** it: the
-   project's base branch `sb/main` moves to it, and the next helpers start from there.
-5. If you allowed it in your message, a helper **pushes** and opens a **pull request**.
-6. When you confirm the job is finished, the helpers are **marked done** and their disk is
+   project's base branch `sb/main` moves to it, and the next agents start from there.
+5. If you allowed it in your message, an agent **pushes** and opens a **pull request**.
+6. When you confirm the job is finished, the agents are **marked done** and their disk is
    freed. Transcripts and branches stay.
 
-Read [Projects, the coordinator and helpers](../concepts/projects-and-agents.md) next, or
+Read [Projects, the coordinator and agents](../concepts/projects-and-agents.md) next, or
 jump to [installing](install.md).

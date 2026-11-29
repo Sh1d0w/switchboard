@@ -7,19 +7,19 @@ tags: [how-to, lifecycle, disk, artifacts]
 
 # Clean up chats and artifacts
 
-Most cleanup happens on its own: helpers are archived when they finish, and an archived
+Most cleanup happens on its own: agents are archived when they finish, and an archived
 chat's disk is freed ten minutes later. This page is for when you want more. For how it all
 works, see [Done, archive, retention and deletion](../concepts/done-archive-retention.md).
 
-## Free a finished helper's disk now
+## Free a finished agent's disk now
 
-Open the helper and press **Mark done** in its header (or hover its card in the coordinator's
+Open the agent and press **Mark done** in its header (or hover its card in the coordinator's
 chat). Its container, workspace and home go at once; its transcript, artifacts and branch
 stay.
 
-Or tell the coordinator the job is delivered: it marks its helpers done itself.
+Or tell the coordinator the job is delivered: it marks its agents done itself.
 
-If Switchboard finds unsaved work, it lists it. Choose **Keep it** and ask the helper to
+If Switchboard finds unsaved work, it lists it. Choose **Keep it** and ask the agent to
 commit, or **Discard and mark done** and confirm.
 
 ```sh
@@ -32,7 +32,7 @@ curl -s -X POST "http://127.0.0.1:7777/api/v1/threads/$CHAT/done?discard=1"   # 
 ## Delete chats
 
 - **One chat**: hover it in the sidebar, press the trash icon, and click again to confirm.
-  Its helpers go with it. (`sbctl rm <chat-id>`)
+  Its agents go with it. (`sbctl rm <chat-id>`)
 - **A project's archive**: hover **Archived · N** → **Delete archived chats…**, then pick
   "archived more than 90 days ago" (the default), 30 or 7 days, or everything.
 

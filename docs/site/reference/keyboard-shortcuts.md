@@ -25,7 +25,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+,** | Project settings (when a project is open) |
 | **Ctrl+Shift+S** | Settings (models, connections, usage, server, machines, chat) |
 | **Ctrl+.** | Stop this chat |
-| **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its helpers |
+| **Ctrl+Shift+>** (Ctrl+Shift+. on a US layout) | Stop this chat and all its agents |
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |
 | **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
 | **Ctrl+B** | Show or hide the side panel |
@@ -33,7 +33,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Shift+A** | Side panel: Artifacts |
 | **Ctrl+Shift+M** | Side panel: Project memory |
 | **Ctrl+Shift+K** | Side panel: Project skills |
-| **Ctrl+Shift+P** | Side panel: Pull requests (the project's, by the helper that opened them) |
+| **Ctrl+Shift+P** | Side panel: Pull requests (the project's, by the agent that opened them) |
 | **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
 | **Ctrl+Shift+T** | Automations (pressed again: the same as Esc) |
 | **Esc** | Close the help, the image viewer or the open artifact (when no dialog is open); dialogs close with Esc too |

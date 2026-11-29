@@ -18,7 +18,7 @@ view** when you want to see everything.
   it becomes a short summary, for example
   `Read 1 file · 1 search · ran 1 command · edited 2 files · fetched 1 page · 1 more step · 7s`,
   or "Thought for 4s" when there were no tool calls.
-- **Helpers appear as cards** with their role, model, task, state and progress, instead of
+- **Agents appear as cards** with their role, model, task, state and progress, instead of
   their individual steps.
 - What matters stays visible in full: your messages, the agent's answers, artifact cards,
   attachments, questions, approvals, pushes and pull requests, memory saves, errors, warnings
@@ -28,7 +28,7 @@ view** when you want to see everything.
   bubble then says **Reached the agent mid-task** (in both views; the mark isn't kept after a
   reload).
 
-![The tidy transcript: one line of steps, then helper cards and results](../assets/transcript-tidy.png)
+![The tidy transcript: one line of steps, then agent cards and results](../assets/transcript-tidy.png)
 
 <!-- source: clients/desktop/src/MessageDelegate.qml:275-302 (workC); clients/desktop/src/ChatSettingsPane.qml:37-53; clients/desktop/src/chatmodel.cpp (interjected, warning); internal/core/ctl.go (POST /interject); internal/core/upstream.go (refreshUpstream) -->
 
@@ -42,8 +42,8 @@ a ✓ or ✕, and a chevron to expand its input and output. Thinking shows as a 
 ![The debug view of the same chat: every tool call](../assets/transcript-debug.png)
 
 *Demo data from before the coordinator went lean: here the main chat reads a file and pushes
-its own branch; today a helper does both.*
-<!-- screenshot needed: tidy and debug views of a lean coordinator with helper cards (no own steps or branch) -->
+its own branch; today an agent does both.*
+<!-- screenshot needed: tidy and debug views of a lean coordinator with agent cards (no own steps or branch) -->
 
 ![Settings → Chat: the debug view switch](../assets/settings-chat-debug.png)
 

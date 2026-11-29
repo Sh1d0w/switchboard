@@ -117,21 +117,21 @@ sbctl — Switchboard from the terminal
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
                      [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
                      (--fallback-model: switch to it when the provider keeps rate limiting;
-                      --advisor: the model its helpers and plain chats consult, none, or the server's)
+                      --advisor: the model its agents and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr]
-                                                     --wait: follow until it and its helpers finish
+                                                     --wait: follow until it and its agents finish
                                                        (chat new: only with a message)
                                                      --allow: your message permits pushing (push),
                                                        opening a PR (pr), or both (push,pr)
-  sbctl chats <project-id>                           tree of chats and helpers
+  sbctl chats <project-id>                           tree of chats and agents
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
   sbctl stop <chat-id> [--tree]
-  sbctl rm <chat-id>                                 delete a chat and its helpers, with all they made
+  sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
@@ -474,7 +474,7 @@ permission.
 ## Chats and messages
 
 A chat runs in its own container on its own branch, `sb/` followed by the chat id. A coordinator
-(orchestrator) chat can start helper chats, and helpers report back to it.
+(orchestrator) chat can start agent chats, and agents report back to it.
 
 ### sbctl chat new
 
@@ -495,7 +495,7 @@ shows everything from the new chat on.
 | `--model ID` | The model to use. Without it, the project's default model. |
 | `--title T` | A title. Without it, `Orchestrator` or `New chat`. |
 | `--allow push,pr` | The first message grants permission to push and/or open a pull request. See [send](#sbctl-send). |
-| `--wait` | After creating it, follows the chat live until it and all its helpers finish. Only works with a message. |
+| `--wait` | After creating it, follows the chat live until it and all its agents finish. Only works with a message. |
 
 ```sh
 sbctl chat new "$PROJ" --orchestrator --wait "Add rate limiting to the API, with tests"
@@ -515,7 +515,7 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
 `GET /api/v1/projects/{id}/last_event`.
 
 - `--wait` follows the chat live on `GET /api/v1/stream`. It returns when the chat and every
-  helper under it are idle with no messages waiting, which it checks with
+  agent under it are idle with no messages waiting, which it checks with
   `GET /api/v1/projects/{id}/threads`. Then it prints `— done`. `chat new --wait` works the
   same way.
 - `--allow push`, `--allow pr` or `--allow push,pr` attaches a grant to this message. `push`
@@ -526,7 +526,7 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
 permission with your message, and it lasts only for the turn that message starts, on the chat's
-own branch. A coordinator passes it on to the helpers it starts or messages in that turn, and
+own branch. A coordinator passes it on to the agents it starts or messages in that turn, and
 they too may use it only for their own branch. Without a grant, or for any other branch, the
 push waits in your inbox as an approval.
 
@@ -547,8 +547,8 @@ sbctl chats <project-id>
 ```
 
 This calls `GET /api/v1/projects/{id}/threads` and prints the project's chats as a tree, oldest
-first. Helpers are indented under the chat that started them. Each line shows the id, the title
-(the role, for a helper), the status and the model.
+first. Agents are indented under the chat that started them. Each line shows the id, the title
+(the role, for an agent), the status and the model.
 
 ```sh
 sbctl chats "$PROJ"
@@ -563,7 +563,7 @@ sbctl log <chat-id>
 ```
 
 This prints a chat's transcript from `GET /api/v1/threads/{id}/events`: your messages, the
-agent's replies, tool calls with a one-line output, todos, helper activity and approvals.
+agent's replies, tool calls with a one-line output, todos, agent activity and approvals.
 It returns up to 5000 events.
 
 ```sh
@@ -597,7 +597,7 @@ sbctl stop <chat-id> [--tree]
 
 This stops a chat with `POST /api/v1/threads/{id}/stop` (`?tree=1` with `--tree`). Stopping
 cancels the current turn and drops messages that haven't been delivered yet. It also ends the
-turn's push/PR grant and denies any tool approvals that are waiting. `--tree` stops every helper
+turn's push/PR grant and denies any tool approvals that are waiting. `--tree` stops every agent
 under the chat too.
 
 ```sh
@@ -626,7 +626,7 @@ sbctl model "$CHAT" "$OTHER_MODEL"
 sbctl rm <chat-id>
 ```
 
-This deletes a chat and all its helpers with `DELETE /api/v1/threads/{id}`, with everything they
+This deletes a chat and all its agents with `DELETE /api/v1/threads/{id}`, with everything they
 made: branches, transcripts and artifacts. There is no confirmation and no undo. The command
 returns at once. The server finishes the cleanup in the background.
 
@@ -932,8 +932,8 @@ Switch it off or on, start a run now (prints the run's chat), or delete it with 
 ### sbctl schedule (older form)
 
 
-A schedule starts a helper under the project's main chat at set times. The helper does the task,
-reports back and is archived like any helper.
+A schedule starts an agent under the project's main chat at set times. The agent does the task,
+reports back and is archived like any agent.
 
 <!-- source: internal/core/schedules.go:13-75 -->
 
@@ -975,7 +975,7 @@ sbctl schedule run <id>
 ```
 
 This runs a schedule now with `POST /api/v1/schedules/{id}/run` and prints
-`started helper ID`.
+`started agent ID`.
 
 ### sbctl schedule rm
 
@@ -1213,11 +1213,11 @@ prefix. Events not listed here aren't printed.
 | `tool_call` | `✓` or `✗` and the tool's title (`log` adds a line of output) |
 | `todo_update` | `todos:` with ☐ to do, ▶ in progress, ☑ done |
 | `agent_message` | `⇄ from → to [kind]:` and the text |
-| `subagent_started`, `subagent_finished` | `+ spawned ID (role) on model`, `✓ helper ID (role) reported` |
+| `subagent_started`, `subagent_finished` | `+ spawned ID (role) on model`, `✓ agent ID (role) reported` (no role shown when it's the default, `agent`) |
 | `status` | `status →` and the new status |
 | `memory_write` | `✎ memory` with the path and reason |
 | `artifact`, `artifacts_deleted` | `▤ artifact ...`, `▤ deleted N artifact(s) ...` |
-| `media` | `▣ attached` with name, type and size; a helper's file in the main chat adds `by <helper id> (<role>)` |
+| `media` | `▣ attached` with name, type and size; an agent's file in the main chat adds `by <agent id> (<role>)` |
 | `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. For a connected tool's call: `? wants to call SERVER TOOL with ARGS — sbctl approve ID [--always] (or deny)`, the arguments as one line of JSON, at most 300 characters. |
 | `approval_resolved` | `✓ approved` or `✗ declined`; a connected tool's call adds how it ended (`· done`, `· failed`, `· stale`) |
 | `mcp_call` | `⌁ SERVER · TOOL · N ms`, plus the outcome when it isn't `ok`, and "ran without asking: this automation may" when an automation's switch let it run |
