@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
-import { publishBranches, uncommitted } from "./git.ts";
+import { publishBranches, uncommitted, workspaceChanges } from "./git.ts";
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -57,6 +57,7 @@ async function handle(msg: any) {
           // (a helper started now just doesn't see the unpublished commits)
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
         }
+        if (name === "advise") args.workspace = await workspaceChanges().catch((e) => `(couldn't read: ${e?.message ?? e})`);
         if (name === "attach") {
           try {
             args.data_b64 = readAttachment(String(args.path ?? ""));

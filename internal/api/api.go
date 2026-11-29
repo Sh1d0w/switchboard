@@ -591,6 +591,32 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	// Archived chats are deleted on their own this many days after they were archived or
 	// last active (0: never).
+	// The server's default advisor model ("" for none); a project can choose another or none.
+	h("GET /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
+		return nil
+	})
+	h("PUT /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		before := a.e.AdvisorModel()
+		if err := a.e.SetAdvisorModel(strings.TrimSpace(req.Model)); err != nil {
+			return err
+		}
+		if a.e.AdvisorModel() != before { // chats of projects on the server's default learn of it
+			a.e.ReloadAgents(func(t *store.Thread) bool {
+				p, err := a.st.Project(t.ProjectID)
+				return err == nil && p.Advisor == ""
+			})
+		}
+		a.e.Emit("", "", "advisor", map[string]string{"model": a.e.AdvisorModel()}, true) // (every app's settings follow)
+		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
+		return nil
+	})
 	h("GET /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
 		return nil
@@ -905,6 +931,8 @@ type projectReq struct {
 	// chats run only on machines with all of these labels
 	MachineLabels *[]string `json:"machine_labels"`
 	FallbackModel *string   `json:"fallback_model"`
+	// the advisor its chats consult: "" the server's default, "off" none, or a model id
+	Advisor *string `json:"advisor"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -966,6 +994,15 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			}
 		}
 		p.FallbackModel = *req.FallbackModel
+	}
+	if req.Advisor != nil {
+		v := strings.TrimSpace(*req.Advisor)
+		if v != "" && v != "off" {
+			if _, err := st.Model(v); err != nil {
+				return fmt.Errorf("unknown advisor model %q (use a model id, \"off\", or empty for the server's default)", v)
+			}
+		}
+		p.Advisor = v
 	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")
@@ -1049,7 +1086,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	permission := p.Permission
+	permission, advisor := p.Permission, p.Advisor
 	before := p.Repos
 	if err := req.apply(p, a.st); err != nil {
 		return err
@@ -1065,7 +1102,9 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
 	a.e.ProjectUpdated(p)
-	if p.Permission != permission { // running chats switch modes after their current turn
+	// running chats switch modes, or learn of their advisor (its tool and instructions), after
+	// their current turn
+	if p.Permission != permission || p.Advisor != advisor {
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
 	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container

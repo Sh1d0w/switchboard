@@ -476,7 +476,7 @@ func runnerGit(t *testing.T, e *Engine, work, repos, branch, base, js string) st
 	image := baseImage(t, e) // (skips without Docker)
 	runner, _ := filepath.Abs("../../runner")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "t.mjs"), []byte(`import { prepareWorkspace, publishBranches, uncommitted } from "/sb/runner/git.ts";
+	if err := os.WriteFile(filepath.Join(dir, "t.mjs"), []byte(`import { prepareWorkspace, publishBranches, uncommitted, workspaceChanges } from "/sb/runner/git.ts";
 `+js), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -534,5 +534,30 @@ fs.writeFileSync("/work/app/.git/HEAD", "garbage"); // git can't tell: not clean
 console.log(JSON.stringify(await uncommitted()));`)
 	if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 2 || lines[0] != `["app"]` || !strings.Contains(lines[1], "app (git status failed)") {
 		t.Fatalf("uncommitted: %s", out)
+	}
+}
+
+// What the advisor sees of a workspace: each repository's status and diff, or that nothing
+// is uncommitted.
+func TestRunnerWorkspaceChangesForTheAdvisor(t *testing.T) {
+	e, p, _, h1, _, _ := baseProject(t)
+	if err := e.ensureBase(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	out := runnerGit(t, e, work, e.reposDir(p.ID), h1.Branch, mainBranch,
+		`await prepareWorkspace(); console.log(await workspaceChanges());`)
+	if !strings.Contains(out, "No uncommitted changes") {
+		t.Fatalf("clean: %s", out)
+	}
+	_ = os.WriteFile(filepath.Join(work, "app", "new.txt"), []byte("hello advisor\n"), 0o644)
+	out = runnerGit(t, e, work, e.reposDir(p.ID), h1.Branch, mainBranch, `console.log(await workspaceChanges());`)
+	if !strings.Contains(out, "### app") || !strings.Contains(out, "?? new.txt") || !strings.Contains(out, "(new file)\nhello advisor") {
+		t.Fatalf("changes (a new file's content too): %s", out)
+	}
+	mustGit(t, filepath.Join(work, "app"), "add", "new.txt") // staged: in the diff
+	out = runnerGit(t, e, work, e.reposDir(p.ID), h1.Branch, mainBranch, `console.log(await workspaceChanges());`)
+	if !strings.Contains(out, "+hello advisor") {
+		t.Fatalf("diff: %s", out)
 	}
 }

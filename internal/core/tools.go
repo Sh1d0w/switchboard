@@ -81,6 +81,7 @@ var allTools = []ToolDef{
 	webSearchDef,
 	mcpToolsDef, // connected tools (mcp.go)
 	mcpCallDef,
+	adviseTool, // (advisor.go)
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
@@ -138,6 +139,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			}
 		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)
 			continue
+		case adviseTool.Name: // a working chat whose project has an advisor (advisor.go)
+			if _, _, ok := e.advisorFor(t); !ok {
+				continue
+			}
 		}
 		out = append(out, d)
 	}
@@ -389,6 +394,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "review_reply": // (review.go)
 		return e.reviewReply(t, raw)
+
+	case "advise":
+		return e.advise(ctx, rt, t, raw)
 
 	case "ask_user":
 		q, ask, err := parseAsk(raw)
@@ -671,7 +679,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 	}
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
 		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price}, false)
-	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
+	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return nil, err

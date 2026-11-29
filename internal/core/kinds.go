@@ -273,12 +273,23 @@ func contains(xs []string, x string) bool {
 // complete asks a model for a short answer (helper titles, model checks).
 // complete asks a model for one answer, and returns its text and the tokens it cost.
 func complete(ctx context.Context, pv *store.Provider, model, system, user string) (string, tokenUsage, error) {
+	return completeWith(ctx, pv, model, system, user, 0)
+}
+
+// completeWith is complete with a budget of output tokens (0: the short one titles use).
+func completeWith(ctx context.Context, pv *store.Provider, model, system, user string, maxTokens int) (string, tokenUsage, error) {
+	budget := func(short int) int {
+		if maxTokens > 0 {
+			return maxTokens
+		}
+		return short
+	}
 	switch pv.Kind {
 	case KindAnthropic:
-		c := anthropicClient(pv)
+		c := anthropicClientWith(pv, clientFor(ctx))
 		msg, err := c.Messages.New(ctx, anthropic.MessageNewParams{
 			Model:     model,
-			MaxTokens: 1024,
+			MaxTokens: int64(budget(1024)),
 			System:    []anthropic.TextBlockParam{{Text: system}},
 			Messages:  []anthropic.MessageParam{anthropic.NewUserMessage(anthropic.NewTextBlock(user))},
 		})
@@ -320,7 +331,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 		return out.String(), bodyUsage(b), nil
 	case KindOpenAI: // the Responses API, which OpenCode uses for this kind too
 		b, err := providerRequest(ctx, pv, "POST", "/responses", map[string]any{
-			"model": model, "instructions": system, "input": user, "max_output_tokens": 1024,
+			"model": model, "instructions": system, "input": user, "max_output_tokens": budget(1024),
 		})
 		if err != nil {
 			return "", tokenUsage{}, err
@@ -348,7 +359,7 @@ func complete(ctx context.Context, pv *store.Provider, model, system, user strin
 	default: // self-hosted OpenAI-compatible servers, OpenRouter
 		b, err := providerRequest(ctx, pv, "POST", "/chat/completions", map[string]any{
 			"model":      model,
-			"max_tokens": 600, // local reasoning models think first
+			"max_tokens": budget(600), // local reasoning models think first
 			"messages":   []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 		})
 		if err != nil {
@@ -375,8 +386,10 @@ func bodyUsage(b []byte) tokenUsage {
 	return m.raw
 }
 
-func anthropicClient(pv *store.Provider) anthropic.Client {
+func anthropicClient(pv *store.Provider) anthropic.Client { return anthropicClientWith(pv, httpClient) }
+
+func anthropicClientWith(pv *store.Provider, hc *http.Client) anthropic.Client {
 	// Only the provider's own key and URL: nothing from the daemon's environment.
 	return anthropic.NewClient(option.WithoutEnvironmentDefaults(), option.WithAPIKey(pv.APIKey),
-		option.WithBaseURL(strings.TrimSuffix(pv.BaseURL, "/v1")+"/"), option.WithHTTPClient(httpClient), option.WithMaxRetries(1))
+		option.WithBaseURL(strings.TrimSuffix(pv.BaseURL, "/v1")+"/"), option.WithHTTPClient(hc), option.WithMaxRetries(1))
 }
