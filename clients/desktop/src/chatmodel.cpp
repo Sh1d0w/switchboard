@@ -639,6 +639,11 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "helperMedia";
         it.title = text("title").isEmpty() ? text("role") : text("title");
         it.meta = {{"from", text("from")}, {"role", text("role")}, {"title", text("title")}, {"items", QVariantList{file}}};
+    } else if (type == "advice") { // the agent consulted the advisor: what it asked, what it was told
+        it.kind = "advice";
+        it.title = text("question");
+        it.text = text("advice");
+        it.meta = p;
     } else if (type == "media") {
         it.kind = "media";
         it.title = text("name");
