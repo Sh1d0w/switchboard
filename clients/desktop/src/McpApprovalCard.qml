@@ -208,7 +208,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 text: card.status === "declined" ? qsTr("Declined")
                     : card.outcome === "failed" ? qsTr("Approved, but it failed")
-                    : card.outcome === "stale" ? qsTr("Not run: the tool changed since")
+                    : card.outcome === "stale" ? qsTr("Not run: the tool or its server changed since")
                     : card.outcome === "done" ? qsTr("Approved · done")
                     : card.status === "approved" ? qsTr("Approved · running…") : qsTr("Answered")
                 color: ended.good ? Ui.ok : Ui.muted

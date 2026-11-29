@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"switchboard/internal/store"
@@ -110,6 +111,7 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 		return tidyTools(allTools)
 	}
 	var out []ToolDef
+	mcpOK := sync.OnceValue(func() bool { return e.mcpAllowed(t) }) // (both connected-tool tools ask; every server is read once)
 	for _, d := range allTools {
 		switch d.Name {
 		case "report":
@@ -136,8 +138,8 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !e.webSearchAllowed(t) {
 				continue
 			}
-		case "mcp_tools", "mcp_call": // a project with network and a connected server switched on
-			if !e.mcpAllowed(t) {
+		case "mcp_tools", "mcp_call": // a project with network and a connected server on for it
+			if !mcpOK() {
 				continue
 			}
 		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)

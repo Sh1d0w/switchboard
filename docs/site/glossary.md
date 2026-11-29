@@ -36,7 +36,8 @@ tags: [reference, glossary]
 - **Chat**: One conversation with one agent, in its own container. Called a **thread** in the API.
 
 - **Connected tool**: A tool on an outside service (Jira, Linear, GitHub…) that agents call
-  through a remote **MCP server** you added in Settings and attached to the project. Each tool
+  through a remote **MCP server**: one for every project (added in Settings, on everywhere or
+  only where a project switches it on) or one project's own (added in its settings). Each tool
   is Allow, Ask or Off per project. See [Connected tools](concepts/connected-tools.md).
 
 - **Control plane**: `switchboardd`, the server that holds all state and runs the agents. Also "the server".

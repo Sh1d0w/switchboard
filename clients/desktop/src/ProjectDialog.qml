@@ -811,6 +811,7 @@ Popup {
 
                 // ---------- Network & tools ----------
                 PanelPage {
+                    objectName: "networkPage"
                     current: dlg.section === "network"
 
                     SettingsSection {
@@ -917,6 +918,7 @@ Popup {
 
                     McpProjectSection {
                         id: mcpSection
+                        objectName: "mcpSection"
                         Layout.fillWidth: true
                         projectId: dlg.editing && dlg.visible ? backend.projectId : ""
                         network: dlg.network

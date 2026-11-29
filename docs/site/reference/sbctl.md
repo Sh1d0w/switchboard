@@ -145,8 +145,8 @@ sbctl — Switchboard from the terminal
   sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
                                                      --always: a connected tool's call, and allow that tool from now on
   sbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
-  sbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
-  sbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
+  sbctl mcp on <id> | off <id> | disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
+  sbctl project mcp list|on|off|attach|detach|policy|calls <project> …   a project's connected tools
 ```
 
 ### What the help text leaves out
@@ -160,8 +160,8 @@ sbctl — Switchboard from the terminal
 - The help text doesn't mention `SB_ADDR` or `help` itself.
 - **`automation add` and `automation set` also take `--allow-mcp-ask`** (its runs may use
   connected tools set to Ask without asking). See [Automations](#automations).
-- **`mcp add` has more flags** than the help line shows: `--preset`, `--client-id`,
-  `--client-secret`, `--header`, `--scheme`, and `mcp connect` takes `--port`. See
+- **`mcp add` has more flags** than the help line shows: `--preset`, `--scope`, `--on`,
+  `--client-id`, `--client-secret`, `--header`, `--scheme`, and `mcp connect` takes `--port`. See
   [Connected tools](#connected-tools).
 - The "usage:" error of `project build` doesn't list `--force`.
 
@@ -993,8 +993,9 @@ without deleting it. The API's `PUT /api/v1/schedules/{id}` takes `enabled`.
 <!-- source: cmd/sbctl/mcp.go, cmd/sbctl/main.go (approve --always) -->
 
 [Connected tools](../concepts/connected-tools.md) are remote MCP servers (Jira, Linear,
-GitHub…) that agents use through the control plane. Add and sign in to a server once, then
-attach it to each project that should use it. See
+GitHub…) that agents use through the control plane. Add and sign in to a server once, for
+every project (switched on everywhere, or only in the projects that switch it on) or as one
+project's own. See
 [Connect Jira, Linear, GitHub and other tools](../how-to/connect-tools.md).
 
 ### sbctl mcp list, catalog
@@ -1004,21 +1005,24 @@ sbctl mcp list
 sbctl mcp catalog
 ```
 
-`list` prints one line per server: its id, slug (the name agents use), host, status (`new`,
-`connected`, `needs_auth`, `error`), tool count, how many projects use it, and the status
-detail. `catalog` prints the built-in presets (`atlassian`, `linear`, `github`) with their
+`list` prints one line per server: its id, slug (the name agents use), host, where it's used
+(`global, on`, `global, off` or `project pj_…`), status (`new`, `connected`, `needs_auth`,
+`error`), tool count, how many projects use it, and the status detail. `catalog` prints the built-in presets (`atlassian`, `linear`, `github`) with their
 address and notes.
 
 ### sbctl mcp add
 
 ```text
-sbctl mcp add <name> <url> [--preset ID] --oauth [--client-id ID [--client-secret S]]
-sbctl mcp add <name> <url> [--preset ID] --key KEY [--header H] [--scheme bearer|basic|raw]
-sbctl mcp add <name> <url> [--preset ID] --none
+sbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on] --oauth [--client-id ID [--client-secret S]]
+sbctl mcp add <name> <url> [--preset ID] [--scope …] [--on] --key KEY [--header H] [--scheme bearer|basic|raw]
+sbctl mcp add <name> <url> [--preset ID] [--scope …] [--on] --none
 ```
 
-Adds a server with `POST /api/v1/mcp/servers` and prints its id, slug and status. Choose one
-way to sign in:
+Adds a server with `POST /api/v1/mcp/servers` and prints its id, slug and status.
+`--scope project:<id>` makes it that project's own (only its agents get it; it's deleted with
+the project); the default, `global`, is for every project. `--on` switches a global one on for
+every project at once; without it, no project gets it until one switches it on
+(`sbctl project mcp on`). Choose one way to sign in:
 
 - `--oauth`: in the browser, afterwards with `sbctl mcp connect`. `--client-id` (and
   `--client-secret`) give a client you registered with the service, for one without automatic
@@ -1030,8 +1034,19 @@ way to sign in:
 
 ```sh
 sbctl mcp add Linear https://mcp.linear.app/mcp --preset linear --key "$LINEAR_API_KEY"
-sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth
+sbctl mcp add Jira https://mcp.atlassian.com/v1/mcp/authv2 --preset atlassian --oauth --scope project:pj_…
 ```
+
+### sbctl mcp on, off
+
+```text
+sbctl mcp on <id>
+sbctl mcp off <id>
+```
+
+Switches a global server on or off for every project (`PATCH /api/v1/mcp/servers/{id}`
+`{global_on}`). A project that switched it on or off for itself keeps its choice. A project's
+own server has no such switch: use `sbctl project mcp on|off`.
 
 A key given on the command line can end up in your shell history: read it from a variable
 or a file, as above.
@@ -1055,27 +1070,35 @@ needs the default, 33418.
 ### sbctl mcp disconnect, rm, tools
 
 `disconnect <id>` signs out (the service is asked to revoke the sign-in) and keeps the
-server. `rm <id>` removes it, with its attachments and tool choices in every project (the
-call log stays). `tools <id>` reads its tool list again and prints what was added, removed
+server. `rm <id>` removes it, with every project's switch and tool choices for it (the call
+log stays). `tools <id>` reads its tool list again and prints what was added, removed
 and changed.
 
 ### sbctl project mcp
 
 ```text
 sbctl project mcp list <project>
+sbctl project mcp on <project> <server-id>
+sbctl project mcp off <project> <server-id>
 sbctl project mcp attach <project> <server-id> [--off]
 sbctl project mcp detach <project> <server-id>
 sbctl project mcp policy <project> <server-id> <tool>=allow|ask|off...
 sbctl project mcp calls <project> [--limit N]
 ```
 
-- `list` prints each attached server (on or off, status, how many tools are allowed, ask or
-  off) and under it each tool: its policy, name, title and the marks `new`, `changed`,
+- `list` first says how many tool names the servers put in its agents' instructions, then
+  prints each server the project sees (every global one and its own): on or off, why
+  (`this project's own`, `global, on everywhere`, `global, off everywhere`, or `global, on
+  here` / `off here` when the project chose), status, and how many tools are allowed, ask or
+  off; under it each tool: its policy, name, title and the marks `new`, `changed`,
   `destructive` and `too_large`. A project with no network says so first.
-- `attach` attaches a server with the default policies (for a catalog server, read-only
-  tools Allow and the rest Ask; for others, every tool Ask). `--off` attaches it switched off.
-- `detach` removes it from the project, with the tool choices.
-- `policy` sets tools' policies (and switches the server on):
+- `on` and `off` switch a server on or off for the project. The first time the project gets
+  it, its tools get the default policies (for a catalog server, read-only tools Allow and the
+  rest Ask; for others, every tool Ask). `attach` is the same as `on` (`--off`: `off`).
+- `detach` forgets the project's switch and tool choices for a global server: it follows the
+  server's switch for every project again. A project's own server is removed with
+  `sbctl mcp rm` instead.
+- `policy` sets tools' policies (the server's switch stays as it is):
   `sbctl project mcp policy pj_… ms_… getJiraIssue=allow createJiraIssue=ask`.
 - `calls` prints the call log, newest first (50 by default): time, chat, server, tool, how it
   was let through, outcome and duration.

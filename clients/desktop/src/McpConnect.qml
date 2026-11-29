@@ -4,12 +4,18 @@ import QtQuick.Layouts
 
 // Settings → Connections → Add a tool server (and Sign in again): a catalog service or any
 // MCP server address; signing in in the browser (the scopes it will ask for are shown
-// first) or with a key. The browser comes back to a listener on this computer, port 33418
+// first) or with a key. From Settings it's a global server, on for every project or not
+// (everywhere); from a project's settings (projectId) it's that project's own. The browser comes back to a listener on this computer, port 33418
 // (another when it's taken); or the user pastes the address it ended on.
 Sheet {
     id: dlg
-    title: serverId !== "" && signingOnly ? qsTr("Sign in to %1").arg(name.text) : qsTr("Add a tool server")
-    subtitle: signingOnly ? "" : qsTr("An outside service agents can use, such as Jira or Linear. The sign-in stays on the Switchboard machine.")
+    title: serverId !== "" && signingOnly ? qsTr("Sign in to %1").arg(name.text)
+         : projectId !== "" ? qsTr("Add a tool server for this project") : qsTr("Add a tool server")
+    subtitle: signingOnly ? "" : projectId !== "" ? qsTr("An outside service only this project's agents can use, such as its own Jira or Sentry. The sign-in stays on the Switchboard machine.")
+                                                  : qsTr("An outside service agents can use, such as Jira or Linear. The sign-in stays on the Switchboard machine.")
+
+    property string projectId: ""      // a project's own server ("": a global one)
+    property bool everywhere: true     // a global one: on for every project once added
 
     property var catalog: []
     property int callbackPort: 33418
@@ -35,12 +41,13 @@ Sheet {
     }
     function reset() {
         err = ""; busy = false; needClient = false; scopes = []; showAllScopes = false; pasting = false
-        serverId = ""; signingOnly = false
+        serverId = ""; signingOnly = false; projectId = ""; everywhere = true
         name.text = ""; address.text = ""; clientId.text = ""; clientSecret.text = ""; keyField.text = ""; headerName.text = "Authorization"
     }
-    // a new server
-    function openNew() {
+    // a new server: global, or a project's own (pid)
+    function openNew(pid) {
         reset()
+        projectId = pid || ""
         load()
         pick("")
         open()
@@ -77,7 +84,8 @@ Sheet {
     onClosed: if (step !== "") backend.cancelMcp()
 
     function create(done) {
-        const body = { name: name.text.trim(), url: address.text.trim(), preset: preset, auth: auth }
+        const body = { name: name.text.trim(), url: address.text.trim(), preset: preset, auth: auth,
+                       scope: projectId !== "" ? "project:" + projectId : "global", global_on: projectId === "" && everywhere }
         if (auth === "header")
             body.header = { name: headerName.text.trim(), scheme: scheme, value: keyField.text }
         if (auth === "oauth" && clientId.text.trim() !== "")
@@ -206,6 +214,42 @@ Sheet {
                 }
                 HoverHandler { id: ah; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: address.text = modelData.url }
+            }
+        }
+    }
+
+    // ---- where it's used ----
+    SettingsCard {
+        visible: !dlg.signingOnly
+        padding: 12
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: dlg.projectId !== "" ? "folder-git-2" : "globe"; size: 16; color: Ui.accent }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    textFormat: Text.PlainText
+                    text: dlg.projectId !== "" ? qsTr("This project's own") : qsTr("On for every project")
+                    color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                }
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: dlg.projectId !== "" ? qsTr("Only this project's agents can use it, and it's removed with the project. Tools for every project are added in Settings → Connections.")
+                        : dlg.everywhere ? qsTr("Every project's agents get it; a project can switch it off for itself. Its tool names go in every agent's instructions.")
+                        : qsTr("Only the projects that switch it on in their settings get it.")
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+            MiniSwitch {
+                visible: dlg.projectId === ""
+                Layout.alignment: Qt.AlignVCenter
+                checked: dlg.everywhere
+                tip: qsTr("On for every project")
+                onToggled: (v) => dlg.everywhere = v
             }
         }
     }
