@@ -129,7 +129,7 @@ A **model** is `{id, provider_id, name, caps, tested}`. Its `id` is `<provider i
 
 Connecting an account (OAuth with PKCE): the client listens on `http://localhost:<port>` (loopback only) and calls `POST /api/v1/openrouter/auth` with `{"callback_url": "http://localhost:<port>/callback"}` (or `127.0.0.1`, port 1024 or above). The server keeps a verifier under a one-time nonce (10 minutes; the oldest of 16 is dropped) and answers `{"url", "state", "callback_url"}`: `state` is the nonce and `callback_url` is `…/callback/<nonce>`. The client opens `url` (only if it's on `openrouter.ai`) and waits for a `GET` on that exact path; its `code` goes to `POST /api/v1/openrouter/connect` with `{"state", "code", "provider_id"?, "name"?}`, which answers `201 {"provider", "models"}` (with `provider_id`, it replaces that OpenRouter provider's key). A sign-in the user gives up on is dropped with `DELETE /api/v1/openrouter/auth/{state}`.
 
-`GET /api/v1/models/resolve?q=opus%205.5` answers the model a name resolves to by the rules of `spawn_agent` (see [Choose a model for a helper](../how-to/helper-model.md)), or `400` with the candidates.
+`GET /api/v1/models/resolve?q=opus%205.5` answers the model a name resolves to by the rules of `spawn_agent` (see [Choose a model for an agent](../how-to/helper-model.md)), or `400` with the candidates.
 
 ```sh
 curl -s -X POST $SB/api/v1/providers \
@@ -161,7 +161,7 @@ A **project** has these fields:
 | `env` | Plain environment variables (names: letters, digits and `_`, not starting with a digit) |
 | `default_model` | Model id for new chats |
 | `fallback_model` | Model chats switch to when their provider keeps limiting requests (`""`: wait) |
-| `advisor` | The model its helpers and plain chats consult (`""`: the server's default, `"off"`: none, or a model id) |
+| `advisor` | The model its agents and plain chats consult (`""`: the server's default, `"off"`: none, or a model id) |
 | `network` | `open`, `restricted` or `none` |
 | `allow` | For `restricted`: domains, `*.` wildcards or `@presets` |
 | `permission` | `auto` (the container is the sandbox) or `ask` (commands and edits wait for you) |
@@ -238,15 +238,15 @@ curl -s -X PUT $SB/api/v1/projects/<project id>/secrets/NPM_TOKEN \
 | `PATCH` | `/api/v1/threads/{id}` | Rename, switch model, archive or bring back |
 | `DELETE` | `/api/v1/threads/{id}` | Delete a chat and everything it made |
 | `POST` | `/api/v1/threads/{id}/messages` | Send a message |
-| `POST` | `/api/v1/threads/{id}/stop` | Stop a chat (`?tree=1`: and all its helpers) |
+| `POST` | `/api/v1/threads/{id}/stop` | Stop a chat (`?tree=1`: and all its agents) |
 | `GET` | `/api/v1/threads/{id}/changes` | What the chat committed on its branch (review comments: see [Code review](#code-review)) |
 
 A **thread** (chat) object:
 
 | Field | Meaning |
 | --- | --- |
-| `id`, `project_id`, `parent_id` | `parent_id` is set for helpers |
-| `kind` | `orchestrator` (the main chat), `sub` (a helper) or `chat` |
+| `id`, `project_id`, `parent_id` | `parent_id` is set for agents |
+| `kind` | `orchestrator` (the main chat), `sub` (an agent) or `chat` |
 | `role`, `title`, `model_id` | |
 | `status` | `idle`, `starting`, `running`, `done`, `stopped` or `error` |
 | `branch` | The chat's git branch |
@@ -258,7 +258,7 @@ A **thread** (chat) object:
 | `disk` | For an archived chat: `""`, `done:...`/`discard:...` (waiting for a turn to end), `kept` or `freed` |
 | `pending` | Messages not yet delivered (filled in by the API) |
 
-`POST /api/v1/projects/{id}/threads` takes `{"title", "model_id", "kind", "text", "grant"}`. `kind` is `chat` (the default) or `orchestrator`; helpers (`sub`) are started by agents, not through this route. `model_id` defaults to the project's default model. With `text`, the first message is sent at once, with `grant`. It answers `201` with the thread.
+`POST /api/v1/projects/{id}/threads` takes `{"title", "model_id", "kind", "text", "grant"}`. `kind` is `chat` (the default) or `orchestrator`; agents (`sub`) are started by other chats, not through this route. `model_id` defaults to the project's default model. With `text`, the first message is sent at once, with `grant`. It answers `201` with the thread.
 
 `GET /api/v1/threads/{id}` answers `{"thread": {...}, "todos": [...], "stats": {...}}`. `stats` is there only while the server has live numbers for the chat: `{model, context, limit, known, output, tps, ttft_ms, compactions}`.
 
@@ -274,19 +274,19 @@ A **thread** (chat) object:
 }
 ```
 
-- `grant` gives the agent permission to push its branch (`push`) and open a pull request (`pr`). It lasts for the turn your message starts, and two hours at most; a message that waited longer than two hours before a turn took it carries no grant. A message sent to the main chat passes its grant on to helpers the main chat starts or messages during that turn.
+- `grant` gives the agent permission to push its branch (`push`) and open a pull request (`pr`). It lasts for the turn your message starts, and two hours at most; a message that waited longer than two hours before a turn took it carries no grant. A message sent to the main chat passes its grant on to agents the main chat starts or messages during that turn.
 - `attachments` are files you uploaded to this chat first (see [Attachments](#attachments)).
 - A message with no text and no attachments is refused.
 - Text that starts with `/name` runs the project's skill of that name (see [Skills](#skills)): the agent gets your message plus the skill's instructions, while the transcript keeps what you typed, and the `user_message` event carries `"skill": "name"`. A `/word` that names no skill is sent as typed.
-- Sending a message brings an archived chat back and wakes a stopped one. If the chat is a helper, the main chat also gets a copy of your words (never the grant).
+- Sending a message brings an archived chat back and wakes a stopped one. If the chat is an agent, the main chat also gets a copy of your words (never the grant).
 
 It answers `{"ok": true}`. The agent's reply arrives on the event stream.
 
-`POST /api/v1/threads/{id}/stop` interrupts the chat, drops its queued messages, ends its grant and denies its waiting permission requests. With `?tree=1` it stops all its helpers too.
+`POST /api/v1/threads/{id}/stop` interrupts the chat, drops its queued messages, ends its grant and denies its waiting permission requests. With `?tree=1` it stops all its agents too.
 
 `GET /api/v1/threads/{id}/changes` answers one entry per repository, compared with where the branch left the default branch: `{repo, branch, head, base, commits, files, truncated, error}`. Each file is `{path, added, removed, patch}` (`added` and `removed` are `-1` for binary files). A chat without a checkout answers `[]`.
 
-`DELETE /api/v1/threads/{id}` answers `{"ok": true}` at once and deletes in the background: the chat and its helpers, containers, workspaces, branches, transcripts, the artifacts they made and the attachments nothing else uses. Apps hear `thread_deleted`. The project's main chat can't be deleted on its own (`400`); it goes with its project.
+`DELETE /api/v1/threads/{id}` answers `{"ok": true}` at once and deletes in the background: the chat and its agents, containers, workspaces, branches, transcripts, the artifacts they made and the attachments nothing else uses. Apps hear `thread_deleted`. The project's main chat can't be deleted on its own (`400`); it goes with its project.
 
 ```sh
 # Send a message that may push and open a pull request
@@ -344,14 +344,14 @@ curl -s -X POST "$SB/api/v1/threads/<thread id>/attachments?name=error.png" \
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `POST` | `/api/v1/threads/{id}/done` | Mark a chat done: archive it and its helpers, free their disk |
+| `POST` | `/api/v1/threads/{id}/done` | Mark a chat done: archive it and its agents, free their disk |
 | `POST` | `/api/v1/projects/{id}/archive/delete` | Delete archived chats |
 | `GET` | `/api/v1/settings/advisor` | The server's default advisor: `{"model"}` (`""`: none) |
 | `PUT` | `/api/v1/settings/advisor` | Set it (`{"model"}`; an unknown model is `400`) |
 | `GET` | `/api/v1/settings/retention` | How long archived chats are kept |
 | `PUT` | `/api/v1/settings/retention` | Change it |
 
-`POST /api/v1/threads/{id}/done` answers `{"done": [...], "later": [...]}`: chat ids freed now, and ids freed once their current turn ends. It answers `409` when it can't be done now, for example while a helper is still working, or when a workspace holds unsaved work:
+`POST /api/v1/threads/{id}/done` answers `{"done": [...], "later": [...]}`: chat ids freed now, and ids freed once their current turn ends. It answers `409` when it can't be done now, for example while an agent is still working, or when a workspace holds unsaved work:
 
 ```json
 {"error": "...", "uncommitted": [{"chat": "<id>", "repo": "app", "files": ["M app.go", "?? notes.txt"]}]}
@@ -359,7 +359,7 @@ curl -s -X POST "$SB/api/v1/threads/<thread id>/attachments?name=error.png" \
 
 Add `?discard=1` to free workspaces with unsaved work anyway (that work is lost). The main chat can't be marked done.
 
-`POST /api/v1/projects/{id}/archive/delete` takes `{"ids": [...]}` or `{"older_than_days": 30}` (`0`: every archived chat; at most 36500). It answers at once with what goes and what stays (with the reason, such as a helper that is working or isn't archived), then deletes in the background:
+`POST /api/v1/projects/{id}/archive/delete` takes `{"ids": [...]}` or `{"older_than_days": 30}` (`0`: every archived chat; at most 36500). It answers at once with what goes and what stays (with the reason, such as an agent that is working or isn't archived), then deletes in the background:
 
 ```json
 {"deleted": ["<id>"], "skipped": [{"id": "<id>", "reason": "..."}]}
@@ -367,7 +367,7 @@ Add `?discard=1` to free workspaces with unsaved work anyway (that work is lost)
 
 Each chat is checked once more just before it's deleted. When the background work ends, an `archive_deleted` event reports how many chats went and which planned ones didn't, and why: `{"deleted": 3, "skipped": [{"id": "<id>", "reason": "..."}]}`.
 
-The retention setting is `{"days": 30}`: archived chats are deleted this many days after they were archived or last active. `0` means never (the default); otherwise 1 to 365. Retention never deletes a chat whose workspace holds unsaved work, or whose committed work (or a helper's) isn't yet in the project's base, its parent's branch or upstream. It keeps such a chat and says why once, as an `error` event in the chat.
+The retention setting is `{"days": 30}`: archived chats are deleted this many days after they were archived or last active. `0` means never (the default); otherwise 1 to 365. Retention never deletes a chat whose workspace holds unsaved work, or whose committed work (or an agent's) isn't yet in the project's base, its parent's branch or upstream. It keeps such a chat and says why once, as an `error` event in the chat.
 
 <!-- source: internal/api/api.go:480-539, internal/core/done.go:37-60, internal/core/retention.go:25-37, internal/core/retention.go:117-157 -->
 

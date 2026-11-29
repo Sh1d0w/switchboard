@@ -82,7 +82,7 @@ isn't Linux, or one that just connected. It is never skipped for its floors.
 
 ## Many chats at once
 
-When a coordinator starts several helpers at once, they would otherwise all pick the machine
+When a coordinator starts several agents at once, they would otherwise all pick the machine
 that looked idle a moment ago. Each placement therefore counts against its machine right
 away:
 

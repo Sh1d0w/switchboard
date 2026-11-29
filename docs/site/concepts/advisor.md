@@ -1,6 +1,6 @@
 ---
 title: The advisor
-description: A stronger model that helpers and plain chats consult for a second opinion, on their plan, when stuck, or when you ask; what it sees, what it costs, and how to set it per server and per project.
+description: A stronger model that agents and plain chats consult for a second opinion, on their plan, when stuck, or when you ask; what it sees, what it costs, and how to set it per server and per project.
 sidebar_position: 7.5
 tags: [concepts, agents, models]
 ---
@@ -13,9 +13,9 @@ working; the advisor only answers.
 
 ## Who has it
 
-- **Helpers** and **plain chats** can consult it, when their project has an advisor.
+- **Agents** and **plain chats** can consult it, when their project has an advisor.
 - **The coordinator never does.** It only plans and delegates, and it stays lean. If you ask it
-  to consult the advisor, it asks the helper doing that work to.
+  to consult the advisor, it asks the agent doing that work to.
 - A **memory tidy** doesn't.
 
 ## When it's consulted
@@ -44,8 +44,8 @@ can consult at most **6 times per turn**.
 Switchboard assembles the advisor's brief itself, from the chat's record. It doesn't rely on the
 agent's own account of things, because a stuck agent tends to misread its situation. In order:
 
-1. **The agent**: helper or plain chat, its model, the project and its repositories.
-2. **Its task as given**: a helper's brief from its coordinator, in full.
+1. **The agent**: agent or plain chat, its model, the project and its repositories.
+2. **Its task as given**: an agent's brief from its coordinator, in full.
 3. **Your messages** to that chat, and what its coordinator passed on, oldest first.
 4. **Its todo list.**
 5. **Its recent steps**:

@@ -1,6 +1,6 @@
 ---
 title: Your first chat
-description: Talk to the project's coordinator, watch helpers work, give push permission, and finish the job.
+description: Talk to the project's coordinator, watch agents work, give push permission, and finish the job.
 sidebar_position: 4
 tags: [getting-started, chats]
 ---
@@ -8,8 +8,8 @@ tags: [getting-started, chats]
 # Your first chat
 
 Opening a project starts its **coordinator**, the project's main chat. It has no checkout,
-so its container is up in under a second and it answers quickly. It plans, starts helpers
-and reports; the helpers do the code work.
+so its container is up in under a second and it answers quickly. It plans, starts agents
+and reports; the agents do the code work.
 
 ![A new project's chat with suggestions](../assets/new-project-chat.png)
 
@@ -26,21 +26,21 @@ What you'll see:
 - The **status pill** under the title says what the chat is doing (Working, Ready…).
 - The coordinator writes a **plan** as a todo list. It appears in the plan panel at the top
   right and ticks off live.
-- It starts **helpers**. Each shows as a card in the chat with its role, model, task and
+- It starts **agents**. Each shows as a card in the chat with its role, model, task and
   progress, and under the project in the sidebar.
-- When a helper finishes it **reports back**; the report appears in the coordinator's chat.
+- When an agent finishes it **reports back**; the report appears in the coordinator's chat.
 
-![Two helpers working, shown as cards in the coordinator's chat](../assets/helpers-working.png)
+![Two agents working, shown as cards in the coordinator's chat](../assets/helpers-working.png)
 
 While the agent works you can keep typing: your message is "delivered after the current
 step", not when the whole turn ends.
 
 <!-- source: internal/core/prompts/orchestrator.md:16-40; runner/opencode-plugin.ts; clients/desktop/src/MessageDelegate.qml -->
 
-## 2. Look inside a helper
+## 2. Look inside an agent
 
-Click a helper in the sidebar to open its chat. It has its own container and its own
-branch, `sb/<helper id>`. You can talk to it directly; the coordinator hears what you tell it
+Click an agent in the sidebar to open its chat. It has its own container and its own
+branch, `sb/<agent id>`. You can talk to it directly; the coordinator hears what you tell it
 and keeps the rest of the team in step.
 
 The side panel (Ctrl+B) shows:
@@ -59,9 +59,9 @@ starts with it.
 
 ## 4. Keep the work
 
-When a helper's work is verified and you want to build on it, tell the coordinator. It
-**accepts** the helper's branch: the project's base `sb/main` moves forward to it, and new
-helpers start from there. See [Branches and the project base](../concepts/branches-and-base.md).
+When an agent's work is verified and you want to build on it, tell the coordinator. It
+**accepts** the agent's branch: the project's base `sb/main` moves forward to it, and new
+agents start from there. See [Branches and the project base](../concepts/branches-and-base.md).
 
 ## 5. Push and open a pull request
 
@@ -79,7 +79,7 @@ under **Needs you** (Ctrl+I). **Approve** publishes exactly that commit. See
 
 ## 6. Finish
 
-When you're happy, tell the coordinator the job is delivered. It marks its helpers **done**:
+When you're happy, tell the coordinator the job is delivered. It marks its agents **done**:
 they're archived and their containers and files are freed at once. Their transcripts and
 branches stay. You can also mark a chat done yourself, or archive it. See
 [Done, archive, retention and deletion](../concepts/done-archive-retention.md).
@@ -87,18 +87,18 @@ branches stay. You can also mark a chat done yourself, or archive it. See
 ## Stop anything
 
 - **Ctrl+.** stops this chat.
-- **Ctrl+Shift+.** stops the chat and all its helpers.
+- **Ctrl+Shift+.** stops the chat and all its agents.
 
 ## From the terminal
 
 ```sh
 sbctl chat new <project-id> --orchestrator "Add Div with tests"
 sbctl send <chat-id> --allow push,pr "Push it and open a PR"
-sbctl chats <project-id>        # the tree of chats and helpers
+sbctl chats <project-id>        # the tree of chats and agents
 sbctl watch <project-id>        # live activity
 sbctl stop <chat-id> --tree
 ```
 
 <!-- source: cmd/sbctl/main.go:50-59 -->
 
-Next, learn how it all fits: [Projects, the coordinator and helpers](../concepts/projects-and-agents.md).
+Next, learn how it all fits: [Projects, the coordinator and agents](../concepts/projects-and-agents.md).

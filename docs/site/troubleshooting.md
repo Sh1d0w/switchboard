@@ -75,16 +75,16 @@ make status                                # running? which chat containers are 
 
 <!-- source: internal/core/kinds.go:102-126; internal/api/api.go:986-991; internal/core/usage.go -->
 
-## Chats and helpers
+## Chats and agents
 
 - **A chat says its machine is offline**: The chat stays on the machine that holds its work. Bring the machine back, or drain it
   in **Settings → Machines** to move the chat (its uncommitted work stays behind).
 
 - **`no online machine has the labels this project needs`**: Add a machine with those labels, or change the project's **Runs on**.
 
-- **`N helpers are already active in this project (limit 4)`**: A project runs at most 4 working helpers. The agent waits for one to report.
+- **`N agents are already active in this project (limit 4)`**: A project runs at most 4 working agents. The agent waits for one to report.
 
-- **`helpers cannot start more helpers at this depth`**: Only the coordinator (or a plain chat) starts helpers. A helper that needs another agent asks its coordinator, which starts it and relays between them.
+- **`agents at this depth cannot start more agents`**: Only the coordinator (or a plain chat) starts agents. An agent that needs another agent asks its coordinator, which starts it and relays between them.
 
 - **The bootstrap build failed**: Open **Project settings → Image** for the build log. The script runs with `set -euo pipefail` as
   root; a typo or a failed download stops it. Fix it and **Rebuild**.
@@ -100,12 +100,12 @@ make status                                # running? which chat containers are 
 
 ## Done, archive and deletion
 
-- **Mark done refuses with a list of files**: The workspace holds unsaved work. Choose **Keep it** and ask the helper to commit and
+- **Mark done refuses with a list of files**: The workspace holds unsaved work. Choose **Keep it** and ask the agent to commit and
   publish, or **Discard and mark done**.
 
-- **`… is still working: wait for it to finish (or stop it) first`**: A helper in the tree is busy. Stop it (Ctrl+.) or wait.
+- **`… is still working: wait for it to finish (or stop it) first`**: An agent in the tree is busy. Stop it (Ctrl+.) or wait.
 
-- **`the project's main chat can't be marked done`** / **can't be deleted on its own**: The coordinator runs the project. Mark its helpers done instead; it goes only with the
+- **`the project's main chat can't be marked done`** / **can't be deleted on its own**: The coordinator runs the project. Mark its agents done instead; it goes only with the
   project.
 
 - **An archived chat wasn't deleted by retention**: Retention never deletes a chat with unsaved work or with commits that aren't yet in
@@ -119,7 +119,7 @@ make status                                # running? which chat containers are 
 
 ## Git
 
-- **`you have no checkout or branch to push`**: The coordinator can't push. Ask it to have a helper do the push or PR.
+- **`you have no checkout or branch to push`**: The coordinator can't push. Ask it to have an agent do the push or PR.
 
 - **`remove the credentials from the URL and connect GitHub/GitLab in Settings → Git instead`**: Don't put tokens in repository URLs. Connect the host.
 
@@ -135,7 +135,7 @@ make status                                # running? which chat containers are 
 
 - **`couldn't look up <host>`**: The server couldn't resolve the repository's host when it tried to clone or fetch. Check the address and the server's network.
 
-- **Accept was refused: "doesn't contain the current base"**: The helper started before other work was accepted. Have an integrator helper merge its
+- **Accept was refused: "doesn't contain the current base"**: The agent started before other work was accepted. Have an integrator agent merge its
   branch on top of `sb/main`, verify, and accept the integrator.
 
 - **A warning says a branch "was changed outside Switchboard"**: An agent rewound `sb/main` or a published branch inside its container. Switchboard put it

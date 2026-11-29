@@ -142,8 +142,8 @@ Send `/bootstrap` in the project's chat, optionally with notes (`/bootstrap only
 or `/bootstrap tests need Postgres 16`), or press **Ask the agent** next to the bootstrap
 script in project settings.
 
-- The coordinator hands the job to a helper, which loads the `bootstrap` skill.
-- The helper reads your repositories broadly: docs, CI files, containers, version pins,
+- The coordinator hands the job to an agent, which loads the `bootstrap` skill.
+- The agent reads your repositories broadly: docs, CI files, containers, version pins,
   build files, tests.
 - It writes a **pinned, checksum-verified, idempotent** script for the base image.
 - It checks what it can without root: the script's syntax, each download and its checksum

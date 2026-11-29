@@ -51,7 +51,7 @@ flowchart LR
   - **A project's own**: added in **Project settings → Network & tools → Connected tools →
     Add a tool server for this project**, such as one client's Jira or one app's Sentry. Only
     that project sees it, and it's deleted with the project.
-- **Every chat of a project gets the same servers**: the coordinator, helpers, plain chats and
+- **Every chat of a project gets the same servers**: the coordinator, agents, plain chats and
   automation runs.
 - **Two tools, not dozens.** Agents get `switchboard_mcp_tools`, to look up what a server
   offers and a tool's arguments, and `switchboard_mcp_call`, to call one. Each agent's
@@ -218,7 +218,7 @@ entry goes when its chat is deleted.
 
 Switchboard has [no user accounts](access-decisions.md) on purpose. So anyone who can reach
 your server (any device on your tailnet) can add servers, switch one on for every project or
-for any project (every chat, helper and automation there then acts as you), add a server to
+for any project (every chat, agent and automation there then acts as you), add a server to
 a project, set tools to Allow, approve waiting calls, and turn on an automation's switch. They can't read your tokens or
 keys: the API never returns them. Agents can do none of this: they can't reach the API, and
 no agent tool adds or attaches a server. Keep your tailnet to your own devices.

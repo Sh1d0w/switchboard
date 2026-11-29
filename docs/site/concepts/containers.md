@@ -144,7 +144,7 @@ stateDiagram-v2
 | Rule | Value |
 |---|---|
 | A chat container stops after being idle | 30 minutes (`switchboardd -idle-stop`) |
-| A helper that has reported stops after being idle | 2 minutes |
+| An agent that has reported stops after being idle | 2 minutes |
 | Lean coordinators kept warm | the 3 most recently used, for up to 2 hours idle (on a machine that takes chats) |
 | An idle coordinator holds about | 600 MB |
 

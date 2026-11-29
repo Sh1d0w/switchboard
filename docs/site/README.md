@@ -26,7 +26,7 @@ The pages follow [Diátaxis](https://diataxis.fr/): each page answers one kind o
 |---|---|---|
 | `index.md` | Landing page | What Switchboard is, where to go next |
 | `getting-started/` | Tutorials | Install the server and app, first project, first chat |
-| `concepts/` | Explanation | How Switchboard works and why: projects, helpers, branches, containers, memory, security… |
+| `concepts/` | Explanation | How Switchboard works and why: projects, agents, branches, containers, memory, security… |
 | `how-to/` | How-to guides | Task recipes: providers, Git hosts, bootstrap scripts, machines, backups, updates… |
 | `reference/` | Reference | Shortcuts, `sbctl`, REST API, agent tools, events, settings, data directory, environment, feature inventory, client contract |
 | `contributing/` | Contributor guide | How to keep these docs and the inventory current |

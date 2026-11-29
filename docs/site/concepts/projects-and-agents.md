@@ -1,11 +1,11 @@
 ---
-title: Projects, the coordinator and helpers
-description: How a project's coordinator plans and delegates, how helpers work, and how they talk to each other and to you.
+title: Projects, the coordinator and agents
+description: How a project's coordinator plans and delegates, how agents work, and how they talk to each other and to you.
 sidebar_position: 1
 tags: [concepts, agents, orchestration]
 ---
 
-# Projects, the coordinator and helpers
+# Projects, the coordinator and agents
 
 ## Projects
 
@@ -22,13 +22,13 @@ Every conversation is a **chat** (a "thread" in the API). There are three kinds:
 
 | Kind | API `kind` | Role prompt | What it does |
 |---|---|---|---|
-| **Coordinator** (orchestrator) | `orchestrator`, no parent | `orchestrator.md` | The project's main chat. Plans, delegates, integrates through helpers, reports. Has no checkout. |
-| **Helper** (sub-agent) | `sub` | `subagent.md` | Started by another agent to do one task in its own container and branch, then reports. |
-| **Plain chat** | `chat` | `chat.md` | A chat you start yourself that works directly in its own checkout, and can start helpers too. |
+| **Coordinator** (orchestrator) | `orchestrator`, no parent | `orchestrator.md` | The project's main chat. Plans, delegates, integrates through agents, reports. Has no checkout. |
+| **Agent** (sub-agent) | `sub` | `subagent.md` | Started by another agent to do one task in its own container and branch, then reports. |
+| **Plain chat** | `chat` | `chat.md` | A chat you start yourself that works directly in its own checkout, and can start agents too. |
 
 You start a plain chat (or a second coordinator) through the API, for example with
 `sbctl chat new`; the desktop app doesn't create them. It lists them under their project
-after the main chat's helpers, with a muted title, since they're outside the coordinator's
+after the main chat's agents, with a muted title, since they're outside the coordinator's
 team.
 
 <!-- source: internal/core/tools.go:446 (leanChat); internal/api/api.go:965-995; internal/core/prompts/*.md; clients/desktop/src/backend.cpp (rebuildTree) -->
@@ -41,34 +41,34 @@ your first message, so it answers fast.
 
 The coordinator follows a strict role:
 
-1. **Answer directly only what it already knows** (from the conversation, memory or helpers'
-   reports). If a running helper knows the area, it asks that helper.
+1. **Answer directly only what it already knows** (from the conversation, memory or agents'
+   reports). If a running agent knows the area, it asks that agent.
 2. **Delegate everything else**: research, planning, exploring code, implementing, testing,
    reviewing, docs. It never reads code or runs commands itself.
-3. **Delegate planning too.** For non-obvious work the first helper is a *planner* that
+3. **Delegate planning too.** For non-obvious work the first agent is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
-4. **Track with todos** (recommended, not enforced): one item per helper, plus integrate and
-   report. Without a list, the plan panel shows its helpers.
+4. **Track with todos** (recommended, not enforced): one item per agent, plus integrate and
+   report. Without a list, the plan panel shows its agents.
 5. **Wait properly** with `switchboard_wait_for_messages`, never `sleep`.
 6. **Stay your single point of contact**: answer "how's it going?" from
-   `switchboard_team_status`, forward your changes to the right helper, keep the team in step.
-7. **Integrate through a helper**, then **accept** verified work into the project's base.
+   `switchboard_team_status`, forward your changes to the right agent, keep the team in step.
+7. **Integrate through an agent**, then **accept** verified work into the project's base.
 8. **Report** what changed, what was verified, and what's open. Screenshots and files its
-   helpers attached are already in your chat, under each helper's name, and it points to
+   agents attached are already in your chat, under each agent's name, and it points to
    them.
 9. **Manage artifacts itself** when you ask about them (search, cite, delete on request).
 10. **Close finished work** with `switchboard_mark_done`, only after you confirm.
 
 Why so strict? Your chat with the coordinator should stay calm and readable, and quick to
-answer while helpers work. Code work happens in helpers' chats, where you can look if you
+answer while agents work. Code work happens in agents' chats, where you can look if you
 want.
 
 <!-- source: internal/core/prompts/orchestrator.md; internal/core/tools.go:448-465 (WarmUp) -->
 
-## Helpers
+## Agents
 
-A helper is a full chat with its own container, checkout and branch `sb/<helper id>`. It
+An agent is a full chat with its own container, checkout and branch `sb/<agent id>`. It
 starts from the project's base `sb/main` (when its parent is the coordinator) or from its
 parent's published branch. It:
 
@@ -79,7 +79,7 @@ parent's published branch. It:
 - tells its parent at once when it changes something others depend on (an API, a schema, a
   shared file);
 - attaches the screenshots and files you should see with `switchboard_attach`: they show in
-  its chat and in the main chat, as "Screenshots from <helper>", and it names them in its
+  its chat and in the main chat, as "Screenshots from <agent>", and it names them in its
   report;
 - commits, ticks off its todo list, then calls `switchboard_report` as its final action. A
   report is refused while the workspace has uncommitted or untracked files (the branch is
@@ -87,8 +87,8 @@ parent's published branch. It:
   branch is published just before, and Switchboard records the commits the report was made
   at (what the coordinator's `accept` takes).
 
-Helpers are titled from their task, appear under the project in the sidebar, and are
-**archived** when they finish. A message to an archived helper brings it back.
+Agents are titled from their task, appear under the project in the sidebar, and are
+**archived** when they finish. A message to an archived agent brings it back.
 
 <!-- source: internal/core/prompts/subagent.md; internal/core/tools.go (spawn, report → pinReport); runner/mcp.ts:45-56; runner/git.ts -->
 
@@ -96,9 +96,9 @@ Helpers are titled from their task, appear under the project in the sidebar, and
 
 | Limit | Value | Why |
 |---|---|---|
-| Helpers working at once, per project | 4 | Bounds load on your machines and your model. Idle or finished helpers don't count. |
-| Nesting depth | 1: only the coordinator (or a plain chat) starts helpers; a helper asks the coordinator for another agent | Two levels keep the tree understandable and the coordinator in charge of who works on what. |
-| Model | The parent's, unless `spawn_agent` names another model id | See [Choose a model for a helper](../how-to/helper-model.md). |
+| Agents working at once, per project | 4 | Bounds load on your machines and your model. Idle or finished agents don't count. |
+| Nesting depth | 1: only the coordinator (or a plain chat) starts agents; an agent asks the coordinator for another agent | Two levels keep the tree understandable and the coordinator in charge of who works on what. |
+| Model | The parent's, unless `spawn_agent` names another model id | See [Choose a model for an agent](../how-to/helper-model.md). |
 
 <!-- source: internal/core/engine.go:78-83; internal/core/tools.go:493-520 -->
 
@@ -108,10 +108,10 @@ Helpers are titled from their task, appear under the project in the sidebar, and
 sequenceDiagram
   actor You
   participant C as Coordinator
-  participant P as Planner helper
-  participant H1 as Helper A
-  participant H2 as Helper B
-  participant I as Integrator helper
+  participant P as Planner agent
+  participant H1 as Agent A
+  participant H2 as Agent B
+  participant I as Integrator agent
   You->>C: "Add rate limiting, with tests"
   C->>P: spawn_agent(planner, task)
   P-->>C: report (plan artifact)
@@ -133,7 +133,7 @@ sequenceDiagram
 
 <!-- source: internal/core/prompts/orchestrator.md; internal/core/base.go:252-345 -->
 
-![Helpers' reports arriving in the coordinator's chat](../assets/helper-reports.png)
+![Agents' reports arriving in the coordinator's chat](../assets/helper-reports.png)
 
 ### Messages between agents
 
@@ -147,16 +147,16 @@ sequenceDiagram
 
 <!-- source: runner/opencode-plugin.ts; internal/core/prompts/common.md "Who is speaking" -->
 
-### You can talk to any helper
+### You can talk to any agent
 
-Open a helper in the sidebar and type. The helper acts on it at once. The coordinator gets
-a copy, `[Switchboard] The user wrote this in the chat of your helper …` (never with your
-push permission), so it can tell other helpers what affects them. The helper you told
-saves your decisions to memory: its turn is yours, the copy's isn't. The helper's chat
-shows "Shared with the chat that started this helper, so it can keep the other helpers in step".
+Open an agent in the sidebar and type. The agent acts on it at once. The coordinator gets
+a copy, `[Switchboard] The user wrote this in the chat of your agent …` (never with your
+push permission), so it can tell other agents what affects them. The agent you told
+saves your decisions to memory: its turn is yours, the copy's isn't. The agent's chat
+shows "Shared with the chat that started this agent, so it can keep its other agents in step".
 
-The copy goes to the chat that runs the helper's work: the coordinator for its helpers,
-and your own chat for the helpers that chat started (and their helpers), never to the
+The copy goes to the chat that runs the agent's work: the coordinator for its agents,
+and your own chat for the agents that chat started (and their agents), never to the
 coordinator for those.
 
 <!-- source: internal/core/runtime.go (relayToCoordinator, relayMail); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
@@ -175,7 +175,7 @@ own words.
 ## Stopping
 
 - **Stop** (Ctrl+.) halts one chat.
-- **Stop tree** (Ctrl+Shift+.) halts a chat and all its helpers.
+- **Stop tree** (Ctrl+Shift+.) halts a chat and all its agents.
 
 Stopping also denies the chat's pending permission requests and ends its push grant.
 

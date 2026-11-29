@@ -18,7 +18,7 @@ These apply to every project on the server. They are stored in the server's data
 | Setting | Default | Where in the app | API / CLI |
 |---|---|---|---|
 | Model providers (name, kind, address, API key) | none | Settings → Models → Add a provider | `POST /api/v1/providers`, `sbctl provider add` |
-| Default advisor (the model helpers and plain chats consult) | none | Settings → Models → Advisor; per project: Project settings → Models → Advisor | `PUT /api/v1/settings/advisor` with `model`; `advisor` on `PATCH /projects/{id}`. See [The advisor](../concepts/advisor.md) |
+| Default advisor (the model agents and plain chats consult) | none | Settings → Models → Advisor; per project: Project settings → Models → Advisor | `PUT /api/v1/settings/advisor` with `model`; `advisor` on `PATCH /projects/{id}`. See [The advisor](../concepts/advisor.md) |
 | Memory search embedding model | none (keyword search only) | Settings → Models → Memory search | `PUT /api/v1/memory-search` with `embedding_model` |
 | Delete archived chats after (retention) | `0` (never) | Settings → Chat → Delete archived chats after | `PUT /api/v1/settings/retention` with `days` |
 | Git connections (GitHub, GitLab) | none | Settings → Connections | `POST /api/v1/connections/github`, `POST /api/v1/connections/gitlab` |
@@ -55,7 +55,7 @@ Send an empty `embedding_model` to go back to keyword search only.
 
 ### Retention
 
-Archived chats are deleted on their own this many days after they were archived or last active, whichever is later. A chat goes together with its helpers. The setting accepts `0` (never, the default) or 1 to 365 days. The app offers Never, 7, 14, 30 or 90 days, or Custom: type a number and press Enter or **Set**.
+Archived chats are deleted on their own this many days after they were archived or last active, whichever is later. A chat goes together with its agents. The setting accepts `0` (never, the default) or 1 to 365 days. The app offers Never, 7, 14, 30 or 90 days, or Custom: type a number and press Enter or **Set**.
 
 Retention never deletes:
 
@@ -63,7 +63,7 @@ Retention never deletes:
 - a chat that isn't archived, or one that is working,
 - a chat whose workspace hasn't been checked and freed yet,
 - a chat holding unsaved work in its workspace,
-- a chat (or one of its helpers) whose committed work isn't yet in the project's base branch `sb/main`, its parent's branch, or a branch or tag of the upstream repository. Accept or merge that work first, or delete the chat yourself.
+- a chat (or one of its agents) whose committed work isn't yet in the project's base branch `sb/main`, its parent's branch, or a branch or tag of the upstream repository. Accept or merge that work first, or delete the chat yourself.
 
 When retention keeps a chat for one of the last two reasons, it says why once in the chat ("Not deleted after N days in the archive…").
 
@@ -153,7 +153,7 @@ These live on your computer, not on the server, so each app keeps its own. They'
 | To-do panel open (in a wide window) | open | Chat, the to-do panel's toggle | `ui/todoPanel/open` |
 | Which server the app talks to | this computer (`http://127.0.0.1:7777`) | Welcome screen, or Settings → Server → Change server | files in `~/.config/switchboard` (see [data directory](./data-directory.md)) |
 
-The debug view is for debugging agents. When it's off, a chat shows what the agent is doing as one live line per run of steps, then a short summary, and helpers appear as cards with their progress.
+The debug view is for debugging agents. When it's off, a chat shows what the agent is doing as one live line per run of steps, then a short summary, and agents it started appear as cards with their progress.
 
 The app has no theme or language setting of its own. It follows Omarchy: colours come from `~/.local/state/omarchy/current/theme/colors.toml`, the language from the first line of `~/.config/omarchy/language` (English when there is none), and window corners from Hyprland's rounding.
 
@@ -291,19 +291,19 @@ The fallback model is used when a chat's provider keeps limiting requests: a wai
 
 ### Automations
 
-Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), as a helper under the main chat or a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings → Automations lists the project's (timetable, next run, paused) and opens each one there.
+Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), under the main chat or as a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings → Automations lists the project's (timetable, next run, paused) and opens each one there.
 
 ```bash
 sbctl automation add pj_abc --name nightly --cron "0 3 * * *" --tz Europe/Berlin "Update dependencies, run the tests and report what broke."
 ```
 
-Schedules made before keep running as they did (helper, server time, every repository).
+Schedules made before keep running as they did (agent, server time, every repository).
 
 Each automation also has a user-only switch, **May use 'Ask' tools without asking** (`allow_mcp_ask`, `sbctl automation set <id> --allow-mcp-ask`), off by default: while a run is going, its connected tools set to Ask run without waiting for approval. See [Connected tools in a run](../concepts/automations.md#connected-tools-in-a-run).
 
 ### Connected tools
 
-Project settings → Network & tools → **Connected tools** lists the servers on **Everywhere** (switch one off for this project), **This project's own** (**Add a tool server for this project**, Sign in, Remove) and those **Off everywhere** (switch one on for this project only); every chat, helper and automation run of the project acts with the sign-ins of those on. A line at the top says how many tools they put in its agents' instructions. In Settings → Connections → Connected tools, each server added there has an **Everywhere** switch: on for every project that hasn't chosen otherwise. **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
+Project settings → Network & tools → **Connected tools** lists the servers on **Everywhere** (switch one off for this project), **This project's own** (**Add a tool server for this project**, Sign in, Remove) and those **Off everywhere** (switch one on for this project only); every chat, agent and automation run of the project acts with the sign-ins of those on. A line at the top says how many tools they put in its agents' instructions. In Settings → Connections → Connected tools, each server added there has an **Everywhere** switch: on for every project that hasn't chosen otherwise. **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
 
 | Default policy | When |
 |---|---|
@@ -393,8 +393,8 @@ sbctl machine drain mc_abc
 | Setting | API field | Default | Where in the app | CLI |
 |---|---|---|---|---|
 | Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K) | `sbctl model <chat-id> <model-id>` |
-| Title | `title` | `New chat` (`Orchestrator` for a main chat); helpers get one made from their task | not in the app | `sbctl chat new --title T` |
-| Archived | `archived` | `false` | Sidebar → Archive / Restore from archive; a helper's header → Archive | none |
+| Title | `title` | `New chat` (`Orchestrator` for a main chat); agents get one made from their task | not in the app | `sbctl chat new --title T` |
+| Archived | `archived` | `false` | Sidebar → Archive / Restore from archive; an agent's header → Archive | none |
 
 Send these to `PATCH /api/v1/threads/{id}`. Switching models keeps the workspace. The agent session restarts with a handoff brief made from the recent transcript.
 
@@ -412,8 +412,8 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | Lean coordinators kept warm | the 3 most recently used, for 2 hours idle | `internal/core/runtime.go:852-857` |
 | A chat marked done stops after | 2 minutes idle | `internal/core/runtime.go:914` |
 | Server checks containers every | 15 seconds | `internal/core/runtime.go:784` |
-| Active helpers per project | 4 (idle or finished helpers don't count) | `internal/core/engine.go:81-83`, `internal/core/tools.go:502-512` |
-| Helper depth | 1: only top-level chats start helpers; helpers ask their coordinator | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
+| Active agents per project | 4 (idle or finished agents don't count) | `internal/core/engine.go:81-83`, `internal/core/tools.go:502-512` |
+| Agent depth | 1: only top-level chats start agents; agents ask their coordinator | `internal/core/engine.go:78-80`, `internal/core/tools.go:497` |
 | Container CPU limit | 4 CPUs, or all of a smaller machine's | `internal/core/runtime.go:442` |
 | Container memory limit | 8 GB | `internal/core/runtime.go:451` |
 | Container process limit | 2,048 | `internal/core/runtime.go:451` |

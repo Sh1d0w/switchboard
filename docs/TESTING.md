@@ -81,7 +81,7 @@ make app        # the desktop app
 For QualiBooth: open its settings (Ctrl+,), remove the old SSH “Portal” entry and add Portal
 from the GitLab list.
 
-## 4. Chat with the project's agent
+## 4. Chat with the project's coordinator
 
 1. Click a suggestion or type a task, e.g. *“Explain how this codebase is organised.”*
 2. Watch: the status pill says what it's doing, three dots show the current step, tool calls
@@ -123,7 +123,7 @@ from the GitLab list.
 
 ## 4d. Code review on the diff
 
-Open a chat that committed something (a helper is the usual case) and open **Changes**.
+Open a chat that committed something (an agent is the usual case) and open **Changes**.
 
 1. Hover a line: a blue comment button appears next to its number. Click it, or press on a
    line number and drag over several, to open a comment box under the last line. With the
@@ -140,44 +140,44 @@ Open a chat that committed something (a helper is the usual case) and open **Cha
 5. On a thread: **Reply** (goes to the agent, which answers there), **Resolve** / **Reopen**.
    When the agent changes the commented lines, the comment moves with its code, or lands in
    **Outdated comments** at the end of the file, with the code it was about.
-6. In a helper's chat, the coordinator hears one line ("the user sent 2 review comments to your
-   helper … on greet.py"), not the code.
+6. In an agent's chat, the coordinator hears one line ("the user sent 2 review comments to your
+   agent … on greet.py"), not the code.
 
-## 5. Helpers in parallel
+## 5. Agents in parallel
 
-Ask: *“Use two helpers in parallel: one adds X, one adds Y, each with tests. Wait for both,
+Ask: *“Use two agents in parallel: one adds X, one adds Y, each with tests. Wait for both,
 merge their branches, run the tests.”*
 
-- Helpers appear under the project in the sidebar with a title written from their task and
+- Agents appear under the project in the sidebar with a title written from their task and
   their state: ● working, ◆ needs you, ◌ queued, ○ idle, ✓ done, ■ stopped, ✕ error. The
   project row counts working agents and ones that need you; › collapses a project.
-- Finished helpers move to **Archived** (collapsed; open it to search). Hover a helper for
-  the archive / restore button; a new message to an archived helper brings it back.
-- Click a helper to open its chat (breadcrumb back at the top). Each has its own container
+- Finished agents move to **Archived** (collapsed; open it to search). Hover an agent for
+  the archive / restore button; a new message to an archived agent brings it back.
+- Click an agent to open its chat (breadcrumb back at the top). Each has its own container
   and branch.
 - Their reports arrive in the main chat, which has no checkout of its own: it gives the merge
-  and the test run to another helper (`sb/<id>` branches named in its task) and reports back.
+  and the test run to another agent (`sb/<id>` branches named in its task) and reports back.
   Once you're happy with the result, it accepts it: the project's base (`sb/main`) moves
-  to it, and the next helpers build on it.
-- **Stop** (■ in the header, or Ctrl+Shift+.) halts the agent and all helpers.
-- **A helper on another model**: with two or more models set up, ask *“Have a reviewer on
-  Opus 5.5 check it”* (any name from Settings works: “fable 5.2”, “inkling mini”). The helper
-  card reads “Helper · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
-  helpers run on the model of the chat that started them. A name that fits several models
+  to it, and the next agents build on it.
+- **Stop** (■ in the header, or Ctrl+Shift+.) halts the chat and all its agents.
+- **An agent on another model**: with two or more models set up, ask *“Have a reviewer on
+  Opus 5.5 check it”* (any name from Settings works: “fable 5.2”, “inkling mini”). The agent
+  card reads “Agent · reviewer · OpenRouter · Claude Opus 5.5”. Without a model named,
+  agents run on the model of the chat that started them. A name that fits several models
   (“opus” with two Opus models) or none makes the agent pick from the list it gets back.
   `sbctl models --resolve "opus 5.5"` shows what a name resolves to.
 
 ## 6. Push and pull requests
 
-1. In a plain chat or a helper's chat (each has its own branch), type *“Push your branch and
+1. In a plain chat or an agent's chat (each has its own branch), type *“Push your branch and
    open a PR.”* The composer offers **Allow: push / open PR/MR**
    chips — click them to give that permission with this message (words alone never grant).
 2. Expect a “Pushed sb/… to …” card and an “Opened pull request #N” card with links.
 3. Without the chips, ask again: an **approval card** appears in the chat (and under **Needs you** at the bottom of the sidebar,
    Ctrl+I) showing the exact commit; **Approve** publishes exactly that commit.
 4. Anything but the chat's own branch always asks first.
-5. In the project's main chat, a helper does the push or PR on its branch. The chips on your
-   message pass to the helpers the main chat starts or messages for it, so the push happens
+5. In the project's main chat, an agent does the push or PR on its branch. The chips on your
+   message pass to the agents the main chat starts or messages for it, so the push happens
    without asking; without them, the approval card appears in the main chat's tree and the
    main chat hears the result too.
 
@@ -229,8 +229,8 @@ requests are denied after 30 minutes, and when you stop the chat.
 
 Project settings (Ctrl+,) → **Scheduled runs**: a name, when (every day / weekdays / every
 Monday at a time, every hour, or a cron line) and a task. **Run now** starts it at once. Each
-run is a helper under the project's chat, titled with the schedule and time; it reports
-back and is archived like any helper. `sbctl schedule add|list|run|rm` does the same.
+run is an agent under the project's chat, titled with the schedule and time; it reports
+back and is archived like any agent. `sbctl schedule add|list|run|rm` does the same.
 
 ## 8b. Another desktop (or, later, the phone)
 
@@ -260,12 +260,12 @@ computer on your tailnet:
 6. **Remove** the machine while a chat runs there: it shows "removing when idle", takes no
    new chats, and disappears once its chats stop (its token stops working).
 
-## 8b2. Talking to the coordinator while helpers work
+## 8b2. Talking to the coordinator while agents work
 
-Ask the main chat for something that needs a helper or two. While they work, ask it "how's it
+Ask the main chat for something that needs an agent or two. While they work, ask it "how's it
 going?": it answers at once from their todo lists and latest steps. Then tell it something for
-a helper ("tell the tester to also cover empty input"): it says it forwarded it, and the
-helper's chat shows the message arriving mid-task and acted on.
+an agent ("tell the tester to also cover empty input"): it says it forwarded it, and the
+agent's chat shows the message arriving mid-task and acted on.
 
 ## 8c2. Questions with choices
 
@@ -280,7 +280,7 @@ an answered card keeps your choice highlighted.
 1. Note `du -sh ~/.local/share/switchboard/threads`. Archive a chat that did some work and
    wait 10 minutes: its folder under `threads/` is gone (and on its machine); reopening it and
    sending a message starts it again from its branch.
-2. Hover the archived chat → **×**, click again: it disappears with its helpers; its branch
+2. Hover the archived chat → **×**, click again: it disappears with its agents; its branch
    is gone from Changes of other chats' views and `git show-ref` in the project's mirror.
 3. Project settings → Danger zone → **Delete project** → confirm: `~/.local/share/switchboard/projects/<id>`
    and `docker images switchboard/p-<id>` are gone.

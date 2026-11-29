@@ -1,24 +1,24 @@
 ---
-title: Choose a model for a helper
-description: Helpers run on their parent's model; name another one ("use Opus 5.5 for the review") and the agent starts the helper on it.
+title: Choose a model for an agent
+description: Agents run on their parent's model; name another one ("use Opus 5.5 for the review") and the chat starts the agent on it.
 sidebar_position: 7
 tags: [how-to, models, agents]
 ---
 
-# Choose a model for a helper
+# Choose a model for an agent
 
 <!-- source: internal/core/tools.go:37-38, internal/core/modelres.go:128-345, internal/core/agentcfg.go (renderPreamble) -->
 
-By default a helper runs on the **model of the chat that started it**: the main chat's
-helpers on its model. Helpers can't start helpers of their own; if one needs another agent on
+By default an agent runs on the **model of the chat that started it**: the main chat's
+agents on its model. Agents can't start agents of their own; if one needs another agent on
 a different model, it asks the coordinator, which starts it with that model.
 
 To use another model, say so: *"Have a reviewer on Opus 5.5 check it"*, *"use Fable 5.2 for
-the tests"*. The agent passes the model to `switchboard_spawn_agent`, and the helper's card
-shows it with its price: **Helper · reviewer · OpenRouter · Claude Opus 5.5 · $4/$20/M**.
+the tests"*. The agent passes the model to `switchboard_spawn_agent`, and the agent's card
+shows it with its price: **Agent · reviewer · OpenRouter · Claude Opus 5.5 · $4/$20/M**.
 
-Any model set up in **Settings → Models** can be named. Agents that can start helpers see a
-short **Models you can give helpers** list in their instructions (name, id, vision,
+Any model set up in **Settings → Models** can be named. Agents that can start agents see a
+short **Models you can give agents** list in their instructions (name, id, vision,
 reasoning, context, price; at most 12, their own first).
 
 ## How a name is resolved
@@ -52,7 +52,7 @@ flowchart TD
   s[spawn_agent] --> given{model given?}
   given -- no --> inh[Inherit the parent's model]
   given -- yes --> id{Exact id, name or label?}
-  id -- yes --> use[Start the helper on it]
+  id -- yes --> use[Start the agent on it]
   id -- no --> same{Same words as a name?}
   same -- yes --> use
   same -- no --> words[Models with every word;<br/>fewest left over]

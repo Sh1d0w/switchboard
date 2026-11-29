@@ -56,17 +56,17 @@ an API key, as long as the model **calls tools** reliably. Press **Test** to che
 ### Why doesn't the coordinator just do small jobs itself?
 
 It has no checkout, on purpose: it stays fast and your chat with it stays readable. Even
-small code questions go to a helper. You can always open a helper and talk to it directly.
+small code questions go to an agent. You can always open an agent and talk to it directly.
 
-### Can I talk to a helper directly?
+### Can I talk to an agent directly?
 
 Yes. Click it in the sidebar. The coordinator gets a copy, so the rest of the team stays in
 step.
 
-### How many helpers can run at once?
+### How many agents can run at once?
 
-Four working helpers per project. Idle and finished helpers don't count. Only the coordinator
-(or a plain chat) starts helpers; helpers can't start helpers of their own.
+Four working agents per project. Idle and finished agents don't count. Only the coordinator
+(or a plain chat) starts agents; agents can't start agents of their own.
 
 ### Where is my work if I close the app?
 

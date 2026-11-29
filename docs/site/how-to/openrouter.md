@@ -1,6 +1,6 @@
 ---
 title: Connect OpenRouter
-description: Use hundreds of models through one OpenRouter account, signing in through the browser or with a pasted key, and choose which ones your chats and helpers can use.
+description: Use hundreds of models through one OpenRouter account, signing in through the browser or with a pasted key, and choose which ones your chats and agents can use.
 sidebar_position: 2
 tags: [how-to, models, providers]
 ---
@@ -46,7 +46,7 @@ doesn't accept. Once connected, the last step has **Reconnect** and **Replace ke
 
 OpenRouter lists hundreds of models, so you pick the ones you want; only those become
 models in Switchboard (the model picker, Ctrl+K, project defaults, and the list agents
-choose helpers from).
+choose agents from).
 
 - **Search** by name, vendor or id ("claude 5").
 - **Filter**: Agent-ready (on by default), Vision, Reasoning, Free, Chosen.
@@ -93,5 +93,5 @@ sbctl provider enable <provider id> anthropic/claude-opus-5.5 anthropic/claude-f
 ## Related
 
 - [Add providers and models](providers-and-models.md)
-- [Choose a model for a helper](helper-model.md)
+- [Choose a model for an agent](helper-model.md)
 - [REST API: providers and models](../reference/rest-api.md#providers-and-models)

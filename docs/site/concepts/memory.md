@@ -65,7 +65,7 @@ don't wait for those words.
 Agents keep memory current: they search it first, edit an existing entry when a new
 decision changes it rather than adding a second one, and remove entries that became wrong.
 When your request conflicts with a rule, the agent says so and asks which wins. Whoever you
-tell saves it: the coordinator saves what you tell it, and passes on to helpers the rules
+tell saves it: the coordinator saves what you tell it, and passes on to agents the rules
 that apply to their tasks.
 
 Rules change only when you ask: an agent's write that adds, rewords or removes a rule is
@@ -145,7 +145,7 @@ From the terminal: `sbctl memory <project-id> [path]`. Over the API:
 ## Keeping memory tidy
 
 When an agent saves a line very like one already there, it's refused and pointed at that
-entry. A memory tidy helper (weekly by default, when memory grows, or when you press **Tidy
+entry. A memory tidy agent (weekly by default, when memory grows, or when you press **Tidy
 memory now** in the memory view) merges duplicate facts, checks them against the
 repositories and moves detail into notes. It never changes your rules: about one that looks
 outdated it asks you, and Switchboard applies your answer. Each tidy can be reverted from

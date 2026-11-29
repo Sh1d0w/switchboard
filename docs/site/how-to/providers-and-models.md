@@ -116,7 +116,7 @@ Your files and branch stay as they are. The agent session restarts on the new mo
 **hand-off brief**: the last 16 messages of the conversation (yours, the agent's and other
 agents'), at most 16 KB. The chat shows a "Switched model" line. Private reasoning, the
 structured tool history and the prompt cache don't carry over, so for a big change of model
-mid-task, a helper on the other model is often better.
+mid-task, an agent on the other model is often better.
 
 From the terminal: `sbctl model <chat-id> <model-id>`.
 

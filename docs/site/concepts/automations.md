@@ -1,6 +1,6 @@
 ---
 title: Automations
-description: Agents that start on their own on a timetable (hourly, daily, weekly, once, or any cron), as a helper under the coordinator or in a chat of their own.
+description: Agents that start on their own on a timetable (hourly, daily, weekly, once, or any cron), as an agent under the coordinator or in a chat of their own.
 order: 15
 sidebar_position: 15
 tags: [concepts, automations]
@@ -31,7 +31,7 @@ rows became automations unchanged (see [Migration](#migration)).
 | Repositories | All of the project's (including ones added later), or a subset. |
 | When | A timetable: **Once** (a date and time), Hourly, Daily, Weekdays, Weekly, Monthly, or **Cron** (any five-field expression). |
 | Time zone | An IANA zone (`Europe/Berlin`). The timetable is read in it, daylight saving included. |
-| Run as | **Helper under the coordinator** (default) or **Own chat**. |
+| Run as | **Agent under the coordinator** (default) or **Own chat**. |
 | Notify | Never · Only when it needs me (default) · Every time it finishes. |
 | After the run | Archive when it finishes (default) · Keep it open until I mark it done. |
 | Allow push / Allow PR | Off by default. Only you can switch them on. |
@@ -73,10 +73,10 @@ matching either one runs (as in cron).
 
 ## How a run works
 
-**Helper under the coordinator.** The run is a helper of the project's main chat (the
+**Agent under the coordinator.** The run is an agent of the project's main chat (the
 coordinator), started with the instructions as its task. The coordinator's transcript shows
-"*Name* started" with a link to the run. The helper reports to the coordinator when it
-finishes, as any helper does.
+"*Name* started" with a link to the run. The agent reports to the coordinator when it
+finishes, as any agent does.
 
 **Own chat.** The run is a standalone chat in the project, shown in the sidebar with a
 calendar-clock icon. The coordinator isn't involved. The instructions appear as your
@@ -92,7 +92,7 @@ falls back to all of them).
 that time is recorded as **skipped**; skips in a row share one history row ("Skipped ×3").
 **Run now** always starts a run.
 
-**Couldn't start.** When a run can't start for now (the project's helper limit reached), it's
+**Couldn't start.** When a run can't start for now (the project's agent limit reached), it's
 recorded as *couldn't start* and retried every 5 minutes until it starts. When it can't start
 until you change something (its repositories or model are gone, the project has no default
 model), it isn't retried: it tries again at its next time. Either way you're told once, in
@@ -109,7 +109,7 @@ stay); deleting a project deletes both.
 |---|---|
 | starting | Its chat is being made and its container started. |
 | running | Its agent is working. |
-| done | Its agent finished: a helper when it reports; an own-chat run when its turn ends with none of its own helpers still working. |
+| done | Its agent finished: an agent when it reports; an own-chat run when its turn ends with none of its own agents still working. |
 | needs you | It asked a question or is waiting for an approval. When you answer and it then finishes, it shows *needed you · answered*. |
 | error | Its chat stopped with an error. |
 | stopped | It was stopped, or its chat deleted. |
@@ -151,7 +151,7 @@ Allow PR) lets the automation's runs call **Ask** tools without waiting for you:
 - It's **off by default**, and only you can switch it on, in the app, `sbctl` or the API.
   An agent's proposal can't set it: the proposal card says "Push, pull requests and 'Ask'
   tools stay off: only you can allow them."
-- It holds **only while a run is going**, for the run's own chat and the helpers it starts,
+- It holds **only while a run is going**, for the run's own chat and the agents it starts,
   and it's read at each call: switching it off holds from the next call.
 - **Off** tools stay off, and in an **Ask me first** project every call still asks.
 - Each call it lets through is logged as *automation* in the project's Activity, and shows in
@@ -194,7 +194,7 @@ waiting per chat.
 Automations run with nobody watching, so who can change them is narrow:
 
 - The automation tools are offered only to the coordinator and your standalone chats.
-  Helpers never have them, and neither does any chat an automation started, even when you
+  Agents never have them, and neither does any chat an automation started, even when you
   later write in it.
 - A run's turn is never "the user's turn": its instructions travel as a system message, so
   it gets none of the permissions your own messages give (such as deleting artifacts or
@@ -208,7 +208,7 @@ Automations run with nobody watching, so who can change them is narrow:
 ## Migration
 
 Scheduled runs from before became automations with the settings that keep them working as
-they did: run as a helper, in the server's time zone (shown as *Server time*), on every
+they did: run as an agent, in the server's time zone (shown as *Server time*), on every
 repository, notify when they need you, archive when done, no push or PR. The
 `/projects/{id}/schedules` routes and `sbctl schedule` still work. The first time the
 Automations screen shows such a row, it says "Scheduled runs now live here."

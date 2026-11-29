@@ -5,7 +5,7 @@ sidebar_position: 5
 tags: [reference, events, api]
 ---
 
-Everything that happens in Switchboard is an event: a message you send, a chunk of the agent's answer, a tool it ran, a helper it started, a push, a build line. The control plane writes most events to its SQLite database and sends all of them, live, to every connected client. The desktop app and `sbctl` are views over this stream. This page explains the event envelope, how to read events over the HTTP API, and every event type with its payload.
+Everything that happens in Switchboard is an event: a message you send, a chunk of the agent's answer, a tool it ran, an agent it started, a push, a build line. The control plane writes most events to its SQLite database and sends all of them, live, to every connected client. The desktop app and `sbctl` are views over this stream. This page explains the event envelope, how to read events over the HTTP API, and every event type with its payload.
 
 ## The event envelope
 
@@ -120,7 +120,7 @@ data: {"id":4822,"project_id":"pj_8c1e2a9b40","thread_id":"t3f9a1c2b7d","type":"
 data: {"id":0,"project_id":"pj_8c1e2a9b40","thread_id":"t3f9a1c2b7d","type":"assistant_delta","payload":{"message_id":"m1","text":"Looking"},"ts":0,"ephemeral":true}
 ```
 
-`sbctl watch` follows a project and prints events as they come. `sbctl send --wait` does the same for one chat and its helpers until they are all at rest:
+`sbctl watch` follows a project and prints events as they come. `sbctl send --wait` does the same for one chat and its agents until they are all at rest:
 
 ```bash
 sbctl watch pj_8c1e2a9b40
@@ -159,9 +159,9 @@ There are 51 event types. Clients see 50 of them, because `session` stays inside
 | `assistant_text` | The agent finished a block of text. | `message_id`, `text` (the whole block). | yes | chat, app (unread mark), sbctl |
 | `reasoning_delta` | A chunk of the model's reasoning. | `message_id`, `text`. | no | chat ("Thinking", or the text with details shown), app |
 | `reasoning` | A block of reasoning finished. | `message_id`, `text`. | yes | chat (by default only that it is thinking; with details shown, the text), sbctl |
-| `tool_progress` | A tool call started or changed while running. | `id`, `title`, `kind` (OpenCode's tool kind, for example `read`, `edit`, `search`, `execute`, `fetch`, `other`), `status`, `input` (JSON, cut to 2000 characters). | no | chat, app (what a helper is doing) |
+| `tool_progress` | A tool call started or changed while running. | `id`, `title`, `kind` (OpenCode's tool kind, for example `read`, `edit`, `search`, `execute`, `fetch`, `other`), `status`, `input` (JSON, cut to 2000 characters). | no | chat, app (what an agent is doing) |
 | `tool_call` | A tool call finished. | Same as `tool_progress`, with `status` `completed` or `failed`, plus `output` (cut to 4000 characters). | yes | chat, sbctl |
-| `todo_update` | The agent wrote its todo list (OpenCode's todo tool, or an ACP plan). | `items`: array of `content`, `status` (as the todo tool writes it, for example `pending`, `in_progress`, `completed`), `priority`. At most 200 items of 500 bytes. | yes | app (todo panel, helper progress), sbctl |
+| `todo_update` | The agent wrote its todo list (OpenCode's todo tool, or an ACP plan). | `items`: array of `content`, `status` (as the todo tool writes it, for example `pending`, `in_progress`, `completed`), `priority`. At most 200 items of 500 bytes. | yes | app (todo panel, agent progress), sbctl |
 | `start_hook` | The project's start hook ran when the container started. | `ok` (boolean), `code` (exit code), `output` (the hook's output, cut to 4000 characters). | yes | chat (only when it failed), sbctl |
 | `runner` | The agent process changed state. | `state`: `agent_exited` (it crashed), `resumed` (an earlier session was restored), or `fresh_session` (it couldn't be, so the agent continues from a summary). | yes | chat (`fresh_session` only) |
 | `session` | The agent's session started. | `id`: OpenCode's session id. | not passed on: saved on the chat, never sent to clients | none |
@@ -174,7 +174,7 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
-| `thread` | A chat was created or changed: title, model, archive, Done state, disk state, machine. | The whole chat record: `id`, `project_id`, `parent_id`, `kind` (`orchestrator`, `sub`, `chat`), `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`, `pending`. | yes | app (sidebar), sbctl (`send --wait` follows a chat's new helpers with it) |
+| `thread` | A chat was created or changed: title, model, archive, Done state, disk state, machine. | The whole chat record: `id`, `project_id`, `parent_id`, `kind` (`orchestrator`, `sub`, `chat`), `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`, `pending`. | yes | app (sidebar), sbctl (`send --wait` follows a chat's new agents with it) |
 | `status` | A chat's status changed. | `status`: `starting`, `idle`, `running`, `stopped`, `done` or `error`. | yes | chat, app (sidebar, activity), sbctl |
 | `container` | A chat's container started, exited, or was paused because it was idle. | `state` (`started`, `exited`, `paused`), and `image` (started here), `machine` (started on a machine) or `reason` (`idle`). | yes | none |
 | `chat_stats` | After each step of the agent's model. | `model`, `context` (tokens in the conversation), `limit` (the model's context size), `known` (false if `limit` is a default), `output` (tokens the step wrote), `tps` (decode speed), `ttft_ms` (time to first token), `compactions`. | no | app (context gauge for the open chat) |
@@ -187,19 +187,19 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 
 <!-- source: internal/core/runtime.go:209-215, internal/core/runtime.go:655-665, internal/core/runtime.go:892-919, internal/core/machines.go:498-507, internal/core/stats.go:13-23, internal/core/stats.go:78-113, internal/core/usage.go:60-74, internal/core/runtime.go:1041-1070, internal/core/done.go:322-335, internal/core/cleanup.go:293-296, internal/core/ctl.go:170-177, internal/core/ctl.go:228-239, internal/store/store.go:602-620, clients/desktop/src/backend.cpp:1418-1486, clients/desktop/src/chatmodel.cpp:438-555 -->
 
-### Messages and helpers
+### Messages and agents
 
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
 | `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. A code review adds `review`: `{id, comments: [{id, repo, path, side, line_start, line_end, body, snippet}]}` (`text` is its overall message); a reply in a review thread adds `reply_to`: `{comment, repo, path, side, line_start, line_end}`. | yes | chat, app (waiting count, review reload), sbctl |
 | `review_reply` | The agent answered a review comment (`switchboard_review_reply`). | `comment`, `reply` (ids), `repo`, `path`, `side`, `line_start`, `line_end`, `text`, `resolved`, `about` (the comment's first lines). | yes | chat, app (review reload), sbctl |
 | `review_changed` | A chat's review comments changed: a draft added, edited or deleted, drafts discarded, a comment resolved or reopened, or comments re-anchored when the branch moved. | Any of `comment`, `state`, `deleted`, `discarded`, `reanchored`. | no | app (review reload) |
-| `agent_message` | One agent messaged another or a helper reported back (sent on both chats), or a helper got its task (sent on the helper's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on a helper's task). | yes | chat, app (waiting count), sbctl |
-| `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat (for a code review, a one-line summary instead). | `to`: the main chat's id. | yes | chat |
-| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (helper card), app, sbctl |
-| `subagent_finished` | A helper reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
-| `schedule_ran` | (Older transcripts.) A schedule started its run as a helper of the main chat. | `schedule` (its name), `child`. | yes | chat |
-| `automation_ran` | An automation started a run as a helper of the main chat (on the main chat). | `automation` (id), `name`, `child`, `run` (run id). | yes | chat |
+| `agent_message` | One agent messaged another or an agent reported back (sent on both chats), or an agent got its task (sent on the agent's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on an agent's task). | yes | chat, app (waiting count), sbctl |
+| `relayed` | You wrote in an agent's chat, and your words were also passed to the project's main chat (for a code review, a one-line summary instead). | `to`: the main chat's id. | yes | chat |
+| `subagent_started` | A chat started an agent (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the agent with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (agent card), app, sbctl |
+| `subagent_finished` | An agent reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
+| `schedule_ran` | (Older transcripts.) A schedule started its run as an agent of the main chat. | `schedule` (its name), `child`. | yes | chat |
+| `automation_ran` | An automation started a run as an agent of the main chat (on the main chat). | `automation` (id), `name`, `child`, `run` (run id). | yes | chat |
 | `automation` | An automation was created, changed, switched on or off, deleted, restored, or one of its runs changed. On an agent's chat when an agent paused or deleted it; otherwise with no chat. | `action` (`created`, `updated`, `enabled`, `paused`, `deleted`, `restored`, `run`), `automation` (the automation; for `deleted`, its definition as it was), `by` (`user` or the agent's chat), `reason` (an agent's), `run` (for `run`), `notify` (`true` when the user should be told). | yes | app (Automations, toast, sidebar badge), chat (pause/delete rows) |
 | `automation_notice` | An automation's run couldn't start; an inbox item was made (once per failure streak). | `id` (inbox item), `automation`, `name`, `error`. | yes | app (inbox) |
 
@@ -237,15 +237,15 @@ These also update the inbox.
 |---|---|---|---|---|
 | `artifact` | An artifact was created or updated, by an agent or by you in the app. | `id`, `title`, `kind`, `version`, `action` (`created`, `updated`), `by` (chat id, or `user`). | yes | chat (one card per artifact), app (artifact list and open panel), sbctl |
 | `artifacts_deleted` | Artifacts were deleted. | `ids`, `titles`, `count`, `reason`, `by` (chat id, or `user`). | yes when an agent deleted them (shown in its chat); no when you deleted them in the app | chat, app, sbctl |
-| `media` | An agent showed you a file (`attach`). A helper's file is emitted twice: in its own chat, and in the top-level chat it belongs to with `from`, `role` and `title` (the helper). | `sha`, `mime`, `name`, `size`, `caption`; in the main chat also `from` (the helper's chat id), `role`, `title`. | yes | chat (a helper's: "Screenshots from …" in the main chat), sbctl |
+| `media` | An agent showed you a file (`attach`). An agent's file is emitted twice: in its own chat, and in the top-level chat it belongs to with `from`, `role` and `title` (the agent). | `sha`, `mime`, `name`, `size`, `caption`; in the main chat also `from` (the agent's chat id), `role`, `title`. | yes | chat (an agent's: "Screenshots from …" in the main chat), sbctl |
 | `memory_write` | A memory file was saved or deleted. | `path`, `reason` (`deleted` for a delete), `by` (`user`, or `agent ` followed by the chat id). | yes | chat, app (memory view), sbctl |
 | `memory_tidied` | A memory tidy finished (on the project's main chat). Counts are worked out from the memory's history between `before` and `after`. | `child` (the tidy's chat), `added`, `removed` (entry lines in `MEMORY.md`), `notes_added`, `notes_removed`, `notes_changed`, `rules_changed`, `questions`, `changes`, `commits` (the tidy's, newest first), `before`, `after`, `diff` (git diff, cut at 12 KB), `summary` (its report). | yes | chat (one line with Revert), app (memory view), sbctl |
 | `memory_reverted` | Memory commits were undone (a tidy's Revert). | `commits`, `commit` (the new one). | yes | chat (marks the tidy's line), sbctl |
 | `skill_saved` | A project skill was added or changed: by you in the app or API (no chat), or by an agent's `skill_save` after you approved it (on that agent's chat). | `name`, `description`, `by` (`user`, or `agent ` followed by the chat id), `action` (`created`, `updated`), `overrides` (true if it replaces a system skill). | yes | chat, app (skills list), sbctl |
 | `skill_deleted` | You deleted a project skill (project-level, no chat). | `name`. | yes | app (skills list) |
 | `pushed` | A branch was pushed to the real remote. | `repo`, `branch`, `commit`, `url` (the branch on the web, if known). | yes | chat, sbctl |
-| `pull_request` | A pull request or merge request was opened, or an open one got new commits (in the chat that opened it, and its coordinator's). | `repo`, `number`, `title`, `url`, `kind` (`pull_request` or `merge_request`), `base`, `branch`, `exists` (true if it was already open), `draft`; in the coordinator's chat also `from` (the helper). | yes | chat, sbctl |
-| `pr_status` | Switchboard's watcher saw an open request change (in the helper's chat and its coordinator's). | The request: `thread_id`, `repo`, `number`, `url`, `title`, `kind`, `branch`, `base`, `state` (`open`, `merged`, `closed`), `draft`, `checks` (`passing`, `failing`, `pending`, `none`, `unknown`), `conflict`, `reviews`, `changes_requested`, `head_sha`, `checked`. | yes | chat, app (pull requests panel) |
+| `pull_request` | A pull request or merge request was opened, or an open one got new commits (in the chat that opened it, and its coordinator's). | `repo`, `number`, `title`, `url`, `kind` (`pull_request` or `merge_request`), `base`, `branch`, `exists` (true if it was already open), `draft`; in the coordinator's chat also `from` (the agent). | yes | chat, sbctl |
+| `pr_status` | Switchboard's watcher saw an open request change (in the agent's chat and its coordinator's). | The request: `thread_id`, `repo`, `number`, `url`, `title`, `kind`, `branch`, `base`, `state` (`open`, `merged`, `closed`), `draft`, `checks` (`passing`, `failing`, `pending`, `none`, `unknown`), `conflict`, `reviews`, `changes_requested`, `head_sha`, `checked`. | yes | chat, app (pull requests panel) |
 | `pulls` | A project's list of requests changed: read `GET /projects/{id}/pulls`. | `project`. | no | app |
 
 <!-- source: internal/core/tools.go:269-320, internal/api/api.go:553-565, internal/core/artifacts.go:31-53, internal/api/artifacts.go:36-51, internal/core/env.go:560-614, internal/core/skills.go:445-525, internal/core/skills.go:527-555, internal/api/skills.go:39-79, internal/core/upstream.go:138-143, internal/core/upstream.go:310-313, internal/core/upstream.go:365-374, internal/core/upstream.go:427-430, clients/desktop/src/chatmodel.cpp:453-500, clients/desktop/src/chatmodel.cpp:567-577, clients/desktop/src/backend.cpp:1533-1544, cmd/sbctl/main.go:697-698 -->
@@ -256,7 +256,7 @@ These also update the inbox.
 |---|---|---|---|---|
 | `project` | A project was created or its settings changed. | The whole project record: `id`, `name`, `repos`, `bootstrap`, `start_hook`, `env`, `default_model`, `network`, `permission`, `machine_labels`, `fallback_model`, `allow`, `image`, `image_hash`, `build_status`, `build_log`, `created`. | yes | app |
 | `project_deleted` | A project was deleted. | `id`. | no | app |
-| `archive_deleted` | A bulk delete of archived chats (`POST /api/v1/projects/{id}/archive/delete`) finished. Each deleted chat also sends `thread_deleted`. | `deleted` (how many chats went, helpers included), `skipped` (array of `id`, `reason`: chats that changed meanwhile, or failed). | no | app (a notice when some weren't deleted) |
+| `archive_deleted` | A bulk delete of archived chats (`POST /api/v1/projects/{id}/archive/delete`) finished. Each deleted chat also sends `thread_deleted`. | `deleted` (how many chats went, agents included), `skipped` (array of `id`, `reason`: chats that changed meanwhile, or failed). | no | app (a notice when some weren't deleted) |
 | `build` | The project's image build started, failed or finished. | `status`: `building`; `failed` with `error`; or `ready` with `hash`, `image`, `seconds`. | yes | app, sbctl |
 | `build_log` | One line of build output, from this computer or from a machine. | `text`. | no | app (build log), sbctl |
 | `machines` | A machine was added, changed or removed, came online, or its load changed (a chat's container started or stopped on it). | `null`. | no | app (reloads the machine list) |
@@ -268,10 +268,10 @@ These also update the inbox.
 
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
-| `error` | Something went wrong in a chat: the agent failed, its container couldn't start, a branch couldn't be published, an approved push failed, an approved skill couldn't be saved, or Done found unsaved work. Also: an archived chat wasn't deleted by retention, because it holds unsaved work or its work isn't in the project base or upstream yet; and, on the main chat, a branch in the project's mirror was changed outside Switchboard (put back, naming the chat that ran last). Some are also sent on the parent chat, prefixed with the helper's name. | `message`, and `kind` (`retention-unsaved` or `retention-unaccepted`) for the retention notices. | yes | chat, sbctl |
+| `error` | Something went wrong in a chat: the agent failed, its container couldn't start, a branch couldn't be published, an approved push failed, an approved skill couldn't be saved, or Done found unsaved work. Also: an archived chat wasn't deleted by retention, because it holds unsaved work or its work isn't in the project base or upstream yet; and, on the main chat, a branch in the project's mirror was changed outside Switchboard (put back, naming the chat that ran last). Some are also sent on the parent chat, prefixed with the agent's name. | `message`, and `kind` (`retention-unsaved` or `retention-unaccepted`) for the retention notices. | yes | chat, sbctl |
 | `egress_blocked` | The network policy refused a host the agent tried to reach. | `host`, `reason`. | yes | chat, sbctl |
 | `advice` | A chat consulted the advisor. | `situation` (`plan`, `stuck`, `asked`), `question`, `advice` (markdown), `model`, `ms`. | yes | chat (advisor card), sbctl |
 | `advisor` | The server's default advisor changed. | `model` (`""`: none). | no | app (settings) |
-| `warning` | A notice on a chat: a repository couldn't be updated from its remote when the chat started or began a turn, so it may work from older commits (once per chat until the remote answers again; the main chat has no checkout, so it's a helper's or another chat's); or OpenRouter refused a request for lack of credits (at most once a minute). | `message`. | yes | chat, sbctl |
+| `warning` | A notice on a chat: a repository couldn't be updated from its remote when the chat started or began a turn, so it may work from older commits (once per chat until the remote answers again; the main chat has no checkout, so it's an agent's or another chat's); or OpenRouter refused a request for lack of credits (at most once a minute). | `message`. | yes | chat, sbctl |
 
 <!-- source: internal/core/runtime.go:311-318, internal/core/done.go:146-165, internal/core/done.go:300-310, internal/core/tools.go:626-635, internal/core/skills.go:697-706, internal/core/retention.go:205-247, internal/core/retention.go:333-348, internal/core/base.go:194-213, internal/core/net.go:237-243, internal/core/upstream.go:76-83, runner/main.ts:372-378, runner/main.ts:397-410, runner/main.ts:427-441, clients/desktop/src/chatmodel.cpp:517-522, cmd/sbctl/main.go:769-778 -->

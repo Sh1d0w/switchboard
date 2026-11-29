@@ -50,14 +50,14 @@ A grant:
 ### Grants and the coordinator
 
 The coordinator has no branch, so it can't push. When your message to it carries a grant, it
-**passes your permission on** to the helpers it starts or messages during that turn. Each
-helper still uses it only for its own branch, and its card in the coordinator's chat shows
+**passes your permission on** to the agents it starts or messages during that turn. Each
+agent still uses it only for its own branch, and its card in the coordinator's chat shows
 a chip such as **push allowed** ("Your message allowed this, so it happens without asking,
-on this helper's own branch only"). If an approval is needed for one of those helpers, the
+on this agent's own branch only"). If an approval is needed for one of those agents, the
 card appears in the coordinator's tree and the coordinator gets a short summary of the
 result.
 
-Copies of what you tell a helper directly, relayed to the coordinator, never carry a grant.
+Copies of what you tell an agent directly, relayed to the coordinator, never carry a grant.
 
 <!-- source: internal/core/base.go:37-46 (passOn); internal/core/tools.go (deliver, resolveApproval); internal/core/runtime.go (relayToCoordinator); clients/desktop/src/MessageDelegate.qml:450-456 -->
 
@@ -83,8 +83,8 @@ The agent carries on with other work meanwhile.
 ![An approval card for a push, denied, and later push and PR cards](../assets/transcript-tidy.png)
 
 *Demo data from before the coordinator went lean: here the main chat reads a file and pushes
-its own branch; today a helper does both.*
-<!-- screenshot needed: a helper's push approval card and the Pushed / Opened pull request cards -->
+its own branch; today an agent does both.*
+<!-- screenshot needed: an agent's push approval card and the Pushed / Opened pull request cards -->
 
 From the terminal: `sbctl inbox`, then `sbctl approve <inbox-id>` or `sbctl deny <inbox-id>`.
 
@@ -93,7 +93,7 @@ From the terminal: `sbctl inbox`, then `sbctl approve <inbox-id>` or `sbctl deny
 ```mermaid
 flowchart TD
   a[Agent calls push_branch / open_pull_request] --> lean{Coordinator?}
-  lean -- yes --> refuse[Refused: ask a helper]
+  lean -- yes --> refuse[Refused: ask an agent]
   lean -- no --> own{Own branch and<br/>a live grant?}
   own -- yes --> run[Switchboard pushes / opens the PR]
   own -- no --> stage[Stage the exact commit]
@@ -146,7 +146,7 @@ and under **Needs you**) showing the exact command or file: **Allow** or **Deny*
 - Unanswered requests are denied after **30 minutes**, and when you stop the chat or the
   server restarts.
 - OpenCode sometimes asks twice for one command.
-- A scheduled helper in such a project waits for you at each step.
+- A scheduled agent in such a project waits for you at each step.
 - OpenCode's **formatters and language servers are off** in ask mode: they run programs from
   the repositories (a formatter or language server their `node_modules` or config names)
   after each edit, without asking. The agent can still format by running the command, which
@@ -157,6 +157,6 @@ and under **Needs you**) showing the exact command or file: **Allow** or **Deny*
 ## Other things that need you
 
 **Needs you** also collects agents' **questions** (`ask_user`). Answer them there or in the
-chat. See [Projects, the coordinator and helpers](projects-and-agents.md#questions-for-you).
+chat. See [Projects, the coordinator and agents](projects-and-agents.md#questions-for-you).
 
 ![Needs you: everything waiting for you, across projects](../assets/sidebar-archive-needs-you.png)

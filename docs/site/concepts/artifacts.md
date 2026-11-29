@@ -100,8 +100,8 @@ You can delete up to 1,000 at once from the app.
 | `switchboard_artifact_delete` | Delete for good, up to 100 per call, with a reason. |
 
 **Deleting needs you.** Only a top-level chat (the coordinator or a chat you started) may
-delete artifacts, never a helper; and only in a turn that **your own message** started (or
-that you spoke in), never in one another agent, a helper's report, a schedule or an approval
+delete artifacts, never an agent; and only in a turn that **your own message** started (or
+that you spoke in), never in one another agent, an agent's report, a schedule or an approval
 started, and only when you asked. The coordinator handles cleanups
 itself: if it's clear which you mean it deletes them and says what it deleted; if not, it
 lists them and asks. The chat shows a line with what was deleted and why.

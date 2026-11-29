@@ -209,7 +209,7 @@ When the user opens a chat:
 5. After loading, nothing is marked streaming any more. If the chat isn't `running` or `starting`, any open work row is closed.
 6. If loading fails and rows are already on screen, they stay.
 
-The desktop also fetches `GET /threads/{child}` for each helper of the opened chat that isn't archived and whose todos it doesn't have yet, so helper cards show progress at once.
+The desktop also fetches `GET /threads/{child}` for each agent of the opened chat that isn't archived and whose todos it doesn't have yet, so agent cards show progress at once.
 
 Switching **Show every tool call and thought** reloads the open chat's history in the other view (in full: the debug view isn't cached).
 
@@ -235,15 +235,15 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 
 | Type | Stored | Payload | What the desktop does |
 |---|---|---|---|
-| `run_started` | yes | `mail_ids` | Server sets status `running`. Transcript: closes the open work row. Clears the chat's helper stage. |
+| `run_started` | yes | `mail_ids` | Server sets status `running`. Transcript: closes the open work row. Clears the chat's agent stage. |
 | `run_finished` | yes | `stop_reason`, `usage` | Server sets status `idle`. Transcript: closes the open work row. Clears the activity line. |
-| `assistant_delta` | no | `message_id`, `text` | Appends `text` to the assistant row with that `message_id` (creating it), marked streaming. Clears the activity line and helper stage. |
+| `assistant_delta` | no | `message_id`, `text` | Appends `text` to the assistant row with that `message_id` (creating it), marked streaming. Clears the activity line and agent stage. |
 | `assistant_text` | yes | `message_id`, `text` | Final text of that row; streaming ends. Dropped (and its row removed) if it equals a compaction summary. In another chat: marks it unread. |
 | `reasoning_delta` | no | `message_id`, `text` | Activity: "Thinking". Tidy: the work row shows "Thinking" (the text is never shown). Debug: appends to a reasoning row. |
 | `reasoning` | yes | `message_id`, `text` | Tidy: widens the work row's time span. Debug: final text of the reasoning row. |
-| `tool_progress` | no | `id`, `title`, `kind`, `status`, `input` | Activity and helper stage from `kind` and `title`. Tidy: a step in the work row. Debug: a tool row, status `running`. |
+| `tool_progress` | no | `id`, `title`, `kind`, `status`, `input` | Activity and agent stage from `kind` and `title`. Tidy: a step in the work row. Debug: a tool row, status `running`. |
 | `tool_call` | yes | `id`, `title`, `kind`, `status` (`completed` or `failed`), `input`, `output` | Tidy: a step in the work row. Debug: the tool row's final status and output. |
-| `todo_update` | yes | `items`: `[{content, status, priority}]` (at most 200 items, 500 bytes each) | Replaces the chat's todo list (plan panel, helper card progress). No transcript row. |
+| `todo_update` | yes | `items`: `[{content, status, priority}]` (at most 200 items, 500 bytes each) | Replaces the chat's todo list (plan panel, agent card progress). No transcript row. |
 | `start_hook` | yes | `ok`, `code`, `output` | When `ok` is false: an error row "Start hook failed:" with the output. Otherwise nothing. |
 | `runner` | yes | `state`: `agent_exited`, `resumed` or `fresh_session` | `fresh_session` only: a system line "The agent's session couldn't be restored; it continues from a summary of this chat." Others: no rendering. |
 | `error` | yes | `message` (also sent by the server, below) | An error row with the message. |
@@ -254,7 +254,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 
 | Type | Stored | Payload | What the desktop does |
 |---|---|---|---|
-| `agent_message` | yes | `from`, `to`, `text`, `kind` (`task` on a helper's first message; absent on older ones) | Emitted to both chats. State: if `to` is this chat and it isn't working, its `pending` count goes up. Default (tidy) view: unless `kind` is `task`, no card: it's a step of the current work row (`message` count +1, `steps` +1; stage "Hearing back from a helper" for a report, else "Messaging between agents"), and a `switchboard_send_message` / `switchboard_report` tool call adds no step of its own; the summary says "N message(s) between agents" after fetched pages. Debug view, and a task: a message card "sender → recipient" (by helper title), plus " · report" when `kind` is `report`; markdown body, folded to 4 lines when 400 characters or more, tap to unfold. |
+| `agent_message` | yes | `from`, `to`, `text`, `kind` (`task` on an agent's first message; absent on older ones) | Emitted to both chats. State: if `to` is this chat and it isn't working, its `pending` count goes up. Default (tidy) view: unless `kind` is `task`, no card: it's a step of the current work row (`message` count +1, `steps` +1; stage "Hearing back from an agent" for a report, else "Messaging between agents"), and a `switchboard_send_message` / `switchboard_report` tool call adds no step of its own; the summary says "N message(s) between agents" after fetched pages. Debug view, and a task: a message card "sender → recipient" (by agent title), plus " · report" when `kind` is `report`; markdown body, folded to 4 lines when 400 characters or more, tap to unfold. |
 | `answer` | yes | `id`, `question`, `text` | Reloads the inbox. The question's card shows the answer; with no card, a system line "You answered: …". |
 | `approval` | yes | Push or PR: `id`, `action` (`push_branch`, `open_pull_request`), `repo`, `branch`, `title`, `chat_branch`, `commit`. Ask mode: `id`, `action: "tool"`, `title`, `kind` (`edit`, `execute`), `detail`. Skill: `id`, `action: "skill_save"`, `name`, `description`, `arguments`, `body`, `exists`, `overrides`. Connected tool: `id`, `action: "mcp_call"`, `server_id`, `server_name`, `server` (slug), `tool`, `title`, `args` (an object), `destructive` (a boolean), `automation` (`{id, name, allow_mcp_ask}` or `null`); the inbox item's body has `args` and `destructive` as strings instead | Reloads the inbox. An approval card, a skill approval card for `skill_save`, or a connected tool approval card for `mcp_call` (section 4). |
 | `approval_resolved` | yes | `id`, `approved`, `action`; for `mcp_call` also `outcome` (`done`, `failed`, `stale`, `declined`), `server_name`, `tool` | Reloads the inbox. The card shows Approved/Allowed or Denied; a connected tool call's card shows its outcome (section 4). |
@@ -263,7 +263,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `artifacts_deleted` | yes, unless the user deleted them (then no chat and not stored) | `ids`, `titles`, `count`, `reason`, `by` | Reloads the list; closes the open artifact if it was deleted. Transcript: "Deleted an artifact" or "Deleted N artifacts", plus ": reason"; the titles as detail; their cards stay, marked deleted. |
 | `build` | yes | `status`: `building`, `ready` (`hash`, `image`, `seconds`) or `failed` (`error`) | Reloads the open project (its build status and log). |
 | `build_log` | no | `text`: one line | Appended to the open project's build log (kept to the last 30,000 characters once over 40,000), published at most every 150 ms. |
-| `chat_done` | yes | `chat`, `by` (`user` or an agent's chat id) | Emitted to the chat and to its parent. In the parent: the helper card shows "Done · container and files freed". In the chat itself: "Marked done by you: the container and its files were freed" or "Marked done: …". |
+| `chat_done` | yes | `chat`, `by` (`user` or an agent's chat id) | Emitted to the chat and to its parent. In the parent: the agent card shows "Done · container and files freed". In the chat itself: "Marked done by you: the container and its files were freed" or "Marked done: …". |
 | `chat_stats` | no | `model`, `context`, `limit`, `known`, `output`, `tps`, `ttft_ms`, `compactions` | For the open chat: the context gauge. |
 | `connection` | no | `kind`, `id` (when known) | Reloads Git connections. |
 | `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop (deliberately: the status pill already says "Starting container"). |
@@ -278,19 +278,19 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `mcp_call` | yes | `server` (slug), `server_id`, `server_name`, `tool`, `policy` (`allow`, `ask`, `automation`, `off`), `outcome` (`ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown`, `stale`), `ms`, `approval_id` | Debug: a system line with the plug icon, "Jira · getJiraIssue · 412 ms", plus " · " and the outcome when it isn't `ok` ("the tool reported an error", "refused", "declined", "not run: the tool changed", "no answer in time", "failed"). With `policy` `automation` the line also shows in the tidy view, ending " · ran without asking: this automation may". |
 | `mcp_servers` | no | none | Reloads `GET /mcp/servers` (Settings → Connections → Connected tools, and the names the transcript uses for "Using Jira"); an open project's Connected tools reloads `GET /projects/{id}/mcp` too (a server's Everywhere switch changes what it gets). |
 | `advice` | yes | `situation` (`plan`, `stuck`, `asked`), `question`, `advice`, `model`, `ms` | An advisor card, in both views (never folded into the steps): a sparkles avatar; "Consulted the advisor on its plan" / "…: stuck" / "…, as asked"; the advisor model's label and the seconds it took; the question in italics (two lines folded); the advice as rendered markdown, selectable, folded to about 96 px with **Show all advice** / **Show less** when longer. |
-| `media` | yes | `sha`, `mime`, `name`, `size`, `caption`; a helper's file forwarded to the main chat also has `from` (the helper's chat id), `role`, `title` | A media row: picture, video or file chip, with the caption under it. With `from`: one row per run of consecutive files from that helper (the row must be the last one: live, a streamed step between two files splits them, while a reload, which has no streamed steps, may merge them), headed by the helper's avatar and "Screenshot from TITLE" / "Screenshots from TITLE" (every file a picture) or "File from …" / "Files from …" (TITLE: the helper's current title, else `title`, else `role`); tapping the heading opens the helper's chat. Below it, the files as the attachment grid, aligned left, at most 520 px wide, then each caption (prefixed with the file name when there are several). |
+| `media` | yes | `sha`, `mime`, `name`, `size`, `caption`; an agent's file forwarded to the main chat also has `from` (the agent's chat id), `role`, `title` | A media row: picture, video or file chip, with the caption under it. With `from`: one row per run of consecutive files from that agent (the row must be the last one: live, a streamed step between two files splits them, while a reload, which has no streamed steps, may merge them), headed by the agent's avatar and "Screenshot from TITLE" / "Screenshots from TITLE" (every file a picture) or "File from …" / "Files from …" (TITLE: the agent's current title, else `title`, else `role`); tapping the heading opens the agent's chat. Below it, the files as the attachment grid, aligned left, at most 520 px wide, then each caption (prefixed with the file name when there are several). |
 | `memory_write` | yes | `path`, `reason` (`deleted` for a user's delete), `by` | Refreshes the memory view if it's open and not being edited. In a chat: a system line "Saved to memory: path" with the reason. |
 | `permission` | yes | `request`, `decision: "allow"`, `mode: "auto"` | A record of a tool request allowed automatically. No rendering on desktop (deliberately: nothing happened that needs you). |
 | `project` | yes | the project | Adds or renames it in the list. If it's the open project: refreshes its settings, retries opening its main chat if that had failed. |
 | `project_deleted` | no | `id` | Drops its chats; reloads everything (another project opens). |
 | `project_mcp` | no | `server_id` | Project-level. If that project's settings are open, reloads `GET /projects/{id}/mcp` (its switches, policies, or its own servers changed). |
-| `pr_status` | yes | the request: `thread_id` (the helper's chat), `repo`, `number`, `url`, `title`, `kind`, `branch`, `base`, `state` (`open`, `merged`, `closed`), `draft`, `checks` (`passing`, `failing`, `pending`, `none`, `unknown`), `conflict`, `reviews`, `changes_requested`, `head_sha`, `checked` (Unix ms) | Emitted to the helper's chat and its coordinator's. State: reloads the project's requests (the Pull requests panel), once for a burst. Transcript: updates that request's Git cards in place (section 4, "Pull request cards and the Pull requests panel"); never a row of its own, and nothing when there's no card. |
-| `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists`, `draft`; in the coordinator's chat also `from` (the helper's chat) | A Git card "Opened pull request #N" or "Updated merge request #N" with the repository and title, the request's status chips, and in the coordinator's chat "by" and the helper's title; **Open** goes to `url` (section 4). |
+| `pr_status` | yes | the request: `thread_id` (the agent's chat), `repo`, `number`, `url`, `title`, `kind`, `branch`, `base`, `state` (`open`, `merged`, `closed`), `draft`, `checks` (`passing`, `failing`, `pending`, `none`, `unknown`), `conflict`, `reviews`, `changes_requested`, `head_sha`, `checked` (Unix ms) | Emitted to the agent's chat and its coordinator's. State: reloads the project's requests (the Pull requests panel), once for a burst. Transcript: updates that request's Git cards in place (section 4, "Pull request cards and the Pull requests panel"); never a row of its own, and nothing when there's no card. |
+| `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists`, `draft`; in the coordinator's chat also `from` (the agent's chat) | A Git card "Opened pull request #N" or "Updated merge request #N" with the repository and title, the request's status chips, and in the coordinator's chat "by" and the agent's title; **Open** goes to `url` (section 4). |
 | `pulls` | no | `project` | Project-level: the project's list of requests changed. If it's the open project, reloads `GET /projects/{id}/pulls` (once for a burst). |
 | `pushed` | yes | `repo`, `branch`, `commit`, `url` | A Git card "Pushed branch to repo"; **Open** goes to `url`. |
 | `question` | yes | `id`, `text`, `ask`: `{kind, options, allow_other}` | Reloads the inbox. A question card (section 4). In another chat: marks it unread. |
 | `rate_limited` | yes | `provider`, `retry_after` (seconds) | A warning line "provider is limiting requests; retrying in N s". |
-| `relayed` | yes | `to` | In a helper's chat: "Shared with the chat that started this helper, so it can keep the other helpers in step". |
+| `relayed` | yes | `to` | In an agent's chat: "Shared with the chat that started this agent, so it can keep its other agents in step". |
 | `schedule_ran` | yes | `schedule`, `child` | (Older transcripts.) In the main chat: "Scheduled run started: name"; tap opens the new chat. |
 | `automation_ran` | yes | `automation`, `name`, `child`, `run` | In the main chat: a calendar-clock row "<name> started" + **Open chat**; the name opens the automation. |
 | `automation` | yes | `action`, `automation`, `by`, `reason`, `run`, `notify` | Updates the automations list. `notify: true`: a toast with the name and the run's outcome. In an agent's chat, `paused` shows "Paused <name>" + **Resume** and `deleted` "Deleted <name>" + **Restore** (`POST /automations/restore` with the event's `automation`). All text plain. |
@@ -298,8 +298,8 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `skill_deleted` | yes | `name` | Project-level. Reloads the skill list (picker, Skills tab) if it's the open project. |
 | `skill_saved` | yes | `name`, `description`, `by`, `action` (`created`, `updated`), `overrides` | Reloads the skill list if it's the open project. In the chat that saved it (an agent's approved save): a system line "Skill added: /name" or "Skill updated: /name" with the description. A user's save has no chat. |
 | `status` | yes | `status`: `idle`, `starting`, `running`, `done`, `stopped`, `error` | Updates the chat's status and `updated` (from `ts`). `running` resets `pending` to 0. Any status other than `running`/`starting` ends streaming, closes the work row and clears the activity line. |
-| `subagent_finished` | yes | `child`, `role`, `title` | The helper's card shows "Reported back"; with no card, a line "Helper reported back: title". In another chat: marks it unread. |
-| `subagent_started` | yes | `child`, `role`, `title`, `model`, `task`, `grant`: `{push, pr}` (the user's permission passed on with the task), `price` (may be empty) | A helper card (section 4). |
+| `subagent_finished` | yes | `child`, `role`, `title` | The agent's card shows "Reported back"; with no card, a line "Agent reported back: title". In another chat: marks it unread. |
+| `subagent_started` | yes | `child`, `role`, `title`, `model`, `task`, `grant`: `{push, pr}` (the user's permission passed on with the task), `price` (may be empty) | An agent card (section 4). |
 | `thread` | yes | the chat (`id`, `project_id`, `parent_id`, `kind`, `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`) | Replaces the chat, keeping the local `unread` and `pending`; if the local copy has a newer `updated`, keeps its `status` too. Rebuilds the sidebar. |
 | `thread_deleted` | no | `id` | Drops the chat. If it was open, opens the project's main chat. Reloads the inbox. |
 | `review_changed` | no | any of `comment`, `state`, `deleted`, `discarded`, `reanchored` | If it's the open chat: reload `GET /threads/{id}/review`. |
@@ -358,7 +358,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Open a chat | `GET /threads/{id}` → `{thread, todos, stats}`, `GET /threads/{id}/events?since=` | Section 2 |
 | Send a message | `POST /threads/{id}/messages` `{text, grant: {push, pr}, attachments: [{sha, name, mime, size}]}` | Empty text and no files: 400 "empty message". On failure the desktop toasts "Not sent: …" and gives the text and files back. |
 | Attach files | `POST /threads/{id}/attachments?name=` (raw bytes) → 201 `{sha, name, mime, size}`, `DELETE /threads/{id}/attachments/{sha}` | Below |
-| Stop | `POST /threads/{id}/stop`, `POST /threads/{id}/stop?tree=1` (with its helpers) | |
+| Stop | `POST /threads/{id}/stop`, `POST /threads/{id}/stop?tree=1` (with its agents) | |
 | Switch model | `PATCH /threads/{id}` `{model_id}` → the chat | Unknown model: 400 |
 | Rename a chat (unused by desktop) | `PATCH /threads/{id}` `{title}` | |
 | Archive, restore | `PATCH /threads/{id}` `{archived: true \| false}` | Restoring also clears a done mark |
@@ -382,7 +382,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Project image | `POST /projects/{id}/build`, `?force=1` (Rebuild) → 200 `{status: "ready"}` or 202 `{status: "building"}` | Progress arrives as `build` and `build_log` |
 | Project secrets | `PUT /projects/{id}/secrets/{name}` `{value, scope}` (`chat`, `start`, `build`), `DELETE /projects/{id}/secrets/{name}` | Values never come back: `GET /projects/{id}` lists names |
 | Network presets | `GET /presets` → `{"@name": [hosts]}` | Project settings loads it each time it opens: a chip per preset, sorted by name, its hosts as the tooltip. If the call fails no chips show, and the project's saved `@` entries are kept on save. |
-| A project's chats (desktop: create unused) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop doesn't create top-level chats, but shows the ones made here (by `sbctl chat new`, say) in the sidebar, after the main chat's helpers. |
+| A project's chats (desktop: create unused) | `GET /projects/{id}/threads`, `POST /projects/{id}/threads` `{title, model_id, kind, text, grant}` | The desktop doesn't create top-level chats, but shows the ones made here (by `sbctl chat new`, say) in the sidebar, after the main chat's agents. |
 | Automations | `GET /automations?project=`, `GET`/`POST /automations`, `PATCH /automations/{id}` (`if_rev`, `resolves`, `allow_mcp_ask`), `DELETE /automations/{id}`, `POST /automations/{id}/run`, `GET /automations/{id}/runs`, `POST /automations/preview`, `POST /automations/restore` | See [AUTO-001…010](features.md#auto-automations). The schedules routes remain as aliases. The editor shows **May use 'Ask' tools without asking** when `GET /projects/{id}/mcp` has a server with `enabled` and `network` isn't `none` (or the switch is already on). |
 | Connected tools: servers | `GET /mcp/catalog`, `GET`/`POST /mcp/servers` (`scope`, `global_on`), `PATCH /mcp/servers/{id}` (`global_on`, …), `DELETE /mcp/servers/{id}`, `POST /mcp/servers/{id}/disconnect`, `POST /mcp/servers/{id}/refresh-tools` | Settings → Connections → Connected tools: the servers with `project_id` empty, each with its **Everywhere** switch (`global_on`); then **Projects' own tools**, the others grouped by `project_id`, read only, each group linking to that project's settings. See [MCP-001…004, MCP-014, MCP-015](features.md#mcp-connected-tools). Never shows a key: `has_key` only. |
 | Connected tools: sign-in | `POST /mcp/servers/{id}/auth` `{callback_url}` → `{url, state, callback_url, scopes, issuer}`, `POST /mcp/auth/complete` `{state, code, iss?, error?}` or `{redirect}`, `DELETE /mcp/auth/{state}` | Section 4, "Connected tool sign-in". |
@@ -431,7 +431,7 @@ The desktop uploads with a 10 min timeout and reports progress from the upload's
 | Pictures (`png`, `jpeg`, `gif`, `webp`, `bmp`) in a user message | A grid above the bubble: one picture keeps its shape (300 px wide at most, 90 to 340 px tall); 2 or 4 pictures in 2 columns of 160 px; otherwise 3 columns of 124 px. Tap opens the full picture in a lightbox. |
 | Pictures in a `media` event | Any `image/*` type, SVG included: inline, up to 640 px wide (rasters decoded at 1600 px), tap for the lightbox. |
 | Video in a `media` event | A 16:9 box with a play button; nothing is fetched until the user taps it (section 1). |
-| A helper's files in the main chat (`media` with `from`) | The user-message grid (pictures `png`, `jpeg`, `gif`, `webp`, `bmp`; tap for the lightbox) and file chips for everything else, SVG and video included: in the main chat they open as files. The helper's own chat shows the same files inline, as above. |
+| An agent's files in the main chat (`media` with `from`) | The user-message grid (pictures `png`, `jpeg`, `gif`, `webp`, `bmp`; tap for the lightbox) and file chips for everything else, SVG and video included: in the main chat they open as files. The agent's own chat shows the same files inline, as above. |
 | Any other file (and SVG in a user message) | A file chip (type badge, name, size). Tap: download once to the cache and open it if inert, else save it and show its folder with "Saved as NAME". |
 
 The download cache is `<cache dir>/attachments` (owner-only permissions). Files are named `<sha>-<name>` with the name reduced to `A-Z a-z 0-9 . _ -` and its last 80 characters. A file used again is touched; files neither modified nor read for 14 days are deleted at start-up.
@@ -457,10 +457,10 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 | Title starts with `switchboard_` then | Stage |
 |---|---|
-| `spawn_agent` | Starting a helper |
-| `wait_for_messages` | Waiting for helpers |
-| `send_message` | Messaging a helper |
-| `team_status` | Checking on helpers |
+| `spawn_agent` | Starting an agent |
+| `wait_for_messages` | Waiting for agents |
+| `send_message` | Messaging an agent |
+| `team_status` | Checking on agents |
 | `report` | Reporting back |
 | `ask_user` | Asking you |
 | `attach` | Attaching a file |
@@ -488,7 +488,7 @@ The transcript has two views. The default, tidy, folds the agent's steps; **Sett
 
 Under the transcript, while the chat works and the last row isn't an open work row, a footer shows three bouncing dots and the **activity**: the stage of the open chat's latest `tool_progress`, "Thinking" on `reasoning_delta`, cleared by `assistant_delta`, `run_finished` or a status other than `running`; "Working" when empty.
 
-A known difference: a tool call that adds a row of its own (the helper card of `spawn_agent`) shows its step before that row live, but after it when replayed, because progress isn't stored.
+A known difference: a tool call that adds a row of its own (the agent card of `spawn_agent`) shows its step before that row live, but after it when replayed, because progress isn't stored.
 
 <!-- source: clients/desktop/src/MessageDelegate.qml:275-397; clients/desktop/src/ChatPane.qml:256-260; clients/desktop/src/WorkingIndicator.qml:1-55; clients/desktop/src/backend.cpp:1580-1588; clients/desktop/src/chatmodel.cpp:113-127 -->
 
@@ -504,29 +504,29 @@ A known difference: a tool call that adds a row of its own (the helper card of `
 |---|---|
 | User | Right-aligned bubble (82% of the column at most), selectable text, files above it |
 | Assistant | Markdown (rules in section 1), links through the link rules |
-| Agent message | Tinted card, "from → to" header by helper title |
+| Agent message | Tinted card, "from → to" header by agent title |
 | System line | Centred, small, muted: an icon by meta (`spawn` plus, `done` check in green, `memory` pencil, `handoff` arrows, `answer` return arrow, `warning` triangle in yellow, `delete` trash, `relay` split), otherwise a dot; " — detail" after the title; tappable when it names a chat |
 | Error | Red-tinted box with the message |
-| Git | Card with the push icon (a pushed branch) or the request's state icon, the title, the repository and PR title or the URL, **Open** when there's a URL; a request's card also shows its status chips and, in the coordinator's chat, "by" the helper (below) |
+| Git | Card with the push icon (a pushed branch) or the request's state icon, the title, the repository and PR title or the URL, **Open** when there's a URL; a request's card also shows its status chips and, in the coordinator's chat, "by" the agent (below) |
 | Artifact | Card: kind icon, title, "kind · version N · new / updated / deleted"; tap opens it; dimmed when deleted |
 
 <!-- source: clients/desktop/src/MessageDelegate.qml:43-99, 569-646, 788-828, 948-1008 -->
 
-### Helper cards
+### Agent cards
 
-A `subagent_started` event adds a card keyed by the helper's chat id: title (or role), the task on one line (400 characters at most), and meta `thread`, `role`, `model`, `price`, and `grant` (`push`, `PR` or `push, PR`, only when one was passed on).
+A `subagent_started` event adds a card keyed by the agent's chat id: title (or role), the task on one line (400 characters at most), and meta `thread`, `role`, `model`, `price`, and `grant` (`push`, `PR` or `push, PR`, only when one was passed on).
 
 What the card shows, from `Backend::helper(id)`:
 
 | Field | Source |
 |---|---|
-| `state` | The helper's sidebar state (below), so "needs you" counts its inbox items |
-| `title` | The helper chat's current title |
+| `state` | The agent's sidebar state (below), so "needs you" counts its inbox items |
+| `title` | The agent chat's current title |
 | `done`, `total` | Its todo list: `completed` and `cancelled` items are done |
 | `current` | The first `in_progress` item |
 | `stage`, `subject` | Only while working: from its latest `tool_progress` (or "Thinking" on `reasoning_delta`), cleared by `assistant_delta`, `run_started`, `run_finished` and `status` |
 
-Layout: a bot avatar, the title, "Helper · role · model label · $in/$out/M" (the price, muted, when `price` isn't empty: "$4/$20 per M tokens" shown as "$4/$20/M"), a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this helper's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the helper's chat.
+Layout: a bot avatar, the title, "Agent · role · model label · $in/$out/M" (the price, muted, when `price` isn't empty: "$4/$20 per M tokens" shown as "$4/$20/M"), a yellow chip "push allowed", "PR allowed" or "push, PR allowed" when `subagent_started` carried a grant (tooltip: "Your message allowed this, so it happens without asking (on this agent's own branch only)"), its state on the right; the task (2 lines); when it has todos, a progress bar (green at 100%) and "done / total › current" or "All steps done"; while working, a spinner with "stage  subject"; when its status is `reported` or `done` and it isn't working, "Reported back" or "Done · container and files freed" in green. The border is red when it needs you, accent while working. On hover: **Mark done** (when not working and not done) and **Open**. Tapping the card opens the agent's chat.
 
 Card status changes: `subagent_finished` → `reported`; `chat_done` for that chat → `done`.
 
@@ -536,22 +536,22 @@ Todos come from `todo_update` events for any chat, and from `GET /threads/{child
 
 ### The plan panel and the team plan
 
-The plan floats at the top right of the transcript. It shows the open chat's own todo list. **When the chat has no todos, its helpers stand in as the plan** (the "team plan"); this applies to any chat, and in practice to a coordinator that delegates instead of keeping a list.
+The plan floats at the top right of the transcript. It shows the open chat's own todo list. **When the chat has no todos, its agents stand in as the plan** (the "team plan"); this applies to any chat, and in practice to a coordinator that delegates instead of keeping a list.
 
-Team plan items (`Backend::teamPlan`): the helper cards after the last user message (scan back from the end until a user row), oldest first. For each:
+Team plan items (`Backend::teamPlan`): the agent cards after the last user message (scan back from the end until a user row), oldest first. For each:
 
-| Helper | Item status |
+| Agent | Item status |
 |---|---|
 | Card `reported` or `done` | `completed` |
 | Else state `error` or `stopped` | `cancelled` |
 | Else state `idle` (waiting, not reported back) | `pending` |
 | Else | `in_progress` |
 
-The item's text is the helper's title, or its role.
+The item's text is the agent's title, or its role.
 
 Panel rules:
 
-- Hidden (fades out) when there are no items. Header "Plan", or "Helpers" for the team plan.
+- Hidden (fades out) when there are no items. Header "Plan", or "Agents" for the team plan.
 - Done = `completed` + `cancelled`. Current = the first `in_progress`. A ring and a bar show done / total (green when all done); "N of M done" or "All N done".
 - Collapsed it's a pill: ring, "done / total", and the current item (220 px at most) or "All done".
 - **Roomy** when the space beside the 760 px text column is at least 334 px: the panel sits beside the text (300 px wide) and its open/collapsed state is remembered (`ui/todoPanel/open`, default open). Not roomy: it starts as the pill and opens floating over the transcript; that isn't remembered, and it closes when the window becomes roomy again.
@@ -583,7 +583,7 @@ Panel rules:
 | `stopped` | small square | muted | stopped |
 | `error` | circle with an x | red | error |
 
-**The header's status pill** shows the open chat's agent state, as the sidebar does (so "needs you" wins over working): "Starting container" (status `starting`), what it's doing now (the activity line, or "Working"), "Needs you" (red, a circle with "!"), "Queued" (yellow), "Idle", "Done" (green), "Stopped", "Error" (red). It follows the chat, the chat list (for `pending`) and the inbox. Queued shows a clock, as in the sidebar. The header's title is the project name for the main chat, the role for a helper, and the chat's title for another top-level chat; every chat but the main one has the project name and a chevron before it, which opens the main chat. Next to the pill: the branch in monospace; for the main chat, which has no checkout, "plans and delegates · base sb/main" instead (the server keeps an old `branch` on it for its hand-over, which isn't shown), "on MACHINE" when the chat runs on a pool machine, and the context gauge.
+**The header's status pill** shows the open chat's agent state, as the sidebar does (so "needs you" wins over working): "Starting container" (status `starting`), what it's doing now (the activity line, or "Working"), "Needs you" (red, a circle with "!"), "Queued" (yellow), "Idle", "Done" (green), "Stopped", "Error" (red). It follows the chat, the chat list (for `pending`) and the inbox. Queued shows a clock, as in the sidebar. The header's title is the project name for the main chat, the role for an agent, and the chat's title for another top-level chat; every chat but the main one has the project name and a chevron before it, which opens the main chat. Next to the pill: the branch in monospace; for the main chat, which has no checkout, "plans and delegates · base sb/main" instead (the server keeps an old `branch` on it for its hand-over, which isn't shown), "on MACHINE" when the chat runs on a pool machine, and the context gauge.
 
 <!-- source: clients/desktop/src/backend.cpp:687-698, 1474-1493; clients/desktop/src/AgentState.qml:1-50; clients/desktop/src/StatusPill.qml; clients/desktop/src/StatusLamp.qml:1-48; clients/desktop/src/ChatPane.qml:88-100 -->
 
@@ -592,7 +592,7 @@ Panel rules:
 - A **project row** for each project; it is also the project's **main chat**: the earliest-created top-level `orchestrator` of the project. It shows a monogram, the name (bold when current or unread), then a red "needs" badge with the count, or an accent "working" badge with the count, or, with neither, the main chat's glyph. Counts: working = the main chat (if working) plus the active rows working; needs = inbox items of the main chat and the active rows. Tap: the current project opens its main chat, another project opens (and finds its main chat).
 - A chevron collapses the project. Collapsed projects are remembered (`sidebar/collapsed`); the open project is always expanded.
 - Under it, **active agents**: the main chat's descendants, oldest first, indented 14 px per level below the first. A row shows its glyph, title (or role; bold when unread) and state word.
-- Then the project's **other top-level chats** (made through the API, such as `sbctl chat new`), oldest first, each followed by its own helpers one level in. Their own rows (not their helpers') have a muted title, unless selected: they're outside the main chat's team. They count towards the project row's badges and count, and archive like any other chat.
+- Then the project's **other top-level chats** (made through the API, such as `sbctl chat new`), oldest first, each followed by its own agents one level in. Their own rows (not their agents') have a muted title, unless selected: they're outside the main chat's team. They count towards the project row's badges and count, and archive like any other chat.
 - An agent is **archived** when it or an ancestor is archived, **unless it is working or needs you**: then it shows with the active ones.
 - Then **"Archived · N"** (collapsed by default, not remembered). Open, it shows a search field ("Search archived", matching title and role, case-insensitive) and up to 50 matches, newest first by creation.
 - **Unread**: `assistant_text`, `question` or `subagent_finished` in a chat that isn't open marks it unread (bold). Opening it clears that. Unread is kept only in memory.
@@ -680,13 +680,13 @@ Behaviour to copy:
 
 ### Mark done
 
-Marking a helper done archives it with its helpers and frees their containers and files. Its transcript, artifacts and committed branch stay.
+Marking an agent done archives it with its agents and frees their containers and files. Its transcript, artifacts and committed branch stay.
 
-- Offered in the chat header for a helper (it has a `parent_id`) that isn't working and has no `done_by`, and on a helper card on hover. The project's main chat can't be marked done (400).
+- Offered in the chat header for an agent (it has a `parent_id`) that isn't working and has no `done_by`, and on an agent card on hover. The project's main chat can't be marked done (400).
 - The first click sends `POST /threads/{id}/done` with **no confirmation**.
 - 200 `{"done": [...], "later": [...]}`: done now, or once a turn ends. The apps then receive `thread` (with `done_by`, `disk: "freed"`), `status: done` and `chat_done`.
-- 409 with `uncommitted` (`[{chat, repo, files}]`, files as git status lines, unpublished commits or stashes): a yellow banner "TITLE has work that isn't committed. Marking it done deletes its workspace, so this would be lost:", one line per entry ("helper title · " when it's another chat's, then "repo:  files"), "Ask the helper to commit it, or discard it.", **Keep it** (closes the banner) and **Discard and mark done** (asks "Discard for good?", then `POST /threads/{id}/done?discard=1`). Like every two-step confirm button in the app, it ignores a second click within 500 ms.
-- 409 without `uncommitted` (a helper still working, finishing a turn, or its workspace can't be checked): the banner shows the error with **Dismiss**.
+- 409 with `uncommitted` (`[{chat, repo, files}]`, files as git status lines, unpublished commits or stashes): a yellow banner "TITLE has work that isn't committed. Marking it done deletes its workspace, so this would be lost:", one line per entry ("agent title · " when it's another chat's, then "repo:  files"), "Ask the agent to commit it, or discard it.", **Keep it** (closes the banner) and **Discard and mark done** (asks "Discard for good?", then `POST /threads/{id}/done?discard=1`). Like every two-step confirm button in the app, it ignores a second click within 500 ms.
+- 409 without `uncommitted` (an agent still working, finishing a turn, or its workspace can't be checked): the banner shows the error with **Dismiss**.
 - The banner is cleared when another chat opens.
 - `done_by` is `user` or the id of the agent's chat that marked it; the chat's own line says "Marked done by you…" only for `user`.
 
@@ -697,10 +697,10 @@ Marking a helper done archives it with its helpers and frees their containers an
 On hover, an agent row shows its actions over its right end:
 
 - **Archive** / **Restore from archive** (hidden while it works or needs you): `PATCH /threads/{id}` `{archived}`. Errors are toasted.
-- **Delete chat**: the first click arms it (the row tints red, the trash becomes a red pill); a second click within 3 s deletes (`DELETE /threads/{id}`, toast "Chat deleted"). A second click within 500 ms of the first (a double click) is ignored. The main chat is the project row and has no delete; another coordinator's row (`kind` `orchestrator`) has none either, since the server refuses to delete one (it goes with its project). The pill says what goes: "Delete?", "Delete with 1 helper?", "Delete with N helpers?", or, when it may hold unsaved work, "Delete, unsaved work too?", "Delete both, unsaved work too?", "Delete all N, unsaved work too?" (N = helpers + 1). Its tooltip: "Deletes this chat (and its helpers): transcripts, branches, workspaces and the attachments only they used." plus a warning about unsaved work.
-- **Helpers** counts all descendants. **Unsaved** is `disk == "kept"`, or a `machine_id` is set and `disk` isn't `freed`.
+- **Delete chat**: the first click arms it (the row tints red, the trash becomes a red pill); a second click within 3 s deletes (`DELETE /threads/{id}`, toast "Chat deleted"). A second click within 500 ms of the first (a double click) is ignored. The main chat is the project row and has no delete; another coordinator's row (`kind` `orchestrator`) has none either, since the server refuses to delete one (it goes with its project). The pill says what goes: "Delete?", "Delete with 1 agent?", "Delete with N agents?", or, when it may hold unsaved work, "Delete, unsaved work too?", "Delete both, unsaved work too?", "Delete all N, unsaved work too?" (N = agents + 1). Its tooltip: "Deletes this chat (and its agents): transcripts, branches, workspaces and the attachments only they used." plus a warning about unsaved work.
+- The agent count includes all descendants. **Unsaved** is `disk == "kept"`, or a `machine_id` is set and `disk` isn't `freed`.
 
-**Delete archived…** (trash icon on the "Archived · N" row): a dialog with **All archived chats (N)**, **Archived more than 7 / 30 / 90 days ago** (90 days is preselected: the least it can take), the explanation (helpers, branches, transcripts, workspaces and their own attachments go; pushed branches, PRs and memory stay; working chats are left alone), and **Delete** that must be clicked twice. It sends `POST /projects/{id}/archive/delete` `{"older_than_days": 0 | 7 | 30 | 90}` and toasts "No archived chats to delete", "Deleting 1 archived chat" or "Deleting N archived chats", plus " · 1 kept: reason" or " · N kept (working, or not archived)" from `skipped`. Chats that change before their turn come are checked again; those not deleted after all arrive in `archive_deleted` (see the event table).
+**Delete archived…** (trash icon on the "Archived · N" row): a dialog with **All archived chats (N)**, **Archived more than 7 / 30 / 90 days ago** (90 days is preselected: the least it can take), the explanation (agents, branches, transcripts, workspaces and their own attachments go; pushed branches, PRs and memory stay; working chats are left alone), and **Delete** that must be clicked twice. It sends `POST /projects/{id}/archive/delete` `{"older_than_days": 0 | 7 | 30 | 90}` and toasts "No archived chats to delete", "Deleting 1 archived chat" or "Deleting N archived chats", plus " · 1 kept: reason" or " · N kept (working, or not archived)" from `skipped`. Chats that change before their turn come are checked again; those not deleted after all arrive in `archive_deleted` (see the event table).
 
 **Automatic clean-up** (Settings → Chat → **Delete archived chats after**): Never, 7, 14, 30, 90 days, or Custom (a field for 1 to 365 days, saved with Enter or **Set**) → `PUT /settings/retention` `{days}` (0 is never). After saving: a toast "Archived chats stay until you delete them" or "Archived chats are deleted after N days"; on an error the selector goes back to what's saved. A chat holding unsaved work, or work that isn't in the project base or upstream yet, is never deleted.
 
@@ -828,18 +828,18 @@ The summary also arrives as the agent's answer text; it must not show twice. On 
 ### Composer and chat pane
 
 - **Enter** sends, **Shift+Enter** adds a line.
-- Placeholder: "Add to the conversation — delivered after the current step" while working, "Message this helper" in a helper, else "What should we work on?".
+- Placeholder: "Add to the conversation — delivered after the current step" while working, "Message this agent" in an agent, else "What should we work on?".
 - The send button turns into a red **stop** (whole tree) while the agent works and the composer is empty.
-- **Stop** in the header: a helper stops itself (`stop`), the main chat stops with its helpers (`stop?tree=1`).
+- **Stop** in the header: an agent stops itself (`stop`), the main chat stops with its agents (`stop?tree=1`).
 - An empty main chat offers four suggestions that fill the composer: "Explain how this codebase is organised", "Find and fix failing tests", "Plan a new feature as a plan artifact", "Review recent changes for bugs".
 - The transcript sticks to the bottom while the user is within 40 px of it, and stays put when they scroll up; a **Latest** pill jumps back. Opening a chat jumps to the end.
-- A helper's header shows "project › role" (tap opens the main chat); the main chat's header has project settings.
+- An agent's header shows "project › role" (tap opens the main chat); the main chat's header has project settings.
 
 <!-- source: clients/desktop/src/ChatPane.qml:45-158, 225-352, 415-447, 518-523; clients/desktop/src/SendButton.qml:1-47 -->
 
 ### Pull request cards and the Pull requests panel
 
-A helper's request shows in two places, from the same data: its cards in the chat (from `pull_request` and `pr_status` events) and the side panel's **Pull requests** tab (from `GET /projects/{id}/pulls`).
+An agent's request shows in two places, from the same data: its cards in the chat (from `pull_request` and `pr_status` events) and the side panel's **Pull requests** tab (from `GET /projects/{id}/pulls`).
 
 **The card's key.** A `pull_request` card is keyed by whose request it is, its repository and its number: whose is `from` when the event has it (the coordinator's chat), else the chat the event is in (the event's `thread_id`). A repeated `pull_request` for the same request (`exists`: new commits) adds an "Updated … #N" card that starts from the status the earlier one showed.
 
@@ -851,20 +851,20 @@ A helper's request shows in two places, from the same data: its cards in the cha
 |---|---|---|
 | State | always | filled: **Draft** (draft and open; neutral text colour, draft icon), **Open** (green, pull-request icon), **Merged** (magenta, merge icon), **Closed** (red, closed icon) |
 | Checks | open, and watched (a `pr_status` arrived, or `checked` > 0) | passing: "Checks passing", green check; failing: "Checks failing", red x; pending: "Checks running", yellow loader; none: "No checks", muted dashed circle; unknown: "Checks unknown", muted question mark, with the tooltip "Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions (GitHub → Settings → Developer settings → GitHub Apps → Permissions & events)." (a merge request: "Switchboard can't read this request's pipeline.") |
-| Conflicts | open and `conflict` | red, warning triangle; tooltip "The branch conflicts with <base>: the helper is asked to merge it in." (the request's `base`, or "its target") |
+| Conflicts | open and `conflict` | red, warning triangle; tooltip "The branch conflicts with <base>: the agent is asked to merge it in." (the request's `base`, or "its target") |
 | Changes requested | open and `changes_requested` | yellow |
 | Reviews | `reviews` > 0 | muted, "1 review" / "N reviews"; tooltip "Reviews and review comments so far" |
 | Checked | panel rows only, open | a clock and "checked just now" / "checked N min ago" / "checked N h ago" / "checked" and the date; "not checked yet" while `checked` is 0 |
 
 Before the watcher's first look a request's `checks` is `unknown` by default: that's why checks show only once it's watched. On a light background (the theme's background lightness above 0.5) chip text is drawn a shade darker than its tint.
 
-**The card.** Its icon tile and border take the state's colour (a push card stays green). The title, then (in the coordinator's chat) "by" and the helper's title (its role when it has none, "a helper" when unknown), muted; tapping it opens the helper's chat. Under it, "repo · PR title"; then the chips. Tapping the card opens `url`.
+**The card.** Its icon tile and border take the state's colour (a push card stays green). The title, then (in the coordinator's chat) "by" and the agent's title (its role when it has none, "an agent" when unknown), muted; tapping it opens the agent's chat. Under it, "repo · PR title"; then the chips. Tapping the card opens `url`.
 
 **The panel.** Side panel → **Pull requests** (Ctrl+Shift+P; the tab reads "PRs" when the panel is under 500 px wide, followed by the number of open requests).
 - **Scope.** **This chat** (the default) shows the requests of the open chat's tree: every chat whose top-level ancestor (by `parent_id`) is the open chat's. **Project** shows them all. A summary line counts them: "N open · N merged · N closed". A reload button calls the list again.
-- **Groups.** One per helper chat (the request's `thread_id`), titled with that chat's title (its role when untitled; "A helper" when unknown) and a bot icon; "this chat" after it when it's the open chat. Order: the open chat's own group, then the rest of its tree, then the others, each in the list's order (newest request first). In **Project**, the first group outside the tree has "Elsewhere in the project" above it. Tapping a group's title opens that chat.
-- **Rows.** A card per group, a row per request: the state's icon tile; the title (or "Untitled request"); "repo #N · branch → base"; the chips; a chat button ("Open the helper's chat") on the right, shown when the app knows that chat (it and the group title's tap are off otherwise). Tapping the row opens `url` in the browser.
-- **Empty.** No requests: a pull-request icon, "No pull requests yet", "Helpers open a draft when their work is ready, and Switchboard follows it until it's merged." Requests, but none in this chat's tree: "None from this chat yet", "This chat's helpers haven't opened a request. Others in the project have." and **Show the project's N requests** (switches to Project).
+- **Groups.** One per agent chat (the request's `thread_id`), titled with that chat's title (its role when untitled; "An agent" when unknown) and a bot icon; "this chat" after it when it's the open chat. Order: the open chat's own group, then the rest of its tree, then the others, each in the list's order (newest request first). In **Project**, the first group outside the tree has "Elsewhere in the project" above it. Tapping a group's title opens that chat.
+- **Rows.** A card per group, a row per request: the state's icon tile; the title (or "Untitled request"); "repo #N · branch → base"; the chips; a chat button ("Open the agent's chat") on the right, shown when the app knows that chat (it and the group title's tap are off otherwise). Tapping the row opens `url` in the browser.
+- **Empty.** No requests: a pull-request icon, "No pull requests yet", "Agents open a draft when their work is ready, and Switchboard follows it until it's merged." Requests, but none in this chat's tree: "None from this chat yet", "This chat's agents haven't opened a request. Others in the project have." and **Show the project's N requests** (switches to Project).
 - **Header button.** In the chat header, before the side-panel button, once the project has a request: a pull-request icon (highlighted while the tab shows) with a badge counting the open requests, red when one of them has conflicts, failing checks or changes requested, accent otherwise; none open: no badge. Tooltip "Pull requests: N open (Ctrl+Shift+P)". It opens the tab (or closes the panel when the tab already shows).
 
 <!-- source: clients/desktop/src/chatmodel.cpp (pull_request, pr_status), clients/desktop/src/PrStatusChips.qml, clients/desktop/src/PullsPanel.qml, clients/desktop/src/MessageDelegate.qml (gitC), clients/desktop/src/ChatPane.qml (pullsButton), clients/desktop/src/backend.cpp (loadPulls, rootChat, chatTitle) -->
@@ -910,7 +910,7 @@ A project has **skills**: named instructions an agent loads when a task matches 
 - Empty states: "This project has no skills yet. Add them in the Skills panel (Ctrl+Shift+K)." or "No skill "/word": sent like this, it's an ordinary message."
 - While the message starts with a known `/name` followed by a space and the list is closed, a pill above the composer says "Runs the skill /name · description".
 
-**Starting a message with a skill** (the Skills tab's **Use in the chat**, or **Ask the agent** for the bootstrap script in project settings): the text `/name ` is put before what the user had already written (a `/word` already at the start gives way), with the cursor at the end. **Ask the agent** sends it to the project's main chat, opening it first if a helper (or nothing) is open. Nothing is added while a send waits for uploads.
+**Starting a message with a skill** (the Skills tab's **Use in the chat**, or **Ask the agent** for the bootstrap script in project settings): the text `/name ` is put before what the user had already written (a `/word` already at the start gives way), with the cursor at the end. **Ask the agent** sends it to the project's main chat, opening it first if an agent (or nothing) is open. Nothing is added while a send waits for uploads.
 
 **Skill approval card.** An agent can save a skill only with the user's approval: an `approval` with `action: "skill_save"`. The card says "The agent wants to add a skill", "…to change a skill" or "…to replace a built-in skill", then shows the name chip, the description, "Arguments: …", and the instructions in monospace, folded to 168 px with **Read all** / **Fold** when longer. While pending: **Save skill** (`approve`), enabled only once all of the instructions have been shown (opened with **Read all** at least once, or short enough to fit), and **Decline** (`deny`); the hint reads "Read it all first (Read all): agents follow skills like your own instructions." until then. Resolved: "Saved", "Declined" or "Answered". In **Needs you**, the same card replaces the plain approval text and buttons. After an approved save the chat shows "Skill added: /name" or "Skill updated: /name".
 
@@ -939,7 +939,7 @@ These are part of the desktop app, not of the contract:
 
 - Setting up a server or a pool machine over SSH (`HostSetup`, `SetupProgress.qml`), and starting a local server with `systemctl`.
 - Uploading the server binaries it carries (**Update server**).
-- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with helpers, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K/P changes/artifacts/memory/skills/pull requests, Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
+- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with agents, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K/P changes/artifacts/memory/skills/pull requests, Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
 
 <!-- source: clients/desktop/src/hostsetup.h:9-64; clients/desktop/src/Welcome.qml:131-157, 221-239; clients/desktop/src/Main.qml:61-95; clients/desktop/src/HelpOverlay.qml:32-40 -->
 

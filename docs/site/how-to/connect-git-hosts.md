@@ -26,7 +26,7 @@ asking only for:
 |---|---|
 | **Contents** · read & write | Clone the repositories you allow, and push agents' branches when you say so |
 | **Pull requests** · read & write | Open pull requests for finished work, and follow them |
-| **Checks** · read | See whether a pull request's checks pass ([Helpers' pull requests](../concepts/pull-requests.md)) |
+| **Checks** · read | See whether a pull request's checks pass ([Agents' pull requests](../concepts/pull-requests.md)) |
 | **Commit statuses** · read | The same, for CI that reports statuses |
 | **Metadata** · read | List those repositories |
 

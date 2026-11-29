@@ -8,9 +8,12 @@ tags: [reference, glossary]
 # Glossary
 
 - **Accept**: The coordinator's `switchboard_accept(chat)`: fast-forward the project base `sb/main` to
-  the commits a helper's report was made at. See [Branches](concepts/branches-and-base.md).
+  the commits an agent's report was made at. See [Branches](concepts/branches-and-base.md).
 
 - **ACP**: Agent Client Protocol, how the runner drives OpenCode inside the container.
+
+- **Agent**: A chat another agent started with `switchboard_spawn_agent` (API kind `sub`), with its own
+  container and branch.
 
 - **Approval**: A card asking you to allow one action: a push or pull request of an exact commit, a
   command or edit (ask mode), an agent saving a skill or proposing an automation, or a call to
@@ -47,7 +50,7 @@ tags: [reference, glossary]
 
 - **Compaction**: The agent summarising its conversation as it nears the model's context limit.
 
-- **Done (mark done)**: Saying a job is finished: the chat and its finished helpers are archived and their disk is
+- **Done (mark done)**: Saying a job is finished: the chat and its finished agents are archived and their disk is
   freed at once.
 
 - **Egress proxy**: The HTTP(S) proxy (`egress.sock`) through which a container reaches the internet,
@@ -61,10 +64,7 @@ tags: [reference, glossary]
 
 - **Hand-off brief**: The recent conversation given to an agent when its chat switches model or machine.
 
-- **Helper**: A chat another agent started with `switchboard_spawn_agent` (API kind `sub`), with its own
-  container and branch.
-
-- **Integrator**: A helper that merges other helpers' branches, runs the tests, and (with permission) pushes
+- **Integrator**: An agent that merges other agents' branches, runs the tests, and (with permission) pushes
   or opens the PR.
 
 - **Lean**: How the coordinator runs: the plain base image, no repositories, no checkout, no start
@@ -92,14 +92,14 @@ tags: [reference, glossary]
 
 - **Plain chat**: A chat you start yourself (API kind `chat`) that works in its own checkout.
 
-- **Project base (`sb/main`)**: The branch in each mirror holding the work accepted so far; the coordinator's helpers
+- **Project base (`sb/main`)**: The branch in each mirror holding the work accepted so far; the coordinator's agents
   start from it.
 
 - **Publish**: The runner pushing a chat's committed branch to the mirror after every turn.
 
-- **Relay**: A copy of what you tell a helper, sent to the coordinator (never with a grant).
+- **Relay**: A copy of what you tell an agent, sent to the coordinator (never with a grant).
 
-- **Report**: A helper's final `switchboard_report` to its parent.
+- **Report**: An agent's final `switchboard_report` to its parent.
 
 - **Retention**: The setting that deletes archived chats after a number of days (off by default).
 
