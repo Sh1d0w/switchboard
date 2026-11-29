@@ -1655,6 +1655,39 @@ private slots:
         QCOMPARE(label(), QString("Error"));
     }
 
+    // A chat that waits to run (messages queued, not yet taken) shows in the list as queued,
+    // even when it had finished or was archived: it's about to work again.
+    void queuedChatListed() {
+        QmlHarness h(300, 360);
+        Backend &b = h.backend;
+        auto chat = [&](const char *id, const char *parent, const char *title, const char *status, int pending, bool archived) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"role", "implementer"}, {"title", title}, {"status", status}, {"pending", pending},
+                                               {"archived", archived}, {"created", qint64(id[1])}, {"branch", ""}});
+        };
+        chat("m0", "", "Demo", "running", 0, false);
+        chat("h1", "m0", "Fix login", "running", 0, false);
+        chat("h2", "m0", "Add audit log", "idle", 1, false);
+        chat("h3", "m0", "Retry uploads", "done", 2, true); // archived, then given more work
+        chat("h4", "m0", "Old work", "done", 0, true);
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        b.m_projectId = "pj";
+        b.m_collapsed.remove("pj");
+        b.rebuildTree();
+        QHash<QString, QString> state;
+        for (const auto &v : b.m_threadModel.rows()) {
+            const QVariantMap r = v.toMap();
+            if (r.value("rowType") == "agent")
+                state.insert(r.value("threadId").toString(), r.value("agentState").toString());
+        }
+        QCOMPARE(state.value("h2"), QString("queued"));
+        QCOMPARE(state.value("h3"), QString("queued")); // listed, not left in the archive
+        QVERIFY(!state.contains("h4"));
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        QTRY_VERIFY(h.texts().contains("Retry uploads"));
+        h.shot("sidebar-queued");
+    }
+
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
     // helper and another top-level chat; the pane tells the main chat from the others.
     void sidebarAndChatPaneLoad() {
