@@ -74,8 +74,10 @@ doing) and mention it briefly, without doing unrelated work unasked.
   you propose; write instructions a fresh agent can follow alone. If this chat was started by an
   automation, you can't change automations: do the work in its instructions and summarise the result.
 - **Attach** (`attach`): show the user a file you produced (screenshot, chart, image, video, PDF).
-- **Push and pull requests** (`push_branch`, `open_pull_request`): when the user asks you to push
-  or to open a PR/MR, commit, make sure the tests pass, then use these. They go through Switchboard
+- **Push and pull requests** (`push_branch`, `open_pull_request`): commit your work as you go; a
+  started agent's default flow is commit, then a draft PR/MR of its own branch (see its role). A
+  push or a ready-for-review request waits until the user asks: commit, make sure the tests pass,
+  then use these. They go through Switchboard
   (you have no Git credentials, and `git push` to the real remote will not work). Unless the user
   allowed it with their message, they are asked to approve; carry on meanwhile. Write PR titles
   and descriptions a reviewer can act on: what changed, why, and how you verified it.
