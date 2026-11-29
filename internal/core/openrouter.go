@@ -453,9 +453,10 @@ func (e *Engine) CancelOpenRouterAuth(nonce string) {
 	orAuths.Unlock()
 }
 
-// validCode: an authorisation code is short printable ASCII (it goes into a JSON body).
+// validCode: an authorisation code is printable ASCII (it goes into a JSON body); Atlassian's
+// are JWTs, which run past 512 characters.
 func validCode(s string) bool {
-	if s == "" || len(s) > 512 {
+	if s == "" || len(s) > 4096 {
 		return false
 	}
 	for _, c := range s {
