@@ -28,13 +28,13 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 		}
 	}
 	if len(team) == 0 {
-		return "You have no helpers.", nil
+		return "You have no agents.", nil
 	}
 	var b strings.Builder
 	for _, h := range team {
 		fmt.Fprintf(&b, "## %s (%s): %s, for %s", h.ID, firstNonEmpty(h.Role, h.Kind), h.Status, since(h.Updated))
 		if h.ParentID != t.ID {
-			fmt.Fprintf(&b, " (helper of %s)", h.ParentID)
+			fmt.Fprintf(&b, " (started by %s)", h.ParentID)
 		}
 		b.WriteString("\n")
 		if h.Title != "" {
@@ -65,7 +65,7 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("To tell a helper something, or ask it, use switchboard_send_message: it reaches it after its current step, even mid-task.")
+	b.WriteString("To tell an agent something, or ask it, use switchboard_send_message: it reaches it after its current step, even mid-task.")
 	return b.String(), nil
 }
 

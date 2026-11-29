@@ -1061,7 +1061,7 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
 	if files > 0 {
-		body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that helper)", files))
+		body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that agent)", files))
 	}
 	e.relayMail(t, "relay", body)
 }

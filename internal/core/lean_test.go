@@ -100,8 +100,8 @@ func TestOrchestratorIsLean(t *testing.T) {
 	if !exists(filepath.Join(e.memoryDir(p.ID), "MEMORY.md")) {
 		t.Error("the orchestrator's memory isn't ready")
 	}
-	if out, err := e.gitAction(context.Background(), orch, "open_pull_request", map[string]string{"title": "x"}); err == nil || !strings.Contains(err.Error(), "helper") {
-		t.Errorf("an orchestrator's push or PR must point to a helper, got %q %v", out, err)
+	if out, err := e.gitAction(context.Background(), orch, "open_pull_request", map[string]string{"title": "x"}); err == nil || !strings.Contains(err.Error(), "Ask an agent") {
+		t.Errorf("an orchestrator's push or PR must point to an agent, got %q %v", out, err)
 	}
 	if ch, err := e.Changes(context.Background(), orch.ID); err != nil || len(ch) != 0 {
 		t.Errorf("changes of a chat without a checkout: %v %v", ch, err)

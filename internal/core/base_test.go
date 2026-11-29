@@ -73,7 +73,7 @@ func TestAcceptResults(t *testing.T) {
 	_ = e.st.CreateThread(chat)
 	for _, x := range []*store.Thread{sub, chat} {
 		reported(e, x, map[string]string{"app": tip})
-		if _, err := e.Accept(ctx, lead, x.ID, ""); err == nil || !strings.Contains(err.Error(), "isn't one of your helpers") {
+		if _, err := e.Accept(ctx, lead, x.ID, ""); err == nil || !strings.Contains(err.Error(), "isn't one of your agents") {
 			t.Errorf("accepting %s's work: %v", x.Kind, err)
 		}
 	}

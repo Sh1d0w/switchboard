@@ -352,7 +352,7 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
 		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
-			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your helper %s (that helper has it too):\n%s",
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s (that agent has it too):\n%s",
 				e.agentLabel(m.FromThread), m.Body))
 		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
@@ -398,7 +398,7 @@ func capTodos(items []todoItem) []todoItem {
 
 // taskReminder follows a helper's task: the user follows a helper's progress through its todos.
 const taskReminder = "[Switchboard] This is your task. Before anything else, write your todo list with your todo tool " +
-	"(todowrite): the user follows your progress only there, and a helper without one looks stuck. " +
+	"(todowrite): the user follows your progress only there, and an agent without one looks stuck." +
 	"Work through it, keeping exactly one item in_progress and marking each completed the moment it's done. " +
 	"Finish with switchboard_report, which is refused while items are still pending or in_progress: " +
 	"mark finished items completed and dropped ones cancelled first."
@@ -418,7 +418,7 @@ func (e *Engine) agentLabel(threadID string) string {
 		return threadID
 	}
 	if t.Role != "" {
-		return t.ID + " (" + t.Role + ")"
+		return t.ID + roleTag(t.Role)
 	}
 	return t.ID + " (" + t.Kind + ")"
 }

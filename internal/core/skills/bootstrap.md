@@ -14,7 +14,7 @@ user added after `/bootstrap` come first.
 ## 0. Who does the work
 
 If you are the project's orchestrator (its lead), or `/work` has no repositories: don't
-analyse anything yourself. Start one helper with `switchboard_spawn_agent` (role `bootstrap`)
+analyse anything yourself. Start one agent with `switchboard_spawn_agent` (role `bootstrap`)
 with this task: "Load the `bootstrap` skill with `switchboard_skill` and follow it: write this
 project's bootstrap script. Report the whole script, unshortened, with your notes." Add the
 user's notes. When it reports, give the user its script and notes exactly as reported (never
@@ -216,5 +216,5 @@ Your reply:
 4. What you verified and what you couldn't, honestly ("package names checked, not installed").
 
 Also save the script as an artifact (`switchboard_artifact_create`, kind `code`, title
-"Bootstrap script") and mention it. A helper reports all of this, script in full, with
+"Bootstrap script") and mention it. An agent reports all of this, script in full, with
 `switchboard_report`.

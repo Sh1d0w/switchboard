@@ -44,7 +44,7 @@ func TestHelperRoleIsOneShortPlainLine(t *testing.T) {
 	if got, _ := e.st.Thread(old.ID); got.Role != "x-y-z-" {
 		t.Errorf("an old row's role reads %q", got.Role)
 	}
-	if child, err := e.spawn(th, "\n\n", "x", "", store.Grant{}); err != nil || child.Role != "helper" {
+	if child, err := e.spawn(th, "\n\n", "x", "", store.Grant{}); err != nil || child.Role != "agent" {
 		t.Errorf("a role of nothing: %q %v", child.Role, err)
 	}
 }

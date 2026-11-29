@@ -173,7 +173,7 @@ var errNotAskedToDelete = errors.New("deleting artifacts needs the user's reques
 
 func (e *Engine) toolArtifactDelete(t *store.Thread, a map[string]any) (string, error) {
 	if t.Kind == "sub" { // (not in a helper's tools either)
-		return "", fmt.Errorf("helpers can't delete artifacts; tell the agent that started you which ones could go")
+		return "", fmt.Errorf("an agent started by another chat can't delete artifacts; tell the agent that started you which ones could go")
 	}
 	if !e.st.Grant(t.ID).User {
 		return "", errNotAskedToDelete

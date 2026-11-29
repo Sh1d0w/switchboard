@@ -36,7 +36,7 @@ import (
 // the chat is archived or brought back, and when its container starts.
 
 // ErrMainChat: the project's orchestrator stays.
-var ErrMainChat = errors.New("the project's main chat can't be marked done: it runs the project (mark its helpers done instead)")
+var ErrMainChat = errors.New("the project's main chat can't be marked done: it runs the project (mark its agents done instead)")
 
 // DoneRefusal is why a chat can't be marked done now; Uncommitted lists unsaved work.
 type DoneRefusal struct {
@@ -388,11 +388,11 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 	if chat != "" && chat != t.ID {
 		c, err := e.st.Thread(chat)
 		if err != nil || !e.isDescendant(c, t.ID) {
-			return "", fmt.Errorf("you can mark only yourself or your own helpers (and theirs) done; %q isn't one of them", cut(chat, 40))
+			return "", fmt.Errorf("you can mark only yourself or the agents you started (and theirs) done; %q isn't one of them", cut(chat, 40))
 		}
 		target = c
 	} else if t.Kind != "sub" {
-		return "", fmt.Errorf("only a helper can mark itself done; give the id of one of your helpers as chat")
+		return "", fmt.Errorf("only an agent another chat started can mark itself done; give the id of one of the agents you started as chat")
 	}
 	res, err := e.MarkDone(ctx, target.ID, t.ID, false)
 	if err != nil {

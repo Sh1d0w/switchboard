@@ -279,7 +279,7 @@ func (e *Engine) pinReport(t *store.Thread) {
 func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit string) (string, error) {
 	h, err := e.st.Thread(chatID)
 	if err != nil || h.ParentID != lead.ID || h.Kind != "sub" {
-		return "", fmt.Errorf("%q isn't one of your helpers", chatID)
+		return "", fmt.Errorf("%q isn't one of your agents", chatID)
 	}
 	if commit != "" && !commitIDRe.MatchString(commit) {
 		return "", fmt.Errorf("commit must be a commit id")
@@ -339,8 +339,8 @@ func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit 
 	}
 	switch {
 	case !found && len(viaPR) > 0 && len(viaPR) == len(ProjectRepos(p)):
-		return "", fmt.Errorf("work in %s lands through pull requests: there's nothing to accept. Its helper's request is merged by the user, "+
-			"and new helpers start from the default branch's latest commit", strings.Join(viaPR, ", "))
+		return "", fmt.Errorf("work in %s lands through pull requests: there's nothing to accept. Its agent's request is merged by the user, "+
+			"and new agents start from the default branch's latest commit", strings.Join(viaPR, ", "))
 	case !found && commit != "":
 		return "", fmt.Errorf("commit %s isn't in any of the project's repositories", commit)
 	case !found && published:
@@ -350,7 +350,7 @@ func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit 
 	case len(notIn) > 0:
 		return "", fmt.Errorf("commit %s isn't on %s's branch (%s) in %s", commit, h.ID, h.Branch, strings.Join(notIn, ", "))
 	case len(notFF) > 0:
-		return "", fmt.Errorf("%s's work doesn't contain the current base (%s) in %s, so accepting it would drop accepted work. Have an integrator helper (it starts from %s) merge %s, verify, and accept the integrator instead",
+		return "", fmt.Errorf("%s's work doesn't contain the current base (%s) in %s, so accepting it would drop accepted work. Have an integrator agent (it starts from %s) merge %s, verify, and accept the integrator instead",
 			h.ID, mainBranch, strings.Join(notFF, ", "), mainBranch, h.Branch)
 	case len(moves) == 0:
 		return fmt.Sprintf("Nothing to accept: the base (%s) already has %s's work.", mainBranch, h.ID), nil
@@ -373,7 +373,7 @@ func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit 
 		_ = e.st.SetSetting(baseKey(p, m.repo), m.sha)
 		repos = append(repos, m.repo)
 	}
-	return fmt.Sprintf("Accepted %s's work: it's now the project's base (%s) in %s. New helpers start from it.", h.ID, mainBranch, strings.Join(repos, ", ")), nil
+	return fmt.Sprintf("Accepted %s's work: it's now the project's base (%s) in %s. New agents start from it.", h.ID, mainBranch, strings.Join(repos, ", ")), nil
 }
 
 // goLean runs once, when an orchestrator first starts lean. One from before had a branch with
@@ -417,12 +417,12 @@ func (e *Engine) goLean(ctx context.Context, t *store.Thread, p *store.Project) 
 	if failed || len(based)+len(kept) == 0 { // (the note comes once, with the hand-over done)
 		return
 	}
-	note := "[Switchboard] This chat no longer has a checkout or a branch of its own: you coordinate, and helpers do all the code work, integration included."
+	note := "[Switchboard] This chat no longer has a checkout or a branch of its own: you coordinate, and agents do all the code work, integration included."
 	if len(based) > 0 {
-		note += fmt.Sprintf(" Your earlier committed work (branch `%s`) is now the project's base, `%s`, in %s: new helpers start from it.", t.Branch, mainBranch, strings.Join(based, ", "))
+		note += fmt.Sprintf(" Your earlier committed work (branch `%s`) is now the project's base, `%s`, in %s: new agents start from it.", t.Branch, mainBranch, strings.Join(based, ", "))
 	}
 	if len(kept) > 0 {
-		note += fmt.Sprintf(" In %s your earlier work stays on branch `%s` (it would need a merge to become the base): name that branch in a helper's task to build on it, or have an integrator merge it and accept the result.", strings.Join(kept, ", "), t.Branch)
+		note += fmt.Sprintf(" In %s your earlier work stays on branch `%s` (it would need a merge to become the base): name that branch in an agent's task to build on it, or have an integrator merge it and accept the result.", strings.Join(kept, ", "), t.Branch)
 	}
 	_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: note})
 }

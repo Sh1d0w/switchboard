@@ -391,7 +391,7 @@ func (e *Engine) helperModelsSection(own string) string {
 		return strings.ToLower(list[i].label()) < strings.ToLower(list[j].label())
 	})
 	var b strings.Builder
-	b.WriteString("\n\n## Models you can give helpers\n\nA helper runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works).\n\n")
+	b.WriteString("\n\n## Models you can give agents\n\nAn agent runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works).\n\n")
 	for i, c := range list {
 		if i == maxHelperModels {
 			fmt.Fprintf(&b, "- …and %d more: pass a name or id; if it fits several models or none, the error lists them\n", len(list)-i)

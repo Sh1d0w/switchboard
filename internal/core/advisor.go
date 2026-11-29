@@ -275,7 +275,7 @@ func (e *Engine) advisorBrief(t *store.Thread, situation, question, plan, extra,
 	}
 	who := "a plain chat working with the user directly"
 	if t.Kind == "sub" {
-		who = "a helper agent (" + firstNonEmpty(t.Role, "helper") + ") started by a coordinating agent for one task"
+		who = "an agent" + roleTag(t.Role) + " started by a coordinating agent for one task"
 	}
 	project := t.ProjectID
 	if p, err := e.st.Project(t.ProjectID); err == nil {

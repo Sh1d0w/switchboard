@@ -132,7 +132,7 @@ func (e *Engine) DeleteArchived(plan *ArchiveDeletion) {
 			left = append(left, SkippedDelete{id, skipped})
 		default:
 			n += len(deleted)
-			log.Printf("deleted archived chat %s (with %d helpers)", id, len(deleted)-1)
+			log.Printf("deleted archived chat %s (with %d agents)", id, len(deleted)-1)
 		}
 	}
 	e.Emit(plan.projectID, "", "archive_deleted", map[string]any{"deleted": n, "skipped": left}, true)
@@ -225,7 +225,7 @@ func (e *Engine) applyRetention() {
 		for _, id := range deleted {
 			gone[id] = true
 		}
-		log.Printf("retention: deleted chat %s %q (archived over %d days) with %d helpers", t.ID, t.Title, days, len(deleted)-1)
+		log.Printf("retention: deleted chat %s %q (archived over %d days) with %d agents", t.ID, t.Title, days, len(deleted)-1)
 	}
 }
 

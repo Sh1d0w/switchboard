@@ -232,7 +232,7 @@ func (e *Engine) untrackPull(t *store.Thread, pr *store.PullRequest, why string)
 	}
 	e.emitPullStatus(t, pr)
 	if t.ParentID != "" {
-		msg := fmt.Sprintf("[Switchboard] Switchboard stopped following the request #%d of your helper %s (%s): %s. %s", pr.Number, e.agentLabel(t.ID), pr.Repo, why, pr.URL)
+		msg := fmt.Sprintf("[Switchboard] Switchboard stopped following the request #%d of your agent %s (%s): %s. %s", pr.Number, e.agentLabel(t.ID), pr.Repo, why, pr.URL)
 		if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: msg}); err == nil {
 			e.wake(t.ParentID)
 		}
@@ -393,7 +393,7 @@ func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.Pull
 		word = "pull request"
 	}
 	if t.ParentID != "" {
-		msg := fmt.Sprintf("[Switchboard] The %s #%d of your helper %s (%s) was merged: %s", word, pr.Number, e.agentLabel(t.ID), pr.Repo, pr.URL)
+		msg := fmt.Sprintf("[Switchboard] The %s #%d of your agent %s (%s) was merged: %s", word, pr.Number, e.agentLabel(t.ID), pr.Repo, pr.URL)
 		if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: msg}); err != nil {
 			return false
 		}
