@@ -14,6 +14,7 @@ ColumnLayout {
     function loadRetention() {
         backend.request("GET", "/settings/retention", null, (e, r) => {
             if (e) { pane.err = e; return }
+            pane.err = ""
             pane.retention = r.days || 0
             showRetention()
         })
@@ -41,8 +42,8 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Show every tool call and thought")
-                description: qsTr("For debugging agents. Off, each run of steps is one live line, then a short summary.")
-                hint: qsTr("Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; helpers appear as cards with their progress.")
+                description: qsTr("For debugging agents: every step, thought and message between agents. Off, each run is one live line, then a short summary.")
+                hint: qsTr("Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; messages between agents count as steps there, and helpers appear as cards with their progress.")
                 controlWidth: 60
                 MiniSwitch {
                     checked: backend.showDetails

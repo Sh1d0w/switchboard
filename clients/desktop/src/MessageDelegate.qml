@@ -433,6 +433,7 @@ Item {
                 if (m.execute) parts.push(n(m.execute, qsTr("ran %1 command"), qsTr("ran %1 commands")))
                 if (m.edit) parts.push(n(m.edit, qsTr("edited %1 file"), qsTr("edited %1 files")))
                 if (m.fetch) parts.push(n(m.fetch, qsTr("fetched %1 page"), qsTr("fetched %1 pages")))
+                if (m.message) parts.push(n(m.message, qsTr("%1 message between agents"), qsTr("%1 messages between agents")))
                 if (m.other) parts.push(parts.length ? n(m.other, qsTr("%1 more step"), qsTr("%1 more steps")) : n(m.other, qsTr("%1 step"), qsTr("%1 steps")))
                 const timed = (m.start || 0) > 0 && (m.end || 0) - m.start >= 1000
                 if (!parts.length)

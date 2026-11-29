@@ -310,6 +310,7 @@ signals:
     void activityChanged();
     void showDetailsChanged();
     void historyLoadingChanged();
+    void advisorChanged(const QString &model); // the server's default advisor (Settings → Models)
     void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);

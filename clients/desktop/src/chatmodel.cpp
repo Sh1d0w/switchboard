@@ -355,6 +355,20 @@ void ChatModel::closeWork(bool live) {
 }
 
 bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, bool live) {
+    if (type == "agent_message") { // a message between agents: counted, and the newest step while it's last
+        const int row = openWorkRow(ts, live);
+        Item &w = m_items[row];
+        w.meta["message"] = w.meta.value("message").toInt() + 1;
+        w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+        if (w.status != "done") {
+            w.meta["stage"] = p.value("kind").toString() == "report" ? tr("Hearing back from a helper") : tr("Messaging between agents");
+            w.meta["subject"] = QString();
+            w.meta["thinking"] = false;
+        }
+        stamp(w, ts);
+        update(row, live);
+        return true;
+    }
     if (type == "tool_progress" || type == "tool_call") {
         const QString id = p.value("id").toString(), kind = p.value("kind").toString(), title = p.value("title").toString();
         int row = find("tool", id);
@@ -365,9 +379,14 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
                 w.aliases << "tool:" + id;
                 m_index.insert("tool:" + id, row);
             }
-            const QString cat = category(kind);
-            w.meta[cat] = w.meta.value(cat).toInt() + 1;
-            w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+            // (sending a message or a report is counted by its agent_message, once)
+            const bool messaging = switchboardTool(kind, title) &&
+                (title.startsWith(QLatin1String("switchboard_send_message")) || title.startsWith(QLatin1String("switchboard_report")));
+            if (!messaging) {
+                const QString cat = category(kind);
+                w.meta[cat] = w.meta.value(cat).toInt() + 1;
+                w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+            }
         }
         Item &w = m_items[row];
         if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
@@ -420,6 +439,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
 
     if (m_tidy && (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning"))
         // a live run is timed by this computer's clock alone, so the server's can't skew it
+        return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
+    if (m_tidy && type == "agent_message" && text("kind") != "task")
+        // the agents' back-and-forth is a step of the run, not a card (the debug view shows each);
+        // a helper's task stays a card in its own chat: what it was asked
         return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
     if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
         const bool open = m_tailWorking;

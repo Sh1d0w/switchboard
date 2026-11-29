@@ -1973,6 +1973,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "advisor") { // another app changed the server's default advisor
+        emit advisorChanged(p.value("model").toString());
+        return;
+    }
     if (type == "mcp_servers") { // (global, like machines)
         loadMcpServers();
         return;
