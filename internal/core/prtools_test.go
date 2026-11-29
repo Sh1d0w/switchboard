@@ -12,8 +12,9 @@ import (
 )
 
 func TestUpdatePRAndUploadGitHub(t *testing.T) {
-	var patched, put map[string]any
-	var createdRef bool
+	var patched map[string]any
+	var uploadQuery, uploadAuth string
+	var uploaded []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		b, _ := io.ReadAll(r.Body)
@@ -21,28 +22,20 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 		case r.Method == "PATCH" && r.URL.Path == "/repos/me/app/pulls/7":
 			_ = json.Unmarshal(b, &patched)
 			_, _ = w.Write([]byte(`{"html_url":"https://github.com/me/app/pull/7"}`))
-		case r.Method == "GET" && r.URL.Path == "/repos/me/app/git/ref/heads/switchboard-assets":
-			w.WriteHeader(404)
-			_, _ = w.Write([]byte(`{"message":"Not Found"}`))
 		case r.Method == "GET" && r.URL.Path == "/repos/me/app":
-			_, _ = w.Write([]byte(`{"default_branch":"main"}`))
-		case r.Method == "GET" && r.URL.Path == "/repos/me/app/git/ref/heads/main":
-			_, _ = w.Write([]byte(`{"object":{"sha":"abc"}}`))
-		case r.Method == "POST" && r.URL.Path == "/repos/me/app/git/refs":
-			createdRef = true
-			w.WriteHeader(422) // raced with another agent: fine
-			_, _ = w.Write([]byte(`{"message":"Reference already exists"}`))
-		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/repos/me/app/contents/pr-assets/"):
-			_ = json.Unmarshal(b, &put)
-			_, _ = w.Write([]byte(`{}`))
+			_, _ = w.Write([]byte(`{"id":4242}`))
+		case r.Method == "POST" && r.URL.Path == "/user-attachments/assets":
+			uploadQuery, uploadAuth, uploaded = r.URL.RawQuery, r.Header.Get("Authorization"), b
+			w.WriteHeader(201)
+			_, _ = w.Write([]byte(`{"url":"https://github.com/user-attachments/assets/abc-123"}`))
 		default:
 			w.WriteHeader(404)
 		}
 	}))
 	defer srv.Close()
-	old := githubAPI
-	githubAPI = srv.URL
-	defer func() { githubAPI = old }()
+	oldAPI, oldUp := githubAPI, githubUploads
+	githubAPI, githubUploads = srv.URL, srv.URL
+	defer func() { githubAPI, githubUploads = oldAPI, oldUp }()
 	ctx := context.Background()
 	h := ghHeaders("tok", "token")
 
@@ -59,14 +52,16 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 		t.Fatalf("imageUpload: %v %q", err, name)
 	}
 	out, err = githubUploadImage(ctx, "me", "app", h, name, data)
-	if err != nil || !createdRef {
+	if err != nil || !strings.Contains(out, "![") || !strings.Contains(out, "(https://github.com/user-attachments/assets/abc-123)") {
 		t.Fatalf("upload: %v %q", err, out)
 	}
-	if !strings.Contains(out, "![") || !strings.Contains(out, "https://github.com/me/app/blob/switchboard-assets/pr-assets/"+name+"?raw=true") {
-		t.Fatalf("markdown: %q", out)
+	if string(uploaded) != "PNG" || uploadAuth == "" || !strings.Contains(uploadQuery, "repository_id=4242") || !strings.Contains(uploadQuery, "content_type=image%2Fpng") {
+		t.Fatalf("upload request: %q %q %q", uploadQuery, uploadAuth, uploaded)
 	}
-	if put["branch"] != "switchboard-assets" || put["content"] != base64.StdEncoding.EncodeToString([]byte("PNG")) || !strings.Contains(put["message"].(string), "[skip ci]") {
-		t.Fatalf("put: %v", put)
+	// refused (an app token, say): a clear error, nothing else tried
+	githubUploads = srv.URL + "/nope"
+	if _, err := githubUploadImage(ctx, "me", "app", h, name, data); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("refusal: %v", err)
 	}
 }
 
