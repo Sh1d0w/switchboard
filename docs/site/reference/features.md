@@ -687,7 +687,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MACH-001 · Machine list
 
-- **Behaviour:** Each machine with online state, labels, load (N of capacity chats), Runs chats switch, Edit, Remove.
+- **Behaviour:** Each machine with online state, labels, load (N of capacity chats, with a bar), its live usage, an edit (pencil) button and the Runs chats switch, in columns that line up from row to row.
 - **Acceptance:** online state and load update while the screen is open.
 - **API / events / tools:** API: `GET /machines`; events: `machines`.
 - **Desktop:** Settings → Machines.
