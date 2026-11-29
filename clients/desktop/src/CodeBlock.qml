@@ -20,9 +20,9 @@ Rectangle {
     property string stateKey: ""
 
     readonly property int fold: 20 // lines shown folded
-    readonly property bool long: lines > fold
+    readonly property bool tall: lines > fold
     readonly property bool growing: live && !closed
-    readonly property bool folded: long && !expanded
+    readonly property bool folded: tall && !expanded
     // a block still streaming is highlighted on every update: not cached
     readonly property string html: (markdown.revision, markdown.highlight(code, lang, folded ? fold : 0, !growing))
     // where the streaming caret goes, in block coordinates: after the last character, or
@@ -49,7 +49,7 @@ Rectangle {
     onWrapChanged: save()
     Component.onCompleted: restore()
 
-    implicitHeight: header.height + view.height + (long ? footer.height : 0)
+    implicitHeight: header.height + view.height + (tall ? footer.height : 0)
     radius: 8
     color: Ui.sidebar
     border.color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.4)
@@ -199,7 +199,7 @@ Rectangle {
 
     Item {
         id: footer
-        visible: block.long
+        visible: block.tall
         y: view.y + view.height
         width: parent.width
         height: 32

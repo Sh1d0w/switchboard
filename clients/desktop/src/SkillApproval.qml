@@ -12,7 +12,7 @@ Rectangle {
     property bool expanded: false
     property bool seenAll: false // opened once: all of the instructions were shown
     onExpandedChanged: if (expanded) seenAll = true
-    readonly property bool read: !bodyBox.long || seenAll
+    readonly property bool read: !bodyBox.tall || seenAll
     readonly property string verb: meta.exists ? qsTr("The agent wants to change a skill")
                                   : meta.overrides ? qsTr("The agent wants to replace a built-in skill")
                                   : qsTr("The agent wants to add a skill")
@@ -64,8 +64,8 @@ Rectangle {
             Layout.fillWidth: true
             id: bodyBox
             readonly property real full: bodyText.implicitHeight + 20
-            readonly property bool long: full > 168
-            implicitHeight: card.expanded || !long ? full : 168
+            readonly property bool tall: full > 168
+            implicitHeight: card.expanded || !tall ? full : 168
             radius: Math.max(Ui.smallRadius, 8)
             color: Ui.sidebar
             border.color: Ui.line
@@ -86,7 +86,7 @@ Rectangle {
                 font.pixelSize: Ui.fontSmall + 1
             }
             Rectangle { // fade into the fold
-                visible: parent.long && !card.expanded
+                visible: parent.tall && !card.expanded
                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                 anchors.margins: 1
                 height: 56
@@ -96,7 +96,7 @@ Rectangle {
                 }
             }
             Rectangle {
-                visible: parent.long
+                visible: parent.tall
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8

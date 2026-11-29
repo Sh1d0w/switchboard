@@ -34,6 +34,17 @@ QtObject {
 
     readonly property int fast: 120
     readonly property int normal: 200
+    // Qt 6.9+ draws shadows with RectangularShadow; older Qt (agents' Debian 13 containers
+    // have 6.8) gets SoftShadow's MultiEffect version. Asked once, without an error on screen.
+    readonly property bool rectangularShadow: {
+        try {
+            const probe = Qt.createQmlObject("import QtQuick.Effects\nRectangularShadow {}", this, "probe")
+            probe.destroy()
+            return true
+        } catch (e) {
+            return false
+        }
+    }
     readonly property int slow: 320
 
     function fileSize(bytes) {

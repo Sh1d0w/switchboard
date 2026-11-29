@@ -113,7 +113,7 @@ Rectangle {
                         readonly property var raw: card.args[modelData]
                         readonly property string value: typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)
                         readonly property int lines: value.split("\n").length
-                        readonly property bool long: lines > 3 || value.length > 240
+                        readonly property bool tall: lines > 3 || value.length > 240
                         property bool open: false
                         Layout.fillWidth: true
                         spacing: 12
@@ -131,13 +131,13 @@ Rectangle {
                             Text {
                                 width: parent.width
                                 textFormat: Text.PlainText // the agent's words, never rich text
-                                text: argRow.open || !argRow.long ? argRow.value : argRow.value.split("\n").slice(0, 2).join("\n").slice(0, 200) + "…"
+                                text: argRow.open || !argRow.tall ? argRow.value : argRow.value.split("\n").slice(0, 2).join("\n").slice(0, 200) + "…"
                                 color: Ui.text; font.pixelSize: Ui.fontSmall + 1
                                 font.family: typeof argRow.raw === "string" ? Qt.application.font.family : Ui.mono
                                 wrapMode: Text.Wrap
                             }
                             Text {
-                                visible: argRow.long
+                                visible: argRow.tall
                                 textFormat: Text.PlainText
                                 text: argRow.open ? qsTr("Show less") : qsTr("%n lines, Show all", "", argRow.lines)
                                 color: Ui.link; font.pixelSize: Ui.fontSmall

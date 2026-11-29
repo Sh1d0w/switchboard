@@ -181,9 +181,9 @@ Rectangle {
             Layout.fillWidth: true
             readonly property real textHeight: taskText.implicitHeight + 20
             readonly property real folded: 8 * 18 + 20
-            readonly property bool long: textHeight > folded
-            readonly property real full: textHeight + (long ? 36 : 0) // (room for the Fold pill)
-            implicitHeight: card.expanded || !long ? full : folded
+            readonly property bool tall: textHeight > folded
+            readonly property real full: textHeight + (tall ? 36 : 0) // (room for the Fold pill)
+            implicitHeight: card.expanded || !tall ? full : folded
             radius: Math.max(Ui.smallRadius, 8)
             color: Ui.sidebar
             border.color: Ui.line
@@ -203,7 +203,7 @@ Rectangle {
                 font.pixelSize: Ui.fontSmall + 1
             }
             Rectangle {
-                visible: box.long && !card.expanded
+                visible: box.tall && !card.expanded
                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
                 anchors.margins: 1
                 height: 50
@@ -213,7 +213,7 @@ Rectangle {
                 }
             }
             Rectangle {
-                visible: box.long
+                visible: box.tall
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 8

@@ -443,12 +443,11 @@ Rectangle {
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
             }
             // A real soft shadow, drawn behind the card (no offscreen layer).
-            RectangularShadow {
+            SoftShadow {
                 anchors.fill: card
                 radius: card.radius
-                offset.y: 6
+                offsetY: 6
                 blur: input.activeFocus ? 28 : 18
-                spread: 0
                 color: Qt.rgba(0, 0, 0, input.activeFocus ? 0.5 : 0.35)
                 Behavior on blur { NumberAnimation { duration: Ui.normal } }
             }

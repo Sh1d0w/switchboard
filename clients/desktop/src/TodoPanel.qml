@@ -92,10 +92,10 @@ Item {
         }
     }
 
-    RectangularShadow {
+    SoftShadow {
         anchors.fill: panel.expanded ? card : pill
         radius: panel.expanded ? card.radius : pill.radius
-        offset.y: 8
+        offsetY: 8
         blur: panel.roomy ? 22 : 30
         color: Qt.rgba(0, 0, 0, panel.roomy ? 0.28 : 0.45)
     }
