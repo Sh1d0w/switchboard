@@ -53,6 +53,7 @@ type threadRT struct {
 
 	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
 	advisor  advisorState // this turn's consultations and reminders (advisor.go)
+	spoke    bool         // the agent wrote to the user in this turn (spawn_agent reminds a coordinator that hasn't)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
