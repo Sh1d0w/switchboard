@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // guided setup that explains each step and advances by itself as the connection appears.
 ColumnLayout {
     id: git
-    spacing: 14
+    spacing: 18
 
     property string provider: "github"
     readonly property var github: backend.connections.find(c => c.kind === "github")
@@ -36,31 +36,16 @@ ColumnLayout {
     }
 
     // ---- intro + trust note ----
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Connect a Git host to pick repositories for your projects from a list. Switchboard clones them on this computer and hands each chat its own copy.")
-        color: Ui.text
-        font.pixelSize: Ui.fontBody
-        wrapMode: Text.Wrap
-        lineHeight: 1.15
-    }
-    Rectangle {
-        Layout.fillWidth: true
-        implicitHeight: trust.implicitHeight + 18
-        radius: Math.max(Ui.radius, 10)
-        color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.08)
-        border.color: Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.3)
+    SettingsSection {
+        description: qsTr("Connect a Git host to pick repositories for your projects from a list. Switchboard clones them on this computer and hands each chat its own copy.")
         RowLayout {
-            id: trust
-            x: 12; y: 9
-            width: parent.width - 24
-            spacing: 10
-            Icon { Layout.alignment: Qt.AlignVCenter; name: "shield-check"; size: 16; color: Ui.ok }
+            Layout.fillWidth: true
+            spacing: 8
+            Icon { name: "shield-check"; size: 14; color: Ui.ok; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Credentials stay on this computer. Agents never see them: their containers get only the repository files, and their branches are pushed by Switchboard.")
+                text: qsTr("Credentials stay on this computer. Agents never see them: their containers get only the repository files, and Switchboard pushes their branches.")
                 color: Ui.text
                 font.pixelSize: Ui.fontSmall + 1
                 wrapMode: Text.Wrap
@@ -74,44 +59,33 @@ ColumnLayout {
         spacing: 10
         Repeater {
             model: [
-                { key: "github", name: "GitHub", badge: "GH", tint: "#24292f",
+                { key: "github", name: "GitHub", icon: "git-pull-request",
                   status: git.github ? (git.github.ready ? qsTr("Connected · %1").arg(git.github.account) : qsTr("Finish setup")) : qsTr("Not connected") },
-                { key: "gitlab", name: "GitLab", badge: "GL", tint: "#fc6d26",
+                { key: "gitlab", name: "GitLab", icon: "git-merge",
                   status: git.gitlabs.length ? qsTr("Connected · %1").arg(git.gitlabs.map(c => c.account).join(", ")) : qsTr("Not connected") }
             ]
             delegate: Rectangle {
                 required property var modelData
                 readonly property bool sel: git.provider === modelData.key
+                readonly property color lamp: modelData.status.startsWith(qsTr("Connected")) ? Ui.ok : modelData.status === qsTr("Finish setup") ? Ui.warn : Ui.muted
                 Layout.fillWidth: true
+                Layout.preferredWidth: 1
                 implicitHeight: 64
-                radius: Math.max(Ui.radius, 12)
-                color: sel ? Ui.surface : pHover.hovered ? Qt.rgba(Ui.surface.r, Ui.surface.g, Ui.surface.b, 0.6) : "transparent"
-                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.7) : Ui.line
-                border.width: sel ? 1.5 : 1
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                radius: Math.max(Ui.radius, 10)
+                color: sel ? Ui.accentSoft : pHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.6)) : Ui.surface
+                border.color: sel ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.6) : Ui.line
+                Behavior on color { ColorAnimation { duration: Ui.normal } }
+                Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                 RowLayout {
                     anchors.fill: parent
-                    anchors.margins: 12
+                    anchors.margins: 14
                     spacing: 12
-                    Rectangle {
-                        implicitWidth: 38; implicitHeight: 38; radius: 10
-                        color: modelData.tint
-                        Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: modelData.badge; color: "white"; font.pixelSize: 13; font.bold: true }
-                    }
-                    Column {
+                    IconTile { icon: modelData.icon; tint: sel ? Ui.accent : Ui.text; status: parent.parent.lamp }
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 3
-                        Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
-                        Row {
-                            spacing: 6
-                            Rectangle {
-                                width: 7; height: 7; radius: 3.5
-                                anchors.verticalCenter: parent.verticalCenter
-                                color: modelData.status.startsWith(qsTr("Connected")) ? Ui.ok : modelData.status === qsTr("Finish setup") ? Ui.warn : Ui.muted
-                            }
-                            Text { textFormat: Text.PlainText; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; width: Math.min(implicitWidth, 200) }
-                        }
+                        spacing: 2
+                        Text { textFormat: Text.PlainText; text: modelData.name; color: sel ? Ui.accent : Ui.strong; font.pixelSize: Ui.fontBody + 1; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.status; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight }
                     }
                 }
                 HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
@@ -121,9 +95,9 @@ ColumnLayout {
     }
 
     // ================= GitHub =================
-    ColumnLayout {
+    SettingsCard {
         visible: git.provider === "github"
-        Layout.fillWidth: true
+        padding: 20
         spacing: 0
         StepItem {
             Layout.fillWidth: true
@@ -219,47 +193,35 @@ ColumnLayout {
     }
 
     // ================= GitLab =================
-    ColumnLayout {
-        visible: git.provider === "gitlab"
-        Layout.fillWidth: true
-        spacing: 10
-
-        // connected accounts
+    SettingsCard { // connected accounts
+        visible: git.provider === "gitlab" && git.gitlabs.length > 0
+        padding: 0
+        spacing: 0
         Repeater {
             model: git.gitlabs
-            delegate: Rectangle {
+            delegate: SettingsListRow {
                 required property var modelData
+                required property int index
                 Component.onCompleted: git.countRepos(modelData)
-                Layout.fillWidth: true
-                implicitHeight: 52
-                radius: Math.max(Ui.radius, 10)
-                color: Ui.surface
-                border.color: Ui.line
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 8
-                    spacing: 10
-                    Rectangle { width: 8; height: 8; radius: 4; color: Ui.ok }
-                    Column {
-                        Layout.fillWidth: true
-                        Text { textFormat: Text.PlainText; text: "@" + modelData.account; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                        Text {
-                            textFormat: Text.PlainText
-                            text: modelData.base_url + (git.repoCounts[modelData.id] >= 0 ? "  ·  " + (git.repoCounts[modelData.id] === 1 ? qsTr("1 repository") : qsTr("%1 repositories").arg(git.repoCounts[modelData.id])) : "")
-                            color: Ui.muted; font.pixelSize: Ui.fontSmall
-                        }
-                    }
-                    ConfirmButton {
-                        text: qsTr("Disconnect")
-                        confirmText: qsTr("Click again")
-                        implicitHeight: 28
-                        onConfirmed: backend.request("DELETE", "/connections/" + modelData.id, null, (e) => { git.err = e || ""; backend.loadConnections() })
-                    }
+                divider: index > 0
+                title: "@" + modelData.account
+                subtitle: modelData.base_url + (git.repoCounts[modelData.id] >= 0 ? "  ·  " + (git.repoCounts[modelData.id] === 1 ? qsTr("1 repository") : qsTr("%1 repositories").arg(git.repoCounts[modelData.id])) : "")
+                leadingWidth: 34
+                leading: IconTile { icon: "user"; status: Ui.ok }
+                actionsWidth: 150
+                actions: ConfirmButton {
+                    text: qsTr("Disconnect")
+                    confirmText: qsTr("Click again")
+                    implicitHeight: 28
+                    onConfirmed: backend.request("DELETE", "/connections/" + modelData.id, null, (e) => { git.err = e || ""; backend.loadConnections() })
                 }
             }
         }
-
+    }
+    SettingsCard {
+        visible: git.provider === "gitlab"
+        padding: 20
+        spacing: 0
         StepItem {
             Layout.fillWidth: true
             number: 1
@@ -363,15 +325,7 @@ ColumnLayout {
         }
     }
 
-    Rectangle {
-        visible: git.err !== ""
-        Layout.fillWidth: true
-        implicitHeight: errText.implicitHeight + 16
-        radius: Ui.smallRadius
-        color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.08)
-        border.color: Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.4)
-        Text { textFormat: Text.PlainText; id: errText; x: 12; y: 8; width: parent.width - 24; text: git.err; color: Ui.bad; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
-    }
+    ErrorBanner { text: git.err; onDismissed: git.err = "" }
 
     function connectGitLab() {
         busy = true

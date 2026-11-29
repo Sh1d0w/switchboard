@@ -1,0 +1,121 @@
+import QtQuick
+import QtQuick.Layouts
+
+// One item in a list card (a machine, a provider's model, a stored backup): something
+// leading (an icon tile, a light), a title with badges and a subtitle, then fixed-width
+// columns: meta, actions and trailing. Rows of a list give the columns the same widths,
+// so they line up; a header row (header: true) names them. What's in the default slot
+// shows under the row (an editor that opens in place).
+//   SettingsListRow { title: m.name; subtitle: …; metaWidth: 120; meta: [ … ]; trailingWidth: 64; trailing: [ MiniSwitch { … } ] }
+ColumnLayout {
+    id: lr
+    property string title: ""
+    property string subtitle: ""
+    property bool mono: false            // the subtitle is an address, a path
+    property bool divider: false         // a line above: the rows after the first
+    property bool header: false          // column names, small and muted
+    property int titleWeight: Font.DemiBold
+    property int inset: 16
+    property int leadingWidth: 0
+    property int metaWidth: 0
+    property int actionsWidth: 0
+    property int trailingWidth: 0
+    property alias leading: lead.data
+    property alias badges: badgeRow.data
+    property alias meta: metaSlot.data
+    property alias actions: actSlot.data
+    property alias trailing: trailSlot.data
+    default property alias details: det.data
+    property bool hovered: hover.hovered
+    Layout.fillWidth: true
+    spacing: 0
+
+    Rectangle { visible: lr.divider; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.leftMargin: lr.inset
+        Layout.rightMargin: lr.inset - 4 // (icon buttons carry their own air)
+        Layout.topMargin: lr.header ? 9 : 12
+        Layout.bottomMargin: lr.header ? 7 : 12
+        spacing: 14
+        Item {
+            id: lead
+            visible: lr.leadingWidth > 0
+            Layout.preferredWidth: lr.leadingWidth
+            Layout.preferredHeight: childrenRect.height
+            Layout.alignment: Qt.AlignVCenter
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 3
+            Item { // the title, then its badges; the title gives way first (no layout: it sizes from the row's width)
+                id: titleRow
+                Layout.fillWidth: true
+                implicitHeight: Math.max(titleText.implicitHeight, badgeRow.implicitHeight)
+                Text {
+                    id: titleText
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, titleRow.width - (badgeRow.implicitWidth > 0 ? badgeRow.implicitWidth + 8 : 0))
+                    textFormat: Text.PlainText
+                    text: lr.title
+                    elide: Text.ElideRight
+                    color: lr.header ? Ui.muted : Ui.strong
+                    font.pixelSize: lr.header ? Ui.fontSmall : Ui.fontBody
+                    font.weight: lr.header ? Font.Medium : lr.titleWeight
+                }
+                Row {
+                    id: badgeRow
+                    x: titleText.width + 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                }
+            }
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: lr.subtitle
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + (lr.mono ? 0 : 1)
+                font.family: lr.mono ? Ui.mono : Qt.application.font.family
+                elide: lr.mono ? Text.ElideMiddle : Text.ElideRight
+            }
+        }
+        RowLayout {
+            id: metaSlot
+            visible: lr.metaWidth > 0
+            Layout.preferredWidth: lr.metaWidth
+            Layout.maximumWidth: lr.metaWidth
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 6
+        }
+        RowLayout {
+            id: actSlot
+            visible: lr.actionsWidth > 0
+            Layout.preferredWidth: lr.actionsWidth
+            Layout.maximumWidth: lr.actionsWidth
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 2
+            Item { Layout.fillWidth: true }
+        }
+        RowLayout {
+            id: trailSlot
+            visible: lr.trailingWidth > 0
+            Layout.preferredWidth: lr.trailingWidth
+            Layout.maximumWidth: lr.trailingWidth
+            Layout.alignment: Qt.AlignVCenter
+            spacing: 6
+            Item { Layout.fillWidth: true }
+        }
+    }
+    ColumnLayout {
+        id: det
+        Layout.fillWidth: true
+        Layout.leftMargin: lr.inset
+        Layout.rightMargin: lr.inset
+        Layout.bottomMargin: visibleChildren.length > 0 ? 14 : 0
+        spacing: 10
+    }
+    HoverHandler { id: hover }
+}
