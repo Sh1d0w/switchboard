@@ -2,11 +2,14 @@ package api
 
 import (
 	_ "embed"
+	"errors"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+
+	"switchboard/internal/core"
 )
 
 //go:embed assets/install-machine.sh
@@ -55,6 +58,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 			Labels   *[]string `json:"labels"`
 			Capacity *int      `json:"capacity"`
 			State    *string   `json:"state"`
+			Price    *float64  `json:"price"` // per hour; 0: costs nothing extra
 		}
 		if err := decode(r, &req); err != nil {
 			return err
@@ -73,11 +77,27 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		if req.State != nil {
 			m.State = *req.State
 		}
+		if req.Price != nil {
+			m.Price = *req.Price
+		}
 		if err := a.e.UpdateMachine(m); err != nil {
 			return err
 		}
 		a.e.Emit("", "", "machines", nil, true)
 		writeJSON(w, 200, m)
+		return nil
+	})
+	// a live snapshot: CPU, memory, disks, Docker and host facts (the app polls it while open)
+	h("GET /api/v1/machines/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
+		u, err := a.e.MachineUsage(r.Context(), r.PathValue("id"))
+		if errors.Is(err, core.ErrUsageUnavailable) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, u)
 		return nil
 	})
 	h("DELETE /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -99,6 +119,10 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 	root.HandleFunc("GET /machine/v1/binary", func(w http.ResponseWriter, r *http.Request) {
 		tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if _, err := a.st.MachineByToken(tok); tok == "" || err != nil {
+			if err != nil && strings.HasPrefix(tok, "sbm_") && a.e.Empty() { // a new server, perhaps about to be restored
+				http.Error(w, "this control plane is new and doesn't know any machines yet", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "unknown machine", http.StatusUnauthorized)
 			return
 		}

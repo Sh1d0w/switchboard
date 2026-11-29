@@ -3,15 +3,16 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings → Machines: the computers chats run on. Each chat starts on the least busy
-// online machine that has its project's labels, and stays there. Adding one gives an
+// Settings → Machines: the computers chats run on. Each new chat starts on the online
+// machine with its project's labels that has the most room (CPU, memory, disk, chats; where
+// its image is built already; cheaper ones on a tie), and stays there. Adding one gives an
 // install command for it; removing one lets its running chats finish first.
 ColumnLayout {
     id: pane
     spacing: 10
     property var added: null     // the machine just added: its token is shown once
     property string err: ""
-    property string editing: ""  // the machine whose labels and capacity are open
+    property string editing: ""  // the machine whose labels, capacity and price are open
     property var edit: ({})
     // a machine being set up over SSH
     property var setupMachine: null
@@ -56,12 +57,14 @@ ColumnLayout {
         if (m.id === "local") parts.unshift(qsTr("the server itself"))
         return parts.join(" · ")
     }
+    // a price per hour as typed: "0.12", "1.5", "3" (0: nothing extra, shown empty)
+    function priceText(p) { return p > 0 ? String(Math.round(p * 10000) / 10000) : "" }
     Component.onCompleted: backend.loadMachines()
 
     Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
-        text: qsTr("Chats run in Docker on these machines. A new chat goes to the least busy one that runs chats, is online and has the labels its project asks for, and stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
+        text: qsTr("Chats run in Docker on these machines. A new chat goes to the one with the most room (CPU, memory, disk and chats) among those that run chats, are online and have the labels its project asks for, preferring one that already has its image, then the cheaper one; it stays there. Turn Runs chats off on the server itself to keep its CPU and memory for itself.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
     }
 
@@ -95,6 +98,16 @@ ColumnLayout {
                         RowLayout {
                             spacing: 8
                             Text { text: row.m.name; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; textFormat: Text.PlainText; elide: Text.ElideRight; Layout.maximumWidth: 220 }
+                            IconButton { // its live usage
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 22
+                                Layout.leftMargin: -4
+                                icon: "activity"
+                                iconSize: 14
+                                tint: Ui.muted
+                                tip: qsTr("CPU, memory and disks")
+                                onClicked: usageSheet.show(row.m)
+                            }
                             Chip {
                                 visible: !row.m.online || row.m.state === "draining"
                                 text: !row.m.online ? qsTr("offline") : row.m.removing ? qsTr("removing when idle") : qsTr("no new chats")
@@ -106,7 +119,20 @@ ColumnLayout {
                             }
                             Item { Layout.fillWidth: true } // lets this column take the row's free space
                         }
-                        Text { text: pane.detail(row.m); color: Ui.muted; font.pixelSize: Ui.fontSmall; visible: text !== ""; textFormat: Text.PlainText }
+                        RowLayout {
+                            spacing: 10
+                            Text { text: pane.detail(row.m); color: Ui.muted; font.pixelSize: Ui.fontSmall; visible: text !== ""; textFormat: Text.PlainText }
+                            Row { // what it costs, when set
+                                visible: (row.m.price || 0) > 0
+                                spacing: 4
+                                Icon { name: "coins"; size: 12; color: Ui.muted; anchors.verticalCenter: parent.verticalCenter }
+                                Text { textFormat: Text.PlainText; text: qsTr("%1 an hour").arg(pane.priceText(row.m.price)); color: Ui.muted; font.pixelSize: Ui.fontSmall; anchors.verticalCenter: parent.verticalCenter }
+                                HoverHandler { id: priceHover }
+                                ToolTip.visible: priceHover.hovered
+                                ToolTip.delay: 500
+                                ToolTip.text: qsTr("Between machines with as much room, new chats go to the cheaper one")
+                            }
+                        }
                     }
                     // load: running chats out of its capacity
                     ColumnLayout {
@@ -168,13 +194,13 @@ ColumnLayout {
                         text: row.open ? qsTr("Close") : qsTr("Edit")
                         onClicked: {
                             if (row.open) { pane.editing = ""; return }
-                            pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity) }
+                            pane.edit = { labels: (row.m.labels || []).join(", "), capacity: String(row.m.capacity), price: pane.priceText(row.m.price || 0) }
                             pane.editing = row.m.id
                         }
                     }
                     }
                 }
-                RowLayout { // labels and capacity
+                RowLayout { // labels, capacity and price
                     visible: row.open
                     width: parent.width
                     spacing: 8
@@ -195,11 +221,27 @@ ColumnLayout {
                         onTextEdited: pane.edit.capacity = text
                         validator: IntValidator { bottom: 1; top: 256 }
                     }
+                    Icon { Layout.leftMargin: 6; name: "coins"; size: 14; color: Ui.muted }
+                    Field {
+                        id: price
+                        Layout.preferredWidth: 84
+                        horizontalAlignment: TextInput.AlignHCenter
+                        placeholderText: qsTr("Free")
+                        text: row.open ? pane.edit.price : ""
+                        onTextEdited: pane.edit.price = text
+                        // a dot or a comma, up to four decimals; empty: costs nothing extra
+                        validator: RegularExpressionValidator { regularExpression: /^\d{0,5}([.,]\d{0,4})?$/ }
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("What it costs per hour, in any currency (the same for every machine). Leave it empty if it costs nothing extra. Between machines with as much room, new chats go to the cheaper one.")
+                    }
+                    Text { textFormat: Text.PlainText; text: qsTr("an hour"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
                     PrimaryButton {
                         text: qsTr("Save")
-                        enabled: cap.acceptableInput
+                        enabled: cap.acceptableInput && price.acceptableInput
                         onClicked: {
-                            pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text) })
+                            pane.patch(row.m.id, { labels: lbl.text.split(",").map(s => s.trim()).filter(s => s), capacity: parseInt(cap.text),
+                                                   price: parseFloat(price.text.replace(",", ".")) || 0 })
                             pane.editing = ""
                         }
                     }
@@ -276,7 +318,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Text { textFormat: Text.PlainText; Layout.preferredWidth: 70; text: modelData[0]; color: Ui.muted; font.pixelSize: Ui.fontSmall }
                     Field { Layout.fillWidth: true; text: modelData[1]; readOnly: true; selectByMouse: true; font.family: Ui.mono; font.pixelSize: Ui.fontSmall }
-                    IconButton { glyph: "⧉"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
+                    IconButton { icon: "copy"; tip: qsTr("Copy"); onClicked: { clip.text = modelData[1]; clip.selectAll(); clip.copy() } }
                 }
             }
             Text {
@@ -291,5 +333,6 @@ ColumnLayout {
         }
     }
     TextEdit { id: clip; visible: false }
+    MachineUsage { id: usageSheet }
     Text { textFormat: Text.PlainText; visible: pane.err !== ""; text: pane.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
 }

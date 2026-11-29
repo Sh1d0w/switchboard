@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,7 +27,19 @@ func newTestEngine(t *testing.T) *Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Cleanups run last-registered first: the engine's background work (chat starts after a
+	// wake, sweeps, titles…) ends before the store closes and the directory goes.
+	t.Cleanup(e.Close)
+	allowTestRepos(t, e)
 	return e
+}
+
+// allowTestRepos lets tests use repositories in temporary directories as remotes.
+func allowTestRepos(t *testing.T, e *Engine) {
+	t.Helper()
+	if _, err := e.SetRepoPolicy(RepoPolicy{LocalFolders: []string{os.TempDir()}}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMaskOnlyStringValues(t *testing.T) {
@@ -140,47 +154,57 @@ func TestMemoryEditAndDelete(t *testing.T) {
 	}
 }
 
+// Agents saving at the same time append and edit without losing each other's entries.
+func TestMemoryEditConcurrent(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "m"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "", fmt.Sprintf("- rule %d", i), "add"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	got, _ := e.MemoryRead(p.ID, "MEMORY.md")
+	for i := range 20 {
+		if !strings.Contains(got, fmt.Sprintf("- rule %d\n", i)) {
+			t.Errorf("rule %d lost:\n%s", i, got)
+		}
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule 3\n", "- rule 3 (updated)\n", "edit"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule 3\n", "x", "again"); err == nil {
+		t.Error("replacing text that's gone must fail")
+	}
+	if err := e.MemoryEdit(p.ID, "", "MEMORY.md", "- rule", "x", "ambiguous"); err == nil {
+		t.Error("ambiguous text must fail")
+	}
+	// paths are anchored at the memory root: ../ can't leave it, and git's files are off limits
+	if err := e.MemoryEdit(p.ID, "", "../escape.md", "", "x", "escape"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(e.memoryDir(p.ID)), "escape.md")); err == nil {
+		t.Error("an edit escaped the memory folder")
+	}
+	if err := e.MemoryEdit(p.ID, "", ".git/hooks/x.md", "", "x", "git"); err == nil {
+		t.Error("git's files must be refused")
+	}
+}
+
 func TestTitlesArePlainText(t *testing.T) {
 	if got := cleanTitle(stripThinking("<think>hmm</think>\n<b>Fix</b> login")); got != "bFix/b login" {
 		t.Errorf("got %q", got)
 	}
 	if got := fallbackTitle("dev", "<img src=x> go"); strings.ContainsAny(got, "<>") {
 		t.Errorf("got %q", got)
-	}
-}
-
-func TestSchedules(t *testing.T) {
-	e := newTestEngine(t)
-	p := &store.Project{Name: "s", DefaultModel: "pv_none/m"}
-	if err := e.st.CreateProject(p); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.SaveSchedule(&store.Schedule{ProjectID: p.ID, Name: "deps", Cron: "0 3 *", Task: "x"}); err == nil {
-		t.Error("bad timetable accepted")
-	}
-	x := &store.Schedule{ProjectID: p.ID, Name: " Nightly deps ", Cron: "0  3 * * *", Task: "Update dependencies", Enabled: true}
-	if err := e.SaveSchedule(x); err != nil {
-		t.Fatal(err)
-	}
-	if x.Name != "Nightly deps" || x.Cron != "0 3 * * *" {
-		t.Errorf("not normalised: %+v", x)
-	}
-	xs, _ := e.Schedules(p.ID)
-	if len(xs) != 1 || xs[0].Next == 0 {
-		t.Fatalf("schedules %+v", xs)
-	}
-	child, err := e.RunSchedule(x.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if child.Kind != "sub" || child.ParentID == "" {
-		t.Errorf("child %+v", child)
-	}
-	if cur, _ := e.st.Thread(child.ID); !strings.HasPrefix(cur.Title, "Nightly deps · ") {
-		t.Errorf("title %q", cur.Title)
-	}
-	if got, _ := e.st.Schedule(x.ID); got.LastThread != child.ID || got.LastRun == 0 || got.LastError != "" {
-		t.Errorf("run not recorded: %+v", got)
 	}
 }
 
@@ -246,5 +270,70 @@ func TestAskMode(t *testing.T) {
 	_ = e.st.UpdateProject(p)
 	if !e.askPermission(context.Background(), th, req) {
 		t.Error("auto mode denied")
+	}
+}
+
+// What the user tells a helper directly also reaches the project's main chat (the user's words,
+// never their permission), so it can keep the other helpers in step; its own chat isn't echoed.
+func TestUserWordsToAHelperReachTheCoordinator(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "relay"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: "relay"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "api", Title: "API"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.PostUserMessage(helper.ID, "rename the endpoint to /v2/items", store.Grant{Push: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	mail, err := e.st.TakeMail(lead.ID, 10, false)
+	if err != nil || len(mail) != 1 {
+		t.Fatalf("coordinator mail: %v %v", mail, err)
+	}
+	m := mail[0]
+	if m.Kind != "relay" || m.FromThread != helper.ID || !strings.Contains(m.Body, "/v2/items") || m.Grant != (store.Grant{}) {
+		t.Errorf("relay: %+v", m)
+	}
+	if got := e.formatMail(mail, nil); !strings.Contains(got, "[Switchboard] The user wrote this in the chat of your helper") {
+		t.Errorf("framing: %q", got)
+	}
+	if err := e.PostUserMessage(lead.ID, "hi", store.Grant{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if mail, _ := e.st.TakeMail(lead.ID, 10, false); len(mail) != 1 || mail[0].Kind != "user" {
+		t.Errorf("the coordinator's own message: %+v", mail)
+	}
+}
+
+// Two levels only: the coordinator starts helpers; a helper can't start its own (it asks the
+// coordinator), neither through its tool list nor by calling Spawn.
+func TestHelpersCannotStartHelpers(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "depth"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Title: "depth"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "dev", Title: "dev"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTool(e, lead, "spawn_agent") {
+		t.Error("the coordinator must be able to start helpers")
+	}
+	if hasTool(e, helper, "spawn_agent") {
+		t.Error("a helper was offered spawn_agent")
+	}
+	if _, err := e.Spawn(helper, "reviewer", "review it", ""); err == nil {
+		t.Error("a helper started a helper")
 	}
 }

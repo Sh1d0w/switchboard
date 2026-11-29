@@ -23,6 +23,10 @@ type Ask struct {
 	Kind       string      `json:"kind"` // choice | multi | confirm | text
 	Options    []AskOption `json:"options,omitempty"`
 	AllowOther bool        `json:"allow_other"`
+	// a memory tidy's question about one of the user's rules: the rule's exact line and the
+	// proposed wording, which the server applies itself when the user answers (memtidy.go)
+	Rule     string `json:"rule,omitempty"`
+	UpdateTo string `json:"update_to,omitempty"`
 }
 
 var askSchema = obj(map[string]any{

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -31,11 +33,23 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
+		// its container started: the workspace is in use again (a Done request still waits)
+		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
+			if e.st.ResetThreadDisk(t.ID) == nil {
+				if x, err := e.st.Thread(t.ID); err == nil {
+					e.Emit(x.ProjectID, x.ID, "thread", x, false)
+				}
+			}
+		}
 		if t.Status == "starting" {
 			e.setStatus(t, "idle")
 		}
-		// brief lets the runner continue from a summary if the agent session can't be restored.
-		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID)})
+		// brief lets the runner continue from a summary if the agent session can't be restored;
+		// files are what the user sent so far, for a fresh workspace (after a move, or a
+		// finished chat's cleanup) to have them again.
+		sent, _ := e.st.SentFiles(t.ID)
+		writeJSON(w, 200, map[string]any{"thread_id": t.ID, "kind": t.Kind, "session_id": t.SessionID, "brief": e.handoffBrief(t.ID),
+			"files": promptFiles(sent)})
 	})
 
 	// GET /brief: a summary of the transcript, for continuing when the agent's session is lost.
@@ -61,13 +75,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				writeJSON(w, 200, c)
 				return
 			}
-			if idle {
+			if idle && !e.renewRunner(rt) { // (an older runner: its container is restarted for the mail first)
 				// The turn starts from the remote's latest commits (at most one fetch a minute),
 				// refreshed before any mail is taken so nothing is stranded if this request dies.
-				if n, _ := e.st.PendingMail(rt.id); n > 0 {
+				// (A lean chat has no checkout to refresh.)
+				if n, _ := e.st.PendingMail(rt.id); n > 0 && !leanChat(t0) {
 					if p, err := e.st.Project(t0.ProjectID); err == nil {
 						ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-						e.refreshUpstream(ctx, p)
+						e.refreshUpstream(ctx, p, rt.id)
 						cancel()
 					}
 					if r.Context().Err() != nil {
@@ -84,7 +99,8 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					for i, m := range mails {
 						ids[i] = m.ID
 					}
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails), MailIDs: ids})
+					files, shown := e.mailFiles(t0, mails, true)
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails, shown), MailIDs: ids, Files: files})
 					return
 				}
 			}
@@ -97,6 +113,25 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				return
 			}
 		}
+	})
+
+	// POST /published: the tips the runner just published to its branch, per repository
+	// (base.go: the branch must keep containing them).
+	mux.HandleFunc("POST /published", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Tips map[string]string `json:"tips"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		e.published(t, req.Tips)
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) {
@@ -118,18 +153,28 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if !runnerEventTypes[ev.Type] {
 				continue
 			}
+			if cur, err := thread(); err == nil { // (an earlier event in the batch may have changed it)
+				t = cur
+			}
 			switch ev.Type {
 			case "run_started":
 				var p struct {
 					MailIDs []int64 `json:"mail_ids"`
 				}
 				_ = json.Unmarshal(ev.Payload, &p)
-				// The turn's permission is exactly what the messages that started it granted.
-				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
-				rt.mu.Lock()
+				rt.mu.Lock() // busy first: confirmed mail no longer counts as waiting
 				rt.busy, rt.lastWork = true, time.Now()
 				rt.mu.Unlock()
+				// The turn's permission is exactly what the messages that started it granted.
+				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
 				e.setStatus(t, "running")
+				// new work: unsaved work found before, or the user's choice to discard what
+				// was there, says nothing about it
+				if ok, _ := e.st.ForgetDiskOnTurn(t.ID); ok {
+					if cur, err := thread(); err == nil {
+						e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
+					}
+				}
 			case "run_finished":
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
 				rt.mu.Lock()
@@ -138,6 +183,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 				}
+				// marked done during the turn: freed now that its branch is published (in
+				// the background: freeing it closes this server)
+				e.goBG(func() { e.finishDone(t.ID) })
+				var fin struct {
+					StopReason string `json:"stop_reason"`
+				}
+				_ = json.Unmarshal(ev.Payload, &fin)
+				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
 			case "session":
 				var p struct {
 					ID string `json:"id"`
@@ -145,13 +198,22 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = json.Unmarshal(ev.Payload, &p)
 				_ = e.st.SetThreadField(t.ID, "session_id", p.ID)
 				continue
-			case "todo_update":
+			case "todo_update": // stored, and shown in every app, so kept to a sane size
 				var p struct {
-					Items json.RawMessage `json:"items"`
+					Items []todoItem `json:"items"`
 				}
-				if json.Unmarshal(ev.Payload, &p) == nil && len(p.Items) > 0 {
-					_ = e.st.SetTodos(t.ID, p.Items)
+				if json.Unmarshal(ev.Payload, &p) != nil {
+					continue
 				}
+				p.Items = capTodos(p.Items)
+				items, _ := json.Marshal(p.Items)
+				prev, _ := e.st.Todos(t.ID)
+				_ = e.st.SetTodos(t.ID, items)
+				ev.Payload, _ = json.Marshal(p)
+				e.advisorWatch(rt, t, ev.Type, ev.Payload, prev)
+			}
+			if ev.Type == "run_started" || ev.Type == "tool_call" {
+				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
@@ -179,13 +241,24 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			return
 		}
 		if len(mails) > 0 {
-			ids := make([]int64, len(mails))
+			ids, kinds := make([]int64, len(mails)), make([]string, len(mails))
 			for i, m := range mails {
-				ids[i] = m.ID
+				ids[i], kinds[i] = m.ID, m.Kind
 			}
-			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids}, true)
+			// (kinds: the apps say so when it was the user's own message)
+			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
 		}
-		writeJSON(w, 200, map[string]string{"text": e.interjection(mails)})
+		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
+		text := e.interjection(mails)
+		if nudge := rt.takeNudge(); nudge != "" { // a reminder to consult the advisor (advisor.go)
+			text = strings.TrimLeft(text+"\n\n"+nudge, "\n")
+		}
+		writeJSON(w, 200, map[string]any{"text": text, "files": files})
+	})
+
+	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.
+	mux.HandleFunc("GET /attachments/{sha}", func(w http.ResponseWriter, r *http.Request) {
+		e.serveAttachment(w, r, rt.id, r.PathValue("sha"))
 	})
 
 	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {
@@ -212,12 +285,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		out, err := e.callTool(r.Context(), rt, t, req.Name, req.Args)
+		var files []PromptFile // files in the messages a tool hands over, for the runner to write
+		out, err := e.callTool(withFiles(r.Context(), &files), rt, t, req.Name, req.Args)
 		if err != nil {
 			writeJSON(w, 200, map[string]any{"text": "Error: " + err.Error(), "is_error": true})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"text": out})
+		writeJSON(w, 200, map[string]any{"text": out, "files": files})
 	})
 
 	// Permission requests from the harness. Auto mode: allow (the container is the sandbox).
@@ -247,32 +321,77 @@ func (e *Engine) interjection(mails []store.Mail) string {
 	if len(mails) == 0 {
 		return ""
 	}
-	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails) + "\n</messages-while-you-work>\n" +
+	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails, nil) + "\n</messages-while-you-work>\n" +
 		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it (switchboard_send_message to an agent) before carrying on."
 }
 
-func (e *Engine) formatMail(mails []store.Mail) string {
+// formatMail is what the agent reads of its messages; shown says which attached files it
+// also sees as images.
+func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 	var parts []string
 	for _, m := range mails {
 		switch m.Kind {
-		case "user", "system":
+		case "user":
+			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+attachmentNote(m.Attachments, shown)))
+		case "system":
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
-		case "report", "task":
+		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your helper %s (that helper has it too):\n%s",
+				e.agentLabel(m.FromThread), m.Body))
+		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
+		case "task": // Switchboard's own reminder, outside the agent's frame
+			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)+"\n\n"+taskReminder)
 		default:
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), "message", m.Body))
 		}
 	}
-	return strings.Join(parts, "\n\n---\n\n")
+	out := strings.Join(parts, "\n\n---\n\n")
+	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
+		out = "[Switchboard] The user's message:\n" + out
+	}
+	return out
 }
+
+type todoItem struct {
+	Content  string `json:"content"`
+	Status   string `json:"status"`
+	Priority string `json:"priority,omitempty"`
+}
+
+const maxTodos, maxTodoText = 200, 500
+
+// capTodos bounds a todo list an agent wrote: at most maxTodos items of maxTodoText bytes.
+func capTodos(items []todoItem) []todoItem {
+	if len(items) > maxTodos {
+		items = items[:maxTodos]
+	}
+	for i := range items {
+		if len(items[i].Content) > maxTodoText {
+			items[i].Content = strings.ToValidUTF8(items[i].Content[:maxTodoText], "") + "…"
+		}
+		if len(items[i].Status) > 20 {
+			items[i].Status = "pending"
+		}
+		if len(items[i].Priority) > 20 {
+			items[i].Priority = ""
+		}
+	}
+	return items
+}
+
+// taskReminder follows a helper's task: the user follows a helper's progress through its todos.
+const taskReminder = "[Switchboard] This is your task. Before anything else, write your todo list with your todo tool " +
+	"(todowrite): the user follows your progress only there, and a helper without one looks stuck. " +
+	"Work through it, keeping exactly one item in_progress and marking each completed the moment it's done. " +
+	"Finish with switchboard_report, which is refused while items are still pending or in_progress: " +
+	"mark finished items completed and dropped ones cancelled first."
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
-var agentFrames = strings.NewReplacer(
-	"<agent-message", "‹agent-message", "</agent-message", "‹/agent-message",
-	"<messages-while-you-work", "‹messages-while-you-work", "</messages-while-you-work", "‹/messages-while-you-work")
+var agentFrames = frames("agent-message", "messages-while-you-work", "skill", "mcp-result", "mcp-tools") // nor pass its text off as a skill or a connected tool's answer
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {
@@ -288,4 +407,20 @@ func (e *Engine) agentLabel(threadID string) string {
 		return t.ID + " (" + t.Role + ")"
 	}
 	return t.ID + " (" + t.Kind + ")"
+}
+
+// serveAttachment streams a file the user sent this chat (and nothing else) to its runner.
+func (e *Engine) serveAttachment(w http.ResponseWriter, r *http.Request, threadID, sha string) {
+	if !e.st.SentAttachment(threadID, sha) {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	f, err := os.Open(e.BlobPath(sha))
+	if err != nil {
+		http.Error(w, "no such attachment", http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }

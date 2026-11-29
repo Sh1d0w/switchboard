@@ -108,11 +108,10 @@ ColumnLayout {
                     color: opt.isChosen ? Ui.accent : "transparent"
                     border.color: opt.isChosen ? Ui.accent : Ui.muted
                     border.width: 1.5
-                    Text {
-                        textFormat: Text.PlainText
+                    Icon {
                         anchors.centerIn: parent
                         visible: opt.isChosen && card.kind === "multi"
-                        text: "✓"; color: Ui.accentText; font.pixelSize: 11; font.bold: true
+                        name: "check"; size: 12; color: Ui.accentText
                     }
                     Rectangle {
                         anchors.centerIn: parent

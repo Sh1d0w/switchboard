@@ -14,8 +14,13 @@ Rectangle {
     signal toggleInspector()
     property bool inspectorOpen: false
     property alias composer: input
+    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
+    // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
+    // chat, made through the API, is neither main nor a helper
+    readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
+    readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
@@ -25,6 +30,20 @@ Rectangle {
     property bool grantPush: false
     property bool grantPR: false
     function resetGrants() { grantPush = false; grantPR = false }
+
+    // Marking a helper done archives it and frees its container and files. Uncommitted work
+    // would be lost, so the server refuses and lists it; the user can then discard it.
+    property var doneBlock: null // {id, title, uncommitted: [{repo, files}]}
+    property string doneErr: ""
+    function markDone(id, title, discard) {
+        doneErr = ""
+        backend.request("POST", "/threads/" + id + "/done" + (discard ? "?discard=1" : ""), null, (e, r) => {
+            if (!e) { pane.doneBlock = null; return }
+            if (r && r.uncommitted) pane.doneBlock = { id: id, title: title, uncommitted: r.uncommitted }
+            else pane.doneErr = e
+        })
+    }
+    Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
     Connections { target: backend; function onThreadSelected() { pane.resetGrants() } }
 
     ColumnLayout {
@@ -45,19 +64,25 @@ Rectangle {
                     spacing: 3
                     Row {
                         spacing: 6
-                        Text {
-                            textFormat: Text.PlainText
-                            visible: pane.isHelper
-                            text: (backend.project.name || "") + "  ›"
-                            color: crumbHover.hovered ? Ui.accent : Ui.muted
-                            font.pixelSize: Ui.fontLarge
-                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Row { // the way back to the project's main chat
+                            visible: !pane.isMain
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+                            Text {
+                                textFormat: Text.PlainText
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: backend.project.name || ""
+                                color: crumbHover.hovered ? Ui.accent : Ui.muted
+                                font.pixelSize: Ui.fontLarge
+                                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            }
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 16; color: crumbHover.hovered ? Ui.accent : Ui.muted }
                             HoverHandler { id: crumbHover; cursorShape: Qt.PointingHandCursor }
                             TapHandler { onTapped: backend.openMain() }
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.isHelper ? pane.t.role : (backend.project.name || "")
+                            text: pane.isHelper ? pane.t.role : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
                             font.weight: Font.DemiBold
@@ -65,23 +90,66 @@ Rectangle {
                     }
                     Row {
                         spacing: 8
-                        StatusPill { status: pane.t.status || "idle" }
+                        StatusPill {
+                            status: pane.t.status || "idle"
+                            // (re-read when the chat, the chat list or the inbox changes)
+                            agentState: (backend.thread, backend.threads, backend.inbox, backend.helper(backend.threadId).state || "")
+                            activity: backend.activity
+                        }
+                        Chip { // started by an automation: opens it
+                            readonly property var auto: (backend.automations, backend.automation(pane.t.automation || ""))
+                            visible: (pane.t.automation || "") !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            icon: "calendar-clock"
+                            text: auto.name || qsTr("Automation")
+                            tint: Ui.accent
+                            clickable: !!auto.id
+                            tip: auto.id ? qsTr("Started by this automation: open it") : qsTr("Started by an automation that was deleted")
+                            onClicked: backend.openAutomation(auto.id)
+                        }
                         Text {
                             textFormat: Text.PlainText
                             anchors.verticalCenter: parent.verticalCenter
-                            text: pane.t.branch || ""
+                            // a coordinator has no checkout: its old branch (kept for the
+                            // server's hand-over) isn't where any work happens
+                            text: pane.isLean ? qsTr("plans and delegates · base sb/main") : (pane.t.branch || "")
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
-                            font.family: Ui.mono
+                            font.family: pane.isLean ? Qt.application.font.family : Ui.mono
                         }
-                        Text { // where it runs, when that isn't the server itself
+                        Row { // where it runs: when that isn't the server itself, or there was a choice
                             readonly property string machine: (backend.machines, backend.machineName(pane.t.machine_id || ""))
-                            visible: machine !== ""
+                            readonly property var placement: pane.t.placement || ({})
+                            readonly property bool placedHere: placement.machine !== undefined && placement.machine === (pane.t.machine_id || "local")
+                            visible: machine !== "" || (placedHere && backend.machines.length > 1)
                             anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("on %1").arg(machine)
-                            color: Ui.muted
-                            font.pixelSize: Ui.fontSmall
-                            textFormat: Text.PlainText
+                            spacing: 4
+                            Icon {
+                                visible: parent.placedHere && !!parent.placement.warning
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "triangle-alert"; size: 12; color: Ui.warn
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: parent.machine !== "" ? qsTr("on %1").arg(parent.machine) : qsTr("on the server")
+                                color: placeHover.hovered && parent.placedHere ? Ui.text : Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                textFormat: Text.PlainText
+                                Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            }
+                            HoverHandler { id: placeHover }
+                            ToolTip { // why it started there
+                                id: placeTip
+                                visible: placeHover.hovered && parent.placedHere
+                                delay: 400
+                                text: {
+                                    const p = parent.placement
+                                    const why = qsTr("Started here: %1").arg(p.reason || "")
+                                    return p.warning ? why + "\n" + p.warning : why
+                                }
+                                width: Math.min(implicitWidth, 440) // long reasons wrap
+                                contentItem: Text { text: placeTip.text; textFormat: Text.PlainText; font: placeTip.font; wrapMode: Text.Wrap; color: placeTip.Material.foreground }
+                            }
                         }
                         ContextGauge { anchors.verticalCenter: parent.verticalCenter; stats: backend.stats }
                     }
@@ -99,8 +167,8 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
-                        Text { textFormat: Text.PlainText; text: "⌄"; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
@@ -108,25 +176,97 @@ Rectangle {
                     ToolTip.text: qsTr("Switch model (Ctrl+K)")
                     ToolTip.delay: 500
                 }
+                PrimaryButton {
+                    visible: pane.isHelper && !pane.working && !pane.t.done_by
+                    text: qsTr("Mark done")
+                    icon: "check"
+                    quiet: true
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: qsTr("Archive this helper and free its container and files. Its transcript, artifacts and committed branch stay.")
+                    onClicked: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
+                }
                 IconButton {
-                    glyph: "■"
+                    icon: "square"
                     tint: Ui.bad
-                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+.)")
+                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+>)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
                 IconButton {
-                    glyph: "◫"
+                    icon: "panel-right"
                     active: pane.inspectorOpen
                     tip: qsTr("Changes, artifacts and memory (Ctrl+B)")
                     onClicked: pane.toggleInspector()
                 }
-                IconButton { glyph: "⚙"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
+                IconButton { icon: "settings"; tip: qsTr("Project settings (Ctrl+,)"); visible: !pane.isHelper; onClicked: pane.editProject() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line; opacity: list.contentY > -list.topMargin + 4 ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
         }
 
-        TodoBar { Layout.fillWidth: true }
+        // ---- uncommitted work stops "done" ----
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.leftMargin: 20
+            Layout.rightMargin: 20
+            Layout.topMargin: 10
+            visible: pane.doneBlock !== null || pane.doneErr !== ""
+            implicitHeight: visible ? dcol.implicitHeight + 24 : 0
+            radius: 12
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.08)
+            border.color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.5)
+            ColumnLayout {
+                id: dcol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                Text {
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: pane.doneBlock ? qsTr("%1 has work that isn't committed. Marking it done deletes its workspace, so this would be lost:").arg(pane.doneBlock.title)
+                                         : pane.doneErr
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                }
+                Repeater {
+                    model: pane.doneBlock ? pane.doneBlock.uncommitted : []
+                    delegate: Text {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        // (a helper's own helpers are marked done with it: say whose work it is)
+                        text: (modelData.chat && modelData.chat !== pane.doneBlock.id ? (backend.helper(modelData.chat).title || modelData.chat) + " · " : "")
+                              + modelData.repo + ":  " + (modelData.files || []).join("  ")
+                        color: Ui.text
+                        font.pixelSize: Ui.fontSmall
+                        font.family: Ui.mono
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    visible: pane.doneBlock !== null
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("Ask the helper to commit it, or discard it.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                    PrimaryButton { text: qsTr("Keep it"); quiet: true; onClicked: pane.doneBlock = null }
+                    ConfirmButton {
+                        text: qsTr("Discard and mark done")
+                        confirmText: qsTr("Discard for good?")
+                        onConfirmed: pane.markDone(pane.doneBlock.id, pane.doneBlock.title, true)
+                    }
+                }
+                PrimaryButton { visible: pane.doneBlock === null; text: qsTr("Dismiss"); quiet: true; onClicked: pane.doneErr = "" }
+            }
+        }
 
         // ---- transcript ----
         ListView {
@@ -153,21 +293,43 @@ Rectangle {
                 atEnd = (contentY + height >= contentHeight - 40)
                 if (atEnd) latestPinned = true
             }
-            onContentHeightChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
-            onCountChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
+            // One jump per event-loop pass, however many height changes come in it: callLater
+            // coalesces calls of the same function (a new arrow each time would not be).
+            function stickToEnd() { if (atEnd && !moving) positionViewAtEnd() }
+            onContentHeightChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
+            onCountChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
             Connections {
                 target: backend
-                function onThreadSelected() { list.atEnd = true; list.latestPinned = false; Qt.callLater(() => list.positionViewAtEnd()) }
+                function onThreadSelected() { list.atEnd = true; list.latestPinned = false; Qt.callLater(list.stickToEnd) }
+            }
+            Connections { // a whole chat at once (opened, or from its copy): start at its end, not its top
+                target: backend.chat
+                function onModelReset() { list.atEnd = true; list.latestPinned = false; list.positionViewAtEnd() }
+            }
+            // a live message's entrance (MessageDelegate), made for it alone and gone after
+            Component {
+                id: entranceAnim
+                ParallelAnimation {
+                    id: rise
+                    property Item row
+                    property Item lift
+                    NumberAnimation { target: rise.row; property: "opacity"; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: rise.lift; property: "y"; to: 0; duration: Ui.slow; easing.type: Easing.OutCubic }
+                    onFinished: rise.destroy()
+                }
             }
             delegate: MessageDelegate {
                 columnWidth: 760
+                entrance: entranceAnim
+                working: pane.working
                 onOpenThread: (id) => backend.selectThread(id)
+                onMarkDone: (id, title) => pane.markDone(id, title, false)
                 onOpenImage: (url) => pane.openImage(url)
             }
-            footer: WorkingIndicator {
+            footer: WorkingIndicator { // until the agent's first step shows in its own row
                 width: list.width
                 columnWidth: 760
-                active: pane.working
+                active: pane.working && !backend.chat.tailWorking
             }
 
             // jump-to-latest pill
@@ -176,13 +338,19 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: (list.atEnd || list.latestPinned) ? -40 : 14
                 opacity: (list.atEnd || list.latestPinned) ? 0 : 1
-                width: jl.implicitWidth + 28; height: 30
+                width: jl.implicitWidth + 26; height: 30
                 radius: 15
                 color: Ui.raised
                 border.color: Ui.line
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                Text { textFormat: Text.PlainText; id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                Row {
+                    id: jl
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "arrow-down"; size: 14; color: Ui.strong }
+                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
+                }
                 TapHandler { onTapped: { list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
@@ -192,7 +360,7 @@ Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(560, parent.width - 48)
                 spacing: 14
-                visible: list.count === 0 && !pane.working
+                visible: list.count === 0 && !pane.working && !backend.historyLoading // (not while it loads)
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.slow } }
                 Rectangle {
@@ -202,13 +370,13 @@ Rectangle {
                         GradientStop { position: 0; color: Qt.lighter(Ui.accent, 1.2) }
                         GradientStop { position: 1; color: Ui.accent }
                     }
-                    Text { textFormat: Text.PlainText; anchors.centerIn: parent; text: pane.isHelper ? "◇" : "⇄"; color: Ui.accentText; font.pixelSize: 24; font.bold: true }
+                    Icon { anchors.centerIn: parent; name: pane.isHelper ? "bot" : pane.isLean ? "arrow-left-right" : "message-square"; size: 26; color: Ui.accentText }
                 }
                 Text {
                     textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : (backend.project.name || "")
+                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                     color: Ui.strong
                     font.pixelSize: Ui.fontTitle + 4
                     font.weight: Font.DemiBold
@@ -220,7 +388,10 @@ Rectangle {
                     wrapMode: Text.Wrap
                     text: pane.isHelper
                           ? qsTr("A helper started by the project's agent. It works in its own container on branch %1 and reports back when done; you can message it here.").arg(pane.t.branch || "sb/…")
-                          : qsTr("Your project's agent. It works in its own container on branch %1, keeps project memory, and starts helpers for work that can run in parallel.").arg(pane.t.branch || "sb/…")
+                          : pane.isLean
+                          ? (pane.isMain ? qsTr("Your project's agent.") : qsTr("Another coordinator in this project, outside the main agent's team."))
+                            + " " + qsTr("It plans and delegates: helpers do the work in parallel, each in its own container on its own branch, starting from the project base sb/main. It keeps project memory.")
+                          : qsTr("A chat of its own in this project, outside the agent's team. It works in its own container on branch %1.").arg(pane.t.branch || "sb/…")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                     lineHeight: 1.2
@@ -286,17 +457,33 @@ Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 y: 8
                 width: Math.min(800, parent.width - 40)
-                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56
+                height: Math.min(Math.max(input.implicitHeight, 24), 200) + 56 + (strip.count > 0 ? strip.implicitHeight + 6 : 0)
                 radius: Math.max(Ui.radius, 16)
                 color: Ui.surface
                 border.color: input.activeFocus ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.75) : Ui.line
                 Behavior on border.color { ColorAnimation { duration: Ui.normal } }
                 Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                AttachmentStrip {
+                    id: strip
+                    chatId: backend.threadId // each chat keeps its own files
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    anchors.topMargin: count > 0 ? 6 : 0
+                    height: implicitHeight
+                    opacity: count > 0 ? 1 : 0
+                    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    onOpenImage: (url) => pane.openImage(url)
+                    onUploadingChanged: if (uploading === 0 && pane.sendQueued) pane.send()
+                }
                 ScrollView {
                     id: inputScroll
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.top: parent.top
+                    anchors.top: strip.bottom
                     anchors.bottom: tools.top
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
@@ -316,11 +503,17 @@ Rectangle {
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody + 1
                         wrapMode: TextEdit.Wrap
+                        readOnly: pane.sendQueued // what goes is what was there when Enter was pressed
                         background: null
                         selectionColor: Ui.selection
                         leftPadding: 0
                         rightPadding: 0
                         Keys.onPressed: (e) => {
+                            if (skillPicker.handleKey(e)) return // "/" opens the project's skills
+                            if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
+                                e.accepted = true
+                                return
+                            }
                             if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && !(e.modifiers & Qt.ShiftModifier)) {
                                 pane.send()
                                 e.accepted = true
@@ -338,6 +531,7 @@ Rectangle {
                     anchors.bottomMargin: 8
                     height: 36
                     spacing: 8
+                    AttachButton { onPicked: (urls) => { strip.addUrls(urls); input.forceActiveFocus() } }
                     Row {
                         spacing: 6
                         visible: pane.mentionsGit || pane.grantPush || pane.grantPR
@@ -349,7 +543,8 @@ Rectangle {
                             delegate: Chip {
                                 required property var modelData
                                 readonly property bool on: modelData.k === "push" ? pane.grantPush : pane.grantPR
-                                text: (on ? "✓ " : "") + modelData.t
+                                text: modelData.t
+                                icon: on ? "check" : ""
                                 filled: on
                                 tint: on ? Ui.ok : Ui.muted
                                 clickable: true
@@ -361,16 +556,43 @@ Rectangle {
                             }
                         }
                     }
-                    Text {
-                        textFormat: Text.PlainText
+                    Item { // the keys, or what holds the message back
                         Layout.fillWidth: true
-                        text: qsTr("⏎ send   ⇧⏎ new line   Ctrl+K model")
-                        color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, input.activeFocus ? 0.9 : 0.5)
-                        font.pixelSize: Ui.fontSmall - 1
-                        Behavior on color { ColorAnimation { duration: Ui.normal } }
+                        implicitHeight: keys.implicitHeight
+                        clip: true
+                        readonly property string note: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
+                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send") : ""
+                        Row {
+                            id: keys
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 5
+                            visible: parent.note === ""
+                            opacity: input.activeFocus ? 0.9 : 0.55
+                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                            Repeater {
+                                model: [{ k: qsTr("Enter"), t: qsTr("send") }, { k: qsTr("Shift+Enter"), t: qsTr("new line") }, { k: "Ctrl+K", t: qsTr("model") }]
+                                delegate: Row {
+                                    required property var modelData
+                                    spacing: 4
+                                    rightPadding: 6
+                                    KeyCap { text: modelData.k; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+                                }
+                            }
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            visible: parent.note !== ""
+                            text: parent.note
+                            elide: Text.ElideRight
+                            color: strip.failed > 0 ? Ui.bad : Ui.muted
+                            font.pixelSize: Ui.fontSmall - 1
+                        }
                     }
                     SendButton {
-                        hasText: input.text.trim() !== ""
+                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0
                         working: pane.working
                         onSend: pane.send()
                         onStop: backend.stop(true)
@@ -380,20 +602,68 @@ Rectangle {
         }
     }
 
-    Connections {
-        target: backend
-        // A failed send gives the text back instead of losing it.
-        function onMessageFailed(text, error) { if (input.text.trim() === "") input.text = text }
+    // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
+    SkillPicker {
+        id: skillPicker
+        input: input
+        card: card
+        locked: pane.sendQueued
+        anchors.fill: parent
     }
 
+    // The plan floats at the transcript's top right: beside the text when there's room,
+    // a pill that opens over it when there isn't.
+    TodoPanel {
+        z: 2
+        anchors.top: parent.top
+        anchors.topMargin: 72
+        anchors.right: parent.right
+        anchors.rightMargin: 22 // clear of the scrollbar
+        roomy: (list.width - Math.min(760, list.width - 48)) / 2 >= 300 + 34
+        maxHeight: Math.max(160, list.height - 70)
+    }
+
+    Connections {
+        target: backend
+        function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
+        // A failed send gives the text and files back instead of losing them.
+        function onMessageFailed(text, error, attachments) {
+            if (input.text.trim() === "") input.text = text
+            if (attachments && attachments.length > 0 && strip.count === 0) strip.restore(attachments)
+        }
+    }
+
+    // Enter while files still upload sends once they're done.
+    property bool sendQueued: false
     function send() {
         const text = input.text.trim()
-        if (text === "")
+        if (text === "" && strip.count === 0) {
+            sendQueued = false
             return
-        backend.sendMessage(text, grantPush, grantPR)
+        }
+        if (strip.failed > 0) {
+            sendQueued = false
+            backend.toast(qsTr("Remove the files that couldn't be attached first"))
+            return
+        }
+        if (strip.uploading > 0) {
+            sendQueued = true
+            return
+        }
+        sendQueued = false
+        backend.sendMessage(text, grantPush, grantPR, strip.refs())
         input.text = ""
+        strip.clear()
         resetGrants()
         list.atEnd = true; list.latestPinned = true
+    }
+
+    // Files dragged over the chat attach to the message being written.
+    DropOverlay {
+        anchors.fill: parent
+        z: 50
+        visible: backend.threadId !== ""
+        onDropped: (urls) => { strip.addUrls(urls); input.forceActiveFocus() }
     }
 
     // ---- opening the project's chat (or why it can't) ----

@@ -33,6 +33,11 @@ func (e *Engine) MachineAPI() http.Handler {
 			}
 			m, err := e.st.MachineByToken(tok)
 			switch {
+			case errors.Is(err, store.ErrNotFound) && e.requireEmpty() == nil:
+				// a new control plane, perhaps about to be restored from a backup that knows
+				// this machine: it waits, rather than take this for being removed
+				http.Error(w, "this control plane is new and doesn't know any machines yet", http.StatusServiceUnavailable)
+				return
 			case errors.Is(err, store.ErrNotFound): // a removed machine's agent stops for good on this
 				http.Error(w, "unknown machine (was it removed from the pool?)", http.StatusUnauthorized)
 				return
@@ -105,13 +110,15 @@ func (e *Engine) MachineAPI() http.Handler {
 	mux.HandleFunc("POST /machine/v1/poll", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var req struct {
 			Running []string `json:"running"`
-			Acked   []string `json:"acked"` // the commands of its last poll's answer
+			Acked   []string `json:"acked"`      // the commands of its last poll's answer
+			Old     []string `json:"old_runner"` // running chats whose container runs an older runner
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "bad poll", http.StatusBadRequest)
 			return
 		}
 		c := e.machinePolled(m.ID, req.Running)
+		e.machineRunners(m.ID, req.Running, req.Old) // (restarted when next given work: runnerrenew.go)
 		c.ack(req.Acked)
 		e.reconcileMachine(m, req.Running)
 		deadline := time.NewTimer(pollWait)
@@ -154,6 +161,12 @@ func (e *Engine) MachineAPI() http.Handler {
 	// The runner's control API, forwarded by the machine as resumable calls.
 	mux.HandleFunc("POST /machine/v1/t/{tid}/call", chat(func(w http.ResponseWriter, r *http.Request, m *store.Machine, t *store.Thread, rt *threadRT) {
 		e.machineCall(w, r, m, rt)
+	}))
+
+	// A file the user sent the chat, streamed (not through the call relay, which buffers and
+	// base64-encodes: attachments can be 20 MB).
+	mux.HandleFunc("GET /machine/v1/t/{tid}/attachments/{sha}", chat(func(w http.ResponseWriter, r *http.Request, m *store.Machine, t *store.Thread, rt *threadRT) {
+		e.serveAttachment(w, r, t.ID, r.PathValue("sha"))
 	}))
 
 	// The chat's model API (the gateway), streamed through.
@@ -232,7 +245,7 @@ func (e *Engine) machinePolled(id string, running []string) *machineConn {
 	c.mu.Unlock()
 	if !wasOnline {
 		e.machinesChanged()
-		go e.wakeChatsOn(id)
+		e.goBG(func() { e.wakeChatsOn(id) })
 	}
 	return c
 }
@@ -248,7 +261,7 @@ func (e *Engine) wakeChatsOn(machineID string) {
 			continue
 		}
 		if n, _ := e.st.PendingMail(t.ID); n > 0 {
-			go e.ensureRunning(t.ID)
+			e.goBG(func() { e.ensureRunning(t.ID) })
 		}
 	}
 }

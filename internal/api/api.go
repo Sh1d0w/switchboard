@@ -1,6 +1,8 @@
 // Package api is the client-facing HTTP API: REST for commands and one SSE stream for
-// events. Every request needs the bearer token from <data>/token (local mode binds to
-// 127.0.0.1; remote mode will add tailnet identity on top).
+// events. There are no accounts or client tokens: the server listens on 127.0.0.1 and is
+// reached from other devices through tailscale serve, and everything that reaches it may use
+// it. HostGuard refuses unknown host names (DNS rebinding) and guard refuses changes sent by
+// web pages. Pool machines are the exception: their /machine/ routes need the machine's token.
 package api
 
 import (
@@ -55,6 +57,8 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return nil
 	})
 	a.updateRoutes(h)
+	a.webSearchRoutes(h)
+	a.backupRoutes(h)
 	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "time": time.Now().UTC()})
 		return nil
@@ -71,6 +75,117 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			return err
 		}
 		writeJSON(w, 200, ms)
+		return nil
+	})
+	// A new key for a provider (a pasted replacement).
+	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			APIKey string `json:"api_key"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if strings.TrimSpace(req.APIKey) == "" {
+			return fmt.Errorf("an API key is required")
+		}
+		p, err := a.st.Provider(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if err := core.CheckProviderKey(r.Context(), p, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+		if p, err = a.st.Provider(p.ID); err != nil {
+			return err
+		}
+		models, _ := a.e.RefreshModels(r.Context(), p.ID)
+		writeJSON(w, 200, map[string]any{"provider": p, "models": nonNil(models)})
+		return nil
+	})
+	// A curated provider's whole catalog (OpenRouter), and which of it the user enabled.
+	h("GET /api/v1/providers/{id}/catalog", func(w http.ResponseWriter, r *http.Request) error {
+		cat, err := a.e.Catalog(r.Context(), r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, cat)
+		return nil
+	})
+	h("PUT /api/v1/providers/{id}/models", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Enabled []string `json:"enabled"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		ms, err := a.e.SetEnabledModels(r.Context(), r.PathValue("id"), req.Enabled)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, nonNil(ms))
+		return nil
+	})
+	h("GET /api/v1/providers/{id}/account", func(w http.ResponseWriter, r *http.Request) error {
+		acc, err := a.e.OpenRouterAccount(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, acc)
+		return nil
+	})
+	// Connecting an OpenRouter account: the app listens on a loopback port of its own and
+	// asks for the sign-in page (the PKCE verifier stays here); the browser brings the
+	// code back to the app, which hands it over with the state to finish.
+	h("POST /api/v1/openrouter/auth", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			CallbackURL string `json:"callback_url"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		u, nonce, callback, err := a.e.StartOpenRouterAuth(req.CallbackURL)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"url": u, "state": nonce, "callback_url": callback})
+		return nil
+	})
+	h("DELETE /api/v1/openrouter/auth/{state}", func(w http.ResponseWriter, r *http.Request) error {
+		a.e.CancelOpenRouterAuth(r.PathValue("state"))
+		return ok(w, nil)
+	})
+	h("POST /api/v1/openrouter/connect", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			State      string `json:"state"`
+			Code       string `json:"code"`
+			ProviderID string `json:"provider_id"` // reconnecting: replace this provider's key
+			Name       string `json:"name"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		p, err := a.e.CompleteOpenRouterAuth(r.Context(), req.State, req.Code, req.ProviderID, req.Name)
+		if err != nil {
+			return err
+		}
+		models, err := a.e.RefreshModels(r.Context(), p.ID)
+		resp := map[string]any{"provider": p, "models": nonNil(models)}
+		if err != nil {
+			resp["warning"] = "connected, but could not list models: " + err.Error()
+		}
+		writeJSON(w, 201, resp)
+		return nil
+	})
+	// What a model name ("opus 5.5") resolves to, by the rules spawn_agent uses.
+	h("GET /api/v1/models/resolve", func(w http.ResponseWriter, r *http.Request) error {
+		m, err := a.e.ResolveModel(r.URL.Query().Get("q"), r.URL.Query().Get("prefer"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, m)
 		return nil
 	})
 	h("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) error {
@@ -167,8 +282,12 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		return ok(w, nil)
 	})
 	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
+		t, err := a.st.Thread(r.PathValue("id"))
+		if err != nil {
 			return err
+		}
+		if t.Kind == "orchestrator" && t.ParentID == "" { // (it goes with its project)
+			return core.ErrDeleteMain
 		}
 		go a.e.DeleteChatLogged(r.PathValue("id"))
 		return ok(w, nil)
@@ -277,58 +396,10 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		return ok(w, a.e.MemoryDelete(r.PathValue("id"), r.PathValue("path")))
 	})
-	// scheduled runs
-	h("GET /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
-		xs, err := a.e.Schedules(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, xs)
-		return nil
-	})
-	h("POST /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
-		var x store.Schedule
-		if err := decode(r, &x); err != nil {
-			return err
-		}
-		x.ID, x.ProjectID, x.LastRun, x.LastThread, x.LastError = "", r.PathValue("id"), 0, "", ""
-		if err := a.e.SaveSchedule(&x); err != nil {
-			return err
-		}
-		writeJSON(w, 201, x)
-		return nil
-	})
-	h("PUT /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		cur, err := a.st.Schedule(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		var x store.Schedule
-		if err := decode(r, &x); err != nil {
-			return err
-		}
-		cur.Name, cur.Cron, cur.Task, cur.Enabled = x.Name, x.Cron, x.Task, x.Enabled
-		return ok(w, a.e.SaveSchedule(cur))
-	})
-	h("DELETE /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
-		return ok(w, a.st.DeleteSchedule(r.PathValue("id")))
-	})
-	h("POST /api/v1/schedules/{id}/run", func(w http.ResponseWriter, r *http.Request) error {
-		t, err := a.e.RunSchedule(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, t)
-		return nil
-	})
-	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
-		as, err := a.st.Artifacts(r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, nonNil(as))
-		return nil
-	})
+	a.memoryTidyRoutes(h) // memtidy.go
+	a.automationRoutes(h) // (and the schedules routes from before, as aliases)
+	a.artifactRoutes(h)   // list, search and delete
+	a.reviewRoutes(h)     // code review comments on a chat's diff
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
@@ -401,6 +472,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if s, ok := a.e.Stats(t.ID); ok {
 			resp["stats"] = s
 		}
+		if pl := a.e.Placement(t.ID); pl != nil { // why it runs where it does
+			resp["placement"] = pl
+		}
 		writeJSON(w, 200, resp)
 		return nil
 	})
@@ -442,21 +516,161 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		if r.URL.Query().Get("lean") == "1" {
+			leanEvents(evs)
+		}
 		writeJSON(w, 200, nonNil(evs))
 		return nil
 	})
 	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text  string      `json:"text"`
-			Grant store.Grant `json:"grant"`
+			Text        string             `json:"text"`
+			Grant       store.Grant        `json:"grant"`
+			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant))
+		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
+	})
+	// A file removed from the message being written: gone from the server at once.
+	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.DropAttachment(r.PathValue("id"), r.PathValue("sha")))
+	})
+	// A file to send with a message: the raw bytes, ?name= the file's name. The answer is
+	// the ref to send ({sha, name, mime, size}); the type is sniffed from the bytes.
+	h("POST /api/v1/threads/{id}/attachments", func(w http.ResponseWriter, r *http.Request) error {
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, core.MaxAttachmentSize))
+		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("file too large (max %d MB)", core.MaxAttachmentSize>>20)})
+			return nil
+		} else if err != nil {
+			return err
+		}
+		att, err := a.e.UploadAttachment(r.PathValue("id"), r.URL.Query().Get("name"), data)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 201, att)
+		return nil
 	})
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
+	})
+	// Done: archive the chat and its helpers and free their disk. 409 when it can't be done
+	// now (a helper still working, unsaved work: listed in "uncommitted"); ?discard=1 frees
+	// workspaces with unsaved work anyway.
+	// Delete archived chats (with their helpers): the ones given, or all archived more than
+	// older_than_days ago (0: all). It answers what goes and what stays (and why) at once;
+	// the deleting itself runs on, and the apps hear thread_deleted.
+	h("POST /api/v1/projects/{id}/archive/delete", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			IDs       []string `json:"ids"`
+			OlderThan *int     `json:"older_than_days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		if len(req.IDs) == 0 && (req.OlderThan == nil || *req.OlderThan < 0) {
+			return fmt.Errorf("give ids, or older_than_days")
+		}
+		if req.OlderThan != nil && *req.OlderThan > 36500 {
+			return fmt.Errorf("older_than_days: at most 36500")
+		}
+		older := 0
+		if req.OlderThan != nil {
+			older = *req.OlderThan
+		}
+		plan, err := a.e.PlanArchiveDelete(r.PathValue("id"), req.IDs, time.Duration(older)*24*time.Hour)
+		if err != nil {
+			return err
+		}
+		go a.e.DeleteArchived(plan)
+		writeJSON(w, 200, plan)
+		return nil
+	})
+	// Archived chats are deleted on their own this many days after they were archived or
+	// last active (0: never).
+	// The server's default advisor model ("" for none); a project can choose another or none.
+	h("GET /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
+		return nil
+	})
+	h("PUT /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Model string `json:"model"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		before := a.e.AdvisorModel()
+		if err := a.e.SetAdvisorModel(strings.TrimSpace(req.Model)); err != nil {
+			return err
+		}
+		if a.e.AdvisorModel() != before { // chats of projects on the server's default learn of it
+			a.e.ReloadAgents(func(t *store.Thread) bool {
+				p, err := a.st.Project(t.ProjectID)
+				return err == nil && p.Advisor == ""
+			})
+		}
+		a.e.Emit("", "", "advisor", map[string]string{"model": a.e.AdvisorModel()}, true) // (every app's settings follow)
+		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
+		return nil
+	})
+	h("GET /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
+		return nil
+	})
+	// The repository policy: where local repositories may live, and the user's own git
+	// servers (core/repopolicy.go). PUT replaces the lists it's given (a list left out stays)
+	// and answers both as saved.
+	h("GET /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, a.e.RepoPolicy())
+		return nil
+	})
+	h("PUT /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			LocalFolders *[]string `json:"local_folders"`
+			PrivateHosts *[]string `json:"private_hosts"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		pol := a.e.RepoPolicy()
+		if req.LocalFolders != nil {
+			pol.LocalFolders = *req.LocalFolders
+		}
+		if req.PrivateHosts != nil {
+			pol.PrivateHosts = *req.PrivateHosts
+		}
+		saved, err := a.e.SetRepoPolicy(pol)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, saved)
+		return nil
+	})
+	h("PUT /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+		var req struct {
+			Days int `json:"days"`
+		}
+		if err := decode(r, &req); err != nil {
+			return err
+		}
+		return ok(w, a.e.SetRetentionDays(req.Days))
+	})
+	h("POST /api/v1/threads/{id}/done", func(w http.ResponseWriter, r *http.Request) error {
+		res, err := a.e.MarkDone(r.Context(), r.PathValue("id"), "user", r.URL.Query().Get("discard") == "1")
+		var refusal *core.DoneRefusal
+		if errors.As(err, &refusal) {
+			writeJSON(w, http.StatusConflict, refusal)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, res)
+		return nil
 	})
 	// artifacts
 	h("GET /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -494,14 +708,24 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(items))
 		return nil
 	})
+	// a push or PR approval's staged commit, as approving publishes it (read on the host)
+	h("GET /api/v1/inbox/{id}/diff", func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.e.ApprovalDiff(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, d)
+		return nil
+	})
 	h("POST /api/v1/inbox/{id}/answer", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Text string `json:"text"`
+			Text   string `json:"text"`
+			Always bool   `json:"always"` // a connected tool's call: approve and always allow that tool
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.AnswerInbox(r.PathValue("id"), req.Text))
+		return ok(w, a.e.AnswerInboxAlways(r.PathValue("id"), req.Text, req.Always))
 	})
 	// blobs
 	h("GET /api/v1/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) error {
@@ -573,18 +797,22 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		a.e.WarmUp(t) // the project was opened: its next message shouldn't wait
 		writeJSON(w, 200, t)
 		return nil
 	})
 	root := http.NewServeMux()
 	a.connectRoutes(root)
 	a.machineRoutes(h, root)
-	root.Handle("/", a.guard(mux))
+	a.skillRoutes(h)
+	a.mcpRoutes(h) // connected tools (mcp.go)
+	root.Handle("/", a.guard(gzipJSON(mux)))
 	return root
 }
 
-// connectRoutes serve the browser side of the GitHub App setup. They carry no bearer token
-// (the browser can't); each step is authorised by a single-use random state instead.
+// connectRoutes serve the browser side of the GitHub App setup. GitHub sends the browser
+// here, so they sit outside the web-page guard; each step is authorised by a single-use
+// random state instead.
 func (a *API) connectRoutes(mux *http.ServeMux) {
 	page := func(w http.ResponseWriter, title, body string) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -672,6 +900,11 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if kind == core.KindOpenRouter { // (a new vendor provider may name its own address; this one can't)
+		if err := core.CheckProviderKey(r.Context(), &store.Provider{Name: req.Name, Kind: kind, BaseURL: base}, strings.TrimSpace(req.APIKey)); err != nil {
+			return err
+		}
+	}
 	p, err := a.st.CreateProvider(req.Name, kind, base, strings.TrimSpace(req.APIKey))
 	if err != nil {
 		return err
@@ -698,6 +931,8 @@ type projectReq struct {
 	// chats run only on machines with all of these labels
 	MachineLabels *[]string `json:"machine_labels"`
 	FallbackModel *string   `json:"fallback_model"`
+	// the advisor its chats consult: "" the server's default, "off" none, or a model id
+	Advisor *string `json:"advisor"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -760,6 +995,15 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 		}
 		p.FallbackModel = *req.FallbackModel
 	}
+	if req.Advisor != nil {
+		v := strings.TrimSpace(*req.Advisor)
+		if v != "" && v != "off" {
+			if _, err := st.Model(v); err != nil {
+				return fmt.Errorf("unknown advisor model %q (use a model id, \"off\", or empty for the server's default)", v)
+			}
+		}
+		p.Advisor = v
+	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")
 	}
@@ -790,6 +1034,9 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
+	if err := a.e.CheckNewRepos(r.Context(), p.Repos, nil); err != nil {
+		return err
+	}
 	if p.DefaultModel == "" { // pick the first tool-capable model
 		ms, _ := a.st.Models()
 		for _, m := range ms {
@@ -816,7 +1063,17 @@ func (a *API) getProject(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	secs, _ := a.st.Secrets(p.ID)
-	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs)})
+	// repo_problems: the repositories the repository policy doesn't allow (name → message);
+	// the project's chats won't start until they're allowed or changed
+	// mcp_hosts / mcp_reach: what its chats reach through Switchboard's connected tools (the
+	// Network section says so)
+	reach := a.e.McpHosts(p.ID)
+	hosts := []string{}
+	for _, x := range reach {
+		hosts = append(hosts, x.Host)
+	}
+	writeJSON(w, 200, map[string]any{"project": p, "secrets": nonNil(secs), "repo_problems": a.e.RepoProblems(r.Context(), p),
+		"mcp_hosts": hosts, "mcp_reach": reach})
 	return nil
 }
 
@@ -829,11 +1086,15 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	permission := p.Permission
+	permission, advisor := p.Permission, p.Advisor
+	before := p.Repos
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
+		return err
+	}
+	if err := a.e.CheckNewRepos(r.Context(), p.Repos, before); err != nil {
 		return err
 	}
 	if err := a.st.UpdateProject(p); err != nil {
@@ -841,7 +1102,9 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, "", "project", p, false)
 	a.e.ProjectUpdated(p)
-	if p.Permission != permission { // running chats switch modes after their current turn
+	// running chats switch modes, or learn of their advisor (its tool and instructions), after
+	// their current turn
+	if p.Permission != permission || p.Advisor != advisor {
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
 	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container
@@ -917,7 +1180,7 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
 	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant); err != nil {
+		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant, nil); err != nil {
 			return err
 		}
 	}
@@ -1012,6 +1275,34 @@ func ok(w http.ResponseWriter, err error) error {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
+}
+
+// leanEvents drops what the app's tidy view never shows from a chat's history: the output
+// of tool calls and the text of reasoning (most of a chat's bytes). Everything else is as
+// stored; the detailed view asks without lean.
+func leanEvents(evs []store.Event) {
+	for i := range evs {
+		var drop string
+		switch evs[i].Type {
+		case "tool_call":
+			drop = "output"
+		case "reasoning":
+			drop = "text"
+		default:
+			continue
+		}
+		var p map[string]json.RawMessage
+		if json.Unmarshal(evs[i].Payload, &p) != nil {
+			continue
+		}
+		if _, ok := p[drop]; !ok {
+			continue
+		}
+		delete(p, drop)
+		if b, err := json.Marshal(p); err == nil {
+			evs[i].Payload = b
+		}
+	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

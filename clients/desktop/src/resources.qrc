@@ -8,16 +8,59 @@
         <file>ContextGauge.qml</file>
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
+        <file>ChangedFileList.qml</file>
+        <file>DiffView.qml</file>
+        <file>StagedDiff.qml</file>
+        <file>OutdatedSection.qml</file>
+        <file>Review.qml</file>
+        <file>ReviewBar.qml</file>
+        <file>ReviewCard.qml</file>
+        <file>ReviewComposer.qml</file>
+        <file>ReviewGrants.qml</file>
+        <file>ReviewReplyCard.qml</file>
+        <file>ReviewThread.qml</file>
         <file>MemoryView.qml</file>
+        <file>MemoryTidyCard.qml</file>
+        <file>SkillsEditor.qml</file>
+        <file>SkillPicker.qml</file>
+        <file>SkillChip.qml</file>
+        <file>SkillApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>
-        <file>TodoBar.qml</file>
+        <file>TodoPanel.qml</file>
+        <file>Icon.qml</file>
         <file>ArtifactPanel.qml</file>
+        <file>ArtifactsBrowser.qml</file>
+        <file>AutomationsBrowser.qml</file>
+        <file>AutomationsEntry.qml</file>
+        <file>AutomationRow.qml</file>
+        <file>AutomationEditor.qml</file>
+        <file>AutomationRuns.qml</file>
+        <file>AutomationCard.qml</file>
+        <file>AutomationEvent.qml</file>
+        <file>SchedulePicker.qml</file>
+        <file>TimeField.qml</file>
+        <file>DayChips.qml</file>
+        <file>CalendarPopup.qml</file>
+        <file>ZoneSelect.qml</file>
+        <file>MiniSwitch.qml</file>
         <file>ModelPicker.qml</file>
         <file>Settings.qml</file>
         <file>GitConnections.qml</file>
+        <file>RepoPolicy.qml</file>
+        <file>OpenRouterConnect.qml</file>
+        <file>McpConnections.qml</file>
+        <file>McpConnect.qml</file>
+        <file>McpTools.qml</file>
+        <file>McpApprovalCard.qml</file>
+        <file>McpProjectSection.qml</file>
+        <file>Segmented.qml</file>
+        <file>OpenRouterModels.qml</file>
         <file>MachinesPane.qml</file>
+        <file>WebSearchPane.qml</file>
+        <file>MachineUsage.qml</file>
+        <file>UsageMeter.qml</file>
         <file>StepItem.qml</file>
         <file>ConfirmButton.qml</file>
         <file>RepoPicker.qml</file>
@@ -31,6 +74,10 @@
         <file>Field.qml</file>
         <file>AskCard.qml</file>
         <file>Welcome.qml</file>
+        <file>BackupsPane.qml</file>
+        <file>RestoreFlow.qml</file>
+        <file>StorageFields.qml</file>
+        <file>WelcomeRestore.qml</file>
         <file>SetupProgress.qml</file>
         <file>CheckMark.qml</file>
         <file>Select.qml</file>
@@ -43,6 +90,17 @@
         <file>Toast.qml</file>
         <file>Lightbox.qml</file>
         <file>HelpOverlay.qml</file>
+        <file>RichMessage.qml</file>
+        <file>CodeBlock.qml</file>
+        <file>CopyButton.qml</file>
+        <file>CodeState.qml</file>
+        <file>RoundedImage.qml</file>
+        <file>FileChip.qml</file>
+        <file>AttachButton.qml</file>
+        <file>AttachmentStrip.qml</file>
+        <file>AttachmentGrid.qml</file>
+        <file>DropOverlay.qml</file>
+        <file>KeyCap.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

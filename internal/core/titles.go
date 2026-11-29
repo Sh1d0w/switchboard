@@ -57,8 +57,8 @@ func cleanTitle(s string) string {
 // autoTitle asks the chat's own model for a short title for a helper's task, in the
 // background. Failures keep the fallback title.
 func (e *Engine) autoTitle(t *store.Thread, task string) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	e.goBG(func() {
+		ctx, cancel := context.WithTimeout(e.bgCtx, 90*time.Second)
 		defer cancel()
 		m, err := e.st.Model(t.ModelID)
 		if err != nil {
@@ -76,7 +76,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			return
 		}
 		// the chat's to pay, like its own requests
-		e.recordUsage(t, m, used.normalise(kindOf(pv).inputIncludesCached))
+		e.recordUsage(t, m, used.normalise(kindOf(pv)))
 		title := cleanTitle(stripThinking(ans))
 		if len([]rune(title)) < 3 {
 			return
@@ -87,7 +87,7 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if cur, err := e.st.Thread(t.ID); err == nil {
 			e.Emit(cur.ProjectID, cur.ID, "thread", cur, false)
 		}
-	}()
+	})
 }
 
 // stripThinking drops a <think>…</think> block some models put before their answer.
@@ -104,13 +104,14 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	if err != nil {
 		return err
 	}
-	if t.Archived == archived {
+	// (a chat brought back also forgets a done mark and what was known of its disk)
+	if t.Archived == archived && (archived || t.Disk == "" && t.DoneBy == "") {
 		return nil
 	}
 	if err := e.st.SetArchived(t.ID, archived); err != nil {
 		return err
 	}
-	t.Archived = archived
+	t.Archived, t.Disk, t.DoneBy = archived, "", ""
 	e.Emit(t.ProjectID, t.ID, "thread", t, false)
 	return nil
 }

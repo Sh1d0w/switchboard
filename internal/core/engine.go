@@ -5,6 +5,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -31,15 +33,18 @@ type Config struct {
 }
 
 type Engine struct {
-	cfg     Config
-	st      *store.Store
-	hub     *Hub
-	mu      sync.Mutex
-	rts     map[string]*threadRT // live thread runtimes, by thread id
-	emitMu  sync.Mutex           // keeps event ids and publish order identical
-	secMu   sync.Mutex
-	secrets map[string][]string // project -> secret values to mask (cache)
-	locks   sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+	// repoFlagged: repositories a chat's start refused for what their host resolved to
+	// (project id + "\x00" + repo name → message), shown in project settings (repopolicy.go)
+	repoFlagged sync.Map
+	cfg         Config
+	st          *store.Store
+	hub         *Hub
+	mu          sync.Mutex
+	rts         map[string]*threadRT // live thread runtimes, by thread id
+	emitMu      sync.Mutex           // keeps event ids and publish order identical
+	secMu       sync.Mutex
+	secrets     map[string][]string // project -> secret values to mask (cache)
+	locks       sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
@@ -47,13 +52,36 @@ type Engine struct {
 	instance   string // this control plane (labels its containers; DataDir/instance)
 
 	machineConns sync.Map // machine id -> *machineConn
+	usageReads   sync.Map // machine id -> *usageRead (hostusage.go)
+	place        placer   // where new chats start (placement.go)
 	calls        sync.Map // machine call id -> *pendingCall (machineapi.go)
 	embedOnce    sync.Once
 
-	statsMu       sync.Mutex
-	stats         map[string]ChatStats // thread id -> its context and speed (stats.go)
-	permissions   sync.Map             // inbox item id -> *pendingPermission (permissions.go)
-	scheduleRetry sync.Map             // schedule id -> no new attempt before (schedules.go)
+	statsMu     sync.Mutex
+	stats       map[string]ChatStats // thread id -> its context and speed (stats.go)
+	permissions sync.Map             // inbox item id -> *pendingPermission (permissions.go)
+	retries     sync.Map             // automation id -> no new start before (automations.go)
+	runChats    sync.Map             // chat id -> the automation run it is (automations.go)
+
+	tidyRetry sync.Map // project id -> no automatic memory tidy before (memtidy.go)
+	clock     func() time.Time
+
+	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
+	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
+	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
+	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
+	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
+	web            webSearch      // the SearXNG instance, rate limits and cache (websearch.go)
+	bk             backupState    // the backup, check or restore under way (backup.go)
+
+	// Background work (chat starts, sweeps, titles, tidies…) runs through goBG, so Close can
+	// stop it (bgCtx ends) and wait for it; srvWG: the chats' socket servers.
+	bgCtx    context.Context
+	bgStop   context.CancelFunc
+	bgMu     sync.Mutex
+	bgClosed bool
+	bgWG     sync.WaitGroup
+	srvWG    sync.WaitGroup
 }
 
 func New(cfg Config, st *store.Store) (*Engine, error) {
@@ -69,13 +97,17 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		}
 	}
 	if cfg.MaxDepth == 0 {
-		cfg.MaxDepth = 2
+		// Two levels only: the coordinator (or a top-level chat) starts helpers; a helper that
+		// needs another agent asks its coordinator, which starts it and relays between them.
+		cfg.MaxDepth = 1
 	}
 	if cfg.MaxActive == 0 {
 		cfg.MaxActive = 4
 	}
 	images := &ImageBuilder{ImagesDir: cfg.ImagesDir, WorkDir: filepath.Join(cfg.DataDir, "build"), SecretDir: filepath.Join(cfg.RunDir, "b")}
 	e := &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, images: images, stats: map[string]ChatStats{}}
+	images.Owner = e.hostLabel // (the instance is read below)
+	e.bgCtx, e.bgStop = context.WithCancel(context.Background())
 	if err := e.ensureLocalMachine(); err != nil {
 		return nil, err
 	}
@@ -83,7 +115,47 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	if e.instance, err = instanceID(cfg.DataDir); err != nil {
 		return nil, err
 	}
+	e.initRepoPolicy()
 	return e, nil
+}
+
+// goBG runs f in the background, tracked so Close can wait for it. After Close it doesn't run
+// (and goBG reports false): the engine is shutting down.
+func (e *Engine) goBG(f func()) bool {
+	e.bgMu.Lock()
+	defer e.bgMu.Unlock()
+	if e.bgClosed {
+		return false
+	}
+	e.bgWG.Add(1) // (under bgMu: never concurrently with Close's Wait starting)
+	go func() {
+		defer e.bgWG.Done()
+		f()
+	}()
+	return true
+}
+
+// Close stops the engine's background work and waits for it to end, then closes the chats'
+// socket servers here (no new ones start after). Containers and workspaces are left as they
+// are; the store stays open (it's the caller's). Safe to call more than once.
+func (e *Engine) Close() {
+	e.bgMu.Lock()
+	if e.bgClosed {
+		e.bgMu.Unlock()
+		return
+	}
+	e.bgClosed = true
+	e.bgMu.Unlock()
+	e.bgStop()
+	e.bgWG.Wait()
+	e.mu.Lock()
+	for _, rt := range e.rts {
+		for _, s := range rt.servers {
+			s.Close()
+		}
+	}
+	e.mu.Unlock()
+	e.srvWG.Wait()
 }
 
 // SecureDir makes sure a directory holding sockets, secrets or data is this user's alone:

@@ -56,7 +56,7 @@ ColumnLayout {
             x: 12; y: 9
             width: parent.width - 24
             spacing: 10
-            Text { textFormat: Text.PlainText; text: "🔒"; font.pixelSize: 14 }
+            Icon { Layout.alignment: Qt.AlignVCenter; name: "shield-check"; size: 16; color: Ui.ok }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
@@ -161,7 +161,7 @@ ColumnLayout {
                     }
                 }
             }
-            PrimaryButton { text: qsTr("Create app on GitHub  ↗"); onClicked: backend.connectGitHub() }
+            PrimaryButton { text: qsTr("Create app on GitHub"); trailingIcon: "external-link"; onClicked: backend.connectGitHub() }
         }
         StepItem {
             Layout.fillWidth: true
@@ -181,7 +181,7 @@ ColumnLayout {
             }
             RowLayout {
                 spacing: 8
-                PrimaryButton { text: qsTr("Choose repositories on GitHub  ↗"); onClicked: backend.openLink(git.github.detail) }
+                PrimaryButton { text: qsTr("Choose repositories on GitHub"); trailingIcon: "external-link"; onClicked: backend.openLink(git.github.detail) }
                 PrimaryButton { text: qsTr("I've done it"); quiet: true; onClicked: backend.loadConnections() }
             }
         }
@@ -197,11 +197,11 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 color: Ui.text
                 font.pixelSize: Ui.fontSmall + 1
-                text: qsTr("Open a project's settings (Ctrl+,) and choose ＋ Add repository. Your GitHub repositories appear there. Agents push and open pull requests only when you ask in your message, or after you approve.")
+                text: qsTr("Open a project's settings (Ctrl+,) and choose “Add repository”. Your GitHub repositories appear there. Agents push and open pull requests only when you ask in your message, or after you approve.")
             }
             RowLayout {
                 spacing: 8
-                PrimaryButton { text: qsTr("Manage repositories  ↗"); quiet: true; onClicked: backend.openLink(git.github.detail) }
+                PrimaryButton { text: qsTr("Manage repositories"); trailingIcon: "external-link"; quiet: true; onClicked: backend.openLink(git.github.detail) }
                 ConfirmButton {
                     text: qsTr("Disconnect")
                     confirmText: qsTr("Click again to disconnect")
@@ -326,7 +326,8 @@ ColumnLayout {
             RowLayout {
                 spacing: 8
                 PrimaryButton {
-                    text: qsTr("Open GitLab token page  ↗")
+                    text: qsTr("Open GitLab token page")
+                    trailingIcon: "external-link"
                     onClicked: backend.openLink((git.glSelfHosted ? glUrl.text.trim().replace(/\/+$/, "") : "https://gitlab.com")
                                                 + "/-/user_settings/personal_access_tokens?name=Switchboard&scopes=api,read_repository,write_repository")
                 }

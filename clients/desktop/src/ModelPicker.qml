@@ -68,7 +68,7 @@ Popup {
                     anchors.leftMargin: 18
                     anchors.rightMargin: 18
                     spacing: 6
-                    Text { textFormat: Text.PlainText; text: modelData.id === picker.current ? "●" : ""; color: Ui.accent; font.pixelSize: 9; Layout.preferredWidth: 10 }
+                    Item { Layout.preferredWidth: 16; Layout.preferredHeight: 16; Icon { anchors.centerIn: parent; visible: modelData.id === picker.current; name: "check"; size: 16; color: Ui.accent } }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.strong; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
                     Chip { visible: modelData.caps.tools === true; text: qsTr("tools") }
                     Chip { visible: modelData.caps.tools === false; text: qsTr("chat only"); tint: Ui.warn }

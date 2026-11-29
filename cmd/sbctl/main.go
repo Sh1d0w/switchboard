@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var base = envOr("SB_ADDR", "http://127.0.0.1:7777")
@@ -30,24 +32,34 @@ const usage = `sbctl — Switchboard from the terminal
 
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
-  sbctl schedule add <project> --name N --cron "0 3 * * *" "task"   a helper on a timetable
-  sbctl schedule list <project> | run <id> | rm <id>
+  sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
+                     [--tz Z] [--repo R]... [--model ID] [--mode helper|chat] [--notify never|attention|always]
+                     [--after archive|keep] [--allow-push] [--allow-pr] [--paused]   an agent on a timetable
+  sbctl automation list [project] | set <id> [flags] | pause|resume|run|rm|runs <id>
+  sbctl automation preview (--cron C | --once T) [--tz Z]       next runs of a timetable
+  sbctl schedule add|list|run|rm …                   (older form of automation)
   sbctl provider add <name> <base-url> [--key KEY]   add an OpenAI-compatible endpoint
-  sbctl provider add <name> --kind anthropic|openai|google --key KEY   add a vendor's API
+  sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
+  sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
-  sbctl models [--test <model-id>]                   list models / run the capability test
-  sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
-                       [--network open|restricted|none] [--allow host,*.host,@npm]
+  sbctl advisor [set <model-id> | off]                the server's default advisor (projects may choose their own)
+  sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
+  sbctl project create <name> [project flags]
+  sbctl project set <id> [project flags]             change only the settings you name
+      project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
+                     [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
+                     [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --advisor: the model its helpers and plain chats consult, none, or the server's)
   sbctl project list | show <id>
-  sbctl project set <id> [--bootstrap-file F] [--start-hook-file F] [--env K=V]... [--model ID]
-                         [--network M] [--allow LIST] [--repo name=url]... [--machine-label L]...
-                         [--fallback-model ID]   (switch to it when the provider keeps rate limiting)
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
-  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--allow push,pr] [message]
+  sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr]
                                                      --wait: follow until it and its helpers finish
-                                                     --allow: your message permits pushing / opening a PR
+                                                       (chat new: only with a message)
+                                                     --allow: your message permits pushing (push),
+                                                       opening a PR (pr), or both (push,pr)
   sbctl chats <project-id>                           tree of chats and helpers
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -56,8 +68,18 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
-  sbctl artifacts <project-id> | artifact <id>
-  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> | deny <inbox-id>
+  sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
+  sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
+  sbctl skills <project-id> [name]                   list a project's skills (as /name), or show one
+  sbctl skill save <project-id> <name> <file.md>      add or replace a project skill (frontmatter + text)
+  sbctl skill rm <project-id> <name>                 (a skill name may start with / or not)
+  sbctl artifacts <project-id> [words]               list (or search) a project's artifacts
+  sbctl artifact <id> | artifact rm <id>...          show one, or delete some for good
+  sbctl inbox | answer <inbox-id> <text> | approve <inbox-id> [--always] | deny <inbox-id>
+                                                     --always: a connected tool's call, and allow that tool from now on
+  sbctl mcp list | catalog | add <name> <url> (--oauth | --key KEY | --none) | connect <id>
+  sbctl mcp disconnect <id> | rm <id> | tools <id>   connected tools (remote MCP servers)
+  sbctl project mcp list|attach|detach|policy|calls <project> …   a project's connected tools
 `
 
 func main() {
@@ -91,6 +113,25 @@ func parse(fs *flag.FlagSet, args []string) []string {
 	return pos
 }
 
+// grantOf reads --allow: a comma-separated list of exactly "push" and "pr".
+func grantOf(allow string) (map[string]bool, error) {
+	g := map[string]bool{"push": false, "pr": false}
+	for _, a := range strings.Split(allow, ",") {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "" {
+			continue
+		}
+		if _, ok := g[a]; !ok {
+			return nil, fmt.Errorf("--allow takes push, pr or push,pr, not %q", a)
+		}
+		g[a] = true
+	}
+	return g, nil
+}
+
+// skillName is a skill's name as the API takes it: the "/" it's run with is optional.
+func skillName(s string) string { return url.PathEscape(strings.TrimPrefix(s, "/")) }
+
 func need(pos []string, n int, what string) error {
 	if len(pos) < n {
 		return fmt.Errorf("usage: sbctl %s", what)
@@ -106,10 +147,25 @@ func run(cmd string, args []string) error {
 		return machineCmd(args)
 	case "schedule":
 		return scheduleCmd(args)
+	case "automation", "automations":
+		return automationCmd(args)
+	case "mcp":
+		return mcpCmd(args)
+	case "advisor":
+		return advisorCmd(args)
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
+		resolve := fs.String("resolve", "", "a model name, resolved as spawn_agent does")
 		parse(fs, args)
+		if *resolve != "" {
+			var m map[string]any
+			if err := call("GET", "/models/resolve?q="+url.QueryEscape(*resolve), nil, &m); err != nil {
+				return err
+			}
+			fmt.Println(m["id"])
+			return nil
+		}
 		if *test != "" {
 			fmt.Println("testing", *test, "(tool calls ×3, vision with a known-answer image)…")
 			var m map[string]any
@@ -132,16 +188,21 @@ func run(cmd string, args []string) error {
 		return projectCmd(args)
 	case "chat":
 		if len(args) == 0 || args[0] != "new" {
-			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [message]")
+			return fmt.Errorf("usage: sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]")
 		}
 		fs := flag.NewFlagSet("chat", flag.ExitOnError)
 		orch := fs.Bool("orchestrator", false, "")
 		model := fs.String("model", "", "")
 		title := fs.String("title", "", "")
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi // (repeatable: --allow push --allow pr)
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args[1:])
-		if err := need(pos, 1, "chat new <project-id> [message]"); err != nil {
+		if err := need(pos, 1, "chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]"); err != nil {
+			return err
+		}
+		grant, err := grantOf(allow.String())
+		if err != nil {
 			return err
 		}
 		kind := "chat"
@@ -150,8 +211,7 @@ func run(cmd string, args []string) error {
 		}
 		var t map[string]any
 		since := lastEventID(pos[0])
-		body := map[string]any{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " "),
-			"grant": map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}}
+		body := map[string]any{"kind": kind, "model_id": *model, "title": *title, "text": strings.Join(pos[1:], " "), "grant": grant}
 		if err := call("POST", "/projects/"+pos[0]+"/threads", body, &t); err != nil {
 			return err
 		}
@@ -163,9 +223,14 @@ func run(cmd string, args []string) error {
 	case "send":
 		fs := flag.NewFlagSet("send", flag.ExitOnError)
 		wait := fs.Bool("wait", false, "")
-		allow := fs.String("allow", "", "")
+		var allow multi
+		fs.Var(&allow, "allow", "")
 		pos := parse(fs, args)
-		if err := need(pos, 2, "send <chat-id> <message> [--wait]"); err != nil {
+		if err := need(pos, 2, "send <chat-id> <message> [--wait] [--allow push,pr]"); err != nil {
+			return err
+		}
+		grant, err := grantOf(allow.String())
+		if err != nil {
 			return err
 		}
 		t, err := getThread(pos[0])
@@ -174,7 +239,6 @@ func run(cmd string, args []string) error {
 		}
 		pid := t["project_id"].(string)
 		since := lastEventID(pid)
-		grant := map[string]bool{"push": strings.Contains(*allow, "push"), "pr": strings.Contains(*allow, "pr")}
 		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]any{"text": strings.Join(pos[1:], " "), "grant": grant}, nil); err != nil {
 			return err
 		}
@@ -235,6 +299,9 @@ func run(cmd string, args []string) error {
 		if err := need(args, 1, "memory <project-id> [path]"); err != nil {
 			return err
 		}
+		if args[0] == "tidy" || args[0] == "revert" {
+			return memoryCommand(args[0], args[1:])
+		}
 		if len(args) == 1 {
 			var files []string
 			if err := call("GET", "/projects/"+args[0]+"/memory", nil, &files); err != nil {
@@ -249,21 +316,79 @@ func run(cmd string, args []string) error {
 		}
 		fmt.Print(m["content"])
 		return nil
-	case "artifacts":
-		if err := need(args, 1, "artifacts <project-id>"); err != nil {
+	case "skills":
+		if err := need(args, 1, "skills <project-id> [name]"); err != nil {
 			return err
 		}
+		if len(args) == 1 {
+			var xs []map[string]any
+			if err := call("GET", "/projects/"+args[0]+"/skills", nil, &xs); err != nil {
+				return err
+			}
+			for _, x := range xs {
+				note := ""
+				if x["shadowed"] == true {
+					note = " (replaced by the project's)"
+				}
+				fmt.Printf("/%-24v %-8v %v%s\n", x["name"], x["source"], x["description"], note)
+			}
+			return nil
+		}
+		var x map[string]any
+		if err := call("GET", "/projects/"+args[0]+"/skills/"+skillName(args[1]), nil, &x); err != nil {
+			return err
+		}
+		fmt.Printf("/%v (%v): %v\n", x["name"], x["source"], x["description"])
+		if a, _ := x["arguments"].(string); a != "" {
+			fmt.Printf("arguments: %s\n", a)
+		}
+		fmt.Printf("\n%v", x["body"])
+		return nil
+	case "skill":
+		if len(args) == 3 && args[0] == "rm" {
+			return call("DELETE", "/projects/"+args[1]+"/skills/"+skillName(args[2]), nil, nil)
+		}
+		if len(args) != 4 || args[0] != "save" {
+			return fmt.Errorf("usage: sbctl skill save <project-id> <name> <file.md> | skill rm <project-id> <name>")
+		}
+		b, err := os.ReadFile(args[3])
+		if err != nil {
+			return err
+		}
+		// the server reads the frontmatter (and checks it names this skill)
+		return call("PUT", "/projects/"+args[1]+"/skills/"+skillName(args[2]), map[string]string{"content": string(b)}, nil)
+	case "artifacts":
+		if err := need(args, 1, "artifacts <project-id> [words]"); err != nil {
+			return err
+		}
+		path := "/projects/" + args[0] + "/artifacts"
+		if len(args) > 1 {
+			path += "?q=" + url.QueryEscape(strings.Join(args[1:], " "))
+		}
 		var as []map[string]any
-		if err := call("GET", "/projects/"+args[0]+"/artifacts", nil, &as); err != nil {
+		if err := call("GET", path, nil, &as); err != nil {
 			return err
 		}
 		for _, a := range as {
-			fmt.Printf("%v  v%v  [%v]  %v\n", a["id"], a["version"], a["kind"], a["title"])
+			snip, _ := a["snippet"].(string)
+			fmt.Printf("%v  v%v  [%v]  %v  %s\n", a["id"], a["version"], a["kind"], a["title"], snip)
 		}
 		return nil
 	case "artifact":
 		if err := need(args, 1, "artifact <id>"); err != nil {
 			return err
+		}
+		if args[0] == "rm" {
+			if err := need(args, 2, "artifact rm <id>..."); err != nil {
+				return err
+			}
+			for _, id := range args[1:] {
+				if err := call("DELETE", "/artifacts/"+id, nil, nil); err != nil {
+					return fmt.Errorf("%s: %w", id, err)
+				}
+				fmt.Println("deleted", id)
+			}
+			return nil
 		}
 		var a map[string]any
 		if err := call("GET", "/artifacts/"+args[0], nil, &a); err != nil {
@@ -298,10 +423,13 @@ func run(cmd string, args []string) error {
 		}
 		return nil
 	case "approve", "deny":
-		if err := need(args, 1, cmd+" <inbox-id>"); err != nil {
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		always := fs.Bool("always", false, "a connected tool's call: also always allow that tool in the project")
+		pos := parse(fs, args)
+		if err := need(pos, 1, cmd+" <inbox-id> [--always]"); err != nil {
 			return err
 		}
-		return call("POST", "/inbox/"+args[0]+"/answer", map[string]string{"text": cmd}, nil)
+		return call("POST", "/inbox/"+pos[0]+"/answer", map[string]any{"text": cmd, "always": *always && cmd == "approve"}, nil)
 	case "answer":
 		if err := need(args, 2, "answer <inbox-id> <text>"); err != nil {
 			return err
@@ -368,7 +496,7 @@ func providerCmd(args []string) error {
 	case "add":
 		fs := flag.NewFlagSet("provider", flag.ExitOnError)
 		key := fs.String("key", "", "")
-		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai or google")
+		kind := fs.String("kind", "", "openai-compatible (default), anthropic, openai, google or openrouter")
 		pos := parse(fs, args[1:])
 		if err := need(pos, 1, "provider add <name> [<base-url>] [--kind KIND] [--key KEY]"); err != nil {
 			return err
@@ -404,6 +532,18 @@ func providerCmd(args []string) error {
 			return err
 		}
 		return call("DELETE", "/providers/"+args[1], nil, nil)
+	case "enable": // the catalog models an OpenRouter provider offers as models
+		if err := need(args, 2, "provider enable <id> <model>..."); err != nil {
+			return err
+		}
+		var ms []map[string]any
+		if err := call("PUT", "/providers/"+args[1]+"/models", map[string]any{"enabled": args[2:]}, &ms); err != nil {
+			return err
+		}
+		for _, m := range ms {
+			fmt.Printf("  model %v\n", m["id"])
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown provider command %q", args[0])
 }
@@ -419,6 +559,7 @@ func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *str
 	fs.Var(repos, "repo", "")
 	fs.Var(&multi{}, "machine-label", "")
 	fs.String("fallback-model", "", "")
+	fs.String("advisor", "", "")
 	return
 }
 
@@ -452,6 +593,13 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 	}
 	if set["fallback-model"] {
 		body["fallback_model"] = fs.Lookup("fallback-model").Value.String()
+	}
+	if set["advisor"] { // a model id, off, or default (the server's)
+		v := fs.Lookup("advisor").Value.String()
+		if v == "default" {
+			v = ""
+		}
+		body["advisor"] = v
 	}
 	if set["machine-label"] {
 		body["machine_labels"] = []string(*fs.Lookup("machine-label").Value.(*multi))
@@ -496,6 +644,8 @@ func projectCmd(args []string) error {
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
+	case "mcp":
+		return projectMcpCmd(args)
 	case "rm":
 		if err := need(args, 1, "project rm <id>   (deletes it with everything in it)"); err != nil {
 			return err
@@ -626,7 +776,31 @@ func render(e event, live bool) {
 	}
 	switch e.Type {
 	case "user_message":
+		if rv, ok := p["review"].(map[string]any); ok { // a code review: its comments
+			cs, _ := rv["comments"].([]any)
+			fmt.Printf("%s %syou (review, %d comments):%s %s\n", who, bold, len(cs), reset, s("text"))
+			for _, c := range cs {
+				m, _ := c.(map[string]any)
+				fmt.Printf("%s   %s✎ %v:%v (%v) [%v]%s %s\n", who, amber, m["path"], m["line_start"], m["side"], m["id"], reset, oneLine(fmt.Sprint(m["body"]), 200))
+			}
+			break
+		}
+		if to, ok := p["reply_to"].(map[string]any); ok {
+			fmt.Printf("%s %syou (on %v:%v [%v]):%s %s\n", who, bold, to["path"], to["line_start"], to["comment"], reset, s("text"))
+			break
+		}
 		fmt.Printf("%s %syou:%s %s\n", who, bold, reset, s("text"))
+		if s("skill") != "" {
+			fmt.Printf("%s   %s(skill %s)%s\n", who, dim, s("skill"), reset)
+		}
+	case "review_reply":
+		state := "open"
+		if p["resolved"] == true {
+			state = "resolved"
+		}
+		fmt.Printf("%s   %s↩ replied on %s:%v [%s, %s]: %s%s\n", who, cyan, s("path"), p["line_start"], s("comment"), state, oneLine(s("text"), 200), reset)
+	case "skill_saved":
+		fmt.Printf("%s   %s✎ skill %s %s by %s%s\n", who, amber, s("name"), s("action"), s("by"), reset)
 	case "assistant_text":
 		if !live {
 			fmt.Printf("%s %s\n", who, s("text"))
@@ -663,33 +837,93 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s+ spawned %s (%s) on %s%s\n", who, amber, s("child"), s("role"), s("model"), reset)
 	case "subagent_finished":
 		fmt.Printf("%s   %s✓ helper %s (%s) reported%s\n", who, green, s("child"), s("role"), reset)
+	case "memory_tidied":
+		rules := ""
+		if p["rules_changed"] == true {
+			rules = ", RULES CHANGED"
+		}
+		fmt.Printf("%s   %s✓ memory tidied by %s: %v line(s) removed, %v added, notes +%v -%v ~%v, %v question(s)%s%s\n",
+			who, green, s("child"), p["removed"], p["added"], p["notes_added"], p["notes_removed"], p["notes_changed"], p["questions"], rules, reset)
+	case "memory_reverted":
+		fmt.Printf("%s   %smemory changes reverted (%s)%s\n", who, amber, s("commit"), reset)
 	case "status":
 		fmt.Printf("%s   %sstatus → %s%s\n", who, dim, s("status"), reset)
 	case "memory_write":
 		fmt.Printf("%s   %s✎ memory %s — %s%s\n", who, amber, s("path"), s("reason"), reset)
 	case "artifact":
 		fmt.Printf("%s   %s▤ artifact %v %v v%v (%v)%s\n", who, amber, p["action"], p["title"], p["version"], p["id"], reset)
+	case "artifacts_deleted":
+		fmt.Printf("%s   %s▤ deleted %v artifact(s): %v — %s%s\n", who, amber, p["count"], p["titles"], s("reason"), reset)
 	case "media":
-		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s\n", who, amber, s("name"), s("mime"), p["size"], reset)
+		by := "" // a helper's file, shown in the main chat too
+		if s("from") != "" {
+			by = " by " + s("from")
+			if s("role") != "" {
+				by += " (" + s("role") + ")"
+			}
+		}
+		fmt.Printf("%s   %s▣ attached %s (%s, %v bytes)%s%s\n", who, amber, s("name"), s("mime"), p["size"], by, reset)
 	case "approval":
 		if s("action") == "tool" {
 			fmt.Printf("%s   %s? wants to run: %s — sbctl approve %s (or deny)%s\n", who, amber, s("detail"), s("id"), reset)
 			break
 		}
+		if s("action") == "skill_save" {
+			fmt.Printf("%s   %s? wants to save the skill /%s (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, visible(s("name")), visible(s("description")), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(visible(s("body")), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
+			break
+		}
+		if s("action") == "automation_save" {
+			prop, _ := p["proposal"].(map[string]any)
+			str := func(k string) string { v, _ := prop[k].(string); return visible(v) }
+			verb := map[string]string{"create": "create", "edit": "change"}[s("op")]
+			fmt.Printf("%s   %s? wants to %s the automation %q: %s — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, str("name"), str("describe"), s("id"), reset)
+			for _, l := range strings.Split(strings.TrimRight(str("task"), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
+			break
+		}
+		if s("action") == "mcp_call" { // a connected tool's call: its exact arguments, one line
+			args, _ := json.Marshal(p["args"])
+			line := visible(string(args))
+			if r := []rune(line); len(r) > 300 {
+				line = string(r[:299]) + "…"
+			}
+			fmt.Printf("%s   %s? wants to call %s %s with %s — sbctl approve %s [--always] (or deny)%s\n", who, amber, visible(s("server_name")), visible(s("tool")), line, s("id"), reset)
+			break
+		}
 		what := map[string]string{"push_branch": "push", "open_pull_request": "open a PR for"}[s("action")]
 		fmt.Printf("%s   %s? wants to %s %s — sbctl approve %s (or deny)%s\n", who, amber, what, s("repo"), s("id"), reset)
 	case "approval_resolved":
+		outcome := ""
+		if o, _ := p["outcome"].(string); o != "" && o != "declined" { // (a connected tool's call: how it ended)
+			outcome = " · " + visible(o)
+		}
 		if p["approved"] == true {
-			fmt.Printf("%s   %s✓ approved%s\n", who, green, reset)
+			fmt.Printf("%s   %s✓ approved%s%s\n", who, green, outcome, reset)
 		} else {
 			fmt.Printf("%s   %s✗ declined%s\n", who, red, reset)
 		}
+	case "mcp_call": // a connected tool's call: no arguments, no result
+		line := fmt.Sprintf("%s · %s · %v ms", visible(s("server_name")), visible(s("tool")), p["ms"])
+		if o := s("outcome"); o != "ok" {
+			line += " · " + visible(o)
+		}
+		if s("policy") == "automation" {
+			line += " · ran without asking: this automation may"
+		}
+		fmt.Printf("%s   %s⌁ %s%s\n", who, dim, line, reset)
 	case "pushed":
 		fmt.Printf("%s   %s⇡ pushed %s to %s %s%s\n", who, green, s("branch"), s("repo"), s("url"), reset)
 	case "pull_request":
 		fmt.Printf("%s   %s⇡ %s #%v: %s%s\n", who, green, strings.ReplaceAll(s("kind"), "_", " "), p["number"], s("url"), reset)
 	case "warning":
-		fmt.Printf("%s   %swarning: %s%s\n", dim+"project"+reset, amber, s("message"), reset)
+		if e.ThreadID == "" {
+			who = dim + "project" + reset
+		}
+		fmt.Printf("%s   %swarning: %s%s\n", who, amber, s("message"), reset)
 	case "question":
 		fmt.Printf("%s   %s? asks you (%s): %s%s\n", who, amber, s("id"), s("text"), reset)
 	case "error":
@@ -713,6 +947,18 @@ func oneLine(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
+}
+
+// visible drops what a terminal wouldn't show as it is (escape sequences, other controls,
+// bidi and zero-width characters, Unicode tags), so a preview to approve is what's there.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.Is(unicode.Cf, r) ||
+			(r >= 0xE0000 && r <= 0xE007F) || r == ' ' || r == ' ' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // follow streams project events. With root set and untilDone, it returns once root and
@@ -959,11 +1205,14 @@ func machineCmd(args []string) error {
 		state := map[string]string{"drain": "draining", "resume": "active"}[args[0]]
 		return call("PATCH", "/machines/"+args[1], map[string]string{"state": state}, nil)
 	case "rm":
-		if err := need(args[1:], 1, "machine rm <id> [--now]"); err != nil {
+		fs := flag.NewFlagSet("machine rm", flag.ExitOnError)
+		nowFlag := fs.Bool("now", false, "stop its chats instead of waiting for them")
+		pos := parse(fs, args[1:]) // (--now before or after the id)
+		if err := need(pos, 1, "machine rm <id> [--now]"); err != nil {
 			return err
 		}
-		now := len(args) > 2 && args[2] == "--now"
-		path := "/machines/" + args[1]
+		now := *nowFlag
+		path := "/machines/" + url.PathEscape(pos[0])
 		if now {
 			path += "?force=1"
 		}
@@ -983,4 +1232,101 @@ func machineCmd(args []string) error {
 		return nil
 	}
 	return fmt.Errorf(machineUsage)
+}
+
+// memoryCommand is `sbctl memory tidy <project> [--wait]` and
+// `sbctl memory revert <project> <commit>...`.
+func memoryCommand(sub string, args []string) error {
+	wait := false
+	var pos []string
+	for _, a := range args {
+		if a == "--wait" {
+			wait = true
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	if sub == "revert" {
+		if err := need(pos, 2, "memory revert <project-id> <commit>..."); err != nil {
+			return err
+		}
+		var r map[string]string
+		if err := call("POST", "/projects/"+pos[0]+"/memory/revert", map[string]any{"commits": pos[1:]}, &r); err != nil {
+			return err
+		}
+		fmt.Println("reverted in", r["commit"])
+		return nil
+	}
+	if err := need(pos, 1, "memory tidy <project-id> [--wait]"); err != nil {
+		return err
+	}
+	since := lastEventID(pos[0])
+	var t map[string]any
+	if err := call("POST", "/projects/"+pos[0]+"/memory-tidy", nil, &t); err != nil {
+		return err
+	}
+	child := fmt.Sprint(t["id"])
+	fmt.Println(child)
+	if !wait {
+		return nil
+	}
+	// the helper's work, until its memory_tidied line reaches the main chat
+	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/api/v1/stream?project=%s&since=%d", base, pos[0], since), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 1<<20), 16<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		var e event
+		if !strings.HasPrefix(line, "data: ") || json.Unmarshal([]byte(line[6:]), &e) != nil {
+			continue
+		}
+		var p map[string]any
+		_ = json.Unmarshal(e.Payload, &p)
+		if e.ThreadID == child {
+			render(e, true)
+			if st := fmt.Sprint(p["status"]); e.Type == "status" && (st == "error" || st == "stopped") {
+				return fmt.Errorf("the memory tidy %s: %s (see sbctl log %s)", child, st, child)
+			}
+		}
+		if e.Type == "memory_tidied" && fmt.Sprint(p["child"]) == child {
+			render(e, false)
+			if p["diff"] != nil {
+				fmt.Println(p["diff"])
+			}
+			return nil
+		}
+	}
+	return sc.Err()
+}
+
+// advisorCmd shows or sets the server's default advisor model.
+func advisorCmd(args []string) error {
+	var out map[string]string
+	switch {
+	case len(args) == 0:
+		if err := call("GET", "/settings/advisor", nil, &out); err != nil {
+			return err
+		}
+	case args[0] == "off":
+		if err := call("PUT", "/settings/advisor", map[string]string{"model": ""}, &out); err != nil {
+			return err
+		}
+	case args[0] == "set" && len(args) == 2:
+		if err := call("PUT", "/settings/advisor", map[string]string{"model": args[1]}, &out); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("usage: sbctl advisor [set <model-id> | off]")
+	}
+	if out["model"] == "" {
+		fmt.Println("advisor: none (projects can still choose one)")
+	} else {
+		fmt.Println("advisor:", out["model"])
+	}
+	return nil
 }

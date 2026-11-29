@@ -18,6 +18,7 @@
 
 class QNetworkReply;
 class QJSEngine;
+class LoopbackAuth;
 
 // The app's connection to switchboardd: REST for commands, one SSE stream (all projects)
 // for live events. Holds the state the window shows; QML only lays it out.
@@ -47,10 +48,22 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
+    // Every project's automations (GET /automations), kept live from `automation` events,
+    // and the server's own time zone (what an automation without one runs in).
+    Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
+    Q_PROPERTY(QString serverTz READ serverTz NOTIFY automationsChanged)
     Q_PROPERTY(QString buildLog READ buildLog NOTIFY buildLogChanged)
     Q_PROPERTY(QVariantList connections READ connections NOTIFY connectionsChanged)
+    // GET /backup: settings (never the secret or key), status, job, warning (Settings → Backups)
+    Q_PROPERTY(QVariantMap backup READ backup NOTIFY backupChanged)
     // What the open chat's agent is doing right now ("Thinking", a tool title), for the indicator.
     Q_PROPERTY(QString activity READ activity NOTIFY activityChanged)
+    // Debug view: every tool call and thought in its own row (off: folded into progress rows).
+    Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
+    // the open chat's history is on its way and nothing of it is shown yet
+    Q_PROPERTY(bool historyLoading READ historyLoading NOTIFY historyLoadingChanged)
+    // Bumped when any helper's progress changes; bind as (backend.helperRev, backend.helper(id)).
+    Q_PROPERTY(int helperRev READ helperRev NOTIFY helpersChanged)
     // Why the project's main chat can't open (e.g. no default model), or empty.
     Q_PROPERTY(QString mainError READ mainError NOTIFY mainErrorChanged)
     Q_PROPERTY(ChatModel *chat READ chat CONSTANT)
@@ -75,9 +88,17 @@ public:
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
     QVariantMap artifact() const { return m_artifact; }
+    QVariantList automations() const { return m_automations; }
+    QString serverTz() const { return m_serverTz; }
     QString buildLog() const { return m_buildLog; }
     QVariantList connections() const { return m_connections; }
+    QVariantMap backup() const { return m_backup; }
+    Q_INVOKABLE void loadBackup();
     QString activity() const { return m_activity; }
+    bool showDetails() const { return m_showDetails; }
+    bool historyLoading() const { return m_historyLoading; }
+    void setShowDetails(bool on);
+    int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
     QUrl origin() const { return QUrl(m_base); }
@@ -115,6 +136,13 @@ public:
     static bool setupDone();
     // first launch: run the control plane here (the packaged switchboardd service)
     Q_INVOKABLE void runHere(const QJSValue &callback);
+    // starts this computer's server without choosing it yet (to restore into it first);
+    // the callback gets "" or an error
+    Q_INVOKABLE void startLocal(const QJSValue &callback);
+    // a server address as connectTo takes it (scheme added), or "" when it can't be one
+    Q_INVOKABLE QString serverAddress(const QString &url) const;
+    // a call to a server this app doesn't use yet (restoring into a new one): callback(error, data)
+    Q_INVOKABLE void requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
     // error message when it doesn't.
     Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback);
@@ -126,11 +154,52 @@ public:
     Q_INVOKABLE void loadConnections();
     // Opens the browser to create and install the Switchboard GitHub App.
     Q_INVOKABLE void connectGitHub();
+    // Connects an OpenRouter account in the browser (OAuth with PKCE): a one-shot loopback
+    // listener catches the browser's return and the server exchanges the code for a key.
+    // providerId reconnects that provider (a new key); empty adds one named name.
+    // callback(error, {provider, models}); error "cancelled" when the user gave up.
+    Q_INVOKABLE void connectOpenRouter(const QString &providerId, const QString &name, const QJSValue &callback);
+    Q_INVOKABLE void cancelOpenRouter();
+    // "" | "starting" | "browser" (waiting for the user there) | "finishing"
+    Q_PROPERTY(QString openRouterStep READ openRouterStep NOTIFY openRouterStepChanged)
+    QString openRouterStep() const { return m_orStep; }
+
+    // Connected tools (remote MCP servers), as GET /mcp/servers lists them (never a secret).
+    Q_PROPERTY(QVariantList mcpServers READ mcpServers NOTIFY mcpServersChanged)
+    QVariantList mcpServers() const { return m_mcpServers; }
+    Q_INVOKABLE void loadMcpServers();
+    // Signs in to a connected tool server in the browser: a loopback listener on port 33418
+    // (a random port when it's taken), then the server's sign-in page. scopes(error, start)
+    // hears what it will ask for before the browser opens (continueMcp opens it); done(error,
+    // server) hears the end ("cancelled" when the user gave up).
+    Q_INVOKABLE void connectMcp(const QString &serverId, const QJSValue &scopes, const QJSValue &done);
+    Q_INVOKABLE void continueMcp();
+    Q_INVOKABLE void cancelMcp();
+    // The way back without the listener: the address the browser ended on, pasted.
+    Q_INVOKABLE void pasteMcp(const QString &address);
+    // "" | "starting" | "scopes" (shown, waiting for Continue) | "browser" | "finishing"
+    Q_PROPERTY(QString mcpStep READ mcpStep NOTIFY mcpStepChanged)
+    QString mcpStep() const { return m_mcpStep; }
+    // Approves a connected tool's call and sets that tool to Allow in its project.
+    Q_INVOKABLE void approveAlways(const QString &inboxId);
+    // Opens Settings on a tab (an inbox item's "Sign in" opens Connections).
+    Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
-    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false);
+    // attachments: refs from uploadAttachment ({sha, name, mime, size})
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
+    // Files for the next message: uploads a local file to a chat. progress(fraction),
+    // done(error, ref). The handle cancels it.
+    Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelUpload(int handle);
+    // A file removed before sending: the server forgets it at once.
+    Q_INVOKABLE void deleteAttachment(const QString &threadId, const QString &sha);
+    // A local file as the composer shows it: {url, name, size, mime, dir, exists}.
+    Q_INVOKABLE QVariantMap localFile(const QString &fileUrl) const;
+    // What Ctrl+V would attach: an image on the clipboard (saved as a PNG), or copied files.
+    Q_INVOKABLE QVariantList pasteFiles();
     Q_INVOKABLE void openMain(); // the project's one chat (its orchestrator)
     Q_INVOKABLE void toggleProject(const QString &projectId);
     Q_INVOKABLE void toggleArchive(const QString &projectId);
@@ -138,11 +207,14 @@ public:
     Q_INVOKABLE void archiveThread(const QString &threadId, bool archived);
     // for good, with everything they made (on the server and its machines)
     Q_INVOKABLE void deleteThread(const QString &threadId);
+    // a project's archived chats (with their helpers): all (0), or archived over N days ago
+    Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
     Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
     Q_INVOKABLE void setModel(const QString &modelId);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
-    Q_INVOKABLE void openArtifact(const QString &id, int version = 0);
+    // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
+    Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
     Q_INVOKABLE void closeArtifact();
     Q_INVOKABLE void saveArtifact(const QString &content, int baseVersion);
     Q_INVOKABLE QString blobUrl(const QString &sha) const;
@@ -150,19 +222,58 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // Web and mail links open in the browser; artifact:<id> links (what agents write for an
+    // artifact) open it in the side panel.
     Q_INVOKABLE bool openLink(const QString &url);
+    // the artifact id an artifact: link names, "" when it isn't one
+    static QString artifactLinkId(const QString &url);
     Q_INVOKABLE QString modelLabel(const QString &modelId) const;
     // the name of the machine a chat runs on ("" for this server's own)
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
+    Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
+    // A chat's live progress: {state, title, done, total, current, stage, subject}.
+    Q_INVOKABLE QVariantMap helper(const QString &threadId) const;
+    // The open chat's helpers for the current request as plan items ({content, status}),
+    // for when it wrote no todo list.
+    Q_INVOKABLE QVariantList teamPlan() const;
+    // Small UI preferences kept on this computer (the app's QSettings file), e.g. "todoPanel/open".
+    Q_INVOKABLE QVariant pref(const QString &key, const QVariant &fallback = {}) const;
+    Q_INVOKABLE void setPref(const QString &key, const QVariant &value);
     // what the user has picked or typed on a question so far (kept while its card is rebuilt)
     Q_INVOKABLE QVariantMap askDraft(const QString &inboxId) const { return m_drafts.value(inboxId); }
     Q_INVOKABLE void setAskDraft(const QString &inboxId, const QVariantMap &draft) { m_drafts.insert(inboxId, draft); }
     Q_INVOKABLE void loadMachines();
     Q_INVOKABLE QVariantMap modelInfo(const QString &modelId) const;
+    // ---- automations ----
+    Q_INVOKABLE void loadAutomations();
+    Q_INVOKABLE QVariantMap automation(const QString &id) const;
+    // the automation that started a chat ("" when none did)
+    Q_INVOKABLE QString threadAutomation(const QString &threadId) const;
+    // Opens the Automations popup on one (or on the list, for ""); from chats, the inbox,
+    // the sidebar and project settings.
+    Q_INVOKABLE void openAutomation(const QString &id) { emit automationRequested(id, {}); }
+    // the Automations popup on one project's list
+    Q_INVOKABLE void openAutomationsFor(const QString &projectId) { emit automationRequested({}, {{"project_id", projectId}}); }
+    // "Review in editor" on an agent's proposal: the popup opens it as an unsaved draft.
+    Q_INVOKABLE void reviewAutomation(const QVariantMap &approval) { emit automationRequested(approval.value("automation_id").toString(), approval); }
+    // What a toast says for an `automation` event whose notify is set ("" for none).
+    static QString automationToast(const QVariantMap &payload);
+    // Applies one `automation` event's payload to the list (tests call it directly).
+    void applyAutomation(const QVariantMap &payload);
     // Generic call for dialogs: callback(error, data).
     Q_INVOKABLE void request(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // The same, with the HTTP status first: callback(status, error, data) (0: not reached).
+    Q_INVOKABLE void requestStatus(const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
+    // A push or PR approval's staged commit, as the server will publish it on approval (read
+    // from its host-only stage copy): callback(error, diff), diff shaped like one repository of
+    // GET /threads/{id}/changes. commit is the commit the card names.
+    Q_INVOKABLE void approvalDiff(const QString &itemId, const QString &commit, const QJSValue &callback);
+    // The answer checked against the card: the diff as it came, with "error" set when it can't
+    // be shown as this approval's (another commit, a malformed answer). Tests call it directly.
+    static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
 signals:
     void connectedChanged();
@@ -174,6 +285,7 @@ signals:
     void projectChanged();
     void threadsChanged();
     void memoryChanged(); // the open project's memory was written
+    void skillsChanged(); // the open project's skills were saved or deleted
     void statsChanged();
     void threadSelected(); // a different chat was opened
     void threadChanged();  // the open chat's data changed (status, model)
@@ -185,16 +297,36 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error);
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
     void buildLogChanged();
     void connectionsChanged();
+    void backupChanged();
+    void openRouterStepChanged();
+    void mcpServersChanged();
+    void settingsRequested(int tab);
+    void mcpStepChanged();
+    // a project's connected tools changed (attached, a policy): its settings reload them
+    void projectMcpChanged(const QString &projectId);
     void activityChanged();
+    void showDetailsChanged();
+    void historyLoadingChanged();
+    void helpersChanged();
     void mainErrorChanged();
     void toast(const QString &message);
+    void automationsChanged();
+    // an automation changed or one of its runs moved on (the popup reloads its runs)
+    void automationEvent(const QString &id, const QString &action);
+    void automationRequested(const QString &id, const QVariantMap &approval);
+    // a chat's review comments changed (a review sent, a reply, re-anchored): the diff reloads them
+    void reviewEvent(const QString &threadId, const QString &type);
 
 private:
+    friend class SwitchboardTests; // (builds the sidebar from threads it sets)
     using Callback = std::function<void(const QString &error, const QVariant &data)>;
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
+    // the same, with the HTTP status (0 when the server wasn't reached)
+    using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
+    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
@@ -210,6 +342,21 @@ private:
     void scheduleTree();
     void rebuildTree();
     void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
+    void setHistoryLoading(bool on);
+    // Chats opened before, as the tidy view sees them (lean: no tool output or reasoning
+    // text), kept current by the live stream: opening one again shows it at once, and only
+    // what's newer than the copy is asked for. The details view isn't cached.
+    struct CachedHistory {
+        QVariantList events; // by id, ascending
+        qint64 last = 0;
+    };
+    QHash<QString, CachedHistory> m_history;
+    QStringList m_historyOrder; // least recently opened first
+    static constexpr int kHistoryChats = 16;
+    void rememberHistory(const QString &id, const QVariantList &events);
+    void cacheLive(const QString &tid, const QVariantMap &ev);
+    void catchUp(const QString &id, qint64 since, QVariantList acc, int gen);
+    static QVariantMap leanEvent(const QVariantMap &ev);
     void loadModels();
     void waitForLocal(int tries, std::function<void(const QString &)> done);
     void pruneCache();
@@ -234,7 +381,22 @@ private:
     bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantMap m_stats;
     QVariantMap m_artifact;
+    QVariantList m_automations;
+    QString m_serverTz;
     QVariantList m_connections;
+    QVariantMap m_backup;
+    QTimer m_backupTimer;
+    void startLocalThen(std::function<void(const QString &)> done);
+    QPointer<LoopbackAuth> m_orAuth; // the OpenRouter sign-in under way, if any
+    QString m_orStep;
+    QVariantList m_mcpServers;
+    QPointer<LoopbackAuth> m_mcpAuth; // the connected-tool sign-in under way, if any
+    QString m_mcpStep, m_mcpState, m_mcpUrl;
+    QJSValue m_mcpDone;
+    void setMcpStep(const QString &s) { if (s != m_mcpStep) { m_mcpStep = s; emit mcpStepChanged(); } }
+    void finishMcp(const QString &err, const QVariant &data);
+    void completeMcp(const QVariantMap &body);
+    void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
     QString m_activity;
     QVariantMap m_server; // GET /whoami
     QString m_updating;
@@ -246,6 +408,14 @@ private:
     QHash<QString, QString> m_archiveQuery;
     bool m_streamStarting = false;
     void setActivity(const QString &a) { if (a != m_activity) { m_activity = a; emit activityChanged(); } }
+    bool m_showDetails = false;
+    // Every chat's latest todos and step, so a helper's card shows its progress live.
+    QHash<QString, QVariantList> m_todosOf;
+    QHash<QString, QPair<QString, QString>> m_stageOf; // thread -> (stage, subject)
+    int m_helperRev = 0;
+    QTimer m_helperTimer; // coalesces progress updates into a few repaints a second
+    void helpersTouched() { if (!m_helperTimer.isActive()) m_helperTimer.start(); }
+    void loadHelperTodos(const QString &parentId);
     QString m_buildLog;
     QTimer m_buildLogTimer;
     ChatModel m_chat;
@@ -259,4 +429,6 @@ private:
     QTimer m_reconnect;
     int m_historyGeneration = 0;
     QJSEngine *m_engine = nullptr;
+    QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
+    int m_uploadSeq = 0;
 };

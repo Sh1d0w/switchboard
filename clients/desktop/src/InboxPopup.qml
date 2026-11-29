@@ -26,23 +26,29 @@ Sheet {
                     spacing: 8
                     Text {
                         textFormat: Text.PlainText
-                        text: modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
+                        text: col.auto ? qsTr("Automation") : col.signIn ? qsTr("Sign-in") : modelData.kind === "approval" ? qsTr("Approval") : qsTr("Question")
                         color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold
                     }
                     Text {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: (backend.threads, backend.chatLabel(modelData.thread_id))
+                        text: (backend.threads, modelData.thread_id ? backend.chatLabel(modelData.thread_id) : (backend.projects.find(p => p.id === modelData.project_id) || {}).name || "")
                         elide: Text.ElideRight
                         color: Ui.link; font.pixelSize: Ui.fontSmall + 1
-                        TapHandler { onTapped: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() } }
+                        TapHandler { onTapped: dlg.openItem(modelData, col.req) }
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                     }
                 }
-                readonly property var req: modelData.kind === "approval" ? JSON.parse(modelData.body) : null
+                readonly property var req: modelData.kind === "approval" || modelData.kind === "automation" || modelData.kind === "mcp_auth" ? JSON.parse(modelData.body) : null
+                // connected tools: a call to approve, or a server to sign in to again
+                readonly property bool mcp: !!req && req.action === "mcp_call"
+                readonly property bool signIn: modelData.kind === "mcp_auth"
+                // an automation: an agent's proposal to approve, or one that couldn't start
+                readonly property bool auto: !!req && (req.action === "automation_save" || req.action === "automation_failed" || req.action === "automations_paused")
+                readonly property bool notice: auto && req.action !== "automation_save"
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto && !col.mcp // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -54,9 +60,117 @@ Sheet {
                         : req.action === "open_pull_request" ? qsTr("Open a pull request “%1” from %2 in %3").arg(req.title).arg(req.chat_branch).arg(req.repo)
                         : qsTr("Push %1 of %2%3").arg(req.chat_branch).arg(req.repo).arg(req.branch ? qsTr(" as %1").arg(req.branch) : "")
                 }
+                // "Approve Jira: Create an issue": the call with its exact arguments
+                Text {
+                    visible: col.mcp
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // the server's words
+                    wrapMode: Text.Wrap
+                    color: Ui.strong; font.pixelSize: Ui.fontBody
+                    text: col.mcp ? qsTr("Approve %1: %2").arg(col.req.server_name || "").arg(col.req.title || col.req.tool || "") : ""
+                }
+                McpApprovalCard {
+                    Layout.fillWidth: true
+                    visible: col.mcp
+                    meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
+                    pending: true
+                }
+                // "Jira needs you to sign in again"
+                Text {
+                    visible: col.signIn
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Ui.strong; font.pixelSize: Ui.fontBody
+                    text: col.signIn ? qsTr("%1 needs you to sign in again").arg(col.req.server_name || "") : ""
+                }
+                Text {
+                    visible: col.signIn && !!col.req.reason
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    text: col.signIn ? (col.req.reason || "") + qsTr(". Its tools fail until then; chats carry on without them.") : ""
+                }
+                RowLayout {
+                    visible: col.signIn
+                    spacing: 8
+                    PrimaryButton { text: qsTr("Sign in"); icon: "log-in"; onClicked: { dlg.close(); backend.openSettings(1) } }
+                    PrimaryButton { text: qsTr("Dismiss"); quiet: true; onClicked: backend.answer(modelData.id, "dismiss") }
+                }
+                Text { // the exact commit, and what it changes (from the server's staged copy)
+                    visible: stagedDiff.visible
+                    textFormat: Text.PlainText
+                    text: qsTr("Commit %1 — exactly this commit is published if you approve").arg((col.req && col.req.commit || "").slice(0, 12))
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.family: Ui.mono
+                }
+                StagedDiff {
+                    id: stagedDiff
+                    objectName: "inboxStagedDiff"
+                    Layout.fillWidth: true
+                    visible: modelData.kind === "approval" && !!col.req && (col.req.action === "push_branch" || col.req.action === "open_pull_request") && !!col.req.commit
+                    itemId: visible ? modelData.id : ""
+                    commit: col.req && col.req.commit || ""
+                }
+                SkillApproval { // the whole skill, to read before saving it
+                    Layout.fillWidth: true
+                    visible: !!col.req && col.req.action === "skill_save"
+                    meta: visible ? Object.assign({ id: modelData.id }, col.req) : ({})
+                    pending: true
+                }
+                // an automation: its name (plain text) and what can be done here
+                Text {
+                    visible: col.auto
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // the agent's or the user's words
+                    wrapMode: Text.Wrap
+                    color: Ui.strong
+                    font.pixelSize: Ui.fontBody
+                    text: !col.auto ? "" : col.req.action === "automation_save"
+                        ? (col.req.op === "edit" ? qsTr("Approve changes to the automation: %1") : qsTr("Approve automation: %1")).arg(col.req.name || "")
+                        : col.req.action === "automations_paused" ? qsTr("Automations paused after a restore")
+                        : qsTr("Automation couldn't start: %1").arg(col.req.name || "")
+                }
+                Text {
+                    visible: col.auto && (col.req.error || col.req.reason || "") !== ""
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: col.req && col.req.error ? Ui.bad : Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                    text: !col.auto ? "" : col.req.error ? col.req.error : qsTr("Why: %1").arg(col.req.reason || "")
+                }
+                RowLayout {
+                    visible: col.auto
+                    spacing: 8
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_save"
+                        text: qsTr("Open in chat")
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                    }
+                    PrimaryButton {
+                        visible: col.notice
+                        text: col.auto && col.req.action === "automations_paused" ? qsTr("Open Automations") : qsTr("Open automation")
+                        onClicked: dlg.openItem(modelData, col.req)
+                    }
+                    PrimaryButton {
+                        visible: col.notice
+                        text: qsTr("Dismiss")
+                        quiet: true
+                        onClicked: backend.answer(modelData.id, "dismiss")
+                    }
+                    PrimaryButton {
+                        visible: col.auto && col.req.action === "automation_save"
+                        text: qsTr("Decline")
+                        quiet: true
+                        onClicked: backend.answer(modelData.id, "deny")
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval"
+                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save") && !col.auto && !col.mcp
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
@@ -70,6 +184,22 @@ Sheet {
                 }
             }
         }
+    }
+    // an item's place: an automation notice opens Automations (on that automation, or on its
+    // project's list); anything else, its chat
+    function openItem(item, req) {
+        dlg.close()
+        if (item.kind === "mcp_auth") {
+            backend.openSettings(1)
+            return
+        }
+        if (item.kind === "automation" && req) {
+            if (req.action === "automations_paused") backend.openAutomationsFor(item.project_id)
+            else backend.openAutomation(req.automation_id || "")
+            return
+        }
+        backend.selectProject(item.project_id)
+        backend.selectThread(item.thread_id)
     }
     footer: [ Item { Layout.fillWidth: true }, PrimaryButton { text: qsTr("Close"); quiet: true; onClicked: dlg.close() } ]
 }

@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { ctl } from "./ctl.ts";
 
 const BRANCH = process.env.SB_BRANCH ?? "";
 const REPOS: { name: string; base?: string; upstream?: boolean }[] = JSON.parse(process.env.SB_REPOS || "[]");
@@ -25,8 +26,9 @@ async function verify(ref: string, dir: string): Promise<boolean> {
 }
 
 // Clone missing repos from the project mirrors and put each on the chat's branch. Repos with
-// a real remote also get it as the read-only `upstream` remote. Helpers start from their
-// parent's latest published branch; everyone else from upstream's latest default branch.
+// a real remote also get it as the read-only `upstream` remote. A chat whose branch is already
+// published (reopened after its workspace was freed) continues from it; a new helper starts
+// from its parent's latest published branch, everyone else from upstream's default branch.
 export async function prepareWorkspace(): Promise<string[]> {
   const problems: string[] = [];
   for (const r of REPOS) {
@@ -36,7 +38,8 @@ export async function prepareWorkspace(): Promise<string[]> {
         await git(["clone", "-q", "--", `/sb/repos/${r.name}.git`, dir]);
         await ensureUpstreamRemote(r, dir);
         let start = "HEAD";
-        if (r.base && (await verify(`origin/${r.base}`, dir))) start = `origin/${r.base}`;
+        if (BRANCH && (await verify(`origin/${BRANCH}`, dir))) start = `origin/${BRANCH}`;
+        else if (r.base && (await verify(`origin/${r.base}`, dir))) start = `origin/${r.base}`;
         else if (r.upstream && (await verify("upstream/HEAD", dir))) start = "upstream/HEAD";
         await git(["checkout", "-q", "-B", BRANCH, start], dir);
         await git(["config", "user.name", `Switchboard agent ${process.env.SB_THREAD}`], dir);
@@ -76,15 +79,100 @@ export async function fetchUpstream(): Promise<void> {
   }
 }
 
-// Push the chat's committed work to its branch on the mirror, so other chats and
-// helpers can fetch it. Uncommitted changes stay private to the chat.
-export async function publishBranches(): Promise<void> {
+// The repositories with changes not yet committed: changed files, and new ones git doesn't
+// ignore.
+export async function uncommitted(): Promise<string[]> {
+  const dirty: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    try {
+      if ((await git(["status", "--porcelain"], dir)) !== "") dirty.push(r.name);
+    } catch {
+      dirty.push(`${r.name} (git status failed)`); // (can't tell: not clean)
+    }
+  }
+  return dirty;
+}
+
+// What the advisor sees of the workspace (switchboard_advise): per repository with changes,
+// git status, the diff's summary and the diff itself, cut to a budget so one large change
+// doesn't crowd out the rest. Read here: the control plane can't see inside the container.
+export async function workspaceChanges(budget = 14_000): Promise<string> {
+  const parts: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    try {
+      const status = await git(["status", "--short", "--untracked-files=all"], dir);
+      if (status === "") continue;
+      const stat = await git(["diff", "HEAD", "--stat"], dir).catch(() => "");
+      const diff = await git(["diff", "HEAD", "--no-color", "--no-ext-diff"], dir).catch(() => "");
+      parts.push(`### ${r.name}\n\n$ git status --short\n${status}\n\n$ git diff HEAD --stat\n${stat}\n\n$ git diff HEAD\n${diff}${newFiles(dir, status)}`);
+    } catch (e: any) {
+      parts.push(`### ${r.name}\n\n(git failed: ${e?.message ?? e})`);
+    }
+  }
+  if (!parts.length) return "No uncommitted changes in the repositories.";
+  const each = Math.max(2_000, Math.floor(budget / parts.length));
+  return parts.map((p) => (p.length > each ? p.slice(0, each) + `\n…(${p.length - each} more characters)` : p)).join("\n\n");
+}
+
+// New (untracked) files aren't in git's diff, yet they are often the whole change: the first
+// few small text ones, as they are.
+function newFiles(dir: string, status: string): string {
+  let out = "";
+  let shown = 0;
+  for (const line of status.split("\n")) {
+    if (!line.startsWith("?? ") || shown >= 6) continue;
+    const rel = line.slice(3).replace(/^"(.*)"$/, "$1");
+    try {
+      const file = fs.realpathSync(path.join(dir, rel));
+      if (!file.startsWith(dir + "/")) continue; // (a link out of the repository)
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > 6_000) continue;
+      const text = fs.readFileSync(file, "utf8");
+      if (text.includes("\u0000")) continue; // binary
+      out += `\n\n$ cat ${rel}  (new file)\n${text}`;
+      shown++;
+    } catch {
+      continue;
+    }
+  }
+  return out;
+}
+
+// Push the chat's committed work to its branch on the mirror, so other chats and helpers
+// can fetch it. Uncommitted changes stay private to the chat. Never forced: a published
+// branch only moves forward (a rewrite, or a stale copy of the chat, would lose commits
+// others may have built on). Returns what couldn't be published, and why.
+export async function publishBranches(): Promise<string[]> {
+  const problems: string[] = [];
+  const tips: Record<string, string> = {};
   for (const r of REPOS) {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
     try {
       await git(["rev-parse", "-q", "--verify", "HEAD"], dir);
-      await git(["push", "-q", "origin", `+HEAD:refs/heads/${BRANCH}`], dir);
+    } catch {
+      continue; // nothing committed yet
+    }
+    try {
+      await git(["push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`], dir);
+      tips[r.name] = await git(["rev-parse", "HEAD"], dir);
+    } catch (e: any) {
+      problems.push(
+        /rejected|non-fast-forward|fetch first/.test(e.message)
+          ? `${r.name}: origin/${BRANCH} has commits your branch doesn't (rewritten history?). Merge them (git fetch origin && git merge origin/${BRANCH}) rather than rewriting published commits`
+          : `${r.name}: ${e.message}`,
+      );
+    }
+  }
+  if (Object.keys(tips).length) {
+    // Switchboard keeps what was published, and puts it back if another chat rewrites it
+    try {
+      await ctl("POST", "/published", { tips });
     } catch {}
   }
+  return problems;
 }

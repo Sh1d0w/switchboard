@@ -1,6 +1,10 @@
 #include "chatmodel.h"
 
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 
 ChatModel::ChatModel(QObject *parent) : QAbstractListModel(parent) {
     // Streaming text arrives token by token; signal it at most ~30 times a second so
@@ -25,6 +29,7 @@ void ChatModel::endStreaming() {
             m_items[i].streaming = false;
             emit dataChanged(index(i), index(i), {StreamingRole});
         }
+    closeWork(true);
 }
 
 QHash<int, QByteArray> ChatModel::roleNames() const {
@@ -62,6 +67,7 @@ void ChatModel::clear() {
     m_summaries.clear();
     endResetModel();
     emit countChanged();
+    updateTail();
 }
 
 void ChatModel::load(const QVariantList &events) {
@@ -79,6 +85,7 @@ void ChatModel::load(const QVariantList &events) {
         it.streaming = false;
     endResetModel();
     emit countChanged();
+    updateTail();
 }
 
 bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
@@ -86,10 +93,7 @@ bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true);
 void ChatModel::removeRow(int row) {
     beginRemoveRows({}, row, row);
     m_items.removeAt(row);
-    m_index.clear();
-    for (int i = 0; i < m_items.size(); ++i)
-        if (!m_items[i].key.isEmpty())
-            m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+    reindex();
     QSet<int> pending;
     for (int r : std::as_const(m_pendingRows))
         if (r != row)
@@ -97,13 +101,37 @@ void ChatModel::removeRow(int row) {
     m_pendingRows = pending;
     endRemoveRows();
     emit countChanged();
+    updateTail();
+}
+
+void ChatModel::reindex() {
+    m_index.clear();
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (!m_items[i].key.isEmpty())
+            m_index.insert(m_items[i].kind + ':' + m_items[i].key, i);
+        for (const QString &a : std::as_const(m_items[i].aliases))
+            m_index.insert(a, i);
+    }
+}
+
+void ChatModel::updateTail() {
+    const bool v = !m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done";
+    if (v != m_tailWorking) {
+        m_tailWorking = v;
+        emit tailWorkingChanged();
+    }
 }
 
 int ChatModel::find(const QString &kind, const QString &key) const {
     return key.isEmpty() ? -1 : m_index.value(kind + ':' + key, -1);
 }
 
+// Known difference: a tool whose call adds a row of its own (spawn_agent's helper card, say)
+// shows its step before that row live, but after it when replayed (progress isn't stored).
 void ChatModel::append(Item item, bool live) {
+    if (item.kind != "work")
+        closeWork(live); // anything else after a run of steps ends it (a tool still running
+                         // finishes in the summary; the footer shows the activity meanwhile)
     const int row = m_items.size();
     item.arrived = live ? QDateTime::currentMSecsSinceEpoch() : 0;
     if (live)
@@ -114,6 +142,7 @@ void ChatModel::append(Item item, bool live) {
     if (live) {
         endInsertRows();
         emit countChanged();
+        updateTail(); // (a replay sets it once, at the end)
     }
 }
 
@@ -127,6 +156,254 @@ static QString oneLine(const QString &s, int n) {
     return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
 }
 
+// ---- the agent's steps, folded into one row per run (tidy mode) ----
+
+// "Memory tidied: 3 lines removed, 1 added, 1 note added, 1 question for you", worked out by
+// the server from the memory's history (not from what the tidy says it did)
+static QString tidyLine(const QVariantMap &p) {
+    auto n = [&](const char *k) { return p.value(k).toInt(); };
+    QStringList parts;
+    if (n("removed") > 0)
+        parts << (n("removed") == 1 ? ChatModel::tr("1 line removed") : ChatModel::tr("%1 lines removed").arg(n("removed")));
+    if (n("added") > 0)
+        parts << ChatModel::tr("%1 added").arg(n("added"));
+    if (n("notes_added") > 0)
+        parts << (n("notes_added") == 1 ? ChatModel::tr("1 note added") : ChatModel::tr("%1 notes added").arg(n("notes_added")));
+    if (n("notes_changed") > 0)
+        parts << (n("notes_changed") == 1 ? ChatModel::tr("1 note changed") : ChatModel::tr("%1 notes changed").arg(n("notes_changed")));
+    if (n("notes_removed") > 0)
+        parts << (n("notes_removed") == 1 ? ChatModel::tr("1 note deleted") : ChatModel::tr("%1 notes deleted").arg(n("notes_removed")));
+    if (parts.isEmpty() && n("changes") > 0) // edits that kept the line count
+        parts << (n("changes") == 1 ? ChatModel::tr("1 change") : ChatModel::tr("%1 changes").arg(n("changes")));
+    if (p.value("rules_changed").toBool())
+        parts << ChatModel::tr("rules changed");
+    if (n("questions") > 0)
+        parts << (n("questions") == 1 ? ChatModel::tr("1 question for you") : ChatModel::tr("%1 questions for you").arg(n("questions")));
+    if (parts.isEmpty())
+        return ChatModel::tr("Memory tidied: nothing needed changing");
+    return ChatModel::tr("Memory tidied: %1").arg(parts.join(QStringLiteral(", ")));
+}
+
+static QString baseName(const QString &path) {
+    const QString p = path.trimmed();
+    return p.section('/', -1).isEmpty() ? p : p.section('/', -1);
+}
+
+// Initial titles are just the tool's name; they say nothing worth showing.
+static bool bareToolName(const QString &t) {
+    static const QSet<QString> names = {"bash", "read", "write", "edit", "multiedit", "patch", "grep", "glob", "list",
+                                        "ls", "webfetch", "fetch", "websearch", "task", "todowrite", "todoread"};
+    return names.contains(t.trimmed().toLower());
+}
+
+// Kinds that say what a tool does. Titles (agent-controlled) only name the tool when the
+// kind doesn't, so a command can't pass itself off as a Switchboard step by its wording.
+static bool concreteKind(const QString &kind) {
+    static const QSet<QString> kinds = {"read", "edit", "delete", "move", "search", "execute", "fetch"};
+    return kinds.contains(kind);
+}
+static bool switchboardTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.startsWith(QLatin1String("switchboard_")); }
+static bool todoTool(const QString &kind, const QString &t) { return !concreteKind(kind) && t.contains(QLatin1String("todo"), Qt::CaseInsensitive); }
+
+namespace {
+QHash<QString, QString> &mcpNames() {
+    static QHash<QString, QString> names;
+    return names;
+}
+// a field of a tool call's input (JSON, possibly clipped: then found in the text)
+QString inputField(const QString &input, const QString &key) {
+    const QJsonObject o = QJsonDocument::fromJson(input.toUtf8()).object();
+    if (o.contains(key))
+        return o.value(key).toString().simplified();
+    const QRegularExpression re(QStringLiteral("\"%1\"\\s*:\\s*\"([A-Za-z0-9_.-]{1,128})\"").arg(key));
+    return re.match(input).captured(1);
+}
+}
+
+void ChatModel::setMcpNames(const QVariantList &servers) {
+    QHash<QString, QString> names;
+    for (const QVariant &v : servers) {
+        const QVariantMap m = v.toMap();
+        names.insert(m.value("slug").toString(), m.value("name").toString().simplified().left(40));
+    }
+    mcpNames() = names;
+}
+
+QString ChatModel::mcpName(const QString &slug) { return mcpNames().value(slug); }
+
+QString ChatModel::stage(const QString &kind, const QString &title, const QString &input) {
+    const QString t = title.trimmed();
+    if (switchboardTool(kind, t)) {
+        QString tool = t.mid(12);
+        for (int i = 0; i < tool.size(); ++i)
+            if (!(tool[i].isLower() || tool[i] == '_')) {
+                tool.truncate(i);
+                break;
+            }
+        if (tool == "spawn_agent") return tr("Starting a helper");
+        if (tool == "wait_for_messages") return tr("Waiting for helpers");
+        if (tool == "send_message") return tr("Messaging a helper");
+        if (tool == "team_status") return tr("Checking on helpers");
+        if (tool == "report") return tr("Reporting back");
+        if (tool == "ask_user") return tr("Asking you");
+        if (tool == "attach") return tr("Attaching a file");
+        if (tool == "web_search") return tr("Searching the web");
+        if (tool == "mcp_tools") return tr("Checking connected tools");
+        if (tool == "mcp_call") {
+            const QString name = mcpName(inputField(input, QStringLiteral("server")));
+            return name.isEmpty() ? tr("Using a connected tool") : tr("Using %1").arg(name);
+        }
+        if (tool == "push_branch") return tr("Pushing the branch");
+        if (tool == "open_pull_request") return tr("Opening a pull request");
+        if (tool.startsWith("memory_")) return tr("Using project memory");
+        if (tool == "artifact_delete") return tr("Deleting artifacts");
+        if (tool == "artifact_search" || tool == "artifact_list" || tool == "artifact_read") return tr("Looking through artifacts");
+        if (tool.startsWith("artifact_")) return tr("Writing an artifact");
+        return tr("Working");
+    }
+    if (todoTool(kind, t))
+        return tr("Updating the plan");
+    if (kind == "read") return tr("Reading");
+    if (kind == "edit") return tr("Editing");
+    if (kind == "delete") return tr("Deleting");
+    if (kind == "move") return tr("Moving files");
+    if (kind == "search") return tr("Searching the code");
+    if (kind == "execute") return tr("Running");
+    if (kind == "fetch") return tr("Browsing the web");
+    if (kind == "think") return tr("Thinking");
+    return tr("Working");
+}
+
+// The query of a web search, from the call's input (JSON, clipped when long).
+static QString searchQuery(const QString &input) {
+    const QJsonObject o = QJsonDocument::fromJson(input.toUtf8()).object();
+    QString q = o.value("query").toString();
+    if (q.isEmpty()) { // clipped JSON: find the query in the text, and decode its escapes
+        static const QRegularExpression re(QStringLiteral(R"re("query"\s*:\s*"((?:[^"\\]|\\.)*))re"));
+        QString raw = re.match(input).captured(1);
+        if (raw.endsWith('\\') && !raw.endsWith(QLatin1String("\\\\")))
+            raw.chop(1); // (cut inside an escape)
+        const QJsonArray a = QJsonDocument::fromJson(QStringLiteral("[\"%1\"]").arg(raw).toUtf8()).array();
+        q = a.isEmpty() ? raw : a.first().toString();
+    }
+    q = q.simplified();
+    const QString site = o.value("site").toString().simplified();
+    if (!q.isEmpty() && !site.isEmpty())
+        q += QStringLiteral(" · ") + site;
+    return q;
+}
+
+QString ChatModel::subject(const QString &kind, const QString &title, const QString &input) {
+    const QString t = title.trimmed();
+    if (switchboardTool(kind, t) && t.startsWith(QLatin1String("switchboard_web_search"))) {
+        const QString q = searchQuery(input);
+        return q.size() > 90 ? q.left(90) + QStringLiteral("…") : q;
+    }
+    if (switchboardTool(kind, t) && t.startsWith(QLatin1String("switchboard_mcp_call")))
+        return inputField(input, QStringLiteral("tool")); // the tool's name
+    if (t.isEmpty() || bareToolName(t) || switchboardTool(kind, t) || todoTool(kind, t))
+        return {};
+    QString s = (kind == "read" || kind == "edit" || kind == "delete") && !t.contains(' ') ? baseName(t) : t.section('\n', 0, 0).simplified();
+    return s.size() > 90 ? s.left(90) + QStringLiteral("…") : s;
+}
+
+static QString category(const QString &kind) {
+    if (kind == "read" || kind == "search" || kind == "execute" || kind == "fetch" || kind == "edit")
+        return kind;
+    if (kind == "delete" || kind == "move")
+        return "edit";
+    return "other";
+}
+
+// Widens a work row's time span to include ts (0 = unknown).
+static void stamp(ChatModel::Item &w, qint64 ts) {
+    if (ts <= 0)
+        return;
+    if (w.meta.value("start").toLongLong() <= 0 || ts < w.meta.value("start").toLongLong())
+        w.meta["start"] = ts;
+    if (ts > w.meta.value("end").toLongLong())
+        w.meta["end"] = ts;
+}
+
+QList<QPair<QString, QString>> ChatModel::currentHelpers() const {
+    QList<QPair<QString, QString>> out;
+    for (int i = m_items.size() - 1; i >= 0 && m_items[i].kind != "user"; --i)
+        if (m_items[i].kind == "helper")
+            out.prepend({m_items[i].key, m_items[i].status});
+    return out;
+}
+
+int ChatModel::openWorkRow(qint64 ts, bool live) {
+    if (!m_items.isEmpty() && m_items.last().kind == "work" && m_items.last().status != "done")
+        return m_items.size() - 1;
+    Item w;
+    w.kind = "work";
+    w.ts = ts;
+    w.meta = {{"start", ts}, {"end", ts}, {"steps", 0}}; // (ts may be 0: stamp() fills it in)
+    append(std::move(w), live);
+    return m_items.size() - 1;
+}
+
+// The run ended (the turn finished or a new one began): its row becomes a summary.
+void ChatModel::closeWork(bool live) {
+    if (m_items.isEmpty() || m_items.last().kind != "work" || m_items.last().status == "done")
+        return;
+    m_items.last().status = "done";
+    update(m_items.size() - 1, live);
+    if (live)
+        updateTail();
+}
+
+bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, bool live) {
+    if (type == "tool_progress" || type == "tool_call") {
+        const QString id = p.value("id").toString(), kind = p.value("kind").toString(), title = p.value("title").toString();
+        int row = find("tool", id);
+        if (row < 0) {
+            row = openWorkRow(ts, live);
+            Item &w = m_items[row];
+            if (!id.isEmpty()) {
+                w.aliases << "tool:" + id;
+                m_index.insert("tool:" + id, row);
+            }
+            const QString cat = category(kind);
+            w.meta[cat] = w.meta.value(cat).toInt() + 1;
+            w.meta["steps"] = w.meta.value("steps").toInt() + 1;
+        }
+        Item &w = m_items[row];
+        if (row == m_items.size() - 1 && w.status != "done") { // the row shows the newest step
+            w.meta["stage"] = stage(kind, title, p.value("input").toString());
+            w.meta["subject"] = subject(kind, title, p.value("input").toString());
+            w.meta["thinking"] = false;
+        }
+        stamp(w, ts);
+        update(row, live);
+        return true;
+    }
+    // reasoning: only that it is thinking is shown, never the text
+    const QString alias = "reasoning:" + p.value("message_id").toString();
+    int row = m_index.value(alias, -1);
+    if (row < 0 || row != m_items.size() - 1 || m_items[row].status == "done") {
+        row = openWorkRow(ts, live);
+        Item &w = m_items[row];
+        if (!w.aliases.contains(alias))
+            w.aliases << alias;
+        m_index.insert(alias, row);
+    }
+    Item &w = m_items[row];
+    const bool thinking = type == "reasoning_delta";
+    if (!thinking || w.meta.value("start").toLongLong() <= 0)
+        stamp(w, ts);
+    if (w.meta.value("thinking").toBool() == thinking && thinking)
+        return true; // still thinking: nothing new to show
+    w.meta["thinking"] = thinking;
+    if (thinking) {
+        w.meta["stage"] = tr("Thinking");
+        w.meta["subject"] = QString();
+    }
+    update(row, live);
+    return true;
+}
+
 bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     const qint64 id = e.value("id").toLongLong();
     if (id > 0) {
@@ -136,8 +413,19 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     }
     const QString type = e.value("type").toString();
     const QVariantMap p = e.value("payload").toMap();
-    const qint64 ts = e.value("ts").toLongLong();
+    qint64 ts = e.value("ts").toLongLong();
+    if (ts <= 0 && live) // streamed progress carries no time of its own
+        ts = QDateTime::currentMSecsSinceEpoch();
     auto text = [&](const char *k) { return p.value(k).toString(); };
+
+    if (m_tidy && (type == "tool_progress" || type == "tool_call" || type == "reasoning_delta" || type == "reasoning"))
+        // a live run is timed by this computer's clock alone, so the server's can't skew it
+        return applyWork(type, p, live ? QDateTime::currentMSecsSinceEpoch() : ts, live);
+    if (type == "run_started" || type == "run_finished" || (type == "status" && text("status") != "running" && text("status") != "starting")) {
+        const bool open = m_tailWorking;
+        closeWork(live);
+        return open;
+    }
 
     if (type == "assistant_delta" || type == "reasoning_delta") {
         const QString kind = type == "assistant_delta" ? "assistant" : "reasoning";
@@ -200,31 +488,108 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         }
         return true;
     }
+    if (type == "interjected") { // (live only) the busy agent got your messages with a tool result:
+        // your newest bubbles not marked yet say so, in both views (other agents' messages have
+        // rows of their own); no row of its own, so a run of steps stays one line
+        int mine = 0;
+        for (const auto &k : p.value("kinds").toList())
+            mine += k.toString() == "user";
+        bool marked = false;
+        for (int r = m_items.size() - 1; r >= 0 && mine > 0; --r) {
+            if (m_items[r].kind != "user" || m_items[r].meta.value("delivered").toBool())
+                continue;
+            m_items[r].meta.insert("delivered", true);
+            update(r, live);
+            --mine;
+            marked = true;
+        }
+        return marked;
+    }
     Item it;
     it.ts = ts;
     if (type == "user_message") {
         it.kind = "user";
         it.text = text("text");
+        if (p.contains("attachments")) // [{sha, name, mime, size}], shown with the bubble
+            it.meta = QVariantMap{{"attachments", p.value("attachments")}};
+        for (const char *k : {"review", "reply_to"}) // a code review, or a reply on one of its comments (ReviewCard)
+            if (p.contains(k))
+                it.meta.insert(k, p.value(k));
+        if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
+            it.meta.insert("skill", text("skill"));
+    } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
+        it.kind = "reviewreply";
+        it.key = text("reply");
+        it.text = text("text");
+        it.meta = p;
     } else if (type == "agent_message") {
         it.kind = "agent";
         it.text = text("text");
         it.title = text("from") + QStringLiteral(" → ") + text("to");
         it.status = text("kind");
         it.meta = p;
-    } else if (type == "subagent_started") {
-        it.kind = "system";
-        it.title = tr("Started helper: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
-        it.detail = oneLine(text("task"), 160);
-        it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "subagent_started") { // a live card: the helper's state and progress
+        it.kind = "helper";
+        it.key = text("child");
+        it.title = text("title").isEmpty() ? text("role") : text("title");
+        it.detail = oneLine(text("task"), 400);
+        it.meta = {{"thread", text("child")}, {"role", text("role")}, {"model", text("model")}, {"price", text("price")}};
+        const QVariantMap grant = p.value("grant").toMap(); // the user's permission, passed on
+        if (grant.value("push").toBool() || grant.value("pr").toBool())
+            it.meta.insert("grant", grant.value("pr").toBool() ? (grant.value("push").toBool() ? "push, PR" : "PR") : "push");
     } else if (type == "subagent_finished") {
+        const int row = find("helper", text("child"));
+        if (row >= 0) {
+            m_items[row].status = "reported";
+            update(row, live);
+            return true;
+        }
         it.kind = "system";
         it.title = tr("Helper reported back: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
         it.meta = {{"thread", text("child")}, {"icon", "done"}};
+    } else if (type == "chat_done") { // on the helper's card in its parent; a line in its own chat
+        const int row = find("helper", text("chat"));
+        if (row >= 0) {
+            m_items[row].status = "done";
+            update(row, live);
+            return true;
+        }
+        it.kind = "system";
+        it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
+                                        : tr("Marked done: the container and its files were freed");
+        it.meta = {{"icon", "done"}};
+    } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
+        it.kind = "system";
+        it.title = tr("Shared with the chat that started this helper, so it can keep the other helpers in step");
+        it.meta = {{"icon", "relay"}};
     } else if (type == "memory_write") {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));
         it.detail = text("reason");
         it.meta = {{"icon", "memory"}};
+    } else if (type == "memory_tidied") { // the memory tidy's result: links to its chat, can be undone
+        it.kind = "memoryTidy";
+        it.key = text("after");
+        it.title = tidyLine(p);
+        it.detail = text("diff"); // what changed, as git shows it (the tidy's own report is meta.summary)
+        it.status = p.value("commits").toList().isEmpty() ? "empty" : "done";
+        it.meta = p;
+    } else if (type == "memory_reverted") { // its line shows it was undone
+        const QVariant first = p.value("commits").toList().value(0);
+        for (int r = m_items.size() - 1; r >= 0; --r)
+            if (m_items[r].kind == "memoryTidy" && m_items[r].meta.value("commits").toList().value(0) == first) {
+                m_items[r].status = "reverted";
+                update(r, live);
+                return true;
+            }
+        it.kind = "system";
+        it.title = tr("Memory changes reverted");
+        it.meta = {{"icon", "memory"}};
+    } else if (type == "skill_saved") {
+        it.kind = "system";
+        it.title = text("action") == "created" ? tr("Skill added: /%1").arg(text("name")) : tr("Skill updated: /%1").arg(text("name"));
+        it.detail = text("description");
+        it.meta = {{"icon", "skill"}};
     } else if (type == "artifact") {
         it.kind = "artifact";
         it.key = text("id");
@@ -239,6 +604,46 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             update(row, live);
             return true;
         }
+    } else if (type == "artifacts_deleted") { // an agent deleted artifacts (the user asked it to)
+        const QVariantList ids = p.value("ids").toList();
+        QStringList titles;
+        for (const auto &t : p.value("titles").toList())
+            titles << t.toString();
+        it.kind = "system";
+        it.title = ids.size() == 1 ? tr("Deleted an artifact") : tr("Deleted %1 artifacts").arg(ids.size());
+        if (!text("reason").isEmpty())
+            it.title += QStringLiteral(": ") + oneLine(text("reason"), 120);
+        it.detail = oneLine(titles.join(QStringLiteral(", ")), 160);
+        it.meta = {{"icon", "delete"}, {"ids", ids}};
+        for (const auto &id : ids) { // their cards stay, marked deleted
+            const int row = find("artifact", id.toString());
+            if (row >= 0) {
+                m_items[row].status = "deleted";
+                update(row, live);
+            }
+        }
+    } else if (type == "media" && !text("from").isEmpty()) {
+        // a helper's file, shown in the main chat too: one row per run of files from the same
+        // helper, attributed to it (adjacent rows only: a streamed step between two files splits
+        // them live, which a reload may merge)
+        const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
+                               {"size", p.value("size")}, {"caption", text("caption")}};
+        if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {
+            const int row = m_items.size() - 1;
+            QVariantList files = m_items[row].meta.value("items").toList();
+            files.append(file);
+            m_items[row].meta.insert("items", files);
+            update(row, live);
+            return true;
+        }
+        it.kind = "helperMedia";
+        it.title = text("title").isEmpty() ? text("role") : text("title");
+        it.meta = {{"from", text("from")}, {"role", text("role")}, {"title", text("title")}, {"items", QVariantList{file}}};
+    } else if (type == "advice") { // the agent consulted the advisor: what it asked, what it was told
+        it.kind = "advice";
+        it.title = text("question");
+        it.text = text("advice");
+        it.meta = p;
     } else if (type == "media") {
         it.kind = "media";
         it.title = text("name");
@@ -264,6 +669,21 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
     } else if (type == "error") {
         it.kind = "error";
         it.text = text("message");
+    } else if (type == "mcp_call") { // a connected tool's call: in the debug view, and always when an automation ran it unasked
+        const bool unasked = text("policy") == "automation";
+        if (m_tidy && !unasked)
+            return false;
+        it.kind = "system";
+        QString line = tr("%1 · %2 · %3 ms").arg(text("server_name").simplified().left(40), text("tool").left(128)).arg(p.value("ms").toLongLong());
+        const QString outcome = text("outcome");
+        if (outcome != "ok")
+            line += " · " + (outcome == "tool_error" ? tr("the tool reported an error") : outcome == "refused" ? tr("refused")
+                             : outcome == "declined" ? tr("declined") : outcome == "stale" ? tr("not run: the tool changed")
+                             : outcome == "unknown" ? tr("no answer in time") : tr("failed"));
+        if (unasked)
+            line += " · " + tr("ran without asking: this automation may");
+        it.title = line;
+        it.meta = {{"icon", "plug"}};
     } else if (type == "egress_blocked") {
         it.kind = "error";
         it.text = tr("Network blocked: %1 (%2)").arg(text("host"), text("reason"));
@@ -287,11 +707,34 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));
         it.meta = {{"thread", text("child")}, {"icon", "spawn"}};
+    } else if (type == "automation_ran") { // a helper-mode run started under this chat
+        it.kind = "automation";
+        it.key = text("child");
+        it.status = "ran";
+        it.title = text("name");
+        it.meta = p;
+    } else if (type == "automation") { // an agent paused or deleted one (the user asked); the list shows the rest
+        const QString action = text("action");
+        if (text("by") == "user" || (action != "paused" && action != "deleted"))
+            return false;
+        it.kind = "automation";
+        it.status = action;
+        it.title = p.value("automation").toMap().value("name").toString();
+        it.detail = oneLine(text("reason"), 200);
+        it.meta = p;
     } else if (type == "rate_limited") {
         it.kind = "system";
         const int secs = p.value("retry_after").toInt();
         it.title = secs > 0 ? tr("%1 is limiting requests; retrying in %2 s").arg(text("provider")).arg(secs)
                             : tr("%1 is limiting requests; retrying").arg(text("provider"));
+        it.meta = {{"icon", "warning"}};
+    } else if (type == "warning") { // e.g. a remote couldn't be fetched: it works from older commits
+        it.kind = "system";
+        it.title = text("message");
+        it.meta = {{"icon", "warning"}};
+    } else if (type == "placed" && !text("warning").isEmpty()) { // every machine was short of disk or memory
+        it.kind = "system";
+        it.title = text("warning");
         it.meta = {{"icon", "warning"}};
     } else if (type == "handoff") {
         it.kind = "system";
@@ -309,6 +752,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         if (row < 0)
             return false;
         m_items[row].status = p.value("approved").toBool() ? "approved" : "declined";
+        if (p.contains("outcome")) { // an automation's: saved, stale, replaced by the user's own…
+            m_items[row].meta.insert("outcome", p.value("outcome"));
+            m_items[row].meta.insert("message", p.value("message"));
+            if (p.contains("automation_id"))
+                m_items[row].meta.insert("automation_id", p.value("automation_id"));
+        }
         update(row, live);
         return true;
     } else if (type == "pushed") {

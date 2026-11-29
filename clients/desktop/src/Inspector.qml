@@ -6,8 +6,10 @@ import QtQuick.Layouts
 // opens here) and its memory.
 Rectangle {
     id: ins
-    property string tab: "changes" // changes | artifacts | memory
+    property string tab: "changes" // changes | artifacts | memory | skills
     signal close()
+    signal useSkill(string name) // from the Skills tab: "/name " into the composer
+    signal browseArtifacts() // the project's Artifacts browser (search, delete)
     color: Ui.sidebar
     clip: true
     readonly property bool artifactOpen: backend.artifact.id !== undefined
@@ -33,7 +35,8 @@ Rectangle {
                     model: [
                         { key: "changes", label: qsTr("Changes"), keys: "Ctrl+Shift+D" },
                         { key: "artifacts", label: qsTr("Artifacts"), keys: "Ctrl+Shift+A" },
-                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" }
+                        { key: "memory", label: qsTr("Memory"), keys: "Ctrl+Shift+M" },
+                        { key: "skills", label: qsTr("Skills"), keys: "Ctrl+Shift+K" }
                     ]
                     Rectangle {
                         required property var modelData
@@ -60,7 +63,7 @@ Rectangle {
                     }
                 }
                 Item { Layout.fillWidth: true }
-                IconButton { glyph: "✕"; tip: qsTr("Close panel (Ctrl+B)"); onClicked: ins.close() }
+                IconButton { icon: "x"; tip: qsTr("Close panel (Ctrl+B)"); onClicked: ins.close() }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
         }
@@ -68,7 +71,7 @@ Rectangle {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: ["changes", "artifacts", "memory"].indexOf(ins.tab)
+            currentIndex: ["changes", "artifacts", "memory", "skills"].indexOf(ins.tab)
             ChangesView { visible: ins.visible && ins.tab === "changes" }
             Item {
                 // the project's artifacts, newest first; one opens in place
@@ -79,6 +82,40 @@ Rectangle {
                     clip: true
                     topMargin: 6
                     model: backend.artifacts.slice().sort((a, b) => (b.updated || 0) - (a.updated || 0))
+                    // looks like a search field; opens the browser, which searches and deletes
+                    header: Item {
+                        width: arts.width
+                        height: arts.count > 0 ? 50 : 0
+                        visible: arts.count > 0
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+                            radius: Math.max(Ui.smallRadius, 3)
+                            color: Qt.rgba(Ui.bg.r, Ui.bg.g, Ui.bg.b, 0.55)
+                            border.color: bh.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+                            Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 11
+                                anchors.rightMargin: 11
+                                spacing: 8
+                                Icon { name: "search"; size: 14; color: bh.hovered ? Ui.accent : Ui.muted }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    text: qsTr("Search and manage artifacts")
+                                    color: bh.hovered ? Ui.text : Ui.muted
+                                    font.pixelSize: Ui.fontBody
+                                    elide: Text.ElideRight
+                                }
+                                Text { textFormat: Text.PlainText; text: "Ctrl+Shift+F"; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                            }
+                            HoverHandler { id: bh; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: ins.browseArtifacts() }
+                        }
+                    }
                     delegate: Rectangle {
                         required property var modelData
                         width: arts.width
@@ -94,13 +131,7 @@ Rectangle {
                                 implicitWidth: 30; implicitHeight: 30
                                 radius: Math.max(Ui.smallRadius, 7)
                                 color: Ui.accentSoft
-                                Text {
-                                    textFormat: Text.PlainText
-                                    anchors.centerIn: parent
-                                    text: ({ plan: "☰", markdown: "¶", code: "</>", html: "◱", mermaid: "⟡" })[modelData.kind] || "▤"
-                                    color: Ui.accent
-                                    font.pixelSize: modelData.kind === "code" ? 10 : 14
-                                }
+                                Icon { anchors.centerIn: parent; name: Ui.artifactIcon(modelData.kind); size: 15; color: Ui.accent }
                             }
                             Column {
                                 Layout.fillWidth: true
@@ -131,6 +162,7 @@ Rectangle {
                 ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen }
             }
             MemoryView { visible: ins.visible && ins.tab === "memory" }
+            SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
         }
     }
 }

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,10 +24,11 @@ import (
 
 // Command is something the runner should do (delivered by long-poll on ctl.sock).
 type Command struct {
-	Type    string  `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
-	Text    string  `json:"text,omitempty"`     // prompt text
-	Preface string  `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
-	MailIDs []int64 `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
+	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
+	Text    string       `json:"text,omitempty"`     // prompt text
+	Preface string       `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
+	MailIDs []int64      `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
+	Files   []PromptFile `json:"files,omitempty"`    // prompt: files to write into /work first
 }
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
@@ -46,6 +48,11 @@ type threadRT struct {
 	machine string       // where the container runs: store.LocalMachine or a machine id
 	started time.Time    // when its runtime was made (a machine may take a while to report it)
 	ctl, gw http.Handler // the chat's control and model APIs (served on local sockets, or for a machine)
+
+	oldRunner, renewing bool // its container runs an older runner; a restart for that is due (runnerrenew.go)
+
+	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
+	advisor  advisorState // this turn's consultations and reminders (advisor.go)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -61,6 +68,12 @@ func (e *Engine) awaitingReport(rt *threadRT) bool {
 	started := rt.started
 	rt.mu.Unlock()
 	return time.Since(started) < 2*time.Minute && !e.conn(rt.machine).polledSince(started)
+}
+
+func (rt *threadRT) setLastWork(t time.Time) {
+	rt.mu.Lock()
+	rt.lastWork = t
+	rt.mu.Unlock()
 }
 
 func (rt *threadRT) signal() {
@@ -130,11 +143,14 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		}
 		return nil, fmt.Errorf("chat %s is still running on another machine", threadID)
 	}
+	if e.bgCtx.Err() != nil { // closed: Close closed the servers it found (under e.mu)
+		return nil, errors.New("switchboard is shutting down")
+	}
 	rt := &threadRT{id: threadID, ch: make(chan struct{}), lastWork: time.Now(), machine: machine, started: time.Now()}
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
-		go e.machinesChanged() // its machine's load
+		e.goBG(e.machinesChanged) // its machine's load
 		return rt, nil
 	}
 	dir := e.sockDir(threadID)
@@ -159,14 +175,16 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		_ = os.Chmod(path, 0o600)
 		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 		rt.servers = append(rt.servers, srv)
+		e.srvWG.Add(1) // (under e.mu, which Close takes before it waits)
 		go func() {
+			defer e.srvWG.Done()
 			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("socket %s: %v", path, err)
 			}
 		}()
 	}
 	e.rts[threadID] = rt
-	go e.machinesChanged() // its machine's load
+	e.goBG(e.machinesChanged) // its machine's load
 	return rt, nil
 }
 
@@ -186,7 +204,7 @@ func (e *Engine) dropRuntime(threadID string) {
 			e.machinesChanged() // its machine's load
 		}
 		if rt != nil && rt.machine != store.LocalMachine { // a drained machine may now be empty
-			go e.reapMachines()
+			e.goBG(e.reapMachines)
 		}
 	}()
 	if rt != nil {
@@ -210,13 +228,21 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 // ensureRunning makes sure the chat's container is up, placing it on a machine first if it
 // isn't running anywhere. Safe to call concurrently: while one start is under way, others
 // return (its runner takes every waiting message once it's up).
-func (e *Engine) ensureRunning(threadID string) {
+func (e *Engine) ensureRunning(threadID string) { e.startChat(threadID, false) }
+
+// startChat is ensureRunning; warm: ahead of any message (WarmUp), so a failure is only logged
+// and the chat's status doesn't change.
+func (e *Engine) startChat(threadID string, warm bool) {
+	fail := e.fail
+	if warm {
+		fail = func(id string, err error) { log.Printf("warming chat %s: %v", id, err) }
+	}
 	l := e.lock("start:" + threadID)
 	if !l.TryLock() {
 		return
 	}
 	defer l.Unlock()
-	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) {
+	if rt := e.liveRuntime(threadID); rt != nil && e.containerRunning(rt) && !rt.renewDue() {
 		return
 	}
 	t, err := e.st.Thread(threadID)
@@ -225,16 +251,16 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	machine, err := e.placeChat(t, p)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	if rt := e.liveRuntime(threadID); rt != nil {
-		if rt.machine == machine && e.containerRunning(rt) {
+		if rt.machine == machine && e.containerRunning(rt) && !rt.renewDue() {
 			return // its machine came back with it
 		}
 		if rt.machine != machine { // left over from elsewhere
@@ -243,7 +269,7 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	if machine != t.MachineID {
 		if err := e.st.SetThreadMachine(t.ID, machine); err != nil {
-			e.fail(threadID, err)
+			fail(threadID, err)
 			return
 		}
 		if home := e.homeMachine(t); home != machine {
@@ -271,13 +297,13 @@ func (e *Engine) ensureRunning(threadID string) {
 	}
 	rt, err := e.runtimeOn(threadID, machine)
 	if err != nil {
-		e.fail(threadID, err)
+		fail(threadID, err)
 		return
 	}
 	rt.startMu.Lock()
 	defer rt.startMu.Unlock()
-	if err := e.startContainer(threadID); err != nil {
-		e.fail(threadID, err)
+	if err := e.startContainer(threadID, warm); err != nil {
+		fail(threadID, err)
 	}
 }
 
@@ -288,11 +314,13 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 		c := e.conn(rt.machine)
 		return c.online() && (c.isRunning(rt.id) || e.awaitingReport(rt))
 	}
-	state, _ := docker(context.Background(), "inspect", "--format", "{{.State.Status}}", containerName(rt.id))
-	return state == "running"
+	return chatRunning(e.bgCtx, rt.id, e.hostLabel(), filepath.Join(e.threadDir(rt.id), "work"))
 }
 
 func (e *Engine) fail(threadID string, err error) {
+	if e.bgCtx.Err() != nil {
+		return // cut short by Close: the chat didn't fail
+	}
 	log.Printf("chat %s: %v", threadID, err)
 	t, terr := e.st.Thread(threadID)
 	if terr != nil {
@@ -322,6 +350,11 @@ type ChatSpec struct {
 	Policy       NetPolicy         `json:"policy"`
 	// Fresh: the chat moved here; any workspace and home left from an earlier stay are stale
 	Fresh bool `json:"fresh,omitempty"`
+	// Lean: a project's orchestrator: no repositories, no checkout (leanChat)
+	Lean bool `json:"lean,omitempty"`
+	// Only: the chat sees just Repos (an automation's choice), and only their upstream copies
+	// (every chat's mirrors are mounted one by one)
+	Only bool `json:"only,omitempty"`
 }
 
 // chatSpec prepares what a chat's container needs: its branch, agent config, environment
@@ -340,6 +373,10 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 	spec := &ChatSpec{ThreadID: t.ID, ProjectID: p.ID, Branch: t.Branch, Config: files, StartSecrets: map[string]string{},
 		Image:  ImageRequest{ProjectID: p.ID, Bootstrap: p.Bootstrap, BuildSecrets: map[string]string{}},
 		Policy: NetPolicy{Network: p.Network, Allow: p.Allow}}
+	lean := leanChat(t) // the base image, no repositories, no start hook (nor its secrets)
+	if lean {
+		spec.Image.Bootstrap, spec.Lean = "", true
+	}
 	secs, _ := e.st.Secrets(p.ID)
 	for k, v := range p.Env {
 		spec.Env = append(spec.Env, k+"="+v)
@@ -349,16 +386,30 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 		case "chat":
 			spec.Env = append(spec.Env, s.Name+"="+s.Value)
 		case "start":
-			spec.StartSecrets[s.Name] = s.Value
+			if !lean {
+				spec.StartSecrets[s.Name] = s.Value
+			}
 		case "build":
-			spec.Image.BuildSecrets[s.Name] = s.Value
+			if !lean {
+				spec.Image.BuildSecrets[s.Name] = s.Value
+			}
 		}
 	}
-	var repos []repoSpec
-	base := e.parentBranch(t)
-	for _, r := range ProjectRepos(p) {
-		spec.Repos = append(spec.Repos, r.Name)
-		repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
+	repos := []repoSpec{}
+	if !lean {
+		base := e.parentBranch(t)
+		only, err := runRepos(t, p) // (an automation's run: the repositories it chose)
+		if err != nil {
+			return nil, err
+		}
+		spec.Only = only != nil
+		for _, r := range ProjectRepos(p) {
+			if only != nil && !only[r.Name] {
+				continue
+			}
+			spec.Repos = append(spec.Repos, r.Name)
+			repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
+		}
 	}
 	reposJSON, _ := json.Marshal(repos)
 	spec.Env = append(spec.Env, "HOME=/home/sb", "SB_THREAD="+t.ID, "SB_KIND="+t.Kind, "SB_BRANCH="+t.Branch, "SB_REPOS="+string(reposJSON))
@@ -381,6 +432,7 @@ type ChatPaths struct {
 	Work, Home, Cfg, Sock, Runner, Memory, Repos, Upstream, Secrets, EnvFile string
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
+	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -415,26 +467,43 @@ func chatCPUs() string { return strconv.Itoa(min(4, runtime.NumCPU())) }
 
 // containerArgs is the docker run command line of a chat.
 func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
-	return []string{"run", "-d", "--pull=never", "--name", containerName(spec.ThreadID), "--init",
+	args := []string{"run", "-d", "--pull=never", "--name", firstNonEmpty(paths.Container, containerName(spec.ThreadID)), "--init",
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
+		"--label", "switchboard.runner=" + RunnerVersion, // (an older one is restarted: ctl.go)
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "2048", "--memory", "8g", "--cpus", chatCPUs(),
 		"--env-file", paths.EnvFile,
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
-		"-v", filepath.Join(paths.Cfg, "opencode.json") + ":/home/sb/.config/opencode/opencode.json:ro",
-		"-v", filepath.Join(paths.Cfg, "AGENTS.md") + ":/home/sb/.config/opencode/AGENTS.md:ro",
 		"-v", paths.Cfg + ":/sb/cfg:ro",
 		"-v", paths.Sock + ":/sb/sock",
 		"-v", paths.Runner + ":/sb/runner:ro",
-		"-v", paths.Memory + ":/sb/memory:ro",
-		"-v", paths.Repos + ":/sb/repos",
-		"-v", paths.Upstream + ":/sb/upstream:ro",
-		"-v", paths.Secrets + ":/sb/secrets",
-		"--hostname", "switchboard", "-v", paths.Identity + ":/etc/machine-id:ro",
-		"-w", "/work", image, "node", "/sb/runner/main.ts"}
+		"-v", paths.Memory + ":/sb/memory:ro"}
+	// OpenCode's config: Switchboard's, read-only (shadow.go)
+	args = append(args, shadowArgs(paths)...)
+	// Each repository's mirror is mounted on its own, never their parent read-write: a chat
+	// that could write the parent could put a link in place of a mirror, which Docker would
+	// follow on the host when it mounts that mirror for the next chat. A chat limited to some
+	// repositories sees only theirs.
+	if !spec.Lean { // (a lean chat has no checkout and sees no repositories)
+		for _, r := range spec.Repos {
+			args = append(args, "-v", filepath.Join(paths.Repos, r+".git")+":/sb/repos/"+r+".git")
+			if !spec.Only {
+				continue
+			}
+			if fi, err := os.Stat(filepath.Join(paths.Upstream, r+".git")); err == nil && fi.IsDir() {
+				args = append(args, "-v", filepath.Join(paths.Upstream, r+".git")+":/sb/upstream/"+r+".git:ro")
+			}
+		}
+		if !spec.Only { // (host-only, read-only)
+			args = append(args, "-v", paths.Upstream+":/sb/upstream:ro")
+		}
+	}
+	return append(args, "-v", paths.Secrets+":/sb/secrets",
+		"--hostname", "switchboard", "-v", paths.Identity+":/etc/machine-id:ro",
+		"-w", "/work", image, "node", "/sb/runner/main.ts")
 }
 
 // writeChatFiles prepares a chat's directories, config, start secrets and env file.
@@ -449,6 +518,16 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	for _, d := range []string{paths.Work, paths.Home, paths.Upstream} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
+		}
+	}
+	aside := "" // checkouts from before the chat was lean, with work not committed or published
+	if spec.Lean {
+		dirty, err := setAsideCheckouts(paths.Work, paths.Cleaner)
+		if err != nil {
+			return err
+		}
+		if len(dirty) > 0 { // (the runner says so once: it remembers in the chat's home)
+			aside = strings.Join(dirty, ", ") + " (in " + paths.Work + "-before-lean)"
 		}
 	}
 	// The config files are mounted over these. Made here (as this user), or Docker makes them
@@ -470,12 +549,15 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 			return fmt.Errorf("the chat's home: %v", err)
 		}
 	}
-	for _, f := range []string{"opencode.json", "AGENTS.md"} {
-		if fh, err := home.OpenFile(".config/opencode/"+f, os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-			fh.Close()
-		}
-	}
 	if err := writeConfigFiles(paths.Cfg, spec.Config); err != nil {
+		return err
+	}
+	if err := prepareShadows(paths); err != nil {
+		return err
+	}
+	if aside == "" { // the runner tells the user, on this start only
+		_ = os.Remove(filepath.Join(paths.Cfg, "set-aside"))
+	} else if err := os.WriteFile(filepath.Join(paths.Cfg, "set-aside"), []byte(aside), 0o644); err != nil {
 		return err
 	}
 	_ = os.RemoveAll(paths.Secrets)
@@ -493,9 +575,84 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	return os.WriteFile(paths.EnvFile, []byte(strings.Join(spec.Env, "\n")+"\n"), 0o600)
 }
 
+// setAsideCheckouts moves the checkouts a lean chat's workspace still holds from before it
+// was lean to a sibling directory its container doesn't see, so it doesn't work from stale
+// copies. Once: a marker next to the workspace says it's done and keeps the checkouts that had
+// work not committed or not published (looked at with image; without one, none), which it
+// returns every time, so a first start that fails doesn't lose them. Nothing is deleted; the
+// chat's session lives in its home and carries on.
+func setAsideCheckouts(work, image string) ([]string, error) {
+	aside, done := work+"-before-lean", work+".lean"
+	if b, err := readSmall(done, 64<<10); err == nil {
+		return strings.Fields(string(b)), nil
+	} else if _, err := os.Lstat(done); err == nil {
+		return nil, nil // (not a small regular file: done all the same)
+	}
+	entries, err := os.ReadDir(work)
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	for _, de := range entries {
+		dir := filepath.Join(work, de.Name())
+		if !de.IsDir() { // (a link the agent left isn't followed)
+			continue
+		}
+		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err != nil || !fi.IsDir() {
+			continue
+		}
+		if err := os.MkdirAll(aside, 0o700); err != nil {
+			return nil, err
+		}
+		name := de.Name()
+		if _, err := os.Lstat(filepath.Join(aside, name)); err == nil { // (set aside before, without a marker)
+			name = fmt.Sprintf("%s-%d", name, time.Now().UnixNano())
+		}
+		if err := os.Rename(dir, filepath.Join(aside, name)); err != nil {
+			return nil, err
+		}
+		moved = append(moved, name)
+	}
+	dirty := unsavedCheckouts(aside, moved, image)
+	return dirty, os.WriteFile(done, []byte(strings.Join(dirty, "\n")), 0o600)
+}
+
+// unsavedCheckouts lists the checkouts under dir with work that would be lost: changes not
+// committed, or commits not on its published branch (origin/<branch>). One git can't look at
+// counts too. Git runs in a throwaway container with no network that sees them read-only:
+// they're agent-written.
+func unsavedCheckouts(dir string, names []string, image string) []string {
+	if image == "" || len(names) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := docker(ctx, append([]string{"run", "--rm", "--pull=never", "--network", "none",
+		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-v", dir + ":/x:ro", image, "sh", "-c", unsavedScript, "sh"}, names...)...)
+	if err != nil {
+		log.Printf("looking at checkouts set aside in %s: %v", dir, err)
+		return names // (can't tell: say so for all of them)
+	}
+	return strings.Fields(out)
+}
+
+// (the checkouts' own config is the agent's: checkoutGit keeps it from running anything)
+const unsavedScript = checkoutGit + `
+for c in "$@"; do
+  cd "/x/$c" 2>/dev/null || { echo "$c"; continue; }
+  neutralize
+  out=$(G status --porcelain --ignore-submodules=all 2>/dev/null) || { echo "$c"; continue; }
+  [ -z "$(submodules)" ] || { echo "$c"; continue; } # (not looked into: see checkoutGit)
+  [ -n "$out" ] && { echo "$c"; continue; }
+  b=$(G symbolic-ref -q --short HEAD 2>/dev/null) || { echo "$c"; continue; }
+  G rev-parse -q --verify HEAD >/dev/null 2>&1 || continue
+  G merge-base --is-ancestor HEAD "refs/remotes/origin/$b" 2>/dev/null || echo "$c"
+done; true`
+
 // startContainer starts a chat's container on the machine it was placed on.
-func (e *Engine) startContainer(threadID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+func (e *Engine) startContainer(threadID string, warm bool) error {
+	ctx, cancel := context.WithTimeout(e.bgCtx, 30*time.Minute)
 	defer cancel()
 	t, err := e.st.Thread(threadID)
 	if err != nil {
@@ -505,7 +662,13 @@ func (e *Engine) startContainer(threadID string) error {
 	if err != nil {
 		return err
 	}
-	e.setStatus(t, "starting")
+	if !warm {
+		e.setStatus(t, "starting")
+	}
+	// a repository the policy doesn't allow (any more) stops every chat of the project
+	if err := e.CheckProjectRepos(ctx, p); err != nil {
+		return err
+	}
 	spec, err := e.chatSpec(t, p)
 	if err != nil {
 		return err
@@ -515,17 +678,14 @@ func (e *Engine) startContainer(threadID string) error {
 		if err := e.startRemote(ctx, t, p, spec); err != nil {
 			return err
 		}
+		e.renewedRunner(t.ID)
 		return e.st.SetSetting("fresh:"+t.ID, "")
 	}
-	image, err := e.EnsureProjectImage(ctx, p.ID, false)
+	image, err := e.chatImage(ctx, t, p)
 	if err != nil {
 		return err
 	}
-	if err := e.ensureMirrors(p); err != nil {
-		return err
-	}
-	e.refreshUpstream(ctx, p) // new chats start from the latest upstream commits
-	if err := e.ensureMemory(p.ID); err != nil {
+	if err := e.prepareProject(ctx, t, p); err != nil {
 		return err
 	}
 	td := e.threadDir(t.ID)
@@ -536,6 +696,12 @@ func (e *Engine) startContainer(threadID string) error {
 	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
 		return err
 	}
+	// This server's container only (containers.go), and before the chat's files are made: a
+	// container still running could otherwise change the home's mount points in between
+	// (mountcheck.go).
+	if err := removeChatContainer(ctx, t.ID, e.hostLabel(), paths.Work); err != nil {
+		return err
+	}
 	if err := writeChatFiles(spec, paths); err != nil {
 		return err
 	}
@@ -544,12 +710,51 @@ func (e *Engine) startContainer(threadID string) error {
 		return err
 	}
 	_ = e.st.RequeueMail(t.ID) // anything handed to a previous runner was not confirmed
-	_, _ = docker(ctx, "rm", "-f", containerName(t.ID))
+	want, err := ChatMountWants(spec, paths)
+	if err != nil {
+		return err
+	}
+	paths.Container = chatContainerName(ctx, t.ID, e.hostLabel()) // (a name another server's doesn't have)
 	if _, err := docker(ctx, containerArgs(spec, paths, e.hostLabel(), image, e.cfg.UID, e.cfg.GID)...); err != nil {
 		return err
 	}
+	if err := VerifyChatMounts(ctx, paths.Container, want); err != nil {
+		return err
+	}
+	e.renewedRunner(t.ID)
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
 	return e.st.SetSetting("fresh:"+t.ID, "")
+}
+
+// chatImage is the image a chat runs on here: its project's (built first if needed), or the
+// plain base image for a lean chat, which never waits for a project build.
+func (e *Engine) chatImage(ctx context.Context, t *store.Thread, p *store.Project) (string, error) {
+	if leanChat(t) {
+		tag, _, err := e.EnsureBaseImage(ctx, func(string) {})
+		return tag, err
+	}
+	return e.EnsureProjectImage(ctx, p.ID, false)
+}
+
+// prepareProject readies what a chat's container mounts from its project: the repositories
+// (mirrors, upstream copies fetched fresh so new chats start from the latest commits, and the
+// project's base for the orchestrator's helpers) and memory. A lean chat mounts memory only.
+func (e *Engine) prepareProject(ctx context.Context, t *store.Thread, p *store.Project) error {
+	if leanChat(t) {
+		e.goLean(ctx, t, p) // (once: an orchestrator from before hands over its branch)
+	} else {
+		if err := e.ensureMirrors(p); err != nil {
+			return err
+		}
+		e.refreshUpstream(ctx, p, t.ID)
+		if e.parentBranch(t) == mainBranch {
+			if err := e.ensureBase(ctx, p); err != nil { // (without it, the default branch's head)
+				log.Printf("chat %s: %v", t.ID, err)
+			}
+		}
+		e.guardRefs(ctx, p) // (what another chat changed behind Switchboard's back goes back)
+	}
+	return e.ensureMemory(p.ID)
 }
 
 // StopContainer removes a chat's container. Workspace, home and history are kept.
@@ -557,7 +762,7 @@ func (e *Engine) StopContainer(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil && rt.machine != store.LocalMachine {
 		_ = e.command(nil, rt.machine, "stop", map[string]string{"thread_id": threadID})
 	} else {
-		_, _ = docker(context.Background(), "rm", "-f", containerName(threadID))
+		_ = removeChatContainer(context.Background(), threadID, e.hostLabel(), filepath.Join(e.threadDir(threadID), "work"))
 	}
 	e.dropRuntime(threadID)
 	_ = e.st.RequeueMail(threadID)
@@ -571,25 +776,20 @@ func (e *Engine) hostLabel() string { return store.LocalMachine + "@" + e.instan
 
 // runningContainers lists the chat containers this control plane runs.
 func (e *Engine) runningContainers(ctx context.Context) (map[string]bool, error) {
-	return runningChats(ctx, e.hostLabel())
+	return runningChats(ctx, e.hostLabel(), e.cfg.DataDir)
 }
 
 // runningChats lists the chat containers a host (a control plane, or a machine agent) runs;
-// containers carry their host in a label. A control plane also counts containers from before
-// it labelled them per instance ("local", or none) as its own while they run (they're never
-// removed as strays: they might be another instance's).
-func runningChats(ctx context.Context, host string) (map[string]bool, error) {
-	out, err := docker(ctx, "ps", "--filter", "label=switchboard=1", "--format", `{{.Label "switchboard.thread"}} {{.Label "switchboard.host"}}`)
+// containers carry their host in a label. One from before hosts labelled them per instance
+// counts as the host's only when it mounts its chat's workspace in dataDir (hostChats).
+func runningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	boxes, err := hostChats(ctx, host, dataDir, false)
 	if err != nil {
 		return nil, err
 	}
-	legacy := strings.HasPrefix(host, store.LocalMachine+"@")
 	running := map[string]bool{}
-	for _, line := range strings.Split(out, "\n") {
-		id, h, _ := strings.Cut(strings.TrimSpace(line), " ")
-		if id != "" && (h == host || (legacy && (h == "" || h == store.LocalMachine))) {
-			running[id] = true
-		}
+	for _, b := range boxes {
+		running[b.Thread] = true
 	}
 	return running, nil
 }
@@ -597,7 +797,7 @@ func runningChats(ctx context.Context, host string) (map[string]bool, error) {
 // Restore re-attaches sockets for containers that survived a daemon restart.
 func (e *Engine) Restore() {
 	e.expireOrphanedPermissions()
-	running, err := e.runningContainers(context.Background())
+	running, old, err := e.localChats(context.Background())
 	if err != nil {
 		log.Printf("restore: %v", err)
 		return
@@ -609,7 +809,8 @@ func (e *Engine) Restore() {
 		if t.MachineID != "" && t.MachineID != store.LocalMachine {
 			// its machine reports it when it next polls (Reconcile gives it a while)
 			if _, err := e.st.Machine(t.MachineID); err == nil && live {
-				if _, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+				if rt, err := e.runtimeOn(t.ID, t.MachineID); err == nil {
+					rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
 					// A message its runner was being handed went with this process's calls. (If
 					// the runner got it just before, it runs twice: better than never.)
 					_ = e.st.RequeueMail(t.ID)
@@ -623,8 +824,11 @@ func (e *Engine) Restore() {
 			continue
 		}
 		if running[t.ID] {
-			if _, err := e.runtime(t.ID); err != nil {
+			if rt, err := e.runtime(t.ID); err != nil {
 				log.Printf("restore %s: %v", t.ID, err)
+			} else {
+				rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
+				rt.setOldRunner(old[t.ID])                // (restarted when it is next given work: runnerrenew.go)
 			}
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)
@@ -645,6 +849,8 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
+			e.sweepUploads()
+			e.sweepBases()
 			e.machineConns.Range(func(k, _ any) bool {
 				if id := k.(string); id != store.LocalMachine && e.machineOnline(id) {
 					e.machineGC(id)
@@ -662,9 +868,12 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			rts[id] = rt
 		}
 		e.mu.Unlock()
-		removing := map[string]bool{}
+		removing, warm := map[string]bool{}, e.warmChats(rts)
 		for id, rt := range rts {
 			up, stopAfter := running[id], idleStop
+			if warm[id] {
+				stopAfter = max(idleStop, warmIdleStop)
+			}
 			if rt.machine != store.LocalMachine {
 				// a machine reports its containers when it polls; one that's gone quiet has
 				// lost them as far as its chats are concerned (they're taken back if it returns)
@@ -695,6 +904,44 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			return true
 		})
 	}
+}
+
+// A lean chat (a project's orchestrator) stays up unused for warmIdleStop, so the user's
+// next message doesn't wait for its agent to start; an idle one holds about 600 MB, so only
+// the warmKeep most recently used stay warm.
+const (
+	warmIdleStop = 2 * time.Hour
+	warmKeep     = 3
+)
+
+// warmChats are the chats kept up past the idle stop: lean ones started lean (one from before
+// stops as usual, to come back lean), on a machine that takes chats, the warmKeep most
+// recently used.
+func (e *Engine) warmChats(rts map[string]*threadRT) map[string]bool {
+	ms, _ := e.st.Machines()
+	active := map[string]bool{}
+	for _, m := range ms {
+		active[m.ID] = m.State == "active" && !e.removing(m.ID)
+	}
+	type chat struct {
+		id   string
+		last time.Time
+	}
+	var lean []chat
+	for id, rt := range rts {
+		if !active[rt.machine] || e.st.Setting("lean:"+id) != "1" {
+			continue
+		}
+		rt.mu.Lock()
+		lean = append(lean, chat{id, rt.lastWork})
+		rt.mu.Unlock()
+	}
+	slices.SortFunc(lean, func(a, b chat) int { return b.last.Compare(a.last) })
+	warm := map[string]bool{}
+	for _, c := range lean[:min(len(lean), warmKeep)] {
+		warm[c.id] = true
+	}
+	return warm
 }
 
 func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop time.Duration) {
@@ -734,25 +981,100 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 // ---------- user-facing operations ----------
 
 // PostUserMessage appends the user's message and wakes (or starts) the chat. grant is the
-// permission the message itself gives (e.g. "push it and open a PR").
-func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant) error {
+// permission the message itself gives (e.g. "push it and open a PR"); attachments are files
+// uploaded with UploadAttachment.
+func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attachments []store.Attachment) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(text) == "" {
-		return fmt.Errorf("empty message")
-	}
-	e.Emit(t.ProjectID, t.ID, "user_message", map[string]any{"text": text, "grant": grant}, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: text, Grant: grant}); err != nil {
+	atts, err := e.resolveAttachments(t.ID, attachments)
+	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(text) == "" && len(atts) == 0 {
+		return fmt.Errorf("empty message")
+	}
+	// "/name …" runs a skill: the agent gets the message with the skill's instructions
+	// (expanded here, so every app and sbctl get it); the transcript keeps it as typed.
+	body, skill := e.expandSlash(t.ProjectID, text)
+	payload := map[string]any{"text": text, "grant": grant}
+	if len(atts) > 0 {
+		payload["attachments"] = atts
+	}
+	if skill != "" {
+		payload["skill"] = skill
+	}
+	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
+		return err
+	}
+	if len(atts) > 0 {
+		shas := make([]string, len(atts))
+		for i, a := range atts {
+			shas[i] = a.SHA
+		}
+		if err := e.st.MarkSent(t.ID, shas); err != nil {
+			return err
+		}
+	}
+	e.wakeForUser(t)
+	e.relayToCoordinator(t, text, len(atts))
+	return nil
+}
+
+// wakeForUser brings a chat back for the user's message: out of a stopped, done or failed
+// state and out of the archive, and woken (or started).
+func (e *Engine) wakeForUser(t *store.Thread) {
 	if t.Status == "stopped" || t.Status == "done" || t.Status == "error" {
 		e.setStatus(t, "idle")
 	}
 	_ = e.SetArchived(t.ID, false)
 	e.wake(t.ID)
-	return nil
+}
+
+// relayToCoordinator keeps the chat that runs a helper's work in the loop when the user talks
+// to the helper directly: it gets the user's words (never a grant, and its turn isn't the
+// user's), so it can tell other helpers what affects them. The helper the user told saves
+// their decisions to memory (that turn is the user's). The helper's chat shows that it was
+// shared.
+func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
+	body := text
+	if files > 0 {
+		body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that helper)", files))
+	}
+	e.relayMail(t, "relay", body)
+}
+
+// relayMail puts mail from a helper's chat in the chat that runs its work, its top-level
+// ancestor (the project's main chat for its helpers, the user's own chat for that chat's), and
+// wakes it; the helper's chat shows that it was shared. A helper of a helper relays to the same
+// top-level chat, and one whose chain of parents is broken to none. kind is "relay" (the
+// user's words) or "system" (a summary, e.g. of a code review).
+func (e *Engine) relayMail(t *store.Thread, kind, body string) {
+	if t.ParentID == "" {
+		return
+	}
+	c := t
+	for i := 0; c.ParentID != ""; i++ {
+		p, err := e.st.Thread(c.ParentID)
+		if err != nil || i >= 10 || p.ProjectID != t.ProjectID {
+			return
+		}
+		c = p
+	}
+	if c.Kind == "sub" { // (a helper without a parent runs nobody's work)
+		return
+	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
+		log.Printf("relay to %s: %v", c.ID, err)
+		return
+	}
+	e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
+	if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
+		e.setStatus(c, "idle")
+	}
+	e.wake(c.ID)
 }
 
 // wake signals a live runtime and starts the container if needed.
@@ -760,7 +1082,7 @@ func (e *Engine) wake(threadID string) {
 	if rt := e.liveRuntime(threadID); rt != nil {
 		rt.signal()
 	}
-	go e.ensureRunning(threadID)
+	e.goBG(func() { e.ensureRunning(threadID) })
 }
 
 // Stop interrupts a chat (and optionally all its descendants) and drops queued mail.
@@ -772,6 +1094,7 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 	_ = e.st.DropMail(t.ID)
 	e.st.EndGrant(t.ID)
 	e.denyPermissions(t.ID)
+	e.declineMcpApprovals(t.ID) // its connected-tool calls waiting for the user (mcp.go)
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		rt.push(Command{Type: "cancel"})
 	}
@@ -841,7 +1164,11 @@ func (e *Engine) handoffBrief(threadID string) string {
 		_ = json.Unmarshal(ev.Payload, &p)
 		switch ev.Type {
 		case "user_message":
-			lines = append(lines, "USER: "+p["text"])
+			var a struct {
+				Attachments []store.Attachment `json:"attachments"`
+			}
+			_ = json.Unmarshal(ev.Payload, &a)
+			lines = append(lines, strings.TrimSpace("USER: "+p["text"]+"\n"+attachmentNote(a.Attachments, nil)))
 		case "assistant_text":
 			lines = append(lines, "ASSISTANT: "+p["text"])
 		case "agent_message":
@@ -907,18 +1234,32 @@ func (e *Engine) writeChatConfig(rt *threadRT, p *store.Project, t *store.Thread
 // Exported for the machine agent, which starts chats the same way.
 
 func Docker(ctx context.Context, args ...string) (string, error) { return docker(ctx, args...) }
-func RunningChats(ctx context.Context, host string) (map[string]bool, error) {
-	return runningChats(ctx, host)
+func RunningChats(ctx context.Context, host, dataDir string) (map[string]bool, error) {
+	return runningChats(ctx, host, dataDir)
+}
+
+// HostContainers lists host's chat containers, stopped ones too (hostChats): container id ->
+// chat id.
+func HostContainers(ctx context.Context, host, dataDir string) (map[string]string, error) {
+	boxes, err := hostChats(ctx, host, dataDir, true)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, b := range boxes {
+		out[b.ID] = b.Thread
+	}
+	return out, nil
 }
 func ContainerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid int) []string {
 	return containerArgs(spec, paths, host, image, uid, gid)
 }
 func WriteChatFiles(spec *ChatSpec, paths ChatPaths) error       { return writeChatFiles(spec, paths) }
 func WriteConfigFiles(dir string, files map[string]string) error { return writeConfigFiles(dir, files) }
-func ContainerName(threadID string) string                       { return containerName(threadID) }
 
-// PruneImages removes a repository's images except keep ("": all of them).
-func PruneImages(repo, keep string) { pruneImages(repo, keep) }
+// PruneImages removes a repository's images except keep ("": all of them), only owner's
+// when it's set.
+func PruneImages(repo, keep, owner string) { pruneImages(repo, keep, owner) }
 
 // Git runs git in dir (no dir: the current one), with a timeout from ctx.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {

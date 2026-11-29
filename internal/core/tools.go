@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -34,7 +35,7 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 
 var allTools = []ToolDef{
 	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the helper's id. Afterwards call wait_for_messages to receive its report.",
-		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional model id; defaults to yours")}, "role", "task")},
+		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give helpers\" (e.g. 'Opus 5.5'); leave out to give the helper your own model")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling). It reaches a busy agent after its current step, so you can steer helpers mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
@@ -43,9 +44,14 @@ var allTools = []ToolDef{
 	{"team_status", "What your helpers are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"report", "Final action of a helper: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues")}, "result")},
+	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (helpers only: after report, then end your turn). With chat it marks one of your own helpers. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while a helper is still working.",
+		obj(map[string]any{"chat": str("Optional: the id of one of your helpers. Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
-		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message")}, "path", "content", "reason")},
+		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message"), "force": forceArg}, "path", "content", "reason")},
+	{"memory_edit", "Change project memory in place, safely alongside other agents: replace `old` (exact text that occurs once) with `new`, or leave `old` empty to append `new` as a line (the file is created if missing). Prefer this to memory_write for MEMORY.md. A line very like an existing entry is refused: update that entry instead.",
+		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md"), "old": str("Exact text to replace; empty to append"), "new": str("Replacement text, or the line to append"), "reason": str("One-line reason, used as the commit message"), "force": forceArg}, "path", "new", "reason")},
+	memoryDeleteTool, // the memory tidy only
 	{"memory_search", "Search project memory by words and meaning; returns the best matching passages with their file and line.", obj(map[string]any{"query": str("What you want to know, in words or a question")}, "query")},
 	{"memory_list", "List project memory files.", obj(map[string]any{})},
 	{"artifact_create", "Create a document the user sees in a side panel: plan, spec, report, mermaid diagram, small HTML page.",
@@ -53,30 +59,53 @@ var allTools = []ToolDef{
 	{"artifact_update", "Replace an artifact's content. base_version must be the version you last read; a stale version is rejected so you never overwrite the user's edits.",
 		obj(map[string]any{"id": str("Artifact id"), "base_version": map[string]any{"type": "integer"}, "content": str("Full new content"), "title": str("Optional new title")}, "id", "base_version", "content")},
 	{"artifact_read", "Read an artifact's current content and version.", obj(map[string]any{"id": str("Artifact id")}, "id")},
-	{"artifact_list", "List this project's artifacts.", obj(map[string]any{})},
-	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work.",
+	{"artifact_list", "List this project's artifacts (newest first by default), with id, version, kind, title, dates, the chat that made it, versions, size and a link. Filter and page with the optional arguments. When you mention an artifact to the user, write its link, [Title](artifact:<id>): the app opens it.",
+		obj(map[string]any{"kind": str("Only these kinds (comma separated): markdown, plan, mermaid, html, code"), "query": str("Only artifacts whose title or content has all these words"),
+			"older_than_days": map[string]any{"type": "integer", "description": "Only artifacts not updated for this many days"},
+			"sort":            map[string]any{"type": "string", "enum": store.ArtifactSorts},
+			"order":           map[string]any{"type": "string", "enum": []string{"asc", "desc"}},
+			"limit":           map[string]any{"type": "integer", "description": "Max results (default 50, max 200)"},
+			"offset":          map[string]any{"type": "integer", "description": "Skip this many (paging)"}})},
+	{"artifact_search", "Search this project's artifacts by words in their title and content (any case). Returns each match's id, title, kind, dates, link and a snippet around the match. Use it to find an artifact the user refers to; then artifact_read it, and cite it to the user as [Title](artifact:<id>).",
+		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
+	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, a helper's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
+		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
+	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A helper's files also appear in the user's main chat.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
 	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it. Use when the user asks for a PR/MR. Write a clear title and a description of what changed and how it was verified.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
+	{"accept", "Make one of your helpers' verified work the project's base (sb/main), which new helpers start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
+		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
+	webSearchDef,
+	mcpToolsDef, // connected tools (mcp.go)
+	mcpCallDef,
+	adviseTool, // (advisor.go)
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
 
 func (e *Engine) depth(t *store.Thread) int {
+	const unknown = 1 << 20 // (deeper than any limit: such a helper never starts helpers)
 	d := 0
 	for cur := t; cur.ParentID != "" && d < 10; d++ {
 		p, err := e.st.Thread(cur.ParentID)
 		if err != nil {
-			break
+			return unknown // a parent gone missing: its depth can't be told
 		}
 		cur = p
+	}
+	if t.Kind == "sub" && d == 0 { // a helper without a parent
+		return unknown
 	}
 	return d
 }
 
 func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
+	if e.isTidy(t) { // a memory tidy: memory, questions about rules, report (memtidy.go)
+		return tidyTools(allTools)
+	}
 	var out []ToolDef
 	for _, d := range allTools {
 		switch d.Name {
@@ -84,8 +113,34 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if t.Kind != "sub" {
 				continue
 			}
+		case "accept":
+			if !e.leanNow(t) {
+				continue
+			}
 		case "spawn_agent":
 			if e.depth(t) >= e.cfg.MaxDepth {
+				continue
+			}
+		case "artifact_delete": // the user's own chats only, never a helper
+			if t.Kind == "sub" {
+				continue
+			}
+		case "automation_list", "automation_save", "automation_pause", "automation_delete":
+			if !automationToolsFor(t) { // the coordinator and the user's own chats only
+				continue
+			}
+		case "web_search": // off, or a project without network: no tool
+			if !e.webSearchAllowed(t) {
+				continue
+			}
+		case "mcp_tools", "mcp_call": // a project with network and a connected server switched on
+			if !e.mcpAllowed(t) {
+				continue
+			}
+		case memoryDeleteTool.Name: // a memory tidy's alone (tidyTools)
+			continue
+		case adviseTool.Name: // a working chat whose project has an advisor (advisor.go)
+			if _, _, ok := e.advisorFor(t); !ok {
 				continue
 			}
 		}
@@ -112,18 +167,24 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	if !allowed {
 		return "", fmt.Errorf("tool %q is not available to this agent", name)
 	}
+	if name == "ask_user" && e.isTidy(t) {
+		return e.askAboutRule(t, raw)
+	}
 	switch name {
 	case "spawn_agent":
-		child, err := e.Spawn(t, s("role"), s("task"), s("model"))
+		child, err := e.spawn(t, s("role"), s("task"), s("model"), e.passOn(t))
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Started helper %s (%s) on its own branch %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID), nil
+		return fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID)), nil
 
 	case "send_message":
 		to, err := e.st.Thread(s("to"))
 		if err != nil || to.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no agent %q in this project", s("to"))
+		}
+		if e.isTidy(to) { // it takes no instructions from agents
+			return "", fmt.Errorf("%s tidies the project's memory on its own and takes no messages", to.ID)
 		}
 		if to.ID == t.ID {
 			return "", fmt.Errorf("cannot message yourself")
@@ -136,9 +197,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "wait_for_messages":
 		timeout := n("timeout_seconds")
 		if timeout <= 0 {
-			timeout = 90
+			timeout = defaultWaitSeconds
 		}
-		timeout = min(timeout, 240)
+		timeout = min(timeout, maxWaitSeconds) // (below the MCP client's timeout: helperwork.go)
 		deadline := time.NewTimer(time.Duration(timeout) * time.Second)
 		defer deadline.Stop()
 		gen := rt.generation()
@@ -147,12 +208,17 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if rt.generation() != gen { // the chat was stopped; leave the cancel for the runner
 				return "Interrupted by the user. Stop and end your turn.", nil
 			}
-			mails, err := e.st.TakeMail(t.ID, 20, false)
+			mails, err := e.st.InterjectMail(t.ID, 20) // (a grant in one joins the turn's)
 			if err != nil {
 				return "", err
 			}
 			if len(mails) > 0 {
-				return e.formatMail(mails), nil
+				files, _ := e.mailFiles(t, mails, false)
+				addFiles(ctx, files)
+				return e.waitResult(mails), nil
+			}
+			if kids, busy := e.helpersAtWork(t); len(kids) > 0 && !busy && rt.sayIdleNow() {
+				return e.waitSummary(t), nil // nothing is on its way: don't sit out the timeout
 			}
 			select {
 			case <-ch:
@@ -186,13 +252,27 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", fmt.Errorf("no parent to report to")
 		}
+		if !e.isTidy(t) {
+			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
+				return "", err
+			}
+		}
+		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
+			return "Report delivered. Your task is complete; end your turn now.", nil
+		}
+		e.pinReport(t) // (what accept takes: the runner published just before)
 		if err := e.deliver(t, parent, "report", s("result")); err != nil {
 			return "", err
 		}
 		e.setStatus(t, "done")
-		_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
+		if !e.keepRunOpen(t) {
+			_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
+		}
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		return "Report delivered. Your task is complete; end your turn now.", nil
+
+	case "mark_done":
+		return e.markDoneTool(ctx, t, s("chat"))
 
 	case "memory_read":
 		c, err := e.MemoryRead(t.ProjectID, s("path"))
@@ -205,10 +285,20 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if !ok {
 			return "", fmt.Errorf("content is required")
 		}
-		if err := e.MemoryWrite(t.ProjectID, t.ID, s("path"), content, s("reason")); err != nil {
+		if err := e.AgentMemoryWrite(t.ProjectID, t.ID, s("path"), content, s("reason"), forced(a)); err != nil {
 			return "", err
 		}
 		return "Saved to project memory: " + s("path"), nil
+	case "memory_edit":
+		if err := e.AgentMemoryEdit(t.ProjectID, t.ID, s("path"), s("old"), s("new"), s("reason"), forced(a)); err != nil {
+			return "", err
+		}
+		return "Saved to project memory: " + s("path"), nil
+	case memoryDeleteTool.Name:
+		if err := e.memoryDelete(t.ProjectID, t.ID, s("path"), s("reason")); err != nil {
+			return "", err
+		}
+		return "Deleted from project memory: " + s("path"), nil
 	case "memory_search":
 		hits, err := e.MemorySearch(ctx, t.ProjectID, s("query"), 8)
 		if err != nil {
@@ -261,18 +351,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		}
 		return fmt.Sprintf("id: %s\ntitle: %s\nkind: %s\nversion: %d\nlast edited by: %s\n\n%s", ar.ID, ar.Title, ar.Kind, ar.Version, ar.Author, ar.Content), nil
 	case "artifact_list":
-		list, err := e.st.Artifacts(t.ProjectID)
-		if err != nil {
-			return "", err
-		}
-		var lines []string
-		for _, ar := range list {
-			lines = append(lines, fmt.Sprintf("%s v%d [%s] %s", ar.ID, ar.Version, ar.Kind, ar.Title))
-		}
-		if len(lines) == 0 {
-			return "No artifacts yet.", nil
-		}
-		return strings.Join(lines, "\n"), nil
+		return e.toolArtifactList(t, a)
+	case "artifact_search":
+		return e.toolArtifactSearch(t, a)
+	case "artifact_delete":
+		return e.toolArtifactDelete(t, a)
 
 	case "attach":
 		// The in-container MCP server reads the file and sends it base64-encoded.
@@ -287,11 +370,33 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		e.Emit(t.ProjectID, t.ID, "media", map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": s("caption")}, false)
-		return "Shown to the user: " + blob.Name, nil
+		return e.showMedia(t, blob, s("caption")), nil // (a helper's: in the main chat too)
+
+	case "automation_list", "automation_save", "automation_pause", "automation_delete":
+		return e.automationTool(t, name, a)
+	case "skill":
+		return e.skillTool(t, s("name"))
+	case "skill_save":
+		return e.skillSaveTool(t, a)
+	case "accept":
+		return e.Accept(ctx, t, s("chat"), strings.ToLower(s("commit")))
 
 	case "push_branch", "open_pull_request":
 		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
+
+	case "web_search":
+		return e.webSearchTool(ctx, t, a)
+
+	case "mcp_tools":
+		return e.mcpToolsTool(t, a)
+	case "mcp_call":
+		return e.mcpCallTool(ctx, t, raw)
+
+	case "review_reply": // (review.go)
+		return e.reviewReply(t, raw)
+
+	case "advise":
+		return e.advise(ctx, rt, t, raw)
 
 	case "ask_user":
 		q, ask, err := parseAsk(raw)
@@ -314,6 +419,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 // branch — asks the user, with the exact commit staged now so approval publishes what
 // the user saw.
 func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
+	if e.leanNow(t) {
+		return "", fmt.Errorf("you have no checkout or branch to push. Ask a helper (switchboard_spawn_agent) to merge the helpers' branches, run the tests and %s; it uses these tools on its own branch",
+			map[string]string{"push_branch": "push", "open_pull_request": "open the pull request"}[action])
+	}
 	p, r, err := e.gitRepo(t, a["repo"])
 	if err != nil {
 		return "", err
@@ -329,7 +438,7 @@ func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, 
 		return "", fmt.Errorf("invalid base branch %q", a["base"])
 	}
 	ownBranch := a["branch"] == "" || a["branch"] == t.Branch
-	g := e.st.Grant(t.ID)
+	g := e.automationGrant(t, e.st.Grant(t.ID)) // (an automation's run: what the user allowed it)
 	if ownBranch && ((action == "push_branch" && (g.Push || g.PR)) || (action == "open_pull_request" && g.PR)) {
 		return e.runGitAction(ctx, t, action, a)
 	}
@@ -388,8 +497,59 @@ func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action strin
 	return fmt.Sprintf("Pushed %s to %s (commit %s): %s", res.Branch, res.Repo, res.Commit[:12], res.URL), nil
 }
 
-func (e *Engine) waitSummary(t *store.Thread) string {
+// waitResult is what wait_for_messages returns of the messages that came. A message from
+// the user says so: bare, a small model read it as one more line of the work at hand and
+// went on with its helpers instead of doing what the user asked.
+func (e *Engine) waitResult(mails []store.Mail) string {
+	parts := make([]string, len(mails))
+	for i, m := range mails {
+		parts[i] = e.formatMail(mails[i:i+1], nil)
+		if m.Kind == "user" {
+			parts[i] = "[Switchboard] The user wrote to you. Their message comes first: do what it asks now, before going on with anything else.\n" + parts[i]
+		}
+	}
+	return strings.Join(parts, "\n\n---\n\n")
+}
+
+// helpersAtWork: a chat's helpers, and whether any of them (or theirs) is at work: in a
+// turn, running, starting, or with messages waiting to start it (unless its start failed:
+// nothing retries that by itself). The waiting messages are counted before the status is
+// read again: a turn confirms its messages before it says it's running.
+func (e *Engine) helpersAtWork(t *store.Thread) ([]store.Thread, bool) {
 	kids, _ := e.st.Children(t.ID)
+	for _, k := range kids {
+		n, _ := e.st.PendingMail(k.ID)
+		if now, err := e.st.Thread(k.ID); err == nil {
+			k = *now
+		}
+		if e.busy(k.ID) || working(&k) || (n > 0 && k.Status != "error") || e.busyHelpers(k.ID, 1) {
+			return kids, true
+		}
+	}
+	return kids, false
+}
+
+// sayIdleNow: wait_for_messages may answer at once that no helper is at work, unless it just
+// did: an agent that waits again anyway then waits as asked (for its timeout) instead of
+// spinning on instant answers.
+func (rt *threadRT) sayIdleNow() bool {
+	if rt == nil {
+		return true
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if time.Since(rt.toldIdle) < time.Minute {
+		return false
+	}
+	rt.toldIdle = time.Now()
+	return true
+}
+
+// waitSummary is wait_for_messages' answer when nothing came. With no helper at work (none
+// running, starting or with messages waiting to start it) nothing is on its way: saying
+// "wait again" then kept an orchestrator waiting on idle helpers for good.
+func (e *Engine) waitSummary(t *store.Thread) string {
+	kids, busy := e.helpersAtWork(t)
 	if len(kids) == 0 {
 		return "No new messages yet."
 	}
@@ -397,7 +557,30 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 	for _, k := range kids {
 		s = append(s, fmt.Sprintf("%s (%s): %s", k.ID, k.Role, k.Status))
 	}
-	return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
+	if busy {
+		return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
+	}
+	next := "Answer the user now (team_status shows what each helper last said) and end your turn."
+	if t.Kind == "sub" { // a helper with helpers of its own answers to its parent
+		next = "Finish your task with what they gave you (team_status shows what each said) and report it, or tell your parent what you need."
+	}
+	return "No new messages. None of your helpers is working (" + strings.Join(s, "; ") + "), so nothing is on its way from them: " +
+		"don't wait again. " + next + " If a helper (or anyone else) writes later, its message starts a new turn for you."
+}
+
+// leanChat: a project's main chat, its orchestrator, which gives all code work to helpers.
+// It runs light and starts at once: the plain base image, no checkout or branch of its own,
+// nothing fetched or built before it starts, and it stays up between messages.
+func leanChat(t *store.Thread) bool { return t.Kind == "orchestrator" && t.ParentID == "" }
+
+// WarmUp starts a lean chat's container ahead of the user's message (apps ask for a project's
+// main chat when it's opened), so the message doesn't wait for its agent to start. A failure
+// is only logged. An orchestrator from before isn't warmed: its first lean start hands over
+// its branch with a note (goLean), which should come with the user's next message.
+func (e *Engine) WarmUp(t *store.Thread) {
+	if e.leanNow(t) && !t.Archived && t.Status != "error" {
+		e.goBG(func() { e.startChat(t.ID, true) })
+	}
 }
 
 // MainThread returns the project's main chat (its orchestrator), creating it if needed.
@@ -431,6 +614,24 @@ func (e *Engine) MainThread(projectID string) (*store.Thread, error) {
 
 // Spawn creates a helper chat under parent and starts it on its task.
 func (e *Engine) Spawn(parent *store.Thread, role, task, modelID string) (*store.Thread, error) {
+	return e.spawn(parent, role, task, modelID, store.Grant{})
+}
+
+// spawn starts a helper; grant is the user's permission its parent passes on (passOn).
+func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant store.Grant) (*store.Thread, error) {
+	return e.spawnWith(parent, role, task, modelID, grant, nil)
+}
+
+// spawnWith is spawn; made, when given, runs once the helper exists and before anything
+// can start it (a memory tidy records itself there).
+func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, made func(*store.Thread)) (*store.Thread, error) {
+	return e.spawnPrepared(parent, role, task, modelID, grant, nil, made)
+}
+
+// spawnPrepared is spawnWith; prep, when given, completes the helper before it's stored
+// (an automation's run: its title, automation and repositories are written with it, so
+// nothing can start it without them).
+func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
 	if task == "" {
 		return nil, fmt.Errorf("task is required")
 	}
@@ -450,24 +651,37 @@ func (e *Engine) Spawn(parent *store.Thread, role, task, modelID string) (*store
 	if active >= e.cfg.MaxActive {
 		return nil, fmt.Errorf("%d helpers are already active in this project (limit %d); wait for one to report", active, e.cfg.MaxActive)
 	}
-	if modelID == "" {
-		modelID = parent.ModelID
-	} else if _, err := e.st.Model(modelID); err != nil {
-		return nil, fmt.Errorf("unknown model %q", modelID)
+	if modelID, err = e.spawnModel(parent, modelID); err != nil {
+		return nil, err
 	}
-	if role == "" {
+	if role = store.CleanRole(role); role == "" {
 		role = "helper"
 	}
-	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID}
+	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
+	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,
+		Repos: parent.Repos}
+	if prep != nil {
+		prep(child)
+	}
 	if err := e.st.CreateThread(child); err != nil {
 		return nil, err
 	}
-	e.autoTitle(child, task)
+	if made != nil {
+		made(child)
+	}
+	if child.Automation == "" { // (an automation's run is titled after it)
+		e.autoTitle(child, task)
+	}
 	e.Emit(child.ProjectID, child.ID, "thread", child, false)
-	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]string{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task}, false)
-	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task}, false)
+	price := ""
+	if m, err := e.st.Model(modelID); err == nil {
+		price = modelPrice(*m) // the helper card shows it
+	}
+	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
+		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price}, false)
+	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
 	// the task is the parent agent's words: framed like any message from an agent
-	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return nil, err
 	}
 	e.wake(child.ID)
@@ -482,10 +696,14 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	payload := map[string]string{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
 	e.Emit(from.ProjectID, from.ID, "agent_message", payload, false)
 	e.Emit(to.ProjectID, to.ID, "agent_message", payload, false)
-	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text}); err != nil {
+	var grant store.Grant
+	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
+		grant = e.passOn(from)
+	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return err
 	}
-	if to.Status == "done" || to.Status == "stopped" {
+	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
 		e.setStatus(to, "idle")
 	}
 	_ = e.SetArchived(to.ID, false) // a message brings a chat back out of the archive
@@ -496,6 +714,12 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 // AnswerInbox records the user's answer and delivers it to the asking agent. For approvals
 // the answer is "approve" or "deny"; an approved action runs now and the agent is told.
 func (e *Engine) AnswerInbox(id, answer string) error {
+	return e.AnswerInboxAlways(id, answer, false)
+}
+
+// AnswerInboxAlways is AnswerInbox; always, with an approved connected-tool call, also sets
+// that tool to Allow in the project.
+func (e *Engine) AnswerInboxAlways(id, answer string, always bool) error {
 	it, err := e.st.AnswerInbox(id, answer, func(it *store.InboxItem, answer string) (string, error) {
 		var ask Ask
 		if it.Kind != "question" || len(it.Ask) == 0 || json.Unmarshal(it.Ask, &ask) != nil {
@@ -507,8 +731,14 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 		return err
 	}
 	answer = it.Answer
+	if it.Kind == "automation" || it.Kind == "mcp_auth" { // a notice (an automation couldn't start, a sign-in to renew): read, nothing to deliver
+		return nil
+	}
 	if it.Kind == "approval" {
-		return e.resolveApproval(it, answer)
+		return e.resolveApproval(it, answer, always)
+	}
+	if rule, err := e.ruleAnswered(it); rule { // a memory tidy's question: applied here (memtidy.go)
+		return err
 	}
 
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
@@ -520,7 +750,7 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 	return nil
 }
 
-func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
+func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool) error {
 	var a map[string]string
 	if err := json.Unmarshal([]byte(it.Body), &a); err != nil {
 		return err
@@ -534,32 +764,50 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string) error {
 		e.resolvePermission(it, approved)
 		return nil
 	}
+	if a["action"] == "skill_save" { // an agent's skill, saved only with the user's go-ahead
+		e.resolveSkillApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "automation_save" { // an agent's automation, saved only as the user approved it
+		e.resolveAutomationApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "mcp_call" { // a connected tool's call, run exactly as asked (mcp.go)
+		e.resolveMcpApproval(it, approved, always && approved, a)
+		return nil
+	}
 	e.Emit(it.ProjectID, it.ThreadID, "approval_resolved", map[string]any{"id": it.ID, "approved": approved, "action": a["action"]}, false)
 	defer func() {
 		if !approved {
 			e.dropStage(it.ProjectID, a["repo"], a["key"])
 		}
 	}()
-	deliver := func(text string) {
+	action := strings.ReplaceAll(a["action"], "_", " ")
+	deliver := func(text, outcome string) {
 		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
 		e.wake(t.ID)
+		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // it reports to the user: a summary
+			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "system",
+				Body: fmt.Sprintf("[Helper %s: its %s for %s was %s]", t.ID, action, a["repo"], outcome)})
+			e.wake(lead.ID)
+		}
 	}
 	if !approved {
-		deliver(fmt.Sprintf("[The user declined: %s for %s]", strings.ReplaceAll(a["action"], "_", " "), a["repo"]))
+		deliver(fmt.Sprintf("[The user declined: %s for %s]", action, a["repo"]), "declined by the user")
 		return nil
 	}
-	go func() { // network work; the answer returns immediately
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	e.goBG(func() { // network work; the answer returns immediately
+		ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 		defer cancel()
 		out, err := e.runGitAction(ctx, t, a["action"], a)
 		e.dropStage(it.ProjectID, a["repo"], a["key"])
 		if err != nil {
 			e.Emit(it.ProjectID, it.ThreadID, "error", map[string]string{"message": err.Error()}, false)
-			deliver("[Approved by the user, but it failed] " + err.Error())
+			deliver(fmt.Sprintf("[Approved by the user, but it failed] %q", clip(strings.Join(strings.Fields(err.Error()), " "), 300)), "approved by the user, but it failed")
 			return
 		}
-		deliver("[Approved by the user] " + out)
-	}()
+		deliver("[Approved by the user] "+out, "approved by the user and done")
+	})
 	return nil
 }
 
@@ -568,13 +816,21 @@ func (e *Engine) PutBlob(projectID, name string, data []byte) (*store.Blob, erro
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
 	p := e.BlobPath(sha)
-	if _, err := os.Stat(p); err != nil {
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	if _, err := os.Stat(p); err != nil { // its own temporary file: the same bytes may arrive twice at once
+		f, err := os.CreateTemp(filepath.Dir(p), sha+".*.tmp")
+		if err != nil {
 			return nil, err
 		}
-		if err := os.Rename(tmp, p); err != nil {
-			return nil, err
+		_, werr := f.Write(data)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr == nil {
+			werr = os.Rename(f.Name(), p)
+		}
+		if werr != nil {
+			_ = os.Remove(f.Name())
+			return nil, werr
 		}
 	}
 	mime := http.DetectContentType(data)

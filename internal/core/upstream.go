@@ -36,35 +36,70 @@ func (e *Engine) upstreamPath(projectID, name string) string {
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 
-// ensureUpstream creates the host-only copy of a repository (clone with credentials).
+// ensureUpstream creates the host-only copy of a repository (cloned under the repository
+// policy, with the connection's credentials if it has one). The policy is checked even when
+// the copy exists: everything that reads the repository comes through here.
 func (e *Engine) ensureUpstream(ctx context.Context, p *store.Project, r store.Repo) error {
 	if err := ValidateRepos([]store.Repo{r}); err != nil { // also covers rows saved before the check
 		return err
 	}
 	cache := e.upstreamPath(p.ID, r.Name)
 	if exists(filepath.Join(cache, "HEAD")) {
-		return nil
+		_, err := e.checkRepo(ctx, r, checkLenient) // (a fetch resolves and pins; this only gates)
+		return err
 	}
 	if err := os.MkdirAll(e.upstreamDir(p.ID), 0o700); err != nil {
 		return err
 	}
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
-		return fmt.Errorf("repository %s: %w", r.Name, err)
+		return err
 	}
-	if _, err := gitEnv(e.upstreamDir(p.ID), env, "clone", "--bare", "--quiet", "--", r.URL, cache); err != nil {
+	// --no-local: a local repository is read through git's transport, never hard-linked
+	if _, err := g.run(ctx, e.upstreamDir(p.ID), "clone", "--bare", "--quiet", "--no-local", "--no-recurse-submodules", "--", g.url(), cache); err != nil {
 		_ = os.RemoveAll(cache)
-		return fmt.Errorf("could not clone %s (%s). For private repositories, connect GitHub or GitLab in Settings → Git and pick the repository from there: %s",
-			r.Name, redactURL(r.URL), redactURL(err.Error()))
+		return fmt.Errorf("could not clone %s (%s). %s: %s", r.Name, redactURL(r.URL), cloneHint(g), redactURL(gitReason(err)))
 	}
 	return nil
 }
 
-var upstreamFetched sync.Map // cache path -> time of last successful fetch
+// cloneHint says how to reach a repository that wouldn't clone.
+func cloneHint(g *remoteGit) string {
+	if g.acc.scheme == "ssh" {
+		return "SSH addresses are reached without this computer's SSH keys or agent: use the https:// address, or connect GitHub or GitLab in Settings → Git connections and pick the repository from there"
+	}
+	return "For private repositories, connect GitHub or GitLab in Settings → Git connections and pick the repository from there"
+}
+
+// remoteGit checks r against the repository policy now and prepares git to reach it, with
+// the connection's credentials if it has one.
+func (e *Engine) remoteGit(ctx context.Context, r store.Repo) (*remoteGit, error) {
+	if _, err := e.checkRepo(ctx, r, checkStatic); err != nil {
+		return nil, err // (before asking a connection for a token)
+	}
+	creds, err := e.gitCredentials(ctx, r)
+	if err != nil {
+		return nil, fmt.Errorf("repository %s: %w", r.Name, err)
+	}
+	return e.remoteGitFor(ctx, r, creds)
+}
+
+var (
+	upstreamFetched sync.Map // cache path -> time of last successful fetch
+	upstreamFailed  sync.Map // cache path -> upstreamFailure: the last fetch failed
+	upstreamWarned  sync.Map // cache path + "\x00" + chat id -> true: that chat was told, until a fetch succeeds
+)
+
+type upstreamFailure struct {
+	at  time.Time
+	msg string
+}
 
 // refreshUpstream fetches the latest commits of every upstream repository (at most once a
-// minute each). Failures are reported but don't stop a chat from starting.
-func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
+// minute each, after a success or a failure). Failures don't stop a chat from starting:
+// they're a warning in the chat (threadID) that is starting or taking a turn, which may then
+// work from older commits; once per chat until the remote answers again.
+func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project, threadID string) {
 	for _, r := range ProjectRepos(p) {
 		if r.URL == "" {
 			continue
@@ -73,16 +108,52 @@ func (e *Engine) refreshUpstream(ctx context.Context, p *store.Project) {
 		if t, ok := upstreamFetched.Load(cache); ok && time.Since(t.(time.Time)) < time.Minute {
 			continue
 		}
+		if f, ok := upstreamFailed.Load(cache); ok && time.Since(f.(upstreamFailure).at) < time.Minute {
+			e.warnUpstream(p.ID, threadID, cache, f.(upstreamFailure).msg) // (no new attempt yet)
+			continue
+		}
 		l := e.lock("upstream:" + cache)
 		l.Lock()
 		err := e.fetchUpstream(ctx, p, r)
 		l.Unlock()
 		if err != nil {
-			e.Emit(p.ID, "", "warning", map[string]string{"message": "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + err.Error()}, false)
+			if ctx.Err() != nil { // the chat stopped or its request ended: not the remote's doing
+				return
+			}
+			msg := "Couldn't update " + r.Name + " from " + redactURL(r.URL) + ": " + redactURL(gitReason(err))
+			upstreamFailed.Store(cache, upstreamFailure{time.Now(), msg})
+			e.warnUpstream(p.ID, threadID, cache, msg)
 			continue
 		}
 		upstreamFetched.Store(cache, time.Now())
+		upstreamFailed.Delete(cache)
+		upstreamWarned.Range(func(k, _ any) bool {
+			if strings.HasPrefix(k.(string), cache+"\x00") {
+				upstreamWarned.Delete(k)
+			}
+			return true
+		})
 	}
+}
+
+func (e *Engine) warnUpstream(projectID, threadID, cache, msg string) {
+	if _, told := upstreamWarned.LoadOrStore(cache+"\x00"+threadID, true); !told {
+		e.Emit(projectID, threadID, "warning", map[string]string{"message": msg}, false)
+	}
+}
+
+// gitReason is what git said, without the command line gitEnvCtx puts first (which names
+// the server's own paths).
+func gitReason(err error) string {
+	s := err.Error()
+	if strings.HasPrefix(s, "git ") {
+		if i := strings.Index(s, ": exit status "); i >= 0 {
+			if j := strings.Index(s[i+2:], ": "); j >= 0 {
+				return s[i+2+j+2:]
+			}
+		}
+	}
+	return s
 }
 
 func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Repo) error {
@@ -90,18 +161,18 @@ func (e *Engine) fetchUpstream(ctx context.Context, p *store.Project, r store.Re
 		return err
 	}
 	cache := e.upstreamPath(p.ID, r.Name)
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
 		return err
 	}
-	if _, err := git(cache, "remote", "set-url", "origin", r.URL); err != nil {
+	if _, err := git(cache, "remote", "set-url", "origin", g.url()); err != nil {
 		return err
 	}
-	if _, err := gitEnvCtx(ctx, cache, env, "fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
+	if _, err := g.run(ctx, cache, "fetch", "--quiet", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/*:refs/heads/*"); err != nil {
 		return err
 	}
 	// Follow the remote's default branch if it changed.
-	if out, err := gitEnv(cache, env, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
+	if out, err := g.run(ctx, cache, "ls-remote", "--symref", "origin", "HEAD"); err == nil {
 		for _, line := range strings.Split(out, "\n") {
 			if rest, ok := strings.CutPrefix(line, "ref: "); ok {
 				if ref, _, ok := strings.Cut(rest, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
@@ -171,7 +242,11 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 	if !branchNameRe.MatchString(branch) || strings.Contains(branch, "..") {
 		return "", fmt.Errorf("invalid branch %q", branch)
 	}
-	if err := e.ensureUpstream(ctx, p, r); err != nil {
+	l := e.lock("upstream:" + e.upstreamPath(p.ID, r.Name)) // (as refreshUpstream, which may clone it too)
+	l.Lock()
+	err := e.ensureUpstream(ctx, p, r)
+	l.Unlock()
+	if err != nil {
 		return "", err
 	}
 	stage, err := e.ensureStage(p, r)
@@ -200,14 +275,18 @@ func (e *Engine) stageBranch(ctx context.Context, p *store.Project, r store.Repo
 			known = append(known, sha)
 		}
 	}
-	// protocol.allow=never: a hostile mirror config (e.g. a promisor remote) can't make git
-	// run anything or reach anywhere while exporting.
+	// gitSafe: a hostile mirror config (e.g. a promisor remote) can't make git run anything
+	// or reach anywhere while exporting. Only a branch that is a plain commit id in the
+	// mirror's files is taken, the same one Changes shows (plainRef).
 	script := `set -e
 repo="$1"; ref="$2"; shift 2
 cd "/sb/repos/$repo.git"
-G="git -c protocol.allow=never -c core.fsmonitor= -c core.hooksPath=/dev/null"
-$G rev-parse -q --verify "$ref^{commit}" >/dev/null || { echo "NO_BRANCH" >&2; exit 3; }
-tip=$($G rev-parse "$ref^{commit}")
+echo "MOUNT $(stat -c %d:%i .)"
+G="` + gitSafe + `"
+` + plainRef + `
+tip=$(plain . "$ref")
+case "$tip" in NOT_PLAIN) echo "NOT_PLAIN" >&2; exit 3 ;; "") echo "NO_BRANCH" >&2; exit 3 ;; esac
+[ "$($G rev-parse -q --verify "$ref^{commit}")" = "$tip" ] || { echo "NOT_PLAIN" >&2; exit 3; }
 : > /tmp/revs
 for s in "$@"; do $G cat-file -e "$s^{commit}" 2>/dev/null && echo "^$s" >> /tmp/revs || true; done
 echo "$ref" >> /tmp/revs
@@ -215,21 +294,33 @@ if ! $G bundle create /out/branch.bundle --stdin < /tmp/revs 2>/tmp/err; then
   grep -q "empty bundle" /tmp/err && { echo "UPTODATE $tip"; exit 0; }
   cat /tmp/err >&2; exit 1
 fi`
+	// The mirror is mounted on its own (a link in its place is refused here, never followed),
+	// and the container says which directory it got.
+	want, err := dirID(e.mirrorPath(p.ID, r.Name))
+	if err != nil {
+		return "", fmt.Errorf("nothing committed on %s in %s yet; commit first", branch, r.Name)
+	}
 	args := []string{"run", "--rm", "--pull=never", "--network", "none", "--user", fmt.Sprintf("%d:%d", e.cfg.UID, e.cfg.GID),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "256", "--memory", "1g",
-		"--label", "switchboard=1", "-e", "HOME=/tmp",
-		"-v", e.reposDir(p.ID) + ":/sb/repos:ro", "-v", out + ":/out",
+		"--label", "switchboard=1", "-e", "HOME=/tmp", "-e", "GIT_ALLOW_PROTOCOL=", "-e", "GIT_NO_LAZY_FETCH=1",
+		"-v", e.mirrorPath(p.ID, r.Name) + ":/sb/repos/" + r.Name + ".git:ro", "-v", out + ":/out", // (only this mirror: its alternates can't reach another's)
 		image, "sh", "-c", script, "sh", r.Name, "refs/heads/" + branch}
 	args = append(args, known...)
 	res, err := docker(ctx, args...)
 	if err != nil {
 		switch {
+		case strings.Contains(err.Error(), "NOT_PLAIN"):
+			return "", fmt.Errorf("%s in %s isn't a plain commit (a symbolic ref or a link); Switchboard won't show or push it", branch, r.Name)
 		case strings.Contains(err.Error(), "NO_BRANCH"):
 			return "", fmt.Errorf("nothing committed on %s in %s yet; commit first", branch, r.Name)
 		case strings.Contains(err.Error(), "empty bundle"):
 			return "", fmt.Errorf("%s in %s has no commits the remote doesn't already have", branch, r.Name)
 		}
 		return "", fmt.Errorf("couldn't export %s from %s: %v", branch, r.Name, err)
+	}
+	mount, res, _ := strings.Cut(res, "\n")
+	if mount != "MOUNT "+want {
+		return "", fmt.Errorf("couldn't export %s from %s: the export saw another directory than the mirror", branch, r.Name)
 	}
 	ref := "refs/stage/" + key
 	if tip, ok := strings.CutPrefix(strings.TrimSpace(res), "UPTODATE "); ok {
@@ -283,7 +374,7 @@ func (e *Engine) pushStaged(ctx context.Context, t *store.Thread, p *store.Proje
 	if err != nil {
 		return nil, errors.New("the staged commit is gone; ask the agent to push again")
 	}
-	env, err := e.gitCredentials(ctx, r)
+	g, err := e.remoteGit(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +382,7 @@ func (e *Engine) pushStaged(ctx context.Context, t *store.Thread, p *store.Proje
 	if target == t.Branch {
 		refspec = "+" + refspec
 	}
-	if _, err := gitEnv(stage, env, "-c", "core.hooksPath=/dev/null", "push", "--quiet", "--", r.URL, refspec); err != nil {
+	if _, err := g.run(ctx, stage, "push", "--quiet", "--recurse-submodules=no", "--", g.url(), refspec); err != nil {
 		msg := err.Error()
 		switch {
 		case strings.Contains(msg, "non-fast-forward") || strings.Contains(msg, "fetch first"):

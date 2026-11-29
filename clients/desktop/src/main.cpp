@@ -11,11 +11,16 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "clipboard.h"
 #include "hostsetup.h"
+#include "iconprovider.h"
 #include "chatmodel.h"
+#include "diffmodel.h"
 #include "markdown.h"
 #include "netguard.h"
+#include "prefs.h"
 #include "previewsandbox.h"
+#include "schedule.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -23,7 +28,9 @@ int main(int argc, char *argv[]) {
     PreviewSandbox::registerScheme(); // for sandboxed HTML and diagram previews; both must precede the app
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);
-    app.setApplicationName("switchboard");
+    // ~/.config/switchboard/switchboard.conf; before anything reads QSettings (Backend does)
+    Prefs::setNames();
+    Prefs::migrateLegacy();
     app.setApplicationVersion("0.1.0");
 
     // Matches the window to switchboard.desktop, so the compositor (Wayland app_id)
@@ -47,16 +54,20 @@ int main(int argc, char *argv[]) {
 
     qmlRegisterUncreatableType<ChatModel>("Switchboard", 1, 0, "ChatModel", "provided by backend");
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
+    qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
     PreviewSandbox preview;
+    Schedule schedule; // the automations editor's timetable logic
+    Clipboard clipboard;
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
     GuardedNetworkFactory netFactory(backend.origin());
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
+    engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>
     engine.setNetworkAccessManagerFactory(&netFactory);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
@@ -65,6 +76,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
     engine.rootContext()->setContextProperty("markdown", &markdown);
     engine.rootContext()->setContextProperty("preview", &preview);
+    engine.rootContext()->setContextProperty("schedule", &schedule);
+    engine.rootContext()->setContextProperty("clipboard", &clipboard);
     // Backend::request() hands JSON to QML callbacks through this engine.
     backend.setEngine(&engine);
     engine.load(QUrl("qrc:/Main.qml"));

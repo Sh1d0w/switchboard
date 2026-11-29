@@ -3,8 +3,9 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Settings: model providers, Git connections (GitHub App, GitLab token), usage, the server
-// this app uses (its version, and changing it), and the machines chats run on.
+// Settings: model providers, Git connections (GitHub App, GitLab token) and the repository
+// policy, usage, the server this app uses (its version, and changing it), and the machines
+// chats run on.
 Sheet {
     id: dlg
     title: qsTr("Settings")
@@ -19,7 +20,8 @@ Sheet {
         { id: "openai-compatible", name: qsTr("Self-hosted"), hint: qsTr("Any server with an OpenAI-compatible API, such as one you run on your own hardware. The key is optional."), url: "" },
         { id: "anthropic", name: qsTr("Anthropic"), hint: qsTr("Claude models with an API key from the Claude Console (your plan's API credits apply)."), url: "https://platform.claude.com/settings/keys" },
         { id: "openai", name: qsTr("OpenAI"), hint: qsTr("GPT and o-series models with an API key from the OpenAI platform."), url: "https://platform.openai.com/api-keys" },
-        { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" }
+        { id: "google", name: qsTr("Google"), hint: qsTr("Gemini models with an API key from Google AI Studio."), url: "https://aistudio.google.com/apikey" },
+        { id: "openrouter", name: qsTr("OpenRouter"), hint: "", url: "" } // its own guided setup (OpenRouterConnect)
     ]
     readonly property var kindInfo: kinds.find(k => k.id === kind)
     property string priceFor: ""   // the model whose prices are being edited
@@ -40,7 +42,32 @@ Sheet {
         running: dlg.opened && dlg.tab === 0 && !!dlg.memSearch.embedding_model && (dlg.memSearch.embedded || 0) < (dlg.memSearch.chunks || 0)
         onTriggered: dlg.loadMemSearch()
     }
-    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); open() }
+    function openTab(i) { tab = i; err = ""; backend.loadConnections(); if (i === 1) repoPolicy.load(); if (i === 0) loadMemSearch(); if (i === 2) loadUsage(); if (i === 3) backend.loadServer(); if (i === 5) loadRetention(); if (i === 7) webSearchPane.load(); open() }
+    // archived chats are deleted on their own after this many days (0: never)
+    property int retention: 0
+    readonly property var retentionDays: [0, 7, 14, 30, 90]
+    function loadRetention() {
+        backend.request("GET", "/settings/retention", null, (e, r) => {
+            if (e) { dlg.err = e; return }
+            dlg.retention = r.days || 0
+            showRetention()
+        })
+    }
+    // the selector (and a custom number) as saved
+    function showRetention() {
+        const i = retentionDays.indexOf(retention)
+        retSel.currentIndex = i >= 0 ? i : retentionDays.length // custom
+        retCustom.text = i >= 0 ? "" : String(retention)
+    }
+    function saveRetention(days) {
+        backend.request("PUT", "/settings/retention", { days: days }, (e) => {
+            dlg.err = e || ""
+            if (e) { dlg.showRetention(); return } // back to what's saved
+            dlg.retention = days
+            backend.toast(days === 0 ? qsTr("Archived chats stay until you delete them")
+                                     : qsTr("Archived chats are deleted after %1 days").arg(days))
+        })
+    }
     function loadUsage() {
         backend.request("GET", "/usage?days=" + usageDays, null, (e, r) => { dlg.usage = e ? [] : r; if (e) dlg.err = e })
     }
@@ -50,12 +77,13 @@ Sheet {
     fixedHeight: 680
     onTabChanged: scrollToTop()
 
-    // tabs
-    Row {
+    // tabs (they wrap rather than widen the sheet)
+    Flow {
         spacing: 4
+        Layout.fillWidth: true
         Layout.bottomMargin: 6
         Repeater {
-            model: [qsTr("Models"), qsTr("Git connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines")]
+            model: [qsTr("Models"), qsTr("Connections"), qsTr("Usage"), qsTr("Server"), qsTr("Machines"), qsTr("Chat"), qsTr("Backups"), qsTr("Web search")]
             delegate: Rectangle {
                 required property int index
                 required property string modelData
@@ -66,7 +94,7 @@ Sheet {
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                 Text { textFormat: Text.PlainText; id: tl; anchors.centerIn: parent; text: modelData; color: dlg.tab === index ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
                 HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer() } }
+                TapHandler { onTapped: { dlg.tab = index; dlg.err = ""; if (index === 1) repoPolicy.load(); if (index === 0) dlg.loadMemSearch(); if (index === 2) dlg.loadUsage(); if (index === 3) backend.loadServer(); if (index === 5) dlg.loadRetention(); if (index === 7) webSearchPane.load() } }
             }
         }
     }
@@ -100,8 +128,16 @@ Sheet {
                     Chip { text: (dlg.kinds.find(k => k.id === card.modelData.kind) || dlg.kinds[0]).name }
                     Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: card.modelData.base_url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
                     Chip { text: card.modelData.has_key ? qsTr("key set") : qsTr("no key") }
-                    IconButton { glyph: "↻"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
-                    IconButton { glyph: "✕"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
+                    PrimaryButton { // OpenRouter: the models are picked from its catalog
+                        visible: card.modelData.kind === "openrouter"
+                        text: qsTr("Choose models")
+                        icon: "list-checks"
+                        quiet: true
+                        implicitHeight: 28
+                        onClicked: orModels.show(card.modelData.id)
+                    }
+                    IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) }
+                    IconButton { icon: "trash-2"; tip: qsTr("Remove"); tint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
                 }
                 Repeater {
                     model: backend.models.filter(m => m.provider_id === card.modelData.id)
@@ -109,10 +145,19 @@ Sheet {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 6
-                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: modelData.name; color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight }
-                        Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools ✓") : qsTr("tools ✕"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
-                        Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision ✓") : qsTr("vision ✕"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
-                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning ✓"); tint: Ui.ok }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            // OpenRouter's ids say less than its names ("Anthropic: Claude Opus 5.5" → "Claude Opus 5.5")
+                            text: card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
+                            color: Ui.text; font.pixelSize: Ui.fontBody; elide: Text.ElideRight
+                            ToolTip.visible: nameHover.hovered && text !== modelData.name
+                            ToolTip.text: modelData.name
+                            HoverHandler { id: nameHover }
+                        }
+                        Chip { visible: modelData.caps.tools !== undefined; text: modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: modelData.caps.tools ? Ui.ok : Ui.warn }
+                        Chip { visible: modelData.caps.vision !== undefined; text: modelData.caps.vision ? qsTr("vision") : qsTr("no vision"); tint: modelData.caps.vision ? Ui.ok : Ui.muted }
+                        Chip { visible: modelData.caps.reasoning === true; text: qsTr("reasoning"); tint: Ui.ok }
                         Chip { // context size: what agents work within before compacting
                             readonly property int ctx: modelData.caps.context_user || modelData.caps.context || 0
                             text: ctx ? qsTr("%1 ctx").arg(ctx >= 1e6 ? (ctx / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(ctx / 1000) + "k") : qsTr("ctx ?")
@@ -121,7 +166,7 @@ Sheet {
                             onClicked: dlg.editPrices(modelData)
                         }
                         IconButton {
-                            glyph: "$"
+                            icon: "tag"
                             active: dlg.priceFor === modelData.id || (modelData.caps.price_in || 0) + (modelData.caps.price_out || 0) > 0
                             tip: (modelData.caps.price_in || modelData.caps.price_out)
                                  ? qsTr("Prices: $%1 in / $%2 out per million tokens").arg(modelData.caps.price_in || 0).arg(modelData.caps.price_out || 0)
@@ -243,19 +288,20 @@ Sheet {
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: dlg.kindInfo.hint; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
         PrimaryButton {
             visible: dlg.kindInfo.url !== ""
             quiet: true
-            text: qsTr("Get a key ↗")
+            text: qsTr("Get a key")
+            trailingIcon: "external-link"
             onClicked: backend.openLink(dlg.kindInfo.url)
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Field { id: pname; Layout.preferredWidth: 140; placeholderText: qsTr("Name") }
@@ -269,7 +315,7 @@ Sheet {
         }
     }
     RowLayout {
-        visible: dlg.tab === 0
+        visible: dlg.tab === 0 && dlg.kind !== "openrouter"
         Layout.fillWidth: true
         spacing: 8
         Field {
@@ -296,6 +342,14 @@ Sheet {
             }
         }
     }
+    OpenRouterConnect {
+        objectName: "openRouterConnect"
+        visible: dlg.tab === 0 && dlg.kind === "openrouter"
+        Layout.fillWidth: true
+        Layout.topMargin: 4
+        onChooseModels: (id) => orModels.show(id)
+    }
+    OpenRouterModels { id: orModels; objectName: "orModels" }
 
     // ===== Usage =====
     RowLayout {
@@ -453,8 +507,125 @@ Sheet {
         Layout.fillWidth: true
     }
 
+    // ===== Chat =====
+    Rectangle {
+        visible: dlg.tab === 5
+        Layout.fillWidth: true
+        implicitHeight: dbg.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        RowLayout {
+            id: dbg
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 12
+            Column {
+                Layout.fillWidth: true
+                spacing: 3
+                Text { textFormat: Text.PlainText; text: qsTr("Show every tool call and thought"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text {
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: qsTr("For debugging agents. Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; helpers appear as cards with their progress.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+            Switch {
+                checked: backend.showDetails
+                onToggled: backend.showDetails = checked
+            }
+        }
+    }
+    Rectangle {
+        visible: dlg.tab === 5
+        Layout.fillWidth: true
+        implicitHeight: ret.implicitHeight + 24
+        radius: Math.max(Ui.radius, 10)
+        color: Ui.surface
+        border.color: Ui.line
+        ColumnLayout {
+            id: ret
+            x: 14; y: 12
+            width: parent.width - 28
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Column {
+                    Layout.fillWidth: true
+                    spacing: 3
+                    Text { textFormat: Text.PlainText; text: qsTr("Delete archived chats after"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                    Text {
+                        width: parent.width
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTr("A chat left in the archive this long goes with its helpers: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work, or work that isn't in the project base or upstream yet, is never deleted.")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                    }
+                }
+                Select {
+                    id: retSel
+                    Layout.preferredWidth: 140
+                    Layout.alignment: Qt.AlignTop
+                    model: [qsTr("Never"), qsTr("7 days"), qsTr("14 days"), qsTr("30 days"), qsTr("90 days"), qsTr("Custom…")]
+                    onActivated: (i) => {
+                        if (i < dlg.retentionDays.length) dlg.saveRetention(dlg.retentionDays[i])
+                        else retCustom.forceActiveFocus() // saved with Enter or Set
+                    }
+                }
+            }
+            RowLayout { // a number of days of one's own
+                visible: retSel.currentIndex === dlg.retentionDays.length
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                Field {
+                    id: retCustom
+                    Layout.preferredWidth: 80
+                    horizontalAlignment: TextInput.AlignRight
+                    placeholderText: qsTr("days")
+                    validator: IntValidator { bottom: 1; top: 365 }
+                    onAccepted: retSet.clicked()
+                }
+                Text { textFormat: Text.PlainText; text: qsTr("days (1 to 365)"); color: Ui.muted; font.pixelSize: Ui.fontSmall + 1 }
+                PrimaryButton {
+                    id: retSet
+                    text: qsTr("Set")
+                    quiet: true
+                    enabled: retCustom.acceptableInput && parseInt(retCustom.text) !== dlg.retention
+                    onClicked: if (enabled) dlg.saveRetention(parseInt(retCustom.text))
+                }
+            }
+        }
+    }
+
+    // ===== Backups =====
+    BackupsPane {
+        visible: dlg.tab === 6
+        Layout.fillWidth: true
+    }
+
+    // ===== Web search =====
+    WebSearchPane {
+        id: webSearchPane
+        visible: dlg.tab === 7
+        Layout.fillWidth: true
+    }
+
     // ===== Git connections =====
     GitConnections {
+        visible: dlg.tab === 1
+        Layout.fillWidth: true
+    }
+    McpConnections { // connected tools (remote MCP servers)
+        visible: dlg.tab === 1
+        Layout.fillWidth: true
+    }
+    RepoPolicy { // what repository addresses may name
+        id: repoPolicy
         visible: dlg.tab === 1
         Layout.fillWidth: true
     }

@@ -1,0 +1,275 @@
+---
+title: Events
+description: Every event type Switchboard emits, its payload, whether it is stored, and how clients read them.
+sidebar_position: 5
+tags: [reference, events, api]
+---
+
+Everything that happens in Switchboard is an event: a message you send, a chunk of the agent's answer, a tool it ran, a helper it started, a push, a build line. The control plane writes most events to its SQLite database and sends all of them, live, to every connected client. The desktop app and `sbctl` are views over this stream. This page explains the event envelope, how to read events over the HTTP API, and every event type with its payload.
+
+## The event envelope
+
+Every event has the same JSON shape:
+
+```json
+{
+  "id": 4821,
+  "project_id": "pj_8c1e2a9b40",
+  "thread_id": "t3f9a1c2b7d",
+  "type": "tool_call",
+  "payload": { "id": "call_1", "title": "bash", "kind": "execute", "status": "completed", "input": "...", "output": "..." },
+  "ts": 1764331200000
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | Increasing event id, assigned when the event is stored. `0` for a transient event. |
+| `project_id` | string | The project. Empty for events that aren't about one project (`machines`, `connection`, `project_deleted`). |
+| `thread_id` | string | The chat (the API calls a chat a thread). Empty for project-level events such as `build` or `project`. |
+| `type` | string | The event type (see below). |
+| `payload` | object | Type-specific data. For `machines` it is `null`. |
+| `ts` | integer | Time, in Unix milliseconds. `0` for a transient event. |
+| `ephemeral` | boolean | `true` for a transient event. Left out otherwise. |
+
+<!-- source: internal/store/store.go:910-935 -->
+
+### Stored and transient events
+
+Most events are **stored**. They are written to the database first, get an `id` and `ts`, and can be fetched again later. Chat history is just the stored events of a chat.
+
+A few are **transient** (`ephemeral: true`): they are only sent to clients connected at that moment. These are things that are useless later or would flood the database, like streamed text chunks, in-progress tool steps and build log lines. A transient event has `id` 0 and `ts` 0. It never appears in the REST endpoints or in a stream replay, and a client that falls behind may miss it. Each final result also arrives as a stored event: `assistant_text` after the `assistant_delta` chunks, and `tool_call` after `tool_progress`.
+
+Events are kept until their chat or project is deleted. Deleting removes them.
+
+<!-- source: internal/core/engine.go:137-163, internal/store/cleanup.go:58-60, internal/store/cleanup.go:131-134 -->
+
+### Secrets are masked
+
+Before a project's event is stored or sent, every string in its payload is checked against the project's secret values. Each value 6 characters or longer is replaced with `•••`. Shorter values aren't masked, because they would match ordinary words.
+
+<!-- source: internal/core/engine.go:151, internal/core/engine.go:172-235 -->
+
+## Reading events
+
+The API listens on `http://127.0.0.1:7777` by default. It has no accounts or tokens: only this computer (or your tailnet, through `tailscale serve`) can reach it, and agents' containers can't.
+
+<!-- source: cmd/switchboardd/main.go:48-60, internal/api/api.go:709-715 -->
+
+### Fetch stored events
+
+| Endpoint | Returns |
+|---|---|
+| `GET /api/v1/threads/{id}/events?since=N` | Stored events of one chat with an `id` greater than `N`, oldest first, at most 5000. |
+| `GET /api/v1/projects/{id}/events?since=N` | The same for a whole project. |
+| `GET /api/v1/last_event` | `{"id": N}`: the newest stored event id overall. |
+| `GET /api/v1/projects/{id}/last_event` | `{"id": N}`: the newest stored event id in a project. |
+
+`since` defaults to 0. If a chat has more than 5000 events, ask again with `since` set to the last `id` you got.
+
+```bash
+curl -s 'http://127.0.0.1:7777/api/v1/threads/t3f9a1c2b7d/events?since=0' | jq -r '.[] | "\(.id) \(.type)"'
+```
+
+`sbctl log` prints a chat's history the same way:
+
+```bash
+sbctl log t3f9a1c2b7d
+```
+
+<!-- source: internal/api/api.go:357-381, internal/api/api.go:436-444, internal/store/store.go:976-1008, cmd/sbctl/main.go:201-212 -->
+
+### Follow the live stream (SSE)
+
+`GET /api/v1/stream` is a Server-Sent Events stream of every event, stored and transient.
+
+| Query or header | Meaning |
+|---|---|
+| `project` | Only this project's events, plus events that belong to no project (`machines`, `connection`, `project_deleted`). Leave it out to get everything. |
+| `since` | Replay stored events with an `id` greater than this first. |
+| `Last-Event-ID` header | Overrides `since`. Browsers send it on reconnect. |
+
+The stream works like this:
+
+1. **Replay.** Stored events after `since` are sent, in pages of 1000, until there are none left.
+2. **Ready.** A named event marks the switch to live events. `last` is the newest id replayed:
+
+   ```text
+   event: ready
+   data: {"last":4821}
+   ```
+
+3. **Live.** New events follow as they happen. A stored event carries an `id:` line, so the browser's `EventSource` can resume from it. A transient event has only a `data:` line.
+4. **Keep-alive.** A `: ping` comment comes every 20 seconds. The desktop app treats 45 silent seconds as a dead connection and reconnects.
+
+If a client reads too slowly and its buffer of 2048 events fills up, the server replays the stored events it missed before going on. Transient events lost that way are gone.
+
+:::tip
+Don't start with `since=0` unless you really want all history. First read `GET /api/v1/last_event` (or the project's), load the current state, then stream from that id. The desktop app and `sbctl watch` both work this way.
+:::
+
+```bash
+last=$(curl -s http://127.0.0.1:7777/api/v1/projects/pj_8c1e2a9b40/last_event | jq .id)
+curl -N "http://127.0.0.1:7777/api/v1/stream?project=pj_8c1e2a9b40&since=$last"
+```
+
+```text
+id: 4822
+data: {"id":4822,"project_id":"pj_8c1e2a9b40","thread_id":"t3f9a1c2b7d","type":"status","payload":{"status":"running"},"ts":1764331201234}
+
+data: {"id":0,"project_id":"pj_8c1e2a9b40","thread_id":"t3f9a1c2b7d","type":"assistant_delta","payload":{"message_id":"m1","text":"Looking"},"ts":0,"ephemeral":true}
+```
+
+`sbctl watch` follows a project and prints events as they come. `sbctl send --wait` does the same for one chat and its helpers until they are all at rest:
+
+```bash
+sbctl watch pj_8c1e2a9b40
+```
+
+<!-- source: internal/api/api.go:607, internal/api/api.go:1009-1078, internal/core/engine.go:258-302, clients/desktop/src/backend.cpp:515-530, clients/desktop/src/backend.cpp:1346-1372, cmd/sbctl/main.go:169-190, cmd/sbctl/main.go:213-217, cmd/sbctl/main.go:810-860, cmd/sbctl/main.go:930-936 -->
+
+## Where events come from
+
+Events have two sources:
+
+- **The control plane** emits most of them itself: when you send a message, an agent calls a Switchboard tool, a container starts, a build runs, and so on.
+- **The runner** inside each chat's container turns OpenCode's updates (over ACP) into events. It batches them about every 60 ms and posts them over the chat's control socket (`POST /events`). The control plane accepts only 13 types from a runner and drops anything else. The runner decides whether each one is transient. Some also change state: `run_started` confirms the messages that started the turn and sets the chat to `running` (and, for an archived chat, forgets an earlier unsaved-work finding, with a `thread` event), `run_finished` sets it back to `idle`, `todo_update` is capped and saved as the chat's todo list, and `session` only records the agent's session id and is never passed on to clients.
+
+If posting fails, the runner keeps stored events and retries every second. Transient ones are dropped.
+
+<!-- source: runner/main.ts:29-59, internal/core/ctl.go:137-211, internal/core/ctl.go:297-301 -->
+
+## Event types
+
+There are 51 event types. Clients see 50 of them, because `session` stays inside the control plane. The **Clients** column says what uses each one:
+
+- **chat**: the desktop app's chat transcript (`chatmodel.cpp`).
+- **app**: the rest of the desktop app: sidebar, inbox, artifacts, todos, build log, status (`backend.cpp`).
+- **sbctl**: `sbctl log` and `sbctl watch`.
+
+**Stored** is "yes" when the event is written to the database, and "no" for a transient event.
+
+### The agent's turn (from the runner)
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `run_started` | A turn begins: the runner hands the agent its waiting messages. | `mail_ids` (array of integers): the messages that started it. | yes | chat, app |
+| `run_finished` | A turn ends. | `stop_reason` (for example `end_turn`, or `error`), `usage` (the agent's token usage, as OpenCode reports it). | yes | chat, app, sbctl |
+| `assistant_delta` | A chunk of the agent's answer while it streams. | `message_id`, `text` (the chunk). | no | chat, app, sbctl (`watch`) |
+| `assistant_text` | The agent finished a block of text. | `message_id`, `text` (the whole block). | yes | chat, app (unread mark), sbctl |
+| `reasoning_delta` | A chunk of the model's reasoning. | `message_id`, `text`. | no | chat ("Thinking", or the text with details shown), app |
+| `reasoning` | A block of reasoning finished. | `message_id`, `text`. | yes | chat (by default only that it is thinking; with details shown, the text), sbctl |
+| `tool_progress` | A tool call started or changed while running. | `id`, `title`, `kind` (OpenCode's tool kind, for example `read`, `edit`, `search`, `execute`, `fetch`, `other`), `status`, `input` (JSON, cut to 2000 characters). | no | chat, app (what a helper is doing) |
+| `tool_call` | A tool call finished. | Same as `tool_progress`, with `status` `completed` or `failed`, plus `output` (cut to 4000 characters). | yes | chat, sbctl |
+| `todo_update` | The agent wrote its todo list (OpenCode's todo tool, or an ACP plan). | `items`: array of `content`, `status` (as the todo tool writes it, for example `pending`, `in_progress`, `completed`), `priority`. At most 200 items of 500 bytes. | yes | app (todo panel, helper progress), sbctl |
+| `start_hook` | The project's start hook ran when the container started. | `ok` (boolean), `code` (exit code), `output` (the hook's output, cut to 4000 characters). | yes | chat (only when it failed), sbctl |
+| `runner` | The agent process changed state. | `state`: `agent_exited` (it crashed), `resumed` (an earlier session was restored), or `fresh_session` (it couldn't be, so the agent continues from a summary). | yes | chat (`fresh_session` only) |
+| `session` | The agent's session started. | `id`: OpenCode's session id. | not passed on: saved on the chat, never sent to clients | none |
+
+The runner also sends `error` events (see [Problems and notices](#problems-and-notices)): when the agent fails, a branch couldn't be published after a turn, the workspace couldn't be set up, or the runner itself crashed.
+
+<!-- source: runner/main.ts:164-229, runner/main.ts:233-266, runner/main.ts:275-312, runner/main.ts:329-383, internal/core/ctl.go:156-208, internal/core/ctl.go:343-368, clients/desktop/src/chatmodel.cpp:270-405, clients/desktop/src/backend.cpp:48-65, clients/desktop/src/chatmodel.cpp:578-588, clients/desktop/src/backend.cpp:1549-1600, cmd/sbctl/main.go:669-790 -->
+
+### Chats
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `thread` | A chat was created or changed: title, model, archive, Done state, disk state, machine. | The whole chat record: `id`, `project_id`, `parent_id`, `kind` (`orchestrator`, `sub`, `chat`), `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`, `pending`. | yes | app (sidebar), sbctl (`send --wait` follows a chat's new helpers with it) |
+| `status` | A chat's status changed. | `status`: `starting`, `idle`, `running`, `stopped`, `done` or `error`. | yes | chat, app (sidebar, activity), sbctl |
+| `container` | A chat's container started, exited, or was paused because it was idle. | `state` (`started`, `exited`, `paused`), and `image` (started here), `machine` (started on a machine) or `reason` (`idle`). | yes | none |
+| `chat_stats` | After each step of the agent's model. | `model`, `context` (tokens in the conversation), `limit` (the model's context size), `known` (false if `limit` is a default), `output` (tokens the step wrote), `tps` (decode speed), `ttft_ms` (time to first token), `compactions`. | no | app (context gauge for the open chat) |
+| `context_compacted` | The agent summarised its conversation to free context. | `from` (tokens before), `limit`, `summary`. | yes | chat |
+| `rate_limited` | The model's provider is limiting requests. | `provider`, `retry_after` (seconds, from the provider's `Retry-After` header; 0 when it sent none). | yes | chat |
+| `handoff` | The chat switched models: you changed it, or it moved to the project's fallback model after repeated rate limits. | `from`, `to` (model ids), `reason` (empty, or `rate_limited`). | yes | chat, app, sbctl |
+| `chat_done` | A chat was marked done and its container and files were freed. Sent on the chat and on its parent. | `chat`, `by` (`user` or the id of the agent's chat). | yes | chat |
+| `thread_deleted` | A chat was deleted. | `id`. | no | app |
+| `interjected` | Messages reached a busy chat in the middle of its turn, with a tool result. | `mail_ids`, and `kinds`: each message's kind (`user` for yours, `agent`, `report`, `answer`, `relay`, `system`, `task`), in the same order. | no | chat (only yours: a "Reached the agent mid-task" mark under your message) |
+
+<!-- source: internal/core/runtime.go:209-215, internal/core/runtime.go:655-665, internal/core/runtime.go:892-919, internal/core/machines.go:498-507, internal/core/stats.go:13-23, internal/core/stats.go:78-113, internal/core/usage.go:60-74, internal/core/runtime.go:1041-1070, internal/core/done.go:322-335, internal/core/cleanup.go:293-296, internal/core/ctl.go:170-177, internal/core/ctl.go:228-239, internal/store/store.go:602-620, clients/desktop/src/backend.cpp:1418-1486, clients/desktop/src/chatmodel.cpp:438-555 -->
+
+### Messages and helpers
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `user_message` | You sent a message to a chat. | `text` (as you typed it), `grant` (`push`, `pr`: the permission your message gives for this turn), `attachments` (array of `sha`, `name`, `mime`, `size`) when you attached files, and `skill` (its name) when the message started with `/name` and ran a skill. A code review adds `review`: `{id, comments: [{id, repo, path, side, line_start, line_end, body, snippet}]}` (`text` is its overall message); a reply in a review thread adds `reply_to`: `{comment, repo, path, side, line_start, line_end}`. | yes | chat, app (waiting count, review reload), sbctl |
+| `review_reply` | The agent answered a review comment (`switchboard_review_reply`). | `comment`, `reply` (ids), `repo`, `path`, `side`, `line_start`, `line_end`, `text`, `resolved`, `about` (the comment's first lines). | yes | chat, app (review reload), sbctl |
+| `review_changed` | A chat's review comments changed: a draft added, edited or deleted, drafts discarded, a comment resolved or reopened, or comments re-anchored when the branch moved. | Any of `comment`, `state`, `deleted`, `discarded`, `reanchored`. | no | app (review reload) |
+| `agent_message` | One agent messaged another or a helper reported back (sent on both chats), or a helper got its task (sent on the helper's chat only). | `from`, `to` (chat ids), `text`, `kind` (`agent` or `report`; missing on a helper's task). | yes | chat, app (waiting count), sbctl |
+| `relayed` | You wrote in a helper's chat, and your words were also passed to the project's main chat (for a code review, a one-line summary instead). | `to`: the main chat's id. | yes | chat |
+| `subagent_started` | A chat started a helper (on the parent's chat). | `child`, `role`, `title`, `model`, `task`, `grant` (`push`, `pr`: the permission passed on to the helper with its task), `price` (the model's price, "$4/$20 per M tokens", or empty when unknown). | yes | chat (helper card), app, sbctl |
+| `subagent_finished` | A helper reported back (on the parent's chat). | `child`, `role`, `title`. | yes | chat, app (unread mark), sbctl |
+| `schedule_ran` | (Older transcripts.) A schedule started its run as a helper of the main chat. | `schedule` (its name), `child`. | yes | chat |
+| `automation_ran` | An automation started a run as a helper of the main chat (on the main chat). | `automation` (id), `name`, `child`, `run` (run id). | yes | chat |
+| `automation` | An automation was created, changed, switched on or off, deleted, restored, or one of its runs changed. On an agent's chat when an agent paused or deleted it; otherwise with no chat. | `action` (`created`, `updated`, `enabled`, `paused`, `deleted`, `restored`, `run`), `automation` (the automation; for `deleted`, its definition as it was), `by` (`user` or the agent's chat), `reason` (an agent's), `run` (for `run`), `notify` (`true` when the user should be told). | yes | app (Automations, toast, sidebar badge), chat (pause/delete rows) |
+| `automation_notice` | An automation's run couldn't start; an inbox item was made (once per failure streak). | `id` (inbox item), `automation`, `name`, `error`. | yes | app (inbox) |
+
+<!-- source: internal/core/runtime.go:925-1000, internal/core/tools.go:211-223, internal/core/tools.go:521-559, internal/core/schedules.go:50-70, clients/desktop/src/chatmodel.cpp:406-452, clients/desktop/src/backend.cpp:1487-1493, cmd/sbctl/main.go:690-696 -->
+
+### Questions and approvals
+
+These also update the inbox.
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `question` | An agent asked you something (`ask_user`). | `id` (inbox item), `text`, `ask`: `kind` (`choice`, `multi`, `confirm`, `text`), `options` (each `label`, `description`, `recommended`), `allow_other`. | yes | chat, app (inbox, unread mark), sbctl |
+| `answer` | You answered a question. | `id`, `question`, `text` (your answer; several picks joined with `; `). | yes | chat, app |
+| `approval` | Something waits for your approval: a push or pull request, an agent's skill (`skill_save`), an agent's automation (`automation_save`: `op`, `automation_id`, `rev`, `project_id`, `project_name`, `proposal`, `before`, `changed`, `describe`, `next`, `tz`, `reason`), a connected tool call (`mcp_call`), or (in a project in ask mode) a command or edit. | `id` (inbox item), `action`. For `push_branch` and `open_pull_request`: `repo`, `branch`, `title`, `chat_branch`, `commit` (the staged commit). For `skill_save`: `name`, `description`, `arguments`, `body`, `exists` (it changes a project skill), `overrides` (it would replace a system skill). For `tool`: `title`, `kind` (`execute`, `edit`, ...), `detail` (the command, file or address). For `mcp_call`: `server_id`, `server_name`, `server` (the slug agents use), `tool`, `title`, `args` (the exact arguments, an object), `destructive` (boolean), `automation` (`{id, name, allow_mcp_ask}` when the chat is an automation run's, else `null`). | yes | chat, app (inbox), sbctl |
+| `approval_resolved` | You approved or declined an approval. A command or edit approval (`action` `tool`) also resolves as declined when nobody answers within 30 minutes or the chat stops; a connected tool call (`mcp_call`) resolves as declined when the chat stops. | `id`, `approved` (boolean), `action`; for `automation_save` also `automation_id`, `outcome` (`saved`, `stale`, `failed`, `declined`, `replaced`) and `message`; for `mcp_call` also `outcome` (`done`, `failed`, `stale`, `declined`), `server_name` and `tool`. | yes | chat, app, sbctl |
+| `mcp_auth` | A connected tool server needs you to sign in again (its sign-in couldn't be renewed, or its key was refused); an inbox item of kind `mcp_auth` was made. One per project the server is switched on for, not repeated while one is open, and closed when the server is signed in again. Project-level, no chat. | `id` (inbox item), `server_id`, `server_name`, `reason`. | yes | app (inbox) |
+| `inbox_resolved` | The server closed an inbox item by itself (sign-in items when their server signs in again). | `id`. | no | app (inbox) |
+| `permission` | The agent asked for permission in a project in auto mode, and Switchboard allowed it (kept as a record). | `request` (what the agent asked), `decision` (`allow`), `mode` (`auto`). | yes | none |
+
+<!-- source: internal/core/tools.go:332-343, internal/core/tools.go:348-393, internal/core/tools.go:561-639, internal/core/permissions.go:15-90, internal/core/skills.go:660-712, internal/core/ask.go:16-26, internal/core/mcp.go (askMcp, resolveMcpApproval, declineMcpApprovals, mcpConnected), internal/core/mcpoauth.go (mcpNeedsAuth), clients/desktop/src/chatmodel.cpp:500-566, clients/desktop/src/backend.cpp:1531-1532 -->
+
+### Connected tools
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `mcp_call` | An agent's call to a [connected tool](../concepts/connected-tools.md) ran, was refused, declined or approved (on the calling chat). It holds neither the arguments nor the result: the arguments are in the chat's `tool_progress` event. | `server` (slug), `server_id`, `server_name`, `tool`, `policy` (`allow`, `ask`, `automation`, `off`), `outcome` (`ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown`, `stale`), `ms`, and `approval_id` when it was approved or declined. | yes | chat (debug view; the tidy view only for `policy` `automation`) |
+| `mcp_servers` | A connected tool server was added, changed or removed, or its status or the projects using it changed. | `null`. | no | app (reloads `GET /mcp/servers`) |
+| `project_mcp` | A project's attached servers or tool policies changed (project-level, no chat). | `server_id`. | no | app (reloads `GET /projects/{id}/mcp`) |
+
+<!-- source: internal/core/mcp.go (emitMcpServers, SetProjectMcp, DetachProjectMcp, mcpAudit) -->
+
+### Work the agents produce
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `artifact` | An artifact was created or updated, by an agent or by you in the app. | `id`, `title`, `kind`, `version`, `action` (`created`, `updated`), `by` (chat id, or `user`). | yes | chat (one card per artifact), app (artifact list and open panel), sbctl |
+| `artifacts_deleted` | Artifacts were deleted. | `ids`, `titles`, `count`, `reason`, `by` (chat id, or `user`). | yes when an agent deleted them (shown in its chat); no when you deleted them in the app | chat, app, sbctl |
+| `media` | An agent showed you a file (`attach`). A helper's file is emitted twice: in its own chat, and in the top-level chat it belongs to with `from`, `role` and `title` (the helper). | `sha`, `mime`, `name`, `size`, `caption`; in the main chat also `from` (the helper's chat id), `role`, `title`. | yes | chat (a helper's: "Screenshots from …" in the main chat), sbctl |
+| `memory_write` | A memory file was saved or deleted. | `path`, `reason` (`deleted` for a delete), `by` (`user`, or `agent ` followed by the chat id). | yes | chat, app (memory view), sbctl |
+| `memory_tidied` | A memory tidy finished (on the project's main chat). Counts are worked out from the memory's history between `before` and `after`. | `child` (the tidy's chat), `added`, `removed` (entry lines in `MEMORY.md`), `notes_added`, `notes_removed`, `notes_changed`, `rules_changed`, `questions`, `changes`, `commits` (the tidy's, newest first), `before`, `after`, `diff` (git diff, cut at 12 KB), `summary` (its report). | yes | chat (one line with Revert), app (memory view), sbctl |
+| `memory_reverted` | Memory commits were undone (a tidy's Revert). | `commits`, `commit` (the new one). | yes | chat (marks the tidy's line), sbctl |
+| `skill_saved` | A project skill was added or changed: by you in the app or API (no chat), or by an agent's `skill_save` after you approved it (on that agent's chat). | `name`, `description`, `by` (`user`, or `agent ` followed by the chat id), `action` (`created`, `updated`), `overrides` (true if it replaces a system skill). | yes | chat, app (skills list), sbctl |
+| `skill_deleted` | You deleted a project skill (project-level, no chat). | `name`. | yes | app (skills list) |
+| `pushed` | A branch was pushed to the real remote. | `repo`, `branch`, `commit`, `url` (the branch on the web, if known). | yes | chat, sbctl |
+| `pull_request` | A pull request or merge request was opened, or an open one got new commits. | `repo`, `number`, `title`, `url`, `kind` (`pull_request` or `merge_request`), `base`, `branch`, `exists` (true if it was already open). | yes | chat, sbctl |
+
+<!-- source: internal/core/tools.go:269-320, internal/api/api.go:553-565, internal/core/artifacts.go:31-53, internal/api/artifacts.go:36-51, internal/core/env.go:560-614, internal/core/skills.go:445-525, internal/core/skills.go:527-555, internal/api/skills.go:39-79, internal/core/upstream.go:138-143, internal/core/upstream.go:310-313, internal/core/upstream.go:365-374, internal/core/upstream.go:427-430, clients/desktop/src/chatmodel.cpp:453-500, clients/desktop/src/chatmodel.cpp:567-577, clients/desktop/src/backend.cpp:1533-1544, cmd/sbctl/main.go:697-698 -->
+
+### Projects, builds and machines
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `project` | A project was created or its settings changed. | The whole project record: `id`, `name`, `repos`, `bootstrap`, `start_hook`, `env`, `default_model`, `network`, `permission`, `machine_labels`, `fallback_model`, `allow`, `image`, `image_hash`, `build_status`, `build_log`, `created`. | yes | app |
+| `project_deleted` | A project was deleted. | `id`. | no | app |
+| `archive_deleted` | A bulk delete of archived chats (`POST /api/v1/projects/{id}/archive/delete`) finished. Each deleted chat also sends `thread_deleted`. | `deleted` (how many chats went, helpers included), `skipped` (array of `id`, `reason`: chats that changed meanwhile, or failed). | no | app (a notice when some weren't deleted) |
+| `build` | The project's image build started, failed or finished. | `status`: `building`; `failed` with `error`; or `ready` with `hash`, `image`, `seconds`. | yes | app, sbctl |
+| `build_log` | One line of build output, from this computer or from a machine. | `text`. | no | app (build log), sbctl |
+| `machines` | A machine was added, changed or removed, came online, or its load changed (a chat's container started or stopped on it). | `null`. | no | app (reloads the machine list) |
+| `connection` | A GitHub connection was set up or its installation changed. | `kind` (`github`), and `id` once a connection was made. | no | app (reloads connections) |
+
+<!-- source: internal/api/api.go:878-886, internal/api/api.go:913-924, internal/core/cleanup.go:371, internal/api/api.go:480-511, internal/core/retention.go:33-36, internal/core/retention.go:119-139, clients/desktop/src/backend.cpp:1422-1429, internal/core/env.go:160-195, internal/core/machineapi.go:214-222, internal/core/machineapi.go:100, internal/core/machineapi.go:239-241, internal/core/machineapi.go:264, internal/core/runtime.go:145, internal/core/runtime.go:177, internal/core/runtime.go:194, internal/api/machines.go:82, internal/api/machines.go:105, internal/api/api.go:687-705, internal/store/store.go:434-455, clients/desktop/src/backend.cpp:1418-1548 -->
+
+### Problems and notices
+
+| Type | When | Payload | Stored | Clients |
+|---|---|---|---|---|
+| `error` | Something went wrong in a chat: the agent failed, its container couldn't start, a branch couldn't be published, an approved push failed, an approved skill couldn't be saved, or Done found unsaved work. Also: an archived chat wasn't deleted by retention, because it holds unsaved work or its work isn't in the project base or upstream yet; and, on the main chat, a branch in the project's mirror was changed outside Switchboard (put back, naming the chat that ran last). Some are also sent on the parent chat, prefixed with the helper's name. | `message`, and `kind` (`retention-unsaved` or `retention-unaccepted`) for the retention notices. | yes | chat, sbctl |
+| `egress_blocked` | The network policy refused a host the agent tried to reach. | `host`, `reason`. | yes | chat, sbctl |
+| `advice` | A chat consulted the advisor. | `situation` (`plan`, `stuck`, `asked`), `question`, `advice` (markdown), `model`, `ms`. | yes | chat (advisor card), sbctl |
+| `advisor` | The server's default advisor changed. | `model` (`""`: none). | no | app (settings) |
+| `warning` | A notice on a chat: a repository couldn't be updated from its remote when the chat started or began a turn, so it may work from older commits (once per chat until the remote answers again; the main chat has no checkout, so it's a helper's or another chat's); or OpenRouter refused a request for lack of credits (at most once a minute). | `message`. | yes | chat, sbctl |
+
+<!-- source: internal/core/runtime.go:311-318, internal/core/done.go:146-165, internal/core/done.go:300-310, internal/core/tools.go:626-635, internal/core/skills.go:697-706, internal/core/retention.go:205-247, internal/core/retention.go:333-348, internal/core/base.go:194-213, internal/core/net.go:237-243, internal/core/upstream.go:76-83, runner/main.ts:372-378, runner/main.ts:397-410, runner/main.ts:427-441, clients/desktop/src/chatmodel.cpp:517-522, cmd/sbctl/main.go:769-778 -->

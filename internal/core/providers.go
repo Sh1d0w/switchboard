@@ -20,6 +20,22 @@ import (
 // Redirects aren't followed: the next host would get the provider's key.
 var httpClient = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// longClient is for a completion that may take minutes (the advisor, thinking first): only
+// its context ends it.
+var longClient = &http.Client{CheckRedirect: httpClient.CheckRedirect}
+
+type longCallKey struct{}
+
+// longCall marks a context whose provider requests may run until the context ends.
+func longCall(ctx context.Context) context.Context { return context.WithValue(ctx, longCallKey{}, true) }
+
+func clientFor(ctx context.Context) *http.Client {
+	if ctx.Value(longCallKey{}) != nil {
+		return longClient
+	}
+	return httpClient
+}
+
 func providerRequest(ctx context.Context, pv *store.Provider, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
@@ -31,10 +47,14 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if pv.APIKey != "" {
-		kindOf(pv).auth(req.Header, pv.APIKey)
+	k := kindOf(pv)
+	if k.headers != nil {
+		k.headers(req.Header)
 	}
-	resp, err := httpClient.Do(req)
+	if pv.APIKey != "" {
+		k.auth(req.Header, pv.APIKey)
+	}
+	resp, err := clientFor(ctx).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +64,7 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return b, fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))
+		return b, &httpError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))}
 	}
 	return b, nil
 }
@@ -58,6 +78,22 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 	names, caps, err := listModels(ctx, pv)
 	if err != nil {
 		return nil, err
+	}
+	if pv.Kind == KindOpenRouter { // only the models the user enabled (and the vendor still has)
+		listed := map[string]bool{}
+		for _, n := range names {
+			listed[n] = true
+		}
+		names = names[:0]
+		cur, err := e.providerModels(pv.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range cur {
+			if listed[m.Name] {
+				names = append(names, m.Name)
+			}
+		}
 	}
 	if err := e.st.SyncModels(pv.ID, names, caps); err != nil {
 		return nil, err

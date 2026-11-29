@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 // What the open chat committed on its branch, per repository and file. Read from the
 // branch as last published (after each turn), so it lags a running agent by one turn.
+// Lines take review comments (DiffView); the review being written floats at the bottom.
 Item {
     id: cv
     property var repos: []
@@ -15,7 +16,35 @@ Item {
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
     readonly property var file: files[fileIndex] || null
-    readonly property var fileLines: file ? (file.patch ? file.patch.split("\n") : [qsTr("(no text changes: binary file or mode change)")]) : []
+
+    // A file:line chip in the chat (or the review bar) asked for a line: pick its repository
+    // and file, then let the diff scroll there. Waits for a load in progress.
+    Connections {
+        target: Review
+        function onRevealRequested() { if (cv.repos.length && !cv.loading) cv.applyReveal(); else cv.load() }
+    }
+    function applyReveal() {
+        const r = Review.pendingReveal
+        if (!r) return
+        Review.pendingReveal = null
+        const ri = repos.findIndex(x => x.repo === r.repo)
+        const fi = ri < 0 ? -1 : repos[ri].files.findIndex(f => f.path === r.path)
+        if (fi < 0) { backend.toast(qsTr("%1 is no longer changed on this branch").arg(r.path)); return }
+        repoIndex = ri
+        fileIndex = fi
+        Qt.callLater(() => diff.reveal(r.side, r.line, r.comment))
+    }
+    // comments per file, for the file list: {total, open}
+    readonly property var commentCounts: {
+        const out = {}
+        for (const c of Review.comments) {
+            const k = c.repo + "|" + c.path
+            const o = out[k] || (out[k] = { total: 0, open: 0 })
+            o.total++
+            if (c.state !== "resolved") o.open++
+        }
+        return out
+    }
 
     // Loads are coalesced (a chat switch changes several inputs at once); a reload keeps
     // the selected repository and file.
@@ -32,10 +61,12 @@ Item {
             loading = false
             error = err || ""
             const next = err ? [] : data
-            if (JSON.stringify(next) === JSON.stringify(repos)) return // unchanged: keep the view as it is
-            repos = next
-            repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
-            fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
+            if (JSON.stringify(next) !== JSON.stringify(repos)) { // unchanged: keep the view as it is
+                repos = next
+                repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
+                fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
+            }
+            applyReveal()
         })
     }
 
@@ -68,7 +99,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             Spinner { running: cv.loading; size: 12; visible: cv.loading }
-            IconButton { glyph: "↻"; tip: qsTr("Refresh"); onClicked: cv.load() }
+            IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
         }
 
         Text { textFormat: Text.PlainText; // branch, base, commits
@@ -90,7 +121,7 @@ Item {
             Layout.topMargin: 40
             visible: !cv.loading && (cv.error !== "" || cv.repos.length === 0 || (cv.repo && (cv.repo.error || cv.files.length === 0)))
             spacing: 8
-            Text { textFormat: Text.PlainText; anchors.horizontalCenter: parent.horizontalCenter; text: "±"; color: Ui.muted; font.pixelSize: 28 }
+            Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "git-compare"; size: 32; color: Ui.muted }
             Text {
                 textFormat: Text.PlainText
                 width: parent.width
@@ -100,94 +131,46 @@ Item {
                 font.pixelSize: Ui.fontBody
                 text: cv.error !== "" ? cv.error
                     : cv.repos.length === 0 ? qsTr("This project has no repositories, or the chat hasn't started yet.")
-                    : cv.repo.error ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
+                    : cv.repo.error === "Nothing committed yet." ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
+                    : cv.repo.error ? cv.repo.error // (e.g. a branch that isn't a plain commit: no hint that waiting helps)
                     : qsTr("No changes compared with %1.").arg(cv.repo.base || qsTr("the default branch"))
             }
         }
 
-        ListView { // files
+        ChangedFileList { // files
             id: fileList
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 180)
+            Layout.preferredHeight: implicitHeight
             Layout.topMargin: 8
             visible: cv.files.length > 0
-            clip: true
-            model: cv.files
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar {}
-            delegate: Rectangle {
-                required property var modelData
-                required property int index
-                width: fileList.width
-                height: 28
-                color: index === cv.fileIndex ? Ui.selection : fh.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
-                    spacing: 8
-                    Text {
-                        textFormat: Text.PlainText
-                        Layout.fillWidth: true
-                        text: modelData.path
-                        color: index === cv.fileIndex ? Ui.strong : Ui.text
-                        font.pixelSize: Ui.fontSmall + 1
-                        font.family: Ui.mono
-                        elide: Text.ElideLeft
-                    }
-                    Text { textFormat: Text.PlainText; visible: modelData.added >= 0; text: "+" + modelData.added; color: Ui.ok; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; visible: modelData.removed >= 0; text: "−" + modelData.removed; color: Ui.bad; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                    Text { textFormat: Text.PlainText; visible: modelData.added < 0; text: qsTr("binary"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-                }
-                HoverHandler { id: fh; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: cv.fileIndex = index }
-            }
+            files: cv.files
+            selected: cv.fileIndex
+            repo: cv.repo ? cv.repo.repo : ""
+            counts: cv.commentCounts
+            onPicked: (index) => cv.fileIndex = index
         }
 
         Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: cv.files.length > 0; Layout.topMargin: 6 }
 
-        ListView { // the selected file's diff
+        DiffView { // the selected file's diff, with review comments
             id: diff
+            objectName: "diffView"
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: cv.files.length > 0
-            clip: true
-            model: cv.fileLines
-            boundsBehavior: Flickable.StopAtBounds
-            reuseItems: true
-            ScrollBar.vertical: ScrollBar {}
-            delegate: Rectangle {
-                required property string modelData
-                readonly property string k: modelData.charAt(0)
-                width: diff.width
-                height: line.implicitHeight
-                color: k === "+" ? Qt.rgba(Ui.ok.r, Ui.ok.g, Ui.ok.b, 0.10) : k === "-" ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.10)
-                     : k === "@" ? Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.08) : "transparent"
-                Text {
-                    id: line
-                    width: parent.width
-                    leftPadding: 12
-                    rightPadding: 12
-                    topPadding: k === "@" ? 5 : 1
-                    bottomPadding: k === "@" ? 5 : 1
-                    text: modelData
-                    textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
-                    color: k === "+" ? Ui.ok : k === "-" ? Ui.bad : k === "@" ? Ui.accent : Ui.text
-                    font.family: Ui.mono
-                    font.pixelSize: Ui.fontSmall
-                }
-            }
-            footer: Text {
-                textFormat: Text.PlainText
-                visible: cv.repo && cv.repo.truncated
-                width: diff.width
-                padding: 12
-                text: qsTr("The diff is long; it was cut short here.")
-                color: Ui.warn
-                font.pixelSize: Ui.fontSmall
-            }
+            repo: cv.repo ? cv.repo.repo : ""
+            commit: cv.repo ? (cv.repo.head || "") : ""
+            file: cv.file
+            truncated: !!(cv.repo && cv.repo.truncated)
         }
         Item { Layout.fillHeight: true; visible: !diff.visible } // without a diff, the rest sits at the top
+    }
+
+    ReviewBar {
+        objectName: "reviewBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        onJumpTo: (c) => Review.reveal(c.repo, c.path, c.side, c.line_end, c.id)
     }
 }

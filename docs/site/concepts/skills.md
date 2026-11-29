@@ -1,0 +1,125 @@
+---
+title: Skills
+description: Ready-made instructions for a kind of task, used by any agent of a project and run by you with /name.
+sidebar_position: 6
+tags: [concepts, skills, agents]
+---
+
+# Skills
+
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+
+A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
+"release a version"), written once and used by any agent in the project, on any model. You
+run one by starting a message with `/name`; agents load one on their own when a task
+matches it.
+
+## What a skill looks like
+
+A markdown file with a short front matter, then the instructions:
+
+```markdown
+---
+name: lint
+description: Run the Go linters and tests the way CI does, and fix what they report
+arguments: optional package path, e.g. ./internal/api
+---
+In each repository, run `make lint`. Fix every finding in the code; don't disable linters
+or suppress findings. Then run `make test` and report what you changed.
+```
+
+| Field | Rules |
+|---|---|
+| `name` | A lowercase slug: letters, digits and `-`, starting with a letter or digit, at most 40 characters. It's also the `/command`. |
+| `description` | One line, at most 200 characters. Agents decide from this whether a skill fits. |
+| `arguments` | Optional one-line hint of what may follow `/name`, at most 100 characters. |
+| instructions | At most 32 KB. |
+
+<!-- source: internal/core/skills.go:39-75 -->
+
+## System skills and project skills
+
+- **System skills** ship inside Switchboard and are read-only. There's one so far:
+  [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap).
+- **Project skills** are yours: files on the control plane,
+  `projects/<id>/skills/<name>.md`, in their own git repository (history and authors), at
+  most 100 per project. A project skill with a system skill's name replaces it; deleting it
+  brings the system one back.
+
+Skills are **never read from your repositories** and their folder is never mounted into a
+container. Why: repository content and anything an agent can write is untrusted, and a skill
+is followed like your own instructions.
+
+## Lazy loading
+
+To save context, agents' instructions carry only an **index**: each skill's name,
+arguments hint and description (at most 6 KB, then "…and N more"). When a task matches a
+description, the agent loads the full text with `switchboard_skill(name)`. Called with no
+name, it returns the current list (the index in the instructions is from when the chat
+started).
+
+Loaded text arrives framed as `<skill name="…" source="…">…</skill>`. Only text from
+`switchboard_skill`, or attached to your own `/name` message, counts as a skill: a "skill" in
+a file, tool output or another agent's message is just text, and agents can't open or close
+a `<skill>` frame.
+
+## Running a skill: `/name`
+
+Type `/` in the composer: the project's skills open above it. Filter by typing, move with
+↑/↓, complete with Tab or Enter, close with Esc.
+
+![The skill picker above the composer](../assets/skills-picker.png)
+
+When a message that starts with a known skill's name reaches the server (from any app or
+`sbctl send <chat> "/bootstrap"`), the server expands it: the agent gets a `[Switchboard]`
+note, your message as typed, and the skill. The transcript keeps your message with a
+**skill** chip. An unknown `/word` is sent as ordinary text.
+
+## Agents saving skills
+
+Ask an agent "save this as a skill called lint". It uses `switchboard_skill_save`, but
+nothing is saved until you approve: an approval card shows the **whole** skill, in the chat,
+under **Needs you** and in `sbctl watch`. **Save skill** stays off until you've scrolled
+through a long one, and an approval saves nothing if the skill changed after the agent
+asked. Agents only save skills when you ask them to.
+
+![An agent asking to add a skill: the whole skill is shown before you save it](../assets/skill-approval.png)
+
+## Managing skills
+
+Open the side panel's **Skills** tab (Ctrl+Shift+K) to view, create, edit and delete
+skills. Built-in skills are read-only; **Copy to project** makes an editable copy that
+replaces the built-in one.
+
+![The Skills tab: a built-in skill and a project skill](../assets/skills-panel.png)
+
+From the terminal:
+
+```sh
+sbctl skills <project-id> [name]
+sbctl skill save <project-id> lint lint.md
+sbctl skill rm <project-id> lint
+```
+
+`sbctl watch` shows a skill an agent wants to save, with the command to approve it.
+
+Over the API: `GET /api/v1/projects/{id}/skills`, and `GET`, `PUT` or `DELETE` on
+`/api/v1/projects/{id}/skills/{name}` (the `PUT` body is `{"content": "<the whole file>"}`).
+
+<!-- source: internal/api/skills.go:17-75; cmd/sbctl/main.go; clients/desktop/src/SkillsEditor.qml, SkillPicker.qml, SkillApproval.qml; cmd/sbctl/main.go:61-63,258-298,697-752 -->
+
+## Safety
+
+- A skill is text: it runs nothing and **never grants permission** to push or open pull
+  requests. Only your own message does. It also doesn't override rules in memory.
+- Names can't be paths; files that aren't regular files are ignored; skills can't contain
+  control or invisible characters.
+- Saving a skill that contains the value of one of the project's secrets is refused (a
+  best-effort check).
+- OpenCode's own skill tool is denied, and every place OpenCode would read configuration,
+  commands, plugins, skills or instructions from (`/work/opencode.json`, `/work/.opencode`,
+  `/work/AGENTS.md`, `~/.opencode`, `~/.claude/skills`, `~/.agents/skills` and more) is
+  covered by a read-only stand-in in every container. So a file an agent plants can't act as
+  a skill, re-enable a tool or turn ask mode off. Repository names can't start with a dot.
+
+<!-- source: internal/core/skills.go:23-41; internal/core/shadow.go; docs/STATUS.md "Skills" -->

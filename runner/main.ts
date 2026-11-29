@@ -7,8 +7,9 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
-import { ctl, sleep, SOCK_DIR } from "./ctl.ts";
+import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
+import { checkConfigMounts } from "./mounts.ts";
 
 // ---------- local forwarders ----------
 
@@ -72,6 +73,15 @@ class Acp {
   onUpdate: (u: any) => void = () => {};
 
   start() {
+    // (every start and restart comes here: a swapped config never takes effect)
+    const bad = checkConfigMounts();
+    if (bad) {
+      this.dead = true; // (each later message tries again, and says so again)
+      this.exited = Promise.resolve();
+      const e = new Error(`the agent was not started: ${bad}. Stop the chat, then send it a message: it starts in a fresh container`);
+      e.name = "ConfigRefused";
+      throw e;
+    }
     this.proc = spawn("opencode", ["acp", "--cwd", "/work"], { stdio: ["pipe", "pipe", "pipe"], cwd: "/work" });
     const rl = readline.createInterface({ input: this.proc.stdout! });
     rl.on("line", (line) => this.onLine(line));
@@ -326,7 +336,7 @@ async function restartAgent(newPreface: string | null) {
   }
 }
 
-async function runPrompt(text: string, mailIds: number[]) {
+async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = []) {
   if (acp.dead) await restartAgent(null);
   if (preface) {
     text = preface + "\n\n" + text;
@@ -335,6 +345,14 @@ async function runPrompt(text: string, mailIds: number[]) {
   emit("run_started", { mail_ids: mailIds });
   await flush();
   await fetchUpstream();
+  // The user's attachments land in /work first; images also go to a model that can see.
+  const images = new Map<string, Buffer>();
+  text += await saveFiles(files, images);
+  const prompt: any[] = [{ type: "text", text }];
+  for (const f of files) {
+    const data = f.image ? images.get(f.sha) : undefined;
+    if (data) prompt.push({ type: "image", mimeType: f.mime, data: data.toString("base64"), uri: `file://${f.path}` });
+  }
   // While the prompt runs, keep polling for control commands (cancel / restart / reload).
   const ac = new AbortController();
   let restartWith: string | null = null;
@@ -357,7 +375,7 @@ async function runPrompt(text: string, mailIds: number[]) {
   let stopReason = "error";
   let usage: unknown;
   try {
-    const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    const r = await acp.request("session/prompt", { sessionId, prompt });
     stopReason = r?.stopReason ?? "end_turn";
     usage = r?.usage;
   } catch (e: any) {
@@ -366,7 +384,8 @@ async function runPrompt(text: string, mailIds: number[]) {
   ac.abort();
   await controlLoop;
   closeBuf();
-  await publishBranches();
+  const unpublished = await publishBranches();
+  if (unpublished.length) emit("error", { message: `branch not published: ${unpublished.join("; ")}` });
   emit("run_finished", { stop_reason: stopReason, usage });
   await flush();
   if (restartWith !== null) await restartAgent(restartWith);
@@ -386,9 +405,28 @@ async function main() {
     await sleep(1000);
   }
   const problems = await prepareWorkspace();
+  // files the user sent before, for a fresh workspace (after a move, or a cleanup)
+  const missing = (await saveFiles(hello.files ?? [])).trim();
+  if (missing) problems.push(missing);
   if (problems.length) emit("error", { message: `workspace setup: ${problems.join("; ")}` });
+  try { // checkouts from before this chat was lean, set aside by Switchboard with work not committed: said once
+    const aside = fs.readFileSync("/sb/cfg/set-aside", "utf8").trim();
+    const shown = path.join(process.env.HOME ?? "/home/sb", ".sb-set-aside-shown");
+    if (aside && (!fs.existsSync(shown) || fs.readFileSync(shown, "utf8") !== aside)) {
+      emit("error", { message: `This chat no longer has a checkout. Earlier checkouts with work not committed or not published were kept, not deleted: ${aside}` });
+      await flush();
+      fs.writeFileSync(shown, aside);
+    }
+  } catch {}
   await runStartHook();
-  await startAgent(hello.session_id ?? "", hello.brief ?? "");
+  try {
+    await startAgent(hello.session_id ?? "", hello.brief ?? "");
+  } catch (e: any) {
+    if (e?.name !== "ConfigRefused") throw e;
+    sessionId = hello.session_id ?? ""; // (the next prompt starts it again: resumed)
+    emit("error", { message: `runner: ${e?.message ?? e}` });
+    await flush();
+  }
   for (;;) {
     let r;
     try {
@@ -400,7 +438,7 @@ async function main() {
     if (r.status !== 200) continue;
     const cmd = r.json;
     try {
-      if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? []);
+      if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? [], cmd.files ?? []);
       else if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
       else if (cmd.type === "reload") await restartAgent(null);
     } catch (e: any) {

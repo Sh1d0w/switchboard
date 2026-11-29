@@ -1,0 +1,95 @@
+---
+title: The advisor
+description: A stronger model that helpers and plain chats consult for a second opinion, on their plan, when stuck, or when you ask; what it sees, what it costs, and how to set it per server and per project.
+sidebar_position: 7.5
+tags: [concepts, agents, models]
+---
+
+# The advisor
+
+The **advisor** is a model your working chats consult for a second opinion. Typically it's a
+stronger (or just different) model than the one doing the work. The chat that consults it keeps
+working; the advisor only answers.
+
+## Who has it
+
+- **Helpers** and **plain chats** can consult it, when their project has an advisor.
+- **The coordinator never does.** It only plans and delegates, and it stays lean. If you ask it
+  to consult the advisor, it asks the helper doing that work to.
+- A **memory tidy** doesn't.
+
+## When it's consulted
+
+A chat consults it at three moments, and only these:
+
+| Situation | When |
+|---|---|
+| **Plan** | Right after it writes its plan (its todo list) for a task, before carrying it out. |
+| **Stuck** | The same error or a failed approach twice, or it doesn't know how to go on. |
+| **Asked** | Whenever you (or the coordinator, passing you on) ask it to consult the advisor. |
+
+Small models don't always think of it themselves, so Switchboard reminds a chat once per turn,
+with the next tool result:
+
+- after it writes a **new plan**: a todo list with three or more open items, where none were open;
+- after **three failed steps in a row**.
+
+A chat that already consulted on its plan in that turn isn't reminded. As a loop guard, a chat
+can consult at most **6 times per turn**.
+
+<!-- source: internal/core/advisor.go (advisorWatch, maxConsultsPerTurn), internal/core/ctl.go (/events, /interject) -->
+
+## What the advisor sees
+
+Switchboard assembles the advisor's brief itself, from the chat's record. It doesn't rely on the
+agent's own account of things, because a stuck agent tends to misread its situation. In order:
+
+1. **The agent**: helper or plain chat, its model, the project and its repositories.
+2. **Its task as given**: a helper's brief from its coordinator, in full.
+3. **Your messages** to that chat, and what its coordinator passed on, oldest first.
+4. **Its todo list.**
+5. **Its recent steps**:
+   - failed tool calls with the end of their output, where the error is;
+   - successful calls in one line each;
+   - what it said, and messages;
+   - repeats of the same call collapsed ("×3 in a row"), with the latest output.
+
+   The agent's private reasoning is left out on purpose, so the advisor isn't anchored on its
+   hypothesis.
+6. **Its workspace's uncommitted changes**: `git status`, the diff's summary, the diff for each
+   repository, and the first few small new files as they are (git's diff leaves them out). The
+   runner reads them inside the chat's container with each consultation.
+7. **The earlier advice** in that chat. The steps listed in item 5 are then only those after it.
+8. **The agent's question, situation, plan** and any excerpts it quoted, last.
+
+Each part has a size budget. Long parts keep their beginning and their end.
+
+The advisor can't run tools or read files: an agent quotes the code it needs. Project secrets are
+masked (`•••`) in the brief, before anything is cut to size, and in the answer. The call may run
+for up to 200 seconds (a reasoning model thinks first).
+
+<!-- source: internal/core/advisor.go (advisorBrief, recentSteps, userMessages, helperTask), runner/git.ts (workspaceChanges), runner/mcp.ts -->
+
+## What happens with the answer
+
+- The agent gets the advice framed as a second opinion to weigh. It carries no permissions.
+- The chat shows an **advisor card**: the situation, the advisor's model and how long it took,
+  the question, and the advice, folded to a few lines with **Show all advice**.
+- **Cost:** the control plane makes the call with the provider's key, so keys never enter a
+  container. The tokens count in **Usage** under the project and the advisor's model, like the
+  chat's own requests.
+- If the advisor fails or answers nothing, the agent is told and carries on with its own
+  judgement.
+
+## Setting it
+
+| Where | What |
+|---|---|
+| **Settings → Models → Advisor** (the server's default) | A model, or none. `sbctl advisor set <model>` / `sbctl advisor off`; `PUT /api/v1/settings/advisor`. |
+| **Project settings → Advisor** | **Server default**, **Off for this project**, or a model of its own. `sbctl project set <id> --advisor <model>\|off\|default`; `advisor` on `PATCH /projects/{id}`. |
+
+Changing the setting takes effect at once for consultations (turning it off refuses the next
+call), and running chats it affects reload their tools and instructions after their current turn. A model in use as an advisor can't be switched off in OpenRouter's model list. If its
+provider is removed, chats simply have no advisor until you pick another.
+
+<!-- source: internal/core/advisor.go (advisorFor, SetAdvisorModel), internal/api/api.go (settings/advisor, projectReq.Advisor), internal/core/openrouter.go (modelInUse), cmd/sbctl/main.go, clients/desktop/src/ProjectDialog.qml -->

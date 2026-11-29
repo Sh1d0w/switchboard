@@ -20,11 +20,27 @@ import (
 func needDocker(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("docker"); err != nil {
-		t.Skip("docker not available")
+		t.Skip("skipped: this test needs Docker, and the docker command isn't installed")
 	}
-	if err := exec.Command("docker", "info").Run(); err != nil {
-		t.Skip("docker not running")
+	// (generous: a Docker busy with other tests' containers answers slowly, and a hung one
+	// skips instead of hanging the run)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "docker", "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		t.Skipf("skipped: this test needs Docker, and its daemon isn't reachable (docker info: %v: %s)", err, strings.TrimSpace(string(out)))
 	}
+}
+
+// testDocker runs a test's own docker command (labelled as the test's, so leftovers can be
+// told apart), bounded generously: a busy Docker is slow, a hung one fails the test.
+func testDocker(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if len(args) > 0 && args[0] == "run" {
+		args = append([]string{"run", "--label", "switchboard.test=" + t.Name()}, args[1:]...)
+	}
+	return docker(ctx, args...)
 }
 
 // grantTurn simulates the user's message (with permission) starting a turn.
@@ -56,7 +72,12 @@ func newRepoProject(t *testing.T) (*Engine, *store.Project, *store.Thread, strin
 	if err := e.ensureMirrors(p); err != nil {
 		t.Fatal(err)
 	}
-	th := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Branch: "sb/t1"}
+	// a helper of the orchestrator: it does the pushes and PRs (the orchestrator has no branch)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(lead); err != nil {
+		t.Fatal(err)
+	}
+	th := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Branch: "sb/t1"}
 	if err := e.st.CreateThread(th); err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +184,16 @@ func TestGitActionNeedsGrantOrApproval(t *testing.T) {
 	}
 	if got := mustGit(t, remote, "log", "-1", "--format=%s", "refs/heads/release"); got != "Add feature" {
 		t.Fatalf("approved push published %q", got)
+	}
+	// the helper's orchestrator hears the result too (it reports to the user)
+	for i := 0; i < 50; i++ {
+		if n, _ := e.st.PendingMail(th.ParentID); n > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if mails, _ := e.st.TakeMail(th.ParentID, 10, false); len(mails) == 0 || mails[0].Body != "[Helper "+th.ID+": its push branch for app was approved by the user and done]" {
+		t.Errorf("the orchestrator didn't hear about its helper's approval: %+v", mails)
 	}
 }
 
@@ -287,12 +318,56 @@ func TestPushAgainAfterTheRemoteHasTheBranch(t *testing.T) {
 	// Next turn: the upstream copy now has sb/t1 too. Staging it again (for a PR, a re-push
 	// or an approval) must still work even though there is nothing new to send.
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(ctx, p)
+	e.refreshUpstream(ctx, p, th.ID)
 	if _, err := e.Push(ctx, th, "app", ""); err != nil {
 		t.Fatalf("re-push of an already-pushed branch failed: %v", err)
 	}
 	if _, err := e.stageBranch(ctx, p, store.Repo{Name: "app", URL: remote}, th.Branch, "ap_test"); err != nil {
 		t.Fatalf("staging an already-pushed branch failed: %v", err)
+	}
+}
+
+// A remote that can't be reached is a warning in the chat that is starting from it: once
+// per chat (not every turn), never for a request that ended, and without the server's paths.
+func TestRefreshFailureWarnsTheChat(t *testing.T) {
+	e, p, th, remote := newRepoProject(t)
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	cache := e.upstreamPath(p.ID, "app")
+	upstreamFetched.Delete(cache)
+	t.Cleanup(func() { upstreamFailed.Delete(cache) })
+	warnings := func(id string) []store.Event {
+		evs, err := e.st.RecentEvents(id, []string{"warning"}, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return evs
+	}
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.refreshUpstream(cancelled, p, th.ID)
+	if w := warnings(th.ID); len(w) != 0 {
+		t.Fatalf("a cancelled refresh warned: %s", w[0].Payload)
+	}
+
+	e.refreshUpstream(context.Background(), p, th.ID)
+	e.refreshUpstream(context.Background(), p, th.ID) // the next turn
+	w := warnings(th.ID)
+	if len(w) != 1 {
+		t.Fatalf("warnings on the chat: %d, want 1", len(w))
+	}
+	if s := string(w[0].Payload); !strings.Contains(s, "Couldn't update app") || strings.Contains(s, cache) || strings.Contains(s, "git fetch") {
+		t.Errorf("warning: %s", s)
+	}
+	other := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	if err := e.st.CreateThread(other); err != nil {
+		t.Fatal(err)
+	}
+	e.refreshUpstream(context.Background(), p, other.ID) // (no new attempt within the minute)
+	if len(warnings(other.ID)) != 1 {
+		t.Error("another chat starting from the same remote wasn't told")
 	}
 }
 
@@ -307,7 +382,7 @@ func TestExportIgnoresHostileMirrorConfig(t *testing.T) {
 	mustGit(t, other, "commit", "-q", "-m", "Upstream moved")
 	mustGit(t, other, "push", "-q", "origin", "main")
 	upstreamFetched.Delete(e.upstreamPath(p.ID, "app"))
-	e.refreshUpstream(context.Background(), p)
+	e.refreshUpstream(context.Background(), p, th.ID)
 	m := e.mirrorPath(p.ID, "app")
 	for _, kv := range [][2]string{
 		{"core.repositoryformatversion", "1"}, {"extensions.partialClone", "evil"},
@@ -419,7 +494,7 @@ func TestPruneImagesKeepsCurrentAndForeignTags(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { _, _ = docker(ctx, "rmi", keep, old, other) })
-	pruneImages(repo, keep)
+	pruneImages(repo, keep, "")
 	if imageID(ctx, keep) == "" || imageID(ctx, other) == "" {
 		t.Error("removed an image it should keep")
 	}
