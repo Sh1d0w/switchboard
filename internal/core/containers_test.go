@@ -3,9 +3,12 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -322,5 +325,43 @@ func TestMachineContainersCarryTheirInstance(t *testing.T) {
 	all, _ := HostContainers(ctx, hostB, dirB)
 	if len(all) != 1 {
 		t.Errorf("agent B's containers: %v", all)
+	}
+}
+
+// The hourly sweep keeps each project's image for its current script and base, and removes
+// this server's others: an earlier script's, a project now without a script's. Bases stay
+// (another version on this Docker may build on one: they go when a new base is built).
+func TestSweepImagesKeepsOnlyCurrent(t *testing.T) {
+	fake := installFakeDocker(t)
+	e := newTestEngine(t)
+	owner := e.hostLabel()
+	base := e.images.BaseTag()
+	withScript := &store.Project{Name: "a", Bootstrap: "apt-get install -y x"}
+	without := &store.Project{Name: "b"}
+	_ = e.st.CreateProject(withScript)
+	_ = e.st.CreateProject(without)
+	sum := sha256.Sum256([]byte(base))
+	current := "switchboard/p-" + withScript.ID + ":" + projectImageHash("sha256:"+hex.EncodeToString(sum[:]), withScript.Bootstrap, nil)
+	mine := map[string]string{"switchboard": "1", "switchboard.host": owner}
+	fake.update(func(s *fakeState) {
+		s.Images = append(s.Images,
+			fakeImage{Ref: base, Labels: map[string]string{"switchboard": "1"}},
+			fakeImage{Ref: "switchboard/base:aaaaaaaaaaaa", Labels: map[string]string{"switchboard": "1"}}, // an old base
+			fakeImage{Ref: current, Labels: mine},
+			fakeImage{Ref: "switchboard/p-" + withScript.ID + ":bbbbbbbbbbbb", Labels: mine}, // an earlier script
+			fakeImage{Ref: "switchboard/p-" + without.ID + ":cccccccccccc", Labels: mine},    // it has no script now
+			fakeImage{Ref: "switchboard/p-" + without.ID + ":dddddddddddd", Labels: map[string]string{"switchboard": "1", "switchboard.host": "local@other"}},
+		)
+	})
+	e.sweepImagesNow(context.Background())
+	var left []string
+	for _, im := range fake.state().Images {
+		left = append(left, im.Ref)
+	}
+	slices.Sort(left)
+	want := []string{base, "switchboard/base:aaaaaaaaaaaa", current, "switchboard/p-" + without.ID + ":dddddddddddd"}
+	slices.Sort(want)
+	if !slices.Equal(left, want) {
+		t.Errorf("left %v, want %v", left, want)
 	}
 }

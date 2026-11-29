@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -134,7 +135,10 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 		return ImageResult{}, err
 	}
 	var mounts []string
-	args := []string{"build", "--progress=plain", "--label", "switchboard=1", "--label", "switchboard.project=" + req.ProjectID, "-t", tag}
+	// --no-cache: the script runs every time it's built (a new script, a new base, Rebuild).
+	// A cached step replays nothing and logs nothing, so a failure it hid once (an apt error
+	// in a && chain: aptError) would be hidden for good, and Rebuild would change nothing.
+	args := []string{"build", "--progress=plain", "--no-cache", "--label", "switchboard=1", "--label", "switchboard.project=" + req.ProjectID, "-t", tag}
 	if b.owner() != "" {
 		args = append(args, "--label", "switchboard.host="+b.owner())
 	}
@@ -160,7 +164,13 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	args = append(args, dir)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
-	lw := &lineWriter{fn: logf}
+	var aptErr string
+	lw := &lineWriter{fn: func(line string) {
+		if aptErr == "" {
+			aptErr = aptError(line)
+		}
+		logf(line)
+	}}
 	cmd.Stdout, cmd.Stderr = lw, lw
 	start := time.Now()
 	err = cmd.Run()
@@ -168,8 +178,40 @@ func (b *ImageBuilder) Project(ctx context.Context, req ImageRequest, logf func(
 	if err != nil {
 		return ImageResult{}, fmt.Errorf("bootstrap build failed (see build log): %v", err)
 	}
+	if aptErr != "" && !strings.Contains(req.Bootstrap, aptErrorsHandled) { // the script went on past it: see aptError
+		_ = exec.Command("docker", "rmi", tag).Run() // (not an image to start chats from)
+		return ImageResult{}, fmt.Errorf("the bootstrap script's package install failed (%s), but the script went on: "+
+			"a failing command in a `&&` chain doesn't stop it. Fix the package names (the base image is Debian %s), and put each "+
+			"install on its own line so a failure stops the build (a script that handles apt's errors on purpose says so with a "+
+			"comment: # "+aptErrorsHandled+")", aptErr, baseDebian)
+	}
 	if b.owner() != "" { // (a builder without an owner can't tell its images from another server's)
-		go pruneImages("switchboard/p-"+req.ProjectID, tag, b.owner())
+		owner := b.owner()
+		go func() {
+			pruneImages("switchboard/p-"+req.ProjectID, tag, owner) // its earlier scripts
+			pruneDangling(owner)                                    // what a rebuild under the same tag left untagged
+		}()
 	}
 	return ImageResult{Tag: tag, Hash: hash, Took: time.Since(start)}, nil
+}
+
+// aptErrorsHandled, anywhere in a bootstrap script (a comment), says it handles apt's errors
+// itself (`apt-get install a || apt-get install b`): an `E:` line then doesn't fail the build.
+const aptErrorsHandled = "switchboard: apt errors handled"
+
+// baseDebian is the Debian release images/base/Dockerfile builds on (what apt installs from).
+const baseDebian = "13 (trixie)"
+
+// aptBuildLine: a line of `docker build --progress=plain` output from a step: "#7 3.21 text".
+var aptBuildLine = regexp.MustCompile(`^#\d+ [0-9.]+ (E: .+)$`)
+
+// aptError is the apt error a build output line reports ("E: Unable to locate package x"),
+// or "". apt fails with these, but a bootstrap script that chains it with && (`apt-get
+// install … && rm -rf …`) goes on past the failure under set -e, and the build would
+// otherwise succeed without the packages.
+func aptError(line string) string {
+	if m := aptBuildLine.FindStringSubmatch(strings.TrimRight(line, "\r")); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
 }

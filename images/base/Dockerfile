@@ -1,6 +1,6 @@
 # Switchboard base image: every project image is built FROM this.
 # The runner is NOT baked in; it is mounted read-only from the Switchboard checkout.
-FROM node:24-bookworm-slim
+FROM node:24-trixie-slim
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \

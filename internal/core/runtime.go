@@ -847,6 +847,9 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			return
 		case <-tick.C:
 		}
+		if n%240 == 0 { // every hour: images no project needs any more
+			e.sweepImages()
+		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()
 			e.sweepUploads()
@@ -1260,6 +1263,13 @@ func WriteConfigFiles(dir string, files map[string]string) error { return writeC
 // PruneImages removes a repository's images except keep ("": all of them), only owner's
 // when it's set.
 func PruneImages(repo, keep, owner string) { pruneImages(repo, keep, owner) }
+
+// TidyProjectImages keeps a project's newest image on a machine and removes its others and
+// the machine's untagged leftovers (the machine's periodic gc).
+func TidyProjectImages(projectID, owner string) {
+	pruneAllButNewest("switchboard/p-"+projectID, owner)
+	pruneDangling(owner)
+}
 
 // Git runs git in dir (no dir: the current one), with a timeout from ctx.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {
