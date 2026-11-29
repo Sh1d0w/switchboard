@@ -174,7 +174,7 @@ A **project** has these fields:
 
 Both refuse repository URLs that carry credentials (connect GitHub or GitLab instead), invalid or duplicate repository names, unknown models, and repository URLs the [repository policy](#repository-policy) doesn't allow. `PATCH` checks only repositories that are new or whose URL changed, so a project with a flagged repository can still change its other settings.
 
-`GET /api/v1/projects/{id}` answers `{"project": {...}, "secrets": [{"name", "scope"}], "repo_problems": {"<repo name>": "<message>"}, "mcp_hosts": [...], "mcp_reach": [{"host", "name"}]}`. Secret values are never returned. `repo_problems` lists the repositories the repository policy doesn't allow (empty `{}` when all pass); the project's chats won't start until each passes or changes. `mcp_hosts` and `mcp_reach` are the hosts of the [connected tool servers](#connected-tools-mcp-servers) switched on for the project (`mcp_reach` with each server's name), for the Network section's line "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
+`GET /api/v1/projects/{id}` answers `{"project": {...}, "secrets": [{"name", "scope"}], "repo_problems": {"<repo name>": "<message>"}, "mcp_hosts": [...], "mcp_reach": [{"host", "name"}]}`. Secret values are never returned. `repo_problems` lists the repositories the repository policy doesn't allow (empty `{}` when all pass); the project's chats won't start until each passes or changes. `mcp_hosts` and `mcp_reach` are the hosts of the [connected tool servers](#connected-tools-mcp-servers) the project's agents get (its own, those it switched on, and those on everywhere it didn't switch off; none for a project with no network), `mcp_reach` with each server's name, for the Network section's line "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
 
 ### Repository policy
 
@@ -739,45 +739,48 @@ first search can take a minute while the image downloads.
 
 ## Connected tools (MCP servers)
 
-[Connected tools](../concepts/connected-tools.md) are remote MCP servers the control plane calls for agents. Servers are global; each project attaches the ones it uses and sets a policy per tool.
+[Connected tools](../concepts/connected-tools.md) are remote MCP servers the control plane calls for agents. A server is **global** (`project_id` empty: for every project when its `global_on` switch is on, else only for projects that switch it on) or **one project's own** (`project_id`: that project only, deleted with it). Each project can switch a global server on or off for itself and sets a policy per tool. The rule is in [Which projects get a server](../concepts/connected-tools.md#which-projects-get-a-server).
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/api/v1/mcp/catalog` | The built-in presets and the preferred callback port |
-| `GET` | `/api/v1/mcp/servers` | Every server, with its status |
-| `POST` | `/api/v1/mcp/servers` | Add a server (`201`) |
-| `PATCH` | `/api/v1/mcp/servers/{id}` | Rename it, replace its key or client id, change its address or timeout |
-| `DELETE` | `/api/v1/mcp/servers/{id}` | Sign out (best effort) and remove it, with its attachments and tool policies |
+| `GET` | `/api/v1/mcp/servers` | Every server (global, and each project's own), with its status and who uses it |
+| `POST` | `/api/v1/mcp/servers` | Add a server, global or a project's own (`201`) |
+| `PATCH` | `/api/v1/mcp/servers/{id}` | Switch a global one on or off for every project; rename it, replace its key or client id, change its address or timeout |
+| `DELETE` | `/api/v1/mcp/servers/{id}` | Sign out (best effort) and remove it, with every project's choices and tool policies for it |
 | `POST` | `/api/v1/mcp/servers/{id}/auth` | Start a browser sign-in |
 | `DELETE` | `/api/v1/mcp/auth/{state}` | Cancel a sign-in |
 | `POST` | `/api/v1/mcp/auth/complete` | Finish a sign-in |
 | `POST` | `/api/v1/mcp/servers/{id}/disconnect` | Sign out and drop the sign-in; the server stays (status `new`) |
 | `POST` | `/api/v1/mcp/servers/{id}/refresh-tools` | Read its tool list again: `{added, removed, changed}` |
-| `GET` | `/api/v1/projects/{id}/mcp` | The servers attached to a project, with each tool's policy |
-| `PUT` | `/api/v1/projects/{id}/mcp/{server}` | Attach a server, switch it on or off for the project, set tools' policies |
-| `DELETE` | `/api/v1/projects/{id}/mcp/{server}` | Detach it (its policies go too) |
+| `GET` | `/api/v1/projects/{id}/mcp` | The servers a project sees (every global one, and its own), whether each is on for it, each tool's policy, and what they cost its agents' instructions |
+| `PUT` | `/api/v1/projects/{id}/mcp/{server}` | Switch a server on or off for the project, set tools' policies |
+| `DELETE` | `/api/v1/projects/{id}/mcp/{server}` | Forget the project's choices for a global server: its switch (it follows `global_on` again) and its tool policies |
 | `GET` | `/api/v1/projects/{id}/mcp/calls?limit=&before=` | The project's call log, newest first |
 
 **The catalog.** `GET /mcp/catalog` answers `{presets: [{id, name, url, auth, notes, alternatives?, header?, scheme?, key_help?}], callback_port: 33418}`. `auth` lists the ways to sign in, the preferred first (`oauth`, `header`). The presets are `atlassian` ("Jira and Confluence", `https://mcp.atlassian.com/v1/mcp/authv2`, with `https://mcp.atlassian.com/v2/mcp` as an alternative: Atlassian's own documents disagree on the endpoint), `linear` (`https://mcp.linear.app/mcp`, browser or key) and `github` (`https://api.githubcopilot.com/mcp/`, a key first, or a client id you registered).
 
-**A server** is `{id, name, slug, url, preset, auth, status, status_detail, account, era, issuer, scope, tools_fetched, last_refresh, timeout_s, created, updated, tool_count, projects, host, has_key, header?, scheme?, client_id?, client_how?}`:
+**A server** is `{id, name, slug, url, preset, auth, status, status_detail, account, era, issuer, scope, project_id, global_on, tools_fetched, last_refresh, timeout_s, created, updated, tool_count, listed, projects, off_in, host, has_key, header?, scheme?, client_id?, client_how?}`:
 
-- `slug` is the name agents type (`jira`), made from `name`.
+- `slug` is the name agents type (`jira`), made from `name`, unique among all servers (a second project's own "Jira" is `jira-2`).
+- `project_id` is empty for a global server and the owning project's id for a project's own; `global_on` is a global server's switch for every project (always `false` for a project's own).
 - `auth` is `oauth` (a browser sign-in), `header` (a key or token) or `none`.
 - `status` is `new` (not signed in), `connected`, `needs_auth` (sign in again; `status_detail` says why) or `error`.
 - `era` is the protocol generation the server speaks (`modern`, `legacy`, or `""` before the first call); `issuer` and `scope` are the sign-in's authorization server and granted scopes.
-- `projects` lists the ids of the projects it's attached to.
+- `projects` lists the ids of the projects whose agents get it (with network access); `off_in`, for a global server, the projects that switched it off for themselves; `listed` is how many of its tool names agents' instructions list at most (40).
+- `scope` is the OAuth scopes the sign-in was granted, not where the server is used.
 - `has_key`, `header` and `scheme` describe a key (never its value); `client_id` and `client_how` describe the client Switchboard signs in as (never a client secret).
 
 No token, key or client secret is ever returned.
 
-**Add.** `POST /mcp/servers` takes `{name, url, preset?, auth, header?: {name, scheme, value}, client?: {id, secret?}}`:
+**Add.** `POST /mcp/servers` takes `{name, url, preset?, auth, header?: {name, scheme, value}, client?: {id, secret?}, scope?, global_on?}`:
 
+- `scope` is `global` (the default) or `project:<id>`, that project's own (`no project "…"` when it doesn't exist; checked before the address). `global_on` switches a global server on for every project at once; it defaults to `false`, so a client that doesn't send it adds a server no project gets until one switches it on, as before scopes existed. A project's own server starts on in its project.
 - `url` must be `https://`, carry no user name or password, and resolve to a public address (checked when saved and again at every connection). Otherwise: `this address isn't public: connected tool servers must be on the public internet`.
 - With `auth: "header"`, `header.scheme` is `bearer`, `basic` (the value as `user:token`) or `raw`, and `header.name` defaults to `Authorization` (letters, digits and `-`, at most 64; not `Host`, `Cookie`, `Accept`, `Content-*`, `Mcp-*`, `Connection`, `Transfer-Encoding` or `User-Agent`). The key is tested at once by listing the server's tools; a refused key means nothing is saved (`the server refused the key: check it and try again`).
 - With `auth: "oauth"`, `client` is a client id (and secret, if the service gave one) you registered with the service: needed when it offers no automatic registration, such as GitHub.
 
-**Change.** `PATCH /mcp/servers/{id}` takes any of `{name, url, header, client, timeout_s}`. `timeout_s` is 10 to 300. Changing `url` drops the sign-in, the client registration, the tool list and every project's tool choices for it (they were made for the old server's tools): the server goes back to `new`, or for a key to `needs_auth` with "Enter the key again for the new address". `client` can be set only on a server that signs in in the browser; a new client id means signing in again.
+**Change.** `PATCH /mcp/servers/{id}` takes any of `{global_on, name, url, header, client, timeout_s}`. `global_on` is refused for a project's own server ("this server is one project's own: switch it on or off in that project"). `timeout_s` is 10 to 300. Changing `url` drops the sign-in, the client registration, the tool list and every project's tool choices for it (they were made for the old server's tools): the server goes back to `new`, or for a key to `needs_auth` with "Enter the key again for the new address". `client` can be set only on a server that signs in in the browser; a new client id means signing in again.
 
 **Sign in.**
 
@@ -787,22 +790,27 @@ No token, key or client secret is ever returned.
 
 A `state` works once, for 10 minutes; at most 16 sign-ins wait at a time. `DELETE /mcp/auth/{state}` cancels one. A client id you entered works only with the callback port 33418.
 
-**Projects.** `GET /projects/{id}/mcp` answers `{servers, network, permission}`, where each server is the server above plus `{enabled, tools, allowed, asked, off}` and each tool is `{name, title, description, read_only, destructive, too_large, policy, new, changed}`. `policy` is `allow`, `ask` or `off`; `new` marks a tool that appeared after you chose, `changed` one whose definition changed since you chose (an Allow falls back to Ask until you choose again), `too_large` one whose schema is over 16 KB (it stays Off).
+**Projects.** `GET /projects/{id}/mcp` answers `{servers, network, permission, context}`. `servers` are every global server and the project's own (never another project's), each the server above plus `{enabled, choice, tools, allowed, asked, off}`: `enabled` is whether the project's agents get it (network aside), `choice` the project's own switch (`on`, `off`, or `""` when it made none and follows `global_on`; a project's own server without a choice is on). `context` is `{servers, tools, chars}`: how many servers and tool names the index in its agents' instructions lists, and its length (all `0` with no network). Each tool is `{name, title, description, read_only, destructive, too_large, policy, new, changed}`. `policy` is `allow`, `ask` or `off`; `new` marks a tool that appeared after you chose, `changed` one whose definition changed since you chose (an Allow falls back to Ask until you choose again), `too_large` one whose schema is over 16 KB (it stays Off).
 
-`PUT /projects/{id}/mcp/{server}` takes `{enabled?, tools?: {"<tool>": "allow" | "ask" | "off"}}`. The first `PUT` attaches the server with the default policies (for a catalog server, read-only tools Allow and the rest Ask; for any other server, every tool Ask), then applies the tools you name. `enabled` defaults to `true`; `false` keeps the attachment and your choices but switches the server off for the project. It answers `{"ok": true}`; chats see the change at their next call.
+`PUT /projects/{id}/mcp/{server}` takes `{enabled?, tools?: {"<tool>": "allow" | "ask" | "off"}}`. `enabled` switches the server on or off for the project; left out, the switch stays as it is (so setting a tool's policy never switches a server on). Switching it to what the project would get anyway (on for its own server, `global_on` for a global one) forgets the project's choice; anything else is kept as the project's choice, which the global switch doesn't change. The first time the project gets the server, its tools get the default policies (for a catalog server, read-only tools Allow and the rest Ask; for any other server, every tool Ask), stored then; the tools you name are applied after. Another project's own server answers `404`. It answers `{"ok": true}`; chats see the change at their next call.
 
-**The call log.** `GET /projects/{id}/mcp/calls` answers `[{id, ts, project_id, thread_id, server_id, tool, policy, approval_id, outcome, ms, req_bytes, resp_bytes, args_sha}]`, newest first. `limit` is 100 by default (at most 500); `before` is an `id` to page back from. `policy` is how the call was let through (`allow`, `ask`, `automation`, `off`); `outcome` is `ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown` (timed out: whether it ran is unknown) or `stale` (approved, but the tool or its attachment changed since). Rows hold a hash of the arguments, never the arguments or the result, and go when their chat is deleted.
+`DELETE /projects/{id}/mcp/{server}` forgets the project's switch and tool policies for a global server; for the project's own server it's refused (`… is this project's own: remove it instead`: `DELETE /mcp/servers/{id}`).
+
+**The call log.** `GET /projects/{id}/mcp/calls` answers `[{id, ts, project_id, thread_id, server_id, tool, policy, approval_id, outcome, ms, req_bytes, resp_bytes, args_sha}]`, newest first. `limit` is 100 by default (at most 500); `before` is an `id` to page back from. `policy` is how the call was let through (`allow`, `ask`, `automation`, `off`); `outcome` is `ok`, `tool_error`, `refused`, `declined`, `failed`, `unknown` (timed out: whether it ran is unknown) or `stale` (approved, but the tool changed, or the server was switched off for the project, since). Rows hold a hash of the arguments, never the arguments or the result, and go when their chat is deleted.
 
 Approving a call goes through the [inbox](#inbox-questions-and-approvals).
 
 ```sh
-# add Linear with a personal API key, then attach it to a project
+# add Linear with a personal API key for every project, then switch it off in one
 curl -s -X POST $SB/api/v1/mcp/servers -d '{"name": "Linear", "url": "https://mcp.linear.app/mcp",
-  "preset": "linear", "auth": "header", "header": {"scheme": "bearer", "value": "lin_api_…"}}'
-curl -s -X PUT $SB/api/v1/projects/<project id>/mcp/<server id> -d '{"enabled": true}'
+  "preset": "linear", "auth": "header", "header": {"scheme": "bearer", "value": "lin_api_…"}, "global_on": true}'
+curl -s -X PUT $SB/api/v1/projects/<project id>/mcp/<server id> -d '{"enabled": false}'
+# a project's own Sentry
+curl -s -X POST $SB/api/v1/mcp/servers -d '{"name": "Sentry", "url": "https://mcp.sentry.dev/mcp",
+  "auth": "oauth", "scope": "project:<project id>"}'
 ```
 
-<!-- source: internal/api/mcp.go; internal/core/mcp.go (McpCatalog, McpServerView, AddMcpServer, PatchMcpServer, ProjectMcp, SetProjectMcp, applyMcpDefaults); internal/core/mcpoauth.go (StartMcpAuth, CompleteMcpAuth); internal/store/mcp.go (McpCalls) -->
+<!-- source: internal/api/mcp.go; internal/core/mcp.go (McpCatalog, McpServerView, mcpUses, AddMcpServer, PatchMcpServer, ProjectMcp, SetProjectMcpChoice, DetachProjectMcp, McpContext, applyMcpDefaults); internal/core/mcpoauth.go (StartMcpAuth, CompleteMcpAuth); internal/store/mcp.go (McpCalls) -->
 
 ## Blobs and presets
 

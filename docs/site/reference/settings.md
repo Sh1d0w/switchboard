@@ -179,7 +179,7 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Fallback model | `fallback_model` | empty (wait and retry) | Models → When rate-limited | `--fallback-model ID` |
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
 | Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `sbctl automation add` |
-| Connected tools: which servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`) | none attached | Network & tools → Connected tools (applies at once) | `sbctl project mcp attach`, `policy` |
+| Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `sbctl project mcp on`, `off`, `policy`; `sbctl mcp add --scope` |
 | Skills | separate route | the built-in `bootstrap` skill | Side panel → Skills (Ctrl+Shift+K) | `sbctl skill save`, `sbctl skill rm` |
 | Memory tidy: how often (`weekly`, `monthly`, `off` = only by hand) and housekeeping model | separate route (`PUT /api/v1/projects/{id}/memory-tidy`: `schedule`, `model`) | `weekly`, the project's model | Memory view → Housekeeping card | none (`sbctl memory tidy` starts one) |
 
@@ -277,7 +277,7 @@ Presets you can put in the allowlist:
 sbctl project set pj_abc --network restricted --allow @npm,@github,api.example.com
 ```
 
-[Connected tools](../concepts/connected-tools.md) don't go through this policy: the control plane calls them. With **No network** a project has none; with **Allowlist** or **Full internet**, attaching a server is its allowance. The Network section lists them: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
+[Connected tools](../concepts/connected-tools.md) don't go through this policy: the control plane calls them. With **No network** a project has none; with **Allowlist** or **Full internet**, a server being on for the project is its allowance. The Network section lists them: "Also reachable through Switchboard: mcp.atlassian.com (Jira)".
 
 <!-- source: internal/core/net.go:21-38, internal/core/net.go:40-80, internal/api/api.go:816-823, clients/desktop/src/ProjectDialog.qml -->
 
@@ -303,7 +303,7 @@ Each automation also has a user-only switch, **May use 'Ask' tools without askin
 
 ### Connected tools
 
-Project settings → Network & tools → **Connected tools** lists every server added in Settings, each with a switch: on attaches it to the project (every chat, helper and automation run then acts with its sign-in). **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
+Project settings → Network & tools → **Connected tools** lists the servers on **Everywhere** (switch one off for this project), **This project's own** (**Add a tool server for this project**, Sign in, Remove) and those **Off everywhere** (switch one on for this project only); every chat, helper and automation run of the project acts with the sign-ins of those on. A line at the top says how many tools they put in its agents' instructions. In Settings → Connections → Connected tools, each server added there has an **Everywhere** switch: on for every project that hasn't chosen otherwise. **Choose tools** sets each tool to **Allow** (runs at once), **Ask** (waits for your approval) or **Off** (hidden from agents). Changes apply at once; there's nothing to save.
 
 | Default policy | When |
 |---|---|
@@ -513,7 +513,7 @@ Apart from the idle stop, which has a `switchboardd` flag, you can't change thes
 | The agent's index of tools | 40 names per server, 2 KB in all | `internal/core/mcp.go` (`mcpPreamble`) |
 | A browser sign-in | 10 minutes, single use; 16 waiting at most | `internal/core/mcpoauth.go` (`mcpAuthTTL`, `maxMcpAuths`) |
 | Preferred callback port | 33418 | `internal/core/mcpoauth.go` (`McpPreferredCallbackPort`) |
-| A sign-in renews | 60 seconds before it expires, and once after a refusal; weekly for attached servers | `internal/core/mcpoauth.go` |
+| A sign-in renews | 60 seconds before it expires, and once after a refusal; weekly for servers some project uses | `internal/core/mcpoauth.go` |
 
 <!-- source: see the Source column -->
 
