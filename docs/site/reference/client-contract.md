@@ -217,7 +217,7 @@ Switching **Show every tool call and thought** reloads the open chat's history i
 
 ### Project-level and server-wide events
 
-Some events have no chat: `project`, `build`, `build_log`, `project_mcp`, `mcp_auth`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection`, `mcp_servers`, `inbox_resolved` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact` and `artifacts_deleted` of a project that isn't open.
+Some events have no chat: `project`, `build`, `build_log`, `project_mcp`, `mcp_auth`, `pulls`, a user's `artifacts_deleted`, and a user's `memory_write` (an edit or delete in the memory view) carry only `project_id`. `machines`, `connection`, `mcp_servers`, `inbox_resolved` and `project_deleted` carry neither. The desktop ignores `build`, `build_log`, `artifact`, `artifacts_deleted`, `pulls` and `pr_status` of a project that isn't open (for `pr_status`, only its project-level reload: the chat's own transcript still takes it).
 
 The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `GET /projects/{id}/last_event`. The desktop doesn't use them.
 
@@ -225,7 +225,7 @@ The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `
 
 ### Event types
 
-There are 55 event types: 44 emitted by the control plane and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
+There are 57 event types: 46 emitted by the control plane and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
 
 In the last column, **state** is what the desktop updates, **tidy** is the default transcript and **debug** is the transcript with **Show every tool call and thought** on. Where only one transcript is named, both views show the same.
 
@@ -284,7 +284,9 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `project` | yes | the project | Adds or renames it in the list. If it's the open project: refreshes its settings, retries opening its main chat if that had failed. |
 | `project_deleted` | no | `id` | Drops its chats; reloads everything (another project opens). |
 | `project_mcp` | no | `server_id` | Project-level. If that project's settings are open, reloads `GET /projects/{id}/mcp`. |
-| `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists` | A Git card "Opened pull request #N" or "Updated merge request #N" with the title; **Open** goes to `url`. |
+| `pr_status` | yes | the request: `thread_id` (the helper's chat), `repo`, `number`, `url`, `title`, `kind`, `branch`, `base`, `state` (`open`, `merged`, `closed`), `draft`, `checks` (`passing`, `failing`, `pending`, `none`, `unknown`), `conflict`, `reviews`, `changes_requested`, `head_sha`, `checked` (Unix ms) | Emitted to the helper's chat and its coordinator's. State: reloads the project's requests (the Pull requests panel), once for a burst. Transcript: updates that request's Git cards in place (section 4, "Pull request cards and the Pull requests panel"); never a row of its own, and nothing when there's no card. |
+| `pull_request` | yes | `repo`, `number`, `title`, `url`, `kind` (`pull_request`, `merge_request`), `base`, `branch`, `exists`, `draft`; in the coordinator's chat also `from` (the helper's chat) | A Git card "Opened pull request #N" or "Updated merge request #N" with the repository and title, the request's status chips, and in the coordinator's chat "by" and the helper's title; **Open** goes to `url` (section 4). |
+| `pulls` | no | `project` | Project-level: the project's list of requests changed. If it's the open project, reloads `GET /projects/{id}/pulls` (once for a burst). |
 | `pushed` | yes | `repo`, `branch`, `commit`, `url` | A Git card "Pushed branch to repo"; **Open** goes to `url`. |
 | `question` | yes | `id`, `text`, `ask`: `{kind, options, allow_other}` | Reloads the inbox. A question card (section 4). In another chat: marks it unread. |
 | `rate_limited` | yes | `provider`, `retry_after` (seconds) | A warning line "provider is limiting requests; retrying in N s". |
@@ -352,7 +354,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Live events | `GET /stream`, `GET /last_event` | Section 2 |
 | Project events (unused by desktop) | `GET /projects/{id}/events?since=`, `GET /projects/{id}/last_event` | |
 | Sidebar | `GET /projects`, `GET /threads` (all chats, with `pending`), `GET /inbox` | |
-| Open a project | `GET /projects/{id}` → `{project, secrets}`, `GET /projects/{id}/artifacts?limit=1000`, `POST /projects/{id}/main` | `main` returns the project's main chat, creating it on first use, and warms it up. Its error is shown as "This project can't start its agent yet: …" with **Open project settings**. |
+| Open a project | `GET /projects/{id}` → `{project, secrets}`, `GET /projects/{id}/artifacts?limit=1000`, `GET /projects/{id}/pulls`, `POST /projects/{id}/main` | `main` returns the project's main chat, creating it on first use, and warms it up. Its error is shown as "This project can't start its agent yet: …" with **Open project settings**. |
 | Open a chat | `GET /threads/{id}` → `{thread, todos, stats}`, `GET /threads/{id}/events?since=` | Section 2 |
 | Send a message | `POST /threads/{id}/messages` `{text, grant: {push, pr}, attachments: [{sha, name, mime, size}]}` | Empty text and no files: 400 "empty message". On failure the desktop toasts "Not sent: …" and gives the text and files back. |
 | Attach files | `POST /threads/{id}/attachments?name=` (raw bytes) → 201 `{sha, name, mime, size}`, `DELETE /threads/{id}/attachments/{sha}` | Below |
@@ -367,6 +369,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Changes on the branch | `GET /threads/{id}/changes` → per repository, its `head` and its files with `path` and `patch` | Read from the branch as last published, so it lags a running agent by one turn. The desktop reloads it when the chat changes, when the tab shows, and when a turn ends. |
 | Needs you | `GET /inbox` (pending; `?all=1` for all), `POST /inbox/{id}/answer` `{text}` | Section 4 |
 | An approval's staged diff | `GET /inbox/{id}/diff` → one repository's changes, shaped like an entry of `GET /threads/{id}/changes` (`{repo, branch, head, base, commits, files, truncated, error}`) | Push and PR approvals only (400 for any other; 404 for no such item). The server takes the repository and the staged commit from the stored item, never from the request, and reads the diff from its host-only stage copy: what approving publishes, not the branch in the agent's mirror. `head` is the staged commit; `base` the branch it's compared with (the PR's base when the agent named one, else the remote's default branch), from their merge-base. A non-empty `error` (the approval was answered and its staged copy dropped, say) is shown instead of a diff. Section 4. |
+| Pull requests | `GET /projects/{id}/pulls` (`?chat=` for one chat's) → a bare array of requests, newest first: `{thread_id, repo, project_id, kind, number, url, title, branch, base, state, draft, checks, conflict, reviews, changes_requested, head_sha, checked, created, updated}` | Loaded when a project opens and on reconnecting; reloaded on `pulls` and `pr_status`. One request at a time: a newer answer is never overwritten by an older one. Section 4, "Pull request cards and the Pull requests panel". |
 | Artifacts list and search | `GET /projects/{id}/artifacts?q=&kind=&chat=&updated_after=&updated_before=&sort=&order=&limit=&offset=` | A bare array, newest first, 200 by default, 1000 at most; the total is in `X-Total-Count`. `kind` may repeat or be comma-separated; times are Unix ms. `sort`: `updated`, `created`, `title`, `size`. |
 | Read an artifact | `GET /artifacts/{id}`, `GET /artifacts/{id}?version=N` | |
 | Edit an artifact | `PUT /artifacts/{id}` `{content, base_version, title}` | 409 when `base_version` isn't the latest (section 4) |
@@ -504,7 +507,7 @@ A known difference: a tool call that adds a row of its own (the helper card of `
 | Agent message | Tinted card, "from → to" header by helper title |
 | System line | Centred, small, muted: an icon by meta (`spawn` plus, `done` check in green, `memory` pencil, `handoff` arrows, `answer` return arrow, `warning` triangle in yellow, `delete` trash, `relay` split), otherwise a dot; " — detail" after the title; tappable when it names a chat |
 | Error | Red-tinted box with the message |
-| Git | Card with the PR or push icon, the title, the PR title or URL, **Open** when there's a URL |
+| Git | Card with the push icon (a pushed branch) or the request's state icon, the title, the repository and PR title or the URL, **Open** when there's a URL; a request's card also shows its status chips and, in the coordinator's chat, "by" the helper (below) |
 | Artifact | Card: kind icon, title, "kind · version N · new / updated / deleted"; tap opens it; dimmed when deleted |
 
 <!-- source: clients/desktop/src/MessageDelegate.qml:43-99, 569-646, 788-828, 948-1008 -->
@@ -834,6 +837,38 @@ The summary also arrives as the agent's answer text; it must not show twice. On 
 
 <!-- source: clients/desktop/src/ChatPane.qml:45-158, 225-352, 415-447, 518-523; clients/desktop/src/SendButton.qml:1-47 -->
 
+### Pull request cards and the Pull requests panel
+
+A helper's request shows in two places, from the same data: its cards in the chat (from `pull_request` and `pr_status` events) and the side panel's **Pull requests** tab (from `GET /projects/{id}/pulls`).
+
+**The card's key.** A `pull_request` card is keyed by whose request it is, its repository and its number: whose is `from` when the event has it (the coordinator's chat), else the chat the event is in (the event's `thread_id`). A repeated `pull_request` for the same request (`exists`: new commits) adds an "Updated … #N" card that starts from the status the earlier one showed.
+
+**`pr_status` on the cards.** Find the request's cards by the payload's `thread_id`, `repo` and `number`. On every card of that request, set `state`, `draft`, `checks`, `conflict`, `reviews`, `changes_requested`, `checked`, `title` and `url`, and mark it watched. A `pr_status` never adds a row and never closes a run of steps (a work row); with no card it changes nothing. Applied in the same order, a replayed history (`load`) and live events (`apply`) give the same cards.
+
+**The status chips** (the card, and each panel row):
+
+| Chip | Shows | Look |
+|---|---|---|
+| State | always | filled: **Draft** (draft and open; neutral text colour, draft icon), **Open** (green, pull-request icon), **Merged** (magenta, merge icon), **Closed** (red, closed icon) |
+| Checks | open, and watched (a `pr_status` arrived, or `checked` > 0) | passing: "Checks passing", green check; failing: "Checks failing", red x; pending: "Checks running", yellow loader; none: "No checks", muted dashed circle; unknown: "Checks unknown", muted question mark, with the tooltip "Switchboard can't read this request's checks: the GitHub App needs the Checks and Commit statuses read permissions (GitHub → Settings → Developer settings → GitHub Apps → Permissions & events)." (a merge request: "Switchboard can't read this request's pipeline.") |
+| Conflicts | open and `conflict` | red, warning triangle; tooltip "The branch conflicts with <base>: the helper is asked to merge it in." (the request's `base`, or "its target") |
+| Changes requested | open and `changes_requested` | yellow |
+| Reviews | `reviews` > 0 | muted, "1 review" / "N reviews"; tooltip "Reviews and review comments so far" |
+| Checked | panel rows only, open | a clock and "checked just now" / "checked N min ago" / "checked N h ago" / "checked" and the date; "not checked yet" while `checked` is 0 |
+
+Before the watcher's first look a request's `checks` is `unknown` by default: that's why checks show only once it's watched. On a light background (the theme's background lightness above 0.5) chip text is drawn a shade darker than its tint.
+
+**The card.** Its icon tile and border take the state's colour (a push card stays green). The title, then (in the coordinator's chat) "by" and the helper's title (its role when it has none, "a helper" when unknown), muted; tapping it opens the helper's chat. Under it, "repo · PR title"; then the chips. Tapping the card opens `url`.
+
+**The panel.** Side panel → **Pull requests** (Ctrl+Shift+P; the tab reads "PRs" when the panel is under 500 px wide, followed by the number of open requests).
+- **Scope.** **This chat** (the default) shows the requests of the open chat's tree: every chat whose top-level ancestor (by `parent_id`) is the open chat's. **Project** shows them all. A summary line counts them: "N open · N merged · N closed". A reload button calls the list again.
+- **Groups.** One per helper chat (the request's `thread_id`), titled with that chat's title (its role when untitled; "A helper" when unknown) and a bot icon; "this chat" after it when it's the open chat. Order: the open chat's own group, then the rest of its tree, then the others, each in the list's order (newest request first). In **Project**, the first group outside the tree has "Elsewhere in the project" above it. Tapping a group's title opens that chat.
+- **Rows.** A card per group, a row per request: the state's icon tile; the title (or "Untitled request"); "repo #N · branch → base"; the chips; a chat button ("Open the helper's chat") on the right, shown when the app knows that chat (it and the group title's tap are off otherwise). Tapping the row opens `url` in the browser.
+- **Empty.** No requests: a pull-request icon, "No pull requests yet", "Helpers open a draft when their work is ready, and Switchboard follows it until it's merged." Requests, but none in this chat's tree: "None from this chat yet", "This chat's helpers haven't opened a request. Others in the project have." and **Show the project's N requests** (switches to Project).
+- **Header button.** In the chat header, before the side-panel button, once the project has a request: a pull-request icon (highlighted while the tab shows) with a badge counting the open requests, red when one of them has conflicts, failing checks or changes requested, accent otherwise; none open: no badge. Tooltip "Pull requests: N open (Ctrl+Shift+P)". It opens the tab (or closes the panel when the tab already shows).
+
+<!-- source: clients/desktop/src/chatmodel.cpp (pull_request, pr_status), clients/desktop/src/PrStatusChips.qml, clients/desktop/src/PullsPanel.qml, clients/desktop/src/MessageDelegate.qml (gitC), clients/desktop/src/ChatPane.qml (pullsButton), clients/desktop/src/backend.cpp (loadPulls, rootChat, chatTitle) -->
+
 ### The Changes and Memory panels
 
 **Changes** shows what the open chat committed on its branch, from `GET /threads/{id}/changes`: one entry per repository, `{repo, branch, base, commits, files, truncated, error}`, each file `{path, added, removed, patch}` (`added` and `removed` are -1 for a binary file).
@@ -904,7 +939,7 @@ These are part of the desktop app, not of the contract:
 
 - Setting up a server or a pool machine over SSH (`HostSetup`, `SetupProgress.qml`), and starting a local server with `systemctl`.
 - Uploading the server binaries it carries (**Update server**).
-- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with helpers, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K changes/artifacts/memory/skills, Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
+- Keyboard shortcuts: F1 or Ctrl+/ help, Ctrl+K model, Ctrl+N new project, Ctrl+. stop, Ctrl+Shift+. stop with helpers, Ctrl+I needs you, Ctrl+Up/Down previous/next chat, Ctrl+B side panel, Ctrl+Shift+D/A/M/K/P changes/artifacts/memory/skills/pull requests, Ctrl+Shift+F artifacts browser, Ctrl+, project settings, Ctrl+Shift+S settings, Esc close, Ctrl+Q quit.
 
 <!-- source: clients/desktop/src/hostsetup.h:9-64; clients/desktop/src/Welcome.qml:131-157, 221-239; clients/desktop/src/Main.qml:61-95; clients/desktop/src/HelpOverlay.qml:32-40 -->
 

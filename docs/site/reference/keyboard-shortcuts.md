@@ -12,7 +12,7 @@ them, including the ones that work only in a panel or dialog.
 
 ![The keyboard help overlay (F1)](../assets/keyboard-help.png)
 
-<!-- The screenshot predates the Ctrl+Shift+F, "/" and Ctrl+Shift+K rows; the tables below follow the code. -->
+<!-- The screenshot predates the Ctrl+Shift+F, "/", Ctrl+Shift+K and Ctrl+Shift+P rows; the tables below follow the code. -->
 <!-- screenshot needed: the F1 help overlay as it is now, with the skills rows, F1 / Ctrl+/ and Ctrl+Shift+> -->
 
 ## Everywhere
@@ -33,6 +33,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+Shift+A** | Side panel: Artifacts |
 | **Ctrl+Shift+M** | Side panel: Project memory |
 | **Ctrl+Shift+K** | Side panel: Project skills |
+| **Ctrl+Shift+P** | Side panel: Pull requests (the project's, by the helper that opened them) |
 | **Ctrl+Shift+F** | Search and manage artifacts (the Artifacts browser; when a project is open) |
 | **Ctrl+Shift+T** | Automations (pressed again: the same as Esc) |
 | **Esc** | Close the help, the image viewer or the open artifact (when no dialog is open); dialogs close with Esc too |
