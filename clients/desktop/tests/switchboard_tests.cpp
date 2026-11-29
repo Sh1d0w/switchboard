@@ -1832,6 +1832,77 @@ private slots:
         }
     }
 
+    // A summary that doesn't match the gateway's capture still folds: one "Context compacted"
+    // row with stats, never the summary as an answer; the gateway's event then adds its stats.
+    void compactionFoldsLookalikeSummary() {
+        const QString summary = "## Objective\n- ship it\n\n## Important Details\n- a\n\n## Work State\n- b";
+        ChatModel m;
+        m.setTidy(false);
+        m.apply(ev(1, "assistant_text", {{"message_id", "msg_s"}, {"text", summary}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("compaction"));
+        QCOMPARE(m.items()[0].title, QString("Context compacted"));
+        m.apply(ev(2, "context_compacted", {{"from", 182000}, {"limit", 200000}, {"summary", "## Objective\n- ship it (captured differently)"}}));
+        QCOMPARE(m.rowCount(), 1); // the same row, now with the gateway's numbers
+        QVERIFY2(m.items()[0].text.contains("of") && m.items()[0].text.contains("tokens"), qPrintable(m.items()[0].text));
+        m.apply(ev(3, "assistant_text", {{"message_id", "msg_n"}, {"text", "## Objective\nnot a summary, one heading"}}));
+        QCOMPARE(m.items().last().kind, QString("assistant"));
+    }
+
+    // Pictures of it in the chat pane (SB_SHOTS).
+    void compactionRowShot() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coordinator"},
+                                                     {"title", "Demo"}, {"status", "idle"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Started the helpers."}}));
+        backend.m_chat.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- Fix the sidebar\n\n## Important Details\n- PR #8\n\n## Work State\n- waiting"}}));
+        backend.m_chat.apply(ev(3, "context_compacted", {{"from", 182340}, {"limit", 200000}, {"summary", "## Objective\n- Fix the sidebar"}}));
+        backend.m_chat.apply(ev(4, "assistant_text", {{"message_id", "msg_b"}, {"text", "Carrying on with the review."}}));
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 420);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        QStringList texts;
+        QTRY_VERIFY([&] {
+            texts.clear();
+            std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *i) {
+                if (i->isVisible())
+                    texts << i->property("text").toString();
+                for (const QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(view.contentItem());
+            return texts.contains("Context compacted");
+        }());
+        QVERIFY(!texts.join("\n").contains("Important Details"));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/compaction-row.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     void compactionWithoutSummaryKeepsTheNextAnswer() {
         ChatModel m;
         m.apply(ev(1, "context_compacted", {{"from", 1}, {"summary", ""}}));
