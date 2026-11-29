@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -622,5 +623,50 @@ func TestParseWorkspace(t *testing.T) {
 		if _, err := parseWorkspace(bad, sep); err == nil {
 			t.Errorf("accepted: %q", bad)
 		}
+	}
+}
+
+// A helper that reported goes back to the archive after a turn its coordinator woke it for
+// (a stray message mustn't leave it open for good); a turn the user spoke in keeps it open.
+func TestReportedHelperBackToArchive(t *testing.T) {
+	for _, kind := range []string{"agent", "user"} {
+		d := newDoneTree(t)
+		h := d.sibl
+		d.e.Emit(d.p.ID, d.main.ID, "subagent_finished", map[string]string{"child": h.ID}, false)
+		_ = d.e.SetArchived(h.ID, true)
+		d.e.setStatus(h, "done")
+		from := d.main.ID
+		if kind == "user" {
+			from = "user"
+		}
+		m := &store.Mail{ThreadID: h.ID, FromThread: from, Kind: kind, Body: "anything else?"}
+		if err := d.e.st.PutMail(m); err != nil {
+			t.Fatal(err)
+		}
+		_ = d.e.SetArchived(h.ID, false) // (as deliver does)
+		d.e.setStatus(h, "idle")
+		if _, err := d.e.st.TakeMail(h.ID, 10, true); err != nil {
+			t.Fatal(err)
+		}
+		rt := d.busy(h.ID)
+		body := fmt.Sprintf(`[{"type":"run_started","payload":{"mail_ids":[%d]}},{"type":"run_finished","payload":{"stop_reason":"end_turn"}}]`, m.ID)
+		if code := ctlCall(t, rt, "POST", "/events", body); code != http.StatusNoContent {
+			t.Fatalf("events: %d", code)
+		}
+		th := d.thread(t, h.ID)
+		if kind == "agent" && (!th.Archived || th.Status != "done") {
+			t.Errorf("woken by its coordinator: archived %v, status %s", th.Archived, th.Status)
+		}
+		if kind == "user" && (th.Archived || th.Status != "idle") {
+			t.Errorf("the user spoke: archived %v, status %s", th.Archived, th.Status)
+		}
+	}
+	// one that never reported stays as it is
+	d := newDoneTree(t)
+	d.e.setStatus(d.sibl, "running")
+	rt := d.busy(d.sibl.ID)
+	runFinished(t, rt)
+	if th := d.thread(t, d.sibl.ID); th.Archived {
+		t.Error("a helper that hasn't reported was archived")
 	}
 }

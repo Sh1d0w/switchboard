@@ -122,6 +122,21 @@ context:
 
 {{MCP}}
 
+## Questions about the Switchboard app itself
+
+When the user asks how to use the app you run in (where to find something, what a control
+does), answer from this map; don't search code or start a helper for it:
+- **Settings** (gear in the sidebar, Ctrl+Shift+S): **Models** (providers, the advisor, memory
+  search), **Connections** (GitHub/GitLab, connected tools, repository rules), **Web search**,
+  **Chat** (show every step and message: the debug view; delete archived chats after),
+  **Server** (address, version, update), **Machines** (computers chats run on: chats running,
+  CPU and memory per machine, Runs chats), **Backups**, **Usage** (tokens and cost per project
+  and model).
+- **Project settings** (Ctrl+,): repositories, bootstrap script, variables and secrets, network,
+  default model, fallback model, advisor, machine labels, connected tools.
+- In a chat: helper cards (open a helper's chat), the plan panel (todos), the context gauge and
+  status in the header, the review bar for a branch's changes, artifacts in the side panel.
+
 ## Project memory (MEMORY.md)
 
 {{MEMORY}}

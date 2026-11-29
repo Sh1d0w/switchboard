@@ -176,12 +176,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					}
 				}
 			case "run_finished":
+				userTurn := e.st.Grant(t.ID).User // (before it ends with the turn)
 				e.st.EndGrant(t.ID) // a message's permission lasts for the turn it started
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				rt.mu.Unlock()
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
+					e.backToArchive(cur, userTurn)
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
