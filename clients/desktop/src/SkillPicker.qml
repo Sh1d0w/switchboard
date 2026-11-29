@@ -117,10 +117,10 @@ Item {
         transform: Translate { y: sp.shown ? 0 : 10; Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
         Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
 
-        RectangularShadow {
+        SoftShadow {
             anchors.fill: panel
             radius: panel.radius
-            offset.y: 8
+            offsetY: 8
             blur: 30
             color: Qt.rgba(0, 0, 0, 0.45)
         }

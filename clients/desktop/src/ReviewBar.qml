@@ -34,10 +34,10 @@ Item {
     }
     Timer { id: forget; interval: 5000; onTriggered: bar.leftBehind = [] }
 
-    RectangularShadow {
+    SoftShadow {
         anchors.fill: card
         radius: card.radius
-        offset.y: 6
+        offsetY: 6
         blur: 24
         color: Qt.rgba(0, 0, 0, 0.4)
     }
