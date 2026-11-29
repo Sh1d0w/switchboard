@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -323,12 +324,62 @@ func TestRefreshPullsReadsTheHost(t *testing.T) {
 	if err != nil || len(prs) != 1 || prs[0].Title != "Renamed" {
 		t.Fatalf("refresh: %v %+v", err, prs)
 	}
-	// a sweep under way: the list as it is, no second reader
+	// a sweep under way: Reload waits for it (no second reader at once), then reads again
 	d.e.pullWatching.Store(true)
 	state = "closed"
-	prs, _ = d.e.RefreshPulls(context.Background(), p.ID)
+	short, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	prs, _ = d.e.RefreshPulls(short, p.ID)
+	cancel()
 	if prs[0].State != "open" {
 		t.Errorf("read again during a sweep: %+v", prs[0])
 	}
-	d.e.pullWatching.Store(false)
+	go func() { time.Sleep(300 * time.Millisecond); d.e.pullWatching.Store(false) }()
+	prs, _ = d.e.RefreshPulls(context.Background(), p.ID)
+	if prs[0].State != "closed" {
+		t.Errorf("not read after the sweep: %+v", prs[0])
+	}
+}
+
+// A finished helper's request still shows how it stands: ready for review, then merged
+// (it isn't told or woken any more), and "checked" moves on every look.
+func TestFinishedHelpersRequestStillFollowed(t *testing.T) {
+	state, draft := "open", "false" // (moved to ready for review on the host)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/app/pulls/9":
+			_, _ = w.Write([]byte(`{"state":"` + state + `","merged":` + map[bool]string{true: "true", false: "false"}[state == "merged"] + `,"draft":` + draft + `,"title":"T","mergeable":true,"mergeable_state":"clean","comments":0,"review_comments":0,"head":{"sha":"abc"}}`))
+		case "/repos/me/app/issues/9/comments", "/repos/me/app/pulls/9/reviews", "/repos/me/app/pulls/9/comments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	d := newDoneTree(t)
+	d.e.pullToken = func(context.Context, store.Repo) (*store.Connection, string, error) {
+		return &store.Connection{Kind: "github"}, "tok", nil
+	}
+	p, _ := d.e.st.Project(d.p.ID)
+	p.Repos = []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}
+	_ = d.e.st.UpdateProject(p)
+	h := d.sibl
+	_ = d.e.st.SetArchived(h.ID, true)
+	if ok, err := d.e.st.SetThreadDone(h.ID, "user"); !ok || err != nil {
+		t.Fatal("mark done", err)
+	}
+	_ = d.e.st.PutPullRequest(&store.PullRequest{ThreadID: h.ID, Repo: "app", ProjectID: p.ID, Kind: "pull_request", Number: 9, URL: "u", Branch: h.Branch, Base: "main", Title: "T", State: "open", Draft: true})
+	prs, _ := d.e.RefreshPulls(context.Background(), p.ID)
+	first := prs[0].Checked
+	if prs[0].Draft || prs[0].State != "open" || first == 0 {
+		t.Fatalf("ready for review not seen: %+v", prs[0])
+	}
+	time.Sleep(5 * time.Millisecond)
+	state = "merged"
+	prs, _ = d.e.RefreshPulls(context.Background(), p.ID)
+	if prs[0].State != "merged" || prs[0].Checked <= first {
+		t.Fatalf("merge not seen: %+v", prs[0])
+	}
 }

@@ -86,10 +86,17 @@ func (e *Engine) PullRequests(projectID, threadID string) ([]store.PullRequest, 
 // RefreshPulls reads a project's open requests from their hosts now (the apps' Reload), then
 // lists them. A host that doesn't answer in time leaves what was known.
 func (e *Engine) RefreshPulls(ctx context.Context, projectID string) ([]store.PullRequest, error) {
-	if !e.pullWatching.CompareAndSwap(false, true) { // a sweep is reading them already (never two at once: one notice per change)
-		return e.st.PullRequests(projectID, "")
+	// never two reads at once (one notice per change): wait for a running sweep, then read
+	// again (that sweep may have started before the user's change)
+	for !e.pullWatching.CompareAndSwap(false, true) {
+		select {
+		case <-ctx.Done():
+			return e.st.PullRequests(projectID, "")
+		case <-time.After(200 * time.Millisecond):
+		}
 	}
 	defer e.pullWatching.Store(false)
+	defer e.emitPulls(projectID) // (the apps reload: "checked" moved even when nothing else did)
 	prs, err := e.st.OpenPullRequests("")
 	if err != nil {
 		return nil, err
@@ -116,10 +123,15 @@ func (e *Engine) watchPulls() {
 		if err != nil {
 			return
 		}
+		looked := map[string]bool{}
 		for i := range prs {
 			ctx, cancel := context.WithTimeout(e.bgCtx, 45*time.Second)
 			e.checkPull(ctx, &prs[i])
 			cancel()
+			looked[prs[i].ProjectID] = true
+		}
+		for p := range looked { // (the apps reload: "checked" moved even when nothing else did)
+			e.emitPulls(p)
 		}
 	}) {
 		e.pullWatching.Store(false)
@@ -147,9 +159,9 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	if err != nil {
 		return
 	}
-	if t.DoneBy != "" || doneRequestOf(t) != nil {
-		return // finished (by the user, or being freed): not followed any more
-	}
+	// a finished chat (by the user, or being freed) isn't told or woken any more, but its
+	// requests still show how they stand (ready, merged, closed) until they're no longer open
+	finished := t.DoneBy != "" || doneRequestOf(t) != nil
 	p, err := e.st.Project(pr.ProjectID)
 	if err != nil {
 		return
@@ -213,7 +225,7 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	}
 	newReviews := len(fresh) > 0 || (pr.ChangesRequested && !before.ChangesRequested)
 	news, key, reason := prNews(&before, pr, st, newReviews)
-	if news != "" {
+	if news != "" && !finished {
 		var told bool
 		if reason == "merged" {
 			told = e.pullMerged(ctx, t, pr)
@@ -253,7 +265,7 @@ func (e *Engine) untrackPull(t *store.Thread, pr *store.PullRequest, why string)
 		return
 	}
 	e.emitPullStatus(t, pr)
-	if t.ParentID != "" {
+	if t.ParentID != "" && t.DoneBy == "" && doneRequestOf(t) == nil { // (a finished chat's coordinator isn't bothered)
 		msg := fmt.Sprintf("[Switchboard] Switchboard stopped following the request #%d of your agent %s (%s): %s. %s", pr.Number, e.agentLabel(t.ID), pr.Repo, why, pr.URL)
 		if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: msg}); err == nil {
 			e.wake(t.ParentID)
