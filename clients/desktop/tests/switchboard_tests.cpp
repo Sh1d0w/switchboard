@@ -952,6 +952,15 @@ private slots:
         QCOMPARE(before.value("name").toString(), QString("demo"));
         QCOMPARE(before.value("repos").toList().size(), 1);
         QCOMPARE(before.value("env").toMap().value("A").toString(), QString("1"));
+        // the models change while it's open (one added before): the choice stays, and isn't a change
+        h.backend.m_project.insert("default_model", "pv/a");
+        QMetaObject::invokeMethod(pd, "close");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        h.backend.m_models = {QVariantMap{{"id", "pv/z"}, {"name", "z"}, {"caps", QVariantMap{}}}, QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        emit h.backend.modelsChanged();
+        QTest::qWait(20);
+        QCOMPARE(body().value("default_model").toString(), QString("pv/a"));
+        QVERIFY(!pd->property("dirty").toBool());
         // an edit on Permissions, then another section: it stays, and only Permissions is marked
         pd->setProperty("section", "permissions");
         pd->setProperty("permission", "ask");
@@ -3170,6 +3179,7 @@ Rectangle {
         Schedule schedule;
         HostSetup hostSetup;
         Backend backend(server);
+        backend.m_projectId = "-"; // (none open: refresh() would open the last one, which POSTs for its main chat)
         backend.refresh();
         backend.loadMachines();
         backend.loadConnections();
@@ -3235,7 +3245,8 @@ Rectangle {
         Schedule schedule;
         HostSetup hostSetup;
         Backend backend(server);
-        backend.refresh(); // (GETs only: projects, models, machines, connections, tools, automations)
+        backend.m_projectId = "-"; // (none open: refresh() would open the last one, which POSTs for its main chat)
+        backend.refresh(); // GETs: projects, models, machines, connections, tools, automations (and the event stream)
         QTest::qWait(2500);
         const QString want = qEnvironmentVariable("SB_SHOT_PROJECT");
         QString pid;
@@ -3271,20 +3282,14 @@ Rectangle {
         QObject *pd = root->findChild<QObject *>("pd");
         QVERIFY(pd);
         const int wait = qEnvironmentVariableIntValue("SB_SHOT_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_WAIT") : 1200;
-        // every section the dialog lists (its `sections`, each with a key), else the one scroll
+        // every section the dialog lists (its `sections`, each with a key)
         auto shoot = [&](const QString &prefix) {
             QTest::qWait(wait);
             QStringList keys;
             for (const QVariant &s : pd->property("sections").toList())
                 if (s.toMap().value("visible", true).toBool() && s.toMap().contains("key"))
                     keys << s.toMap().value("key").toString();
-            if (keys.isEmpty()) {
-                view.grabWindow().save(dir + "/" + prefix + ".png");
-                QMetaObject::invokeMethod(pd, "scrollToEnd");
-                QTest::qWait(400);
-                view.grabWindow().save(dir + "/" + prefix + "-end.png");
-                return;
-            }
+            QVERIFY(!keys.isEmpty());
             for (int i = 0; i < keys.size(); ++i) {
                 pd->setProperty("section", keys[i]);
                 QTest::qWait(500);
