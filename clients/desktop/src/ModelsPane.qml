@@ -242,7 +242,7 @@ ColumnLayout {
             spacing: 0
             SettingRow {
                 title: qsTr("Second opinions")
-                description: qsTr("A model helpers and plain chats consult on their plan, when stuck, or when you ask. Projects can choose their own or turn it off.")
+                description: qsTr("A model agents and plain chats consult on their plan, when stuck, or when you ask. Projects can choose their own or turn it off.")
                 hint: qsTr("The coordinator never consults it: it only delegates. Each consultation shows in the chat as a card and counts in Usage under its model. Pick a stronger model than the ones doing the work.")
                 controlWidth: 300
                 Select {

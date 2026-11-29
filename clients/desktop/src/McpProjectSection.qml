@@ -306,7 +306,7 @@ SettingsSection {
         Layout.fillWidth: true
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
-        text: qsTr("Every chat, helper and automation in this project acts with these sign-ins. Switches apply at once.")
+        text: qsTr("Every chat, agent and automation in this project acts with these sign-ins. Switches apply at once.")
         color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
     }
     ErrorBanner { text: sec.err; onDismissed: sec.err = "" }

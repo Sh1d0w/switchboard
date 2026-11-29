@@ -57,6 +57,13 @@ QtObject {
     function isImage(mime) {
         return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
     }
+    // An agent's role as shown. Chats started without a role are "agent" ("helper" in older
+    // data); their card and header then say just "Agent", not "Agent · agent".
+    function roleName(role) { return role === "helper" ? "agent" : (role || "") }
+    function agentLabel(role) {
+        const r = roleName(role)
+        return r === "" || r === "agent" ? qsTr("Agent") : qsTr("Agent · %1").arg(r)
+    }
     // Icons (names from src/icons) for what a tool call does and for an artifact's kind.
     function toolIcon(kind) {
         return ({ execute: "square-terminal", edit: "pencil", read: "file-text", search: "search", fetch: "globe", delete: "trash-2" })[kind] || "wrench"

@@ -9,7 +9,7 @@ Sheet {
     id: om
     parent: Overlay.overlay
     title: qsTr("Choose OpenRouter models")
-    subtitle: qsTr("The ones you tick appear in model pickers, and agents can give them to helpers. Prices are OpenRouter's, per million tokens.")
+    subtitle: qsTr("The ones you tick appear in model pickers, and chats can give them to the agents they start. Prices are OpenRouter's, per million tokens.")
     width: Math.min(760, (parent ? parent.width : 900) - 60)
     fixedHeight: 720
 

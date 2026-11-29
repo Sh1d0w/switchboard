@@ -39,7 +39,7 @@ Item {
     }
     readonly property int openCount: shown.filter(pr => pr.state === "open").length
     readonly property int mergedCount: shown.filter(pr => pr.state === "merged").length
-    function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("A helper") }
+    function who(id) { return (backend.threads, backend.chatTitle(id)) || qsTr("An agent") }
     // a chat the app knows (one gone with its project can't be opened)
     function known(id) { return (backend.threads, backend.chatTitle(id) !== "") }
 
@@ -178,7 +178,7 @@ Item {
                                             objectName: "pullOpenChat"
                                             visible: pp.known(rowItem.modelData.thread_id)
                                             icon: "message-square"
-                                            tip: qsTr("Open the helper's chat") // (static: a tooltip may render rich text)
+                                            tip: qsTr("Open the agent's chat") // (static: a tooltip may render rich text)
                                             onClicked: backend.selectThread(rowItem.modelData.thread_id)
                                         }
                                         PrStatusChips {
@@ -208,8 +208,8 @@ Item {
                 width: Math.min(parent.width - 48, 380)
                 icon: "git-pull-request"
                 title: pp.all.length > 0 ? qsTr("None from this chat yet") : qsTr("No pull requests yet")
-                text: pp.all.length > 0 ? qsTr("This chat's helpers haven't opened a request. Others in the project have.")
-                                        : qsTr("Helpers open a draft when their work is ready, and Switchboard follows it until it's merged.")
+                text: pp.all.length > 0 ? qsTr("This chat's agents haven't opened a request. Others in the project have.")
+                                        : qsTr("Agents open a draft when their work is ready, and Switchboard follows it until it's merged.")
                 actionText: pp.all.length > 0 ? (pp.all.length === 1 ? qsTr("Show the project's request") : qsTr("Show the project's %1 requests").arg(pp.all.length)) : ""
                 actionIcon: "git-pull-request"
                 onAction: pp.scope = "project"

@@ -55,7 +55,7 @@ Flow {
         text: qsTr("Conflicts")
         tint: Ui.bad
         ink: ps.ink(tint, false)
-        tip: qsTr("The branch conflicts with %1: the helper is asked to merge it in.").arg(ps.pr.base || qsTr("its target"))
+        tip: qsTr("The branch conflicts with %1: the agent is asked to merge it in.").arg(ps.pr.base || qsTr("its target"))
     }
     Chip {
         objectName: "prChanges"

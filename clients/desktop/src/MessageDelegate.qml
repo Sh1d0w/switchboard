@@ -582,7 +582,7 @@ Item {
                             width: parent.width
                             textFormat: Text.PlainText
                             // the model it runs on, and its price per million tokens in/out ("$4/$20/M")
-                            text: qsTr("Helper · %1").arg(msg.meta.role || "") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : "")
+                            text: Ui.agentLabel(msg.meta.role || "") + (msg.meta.model ? "  ·  " + backend.modelLabel(msg.meta.model) : "")
                                   + (msg.meta.price ? "  ·  " + String(msg.meta.price).replace(" per M tokens", "/M") : "")
                             color: Ui.muted
                             font.pixelSize: Ui.fontSmall
@@ -594,7 +594,7 @@ Item {
                         text: qsTr("%1 allowed").arg(msg.meta.grant || "")
                         icon: "git-branch"
                         tint: Ui.warn
-                        tip: qsTr("Your message allowed this, so it happens without asking (on this helper's own branch only)")
+                        tip: qsTr("Your message allowed this, so it happens without asking (on this agent's own branch only)")
                         Layout.alignment: Qt.AlignTop
                         Layout.topMargin: 4
                     }
@@ -1353,7 +1353,7 @@ Item {
                             anchors.baseline: gTitle.baseline
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
-                            text: qsTr("by %1").arg((backend.threads, backend.chatTitle(gitCard.from)) || qsTr("a helper"))
+                            text: qsTr("by %1").arg((backend.threads, backend.chatTitle(gitCard.from)) || qsTr("an agent"))
                             color: byHover.hovered ? Ui.link : Ui.muted
                             font.pixelSize: Ui.fontSmall + 1
                             HoverHandler { id: byHover; cursorShape: Qt.PointingHandCursor }
