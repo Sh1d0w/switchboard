@@ -20,7 +20,7 @@ func TestWorkingContext(t *testing.T) {
 	agent := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID, ModelID: pv.ID + "/big"}
 	_ = e.st.CreateThread(agent)
 	for _, c := range []struct {
-		th                        *store.Thread
+		th                      *store.Thread
 		context, compactsAtMost int
 	}{{agent, 1_000_000, 850_000}, {lead, 64_000, 54_400}} {
 		files, err := e.agentFiles(p, c.th)

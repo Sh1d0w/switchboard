@@ -296,7 +296,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	// what changes as the project goes (skills, connected tools, memory, open todos) comes
 	// last: a change there leaves the rest of the prompt, and its cache, as it was
 	out = strings.TrimRight(out, "\n") + "\n\n" + strings.TrimSpace(r.Replace(prompt("context"))) + "\n"
-	if e.isTidy(t) {                                                // a memory tidy's role (memtidy.go)
+	if e.isTidy(t) { // a memory tidy's role (memtidy.go)
 		out += "\n" + tidyInstructions()
 	}
 	return out
