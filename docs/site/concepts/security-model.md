@@ -235,17 +235,19 @@ plane, and everything exchanged is validated on both sides.
   the only way to MCP servers, and their calls are checked and logged.
 - **A connected tool's arguments leave the machine, even for a "read" tool.** A search query
   or an issue key an agent sends to Jira is data going out, to that server, with your
-  sign-in, and that's true for **Allowlist** projects too (attaching a server is its
-  allowance). Writes ask by default, but reads don't: a prompt-injected agent could put
-  something from your code into a search. Allow only the tools a project needs, and keep
-  servers off projects that don't.
+  sign-in, and that's true for **Allowlist** projects too (a server being on for a project is
+  its allowance, a server on everywhere included). Writes ask by default, but reads don't: a prompt-injected agent could put
+  something from your code into a search. Allow only the tools a project needs, keep servers
+  off projects that don't, and switch **Everywhere** on only for a server every project
+  should reach.
 - **An automation that may use 'Ask' tools without asking runs them unattended.** If a run
   reads something hostile (an issue's text, a web page), it could be steered into a write you
   would have declined. **Off** tools stay off, Ask-mode projects still ask, the switch holds
   only while a run is going, and each such call is logged as *automation*, but nobody looks
   before it runs. Turn it on only for automations whose instructions and inputs you trust.
-- **Connected accounts are open to your tailnet.** Anyone who can reach the server can attach
-  your Jira account to a project, set its tools to Allow and approve calls. They can't read
+- **Connected accounts are open to your tailnet.** Anyone who can reach the server can switch
+  your Jira account on for a project, or for every project, set its tools to Allow and approve
+  calls. They can't read
   the tokens. See [Open-by-design decisions](./access-decisions.md).
 - **Start hooks run in `/work`.** A hook that runs tools there reads config an agent could
   have left. Keep hooks to what they need.

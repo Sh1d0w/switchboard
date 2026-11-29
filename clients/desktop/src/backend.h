@@ -191,6 +191,8 @@ public:
     Q_INVOKABLE void approveAlways(const QString &inboxId);
     // Opens Settings on a tab (an inbox item's "Sign in" opens Connections).
     Q_INVOKABLE void openSettings(int tab) { emit settingsRequested(tab); }
+    // a project's settings, on one section (a project's own connected tools: "network")
+    Q_INVOKABLE void openProjectSettings(const QString &projectId, const QString &section) { emit projectSettingsRequested(projectId, section); }
     Q_INVOKABLE void reloadProject() { loadProject(); }
     Q_INVOKABLE void selectProject(const QString &id);
     Q_INVOKABLE void selectThread(const QString &id);
@@ -316,6 +318,7 @@ signals:
     void openRouterStepChanged();
     void mcpServersChanged();
     void settingsRequested(int tab);
+    void projectSettingsRequested(const QString &projectId, const QString &section);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
     void projectMcpChanged(const QString &projectId);

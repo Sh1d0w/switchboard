@@ -112,8 +112,8 @@ through the egress proxy:
 
 | Policy | Connected tools |
 |---|---|
-| **Full internet** | The servers attached to the project. |
-| **Allowlist** | The servers attached to the project, even when their host isn't in the list: **attaching a server is the allowance**. |
+| **Full internet** | The servers on for the project: its own, those it switched on, and those on everywhere it didn't switch off. |
+| **Allowlist** | The same servers, even when their host isn't in the list: **a server being on for the project is the allowance**. |
 | **No network** | None. Agents aren't offered the tools, and a call fails as unavailable. The project's Connected tools section says "Turned off: this project has no network access." |
 
 So you can see everything a project reaches, the Network section lists each attached

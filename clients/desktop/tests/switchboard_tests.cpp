@@ -1404,6 +1404,25 @@ private slots:
             pd->setProperty("section", QString(key));
             h.shot(QString("pstate-%1").arg(key));
         }
+        // its connected tools: on everywhere, its own, off everywhere (the end of Network & tools)
+        if (QObject *mcp = pd->findChild<QObject *>("mcpSection")) {
+            mcp->setProperty("servers", QVariantList{
+                QVariantMap{{"id", "ms_g"}, {"name", "Google"}, {"host", "mcp.google.example"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", true},
+                            {"project_id", ""}, {"enabled", true}, {"choice", ""}, {"allowed", 6}, {"asked", 6}, {"off", 0}},
+                QVariantMap{{"id", "ms_s"}, {"name", "Sentry"}, {"host", "mcp.sentry.dev"}, {"auth", "oauth"}, {"status", "connected"}, {"project_id", "pj"},
+                            {"enabled", true}, {"choice", ""}, {"allowed", 5}, {"asked", 2}, {"off", 1}},
+                QVariantMap{{"id", "ms_j"}, {"name", "Client Jira"}, {"host", "client.atlassian.example"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"project_id", "pj"},
+                            {"enabled", true}, {"choice", ""}, {"allowed", 14}, {"asked", 7}, {"off", 2}},
+                QVariantMap{{"id", "ms_l"}, {"name", "Linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", false},
+                            {"project_id", ""}, {"enabled", false}, {"choice", ""}}});
+            mcp->setProperty("context", QVariantMap{{"servers", 3}, {"tools", 35}, {"chars", 1210}});
+            pd->setProperty("section", "network");
+            if (QObject *page = pd->findChild<QObject *>("networkPage")) {
+                QTest::qWait(500);
+                QMetaObject::invokeMethod(page, "scrollToEnd");
+            }
+            h.shot("pstate-network-tools");
+        }
         // unsaved changes in two sections, and an error from the server
         pd->setProperty("network", "open");
         pd->setProperty("permission", "auto");
@@ -2147,27 +2166,53 @@ private slots:
         ChatModel::setMcpNames({});
     }
 
-    // Settings → Connections → Connected tools: one row per server with its state in words
-    // and the actions that fit it.
+    // Settings → Connections → Connected tools: one row per global server with its state in
+    // words, the actions that fit it and its switch for every project; what the servers on
+    // everywhere cost every agent's instructions; each project's own servers, read only and
+    // grouped by project, with the way to that project's settings.
     void mcpConnectionsRows() {
-        QmlHarness h(760, 520);
+        QmlHarness h(860, 720);
+        h.backend.m_projects = {QVariantMap{{"id", "pj_1"}, {"name", "Checkout"}}, QVariantMap{{"id", "pj_2"}, {"name", "Mobile app"}},
+                                QVariantMap{{"id", "pj_3"}, {"name", "Docs site"}}, QVariantMap{{"id", "pj_4"}, {"name", "Infra"}}};
         h.backend.m_mcpServers = {
-            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 23}, {"projects", QVariantList{"pj_1", "pj_2"}}, {"status_detail", ""}},
+            QVariantMap{{"id", "ms_g"}, {"name", "Google"}, {"slug", "google"}, {"host", "mcp.google.example"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 12}, {"listed", 12},
+                        {"global_on", true}, {"project_id", ""}, {"projects", QVariantList{"pj_1", "pj_3"}}, {"off_in", QVariantList{"pj_2", "pj_4"}}, {"status_detail", ""}},
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 23}, {"listed", 23},
+                        {"global_on", false}, {"project_id", ""}, {"projects", QVariantList{"pj_1", "pj_2"}}, {"off_in", QVariantList{}}, {"status_detail", ""}},
             QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 18}, {"projects", QVariantList{}}, {"status_detail", "The sign-in expired or was revoked"}},
             QVariantMap{{"id", "ms_3"}, {"name", "Internal wiki"}, {"slug", "internal-wiki"}, {"host", "wiki-mcp.example.com"}, {"auth", "header"}, {"status", "error"}, {"tool_count", 0}, {"projects", QVariantList{}}, {"status_detail", "Timed out after 60 s"}},
+            QVariantMap{{"id", "ms_4"}, {"name", "Sentry"}, {"slug", "sentry"}, {"host", "mcp.sentry.dev"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 9}, {"project_id", "pj_1"}, {"projects", QVariantList{"pj_1"}}},
+            QVariantMap{{"id", "ms_6"}, {"name", "Checkout Jira"}, {"slug", "jira-2"}, {"host", "checkout.atlassian.example"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"tool_count", 27}, {"project_id", "pj_1"}, {"projects", QVariantList{"pj_1"}}},
+            QVariantMap{{"id", "ms_5"}, {"name", "Acme Jira"}, {"slug", "acme-jira"}, {"host", "acme.atlassian.example"}, {"auth", "header"}, {"status", "connected"}, {"tool_count", 31}, {"project_id", "pj_2"}, {"projects", QVariantList{"pj_2"}}},
+            QVariantMap{{"id", "ms_7"}, {"name", "Acme Sentry"}, {"slug", "sentry-2"}, {"host", "acme.sentry.example"}, {"auth", "oauth"}, {"status", "connected"}, {"tool_count", 14}, {"project_id", "pj_2"}, {"projects", QVariantList{"pj_2"}}},
         };
         QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.raised; McpConnections { x: 20; y: 4; width: parent.width - 40 } }"));
         QTest::qWait(50);
         const QString t = h.texts();
-        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Sign in again", "The sign-in expired or was revoked",
-                                 "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Replace key", "Add a tool server", "mcp.linear.app"})
-            QVERIFY2(t.contains(want), want);
+        for (const char *want : {"Connected tools", "Connected", "Signed in · 23 tools · used by 2 projects", "Signed in · 12 tools · used by 2 projects, switched off in 2 projects",
+                                 "Sign in again", "The sign-in expired or was revoked", "Can't be reached", "Timed out after 60 s", "Disconnect", "Remove", "Replace key",
+                                 "Add a tool server", "mcp.linear.app", "Everywhere", "On everywhere: Google. Every project's agents carry up to 12 tool names",
+                                 "Projects' own tools", "Checkout", "Mobile app", "Sentry", "Acme Jira", "2 servers of its own", "Open its settings", "mcp.sentry.dev · 9 tools"})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-settings");
+        // a project's own isn't a global row: no switch, no Disconnect of its own here
+        QCOMPARE(t.count("Everywhere"), 4);
+        // the link goes to that project's settings, on Network & tools
+        QSignalSpy open(&h.backend, &Backend::projectSettingsRequested);
+        QMetaObject::invokeMethod(&h.backend, "openProjectSettings", Q_ARG(QString, "pj_2"), Q_ARG(QString, "network"));
+        QCOMPARE(open.count(), 1);
+        QCOMPARE(open.first().at(0).toString(), QString("pj_2"));
+        // only projects' own: the global list's empty state says where they are
+        h.backend.m_mcpServers = {h.backend.m_mcpServers[4]};
+        emit h.backend.mcpServersChanged();
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("No tools for every project yet"));
         h.backend.m_mcpServers = {};
         emit h.backend.mcpServersChanged();
         QTest::qWait(20);
         QVERIFY(h.texts().contains("No tools connected yet"));
+        QVERIFY(!h.texts().contains("Projects' own tools"));
     }
 
     // Choose tools: reading and changing things apart, each tool's policy, and the badges.
@@ -2261,7 +2306,7 @@ private slots:
         card->setProperty("pending", false);
         for (const auto &[status, outcome, words] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
                  {"approved", "done", "Approved · done"}, {"approved", "failed", "Approved, but it failed"}, {"declined", "declined", "Declined"},
-                 {"approved", "stale", "Not run: the tool changed since"}}) {
+                 {"approved", "stale", "Not run: the tool or its server changed since"}}) {
             QVariantMap m = card->property("meta").toMap();
             m.insert("outcome", outcome);
             card->setProperty("meta", m);
@@ -2279,35 +2324,88 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
-    // A project's Connected tools: a switch per server, the counts, the line for its
-    // Network section, and what no network means.
+    // A project's Connected tools: the servers on everywhere with a switch each, its own with
+    // Add, Sign in and Remove, the ones off everywhere it may switch on; the counts, what they
+    // cost its agents' instructions, the line for its Network section, and what no network
+    // means.
     void mcpProjectSection() {
-        QmlHarness h(640, 360);
-        h.backend.m_mcpServers = {
-            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"slug", "jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}},
-            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"slug", "linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}},
-        };
+        QmlHarness h(760, 860);
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.raised; McpProjectSection { objectName: \"sec\"; x: 20; y: 16; width: parent.width - 40 } }"));
         QObject *sec = h.find("sec");
         sec->setProperty("projectId", "pj_1");
-        sec->setProperty("attached", QVariantList{QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"host", "mcp.atlassian.com"}, {"enabled", true}, {"allowed", 14}, {"asked", 7}, {"off", 2}}});
+        const QVariantList servers{
+            QVariantMap{{"id", "ms_g"}, {"name", "Google"}, {"host", "mcp.google.example"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", true}, {"project_id", ""},
+                        {"enabled", true}, {"choice", ""}, {"allowed", 6}, {"asked", 6}, {"off", 0}},
+            QVariantMap{{"id", "ms_d"}, {"name", "Docs"}, {"host", "mcp.docs.example"}, {"auth", "none"}, {"status", "connected"}, {"global_on", true}, {"project_id", ""},
+                        {"enabled", false}, {"choice", "off"}, {"allowed", 0}, {"asked", 4}, {"off", 0}},
+            QVariantMap{{"id", "ms_s"}, {"name", "Sentry"}, {"host", "mcp.sentry.dev"}, {"auth", "oauth"}, {"status", "connected"}, {"project_id", "pj_1"},
+                        {"enabled", true}, {"choice", ""}, {"allowed", 5}, {"asked", 2}, {"off", 1}},
+            QVariantMap{{"id", "ms_j"}, {"name", "Client Jira"}, {"host", "client.atlassian.example"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"project_id", "pj_1"},
+                        {"enabled", true}, {"choice", ""}, {"allowed", 14}, {"asked", 7}, {"off", 2}},
+            QVariantMap{{"id", "ms_1"}, {"name", "Jira"}, {"host", "mcp.atlassian.com"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", false}, {"project_id", ""},
+                        {"enabled", true}, {"choice", "on"}, {"allowed", 14}, {"asked", 7}, {"off", 2}},
+            QVariantMap{{"id", "ms_2"}, {"name", "Linear"}, {"host", "mcp.linear.app"}, {"auth", "oauth"}, {"status", "needs_auth"}, {"global_on", false}, {"project_id", ""},
+                        {"enabled", false}, {"choice", ""}},
+            QVariantMap{{"id", "ms_n"}, {"name", "Notion"}, {"host", "mcp.notion.example"}, {"auth", "oauth"}, {"status", "connected"}, {"global_on", false}, {"project_id", ""},
+                        {"enabled", false}, {"choice", "off"}},
+            QVariantMap{{"id", "ms_w"}, {"name", "Wiki"}, {"host", "wiki.example"}, {"auth", "header"}, {"status", "needs_auth"}, {"project_id", "pj_1"},
+                        {"enabled", true}, {"choice", ""}, {"allowed", 0}, {"asked", 3}, {"off", 0}},
+        };
+        sec->setProperty("servers", servers);
+        sec->setProperty("context", QVariantMap{{"servers", 4}, {"tools", 41}, {"chars", 1480}});
         QTest::qWait(50);
         QString t = h.texts();
-        for (const char *want : {"Connected tools", "Jira", "Connected", "14 allowed · 7 ask · 2 off", "Choose tools", "Linear", "Sign in again",
+        for (const char *want : {"Connected tools", "Everywhere", "Google", "6 allowed · 6 ask · 0 off", "Docs", "Switched off for this project",
+                                 "This project's own", "Sentry", "Client Jira", "Sign in again", "Remove", "Add a tool server",
+                                 "Off everywhere", "Switched off in Settings. Switch one on for this project only.", "Jira", "14 allowed · 7 ask · 2 off", "Linear", "mcp.linear.app",
+                                 "Choose tools", "41 tools in agents' instructions from 4 servers · about 370 tokens",
+                                 "Switched off here, even if on everywhere", "Wiki", "Key refused", "Replace key",
                                  "Every chat, helper and automation in this project acts with these sign-ins."})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         const QVariantList reach = sec->property("reach").toList();
-        QCOMPARE(reach.size(), 1);
-        QCOMPARE(reach.first().toMap().value("host").toString(), QString("mcp.atlassian.com"));
+        QCOMPARE(reach.size(), 5);
+        QCOMPARE(reach.first().toMap().value("host").toString(), QString("mcp.google.example"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         h.shot("connected-tools-project");
         sec->setProperty("network", "none");
         QTest::qWait(20);
         QVERIFY(h.texts().contains("Turned off: this project has no network access."));
-        h.backend.m_mcpServers = {};
-        emit h.backend.mcpServersChanged();
+        QVERIFY(!h.texts().contains("tools in agents' instructions"));
+        // nothing yet: its own group says how to add one, and where the global ones are
         sec->setProperty("network", "open");
+        sec->setProperty("servers", QVariantList{});
+        sec->setProperty("context", QVariantMap{{"servers", 0}, {"tools", 0}, {"chars", 0}});
         QTest::qWait(20);
-        QVERIFY(h.texts().contains("None connected yet. Add one in Settings → Connections."));
+        t = h.texts();
+        for (const char *want : {"No tool servers of its own", "Add a tool server for this project", "Tools for every project are added in Settings → Connections.",
+                                 "No connected tools are on for this project: nothing is added to its agents' instructions."})
+            QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
+        QVERIFY(!t.contains("Off everywhere") && !t.contains("Every chat, helper"));
+        h.shot("connected-tools-project-empty");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Add a tool server, from a project or from Settings: what it sends for where it's used.
+    void mcpConnectScope() {
+        QmlHarness h(760, 760);
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls\nRectangle { color: Ui.bg; McpConnect { objectName: \"add\" } }"));
+        QObject *dlg = h.find("add");
+        QMetaObject::invokeMethod(dlg, "openNew", Q_ARG(QVariant, "pj_1"));
+        QTest::qWait(400);
+        QString t = h.texts();
+        QVERIFY2(t.contains("Add a tool server for this project") && t.contains("This project's own") && t.contains("removed with the project"), qPrintable(t));
+        h.shot("connected-tools-add-project");
+        QCOMPARE(dlg->property("projectId").toString(), QString("pj_1"));
+        dlg->setProperty("visible", false);
+        QMetaObject::invokeMethod(dlg, "openNew", Q_ARG(QVariant, QVariant()));
+        QTest::qWait(50);
+        t = h.texts();
+        QVERIFY2(t.contains("On for every project") && t.contains("a project can switch it off for itself"), qPrintable(t));
+        QCOMPARE(dlg->property("projectId").toString(), QString());
+        QVERIFY(dlg->property("everywhere").toBool());
+        dlg->setProperty("everywhere", false);
+        QTest::qWait(20);
+        QVERIFY(h.texts().contains("Only the projects that switch it on in their settings get it."));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 

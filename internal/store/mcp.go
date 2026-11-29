@@ -9,8 +9,11 @@ import (
 
 // ---------- connected tools (remote MCP servers) ----------
 
-// The control plane is the MCP client: servers are global (one sign-in each), attached to
-// projects, with a policy per tool. The client registration and the credential (OAuth
+// The control plane is the MCP client. A server is global (project_id '': every project may
+// use it; global_on is its switch for all of them) or one project's own (project_id: that
+// project only). mcp_project_servers holds a project's own choice for a global server (1 on,
+// 0 off; no row: the global switch decides) and a project-only server's switch. Policies are
+// per project and tool. The client registration and the credential (OAuth
 // tokens, or a header's value) are sealed like every other secret and never leave the
 // control plane. mcp_calls is the audit log; its rows follow their chat's retention.
 
@@ -51,7 +54,9 @@ type McpServer struct {
 	Account      string          `json:"account"`
 	Era          string          `json:"era"` // modern | legacy | ""
 	Issuer       string          `json:"issuer"`
-	Scope        string          `json:"scope"`
+	Scope        string          `json:"scope"`      // (the OAuth scopes it was granted)
+	ProjectID    string          `json:"project_id"` // "" global; else the one project it belongs to
+	GlobalOn     bool            `json:"global_on"`  // global: on for every project without its own choice
 	Client       string          `json:"-"`
 	Credential   string          `json:"-"`
 	Tools        json.RawMessage `json:"-"`
@@ -62,13 +67,15 @@ type McpServer struct {
 	Updated      int64           `json:"updated"`
 }
 
-const mcpServerCols = `id,name,slug,url,preset,auth,status,status_detail,account,era,issuer,scope,client,credential,tools,tools_fetched,last_refresh,timeout_s,created,updated`
+const mcpServerCols = `id,name,slug,url,preset,auth,status,status_detail,account,era,issuer,scope,client,credential,tools,tools_fetched,last_refresh,timeout_s,created,updated,project_id,global_on`
 
 func (s *Store) scanMcpServer(sc interface{ Scan(...any) error }) (*McpServer, error) {
 	var x McpServer
 	var tools string
+	var on int
 	err := sc.Scan(&x.ID, &x.Name, &x.Slug, &x.URL, &x.Preset, &x.Auth, &x.Status, &x.StatusDetail, &x.Account, &x.Era, &x.Issuer, &x.Scope,
-		&x.Client, &x.Credential, &tools, &x.ToolsFetched, &x.LastRefresh, &x.TimeoutS, &x.Created, &x.Updated)
+		&x.Client, &x.Credential, &tools, &x.ToolsFetched, &x.LastRefresh, &x.TimeoutS, &x.Created, &x.Updated, &x.ProjectID, &on)
+	x.GlobalOn = on == 1
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -102,14 +109,50 @@ func (s *Store) CreateMcpServer(x *McpServer) error {
 	if x.TimeoutS == 0 {
 		x.TimeoutS = 60
 	}
-	_, err := s.db.Exec(`INSERT INTO mcp_servers(`+mcpServerCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if x.ProjectID != "" {
+		x.GlobalOn = false // (a project's own server has its switch in mcp_project_servers)
+	}
+	// (a project's own: only while the project exists, so one deleted meanwhile leaves none behind)
+	res, err := s.db.Exec(`INSERT INTO mcp_servers(`+mcpServerCols+`) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+		WHERE ?21 = '' OR EXISTS (SELECT 1 FROM projects WHERE id=?21)`,
 		x.ID, x.Name, x.Slug, x.URL, x.Preset, x.Auth, x.Status, x.StatusDetail, x.Account, x.Era, x.Issuer, x.Scope,
 		s.seal("mcp_servers.client", x.Client), s.seal("mcp_servers.credential", x.Credential), string(x.Tools),
-		x.ToolsFetched, x.LastRefresh, x.TimeoutS, x.Created, x.Updated)
+		x.ToolsFetched, x.LastRefresh, x.TimeoutS, x.Created, x.Updated, x.ProjectID, b2i(x.GlobalOn))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrConflict
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound // its project is gone
+	}
+	return nil
+}
+
+// McpServerRef is where a server is used, without its secrets or tools (cheap to read for
+// every tool call).
+type McpServerRef = McpServer
+
+// McpServerRefs lists every server's id, project and global switch, oldest first; nothing
+// else is read (no unsealing).
+func (s *Store) McpServerRefs() ([]McpServerRef, error) {
+	rows, err := s.db.Query(`SELECT id, project_id, global_on FROM mcp_servers ORDER BY created`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []McpServerRef{}
+	for rows.Next() {
+		var x McpServerRef
+		var on int
+		if err := rows.Scan(&x.ID, &x.ProjectID, &on); err != nil {
+			return nil, err
+		}
+		x.GlobalOn = on == 1
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) McpServer(id string) (*McpServer, error) {
@@ -139,7 +182,8 @@ func (s *Store) McpServers() ([]McpServer, error) {
 }
 
 // UpdateMcpServer changes a server in one step: f sees the current row (read under the
-// store's lock) and changes it; everything but the id and creation time is written back.
+// store's lock) and changes it; everything but the id, creation time and where it's
+// available (project_id, global_on: SetMcpGlobalOn) is written back.
 // Concurrent changes (a token refresh beside a rename) can't undo each other.
 func (s *Store) UpdateMcpServer(id string, f func(*McpServer) error) (*McpServer, error) {
 	s.mu.Lock()
@@ -164,6 +208,21 @@ func (s *Store) UpdateMcpServer(id string, f func(*McpServer) error) (*McpServer
 		return nil, ErrConflict
 	}
 	return x, err
+}
+
+// SetMcpGlobalOn switches a global server on or off for every project without a choice of
+// its own (ErrNotFound for a project's own server: it has no global switch).
+func (s *Store) SetMcpGlobalOn(id string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE mcp_servers SET global_on=?, updated=? WHERE id=? AND project_id=''`, b2i(on), now(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // DeleteMcpServer removes a server with its attachments and tool policies (its call log
@@ -191,7 +250,8 @@ func (s *Store) DeleteMcpServer(id string) error {
 	return tx.Commit()
 }
 
-// McpAttachment is a server attached to a project.
+// McpAttachment is a project's own choice for a server: on or off for a global server
+// (without one, the server's global switch decides), the switch of a project's own server.
 type McpAttachment struct {
 	ProjectID string `json:"project_id"`
 	ServerID  string `json:"server_id"`
@@ -199,7 +259,7 @@ type McpAttachment struct {
 	Created   int64  `json:"created"`
 }
 
-// AttachMcp attaches a server to a project, or changes whether it's enabled.
+// AttachMcp records a project's choice for a server (on or off).
 func (s *Store) AttachMcp(projectID, serverID string, enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -208,7 +268,16 @@ func (s *Store) AttachMcp(projectID, serverID string, enabled bool) error {
 	return err
 }
 
-// DetachMcp detaches a server from a project, with the project's policies for its tools.
+// ClearMcpChoice forgets a project's on/off choice for a server, keeping its tool policies
+// (the server follows its global switch again).
+func (s *Store) ClearMcpChoice(projectID, serverID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM mcp_project_servers WHERE project_id=? AND server_id=?`, projectID, serverID)
+	return err
+}
+
+// DetachMcp forgets a project's choice for a server, with its policies for the server's tools.
 func (s *Store) DetachMcp(projectID, serverID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -226,7 +295,7 @@ func (s *Store) DetachMcp(projectID, serverID string) error {
 	return tx.Commit()
 }
 
-// McpAttachments lists a project's attached servers ("" for every project's).
+// McpAttachments lists a project's choices ("" for every project's).
 func (s *Store) McpAttachments(projectID string) ([]McpAttachment, error) {
 	q, args := `SELECT project_id,server_id,enabled,created FROM mcp_project_servers ORDER BY created`, []any{}
 	if projectID != "" {
@@ -250,7 +319,7 @@ func (s *Store) McpAttachments(projectID string) ([]McpAttachment, error) {
 	return out, rows.Err()
 }
 
-// McpAttachment reads one attachment (ErrNotFound when the server isn't attached).
+// McpAttachment reads one choice (ErrNotFound when the project made none).
 func (s *Store) McpAttachment(projectID, serverID string) (*McpAttachment, error) {
 	var a McpAttachment
 	var en int
@@ -304,6 +373,28 @@ func (s *Store) SetMcpPolicies(projectID, serverID string, ps map[string]McpPoli
 		if _, err := tx.Exec(`INSERT INTO mcp_tool_policy(project_id,server_id,tool,policy,def_hash) VALUES(?,?,?,?,?)
 			ON CONFLICT(project_id,server_id,tool) DO UPDATE SET policy=excluded.policy, def_hash=excluded.def_hash`,
 			projectID, serverID, tool, p.Policy, p.DefHash); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// AddMcpPolicies records starting choices for a server's tools in a project: a choice made
+// already is kept.
+func (s *Store) AddMcpPolicies(projectID, serverID string, ps map[string]McpPolicy) error {
+	if len(ps) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for tool, p := range ps {
+		if _, err := tx.Exec(`INSERT INTO mcp_tool_policy(project_id,server_id,tool,policy,def_hash) VALUES(?,?,?,?,?)
+			ON CONFLICT(project_id,server_id,tool) DO NOTHING`, projectID, serverID, tool, p.Policy, p.DefHash); err != nil {
 			return err
 		}
 	}

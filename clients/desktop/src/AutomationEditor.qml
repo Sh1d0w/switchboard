@@ -9,12 +9,13 @@ Item {
     id: ed
     required property var br
     readonly property var d: br.draft || ({})
-    // its project has connected tools switched on (the 'Ask' switch is shown then)
+    // its project's agents get connected tools (the 'Ask' switch is shown then): a server on for
+    // it (its own, switched on there, or on everywhere) and network access
     property bool hasTools: false
     function checkTools() {
         const pid = d.project_id || ""
         if (pid === "") { hasTools = false; return }
-        backend.request("GET", "/projects/" + pid + "/mcp", null, (e, r) => { ed.hasTools = !e && !!r && (r.servers || []).some(s => s.enabled) })
+        backend.request("GET", "/projects/" + pid + "/mcp", null, (e, r) => { ed.hasTools = !e && !!r && r.network !== "none" && (r.servers || []).some(s => s.enabled) })
     }
     onDChanged: if ((d.project_id || "") !== toolsFor) { toolsFor = d.project_id || ""; checkTools() }
     property string toolsFor: ""
