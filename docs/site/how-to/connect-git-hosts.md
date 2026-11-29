@@ -25,8 +25,14 @@ asking only for:
 | Permission | Why |
 |---|---|
 | **Contents** · read & write | Clone the repositories you allow, and push agents' branches when you say so |
-| **Pull requests** · read & write | Open pull requests for finished work |
+| **Pull requests** · read & write | Open pull requests for finished work, and follow them |
+| **Checks** · read | See whether a pull request's checks pass ([Helpers' pull requests](../concepts/pull-requests.md)) |
+| **Commit statuses** · read | The same, for CI that reports statuses |
 | **Metadata** · read | List those repositories |
+
+An app created before Checks and Commit statuses were added lacks them. In that case add both
+(read-only) under your app's **Permissions & events** on GitHub and accept the change. Until
+then, checks show as unknown.
 
 <!-- source: internal/core/connections.go:150-160 -->
 

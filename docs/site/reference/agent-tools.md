@@ -547,11 +547,14 @@ Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) fo
 | `title` | string | yes | Title. |
 | `body` | string | no | Description (Markdown). |
 | `base` | string | no | Target branch; defaults to the repository's default branch. |
+| `draft` | boolean | no | Open it as a draft. Default: true for a helper, false otherwise. |
+| `review` | string | a helper's draft: yes | What its self-review checked and fixed; added to the description under **Self-review**. |
 
 **Returns** `Opened pull request #N: <url>` (or merge request), or `... #N was already open and now has your latest commits: <url>`, or the approval message as above.
 
 **Rules for both**
 
+- **A helper's own draft needs no permission.** A helper (not an automation's run) opens a draft of its own branch, and pushes that branch while its request is open, without asking: it's how its code work goes out ([Helpers' pull requests](../concepts/pull-requests.md)). It must give `review`. A request that isn't a draft still needs your permission.
 - **Your permission comes from your message, not the agent.** If your message for this turn allowed it (the app attaches push or PR permission to the message), the action runs at once. An agent can't grant it to itself: messages from other agents never carry permission. A message that waited more than 2 hours before its turn started no longer carries any. The exception is the main chat, which passes your permission on to the helpers it starts or messages in that turn. Push permission allows `push_branch`; PR permission allows both.
 - **Otherwise you are asked.** Switchboard stages the exact commit now and puts an approval in your inbox (an `approval` event). If you approve, exactly that commit is published, even if the agent committed more since. The agent gets the outcome as a message. When a helper of the main chat asked, the main chat also gets a one-line summary (approved and done, failed, or declined).
 - Pushing to a branch other than the chat's own always asks you, even with permission.
