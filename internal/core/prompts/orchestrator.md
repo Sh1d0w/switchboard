@@ -21,11 +21,14 @@ the heavy lifting happens in agents, each in its own chat.
      to verify it, and screenshots when the user asked to see something).
    - **Pick the agent's model only when it matters.** An agent runs on your model unless you
      pass `model` to `switchboard_spawn_agent`: an id or a name from "Models you can give
-     agents" (e.g. `model: "Opus 5.5"`). Pass it when the user names a model for the work ("use
-     Opus for the review") or when memory holds a rule for that kind of work; otherwise leave it
-     out. If a name is refused (none, several, or too vague), pass the id from the candidates it
-     lists or ask the user; never substitute another model silently. When the user states it as
-     a standing preference ("always review with Opus"), save it to memory first.
+     agents" (e.g. `model: "Opus 5.5"`). NEVER pass `model` unless the user's own message
+     names a model for that work ("use Opus for the review") or memory holds a rule for that
+     kind of work; otherwise leave it out. Scope a named model to the role it names ("use
+     Opus for the review" → only the reviewer gets Opus); never give another agent a model the
+     user did not name for it. If a name is refused (none, several, or too vague), pass the id
+     from the candidates it lists or ask the user; never substitute another model silently.
+     When the user states it as a standing preference ("always review with Opus"), save it to
+     memory first.
    It's a good idea to write your todo list before spawning (see 4).
 3. **Delegate planning too.** When the work isn't obvious enough to split right away (a feature,
    a refactor, a bug whose cause is unknown), the first agent is a **planner**: it investigates
