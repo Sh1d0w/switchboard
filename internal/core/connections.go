@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"switchboard/internal/store"
 )
@@ -66,6 +68,12 @@ type connState struct {
 	tokens  map[string]cachedToken
 	repos   map[string]cachedRepos // connection id -> full repository list (picker)
 	insts   map[string]cachedInsts // connection id -> GitHub installations
+	probes  map[string]cachedProbe // connection id -> last token check (personal access tokens)
+}
+
+type cachedProbe struct {
+	err     error
+	fetched time.Time
 }
 
 type pendingSetup struct {
@@ -88,7 +96,7 @@ type cachedToken struct {
 	expires time.Time
 }
 
-var conns = &connState{pending: map[string]pendingSetup{}, tokens: map[string]cachedToken{}, repos: map[string]cachedRepos{}, insts: map[string]cachedInsts{}}
+var conns = &connState{pending: map[string]pendingSetup{}, tokens: map[string]cachedToken{}, repos: map[string]cachedRepos{}, insts: map[string]cachedInsts{}, probes: map[string]cachedProbe{}}
 
 // ForgetConnection drops cached tokens and lists (after a disconnect or a change on GitHub).
 func (e *Engine) ForgetConnection(id string) {
@@ -96,9 +104,11 @@ func (e *Engine) ForgetConnection(id string) {
 	defer conns.mu.Unlock()
 	delete(conns.repos, id)
 	delete(conns.insts, id)
+	delete(conns.probes, id)
 	if id == "" { // GitHub told us installations changed: forget all GitHub state
 		conns.repos = map[string]cachedRepos{}
 		conns.insts = map[string]cachedInsts{}
+		conns.probes = map[string]cachedProbe{}
 		conns.tokens = map[string]cachedToken{}
 		return
 	}
@@ -162,15 +172,35 @@ func DefaultConnName(kind string) string {
 	return "GitHub"
 }
 
-// checkConnName validates a connection name: required, short, and unique (ignoring case)
-// among the other connections' shown names. except is the connection being renamed.
+// nameTakenError is returned when another connection already has the name. It matches
+// store.ErrConflict (HTTP 409), so clients can tell "taken" from "invalid" (400).
+type nameTakenError struct{ shown string }
+
+func (e *nameTakenError) Error() string {
+	return fmt.Sprintf("a connection named %q already exists", e.shown)
+}
+func (e *nameTakenError) Is(target error) bool { return target == store.ErrConflict }
+
+const maxConnName = 60
+
+// checkConnName validates a connection name: required, short, no control characters, and
+// unique (ignoring case) among the other connections' shown names. except is the connection
+// being renamed. Inner runs of whitespace collapse to one space.
 func (e *Engine) checkConnName(name, except string) (string, error) {
-	name = strings.TrimSpace(name)
+	for _, r := range name {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r' || r == '\u2028' || r == '\u2029':
+			return "", errors.New("the connection name must be on one line")
+		case unicode.IsControl(r) || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069'): // incl. bidi overrides
+			return "", errors.New("the connection name contains control characters")
+		}
+	}
+	name = strings.Join(strings.Fields(name), " ")
 	if name == "" {
 		return "", errors.New("give the connection a name")
 	}
-	if len([]rune(name)) > 60 {
-		return "", errors.New("the connection name is too long (at most 60 characters)")
+	if len([]rune(name)) > maxConnName {
+		return "", fmt.Errorf("the connection name is too long (at most %d characters)", maxConnName)
 	}
 	list, err := e.st.Connections()
 	if err != nil {
@@ -182,23 +212,49 @@ func (e *Engine) checkConnName(name, except string) (string, error) {
 			shown = DefaultConnName(c.Kind)
 		}
 		if c.ID != except && strings.EqualFold(shown, name) {
-			return "", fmt.Errorf("a connection named %q already exists", shown)
+			return "", &nameTakenError{shown}
 		}
 	}
 	return name, nil
 }
 
-// freeConnName returns base, or base followed by the first free number ("GitHub 2").
-func (e *Engine) freeConnName(base string) string {
-	for i := 1; ; i++ {
+// freeConnName returns base, or base followed by the first free number ("GitHub 2"),
+// shortening base so the result stays within the length limit. Callers hold connNames.
+// It stops on any error other than "taken" (an invalid base, a store failure).
+func (e *Engine) freeConnName(base string) (string, error) {
+	for i := 1; i <= 1000; i++ {
 		n := base
 		if i > 1 {
-			n = fmt.Sprintf("%s %d", base, i)
+			suffix := fmt.Sprintf(" %d", i)
+			r := []rune(strings.Join(strings.Fields(base), " "))
+			if keep := maxConnName - len(suffix); len(r) > keep {
+				r = r[:keep]
+			}
+			n = strings.TrimSpace(string(r)) + suffix
 		}
-		if _, err := e.checkConnName(n, ""); err == nil {
-			return n
+		got, err := e.checkConnName(n, "")
+		if err == nil {
+			return got, nil
+		}
+		var taken *nameTakenError
+		if !errors.As(err, &taken) {
+			return "", err
 		}
 	}
+	return "", errors.New("no free connection name: choose another one")
+}
+
+// CheckConnName reports whether name is acceptable for connection id (empty: a new one).
+func (e *Engine) CheckConnName(name, id string) error {
+	_, err := e.checkConnNameLocked(name, id)
+	return err
+}
+
+// checkConnNameLocked is checkConnName under connNames (for checks before a network call).
+func (e *Engine) checkConnNameLocked(name, except string) (string, error) {
+	connNames.Lock()
+	defer connNames.Unlock()
+	return e.checkConnName(name, except)
 }
 
 // GitHubSetupName checks the name for a new GitHub App connection; an empty one (older
@@ -207,7 +263,7 @@ func (e *Engine) GitHubSetupName(name string) (string, error) {
 	connNames.Lock()
 	defer connNames.Unlock()
 	if strings.TrimSpace(name) == "" {
-		return e.freeConnName("GitHub"), nil
+		return e.freeConnName("GitHub")
 	}
 	return e.checkConnName(name, "")
 }
@@ -348,8 +404,12 @@ func (e *Engine) CompleteGitHubApp(ctx context.Context, code, name string) (*sto
 	if name = strings.TrimSpace(name); name == "" {
 		name = "GitHub"
 	}
-	if _, err := e.checkConnName(name, ""); err != nil {
-		name = e.freeConnName(name) // the app exists on GitHub now: never lose it over a name
+	if checked, err := e.checkConnName(name, ""); err == nil {
+		name = checked
+	} else if name, err = e.freeConnName(name); err != nil { // the app exists on GitHub now: never lose it over a name
+		if name, err = e.freeConnName("GitHub"); err != nil {
+			return nil, "", err
+		}
 	}
 	c := &store.Connection{Kind: "github", Name: name, BaseURL: "https://github.com", Account: r.Owner.Login, Secret: sec}
 	if err := e.st.PutConnection(c); err != nil {
@@ -452,15 +512,20 @@ func (e *Engine) installationToken(ctx context.Context, sec githubSecret, id int
 // ("2026-12-31 00:00:00 UTC"); 0 when absent (a token without expiry) or unreadable.
 func githubTokenExpiry(h string) int64 {
 	h = strings.TrimSpace(h)
+	if h == "" {
+		return 0
+	}
 	for _, layout := range []string{"2006-01-02 15:04:05 MST", "2006-01-02 15:04:05 -0700", time.RFC3339} {
 		if t, err := time.Parse(layout, h); err == nil {
 			return t.Unix()
 		}
 	}
+	log.Printf("github: unreadable token expiry header %q; treating the token as not expiring", h)
 	return 0
 }
 
-// githubUser checks a personal access token: its login and expiry.
+// githubUser checks a personal access token: its login and expiry. A classic token without
+// the repo scope is refused (fine-grained tokens send no scopes header).
 func githubUser(ctx context.Context, token string) (string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", githubAPI+"/user", nil)
 	if err != nil {
@@ -484,18 +549,30 @@ func githubUser(ctx context.Context, token string) (string, int64, error) {
 	if err := json.Unmarshal(b, &u); err != nil || u.Login == "" {
 		return "", 0, errors.New("GitHub sent no account for the token")
 	}
+	if sc, classic := resp.Header["X-Oauth-Scopes"]; classic {
+		ok := false
+		for _, x := range strings.Split(strings.Join(sc, ","), ",") {
+			if strings.TrimSpace(x) == "repo" {
+				ok = true
+			}
+		}
+		if !ok {
+			return "", 0, errors.New("the classic token lacks the repo scope (or use a fine-grained token)")
+		}
+	}
 	return u.Login, githubTokenExpiry(resp.Header.Get("github-authentication-token-expiration")), nil
 }
 
-// ConnectGitHubToken validates a personal access token (fine-grained recommended: Contents
-// and Pull requests and Issues read/write, Checks and Commit statuses read) and stores it as
-// a GitHub connection named name.
+// ConnectGitHubToken validates a personal access token (fine-grained recommended: Contents,
+// Pull requests and Issues read/write, Commit statuses read; classic: the repo scope) and
+// stores it as a GitHub connection named name. Fine-grained tokens can't read check runs
+// (there is no such permission for them), so CI shows "unknown" unless commit statuses fail.
 func (e *Engine) ConnectGitHubToken(ctx context.Context, name, token string) (*store.Connection, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New("paste a GitHub personal access token")
 	}
-	if _, err := func() (string, error) { connNames.Lock(); defer connNames.Unlock(); return e.checkConnName(name, "") }(); err != nil {
+	if _, err := e.checkConnNameLocked(name, ""); err != nil {
 		return nil, err
 	}
 	login, exp, err := githubUser(ctx, token)
@@ -515,8 +592,15 @@ func (e *Engine) ConnectGitHubToken(ctx context.Context, name, token string) (*s
 	return c, e.st.PutConnection(c)
 }
 
-// ConnectGitLab validates a token and stores the connection.
-func (e *Engine) ConnectGitLab(ctx context.Context, baseURL, token string) (*store.Connection, error) {
+// ConnectGitLab validates a token and stores the connection named name (empty: a free
+// default, "GitLab" or "GitLab 2").
+func (e *Engine) ConnectGitLab(ctx context.Context, name, baseURL, token string) (*store.Connection, error) {
+	token = strings.TrimSpace(token)
+	if strings.TrimSpace(name) != "" {
+		if _, err := e.checkConnNameLocked(name, ""); err != nil {
+			return nil, err
+		}
+	}
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" {
 		baseURL = "https://gitlab.com"
@@ -531,8 +615,126 @@ func (e *Engine) ConnectGitLab(ctx context.Context, baseURL, token string) (*sto
 		return nil, fmt.Errorf("GitLab rejected the token: %w", err)
 	}
 	sec, _ := json.Marshal(gitlabSecret{Token: token})
-	c := &store.Connection{Kind: "gitlab", Name: "GitLab", BaseURL: baseURL, Account: u.Username, Secret: sec}
+	connNames.Lock()
+	defer connNames.Unlock()
+	var err error
+	if strings.TrimSpace(name) == "" {
+		name, err = e.freeConnName("GitLab")
+	} else {
+		name, err = e.checkConnName(name, "")
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := &store.Connection{Kind: "gitlab", Name: name, BaseURL: baseURL, Account: u.Username, Secret: sec}
 	return c, e.st.PutConnection(c)
+}
+
+// ReplaceToken swaps the token of a personal-access-token connection (GitHub token or
+// GitLab) for a new one of the same account, e.g. after it expired or was revoked.
+func (e *Engine) ReplaceToken(ctx context.Context, id, token string) (*store.Connection, error) {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil, errors.New("paste the new token")
+	}
+	c, err := e.st.Connection(id)
+	if err != nil {
+		return nil, err
+	}
+	var login string
+	var sec []byte
+	switch c.Kind {
+	case "github":
+		var old githubSecret
+		_ = json.Unmarshal(c.Secret, &old)
+		if !old.isPAT() {
+			return nil, errors.New("this GitHub connection uses a GitHub App, not a token")
+		}
+		var exp int64
+		if login, exp, err = githubUser(ctx, token); err != nil {
+			return nil, fmt.Errorf("GitHub rejected the token: %w", err)
+		}
+		if exp != 0 && exp <= time.Now().Unix() {
+			return nil, errors.New("the token has expired")
+		}
+		sec, _ = json.Marshal(githubSecret{Auth: "pat", Token: token, Expires: exp})
+	case "gitlab":
+		var u struct {
+			Username string `json:"username"`
+		}
+		if err := httpJSON(ctx, "GET", c.BaseURL+"/api/v4/user", map[string]string{"PRIVATE-TOKEN": token}, nil, &u); err != nil {
+			return nil, fmt.Errorf("GitLab rejected the token: %w", err)
+		}
+		login = u.Username
+		sec, _ = json.Marshal(gitlabSecret{Token: token})
+	default:
+		return nil, fmt.Errorf("unknown connection kind %q", c.Kind)
+	}
+	if !strings.EqualFold(login, c.Account) {
+		return nil, fmt.Errorf("the token belongs to %s, but this connection is %s's: add it as a new connection instead", login, c.Account)
+	}
+	connNames.Lock() // serialise with renames, which rewrite the same row
+	defer connNames.Unlock()
+	if c, err = e.st.Connection(id); err != nil {
+		return nil, err
+	}
+	c.Secret = sec
+	if err := e.st.PutConnection(c); err != nil {
+		return nil, err
+	}
+	e.ForgetConnection(id)
+	return c, nil
+}
+
+// NumberDuplicateConnNames gives connections whose shown names collide (rows stored before
+// names were unique, e.g. several "GitLab") a number, once at startup.
+func (e *Engine) NumberDuplicateConnNames() error {
+	connNames.Lock()
+	defer connNames.Unlock()
+	list, err := e.st.Connections()
+	if err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i := range list {
+		c := &list[i]
+		shown := c.Name
+		if shown == "" {
+			shown = DefaultConnName(c.Kind)
+		}
+		if !seen[strings.ToLower(shown)] {
+			seen[strings.ToLower(shown)] = true
+			continue
+		}
+		for n := 2; ; n++ {
+			cand := fmt.Sprintf("%s %d", shown, n)
+			if r := []rune(shown); len(r) > maxConnName-len(fmt.Sprint(n))-1 {
+				cand = string(r[:maxConnName-len(fmt.Sprint(n))-1]) + fmt.Sprintf(" %d", n)
+			}
+			if !seen[strings.ToLower(cand)] && !nameUsed(list, cand) {
+				c.Name = cand
+				seen[strings.ToLower(cand)] = true
+				break
+			}
+		}
+		if err := e.st.PutConnection(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nameUsed(list []store.Connection, name string) bool {
+	for _, c := range list {
+		shown := c.Name
+		if shown == "" {
+			shown = DefaultConnName(c.Kind)
+		}
+		if strings.EqualFold(shown, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Repos lists the repositories a connection can reach, filtered by q. The full list is
@@ -694,14 +896,32 @@ func connectionServes(c *store.Connection, host string) bool {
 	return false
 }
 
-func (e *Engine) connectionForHost(host string) *store.Connection {
-	list, _ := e.st.Connections()
+// connectionForHost is the fallback for a repository whose connection is gone: the only
+// connection serving host. With several (say two GitHub accounts) it can't guess.
+func (e *Engine) connectionForHost(host string) (*store.Connection, error) {
+	list, err := e.st.Connections()
+	if err != nil {
+		return nil, err
+	}
+	var found []*store.Connection
+	names := []string{}
 	for i := range list {
 		if connectionServes(&list[i], host) {
-			return &list[i]
+			found = append(found, &list[i])
+			n := list[i].Name
+			if n == "" {
+				n = DefaultConnName(list[i].Kind)
+			}
+			names = append(names, fmt.Sprintf("%q", n))
 		}
 	}
-	return nil
+	switch len(found) {
+	case 0:
+		return nil, fmt.Errorf("no Git connection for %s; connect it in Settings → Git", host)
+	case 1:
+		return found[0], nil
+	}
+	return nil, fmt.Errorf("the repository's Git connection no longer exists and several connections serve %s (%s): choose one in the project's settings", host, strings.Join(names, ", "))
 }
 
 // ValidateRepoConns checks, when a project is saved, that each repository's connection
@@ -767,34 +987,78 @@ func (e *Engine) ConnectionViews(ctx context.Context) ([]ConnectionView, error) 
 	}
 	out := []ConnectionView{}
 	for _, c := range list {
-		v := ConnectionView{Connection: c, Ready: true}
-		if v.Name == "" {
-			v.Name = DefaultConnName(c.Kind)
-		}
-		if c.Kind == "github" {
-			var sec githubSecret
-			_ = json.Unmarshal(c.Secret, &sec)
-			if sec.isPAT() {
-				v.Auth, v.Expires, v.Expiry = "pat", sec.Expires, tokenExpiry(sec.Expires, time.Now())
-				v.Detail = "https://github.com/settings/personal-access-tokens"
-				if v.Expiry == "expired" {
-					v.Ready, v.Error = false, "the personal access token has expired: add a new one"
-				}
-				out = append(out, v)
-				continue
-			}
-			v.Auth = "app"
-			ids, err := e.installations(ctx, c.ID, sec)
-			if err != nil {
-				v.Error = err.Error()
-			} else if len(ids) == 0 {
-				v.Error = "the GitHub App is not installed on any repositories yet"
-			}
-			v.Ready = err == nil && len(ids) > 0
-			v.Detail = "https://github.com/apps/" + sec.Slug + "/installations/new"
-			v.Settings = "https://github.com/settings/apps/" + sec.Slug + "/advanced"
-		}
-		out = append(out, v)
+		out = append(out, e.ConnectionView(ctx, c))
 	}
 	return out, nil
+}
+
+// ConnectionView is what clients see of one connection, with whether it works.
+func (e *Engine) ConnectionView(ctx context.Context, c store.Connection) ConnectionView {
+	v := ConnectionView{Connection: c, Ready: true}
+	if v.Name == "" {
+		v.Name = DefaultConnName(c.Kind)
+	}
+	if c.Kind != "github" {
+		return v
+	}
+	var sec githubSecret
+	_ = json.Unmarshal(c.Secret, &sec)
+	if sec.isPAT() {
+		v.Auth, v.Expires, v.Expiry = "pat", sec.Expires, tokenExpiry(sec.Expires, time.Now())
+		v.Detail = "https://github.com/settings/personal-access-tokens"
+		if v.Expiry == "expired" {
+			v.Ready, v.Error = false, "the personal access token has expired: replace it with a new one"
+		} else if err := e.probeToken(ctx, c.ID, sec.Token); err != nil {
+			v.Ready, v.Error = false, err.Error()
+		}
+		return v
+	}
+	v.Auth = "app"
+	ids, err := e.installations(ctx, c.ID, sec)
+	if err != nil {
+		v.Error = err.Error()
+	} else if len(ids) == 0 {
+		v.Error = "the GitHub App is not installed on any repositories yet"
+	}
+	v.Ready = err == nil && len(ids) > 0
+	v.Detail = "https://github.com/apps/" + sec.Slug + "/installations/new"
+	v.Settings = "https://github.com/settings/apps/" + sec.Slug + "/advanced"
+	return v
+}
+
+// probeToken checks (cached for a minute) that GitHub still accepts a personal access
+// token, so a revoked one shows as not ready. Only a rejection counts: a network failure
+// leaves the connection as it was.
+func (e *Engine) probeToken(ctx context.Context, connID, token string) error {
+	conns.mu.Lock()
+	if p, ok := conns.probes[connID]; ok && time.Since(p.fetched) < time.Minute {
+		conns.mu.Unlock()
+		return p.err
+	}
+	conns.mu.Unlock()
+	var res error
+	if _, _, err := githubUser(ctx, token); err != nil {
+		switch st := statusOf(err); {
+		case st == 401:
+			res = errors.New("GitHub rejects the personal access token (revoked or invalid): replace it with a new one")
+		case st == 0 && strings.Contains(err.Error(), "repo scope"):
+			res = err
+		case st == 0 || st >= 500 || st == 429:
+			return nil // couldn't tell: not cached, try again next time
+		default:
+			res = fmt.Errorf("GitHub rejects the personal access token: %v", err)
+		}
+	}
+	conns.mu.Lock()
+	conns.probes[connID] = cachedProbe{res, time.Now()}
+	conns.mu.Unlock()
+	return res
+}
+
+// SetGitHubAPIForTest points GitHub API calls at u (tests in other packages); it returns
+// a function restoring the old address.
+func SetGitHubAPIForTest(u string) func() {
+	old := githubAPI
+	githubAPI = u
+	return func() { githubAPI = old }
 }

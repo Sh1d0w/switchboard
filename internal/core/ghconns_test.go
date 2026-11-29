@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -171,4 +172,132 @@ func TestGitHubTokenExpiryHeader(t *testing.T) {
 			t.Fatalf("%q: %d", h, got)
 		}
 	}
+}
+
+func TestConnNamesS1(t *testing.T) {
+	e := newTestEngine(t)
+	long := strings.Repeat("a", 60)
+	_ = e.st.PutConnection(&store.Connection{Kind: "github", Name: long, BaseURL: "https://github.com", Secret: json.RawMessage(`{}`)})
+	done := make(chan string, 1)
+	go func() { n, _ := e.freeConnName(long); done <- n }()
+	select {
+	case n := <-done:
+		if len([]rune(n)) > 60 || !strings.HasSuffix(n, " 2") {
+			t.Fatalf("got %q", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("freeConnName looped")
+	}
+	if _, err := e.freeConnName("bad\nname"); err == nil {
+		t.Fatal("invalid base must fail, not loop")
+	}
+	// taken -> ErrConflict; invalid -> not
+	if _, err := e.checkConnName(strings.ToUpper(long), ""); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("taken: %v", err)
+	}
+	if _, err := e.checkConnName("a\x07b", ""); err == nil || errors.Is(err, store.ErrConflict) {
+		t.Fatalf("control: %v", err)
+	}
+	if n, err := e.checkConnName("  a   b ", ""); err != nil || n != "a b" {
+		t.Fatalf("normalise: %q %v", n, err)
+	}
+}
+
+func TestCompleteGitHubAppNumbering(t *testing.T) {
+	e := newTestEngine(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":7,"slug":"sb","pem":"x","owner":{"login":"me"}}`))
+	}))
+	defer srv.Close()
+	defer SetGitHubAPIForTest(srv.URL)()
+	ctx := context.Background()
+	_ = e.st.PutConnection(&store.Connection{Kind: "gitlab", Name: "Work", BaseURL: "https://gitlab.com", Secret: json.RawMessage(`{}`)})
+	c, _, err := e.CompleteGitHubApp(ctx, "code", "work")
+	if err != nil || c.Name != "work 2" {
+		t.Fatalf("collision across kinds: %v %+v", err, c)
+	}
+	c, _, err = e.CompleteGitHubApp(ctx, "code", strings.Repeat("z", 60))
+	if err != nil || c.Name != strings.Repeat("z", 60) {
+		t.Fatalf("%v %+v", err, c)
+	}
+	c, _, err = e.CompleteGitHubApp(ctx, "code", strings.Repeat("z", 60))
+	if err != nil || len([]rune(c.Name)) > 60 {
+		t.Fatalf("long collision: %v %+v", err, c)
+	}
+}
+
+func TestGitLabNamesAndDuplicates(t *testing.T) {
+	e := newTestEngine(t)
+	for i := 0; i < 2; i++ {
+		_ = e.st.PutConnection(&store.Connection{Kind: "gitlab", Name: "GitLab", BaseURL: "https://gitlab.com", Secret: json.RawMessage(`{}`)})
+	}
+	_ = e.st.PutConnection(&store.Connection{Kind: "github", Name: "", BaseURL: "https://github.com", Secret: json.RawMessage(`{}`)})
+	_ = e.st.PutConnection(&store.Connection{Kind: "github", Name: "github", BaseURL: "https://github.com", Secret: json.RawMessage(`{}`)})
+	if err := e.NumberDuplicateConnNames(); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := e.st.Connections()
+	seen := map[string]bool{}
+	for _, c := range list {
+		n := strings.ToLower(c.Name)
+		if n == "" {
+			n = "github"
+		}
+		if seen[n] {
+			t.Fatalf("duplicate left: %q", n)
+		}
+		seen[n] = true
+	}
+	// rename-to-self with a case change
+	if _, err := e.RenameConnection(list[0].ID, strings.ToUpper(list[0].Name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostTokenFallbackAndProbe(t *testing.T) {
+	e := newTestEngine(t)
+	ctx := context.Background()
+	fakeGitHubPAT(t, map[string]string{"good": time.Now().Add(30 * 24 * time.Hour).UTC().Format("2006-01-02 15:04:05 MST")})
+	sec := func(tok string) json.RawMessage {
+		b, _ := json.Marshal(githubSecret{Auth: "pat", Token: tok, Expires: time.Now().Add(30 * 24 * time.Hour).Unix()})
+		return b
+	}
+	a := &store.Connection{Kind: "github", Name: "A", BaseURL: "https://github.com", Account: "user-good", Secret: sec("good")}
+	_ = e.st.PutConnection(a)
+	repo := store.Repo{URL: "https://github.com/me/app", Conn: "cn_gone"}
+	if _, tok, err := e.hostToken(ctx, repo); err != nil || tok != "good" {
+		t.Fatalf("single fallback (non-expired PAT): %q %v", tok, err)
+	}
+	b := &store.Connection{Kind: "github", Name: "B", BaseURL: "https://github.com", Account: "x", Secret: sec("revoked")}
+	_ = e.st.PutConnection(b)
+	if _, _, err := e.hostToken(ctx, repo); err == nil || !strings.Contains(err.Error(), "several") {
+		t.Fatalf("ambiguous fallback: %v", err)
+	}
+	v := e.ConnectionView(ctx, *b)
+	if v.Ready || !strings.Contains(v.Error, "revoked") {
+		t.Fatalf("revoked view: %+v", v)
+	}
+	if v := e.ConnectionView(ctx, *a); !v.Ready {
+		t.Fatalf("good view: %+v", v)
+	}
+	// replace token: other account refused, same account accepted
+	if _, err := e.ReplaceToken(ctx, b.ID, "good"); err == nil || !strings.Contains(err.Error(), "belongs to") {
+		t.Fatalf("other account: %v", err)
+	}
+	b.Account = "user-good"
+	_ = e.st.PutConnection(b)
+	if _, err := e.ReplaceToken(ctx, b.ID, "good"); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.ConnectionView(ctx, *mustConn(t, e, b.ID)); !v.Ready {
+		t.Fatalf("after replace: %+v", v)
+	}
+}
+
+func mustConn(t *testing.T, e *Engine, id string) *store.Connection {
+	c, err := e.st.Connection(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

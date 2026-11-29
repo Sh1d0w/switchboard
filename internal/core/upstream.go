@@ -630,8 +630,8 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 	}
 	c, err := e.st.Connection(r.Conn)
 	if err != nil {
-		if c = e.connectionForHost(u.Host); c == nil {
-			return nil, "", fmt.Errorf("no Git connection for %s; connect it in Settings → Git", u.Host)
+		if c, err = e.connectionForHost(u.Host); err != nil {
+			return nil, "", err
 		}
 	}
 	if !connectionServes(c, u.Host) {

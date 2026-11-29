@@ -796,17 +796,19 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/connections/gitlab", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
+			Name    string `json:"name"`
 			BaseURL string `json:"base_url"`
 			Token   string `json:"token"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		c, err := a.e.ConnectGitLab(r.Context(), req.BaseURL, strings.TrimSpace(req.Token))
+		c, err := a.e.ConnectGitLab(r.Context(), req.Name, req.BaseURL, req.Token)
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 201, c)
+		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": "gitlab"}, true)
+		writeJSON(w, 201, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
 	h("POST /api/v1/connections/github", func(w http.ResponseWriter, r *http.Request) error {
@@ -814,10 +816,8 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		var req struct {
 			Name string `json:"name"`
 		}
-		if r.ContentLength != 0 { // older clients send no body
-			if err := decode(r, &req); err != nil {
-				return err
-			}
+		if err := decode(r, &req); err != nil { // older clients send no body
+			return err
 		}
 		name, err := a.e.GitHubSetupName(req.Name)
 		if err != nil {
@@ -839,22 +839,44 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			return err
 		}
 		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": "github"}, true)
-		writeJSON(w, 201, c)
+		writeJSON(w, 201, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
 	h("PATCH /api/v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		// {name}: rename; {token}: replace a personal access token (same account); or both.
 		var req struct {
-			Name string `json:"name"`
+			Name  *string `json:"name"`
+			Token *string `json:"token"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		c, err := a.e.RenameConnection(r.PathValue("id"), req.Name)
-		if err != nil {
-			return err
+		if req.Name == nil && req.Token == nil {
+			return errors.New("send a name or a token")
+		}
+		id := r.PathValue("id")
+		if req.Name != nil { // checked first: a bad name changes nothing
+			if _, err := a.st.Connection(id); err != nil {
+				return err
+			}
+			if err := a.e.CheckConnName(*req.Name, id); err != nil {
+				return err
+			}
+		}
+		var c *store.Connection
+		var err error
+		if req.Token != nil {
+			if c, err = a.e.ReplaceToken(r.Context(), id, *req.Token); err != nil {
+				return err
+			}
+		}
+		if req.Name != nil {
+			if c, err = a.e.RenameConnection(id, *req.Name); err != nil {
+				return err
+			}
 		}
 		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": c.Kind}, true)
-		writeJSON(w, 200, c)
+		writeJSON(w, 200, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
 	h("GET /api/v1/connections/{id}/repos", func(w http.ResponseWriter, r *http.Request) error {
