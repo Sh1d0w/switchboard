@@ -231,7 +231,8 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 			out = strings.TrimRight(out, "\n") + e.helperModelsSection(t.ModelID) + "\n"
 		}
 	}
-	if e.isTidy(t) { // a memory tidy's role (memtidy.go)
+	out = strings.TrimRight(out, "\n") + e.advisorSection(t) + "\n" // (only when it has one)
+	if e.isTidy(t) {                                                // a memory tidy's role (memtidy.go)
 		out += "\n" + tidyInstructions()
 	}
 	return out

@@ -42,13 +42,15 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl provider add <name> --kind anthropic|openai|google|openrouter --key KEY   add a vendor's API
   sbctl provider enable <id> <model>...               the OpenRouter models to offer (others stay in its catalog)
   sbctl provider list | rm <id>
+  sbctl advisor [set <model-id> | off]                the server's default advisor (projects may choose their own)
   sbctl models [--test <model-id>] [--resolve NAME]   list models / run the capability test / resolve a name
   sbctl project create <name> [project flags]
   sbctl project set <id> [project flags]             change only the settings you name
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
-                     [--machine-label L]... [--fallback-model ID]
-                     (--fallback-model: switch to it when the provider keeps rate limiting)
+                     [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --advisor: the model its helpers and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
@@ -149,6 +151,8 @@ func run(cmd string, args []string) error {
 		return automationCmd(args)
 	case "mcp":
 		return mcpCmd(args)
+	case "advisor":
+		return advisorCmd(args)
 	case "models":
 		fs := flag.NewFlagSet("models", flag.ExitOnError)
 		test := fs.String("test", "", "model id to test")
@@ -555,6 +559,7 @@ func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *str
 	fs.Var(repos, "repo", "")
 	fs.Var(&multi{}, "machine-label", "")
 	fs.String("fallback-model", "", "")
+	fs.String("advisor", "", "")
 	return
 }
 
@@ -588,6 +593,13 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 	}
 	if set["fallback-model"] {
 		body["fallback_model"] = fs.Lookup("fallback-model").Value.String()
+	}
+	if set["advisor"] { // a model id, off, or default (the server's)
+		v := fs.Lookup("advisor").Value.String()
+		if v == "default" {
+			v = ""
+		}
+		body["advisor"] = v
 	}
 	if set["machine-label"] {
 		body["machine_labels"] = []string(*fs.Lookup("machine-label").Value.(*multi))
@@ -1290,4 +1302,31 @@ func memoryCommand(sub string, args []string) error {
 		}
 	}
 	return sc.Err()
+}
+
+// advisorCmd shows or sets the server's default advisor model.
+func advisorCmd(args []string) error {
+	var out map[string]string
+	switch {
+	case len(args) == 0:
+		if err := call("GET", "/settings/advisor", nil, &out); err != nil {
+			return err
+		}
+	case args[0] == "off":
+		if err := call("PUT", "/settings/advisor", map[string]string{"model": ""}, &out); err != nil {
+			return err
+		}
+	case args[0] == "set" && len(args) == 2:
+		if err := call("PUT", "/settings/advisor", map[string]string{"model": args[1]}, &out); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("usage: sbctl advisor [set <model-id> | off]")
+	}
+	if out["model"] == "" {
+		fmt.Println("advisor: none (projects can still choose one)")
+	} else {
+		fmt.Println("advisor:", out["model"])
+	}
+	return nil
 }

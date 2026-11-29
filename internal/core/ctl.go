@@ -207,8 +207,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				p.Items = capTodos(p.Items)
 				items, _ := json.Marshal(p.Items)
+				prev, _ := e.st.Todos(t.ID)
 				_ = e.st.SetTodos(t.ID, items)
 				ev.Payload, _ = json.Marshal(p)
+				e.advisorWatch(rt, t, ev.Type, ev.Payload, prev)
+			}
+			if ev.Type == "run_started" || ev.Type == "tool_call" {
+				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
@@ -244,7 +249,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
 		}
 		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
-		writeJSON(w, 200, map[string]any{"text": e.interjection(mails), "files": files})
+		text := e.interjection(mails)
+		if nudge := rt.takeNudge(); nudge != "" { // a reminder to consult the advisor (advisor.go)
+			text = strings.TrimLeft(text+"\n\n"+nudge, "\n")
+		}
+		writeJSON(w, 200, map[string]any{"text": text, "files": files})
 	})
 
 	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.

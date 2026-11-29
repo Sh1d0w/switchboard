@@ -51,7 +51,8 @@ type threadRT struct {
 
 	oldRunner, renewing bool // its container runs an older runner; a restart for that is due (runnerrenew.go)
 
-	toldIdle time.Time // wait_for_messages last said at once that no helper is at work (tools.go)
+	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
+	advisor  advisorState // this turn's consultations and reminders (advisor.go)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {

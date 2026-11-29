@@ -20,6 +20,22 @@ import (
 // Redirects aren't followed: the next host would get the provider's key.
 var httpClient = &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+// longClient is for a completion that may take minutes (the advisor, thinking first): only
+// its context ends it.
+var longClient = &http.Client{CheckRedirect: httpClient.CheckRedirect}
+
+type longCallKey struct{}
+
+// longCall marks a context whose provider requests may run until the context ends.
+func longCall(ctx context.Context) context.Context { return context.WithValue(ctx, longCallKey{}, true) }
+
+func clientFor(ctx context.Context) *http.Client {
+	if ctx.Value(longCallKey{}) != nil {
+		return longClient
+	}
+	return httpClient
+}
+
 func providerRequest(ctx context.Context, pv *store.Provider, method, path string, body any) ([]byte, error) {
 	var rd io.Reader
 	if body != nil {
@@ -38,7 +54,7 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 	if pv.APIKey != "" {
 		k.auth(req.Header, pv.APIKey)
 	}
-	resp, err := httpClient.Do(req)
+	resp, err := clientFor(ctx).Do(req)
 	if err != nil {
 		return nil, err
 	}
