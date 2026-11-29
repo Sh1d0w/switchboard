@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -60,5 +61,53 @@ func TestTeamStatus(t *testing.T) {
 	}
 	if strings.Contains(out, "empty input") {
 		t.Errorf("team status shows a message the helper received:\n%s", out)
+	}
+}
+
+// wait_for_messages with helpers that all stopped working says so at once, instead of
+// "wait again" after the timeout; a user's message among what came is marked as theirs.
+func TestWaitWithIdleHelpers(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "helper"}
+	_ = e.st.CreateThread(h)
+	e.setStatus(h, "idle")
+	rt := &threadRT{id: lead.ID, ch: make(chan struct{})}
+	wait := func(secs string) (string, time.Duration) {
+		t.Helper()
+		start := time.Now()
+		out, err := e.callTool(context.Background(), rt, lead, "wait_for_messages", json.RawMessage(`{"timeout_seconds":`+secs+`}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, time.Since(start)
+	}
+	if out, took := wait("30"); took > 5*time.Second || !strings.Contains(out, "don't wait again") {
+		t.Fatalf("idle helpers (%s): %q", took, out)
+	}
+	// a message waiting to start it: it's on its way
+	_ = e.st.PutMail(&store.Mail{ThreadID: h.ID, FromThread: lead.ID, Kind: "agent", Body: "go on"})
+	if out, _ := wait("1"); !strings.Contains(out, "Call wait_for_messages again") {
+		t.Fatalf("helper with mail waiting: %q", out)
+	}
+	_ = e.st.DropMail(h.ID)
+	e.setStatus(h, "running")
+	if out, _ := wait("1"); !strings.Contains(out, "Call wait_for_messages again") {
+		t.Fatalf("running helper: %q", out)
+	}
+	// a helper whose start failed, with its task still waiting: nothing will come of it. Told
+	// so a moment ago, the agent that waits again waits for its timeout instead of spinning.
+	e.setStatus(h, "error")
+	_ = e.st.PutMail(&store.Mail{ThreadID: h.ID, FromThread: lead.ID, Kind: "task", Body: "do it"})
+	if out, took := wait("1"); took < 900*time.Millisecond || !strings.Contains(out, "don't wait again") {
+		t.Fatalf("failed helper, asked again (%s): %q", took, out)
+	}
+	_ = e.st.DropMail(h.ID)
+	_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, Kind: "user", Body: "drop the todo list"})
+	if out, _ := wait("1"); !strings.Contains(out, "The user wrote to you") || !strings.Contains(out, "drop the todo list") {
+		t.Fatalf("user's message: %q", out)
 	}
 }
