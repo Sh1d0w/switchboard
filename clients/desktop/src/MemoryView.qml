@@ -293,5 +293,5 @@ Item {
             }
         }
     }
-    Shortcut { sequence: "Ctrl+S"; enabled: mv.visible && mv.editing && !(mv.Window.window && mv.Window.window.automationsOpen); onActivated: mv.save() }
+    Shortcut { sequence: "Ctrl+S"; enabled: mv.visible && mv.editing && !(mv.Window.window && mv.Window.window.saveKeyTaken); onActivated: mv.save() }
 }

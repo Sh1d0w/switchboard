@@ -52,6 +52,9 @@
         <file>Settings.qml</file>
         <file>SettingsCard.qml</file>
         <file>SettingsSection.qml</file>
+        <file>PanelNav.qml</file>
+        <file>PanelPage.qml</file>
+        <file>AtOnce.qml</file>
         <file>SettingRow.qml</file>
         <file>SettingsListRow.qml</file>
         <file>InfoTip.qml</file>

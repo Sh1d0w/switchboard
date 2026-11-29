@@ -3,9 +3,12 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// Create or edit a project: repositories, the bootstrap script that builds its image,
-// variables, secrets, network policy and default model.
-Sheet {
+// Create or edit a project, as a panel like Settings: its sections on the left (General,
+// Image, Environment, Models, Permissions, Network & tools, Machines, Automations, Danger
+// zone), the open one on the right. It's one form, saved at once with Save (body()); what
+// is typed in one section stays while another is open, and the sections with unsaved
+// changes carry a dot. Secrets, connected tools, Rebuild and Delete act at once, and say so.
+Popup {
     id: dlg
     property bool editing: false
     property string err: ""
@@ -14,13 +17,12 @@ Sheet {
     readonly property var p: editing ? backend.project : ({})
     property var presetHosts: ({}) // the server's network presets: "@name" → the hosts it allows (GET /presets)
     readonly property var presets: Object.keys(presetHosts).sort()
-    title: editing ? qsTr("Project settings") : qsTr("New project")
-    subtitle: editing ? "" : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.")
 
-    ListModel { id: repoRows }
+    ListModel { id: repoRows } // (rows only come and go: its count tells the bindings)
     property string network: "open"
     property string permission: "auto"
     property var allow: []
+    property string secretScope: "chat" // the secret being added
     property string serverAdvisor: "" // the server's default advisor model ("": none set)
     // the project's advisor as chosen: "" the server's default, "off", or a model id (the
     // Select shows it; its list changes when the server's default arrives, so it's kept here)
@@ -30,10 +32,48 @@ Sheet {
         const i = backend.models.findIndex(m => m.id === advisorChoice)
         return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
     }
+    // the default and fallback models as chosen (ids), kept like the advisor's: when the list of
+    // models changes the Selects go back to them, and an untouched choice isn't a change
+    property string modelChoice: ""
+    property string fallbackChoice: ""
+    property bool modelsTouched: false
+    function modelIndex() {
+        const i = backend.models.findIndex(m => m.id === modelChoice)
+        return i >= 0 ? i : backend.models.findIndex(m => m.caps.tools !== false)
+    }
+    function fallbackIndex() { return backend.models.findIndex(m => m.id === fallbackChoice) + 1 }
+    // the models arrived or changed: what Save would send for them is the starting point again
+    function modelsMoved() {
+        if (!base || modelsTouched) return
+        const d = draft()
+        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model })
+    }
+
+    // ---- the sections ----
+    property string section: "general"
+    readonly property var sections: [
+        { group: qsTr("Project") },
+        { key: "general", icon: "folder-git-2", name: qsTr("General"),
+          blurb: editing ? qsTr("Its name, and the repositories every chat works on.")
+                         : qsTr("Everything a chat container needs. Each chat gets its own container from this project's image and its own branch in every repository.") },
+        { key: "image", icon: "package", name: qsTr("Image"), blurb: qsTr("The container image every chat starts from, built by the bootstrap script.") },
+        { key: "environment", icon: "terminal", name: qsTr("Environment"), blurb: qsTr("What each chat's container starts with: a start hook, variables and secrets.") },
+        { group: qsTr("Agents") },
+        { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats use, what happens when its provider is busy, and the advisor.") },
+        { key: "permissions", icon: "shield-check", name: qsTr("Permissions"), blurb: qsTr("What agents may do without asking you first.") },
+        { key: "network", icon: "globe", name: qsTr("Network & tools"), blurb: qsTr("What chat containers can reach, and the outside tools its agents may use.") },
+        { group: qsTr("Running") },
+        { key: "machines", icon: "cpu", name: qsTr("Machines"), blurb: qsTr("Which machines run its chats.") },
+        { key: "automations", icon: "calendar-clock", name: qsTr("Automations"), visible: editing, blurb: qsTr("Recurring work for this project, on a timetable.") },
+        { group: "", visible: editing },
+        { key: "danger", icon: "trash-2", name: qsTr("Danger zone"), danger: true, visible: editing, blurb: qsTr("What can't be undone.") }
+    ]
+    readonly property var current: sections.find(s => s.key === section) || sections[1]
 
     function openFor(edit) {
         editing = edit
         err = ""
+        section = "general"
         repoRows.clear()
         const src = edit ? backend.project : {}
         name.text = src.name || ""
@@ -47,27 +87,46 @@ Sheet {
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
         backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
-        const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
-        model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
-        fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
+        modelChoice = src.default_model || ""
+        model.currentIndex = modelIndex() // (none set: the first model that can use tools)
+        fallbackChoice = src.fallback_model || ""
+        fallback.currentIndex = fallbackIndex()
+        modelsTouched = false
         // the advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
         advisorSel.currentIndex = advisorIndex()
         backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
+        secName.text = ""
+        secValue.text = ""
+        secretScope = "chat"
+        logOpen = src.build_status === "failed" || src.build_status === "building"
+        base = draft() // (what Save would send now: the changes are measured from it)
+        generalPage.scrollToTop()
         open()
     }
 
     function wanted() { return labelsField.text.split(",").map(s => s.trim().toLowerCase()).filter(s => s) }
 
     function body() {
-        const envMap = {}
+        const v = vars()
+        if (v.bad !== "") throw qsTr("Variables must be KEY=VALUE: %1").arg(v.bad)
+        return bodyWith(v.map)
+    }
+    // what Save would send, for comparing: malformed variables give their text instead of failing
+    function draft() { const v = vars(); return bodyWith(v.bad !== "" ? env.text : v.map) }
+    // the variables: NAME -> value, and the first line that isn't NAME=value ("" when none)
+    function vars() {
+        const map = {}
         for (const line of env.text.split("\n")) {
             const s = line.trim()
             if (!s || s.startsWith("#")) continue
             const i = s.indexOf("=")
-            if (i <= 0) throw qsTr("Variables must be KEY=VALUE: %1").arg(s)
-            envMap[s.slice(0, i).trim()] = s.slice(i + 1)
+            if (i <= 0) return { map: map, bad: s }
+            map[s.slice(0, i).trim()] = s.slice(i + 1)
         }
+        return { map: map, bad: "" }
+    }
+    function bodyWith(envVars) {
         const repos = []
         for (let i = 0; i < repoRows.count; i++) {
             const r = repoRows.get(i)
@@ -76,7 +135,7 @@ Sheet {
         }
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
         return {
-            name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
+            name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envVars,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
@@ -86,8 +145,9 @@ Sheet {
     }
 
     function save() {
+        if (saving) return // (Enter held in the name, or pressed again before the answer)
         let b
-        try { b = body() } catch (e) { err = e; return }
+        try { b = body() } catch (e) { err = e; section = "environment"; return }
         saving = true
         const path = editing ? "/projects/" + backend.projectId : "/projects"
         backend.request(editing ? "PATCH" : "POST", path, b, (e, r) => {
@@ -99,401 +159,1022 @@ Sheet {
         })
     }
 
-    FieldLabel { text: qsTr("Name") }
-    Field { id: name; Layout.fillWidth: true; placeholderText: qsTr("Project name") }
-
-    FieldLabel { text: qsTr("Repositories") }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Each chat gets its own copy under /work/<name>, on its own branch. Leave empty for a fresh repository.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+    // ---- unsaved changes: what Save would send, against what it would have sent on opening ----
+    property var base: null
+    readonly property var now: visible ? draft() : null
+    function differs(keys) {
+        if (!base || !now) return false
+        return keys.some(k => JSON.stringify(now[k]) !== JSON.stringify(base[k]))
     }
-    Repeater {
-        model: repoRows
-        delegate: Rectangle {
-            required property int index
-            required property string rname
-            required property string url
-            required property string conn
-            readonly property var connection: backend.connections.find(c => c.id === conn)
-            // the server's repository policy refuses it (saved before the policy, or since)
-            readonly property string problem: dlg.editing ? ((dlg.p.repo_problems || {})[rname] || "") : ""
-            Layout.fillWidth: true
-            implicitHeight: Math.max(48, repoCol.implicitHeight + 16)
-            radius: Math.max(Ui.radius, 10)
-            color: Ui.surface
-            border.color: Ui.line
+    readonly property var marks: !editing ? ({}) : ({
+        general: differs(["name", "repos"]),
+        image: differs(["bootstrap"]),
+        environment: differs(["start_hook", "env"]),
+        models: differs(["default_model", "fallback_model", "advisor"]),
+        permissions: differs(["permission"]),
+        network: differs(["network", "allow"]),
+        machines: differs(["machine_labels"])
+    })
+    readonly property bool dirty: Object.keys(marks).some(k => marks[k])
+    // the first variables line that isn't NAME=value ("" when they all are)
+    readonly property string envProblem: vars().bad
+
+    // ---- the build, and automations ----
+    readonly property string build: p.build_status || "none"
+    property bool logOpen: false
+    onBuildChanged: if (build === "failed" || build === "building") logOpen = true // (a build to follow)
+    readonly property var mine: backend.automations.filter(a => a.project_id === backend.projectId)
+    readonly property var mineOn: mine.filter(a => a.enabled)
+    readonly property real nextRun: mineOn.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
+
+    anchors.centerIn: Overlay.overlay
+    width: Math.min(980, (parent ? parent.width : 1000) - 80)
+    height: Math.min(740, (parent ? parent.height : 800) - 80)
+    readonly property bool compact: width < 780 // narrow: the list shows only its icons
+    modal: true
+    padding: 0
+    closePolicy: Popup.CloseOnEscape
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.5) }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast }
+        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Ui.slow; easing.type: Easing.OutCubic }
+    }
+    exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
+    background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
+    onOpened: if (!editing) name.forceActiveFocus()
+    onClosed: secValue.text = "" // (a typed secret doesn't stay behind)
+    Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened && name.text.trim() !== "" && !dlg.saving; onActivated: dlg.save() }
+
+    // One of a few choices, as a card: an icon, a name and what it means; the picked one is lit.
+    component Choice: Rectangle {
+        id: ch
+        property string icon: ""
+        property string title: ""
+        property string text: ""
+        property bool on: false
+        property color tint: Ui.accent
+        signal picked()
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        Layout.preferredWidth: 1
+        implicitHeight: chCol.implicitHeight + 28
+        radius: Math.max(Ui.radius, 10)
+        color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.09) : chHover.hovered ? Qt.tint(Ui.surface, Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.45)) : Ui.surface
+        border.color: on ? Qt.rgba(tint.r, tint.g, tint.b, 0.6) : chHover.hovered ? Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, 0.95) : Ui.line
+        Behavior on color { ColorAnimation { duration: Ui.normal } }
+        Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+        ColumnLayout {
+            id: chCol
+            x: 14; y: 14
+            width: parent.width - 28
+            spacing: 6
             RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 6
-                spacing: 10
-                Rectangle {
-                    implicitWidth: 26; implicitHeight: 26; radius: 7
-                    color: !connection ? Ui.selection : connection.kind === "github" ? "#24292f" : "#fc6d26"
-                    Icon { anchors.centerIn: parent; name: connection ? "folder-git-2" : "git-branch"; size: 14; color: connection ? "white" : Ui.muted }
-                    ToolTip.visible: badgeHover.hovered
-                    ToolTip.text: !connection ? qsTr("Repository by URL") : connection.kind === "github" ? qsTr("From GitHub") : qsTr("From GitLab")
-                    ToolTip.delay: 400
-                    HoverHandler { id: badgeHover }
-                }
-                Column {
-                    id: repoCol
-                    Layout.fillWidth: true
-                    Text { textFormat: Text.PlainText; text: rname; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                    Text { textFormat: Text.PlainText; width: parent.width; text: url; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.family: Ui.mono; elide: Text.ElideMiddle }
-                    Row {
-                        visible: problem !== ""
-                        width: parent.width
-                        spacing: 6
-                        topPadding: 3
-                        Icon { name: "triangle-alert"; size: 12; color: Ui.warn; y: 5 }
-                        Text { textFormat: Text.PlainText; width: parent.width - 18; text: problem; color: Ui.warn; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap }
+                Layout.fillWidth: true
+                Layout.bottomMargin: 4
+                IconTile { icon: ch.icon; size: 30; tint: ch.on ? ch.tint : Ui.muted }
+                Item { Layout.fillWidth: true }
+                Rectangle { // the radio
+                    Layout.alignment: Qt.AlignTop
+                    implicitWidth: 18; implicitHeight: 18; radius: 9
+                    color: "transparent"
+                    border.width: 1.5
+                    border.color: ch.on ? ch.tint : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.7)
+                    Behavior on border.color { ColorAnimation { duration: Ui.normal } }
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 8; height: 8; radius: 4
+                        color: ch.tint
+                        scale: ch.on ? 1 : 0
+                        Behavior on scale { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutBack } }
                     }
                 }
-                IconButton { icon: "x"; tip: qsTr("Remove"); onClicked: repoRows.remove(index) }
             }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.title; color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold; elide: Text.ElideRight }
+            Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: ch.text; color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; lineHeight: 1.1 }
         }
-    }
-    PrimaryButton { text: qsTr("Add repository"); icon: "plus"; quiet: true; onClicked: repoPicker.open() }
-    RepoPicker {
-        id: repoPicker
-        onPicked: (name, url, conn) => {
-            let n = name, i = 2
-            const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }
-            while (taken()) n = name + "-" + i++
-            repoRows.append({ rname: n, url: url, conn: conn })
-        }
+        HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: if (!ch.on) ch.picked() }
     }
 
-    FieldLabel { text: qsTr("Bootstrap script") }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-    CodeArea { id: bootstrap; Layout.fillWidth: true; rows: 7; placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>") }
-    // an agent reads the repositories and writes the script (the built-in bootstrap skill)
-    Rectangle {
-        Layout.fillWidth: true
-        visible: dlg.editing && (dlg.p.repos || []).length > 0
-        implicitHeight: bsRow.implicitHeight + 18
-        radius: Math.max(Ui.smallRadius, 8)
-        color: Ui.accentSoft
-        border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.3)
-        RowLayout {
-            id: bsRow
-            x: 12; y: 9
-            width: parent.width - 24
-            spacing: 10
-            Icon { name: "wand-sparkles"; size: 16; color: Ui.accent }
-            Text {
+    contentItem: RowLayout {
+        spacing: 0
+
+        // ===== the sections =====
+        PanelNav {
+            Layout.fillHeight: true
+            Layout.preferredWidth: implicitWidth
+            Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+            sections: dlg.sections
+            current: dlg.section
+            compact: dlg.compact
+            marks: dlg.marks
+            onPicked: (k) => dlg.section = k
+            RowLayout { // the project
                 Layout.fillWidth: true
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
-                color: Ui.text
-                font.pixelSize: Ui.fontSmall + 1
-            }
-            PrimaryButton {
-                text: qsTr("Ask the agent")
-                icon: "sparkles"
-                quiet: true
-                implicitHeight: 30
-                onClicked: { dlg.close(); dlg.compose("/bootstrap ") }
+                spacing: 10
+                IconTile {
+                    Layout.alignment: dlg.compact ? Qt.AlignHCenter : Qt.AlignVCenter
+                    Layout.fillWidth: false
+                    icon: dlg.editing ? "folder-git-2" : "plus"
+                    size: 32
+                }
+                ColumnLayout {
+                    visible: !dlg.compact
+                    Layout.fillWidth: true
+                    spacing: 1
+                    Text {
+                        Layout.fillWidth: true
+                        textFormat: Text.PlainText // (the user's words)
+                        text: name.text.trim() || (dlg.editing ? (dlg.p.name || "") : qsTr("New project"))
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontLarge
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        visible: dlg.editing || name.text.trim() !== ""
+                        textFormat: Text.PlainText
+                        text: dlg.editing ? qsTr("Project settings") : qsTr("New project")
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                }
             }
         }
-    }
-    RowLayout {
-        Layout.fillWidth: true
-        visible: dlg.editing
-        StatusLamp { status: dlg.p.build_status === "building" ? "running" : dlg.p.build_status === "ready" ? "done" : dlg.p.build_status === "failed" ? "error" : "idle" }
-        Text {
-            textFormat: Text.PlainText
+
+        // ===== the open section =====
+        ColumnLayout {
             Layout.fillWidth: true
-            text: ({ ready: qsTr("Image ready · %1").arg(dlg.p.image_hash || qsTr("base image")), building: qsTr("Building…"), failed: qsTr("Last build failed"), none: qsTr("Not built yet") })[dlg.p.build_status] || ""
-            color: Ui.text; font.pixelSize: Ui.fontSmall
-        }
-        PrimaryButton { text: qsTr("Rebuild"); quiet: true; implicitHeight: 26; onClicked: backend.request("POST", "/projects/" + backend.projectId + "/build?force=1", null, () => {}) }
-    }
-    Rectangle {
-        Layout.fillWidth: true
-        visible: dlg.editing && backend.buildLog !== ""
-        implicitHeight: 140
-        radius: Ui.smallRadius
-        color: Ui.sidebar
-        border.color: Ui.line
-        ScrollView {
-            id: logScroll
-            anchors.fill: parent
-            anchors.margins: 8
-            TextArea {
-                text: dlg.opened ? backend.buildLog : ""
-                readOnly: true
-                font.family: Ui.mono
-                font.pixelSize: Ui.fontSmall
-                color: Ui.muted
-                background: null
-                wrapMode: TextEdit.WrapAnywhere
-                onTextChanged: cursorPosition = length
+            Layout.fillHeight: true
+            spacing: 0
+
+            RowLayout { // its name, what it's for, and the way out
+                Layout.fillWidth: true
+                Layout.leftMargin: 32
+                Layout.rightMargin: 14
+                Layout.topMargin: 16
+                Layout.bottomMargin: 14
+                spacing: 12
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 8
+                    spacing: 4
+                    Text {
+                        textFormat: Text.PlainText
+                        text: dlg.current.name
+                        color: dlg.current.danger ? Ui.bad : Ui.strong
+                        font.pixelSize: Ui.fontTitle
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: dlg.current.blurb
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontBody
+                        wrapMode: Text.Wrap
+                    }
+                }
+                IconButton {
+                    Layout.alignment: Qt.AlignTop
+                    icon: "x"
+                    iconSize: 18
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    tip: dlg.dirty ? qsTr("Close without saving (Esc)") : qsTr("Close (Esc)")
+                    onClicked: dlg.close()
+                }
             }
-        }
-    }
 
-    FieldLabel { text: qsTr("Start hook (optional)") }
-    CodeArea { id: hook; Layout.fillWidth: true; rows: 3; placeholder: qsTr("# quick steps for each chat before the agent starts,\n# such as fetching dependencies") }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("Runs in /work with start secrets as variables, and a home of its own: files for the agent go in $SB_HOME.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
 
-    FieldLabel { text: qsTr("Environment variables") }
-    CodeArea { id: env; Layout.fillWidth: true; rows: 3; placeholder: "NAME=value" }
+                // ---------- General ----------
+                PanelPage {
+                    id: generalPage
+                    current: dlg.section === "general"
 
-    FieldLabel { text: qsTr("Secrets"); visible: dlg.editing }
-    Text {
-        textFormat: Text.PlainText
-        visible: dlg.editing
-        Layout.fillWidth: true
-        text: qsTr("Values are write-only and masked in every transcript. Chat: readable by the agent. Start: only the start hook, wiped before the agent runs. Build: only the bootstrap.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-    Repeater {
-        model: dlg.editing ? (dlg.p.secrets || []) : []
-        delegate: RowLayout {
-            required property var modelData
-            Layout.fillWidth: true
-            Text { textFormat: Text.PlainText; text: modelData.name; color: Ui.strong; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; Layout.fillWidth: true }
-            Chip { text: modelData.scope }
-            Text { textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
-            IconButton { icon: "trash-2"; tip: qsTr("Delete secret"); onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + modelData.name, null, () => backend.reloadProject()) }
-        }
-    }
-    RowLayout {
-        visible: dlg.editing
-        Layout.fillWidth: true
-        spacing: 8
-        Field { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono }
-        Field { id: secValue; Layout.fillWidth: true; placeholderText: qsTr("value"); echoMode: TextInput.Password }
-        Select { id: secScope; model: ["chat", "start", "build"] }
-        PrimaryButton {
-            text: qsTr("Add"); quiet: true
-            enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
-            onClicked: backend.request("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: secScope.currentText }, (e) => {
-                dlg.err = e || ""
-                if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
-            })
-        }
-    }
+                    SettingsCard {
+                        padding: 0
+                        spacing: 0
+                        SettingRow {
+                            title: qsTr("Name")
+                            description: qsTr("How it shows in the sidebar.")
+                            controlWidth: 300
+                            Field {
+                                id: name
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                placeholderText: qsTr("Project name")
+                                onAccepted: if (!dlg.editing && text.trim() !== "") dlg.save()
+                            }
+                        }
+                    }
 
-    FieldLabel { text: qsTr("Commands and edits") }
-    Row {
-        spacing: 0
-        Repeater {
-            model: [{ k: "auto", t: qsTr("Run freely") }, { k: "ask", t: qsTr("Ask me first") }]
-            delegate: Rectangle {
-                required property var modelData
-                width: plbl.implicitWidth + 28; height: 32
-                radius: Ui.smallRadius
-                color: dlg.permission === modelData.k ? Ui.accentSoft : pHover.hovered ? Ui.selection : "transparent"
-                border.color: dlg.permission === modelData.k ? Ui.accent : Ui.line
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { textFormat: Text.PlainText; id: plbl; anchors.centerIn: parent; text: modelData.t; color: dlg.permission === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
-                HoverHandler { id: pHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: dlg.permission = modelData.k }
+                    SettingsSection {
+                        title: qsTr("Repositories")
+                        description: qsTr("Each chat gets its own copy under /work/<name>, on its own branch.")
+                        hint: qsTr("Leave the list empty for a fresh repository. A repository comes from a connected GitHub or GitLab account, or any git URL the server's repository policy allows (Settings → Connections → Repositories). Removing one here takes effect when you save.")
+                        actions: PrimaryButton {
+                            visible: repoRows.count > 0
+                            text: qsTr("Add repository")
+                            icon: "plus"
+                            quiet: true
+                            implicitHeight: 30
+                            onClicked: repoPicker.open()
+                        }
+
+                        SettingsCard {
+                            visible: repoRows.count === 0
+                            EmptyState {
+                                Layout.topMargin: 8
+                                Layout.bottomMargin: 8
+                                icon: "folder-git-2"
+                                title: qsTr("No repositories")
+                                text: qsTr("Chats start with a fresh, empty repository. Add one from GitHub, GitLab or any git URL.")
+                                actionText: qsTr("Add repository")
+                                actionIcon: "plus"
+                                onAction: repoPicker.open()
+                            }
+                        }
+                        SettingsCard {
+                            visible: repoRows.count > 0
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: repoRows
+                                delegate: SettingsListRow {
+                                    id: repo
+                                    required property int index
+                                    required property string rname
+                                    required property string url
+                                    required property string conn
+                                    readonly property var connection: backend.connections.find(c => c.id === conn)
+                                    readonly property string kind: !connection ? "" : connection.kind
+                                    // the server's repository policy refuses it (saved before the policy, or since)
+                                    readonly property string problem: dlg.editing ? ((dlg.p.repo_problems || {})[rname] || "") : ""
+                                    divider: index > 0
+                                    title: rname
+                                    subtitle: url
+                                    mono: true
+                                    leadingWidth: 34
+                                    leading: IconTile {
+                                        icon: repo.connection ? "folder-git-2" : "git-branch"
+                                        tint: repo.problem !== "" ? Ui.warn : repo.kind === "gitlab" ? "#fc6d26" : repo.kind === "github" ? Ui.strong : Ui.muted
+                                        status: repo.problem !== "" ? Ui.warn : "transparent"
+                                    }
+                                    badges: Chip {
+                                        text: repo.kind === "github" ? qsTr("GitHub") : repo.kind === "gitlab" ? qsTr("GitLab") : repo.connection ? qsTr("Connected") : qsTr("Git URL")
+                                        tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
+                                    }
+                                    actionsWidth: 32
+                                    actions: IconButton {
+                                        icon: "trash-2"
+                                        hoverTint: Ui.bad
+                                        tip: qsTr("Remove")
+                                        onClicked: repoRows.remove(repo.index)
+                                    }
+                                    RowLayout { // why the policy refuses it
+                                        visible: repo.problem !== ""
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 48
+                                        spacing: 6
+                                        Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 13; color: Ui.warn }
+                                        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: repo.problem; color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    RepoPicker {
+                        id: repoPicker
+                        objectName: "repoPicker"
+                        onPicked: (name, url, conn) => {
+                            let n = name, i = 2
+                            const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }
+                            while (taken()) n = name + "-" + i++
+                            repoRows.append({ rname: n, url: url, conn: conn })
+                        }
+                    }
+                }
+
+                // ---------- Image ----------
+                PanelPage {
+                    current: dlg.section === "image"
+
+                    SettingsSection { // how the image stands (an existing project)
+                        visible: dlg.editing
+                        title: qsTr("Build")
+                        description: qsTr("Every chat reuses the image until the script changes.")
+                        hint: qsTr("Saving a new script starts a rebuild in the background; running chats keep their container. Rebuild builds it again now, with the saved script.")
+
+                        SettingsCard {
+                            readonly property var look: ({
+                                ready: { tint: Ui.ok, icon: "package", word: qsTr("Image ready") },
+                                building: { tint: Ui.accent, icon: "package", word: qsTr("Building…") },
+                                failed: { tint: Ui.bad, icon: "circle-x", word: qsTr("Last build failed") },
+                                none: { tint: Ui.muted, icon: "package", word: qsTr("Not built yet") }
+                            })[dlg.build] || { tint: Ui.muted, icon: "package", word: "" }
+                            id: buildCard
+                            padding: 0
+                            spacing: 0
+                            tone: dlg.build === "failed" ? Ui.bad : "transparent"
+                            SettingsListRow {
+                                title: buildCard.look.word
+                                subtitle: dlg.build === "ready" ? (dlg.p.image || "") : dlg.build === "failed" ? qsTr("The log says what went wrong.") : ""
+                                mono: dlg.build === "ready"
+                                leadingWidth: 34
+                                leading: Item {
+                                    width: 34; height: 34
+                                    IconTile {
+                                        anchors.fill: parent
+                                        icon: dlg.build === "building" ? "" : buildCard.look.icon
+                                        tint: buildCard.look.tint
+                                        status: dlg.build === "ready" ? Ui.ok : "transparent"
+                                    }
+                                    Spinner { anchors.centerIn: parent; running: dlg.build === "building"; size: 16; tint: Ui.accent }
+                                }
+                                badges: Chip {
+                                    visible: dlg.build === "ready"
+                                    text: dlg.p.image_hash || qsTr("base image")
+                                    tint: Ui.muted
+                                }
+                                actionsWidth: 236
+                                actions: [
+                                    PrimaryButton {
+                                        visible: backend.buildLog !== ""
+                                        text: dlg.logOpen ? qsTr("Hide log") : qsTr("Show log")
+                                        icon: "square-terminal"
+                                        quiet: true
+                                        flat: true
+                                        implicitHeight: 30
+                                        onClicked: dlg.logOpen = !dlg.logOpen
+                                    },
+                                    PrimaryButton {
+                                        text: qsTr("Rebuild")
+                                        icon: "refresh-cw"
+                                        quiet: true
+                                        implicitHeight: 30
+                                        onClicked: backend.request("POST", "/projects/" + backend.projectId + "/build?force=1", null, () => {})
+                                    }
+                                ]
+                                Rectangle { // the build log, following the build
+                                    visible: dlg.logOpen && backend.buildLog !== ""
+                                    Layout.fillWidth: true
+                                    implicitHeight: 240
+                                    radius: Math.max(Ui.smallRadius, 6)
+                                    color: Ui.sidebar
+                                    border.color: Ui.line
+                                    ScrollView {
+                                        id: logScroll
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        TextArea {
+                                            text: dlg.opened && dlg.logOpen ? backend.buildLog : ""
+                                            readOnly: true
+                                            font.family: Ui.mono
+                                            font.pixelSize: Ui.fontSmall
+                                            color: Ui.muted
+                                            background: null
+                                            wrapMode: TextEdit.WrapAnywhere
+                                            onTextChanged: cursorPosition = length
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsSection {
+                        title: qsTr("Bootstrap script")
+                        description: qsTr("Runs once, as root, to build this project's image. The image is reused by every chat until this script changes.")
+                        hint: qsTr("It runs with set -euo pipefail on top of Switchboard's base image. Build secrets (Environment → Secrets) reach it as BuildKit secret mounts. Leave it empty to use the base image as it is.")
+
+                        // an agent reads the repositories and writes the script (the built-in bootstrap skill)
+                        SettingsCard {
+                            visible: dlg.editing && (dlg.p.repos || []).length > 0
+                            tone: Ui.accent
+                            padding: 12
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                IconTile { icon: "wand-sparkles"; size: 30 }
+                                Text {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
+                                    color: Ui.text
+                                    font.pixelSize: Ui.fontSmall + 1
+                                    lineHeight: 1.1
+                                }
+                                PrimaryButton {
+                                    text: qsTr("Ask the agent")
+                                    icon: "sparkles"
+                                    quiet: true
+                                    implicitHeight: 30
+                                    onClicked: { dlg.close(); dlg.compose("/bootstrap ") }
+                                }
+                            }
+                        }
+                        CodeArea {
+                            id: bootstrap
+                            Layout.fillWidth: true
+                            rows: 14
+                            maxHeight: 440
+                            placeholder: qsTr("# install the tools this project needs, as root\napt-get update\napt-get install -y <packages>")
+                        }
+                    }
+                }
+
+                // ---------- Environment ----------
+                PanelPage {
+                    current: dlg.section === "environment"
+
+                    SettingsSection {
+                        title: qsTr("Start hook")
+                        description: qsTr("Quick steps for each chat before the agent starts, such as fetching dependencies. Optional.")
+                        hint: qsTr("Runs in /work with start secrets as variables, and a home of its own: files for the agent go in $SB_HOME.")
+                        CodeArea {
+                            id: hook
+                            Layout.fillWidth: true
+                            rows: 5
+                            placeholder: qsTr("# quick steps for each chat before the agent starts,\n# such as fetching dependencies")
+                        }
+                    }
+
+                    SettingsSection {
+                        title: qsTr("Variables")
+                        description: qsTr("Set in every chat's container: one NAME=value a line. Lines starting with # are skipped.")
+                        CodeArea {
+                            id: env
+                            Layout.fillWidth: true
+                            rows: 4
+                            placeholder: "NAME=value"
+                        }
+                        RowLayout {
+                            visible: dlg.envProblem !== ""
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Icon { name: "triangle-alert"; size: 13; color: Ui.warn }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: qsTr("Not NAME=value: %1").arg(dlg.envProblem)
+                                color: Ui.warn
+                                font.pixelSize: Ui.fontSmall + 1
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    SettingsSection {
+                        title: qsTr("Secrets")
+                        description: qsTr("Write-only, and masked in every transcript.")
+                        hint: qsTr("Values are write-only and masked in every transcript. Chat: readable by the agent. Start: only the start hook, wiped before the agent runs. Build: only the bootstrap.")
+                        actions: AtOnce { visible: dlg.editing }
+
+                        SettingsCard { // a new project: secrets are stored one by one, on the project
+                            visible: !dlg.editing
+                            EmptyState {
+                                Layout.topMargin: 6
+                                Layout.bottomMargin: 6
+                                icon: "key-round"
+                                title: qsTr("Available once it's created")
+                                text: qsTr("Secrets are saved one at a time, straight to the project, so they come after it exists.")
+                            }
+                        }
+                        SettingsCard {
+                            visible: dlg.editing
+                            padding: 0
+                            spacing: 0
+                            readonly property var scopes: ({
+                                chat: qsTr("Readable by the agent"),
+                                start: qsTr("Only the start hook; wiped before the agent runs"),
+                                build: qsTr("Only the bootstrap script")
+                            })
+                            id: secretsCard
+                            Repeater {
+                                model: dlg.editing ? (dlg.p.secrets || []) : []
+                                delegate: SettingsListRow {
+                                    id: srow
+                                    required property var modelData
+                                    required property int index
+                                    divider: index > 0
+                                    title: modelData.name
+                                    subtitle: secretsCard.scopes[modelData.scope] || ""
+                                    leadingWidth: 34
+                                    leading: IconTile { icon: "key-round"; tint: Ui.accent }
+                                    badges: Chip { text: srow.modelData.scope; tint: Ui.accent }
+                                    metaWidth: 70
+                                    meta: Text { Layout.fillWidth: true; horizontalAlignment: Text.AlignRight; textFormat: Text.PlainText; text: "•••••••"; color: Ui.muted }
+                                    actionsWidth: 32
+                                    actions: IconButton {
+                                        icon: "trash-2"
+                                        hoverTint: Ui.bad
+                                        tip: qsTr("Delete secret")
+                                        onClicked: backend.request("DELETE", "/projects/" + backend.projectId + "/secrets/" + srow.modelData.name, null, () => backend.reloadProject())
+                                    }
+                                }
+                            }
+                            Text {
+                                visible: (dlg.p.secrets || []).length === 0
+                                Layout.fillWidth: true
+                                Layout.margins: 16
+                                Layout.bottomMargin: 4
+                                textFormat: Text.PlainText
+                                text: qsTr("No secrets yet. Add tokens and keys here instead of in the variables.")
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                                wrapMode: Text.Wrap
+                            }
+                            Rectangle { visible: (dlg.p.secrets || []).length > 0; Layout.fillWidth: true; implicitHeight: 1; color: Ui.line }
+                            RowLayout { // add one
+                                Layout.fillWidth: true
+                                Layout.margins: 12
+                                Layout.leftMargin: 16
+                                spacing: 8
+                                Field { id: secName; Layout.preferredWidth: 150; placeholderText: "NAME"; font.family: Ui.mono }
+                                Field { id: secValue; Layout.fillWidth: true; Layout.minimumWidth: 80; placeholderText: qsTr("value"); echoMode: TextInput.Password }
+                                Segmented {
+                                    small: true
+                                    Layout.preferredHeight: 34
+                                    options: [{ key: "chat", label: qsTr("Chat") }, { key: "start", label: qsTr("Start") }, { key: "build", label: qsTr("Build") }]
+                                    current: dlg.secretScope
+                                    onPicked: (k) => dlg.secretScope = k
+                                    ToolTip.visible: scopeHover.hovered
+                                    ToolTip.delay: 500
+                                    ToolTip.text: secretsCard.scopes[dlg.secretScope] || ""
+                                    HoverHandler { id: scopeHover }
+                                }
+                                PrimaryButton {
+                                    text: qsTr("Add"); quiet: true
+                                    icon: "plus"
+                                    enabled: /^[A-Za-z_][A-Za-z0-9_]*$/.test(secName.text) && secValue.text !== ""
+                                    onClicked: backend.request("PUT", "/projects/" + backend.projectId + "/secrets/" + secName.text, { value: secValue.text, scope: dlg.secretScope }, (e) => {
+                                        dlg.err = e || ""
+                                        if (!e) { secName.text = ""; secValue.text = ""; backend.reloadProject() }
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Models ----------
+                PanelPage {
+                    current: dlg.section === "models"
+
+                    SettingsCard {
+                        padding: 0
+                        spacing: 0
+                        SettingRow {
+                            title: qsTr("Default model")
+                            description: qsTr("New chats use it unless you pick another.")
+                            controlWidth: 300
+                            Select {
+                                id: model
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                model: backend.models.map(m => backend.modelLabel(m.id))
+                                onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
+                                onActivated: (i) => { dlg.modelChoice = backend.models[i].id; dlg.modelsTouched = true }
+                            }
+                        }
+                        SettingRow {
+                            divider: true
+                            title: qsTr("When rate-limited")
+                            description: qsTr("When its provider keeps limiting requests.")
+                            hint: qsTr("A wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to this model and carries on, or waits and retries.")
+                            controlWidth: 300
+                            Select {
+                                id: fallback
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
+                                onModelChanged: { currentIndex = dlg.fallbackIndex(); dlg.modelsMoved() }
+                                onActivated: (i) => { dlg.fallbackChoice = i > 0 ? backend.models[i - 1].id : ""; dlg.modelsTouched = true }
+                            }
+                        }
+                        SettingRow {
+                            divider: true
+                            title: qsTr("Advisor")
+                            description: qsTr("A model its helpers and plain chats consult for a second opinion.")
+                            hint: qsTr("A model its helpers and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+                            controlWidth: 300
+                            Select {
+                                id: advisorSel
+                                objectName: "advisorSelect"
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
+                                        qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+                                onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
+                                onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.models[i - 2].id
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Permissions ----------
+                PanelPage {
+                    current: dlg.section === "permissions"
+
+                    SettingsSection {
+                        title: qsTr("Commands and edits")
+                        description: qsTr("Running chats switch after their current turn.")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            Choice {
+                                icon: "zap"
+                                title: qsTr("Run freely")
+                                text: qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
+                                on: dlg.permission === "auto"
+                                onPicked: dlg.permission = "auto"
+                            }
+                            Choice {
+                                icon: "shield-check"
+                                title: qsTr("Ask me first")
+                                text: qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes.")
+                                on: dlg.permission === "ask"
+                                onPicked: dlg.permission = "ask"
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Network & tools ----------
+                PanelPage {
+                    current: dlg.section === "network"
+
+                    SettingsSection {
+                        title: qsTr("Network")
+                        description: qsTr("What chat containers can reach. Your LAN and tailnet are always blocked, whichever you pick.")
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+                            Choice {
+                                icon: "globe"
+                                title: qsTr("Full internet")
+                                text: qsTr("Any public host.")
+                                on: dlg.network === "open"
+                                onPicked: dlg.network = "open"
+                            }
+                            Choice {
+                                icon: "list-filter"
+                                title: qsTr("Allowlist")
+                                text: qsTr("Only these hosts (and the presets you pick). Wildcards like *.example.com work.")
+                                on: dlg.network === "restricted"
+                                onPicked: dlg.network = "restricted"
+                            }
+                            Choice {
+                                icon: "wifi-off"
+                                title: qsTr("No network")
+                                text: qsTr("No access at all. The model still works; it uses a separate channel.")
+                                on: dlg.network === "none"
+                                onPicked: dlg.network = "none"
+                            }
+                        }
+                        SettingsCard { // the allowlist
+                            visible: dlg.network === "restricted"
+                            spacing: 10
+                            readonly property int picked: dlg.allow.filter(a => a.startsWith("@")).length
+                            id: allowCard
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text { textFormat: Text.PlainText; text: qsTr("Presets"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                                InfoTip { text: qsTr("Common registries and hosts, kept up to date by the server. Hover one for the hosts it allows.") }
+                                Item { Layout.fillWidth: true }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: allowCard.picked === 0 ? qsTr("None picked") : allowCard.picked === 1 ? qsTr("1 picked") : qsTr("%1 picked").arg(allowCard.picked)
+                                    color: Ui.muted
+                                    font.pixelSize: Ui.fontSmall
+                                }
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: dlg.presets
+                                    delegate: Chip {
+                                        required property string modelData
+                                        readonly property bool on: dlg.allow.includes(modelData)
+                                        implicitHeight: 24
+                                        icon: on ? "check" : "plus"
+                                        text: modelData.slice(1)
+                                        tip: (dlg.presetHosts[modelData] || []).join(", ")
+                                        tint: on ? Ui.accent : Ui.muted
+                                        filled: on
+                                        clickable: true
+                                        onClicked: {
+                                            const a = dlg.allow.slice()
+                                            const i = a.indexOf(modelData)
+                                            if (i >= 0) a.splice(i, 1); else a.push(modelData)
+                                            dlg.allow = a
+                                        }
+                                    }
+                                }
+                            }
+                            Text {
+                                visible: dlg.presets.length === 0
+                                textFormat: Text.PlainText
+                                text: qsTr("The server's presets couldn't be loaded.")
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall + 1
+                            }
+                            Rectangle { Layout.fillWidth: true; Layout.topMargin: 4; implicitHeight: 1; color: Ui.line }
+                            Text { textFormat: Text.PlainText; Layout.topMargin: 2; text: qsTr("Other hosts"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                            Field {
+                                id: allowField
+                                Layout.fillWidth: true
+                                placeholderText: "api.example.com, *.internal-mirror.io"
+                                font.family: Ui.mono
+                            }
+                        }
+                        // connected tools are reached by Switchboard itself, not through this policy
+                        RowLayout {
+                            visible: dlg.editing && dlg.network !== "none" && mcpSection.reach.length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "plug"; size: 13; color: Ui.muted }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText // server names are the user's, hosts from their addresses
+                                wrapMode: Text.Wrap
+                                text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
+                                color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                            }
+                        }
+                    }
+
+                    McpProjectSection {
+                        id: mcpSection
+                        Layout.fillWidth: true
+                        projectId: dlg.editing && dlg.visible ? backend.projectId : ""
+                        network: dlg.network
+                        onOpenSettings: { dlg.close(); backend.openSettings(1) }
+                    }
+                }
+
+                // ---------- Machines ----------
+                PanelPage {
+                    current: dlg.section === "machines"
+
+                    SettingsCard {
+                        padding: 0
+                        spacing: 0
+                        SettingRow {
+                            title: qsTr("Runs on")
+                            description: qsTr("Only machines with all of these labels run its chats. Empty: any machine.")
+                            controlWidth: 280
+                            Field {
+                                id: labelsField
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 280
+                                Layout.minimumWidth: 272
+                                placeholderText: qsTr("Any machine")
+                            }
+                        }
+                    }
+
+                    SettingsSection {
+                        id: fitSection
+                        readonly property var want: (labelsField.text, dlg.wanted())
+                        readonly property var fits: backend.machines.filter(m => want.every(l => (m.labels || []).includes(l)))
+                        title: qsTr("Machines")
+                        description: fitSection.fits.length === 0 ? "" : qsTr("Chats go to the least busy of: %1.").arg(fitSection.fits.map(m => m.name).join(", "))
+                        hint: qsTr("Labels are set on each machine in Settings → Machines. Among the machines that fit, a new chat goes to the least busy one, and stays there.")
+                        SettingsCard { // none fits: chats would wait
+                            visible: fitSection.fits.length === 0
+                            tone: Ui.warn
+                            padding: 12
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 15; color: Ui.warn }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: qsTr("No machine has these labels yet: chats won't start until one does (Settings → Machines).")
+                                    color: Ui.strong
+                                    font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap; textFormat: Text.PlainText
+                                }
+                            }
+                        }
+                        SettingsCard {
+                            visible: backend.machines.length > 0
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: dlg.visible ? backend.machines : []
+                                delegate: SettingsListRow {
+                                    id: mrow
+                                    required property var modelData
+                                    required property int index
+                                    readonly property bool fits: fitSection.want.every(l => (modelData.labels || []).includes(l))
+                                    divider: index > 0
+                                    title: modelData.name
+                                    subtitle: {
+                                        const i = modelData.info || {}, parts = []
+                                        if (modelData.id === "local") parts.push(qsTr("the server itself"))
+                                        else if (i.hostname) parts.push(i.hostname)
+                                        if (i.cpus) parts.push(i.cpus === 1 ? qsTr("1 CPU") : qsTr("%1 CPUs").arg(i.cpus))
+                                        if (i.memory_mb) parts.push(qsTr("%1 GB").arg(Math.round(i.memory_mb / 1024)))
+                                        return parts.join(" · ")
+                                    }
+                                    leadingWidth: 34
+                                    leading: IconTile {
+                                        icon: mrow.modelData.id === "local" ? "server" : "monitor"
+                                        tint: mrow.fits ? Ui.accent : Ui.muted
+                                        status: mrow.modelData.online ? Ui.ok : Ui.bad
+                                    }
+                                    badges: Repeater {
+                                        model: mrow.modelData.labels || []
+                                        Chip {
+                                            required property string modelData
+                                            text: modelData
+                                            tint: fitSection.want.includes(modelData) ? Ui.accent : Ui.muted
+                                            filled: fitSection.want.includes(modelData)
+                                        }
+                                    }
+                                    trailingWidth: 120
+                                    trailing: Chip {
+                                        icon: mrow.fits ? "check" : "minus"
+                                        text: mrow.fits ? qsTr("Runs its chats") : qsTr("Lacks a label")
+                                        tint: mrow.fits ? Ui.ok : Ui.muted
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Automations ----------
+                PanelPage {
+                    current: dlg.section === "automations"
+
+                    SettingsSection {
+                        title: qsTr("This project's automations")
+                        description: dlg.mine.length === 0 ? qsTr("None yet: recurring work on a timetable")
+                            : (dlg.mineOn.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(dlg.mineOn.length))
+                              + (dlg.nextRun > 0 ? "  ·  " + schedule.nextText(dlg.nextRun, Date.now()) : "")
+                        hint: qsTr("An automation starts an agent with your instructions on a timetable, as a helper under the main chat or as a chat of its own. They're made and changed in Automations (Ctrl+Shift+T).")
+                        actions: PrimaryButton {
+                            visible: dlg.mine.length > 0
+                            text: qsTr("Open Automations")
+                            trailingIcon: "chevron-right"
+                            quiet: true
+                            implicitHeight: 30
+                            onClicked: { dlg.close(); backend.openAutomation("") }
+                        }
+
+                        SettingsCard {
+                            visible: dlg.mine.length === 0
+                            EmptyState {
+                                Layout.topMargin: 8
+                                Layout.bottomMargin: 8
+                                icon: "calendar-clock"
+                                title: qsTr("No automations yet")
+                                text: qsTr("Have an agent run on a timetable: nightly dependency updates, a weekly report, a check each morning.")
+                                actionText: qsTr("Open Automations")
+                                actionIcon: "calendar-clock"
+                                onAction: { dlg.close(); backend.openAutomation("") }
+                            }
+                        }
+                        SettingsCard {
+                            visible: dlg.mine.length > 0
+                            padding: 0
+                            spacing: 0
+                            Repeater {
+                                model: dlg.visible ? dlg.mine : []
+                                delegate: SettingsListRow {
+                                    id: arow
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var a: modelData
+                                    divider: index > 0
+                                    title: a.name || ""
+                                    subtitle: a.once_at > 0 || a.cron ? schedule.describe(a.cron || "", a.once_at || 0, a.tz || backend.serverTz) : (a.describe || "")
+                                    leadingWidth: 34
+                                    leading: IconTile { icon: "calendar-clock"; tint: arow.a.enabled ? Ui.accent : Ui.muted }
+                                    badges: Chip { visible: !arow.a.enabled; text: qsTr("paused"); tint: Ui.muted }
+                                    metaWidth: 150
+                                    meta: Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignRight
+                                        textFormat: Text.PlainText
+                                        text: arow.a.enabled && arow.a.next && arow.a.next.length ? schedule.nextText(arow.a.next[0], Date.now()) : ""
+                                        color: Ui.muted
+                                        font.pixelSize: Ui.fontSmall + 1
+                                        elide: Text.ElideRight
+                                    }
+                                    actionsWidth: 32
+                                    actions: IconButton {
+                                        icon: "chevron-right"
+                                        tip: qsTr("Open in Automations")
+                                        onClicked: { dlg.close(); backend.openAutomation(arow.a.id) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---------- Danger zone ----------
+                PanelPage {
+                    current: dlg.section === "danger"
+
+                    SettingsCard {
+                        tone: Ui.bad
+                        padding: 0
+                        spacing: 0
+                        SettingRow {
+                            title: qsTr("Delete project")
+                            description: qsTr("Its chats, repositories, memory, secrets and image go too, here and on every machine. This can't be undone.")
+                            controlWidth: 230
+                            ConfirmButton {
+                                visible: dlg.editing
+                                flat: false
+                                icon: "trash-2"
+                                text: qsTr("Delete project")
+                                confirmText: qsTr("Delete it and all its chats?")
+                                onConfirmed: { backend.deleteProject(backend.projectId); dlg.close() }
+                            }
+                        }
+                    }
+                }
             }
-        }
-    }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: dlg.permission === "auto" ? qsTr("Agents run commands and edit files without asking: each chat's container is its sandbox, and pushes still need your permission.")
-            : qsTr("Every command and file edit waits for your approval in the chat (and the inbox). Unanswered requests are denied after 30 minutes.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
 
-    FieldLabel { text: qsTr("Runs on") }
-    Field {
-        id: labelsField
-        Layout.fillWidth: true
-        placeholderText: qsTr("Any machine, or only machines with these labels")
-    }
-    Text {
-        readonly property var fits: (labelsField.text, backend.machines.filter(m => dlg.wanted().every(l => (m.labels || []).includes(l))))
-        Layout.fillWidth: true
-        text: fits.length === 0 ? qsTr("No machine has these labels yet: chats won't start until one does (Settings → Machines).")
-            : qsTr("Chats go to the least busy of: %1.").arg(fits.map(m => m.name).join(", "))
-        color: fits.length === 0 ? Ui.warn : Ui.muted
-        font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap; textFormat: Text.PlainText
-    }
-
-    FieldLabel { text: qsTr("Network") }
-    Row {
-        spacing: 0
-        Repeater {
-            model: [{ k: "open", t: qsTr("Full internet") }, { k: "restricted", t: qsTr("Allowlist") }, { k: "none", t: qsTr("No network") }]
-            delegate: Rectangle {
-                required property var modelData
-                width: lbl.implicitWidth + 28; height: 32
-                radius: Ui.smallRadius
-                color: dlg.network === modelData.k ? Ui.accentSoft : segHover.hovered ? Ui.selection : "transparent"
-                border.color: dlg.network === modelData.k ? Ui.accent : Ui.line
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
-                Text { textFormat: Text.PlainText; id: lbl; anchors.centerIn: parent; text: modelData.t; color: dlg.network === modelData.k ? Ui.accent : Ui.text; font.pixelSize: Ui.fontBody }
-                HoverHandler { id: segHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: dlg.network = modelData.k }
+            ErrorBanner {
+                Layout.leftMargin: 32
+                Layout.rightMargin: 32
+                Layout.bottomMargin: 10
+                text: dlg.err
+                onDismissed: dlg.err = ""
             }
-        }
-    }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: dlg.network === "open" ? qsTr("Any public host. Your LAN and tailnet are always blocked.")
-            : dlg.network === "restricted" ? qsTr("Only these hosts (and the presets you pick). Wildcards like *.example.com work.")
-            : qsTr("No access at all. The model still works; it uses a separate channel.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-    Flow {
-        Layout.fillWidth: true
-        spacing: 6
-        visible: dlg.network === "restricted"
-        Repeater {
-            model: dlg.presets
-            delegate: Chip {
-                required property string modelData
-                text: modelData.slice(1)
-                tip: (dlg.presetHosts[modelData] || []).join(", ")
-                tint: dlg.allow.includes(modelData) ? Ui.accent : Ui.muted
-                filled: dlg.allow.includes(modelData)
-                clickable: true
-                onClicked: {
-                    const a = dlg.allow.slice()
-                    const i = a.indexOf(modelData)
-                    if (i >= 0) a.splice(i, 1); else a.push(modelData)
-                    dlg.allow = a
+
+            // ===== save or not =====
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 62
+                color: "transparent"
+                Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Ui.line }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 32
+                    anchors.rightMargin: 16
+                    spacing: 8
+                    Item { // where the form stands
+                        Layout.fillWidth: true
+                        implicitHeight: 20
+                        Row {
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+                            opacity: dlg.editing && dlg.dirty ? 1 : 0
+                            visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                            Rectangle { anchors.verticalCenter: parent.verticalCenter; width: 8; height: 8; radius: 4; color: Ui.accent }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: qsTr("Unsaved changes")
+                                color: Ui.strong
+                                font.pixelSize: Ui.fontSmall + 1
+                                font.weight: Font.Medium
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            opacity: dlg.editing && dlg.dirty ? 0 : 1
+                            visible: opacity > 0
+                            Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                            textFormat: Text.PlainText
+                            text: dlg.editing ? qsTr("No unsaved changes") : qsTr("Only a name is needed; the rest can wait.")
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall + 1
+                            elide: Text.ElideRight
+                        }
+                    }
+                    PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() }
+                    PrimaryButton {
+                        text: dlg.editing ? qsTr("Save") : qsTr("Create project")
+                        enabled: name.text.trim() !== ""
+                        busy: dlg.saving
+                        onClicked: dlg.save()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Ctrl+S")
+                    }
                 }
             }
         }
     }
-    Field {
-        id: allowField
-        visible: dlg.network === "restricted"
-        Layout.fillWidth: true
-        placeholderText: "api.example.com, *.internal-mirror.io"
-    }
-    // connected tools are reached by Switchboard itself, not through this policy
-    RowLayout {
-        visible: dlg.editing && dlg.network !== "none" && mcpSection.reach.length > 0
-        Layout.fillWidth: true
-        spacing: 6
-        Icon { Layout.alignment: Qt.AlignTop; name: "plug"; size: 13; color: Ui.muted }
-        Text {
-            Layout.fillWidth: true
-            textFormat: Text.PlainText // server names are the user's, hosts from their addresses
-            wrapMode: Text.Wrap
-            text: qsTr("Also reachable through Switchboard: %1").arg(mcpSection.reach.map(r => qsTr("%1 (%2)").arg(r.host).arg(r.name)).join(", "))
-            color: Ui.muted; font.pixelSize: Ui.fontSmall
-        }
-    }
-
-    McpProjectSection {
-        id: mcpSection
-        Layout.fillWidth: true
-        Layout.topMargin: 6
-        projectId: dlg.editing && dlg.visible ? backend.projectId : ""
-        network: dlg.network
-        onOpenSettings: { dlg.close(); backend.openSettings(1) }
-    }
-
-    FieldLabel { text: qsTr("Default model") }
-    Select {
-        id: model
-        Layout.fillWidth: true
-        model: backend.models.map(m => backend.modelLabel(m.id))
-    }
-    FieldLabel { text: qsTr("When its provider keeps limiting requests") }
-    Select {
-        id: fallback
-        Layout.fillWidth: true
-        model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
-    }
-
-    FieldLabel { text: qsTr("Advisor") }
-    Select {
-        id: advisorSel
-        objectName: "advisorSelect"
-        Layout.fillWidth: true
-        model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
-                qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
-        onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
-        onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.models[i - 2].id
-    }
-    Text {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true
-        text: qsTr("A model its helpers and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
-        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
-    }
-
-    // Scheduled work lives in Automations (Ctrl+Shift+T): one line here leads there.
-    Rectangle {
-        id: autoRow
-        visible: dlg.editing
-        Layout.fillWidth: true
-        Layout.topMargin: 8
-        implicitHeight: 52
-        radius: Math.max(Ui.smallRadius, 8)
-        color: Ui.surface
-        border.color: Ui.line
-        readonly property var mine: backend.automations.filter(a => a.project_id === backend.projectId)
-        readonly property var on: mine.filter(a => a.enabled)
-        readonly property real next: on.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 14
-            anchors.rightMargin: 10
-            spacing: 10
-            Icon { name: "calendar-clock"; size: 18; color: Ui.accent }
-            Column {
-                Layout.fillWidth: true
-                spacing: 2
-                Text { textFormat: Text.PlainText; text: qsTr("Automations"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
-                Text {
-                    width: parent.width
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    readonly property var box: autoRow
-                    text: box.mine.length === 0 ? qsTr("None yet: recurring work on a timetable")
-                        : (box.on.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(box.on.length))
-                          + (box.next > 0 ? "  ·  " + schedule.nextText(box.next, Date.now()) : "")
-                    color: Ui.muted
-                    font.pixelSize: Ui.fontSmall + 1
-                }
-            }
-            PrimaryButton {
-                text: qsTr("Open Automations")
-                trailingIcon: "chevron-right"
-                quiet: true
-                onClicked: { dlg.close(); backend.openAutomation("") }
-            }
-        }
-    }
-
-    Text { textFormat: Text.PlainText; visible: dlg.err !== ""; text: dlg.err; color: Ui.bad; font.pixelSize: Ui.fontSmall; Layout.fillWidth: true; wrapMode: Text.Wrap }
-
-    footer: [
-        ConfirmButton { // left, away from Save
-            visible: dlg.editing
-            text: qsTr("Delete project")
-            confirmText: qsTr("Delete it and all its chats?")
-            onConfirmed: { backend.deleteProject(backend.projectId); dlg.close() }
-        },
-        Item { Layout.fillWidth: true },
-        PrimaryButton { text: qsTr("Cancel"); quiet: true; onClicked: dlg.close() },
-        PrimaryButton { text: dlg.editing ? qsTr("Save") : qsTr("Create project"); enabled: name.text.trim() !== ""; busy: dlg.saving; onClicked: dlg.save() }
-    ]
 }

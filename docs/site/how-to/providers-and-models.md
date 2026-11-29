@@ -124,7 +124,7 @@ From the terminal: `sbctl model <chat-id> <model-id>`.
 
 ## A fallback when a provider keeps limiting you
 
-In **Project settings → When its provider keeps limiting requests**, choose **Switch to …** a
+In **Project settings → Models → When rate-limited**, choose **Switch to …** a
 model. A chat switches to it (with the usual hand-off brief and a note to carry on with its
 task) when its provider asks it to wait **a minute or more**, or limits it in **three
 separate spells within two minutes**. Each chat switches once and never back on its own.
