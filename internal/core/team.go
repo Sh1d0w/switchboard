@@ -126,3 +126,33 @@ func firstNonEmpty(s ...string) string {
 	}
 	return ""
 }
+
+// backToArchive files a helper away again after a turn another agent woke it for: one that
+// has reported is finished, and a question from its coordinator, or a stray message, would
+// otherwise leave it open in the sidebar for good. A turn the user spoke in keeps it open:
+// they're working with it. (A message brought it out of the archive: deliver.)
+func (e *Engine) backToArchive(t *store.Thread, userTurn bool) {
+	if t.Kind != "sub" || t.ParentID == "" || userTurn || t.Archived || e.keepRunOpen(t) || !e.reported(t) {
+		return
+	}
+	if n, _ := e.st.PendingMail(t.ID); n > 0 {
+		return // more is on its way: the next turn decides
+	}
+	e.setStatus(t, "done")
+	_ = e.SetArchived(t.ID, true)
+}
+
+// reported: the helper delivered a report to its parent (it's finished, unless given more).
+func (e *Engine) reported(t *store.Thread) bool {
+	evs, err := e.st.RecentEvents(t.ParentID, []string{"subagent_finished"}, 200)
+	if err != nil {
+		return false
+	}
+	for _, ev := range evs {
+		var p struct{ Child string }
+		if json.Unmarshal(ev.Payload, &p) == nil && p.Child == t.ID {
+			return true
+		}
+	}
+	return false
+}

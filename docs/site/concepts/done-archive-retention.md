@@ -68,7 +68,9 @@ meanwhile is left alone.
 
 You archive a chat yourself (hover it in the sidebar), and **helpers are archived when they
 finish**. Archived chats move under **Archived · N** in the sidebar, collapsed; open it to
-search them. A new message to an archived chat brings it back.
+search them. A new message to an archived chat brings it back. A helper that has reported and
+is brought back by its coordinator's (or another agent's) message goes back to the archive when
+that turn ends, unless more messages wait for it; if you write in its chat, it stays open.
 
 After an archived chat has been left alone for **10 minutes**, a sweep (every 10 minutes)
 frees its container, workspace and home, here and on its machine. The 10 minutes let a quick
