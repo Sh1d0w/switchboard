@@ -27,7 +27,7 @@ Don't reinstall what's there.
 
 ## Write the script
 
-**Project settings → Bootstrap script**:
+**Project settings → Image → Bootstrap script**:
 
 ```bash
 # Go 1.24 from the official tarball, checked
@@ -91,7 +91,7 @@ npm config delete //registry.npmjs.org/:_authToken --location=global
 
 ## The start hook
 
-**Project settings → Start hook** runs for **each chat**, in `/work`, before the agent starts:
+**Project settings → Environment → Start hook** runs for **each chat**, in `/work`, before the agent starts:
 quick steps such as fetching dependencies or activating a licence.
 
 - It sees **Start** secrets as environment variables; they're deleted before the agent runs.
@@ -118,7 +118,7 @@ activation in the hook), see the Unity recipe in `docs/recipes/unity.md`.
 
 > The `bootstrap` skill ships with Switchboard. See [Skills](../concepts/skills.md).
 
-<!-- source: internal/core/skills/bootstrap.md; clients/desktop/src/ProjectDialog.qml:185-195; docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills/bootstrap.md; clients/desktop/src/ProjectDialog.qml; docs/STATUS.md "Skills" -->
 
 Send `/bootstrap` in the project's chat, optionally with notes (`/bootstrap only the api repo`
 or `/bootstrap tests need Postgres 16`), or press **Ask the agent** next to the bootstrap

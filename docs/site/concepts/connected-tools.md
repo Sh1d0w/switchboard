@@ -45,7 +45,7 @@ flowchart LR
 
 - **Servers are global; projects attach them.** You add Jira once, in **Settings → Git
   connections → Connected tools**. Each project then switches on the servers it uses, in
-  **Project settings → Connected tools**. Every chat in that project gets them: the
+  **Project settings → Network & tools → Connected tools**. Every chat in that project gets them: the
   coordinator, helpers, plain chats and automation runs.
 - **Two tools, not dozens.** Agents get `switchboard_mcp_tools`, to look up what a server
   offers and a tool's arguments, and `switchboard_mcp_call`, to call one. Each agent's
@@ -111,7 +111,7 @@ the tool changed since**. See
 
 A few rules always hold:
 
-- In a project set to **Ask me first** (Project settings → Commands and edits), every
+- In a project set to **Ask me first** (Project settings → Permissions → Commands and edits), every
   connected tool call asks, whatever its policy.
 - A call whose arguments contain the value of one of the project's secrets is refused.
 - Automations wait for your approval like any chat, unless you turn on their
@@ -132,7 +132,7 @@ proxy.
   see it, the Network section adds a line: "Also reachable through Switchboard:
   mcp.atlassian.com (Jira)".
 
-![Project settings → Connected tools](../assets/connected-tools-project.png)
+![Project settings → Network & tools → Connected tools](../assets/connected-tools-project.png)
 
 ## What leaves the machine
 

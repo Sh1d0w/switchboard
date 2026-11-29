@@ -68,7 +68,7 @@ make status                                # running? which chat containers are 
   `/work/.attachments/` for the agent to read with tools.
 
 - **"Rate limited" lines in the chat**: Your provider is limiting requests; OpenCode retries by itself. Set a fallback model in
-  **Project settings → When its provider keeps limiting requests**.
+  **Project settings → Models → When rate-limited**.
 
 - **`pick a model (add a provider first)`**: The project has no default model, or it was removed. Set **Default model** in project
   settings.
@@ -86,7 +86,7 @@ make status                                # running? which chat containers are 
 
 - **`helpers cannot start more helpers at this depth`**: Only the coordinator (or a plain chat) starts helpers. A helper that needs another agent asks its coordinator, which starts it and relays between them.
 
-- **The bootstrap build failed**: Open **Project settings** for the build log. The script runs with `set -euo pipefail` as
+- **The bootstrap build failed**: Open **Project settings → Image** for the build log. The script runs with `set -euo pipefail` as
   root; a typo or a failed download stops it. Fix it and **Rebuild**.
 
 - **A connection from a chat was blocked**: The project's network policy refused it (the chat shows the host and why). Add the host
@@ -179,7 +179,7 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 
 - **Agents say `connected tools are unavailable: this project has no network access`**: The project's network policy is **No network**. Choose Allowlist or Full internet to use connected tools.
 
-- **An agent doesn't seem to know a tool exists**: The tool may be **Off** (agents don't see Off tools), or the server is switched off for the project. Check Project settings → Connected tools → Choose tools. If the service added tools, press **Read its tools again** on the server's row in Settings.
+- **An agent doesn't seem to know a tool exists**: The tool may be **Off** (agents don't see Off tools), or the server is switched off for the project. Check Project settings → Network & tools → Connected tools → Choose tools. If the service added tools, press **Read its tools again** on the server's row in Settings.
 
 - **`this tool needs interactive input, which Switchboard doesn't support`**: The tool wants to ask you something mid-call. Switchboard doesn't support that; use another tool or do that step yourself.
 

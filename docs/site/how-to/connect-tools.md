@@ -37,10 +37,10 @@ network policy isn't **No network**.
 6. Your browser opens Atlassian's sign-in page. Sign in and approve Switchboard. The browser
    then says you can close the tab, and the dialog carries on by itself. The row in Settings
    shows **Connected** with "Signed in · 23 tools".
-7. Open the project's settings (Ctrl+,) and find **Connected tools**. Switch **Jira and
+7. Open the project's settings (Ctrl+,), go to **Network & tools** and find **Connected tools**. Switch **Jira and
    Confluence** on. Every chat, helper and automation in the project can now use it.
 
-   ![Project settings → Connected tools](../assets/connected-tools-project.png)
+   ![Project settings → Network & tools → Connected tools](../assets/connected-tools-project.png)
 
 8. Press **Choose tools** to see each tool. Reading tools start at **Allow** and the rest at
    **Ask**; change any of them, or use **Allow all** / **Ask all** for a group. Changes apply

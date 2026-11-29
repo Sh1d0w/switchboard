@@ -14,7 +14,7 @@ agent starts.
 ## 1. Bootstrap: install the editor
 
 Pick the version on <https://unity.com/releases/editor/archive> and copy the **Linux**
-editor download link (it contains the version's changeset). Project settings → Bootstrap:
+editor download link (it contains the version's changeset). Project settings → Image → Bootstrap script:
 
 ```sh
 apt-get update -qq
@@ -32,7 +32,7 @@ which Switchboard machines don't offer yet.
 
 ## 2. Secrets: the license
 
-Project settings → Secrets, scope **start**:
+Project settings → Environment → Secrets, scope **start**:
 
 - **Personal:** activate once in Unity Hub on your own computer (Preferences → Licenses →
   Add → Get a free personal license), then store the content of `Unity_lic.ulf` as
@@ -43,7 +43,7 @@ Project settings → Secrets, scope **start**:
 
 ## 3. Start hook: activate
 
-Project settings → Start hook:
+Project settings → Environment → Start hook:
 
 ```sh
 # The hook runs with an empty HOME of its own; $SB_HOME is the chat's home, where the editor

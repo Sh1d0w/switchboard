@@ -138,7 +138,7 @@ From the terminal: `sbctl approve <inbox-id>` (add `--always` to also allow the 
 ## Ask mode: approving commands and edits
 
 By default agents **run freely** inside their container. For a project where you want to
-see everything first, set **Project settings → Commands and edits → Ask me first**. From the
+see everything first, set **Project settings → Permissions → Commands and edits → Ask me first**. From the
 next chat start, every command and file edit the agent wants waits as a card (in the chat
 and under **Needs you**) showing the exact command or file: **Allow** or **Deny**.
 

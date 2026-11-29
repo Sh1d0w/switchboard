@@ -86,8 +86,9 @@ In a comment box: **Ctrl+Enter** adds it to your review, **Ctrl+Shift+Enter** se
 | **Ctrl+S** | An artifact being edited | Save |
 | **Ctrl+S** | A memory file being edited | Save |
 | **Ctrl+S** | A skill being edited | Save |
+| **Ctrl+S** | Project settings, New project | Save, or create the project (editors behind it leave the key alone) |
 
-<!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/MemoryView.qml:287; clients/desktop/src/SkillsEditor.qml:427 -->
+<!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/MemoryView.qml:296; clients/desktop/src/SkillsEditor.qml:427; clients/desktop/src/ProjectDialog.qml (Shortcut Ctrl+S); clients/desktop/src/Main.qml (saveKeyTaken) -->
 
 ## In the Artifacts browser (Ctrl+Shift+F)
 

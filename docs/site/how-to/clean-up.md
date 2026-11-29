@@ -84,6 +84,6 @@ sbctl artifact rm <id> <id>             # delete for good
 
 ## Delete a whole project
 
-**Project settings → Delete project** (or `sbctl project rm <id>`): all its chats,
+**Project settings → Danger zone → Delete project** (or `sbctl project rm <id>`): all its chats,
 repositories, memory, secrets, schedules, its image and build files, here and on every
 machine. Memory goes too, so copy anything you want to keep from the Memory tab first.
