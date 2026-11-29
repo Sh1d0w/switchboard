@@ -117,7 +117,7 @@ ColumnLayout {
                                 color: mrow.modelData.tested ? Ui.ok : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
                             }
                         }
-                        metaWidth: 236
+                        metaWidth: 272
                         meta: [
                             Item { Layout.fillWidth: true },
                             Chip { visible: mrow.modelData.caps.tools !== undefined; text: mrow.modelData.caps.tools ? qsTr("tools") : qsTr("no tools"); tint: mrow.modelData.caps.tools ? Ui.ok : Ui.warn },

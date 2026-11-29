@@ -37,6 +37,8 @@ Popup {
         if (i === 7) webSearchPane.load()
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
+    // a section opened on one of its parts (Connections: "git", "tools", "repos")
+    function openPart(i, part) { if (i === 1) connectionsPane.part = part; openTab(i) }
 
     anchors.centerIn: Overlay.overlay
     width: Math.min(980, (parent ? parent.width : 1000) - 80)

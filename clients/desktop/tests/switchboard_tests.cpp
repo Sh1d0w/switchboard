@@ -2840,7 +2840,7 @@ Rectangle {
             QVariantMap{{"id", "pv_1/claude-opus-5-5"}, {"provider_id", "pv_1"}, {"name", "claude-opus-5-5"}, {"tested", true},
                         {"caps", QVariantMap{{"tools", true}, {"vision", true}, {"reasoning", true}, {"context", 1000000}, {"price_in", 5}, {"price_out", 25}}}},
             QVariantMap{{"id", "pv_1/claude-haiku-5"}, {"provider_id", "pv_1"}, {"name", "claude-haiku-5"}, {"tested", false},
-                        {"caps", QVariantMap{{"tools", true}, {"vision", true}, {"context", 200000}}}},
+                        {"caps", QVariantMap{{"tools", false}, {"vision", false}, {"reasoning", true}, {"context", 200000}}}},
         };
         h.backend.m_machines = {
             QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"running", 2}, {"capacity", 4}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
@@ -2875,6 +2875,11 @@ Rectangle {
             if (o->property("priceFor").isValid())
                 QMetaObject::invokeMethod(o, "editPrices", Q_ARG(QVariant, h.backend.m_models[0]));
         h.shot("state-models");
+        // an action that failed, on a page that scrolls: the banner comes into view
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("priceFor").isValid()) { o->setProperty("priceFor", ""); o->setProperty("err", "Connection refused"); }
+        QTest::qWait(300);
+        h.shot("state-error");
         // usage: nothing in the period
         QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 2));
         QTest::qWait(300);
