@@ -1717,17 +1717,24 @@ private slots:
                     QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
                     // the header: a coordinator shows what it does, not a branch
-                    bool lean = false, attributed = false;
+                    bool lean = false, attributed = false, titled = false;
                     std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) { // (delegates are items, not QObject children)
                         const QString text = item->property("text").toString();
                         lean |= text == "plans and delegates · base sb/main";
                         attributed |= text == "Files from h1 title";
+                        titled |= text == QString(id) + " title"; // a helper's header: its own title, not its role
                         for (const QQuickItem *c : item->childItems())
                             walk(c);
                     };
                     walk(qobject_cast<const QQuickItem *>(pane));
                     QCOMPARE(lean, QString(id) == "main");
                     QVERIFY2(attributed, "the helper's files aren't attributed to it");
+                    if (QString(id) != "main")
+                        QVERIFY2(titled, qPrintable(QString("%1's header doesn't show its title").arg(id)));
+                    if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+                        QTest::qWait(300);
+                        view.grabWindow().save(dir + "/chatpane-" + id + ".png");
+                    }
                 }
                 QQuickItem *staged = nullptr; // the push's card offers its staged diff
                 QTRY_VERIFY((staged = itemsNamed(view.contentItem(), "cardStagedDiff").value(0)));
