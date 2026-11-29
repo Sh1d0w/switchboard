@@ -665,6 +665,31 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
+### GIT-007 · Helpers deliver code as self-reviewed draft requests
+
+- **Behaviour:** A helper's code work in a connected repository starts from the default branch's latest commit, and goes out as a draft pull/merge request after its self-review (unless project memory says otherwise). No permission is needed for that draft, or for pushing the helper's branch while its request is open.
+- **Acceptance:**
+  - a helper's draft without `review` is refused;
+  - `review` lands in the description under **Self-review**;
+  - a GitHub draft is `draft: true`, a GitLab one has a `Draft:` title;
+  - an automation's run still needs its Allow switches;
+  - a non-draft request still asks.
+- **API / events / tools:** tools: `open_pull_request` (`draft`, `review`), `push_branch`; events: `pull_request` (in the helper's chat and its coordinator's, with `draft`, `from`).
+- **Desktop:** transcript cards.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### GIT-008 · Switchboard watches open requests
+
+- **Behaviour:** Every 2 minutes the control plane reads each open request (state, draft, conflicts, checks, reviews) and wakes its helper on merge conflicts, failing checks on the latest commit, new reviews or comments (framed as untrusted), or closing without merge. Each piece of news is told once per head commit.
+- **Acceptance:**
+  - news isn't repeated for the same commit;
+  - checks show `unknown` without the GitHub App's read permission;
+  - a helper with a request open isn't archived on report, nor by a turn another agent woke it for;
+  - on merge, the helper is marked done (by `merged`) and its coordinator is told.
+- **API / events / tools:** API: `GET /projects/{id}/pulls` (`?chat=`); events: `pr_status` (helper's and coordinator's chats), `pulls` (project).
+- **Desktop:** the request's card (status) and the pull requests panel (in progress).
+- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+
 ### GIT-005 · Repository policy settings
 
 - **Behaviour:** Two server-wide lists: **Local repository folders** (where local repositories may live) and **Private git hosts** (your own git servers, reachable without a connection). Each entry has a remove button; an add field adds one (several hosts at once, separated by commas). Both start empty, except that on the server's first start with the policy the folders start as the home folder when existing projects used local repositories there. An empty folder list explains that local repositories can't be used until one is added.
