@@ -90,7 +90,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // (the Automations popup has its own Ctrl+S: the editors under it stand down meanwhile)
-    readonly property bool automationsOpen: automations.opened
+    // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
+    readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
     // (also while one animates in or out)
     readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible
