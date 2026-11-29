@@ -292,3 +292,43 @@ func TestMergedMidTurnFinishesAtTurnEnd(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// The apps' Reload reads the project's open requests from the host now, and lists them.
+func TestRefreshPullsReadsTheHost(t *testing.T) {
+	state := "open"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/app/pulls/9":
+			_, _ = w.Write([]byte(`{"state":"` + state + `","draft":false,"title":"Renamed","mergeable":true,"mergeable_state":"clean","comments":0,"review_comments":0,"head":{"sha":"abc"}}`))
+		case "/repos/me/app/issues/9/comments", "/repos/me/app/pulls/9/reviews", "/repos/me/app/pulls/9/comments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	d := newDoneTree(t)
+	d.e.pullToken = func(context.Context, store.Repo) (*store.Connection, string, error) {
+		return &store.Connection{Kind: "github"}, "tok", nil
+	}
+	p, _ := d.e.st.Project(d.p.ID)
+	p.Repos = []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}
+	_ = d.e.st.UpdateProject(p)
+	h := d.sibl
+	_ = d.e.st.PutPullRequest(&store.PullRequest{ThreadID: h.ID, Repo: "app", ProjectID: p.ID, Kind: "pull_request", Number: 9, URL: "u", Branch: h.Branch, Base: "main", Title: "Old"})
+	prs, err := d.e.RefreshPulls(context.Background(), p.ID)
+	if err != nil || len(prs) != 1 || prs[0].Title != "Renamed" {
+		t.Fatalf("refresh: %v %+v", err, prs)
+	}
+	// a sweep under way: the list as it is, no second reader
+	d.e.pullWatching.Store(true)
+	state = "closed"
+	prs, _ = d.e.RefreshPulls(context.Background(), p.ID)
+	if prs[0].State != "open" {
+		t.Errorf("read again during a sweep: %+v", prs[0])
+	}
+	d.e.pullWatching.Store(false)
+}

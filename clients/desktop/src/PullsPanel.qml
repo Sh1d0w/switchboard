@@ -4,8 +4,8 @@ import QtQuick.Layouts
 
 // The side panel's Pull requests tab: the project's pull and merge requests (helpers'
 // drafts, followed by Switchboard until they're merged), grouped by the helper that opened
-// them. "This chat" shows the open chat's tree (its top-level chat and every helper under
-// it), "Project" every request, the open chat's tree first. A row opens the request in the
+// them. "This chat" shows the open chat's and its helpers' (theirs too), "Project" every
+// request, the open chat's first. A row opens the request in the
 // browser; its chat button opens the helper's chat.
 Item {
     id: pp
@@ -16,9 +16,9 @@ Item {
 
     // (backend.threads: a chat's parent can arrive after its requests. The strings change, and
     // so rebuild the list, only when a tree does: not on every status the sidebar hears of.)
-    readonly property string root: (backend.threads, backend.threadId !== "" ? backend.rootChat(backend.threadId) : "")
-    readonly property string roots: (backend.threads, all.map(pr => backend.rootChat(pr.thread_id)).join("|"))
-    function inTree(pr) { return pp.root !== "" && backend.rootChat(pr.thread_id) === pp.root }
+    readonly property string root: backend.threadId
+    readonly property string roots: (backend.threads, all.map(pr => backend.isUnder(pr.thread_id, pp.root) ? "1" : "0").join(""))
+    function inTree(pr) { return pp.root !== "" && backend.isUnder(pr.thread_id, pp.root) }
     readonly property var all: pp.visible ? backend.pulls : []
     readonly property var mine: (pp.roots, all.filter(pr => pp.inTree(pr)))
     readonly property bool scoped: scope === "chat" && root !== ""
@@ -79,7 +79,13 @@ Item {
                 current: pp.scope
                 onPicked: (k) => pp.scope = k
             }
-            IconButton { icon: "refresh-cw"; iconSize: 14; tip: qsTr("Reload"); onClicked: backend.loadPulls() }
+            IconButton {
+                objectName: "pullsReload"
+                icon: "refresh-cw"; iconSize: 14; tip: qsTr("Check again on GitHub/GitLab")
+                enabled: !backend.pullsLoading
+                onClicked: backend.loadPulls(true)
+                RotationAnimator on rotation { running: backend.pullsLoading; from: 0; to: 360; duration: 900; loops: Animation.Infinite; onStopped: target.rotation = 0 }
+            }
         }
 
         ScrollView {
