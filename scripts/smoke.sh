@@ -135,17 +135,17 @@ if [ "${SMOKE_MACHINE:-}" = 1 ]; then
     && ok "same container answers after the control plane restarted" || bad "after control plane restart" "$(tail -3 "$WORK/r2.log")"
 fi
 
-step "5. Orchestrator: two helpers in parallel, reports, merge, artifact, todos"
-timeout 1200 "$SB" chat new "$PROJ" --orchestrator --wait "The calc module is on branch sb/$C1. Use two helpers in parallel, each first merging origin/sb/$C1 into its branch: one adds Mul, one adds Div (returns an error on divide by zero), each with table-driven tests. Wait for both reports, then have one more helper merge their two branches, run go test and commit. Write a short plan artifact describing the work." >"$WORK/orch.log" 2>&1
+step "5. Orchestrator: two agents in parallel, reports, merge, artifact, todos"
+timeout 1200 "$SB" chat new "$PROJ" --orchestrator --wait "The calc module is on branch sb/$C1. Use two agents in parallel, each first merging origin/sb/$C1 into its branch: one adds Mul, one adds Div (returns an error on divide by zero), each with table-driven tests. Wait for both reports, then have one more agent merge their two branches, run go test and commit. Write a short plan artifact describing the work." >"$WORK/orch.log" 2>&1
 O=$(head -1 "$WORK/orch.log")
 "$SB" chats "$PROJ" >"$WORK/tree.txt"
 HELPERS=$(grep -c "^  t" "$WORK/tree.txt" || true)
-[ "$HELPERS" -ge 2 ] && ok "orchestrator started $HELPERS helpers" || bad "helpers started" "$(cat "$WORK/tree.txt")"
-log_has "$O" "\[report\]|helper .* reported" && ok "helpers reported back to the orchestrator" || bad "helper reports"
-# the orchestrator has no checkout: one of its helpers merged the others' work
+[ "$HELPERS" -ge 2 ] && ok "orchestrator started $HELPERS agents" || bad "agents started" "$(cat "$WORK/tree.txt")"
+log_has "$O" "\[report\]|agent .* reported" && ok "agents reported back to the orchestrator" || bad "agent reports"
+# the orchestrator has no checkout: one of its agents merged the others' work
 KIDS=$(awk -v o="$O" '$1==o{f=1;next} f&&/^  t/{print $1;next} f{exit}' "$WORK/tree.txt" | tr '\n' ' ')
 inspect "git clone -q /r/smoke-calc.git /tmp/c && cd /tmp/c && for k in $KIDS; do git checkout -q sb/\$k 2>/dev/null && grep -q 'func Mul' *.go && grep -q 'func Div' *.go && go test ./... 2>&1 && exit 0; done; exit 1" >"$WORK/test2.log" 2>&1 \
-  && ok "a helper's merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
+  && ok "an agent's merged result has Mul and Div and passes go test" || bad "merged result" "$(tail -4 "$WORK/test2.log")"
 "$SB" artifacts "$PROJ" | grep -q "ar_" && ok "plan artifact created" || bad "artifact created"
 if curl -s "$SB_ADDR/api/v1/threads/$O" | grep -q '"todos":\[{'; then ok "todo list recorded"
 else RESULTS+=("WARN  orchestrator did not write a todo list (model's choice)"); printf '\033[33m! orchestrator did not write a todo list (model choice; not a failure)\033[0m\n'; fi
@@ -175,8 +175,8 @@ done
 [ "$NPM" = 200 ] && [ "$EX" != 200 ] && ok "restricted mode: allowlist enforced" || bad "allowlist" "$R"
 "$SB" project set "$PROJ" --network open >/dev/null
 
-step "8. Stop tree halts an orchestrator and its helpers"
-O2=$("$SB" chat new "$PROJ" --orchestrator "Start two helpers: one writes a long README about calc, one adds a Pow function with tests. Wait for them.")
+step "8. Stop tree halts an orchestrator and its agents"
+O2=$("$SB" chat new "$PROJ" --orchestrator "Start two agents: one writes a long README about calc, one adds a Pow function with tests. Wait for them.")
 for _ in $(seq 120); do "$SB" chats "$PROJ" | grep -A9 "^$O2" | grep -q "^  t" && break; sleep 2; done
 sleep 5
 "$SB" stop "$O2" --tree
