@@ -516,6 +516,9 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if err != nil {
 			return err
 		}
+		if r.URL.Query().Get("lean") == "1" {
+			leanEvents(evs)
+		}
 		writeJSON(w, 200, nonNil(evs))
 		return nil
 	})
@@ -777,7 +780,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	a.machineRoutes(h, root)
 	a.skillRoutes(h)
 	a.mcpRoutes(h) // connected tools (mcp.go)
-	root.Handle("/", a.guard(mux))
+	root.Handle("/", a.guard(gzipJSON(mux)))
 	return root
 }
 
@@ -1233,6 +1236,34 @@ func ok(w http.ResponseWriter, err error) error {
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
+}
+
+// leanEvents drops what the app's tidy view never shows from a chat's history: the output
+// of tool calls and the text of reasoning (most of a chat's bytes). Everything else is as
+// stored; the detailed view asks without lean.
+func leanEvents(evs []store.Event) {
+	for i := range evs {
+		var drop string
+		switch evs[i].Type {
+		case "tool_call":
+			drop = "output"
+		case "reasoning":
+			drop = "text"
+		default:
+			continue
+		}
+		var p map[string]json.RawMessage
+		if json.Unmarshal(evs[i].Payload, &p) != nil {
+			continue
+		}
+		if _, ok := p[drop]; !ok {
+			continue
+		}
+		delete(p, drop)
+		if b, err := json.Marshal(p); err == nil {
+			evs[i].Payload = b
+		}
+	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

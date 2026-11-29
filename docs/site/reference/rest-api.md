@@ -45,6 +45,7 @@ Tools like `curl` and `sbctl` send neither header, so they pass. The GitHub conn
 
 - Request bodies are JSON, read up to 4 MB. An empty body counts as `{}`. A body that isn't valid JSON gets `400` with `invalid JSON: ...`.
 - Responses are JSON (`Content-Type: application/json`), except blobs, the stream, and the GitHub connect pages.
+- JSON responses under `/api/v1/` are gzip-compressed (`Content-Encoding: gzip`, `Vary: Accept-Encoding`) when the request's `Accept-Encoding` allows gzip. The stream, blobs and pages never are. `curl --compressed`, Go's and Qt's HTTP clients unpack it themselves.
 - Lists come back as `[]` rather than `null` for most routes.
 - Routes that just do something answer `{"ok": true}`.
 - Times are Unix milliseconds unless a field says otherwise.
@@ -568,7 +569,7 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 | `GET` | `/api/v1/last_event` | The newest stored event's id, across all projects |
 | `GET` | `/api/v1/projects/{id}/last_event` | The newest stored event's id in one project |
 | `GET` | `/api/v1/projects/{id}/events` | Stored events of a project after `?since=` |
-| `GET` | `/api/v1/threads/{id}/events` | Stored events of a chat after `?since=` (its transcript) |
+| `GET` | `/api/v1/threads/{id}/events` | Stored events of a chat after `?since=` (its transcript); `&lean=1` leaves out `tool_call` output and `reasoning` text |
 
 An **event** is:
 
