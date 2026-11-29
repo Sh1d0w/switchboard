@@ -675,7 +675,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
   - an automation's run still needs its Allow switches;
   - a non-draft request still asks.
 - **API / events / tools:** tools: `open_pull_request` (`draft`, `review`), `push_branch`; events: `pull_request` (in the helper's chat and its coordinator's, with `draft`, `from`).
-- **Desktop:** transcript cards.
+- **Desktop:** transcript cards (with the request's live status: GIT-009), the Pull requests panel (GIT-010).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
 ### GIT-008 · Switchboard watches open requests
@@ -687,8 +687,35 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
   - a helper with a request open isn't archived on report, nor by a turn another agent woke it for;
   - on merge, the helper is marked done (by `merged`) and its coordinator is told.
 - **API / events / tools:** API: `GET /projects/{id}/pulls` (`?chat=`); events: `pr_status` (helper's and coordinator's chats), `pulls` (project).
-- **Desktop:** the request's card (status) and the pull requests panel (in progress).
-- **Parity:** Desktop ☐ · Android ☐ · sbctl ☐
+- **Desktop:** the request's card in the chat shows how it stands, live (GIT-009); the side panel's Pull requests tab lists them (GIT-010).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+
+### GIT-009 · A request's card follows it
+
+- **Behaviour:** The "Opened pull request #N" card (in the helper's chat, and in its coordinator's with "by <helper>") shows the request's state and status as chips, updated in place as Switchboard's watcher sees it change: Draft / Open / Merged / Closed, checks, conflicts, changes requested and the number of reviews.
+- **Acceptance:**
+  - a `pr_status` event updates every card of that request (keyed by the helper's chat, repository and number) and never adds a transcript row, nor splits a run of steps; with no card it's ignored;
+  - an "Updated pull request #N" card (new commits) starts from how the request stood;
+  - checks show only after the watcher's first look; conflicts, checks and changes requested only while the request is open;
+  - unknown checks explain the GitHub App's missing Checks and Commit statuses read permissions (a merge request: its pipeline can't be read);
+  - in the coordinator's chat "by <helper title>" opens the helper's chat;
+  - a reloaded chat shows exactly what it showed live.
+- **API / events / tools:** events: `pull_request` (`from`, `draft`), `pr_status`.
+- **Desktop:** transcript; see the [client contract](client-contract.md#pull-request-cards-and-the-pull-requests-panel).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### GIT-010 · Pull requests panel
+
+- **Behaviour:** The side panel's **Pull requests** tab lists the project's pull and merge requests, grouped by the helper that opened them: the open chat's own first, then the rest of its tree. **This chat** shows the open chat's tree (its top-level chat and every helper under it), **Project** every request, with the others under "Elsewhere in the project". Each row shows the request's title, repository and number, branch and target, state, checks, conflicts, changes requested, reviews and when Switchboard last checked it. A header button shows how many are open.
+- **Acceptance:**
+  - the list is `GET /projects/{id}/pulls`, reloaded when a project opens, on reconnecting, and on `pulls` and `pr_status` events for the open project (one reload for a burst);
+  - clicking a row opens the request in the browser; its chat button (and the group's title) opens the helper's chat;
+  - the header button appears once the project has a request, with a badge counting the open ones (red when one has conflicts, failing checks or changes requested); the tab shows the same count;
+  - empty: "No pull requests yet" ("Helpers open a draft when their work is ready…"); none in this chat's tree: "None from this chat yet", with a button to show the project's;
+  - a narrow panel calls the tab "PRs".
+- **API / events / tools:** API: `GET /projects/{id}/pulls`; events: `pulls`, `pr_status`.
+- **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the pull-request button in the chat header.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
 
 ### GIT-005 · Repository policy settings
 
