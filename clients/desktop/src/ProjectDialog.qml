@@ -99,7 +99,7 @@ Popup {
         secName.text = ""
         secValue.text = ""
         secretScope = "chat"
-        logOpen = src.build_status === "failed"
+        logOpen = src.build_status === "failed" || src.build_status === "building"
         base = draft() // (what Save would send now: the changes are measured from it)
         generalPage.scrollToTop()
         open()
@@ -182,7 +182,7 @@ Popup {
     // ---- the build, and automations ----
     readonly property string build: p.build_status || "none"
     property bool logOpen: false
-    onBuildChanged: if (build === "failed") logOpen = true
+    onBuildChanged: if (build === "failed" || build === "building") logOpen = true // (a build to follow)
     readonly property var mine: backend.automations.filter(a => a.project_id === backend.projectId)
     readonly property var mineOn: mine.filter(a => a.enabled)
     readonly property real nextRun: mineOn.reduce((m, a) => a.next && a.next.length && (m === 0 || a.next[0] < m) ? a.next[0] : m, 0)
@@ -450,6 +450,7 @@ Popup {
                     }
                     RepoPicker {
                         id: repoPicker
+                        objectName: "repoPicker"
                         onPicked: (name, url, conn) => {
                             let n = name, i = 2
                             const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }

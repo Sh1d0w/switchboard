@@ -1063,6 +1063,21 @@ private slots:
         pd->setProperty("err", "");
         pd->setProperty("section", "danger");
         h.shot("pstate-danger");
+        // the image building (its log follows), then never built
+        h.backend.m_project.insert("build_status", "building");
+        emit h.backend.projectChanged();
+        pd->setProperty("section", "image");
+        h.shot("pstate-building");
+        h.backend.m_project.insert("build_status", "none");
+        h.backend.m_buildLog.clear();
+        emit h.backend.projectChanged();
+        emit h.backend.buildLogChanged();
+        h.shot("pstate-none");
+        // adding a repository: the picker over the panel
+        pd->setProperty("section", "general");
+        if (QObject *picker = pd->findChild<QObject *>("repoPicker"))
+            QMetaObject::invokeMethod(picker, "open");
+        h.shot("pstate-repopicker");
         QStringList bad;
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused"))
