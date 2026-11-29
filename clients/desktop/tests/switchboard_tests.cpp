@@ -2829,7 +2829,7 @@ Rectangle {
             QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
-        Theme theme;
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
         Markdown md(&theme);
         PreviewSandbox preview;
         Clipboard clipboard;
@@ -2844,6 +2844,7 @@ Rectangle {
         backend.loadMcpServers();
         QTest::qWait(2500);
         QQuickView view;
+        backend.setEngine(view.engine()); // (request() answers reach QML only through it)
         view.engine()->addImageProvider("icon", new IconProvider);
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
@@ -2851,7 +2852,11 @@ Rectangle {
             view.rootContext()->setContextProperty(name, obj);
         QQmlComponent c(view.engine());
         const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
-        c.setData("import QtQuick\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg; Settings { id: s; objectName: \"settings\" } }",
+        // (the window's Material settings, as Main.qml sets them)
+        c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
+                  " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " Settings { id: s; objectName: \"settings\" } }",
                   QUrl("qrc:/settingsharness.qml"));
         QObject *root = c.create(view.rootContext());
         QVERIFY2(root, qPrintable(c.errorString()));
@@ -2861,10 +2866,21 @@ Rectangle {
         QObject *settings = root->findChild<QObject *>("settings");
         QVERIFY(settings);
         const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 8;
+        const QStringList only = qEnvironmentVariable("SB_SHOT_ONLY").split(',', Qt::SkipEmptyParts); // e.g. "2,7"
         for (int i = 0; i < tabs; ++i) {
+            if (!only.isEmpty() && !only.contains(QString::number(i)))
+                continue;
             QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, i));
-            QTest::qWait(1500);
+            QTest::qWait(qEnvironmentVariableIntValue("SB_SHOT_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_WAIT") : 1500);
             view.grabWindow().save(dir + QString("/settings-%1.png").arg(i));
+            if (QObject *parts = i == 1 ? root->findChild<QObject *>("connectionsPane") : nullptr) { // Connections' other parts
+                for (const char *part : {"tools", "repos"}) {
+                    parts->setProperty("part", QString(part));
+                    QTest::qWait(400);
+                    view.grabWindow().save(dir + QString("/settings-1-%1.png").arg(part));
+                }
+                parts->setProperty("part", QString("git"));
+            }
         }
     }
 
