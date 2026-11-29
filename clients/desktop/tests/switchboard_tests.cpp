@@ -3770,6 +3770,75 @@ Rectangle {
 
     // A chat opened before shows at once from its copy, which the live stream kept current;
     // only what's newer than the copy is asked for, and the copy keeps no tool output.
+    // The Latest pill hides at the bottom: scrolled to the bottom, it hides; scrolled away
+    // (atEnd cleared by the demote path), it shows again.
+    void latestPillHidesAtBottom() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(900, 700);
+        QVariantList evs;
+        for (int i = 1; i <= 60; ++i)
+            evs << ev(i, "assistant_text", {{"message_id", "m" + QString::number(i)}, {"text", "Message " + QString::number(i) + ". " + QString(200, 'x')}});
+        h.backend.m_chat.load(evs);
+        h.backend.m_threadId = "t1";
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.view.setSource(QUrl("qrc:/ChatPane.qml")); QVERIFY(h.view.status() == QQuickView::Ready);
+        h.view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&h.view));
+        h.view.resize(900, 700);
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0) list = c;
+                find(c);
+            }
+        };
+        find(h.view.contentItem());
+        QVERIFY(list);
+        auto pill = [&]() -> QQuickItem * {
+            QQuickItem *out = nullptr;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+                for (QQuickItem *c : i->childItems()) {
+                    if (c->inherits("QQuickText") && c->property("text").toString() == "Latest") {
+                        QQuickItem *p = c;
+                        while (p) {
+                            if (p->inherits("QQuickRectangle") && p->property("opacity").isValid()) { out = p; break; }
+                            p = p->parentItem();
+                        }
+                    }
+                    walk(c);
+                }
+            };
+            walk(h.view.contentItem());
+            return out;
+        };
+        QTest::qWait(500);
+        auto frame = [&] { QCoreApplication::processEvents(); (void)h.view.grabWindow(); };
+        auto pillOpacity = [&] { return pill() ? pill()->property("opacity").toReal() : -1.0; };
+        // over-scroll: clamps to the end; onContentYChanged promotes atEnd/latestPinned
+        list->setProperty("contentY", 99999);
+        frame(); QTest::qWait(600); frame();
+        QVERIFY(pillOpacity() < 0.5);
+        // scrolled away: the demote path clears atEnd/latestPinned and the pill shows
+        list->setProperty("contentY", 0.0);
+        list->setProperty("atEnd", false);
+        list->setProperty("latestPinned", false);
+        frame(); QTest::qWait(300); frame();
+        QVERIFY(pillOpacity() > 0.5);
+        // back at the bottom: pill hidden again
+        list->setProperty("contentY", 99999);
+        frame(); QTest::qWait(600); frame();
+        QVERIFY(pillOpacity() < 0.5);
+        h.shot("pill-bottom");
+        list->setProperty("contentY", 0.0);
+        list->setProperty("atEnd", false);
+        list->setProperty("latestPinned", false);
+        frame(); QTest::qWait(300); frame();
+        h.shot("pill-top");
+    }
+
     void chatHistoryCache() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
