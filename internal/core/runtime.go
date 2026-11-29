@@ -40,6 +40,7 @@ type threadRT struct {
 	cancelGen int // bumped by Stop; blocking tools return when it changes
 	servers   []*http.Server
 	busy      bool
+	afterTurn string // the status a report set during the turn: taken when the turn ends (reportStatus)
 	lastWork  time.Time   // last prompt start/finish
 	lastLimit time.Time   // last rate-limit notice shown
 	limits    []time.Time // recent rate-limited responses (fallback.go)
@@ -226,6 +227,24 @@ func (e *Engine) setStatus(t *store.Thread, status string) {
 	t.Status = status
 	_ = e.st.SetThreadStatus(t.ID, status)
 	e.Emit(t.ProjectID, t.ID, "status", map[string]string{"status": status}, false)
+}
+
+// reportStatus is the status a report leaves a helper in (done, or idle with its request
+// open). During a turn it's kept for the turn's end: the agent may go on working (messages
+// that arrive mid-turn), and the apps show it working until then, not finished or queued.
+func (e *Engine) reportStatus(t *store.Thread, status string) {
+	if rt := e.liveRuntime(t.ID); rt != nil {
+		rt.mu.Lock()
+		busy := rt.busy
+		if busy {
+			rt.afterTurn = status
+		}
+		rt.mu.Unlock()
+		if busy {
+			return
+		}
+	}
+	e.setStatus(t, status)
 }
 
 // ensureRunning makes sure the chat's container is up, placing it on a machine first if it

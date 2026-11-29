@@ -285,11 +285,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		}
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		if e.hasOpenPR(t) { // its work isn't in until its request is merged: it stays (pulls.go)
-			e.setStatus(t, "idle")
+			e.reportStatus(t, "idle")
 			return "Report delivered. Your request stays open, and so do you: Switchboard watches it and wakes you when it needs you " +
 				"(conflicts, failing checks, reviews) and marks you done when it's merged. End your turn now.", nil
 		}
-		e.setStatus(t, "done")
+		e.reportStatus(t, "done")
 		if !e.keepRunOpen(t) {
 			_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
 		}
