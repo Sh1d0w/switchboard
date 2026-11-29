@@ -657,6 +657,12 @@ neutralize() {
 // as "file" lines; filters the repository's or a worktree's config names are switched off
 // for each worktree before git looks at it; signatures, hooks and the fsmonitor are off;
 // stashes are counted from the reflog; a detached worktree HEAD must be a commit id.
+// standInNames are the stand-ins' mount points in /work, as a shell case pattern. On the host
+// each is Switchboard's empty file or directory, which the check passes over; one with
+// something in it was there before the stand-in covered it (an older chat), and is listed
+// like any other entry. (TestStandInNames keeps it in step with shadowMounts.)
+const standInNames = `AGENTS.md|CLAUDE.md|CONTEXT.md|opencode.json|opencode.jsonc|.opencode`
+
 const workspaceScript = `set -e
 IFS= read -r sep
 cat > /tmp/tips
@@ -678,6 +684,10 @@ status() {
 for d in /work/* /work/.[!.]* /work/..?*; do
   [ -e "$d" ] || [ -L "$d" ] || continue
   name=${d#/work/}
+  case "$name" in # Switchboard's stand-ins' mount points (shadow.go): nothing to keep while empty
+    ` + standInNames + `)
+      if [ ! -L "$d" ] && { { [ -f "$d" ] && [ ! -s "$d" ]; } || { [ -d "$d" ] && [ -z "$(ls -A "$d" 2>/dev/null || echo unreadable)" ]; }; }; then continue; fi ;;
+  esac
   if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$(shown "$name")"; continue; fi
   cd "$d"
   neutralize

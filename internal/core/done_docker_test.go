@@ -102,6 +102,21 @@ func TestWorkspaceStatus(t *testing.T) {
 	if !byName["scratch.log"].NotRepo {
 		t.Errorf("an entry outside the repositories wasn't listed: %+v", got)
 	}
+	// the stand-ins' empty mount points aren't work; one with something in it (from before
+	// the stand-ins) is listed
+	if err := prepareShadows(ChatPaths{Work: work, Home: t.TempDir(), Cfg: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(work, "CLAUDE.md"), []byte("an old note"), 0o644)
+	byName = map[string]RepoStatus{}
+	for _, r := range check() {
+		byName[r.Repo] = r
+	}
+	for name := range shadowWorkNames {
+		if _, listed := byName[name]; listed != (name == "CLAUDE.md") {
+			t.Errorf("stand-in %s: listed %v (%+v)", name, listed, byName)
+		}
+	}
 	if _, err := WorkspaceStatus(context.Background(), image, os.Getuid(), os.Getgid(), filepath.Join(work, "missing"), nil); err != nil {
 		t.Errorf("no workspace: %v", err)
 	}

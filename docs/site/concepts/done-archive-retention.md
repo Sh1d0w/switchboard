@@ -49,7 +49,10 @@ Before freeing a workspace, Switchboard checks it for anything its copies don't 
 - commits that no branch or tag of the project's copies (mirror or upstream) has, so a
   failed publish counts (and an upstream release tag on a commit no branch has doesn't);
 - stashes;
-- anything in `/work` outside the repositories.
+- anything in `/work` outside the repositories, except Switchboard's own read-only stand-ins
+  there (`AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `opencode.json`, `opencode.jsonc`,
+  `.opencode`, which keep the agent's tools from reading instructions it could plant) while
+  they are empty. One with something in it dates from before the stand-ins and counts.
 
 Files git ignores and the chat's home aren't checked. The check runs git in a throwaway,
 read-only container with no network, where the workspace is, with the repository's filters

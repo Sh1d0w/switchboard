@@ -309,6 +309,20 @@ func TestMarkDoneUnsavedKinds(t *testing.T) {
 	}
 }
 
+// The workspace check's list of stand-ins is shadowMounts' names in /work.
+func TestStandInNames(t *testing.T) {
+	got := strings.Split(standInNames, "|")
+	slices.Sort(got)
+	var want []string
+	for name := range shadowWorkNames {
+		want = append(want, name)
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("standInNames %v, shadowMounts in /work %v", got, want)
+	}
+}
+
 func TestMarkDoneToolAncestry(t *testing.T) {
 	d := newDoneTree(t)
 	ctx := context.Background()

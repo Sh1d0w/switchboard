@@ -48,6 +48,18 @@ var shadowMounts = []struct {
 	{"/home/sb/.agents/skills", shadowEmpty, true},
 }
 
+// shadowWorkNames are the top-level names of /work that are stand-ins' mount points (the
+// unsaved-work check passes over them while empty: standInNames, done.go).
+var shadowWorkNames = func() map[string]bool {
+	out := map[string]bool{}
+	for _, m := range shadowMounts {
+		if rel, ok := strings.CutPrefix(m.path, "/work/"); ok && !strings.Contains(rel, "/") {
+			out[rel] = true
+		}
+	}
+	return out
+}()
+
 // homeParents are the home's directories that hold mounted config: each is mounted over
 // itself (the same directory of the chat's home, still writable), so it is a mount point the
 // agent can't rename away to put a config of its own in its place. (/work and the home are
