@@ -85,8 +85,8 @@ sbctl project secret <project-id> DATABASE_URL 'postgres://…' --scope chat
 - Switchboard makes a **mirror** of each repository on the control plane (and a read-only
   **upstream** copy for repositories with a URL). Chats clone from the mirror.
 - If you gave a bootstrap script, it builds the project's **image** from the base image
-  (Debian 12 with Node 24, Python 3, git, curl, jq, ripgrep, make and g++, plus OpenCode).
-  The build log shows in project settings; **Rebuild** forces a new build.
+  (Debian 13 with Node 24, Python 3, git, curl, jq, ripgrep, make and g++, plus OpenCode).
+  The build log shows in project settings; **Rebuild** runs the script again from scratch.
 - The project gets an empty **memory** with two sections, `## Rules` and `## Facts`.
 
 <!-- source: internal/core/env.go:342-393,514; internal/core/images.go; images/base/Dockerfile -->

@@ -13,10 +13,11 @@ reuses the result until you change the script.
 
 ## What the base image already has
 
-`switchboard/base` is `node:24-bookworm-slim` (Debian 12, amd64 or arm64) with:
+`switchboard/base` is `node:24-trixie-slim` (Debian 13, amd64 or arm64; its packages include
+Qt 6.8, Python 3.13 and GCC 14) with:
 
 - Node.js 24 with npm and corepack;
-- Python 3.11 (`python3`), but **no pip and no venv** (`python3-pip` and `python3-venv`
+- Python 3.13 (`python3`), but **no pip and no venv** (`python3-pip` and `python3-venv`
   aren't installed);
 - git, ca-certificates, curl, jq, ripgrep, unzip, xz-utils, procps, less, make, gcc/g++;
 - OpenCode (the agent harness).
@@ -30,33 +31,50 @@ Don't reinstall what's there.
 **Project settings → Bootstrap script**:
 
 ```bash
-# Go 1.24 from the official tarball, checked
+# SQLite headers for the api (one command per line: see below)
 apt-get update
 apt-get install -y --no-install-recommends libsqlite3-dev
+rm -rf /var/lib/apt/lists/*
+# Go 1.24 from the official tarball, checked
 GO_VERSION=1.24.5
 GO_SHA256=<sha256 from go.dev/dl>
 curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" -o /tmp/go.tgz
 echo "${GO_SHA256}  /tmp/go.tgz" | sha256sum -c -
-rm -rf /usr/local/go && tar -xzf /tmp/go.tgz -C /usr/local && rm /tmp/go.tgz
+rm -rf /usr/local/go
+tar -xzf /tmp/go.tgz -C /usr/local
+rm /tmp/go.tgz
 ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/
+# Verify: a missing tool fails the build here, not in a chat later
+go version
 ```
 
 How it runs:
 
-- Switchboard wraps it as `#!/usr/bin/env bash` with `set -euo pipefail`, so any failing
-  command fails the build.
+- Switchboard wraps it as `#!/usr/bin/env bash` with `set -euo pipefail`, so a failing
+  command fails the build, **except inside a `&&` or `||` chain**: bash's `set -e` ignores a
+  failure there unless it's the chain's last command. `apt-get install … && rm -rf …` would go
+  on without the packages. Write one command per line, and end with each tool's version
+  command so a missing one fails the build.
+- An apt error in the build output (`E: Unable to locate package …`) fails the build too,
+  even if the script went on past it. A script that handles apt's errors on purpose
+  (`apt-get install a || apt-get install b`) says so with a comment anywhere in it:
+  `# switchboard: apt errors handled`.
 - It runs **as root** in a Docker build (`FROM` the base image), then chats run as your
   user, with `HOME=/home/sb`. Install tools system-wide (`/usr/local/bin`), not into root's
   home.
 - The image is tagged by a hash of the base image, the script and the names of the build
   secrets. Same inputs, same image: it's reused across chats and restarts.
 - Building happens on the machine that first needs the image, and the log shows in project
-  settings ("Building…", "Image ready · `<hash>`", "Last build failed"). **Rebuild** forces a
-  new build (`sbctl project build <id> --force`).
-- After a newer build, older images of the project are removed (unless a container still
-  uses them).
+  settings ("Building…", "Image ready · `<hash>`", "Last build failed"). Every build runs the
+  script from scratch, without Docker's cache, so the log always shows everything it did (a
+  cached step would replay nothing, and could hide an earlier failure). **Rebuild** builds
+  again even when the script hasn't changed (`sbctl project build <id> --force`).
+- After each build, the project's older images and the untagged ones a rebuild leaves are
+  removed; old base images go when a new base is built. Every hour a sweep also removes images
+  no project needs any more (built from an earlier script or base), and machines keep only
+  each project's newest image. An image a running chat still uses stays until a later sweep.
 
-<!-- source: internal/core/images.go:69-159; clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go:620-635 -->
+<!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages); clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go -->
 
 From the terminal:
 

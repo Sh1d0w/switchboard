@@ -14,7 +14,7 @@ what leaves it is guarded.
 ## Images
 
 - **The base image** `switchboard/base:<hash>` is built from `images/base/Dockerfile`:
-  `node:24-bookworm-slim` (Debian 12) with git, ca-certificates, curl, ripgrep, procps,
+  `node:24-trixie-slim` (Debian 13) with git, ca-certificates, curl, ripgrep, procps,
   less, jq, unzip, xz-utils, Python 3, make and g++, plus a pinned OpenCode
   (`opencode-ai@1.19.6`). Its tag is a hash of the Dockerfile, so changing it makes a new
   base. The server builds it in the background when it starts.
