@@ -210,7 +210,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if len(mails) > 0 {
 				files, _ := e.mailFiles(t, mails, false)
 				addFiles(ctx, files)
-				return e.formatMail(mails, nil), nil
+				return e.waitResult(mails), nil
+			}
+			if kids, busy := e.helpersAtWork(t); len(kids) > 0 && !busy && rt.sayIdleNow() {
+				return e.waitSummary(t), nil // nothing is on its way: don't sit out the timeout
 			}
 			select {
 			case <-ch:
@@ -486,8 +489,59 @@ func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action strin
 	return fmt.Sprintf("Pushed %s to %s (commit %s): %s", res.Branch, res.Repo, res.Commit[:12], res.URL), nil
 }
 
-func (e *Engine) waitSummary(t *store.Thread) string {
+// waitResult is what wait_for_messages returns of the messages that came. A message from
+// the user says so: bare, a small model read it as one more line of the work at hand and
+// went on with its helpers instead of doing what the user asked.
+func (e *Engine) waitResult(mails []store.Mail) string {
+	parts := make([]string, len(mails))
+	for i, m := range mails {
+		parts[i] = e.formatMail(mails[i:i+1], nil)
+		if m.Kind == "user" {
+			parts[i] = "[Switchboard] The user wrote to you. Their message comes first: do what it asks now, before going on with anything else.\n" + parts[i]
+		}
+	}
+	return strings.Join(parts, "\n\n---\n\n")
+}
+
+// helpersAtWork: a chat's helpers, and whether any of them (or theirs) is at work: in a
+// turn, running, starting, or with messages waiting to start it (unless its start failed:
+// nothing retries that by itself). The waiting messages are counted before the status is
+// read again: a turn confirms its messages before it says it's running.
+func (e *Engine) helpersAtWork(t *store.Thread) ([]store.Thread, bool) {
 	kids, _ := e.st.Children(t.ID)
+	for _, k := range kids {
+		n, _ := e.st.PendingMail(k.ID)
+		if now, err := e.st.Thread(k.ID); err == nil {
+			k = *now
+		}
+		if e.busy(k.ID) || working(&k) || (n > 0 && k.Status != "error") || e.busyHelpers(k.ID, 1) {
+			return kids, true
+		}
+	}
+	return kids, false
+}
+
+// sayIdleNow: wait_for_messages may answer at once that no helper is at work, unless it just
+// did: an agent that waits again anyway then waits as asked (for its timeout) instead of
+// spinning on instant answers.
+func (rt *threadRT) sayIdleNow() bool {
+	if rt == nil {
+		return true
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if time.Since(rt.toldIdle) < time.Minute {
+		return false
+	}
+	rt.toldIdle = time.Now()
+	return true
+}
+
+// waitSummary is wait_for_messages' answer when nothing came. With no helper at work (none
+// running, starting or with messages waiting to start it) nothing is on its way: saying
+// "wait again" then kept an orchestrator waiting on idle helpers for good.
+func (e *Engine) waitSummary(t *store.Thread) string {
+	kids, busy := e.helpersAtWork(t)
 	if len(kids) == 0 {
 		return "No new messages yet."
 	}
@@ -495,7 +549,15 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 	for _, k := range kids {
 		s = append(s, fmt.Sprintf("%s (%s): %s", k.ID, k.Role, k.Status))
 	}
-	return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
+	if busy {
+		return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
+	}
+	next := "Answer the user now (team_status shows what each helper last said) and end your turn."
+	if t.Kind == "sub" { // a helper with helpers of its own answers to its parent
+		next = "Finish your task with what they gave you (team_status shows what each said) and report it, or tell your parent what you need."
+	}
+	return "No new messages. None of your helpers is working (" + strings.Join(s, "; ") + "), so nothing is on its way from them: " +
+		"don't wait again. " + next + " If a helper (or anyone else) writes later, its message starts a new turn for you."
 }
 
 // leanChat: a project's main chat, its orchestrator, which gives all code work to helpers.
@@ -633,7 +695,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return err
 	}
-	if to.Status == "done" || to.Status == "stopped" {
+	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
 		e.setStatus(to, "idle")
 	}
 	_ = e.SetArchived(to.ID, false) // a message brings a chat back out of the archive

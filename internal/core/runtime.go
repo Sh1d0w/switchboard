@@ -50,6 +50,8 @@ type threadRT struct {
 	ctl, gw http.Handler // the chat's control and model APIs (served on local sockets, or for a machine)
 
 	oldRunner, renewing bool // its container runs an older runner; a restart for that is due (runnerrenew.go)
+
+	toldIdle time.Time // wait_for_messages last said at once that no helper is at work (tools.go)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
