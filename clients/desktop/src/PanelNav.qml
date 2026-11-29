@@ -128,7 +128,7 @@ Rectangle {
                                 Behavior on color { ColorAnimation { duration: Ui.fast } }
                             }
                             Rectangle { // marked (unsaved changes there)
-                                visible: !nav.compact
+                                visible: !nav.compact && (entry.marked || opacity > 0)
                                 implicitWidth: 6; implicitHeight: 6; radius: 3
                                 color: Ui.accent
                                 opacity: entry.marked ? 1 : 0

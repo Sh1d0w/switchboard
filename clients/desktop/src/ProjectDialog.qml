@@ -18,8 +18,7 @@ Popup {
     property var presetHosts: ({}) // the server's network presets: "@name" → the hosts it allows (GET /presets)
     readonly property var presets: Object.keys(presetHosts).sort()
 
-    ListModel { id: repoRows }
-    property int repoRev: 0 // (bumped as rows come and go: a ListModel's contents aren't watched)
+    ListModel { id: repoRows } // (rows only come and go: its count tells the bindings)
     property string network: "open"
     property string permission: "auto"
     property var allow: []
@@ -32,6 +31,22 @@ Popup {
         if (advisorChoice === "off") return 1
         const i = backend.models.findIndex(m => m.id === advisorChoice)
         return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
+    }
+    // the default and fallback models as chosen (ids), kept like the advisor's: when the list of
+    // models changes the Selects go back to them, and an untouched choice isn't a change
+    property string modelChoice: ""
+    property string fallbackChoice: ""
+    property bool modelsTouched: false
+    function modelIndex() {
+        const i = backend.models.findIndex(m => m.id === modelChoice)
+        return i >= 0 ? i : backend.models.findIndex(m => m.caps.tools !== false)
+    }
+    function fallbackIndex() { return backend.models.findIndex(m => m.id === fallbackChoice) + 1 }
+    // the models arrived or changed: what Save would send for them is the starting point again
+    function modelsMoved() {
+        if (!base || modelsTouched) return
+        const d = draft()
+        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model })
     }
 
     // ---- the sections ----
@@ -63,7 +78,6 @@ Popup {
         const src = edit ? backend.project : {}
         name.text = src.name || ""
         for (const r of (src.repos || [])) repoRows.append({ rname: r.name, url: r.url || "", conn: r.conn || "" })
-        repoRev++
         bootstrap.text = src.bootstrap || ""
         hook.text = src.start_hook || ""
         env.text = Object.entries(src.env || {}).map(([k, v]) => k + "=" + v).join("\n")
@@ -73,9 +87,11 @@ Popup {
         allowField.text = allow.filter(a => !a.startsWith("@")).join(", ")
         backend.request("GET", "/presets", null, (e, r) => { if (!e && r) dlg.presetHosts = r })
         labelsField.text = (src.machine_labels || []).join(", ")
-        const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
-        model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
-        fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
+        modelChoice = src.default_model || ""
+        model.currentIndex = modelIndex() // (none set: the first model that can use tools)
+        fallbackChoice = src.fallback_model || ""
+        fallback.currentIndex = fallbackIndex()
+        modelsTouched = false
         // the advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
         advisorSel.currentIndex = advisorIndex()
@@ -85,29 +101,32 @@ Popup {
         secretScope = "chat"
         logOpen = src.build_status === "failed"
         base = draft() // (what Save would send now: the changes are measured from it)
+        generalPage.scrollToTop()
         open()
     }
 
     function wanted() { return labelsField.text.split(",").map(s => s.trim().toLowerCase()).filter(s => s) }
 
-    function body() { return bodyWith(envMap(false)) }
-    // what Save would send, for comparing: a malformed variables line gives their text instead of failing
-    function draft() { return bodyWith(envMap(true)) }
-    function envMap(lenient) {
+    function body() {
+        const v = vars()
+        if (v.bad !== "") throw qsTr("Variables must be KEY=VALUE: %1").arg(v.bad)
+        return bodyWith(v.map)
+    }
+    // what Save would send, for comparing: malformed variables give their text instead of failing
+    function draft() { const v = vars(); return bodyWith(v.bad !== "" ? env.text : v.map) }
+    // the variables: NAME -> value, and the first line that isn't NAME=value ("" when none)
+    function vars() {
         const map = {}
         for (const line of env.text.split("\n")) {
             const s = line.trim()
             if (!s || s.startsWith("#")) continue
             const i = s.indexOf("=")
-            if (i <= 0) {
-                if (lenient) return env.text
-                throw qsTr("Variables must be KEY=VALUE: %1").arg(s)
-            }
+            if (i <= 0) return { map: map, bad: s }
             map[s.slice(0, i).trim()] = s.slice(i + 1)
         }
-        return map
+        return { map: map, bad: "" }
     }
-    function bodyWith(envMap) {
+    function bodyWith(envVars) {
         const repos = []
         for (let i = 0; i < repoRows.count; i++) {
             const r = repoRows.get(i)
@@ -116,7 +135,7 @@ Popup {
         }
         const custom = allowField.text.split(/[,\s]+/).map(s => s.trim()).filter(s => s)
         return {
-            name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envMap,
+            name: name.text.trim(), repos: repos, bootstrap: bootstrap.text, start_hook: hook.text, env: envVars,
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
@@ -126,6 +145,7 @@ Popup {
     }
 
     function save() {
+        if (saving) return // (Enter held in the name, or pressed again before the answer)
         let b
         try { b = body() } catch (e) { err = e; section = "environment"; return }
         saving = true
@@ -141,7 +161,7 @@ Popup {
 
     // ---- unsaved changes: what Save would send, against what it would have sent on opening ----
     property var base: null
-    readonly property var now: { repoRev; return opened || visible ? draft() : null }
+    readonly property var now: visible ? draft() : null
     function differs(keys) {
         if (!base || !now) return false
         return keys.some(k => JSON.stringify(now[k]) !== JSON.stringify(base[k]))
@@ -157,13 +177,7 @@ Popup {
     })
     readonly property bool dirty: Object.keys(marks).some(k => marks[k])
     // the first variables line that isn't NAME=value ("" when they all are)
-    readonly property string envProblem: {
-        for (const line of env.text.split("\n")) {
-            const s = line.trim()
-            if (s && !s.startsWith("#") && s.indexOf("=") <= 0) return s
-        }
-        return ""
-    }
+    readonly property string envProblem: vars().bad
 
     // ---- the build, and automations ----
     readonly property string build: p.build_status || "none"
@@ -188,6 +202,7 @@ Popup {
     exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast } }
     background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 10); border.color: Ui.line }
     onOpened: if (!editing) name.forceActiveFocus()
+    onClosed: secValue.text = "" // (a typed secret doesn't stay behind)
     Shortcut { sequence: "Ctrl+S"; enabled: dlg.opened && name.text.trim() !== "" && !dlg.saving; onActivated: dlg.save() }
 
     // One of a few choices, as a card: an icon, a name and what it means; the picked one is lit.
@@ -239,12 +254,6 @@ Popup {
         }
         HoverHandler { id: chHover; cursorShape: Qt.PointingHandCursor }
         TapHandler { onTapped: if (!ch.on) ch.picked() }
-    }
-    // A note that an action doesn't wait for Save.
-    component AtOnce: Row {
-        spacing: 5
-        Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 12; color: Ui.muted }
-        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Applies at once"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
     }
 
     contentItem: RowLayout {
@@ -343,6 +352,7 @@ Popup {
 
                 // ---------- General ----------
                 PanelPage {
+                    id: generalPage
                     current: dlg.section === "general"
 
                     SettingsCard {
@@ -356,6 +366,7 @@ Popup {
                                 id: name
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 placeholderText: qsTr("Project name")
                                 onAccepted: if (!dlg.editing && text.trim() !== "") dlg.save()
                             }
@@ -415,15 +426,15 @@ Popup {
                                         status: repo.problem !== "" ? Ui.warn : "transparent"
                                     }
                                     badges: Chip {
-                                        text: repo.kind === "github" ? qsTr("GitHub") : repo.kind === "gitlab" ? qsTr("GitLab") : qsTr("Git URL")
-                                        tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : qsTr("From GitLab")
+                                        text: repo.kind === "github" ? qsTr("GitHub") : repo.kind === "gitlab" ? qsTr("GitLab") : repo.connection ? qsTr("Connected") : qsTr("Git URL")
+                                        tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
                                     }
                                     actionsWidth: 32
                                     actions: IconButton {
                                         icon: "trash-2"
                                         hoverTint: Ui.bad
                                         tip: qsTr("Remove")
-                                        onClicked: { repoRows.remove(repo.index); dlg.repoRev++ }
+                                        onClicked: repoRows.remove(repo.index)
                                     }
                                     RowLayout { // why the policy refuses it
                                         visible: repo.problem !== ""
@@ -444,7 +455,6 @@ Popup {
                             const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }
                             while (taken()) n = name + "-" + i++
                             repoRows.append({ rname: n, url: url, conn: conn })
-                            dlg.repoRev++
                         }
                     }
                 }
@@ -521,7 +531,7 @@ Popup {
                                         anchors.fill: parent
                                         anchors.margins: 8
                                         TextArea {
-                                            text: dlg.opened ? backend.buildLog : ""
+                                            text: dlg.opened && dlg.logOpen ? backend.buildLog : ""
                                             readOnly: true
                                             font.family: Ui.mono
                                             font.pixelSize: Ui.fontSmall
@@ -727,7 +737,10 @@ Popup {
                                 id: model
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 model: backend.models.map(m => backend.modelLabel(m.id))
+                                onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
+                                onActivated: (i) => { dlg.modelChoice = backend.models[i].id; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {
@@ -740,7 +753,10 @@ Popup {
                                 id: fallback
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
+                                onModelChanged: { currentIndex = dlg.fallbackIndex(); dlg.modelsMoved() }
+                                onActivated: (i) => { dlg.fallbackChoice = i > 0 ? backend.models[i - 1].id : ""; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {
@@ -754,6 +770,7 @@ Popup {
                                 objectName: "advisorSelect"
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
                                 model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
                                         qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
                                 onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
@@ -921,6 +938,7 @@ Popup {
                                 id: labelsField
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 280
+                                Layout.minimumWidth: 272
                                 placeholderText: qsTr("Any machine")
                             }
                         }
@@ -954,7 +972,7 @@ Popup {
                             padding: 0
                             spacing: 0
                             Repeater {
-                                model: backend.machines
+                                model: dlg.visible ? backend.machines : []
                                 delegate: SettingsListRow {
                                     id: mrow
                                     required property var modelData
@@ -1034,7 +1052,7 @@ Popup {
                             padding: 0
                             spacing: 0
                             Repeater {
-                                model: dlg.mine
+                                model: dlg.visible ? dlg.mine : []
                                 delegate: SettingsListRow {
                                     id: arow
                                     required property var modelData

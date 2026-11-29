@@ -42,12 +42,7 @@ SettingsSection {
     title: qsTr("Connected tools")
     description: qsTr("Outside services its agents may use, with your sign-in.")
     hint: qsTr("Servers are added and signed in to in Settings → Connections. Here a switch lets this project's chats, helpers and automations use one; Choose tools sets each of its tools to Allow, Ask or Off. Switchboard calls them itself, so the network policy above doesn't apply to them.")
-    actions: Row { // switches don't wait for Save
-        visible: sec.projectId !== "" && backend.mcpServers.length > 0
-        spacing: 5
-        Icon { anchors.verticalCenter: parent.verticalCenter; name: "zap"; size: 12; color: Ui.muted }
-        Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Applies at once"); color: Ui.muted; font.pixelSize: Ui.fontSmall }
-    }
+    actions: AtOnce { visible: sec.projectId !== "" && backend.mcpServers.length > 0 } // (switches don't wait for Save)
 
     SettingsCard { // no network: nothing to reach them with
         visible: sec.network === "none"
