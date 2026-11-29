@@ -198,7 +198,7 @@ func TestSkillsAPI(t *testing.T) {
 	if code, s := do(t, h, "GET", base+"/bootstrap", "", ""); code != 200 || s["body"] != "Our way.\n" || s["updated_by"] != "user" {
 		t.Errorf("get: %d %v", code, s)
 	}
-	if code, s := do(t, h, "GET", base+"/bootstrap?source=system", "", ""); code != 200 || !strings.Contains(s["body"].(string), "bookworm") {
+	if code, s := do(t, h, "GET", base+"/bootstrap?source=system", "", ""); code != 200 || !strings.Contains(s["body"].(string), "trixie") {
 		t.Errorf("get system: %d", code)
 	}
 	for path, body := range map[string]string{
