@@ -221,6 +221,7 @@ ApplicationWindow {
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
         function onProjectSettingsRequested(pid, section) { // (Settings' link to a project's own connected tools)
+            if (!backend.projects.some(p => p.id === pid)) return // (gone meanwhile)
             settings.close()
             inbox.close()
             backend.selectProject(pid)

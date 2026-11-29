@@ -365,39 +365,67 @@ func mcpUses(s *store.McpServer, projectID string, choices map[string]bool) bool
 // ones switched on for every project.
 func mcpDefault(s *store.McpServer) bool { return s.ProjectID != "" || s.GlobalOn }
 
-// mcpChoices are a project's own choices, server id → on.
-func (e *Engine) mcpChoices(projectID string) map[string]bool {
-	atts, _ := e.st.McpAttachments(projectID)
+// mcpChoices are a project's own choices, server id → on. A failed read is an error, never
+// "no choices" (that would switch on what a project switched off).
+func (e *Engine) mcpChoices(projectID string) (map[string]bool, error) {
+	atts, err := e.st.McpAttachments(projectID)
+	if err != nil {
+		return nil, err
+	}
 	m := map[string]bool{}
 	for _, a := range atts {
 		m[a.ServerID] = a.Enabled
 	}
-	return m
+	return m, nil
 }
 
-// mcpUsedIn: one server in one project (network aside).
+// mcpUsedIn: one server in one project (network aside); false when it can't be told.
 func (e *Engine) mcpUsedIn(projectID string, s *store.McpServer) bool {
 	choices := map[string]bool{}
-	if a, err := e.st.McpAttachment(projectID, s.ID); err == nil {
+	a, err := e.st.McpAttachment(projectID, s.ID)
+	switch {
+	case err == nil:
 		choices[s.ID] = a.Enabled
+	case !errors.Is(err, store.ErrNotFound):
+		return false
 	}
 	return mcpUses(s, projectID, choices)
 }
 
-// mcpServersIn are the servers a project's agents get (network aside), oldest first.
+// mcpUsedRefs are the ids of the servers a project's agents get (network aside), oldest
+// first, read without unsealing any server (every tool call asks); nil on any error.
+func (e *Engine) mcpUsedRefs(projectID string) []string {
+	refs, err := e.st.McpServerRefs()
+	if err != nil {
+		return nil
+	}
+	choices, err := e.mcpChoices(projectID)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for i := range refs {
+		if mcpUses(&refs[i], projectID, choices) {
+			out = append(out, refs[i].ID)
+		}
+	}
+	return out
+}
+
+// mcpServersIn are the servers a project's agents get (network aside), oldest first: only
+// those are read in full.
 func (e *Engine) mcpServersIn(projectID string) []store.McpServer {
-	srvs, _ := e.st.McpServers()
-	choices := e.mcpChoices(projectID)
 	var out []store.McpServer
-	for i := range srvs {
-		if mcpUses(&srvs[i], projectID, choices) {
-			out = append(out, srvs[i])
+	for _, id := range e.mcpUsedRefs(projectID) {
+		if s, err := e.st.McpServer(id); err == nil {
+			out = append(out, *s)
 		}
 	}
 	return out
 }
 
 // mcpUse holds every project's choices at once, to answer "which projects use this server".
+// A failed read leaves it empty: nobody is counted as using anything.
 type mcpUse struct {
 	projects []store.Project
 	choices  map[string]map[string]bool // project → server → on
@@ -405,8 +433,15 @@ type mcpUse struct {
 
 func (e *Engine) mcpUse() mcpUse {
 	u := mcpUse{choices: map[string]map[string]bool{}}
-	u.projects, _ = e.st.Projects()
-	atts, _ := e.st.McpAttachments("")
+	projects, err := e.st.Projects()
+	if err != nil {
+		return u
+	}
+	atts, err := e.st.McpAttachments("")
+	if err != nil {
+		return u
+	}
+	u.projects = projects
 	for _, a := range atts {
 		if u.choices[a.ProjectID] == nil {
 			u.choices[a.ProjectID] = map[string]bool{}
@@ -590,6 +625,9 @@ func (e *Engine) AddMcpServer(ctx context.Context, req McpServerReq) (*McpServer
 		return nil, errors.New("choose how to sign in: in the browser, with a key, or none")
 	}
 	if err := e.st.CreateMcpServer(x); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("no project %q", clip(owner, 60))
+		}
 		return nil, err
 	}
 	if req.Auth != "oauth" { // a key or none: try it now
@@ -621,13 +659,8 @@ func (e *Engine) PatchMcpServer(ctx context.Context, id string, p McpServerPatch
 	if err != nil {
 		return nil, err
 	}
-	if p.GlobalOn != nil {
-		if cur.ProjectID != "" {
-			return nil, errors.New("this server is one project's own: switch it on or off in that project")
-		}
-		if err := e.st.SetMcpGlobalOn(id, *p.GlobalOn); err != nil {
-			return nil, err
-		}
+	if p.GlobalOn != nil && cur.ProjectID != "" {
+		return nil, errors.New("this server is one project's own: switch it on or off in that project")
 	}
 	newURL := ""
 	if p.URL != nil {
@@ -694,6 +727,9 @@ func (e *Engine) PatchMcpServer(ctx context.Context, id string, p McpServerPatch
 	if err == nil && urlChanged { // the choices were made for the old server's tools
 		err = e.st.ClearMcpPolicies(id)
 	}
+	if err == nil && p.GlobalOn != nil { // (last: a refused change doesn't flip it)
+		err = e.st.SetMcpGlobalOn(id, *p.GlobalOn)
+	}
 	l.Unlock()
 	if err != nil {
 		return nil, err
@@ -704,8 +740,26 @@ func (e *Engine) PatchMcpServer(ctx context.Context, id string, p McpServerPatch
 	if cred != nil || (urlChanged && cur.Auth == "none") {
 		_, _ = e.refreshMcpTools(ctx, id)
 	}
+	if p.GlobalOn != nil && *p.GlobalOn {
+		e.mcpStartPolicies(id)
+	}
 	e.emitMcpChanged(cur)
 	return e.McpServerView(id)
+}
+
+// mcpStartPolicies stores the starting policies of a server's tools in every project that
+// uses it and has none yet: when it's switched on everywhere (what the user saw then is what
+// the projects get) and when its tools are first read. A project that gets it later (a new
+// project) gets them on first use.
+func (e *Engine) mcpStartPolicies(id string) {
+	s, err := e.st.McpServer(id)
+	if err != nil {
+		return
+	}
+	using, _ := e.mcpUse().users(s)
+	for _, pid := range using {
+		e.mcpPolicies(pid, s)
+	}
 }
 
 // DeleteMcpServer revokes a server's sign-in (best effort) and removes it, with its
@@ -730,20 +784,36 @@ func (e *Engine) DeleteMcpServer(ctx context.Context, id string) error {
 	return nil
 }
 
-// forgetProjectMcp: a project being deleted takes its own servers with it; their sign-ins
-// are revoked first (best effort). The store deletes the rows with the project.
-func (e *Engine) forgetProjectMcp(projectID string) (gone []string) {
-	srvs, _ := e.st.McpServers()
-	for i := range srvs {
-		if s := &srvs[i]; s.ProjectID == projectID {
-			l := e.lock("mcp:" + s.ID)
-			l.Lock()
-			e.mcpRevoke(e.bgCtx, s)
-			l.Unlock()
-			gone = append(gone, s.ID)
+// projectOwnMcp are a project's own servers (read before the project is deleted: the store
+// deletes their rows with it).
+func (e *Engine) projectOwnMcp(projectID string) []store.McpServer {
+	refs, _ := e.st.McpServerRefs()
+	var out []store.McpServer
+	for _, r := range refs {
+		if r.ProjectID == projectID {
+			if s, err := e.st.McpServer(r.ID); err == nil {
+				out = append(out, *s)
+			}
 		}
 	}
-	return gone
+	return out
+}
+
+// forgotProjectMcp: a deleted project's own servers are gone; their sign-ins are revoked in
+// the background, from the copies read before (best effort), and the apps told.
+func (e *Engine) forgotProjectMcp(gone []store.McpServer) {
+	if len(gone) == 0 {
+		return
+	}
+	for i := range gone {
+		forgetPeer(gone[i].ID)
+	}
+	e.emitMcpServers()
+	e.goBG(func() {
+		for i := range gone {
+			e.mcpRevoke(e.bgCtx, &gone[i])
+		}
+	})
 }
 
 // DisconnectMcp revokes and drops a server's sign-in; the server stays (status new).
@@ -861,12 +931,7 @@ func (e *Engine) refreshMcpTools(ctx context.Context, id string) (*McpToolChange
 		return nil, err
 	}
 	if srv.ToolsFetched == 0 { // projects using it before its tools were known: the defaults now
-		if s, err := e.st.McpServer(id); err == nil {
-			using, _ := e.mcpUse().users(s)
-			for _, pid := range using {
-				e.mcpPolicies(pid, s)
-			}
-		}
+		e.mcpStartPolicies(id)
 	}
 	e.emitMcpChanged(srv)
 	return ch, nil
@@ -1022,7 +1087,10 @@ func (e *Engine) ProjectMcp(projectID string) ([]McpProjectServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	choices := e.mcpChoices(projectID)
+	choices, err := e.mcpChoices(projectID)
+	if err != nil {
+		return nil, err
+	}
 	use := e.mcpUse()
 	out := []McpProjectServer{}
 	for i := range srvs {
@@ -1181,7 +1249,7 @@ func (e *Engine) mcpAllowed(t *store.Thread) bool {
 	if err != nil || p.Network == "none" {
 		return false
 	}
-	return len(e.mcpServersIn(t.ProjectID)) > 0
+	return len(e.mcpUsedRefs(t.ProjectID)) > 0
 }
 
 // projectServers are the servers a project's agents get, with their tools and policies.
@@ -1275,11 +1343,21 @@ func (e *Engine) mcpIndex(p *store.Project) (text string, nServers, nTools int) 
 	return b.String(), nServers, nTools
 }
 
+// findProjectServer finds one of the project's servers by slug or id, else by name (its own
+// first: a project's own "Jira" wins over a global one of the same name).
 func (e *Engine) findProjectServer(projectID, name string) (*projectServer, error) {
 	name = strings.TrimSpace(name)
-	for _, ps := range e.projectServers(projectID) {
-		if ps.srv.Slug == name || ps.srv.ID == name || strings.EqualFold(ps.srv.Name, name) {
+	servers := e.projectServers(projectID)
+	for _, ps := range servers {
+		if ps.srv.Slug == name || ps.srv.ID == name {
 			return &ps, nil
+		}
+	}
+	for _, own := range []bool{true, false} {
+		for _, ps := range servers {
+			if (ps.srv.ProjectID != "") == own && strings.EqualFold(ps.srv.Name, name) {
+				return &ps, nil
+			}
 		}
 	}
 	return nil, fmt.Errorf("no connected server %q in this project (switchboard_mcp_tools lists them)", clip(name, 60))

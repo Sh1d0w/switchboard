@@ -350,17 +350,12 @@ func (e *Engine) DeleteProject(id string) error {
 			e.reclaim(&late[i])
 		}
 	}
-	ownMcp := e.forgetProjectMcp(id) // its own connected-tool servers: their sign-ins revoked
+	ownMcp := e.projectOwnMcp(id) // its own connected-tool servers go with it
 	more, err := e.st.DeleteProject(id)
 	if err != nil {
 		return err
 	}
-	for _, sid := range ownMcp {
-		forgetPeer(sid)
-	}
-	if len(ownMcp) > 0 {
-		e.emitMcpServers()
-	}
+	e.forgotProjectMcp(ownMcp) // (their sign-ins revoked once they're gone)
 	e.removeBlobs(append(blobs, more...))
 	for _, dir := range []string{e.projectDir(id), filepath.Join(e.cfg.DataDir, "build", id)} {
 		if err := RemoveTree(dir, e.images.BaseTag()); err != nil {

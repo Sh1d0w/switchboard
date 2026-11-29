@@ -95,7 +95,8 @@ projects".
 **Servers from before** this choice existed are for every project, with **Everywhere** off.
 Each project that had one switched on keeps it (its switch says on); a project that had one
 attached but switched off keeps it switched off, so turning **Everywhere** on later leaves it
-out. Nothing a project used disappears.
+out (its row says "Switched off here, even if on everywhere"). Nothing a project used
+disappears.
 
 ### What they cost agents' instructions
 
@@ -134,8 +135,10 @@ Each tool has a policy per project:
 | **Ask** | An approval card shows in the chat and in **Needs you**, with the exact arguments. Nothing runs until you approve. |
 | **Off** | Refused. Agents don't see the tool at all. |
 
-When a project first gets a server, the policies start safe (they're stored then, against
-each tool's definition, so a server on everywhere starts the same way in every project):
+When a project gets a server, the policies start safe. They're stored against each tool's
+definition when you switch the server on everywhere (for every project that gets it then),
+when you switch it on in a project, or, for a project made later, when its agents first get
+it:
 
 - **A built-in server** (Jira and Confluence, Linear, GitHub, at the catalog's own address):
   tools that say they only read are **Allow**; everything else is **Ask**. A tool that doesn't

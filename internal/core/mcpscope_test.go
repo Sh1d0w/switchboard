@@ -388,3 +388,44 @@ func TestMcpScopeMigration(t *testing.T) {
 		t.Errorf("on for every project: %v (the one switched off stays off)", got)
 	}
 }
+
+// Review fixes: switching a server on everywhere stores the starting policies then (not at
+// a project's first read); a refused PATCH doesn't flip the switch; a project deleted while
+// its server is being added leaves none behind; by name, a project's own server wins over a
+// global one.
+func TestMcpScopeReviewFixes(t *testing.T) {
+	m := newMcpEnv(t)
+	v := m.addGlobal(t, newFakeMCP(t), "Tracker", false)
+	p2, _ := m.project(t, "second", "open")
+	if pol, _ := m.e.st.McpPolicies(p2.ID, v.ID); len(pol) != 0 {
+		t.Fatal("policies before the server is on")
+	}
+	if _, err := m.e.PatchMcpServer(context.Background(), v.ID, McpServerPatch{GlobalOn: bptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if pol, _ := m.e.st.McpPolicies(p2.ID, v.ID); len(pol) != 3 {
+		t.Errorf("switched on everywhere: %d starting policies stored, want 3", len(pol))
+	}
+	if _, err := m.e.PatchMcpServer(context.Background(), v.ID, McpServerPatch{GlobalOn: bptr(false), URL: strPtr("http://not-https.example")}); err == nil {
+		t.Fatal("a bad address was accepted")
+	}
+	if s, _ := m.e.st.McpServer(v.ID); !s.GlobalOn {
+		t.Error("a refused change switched it off anyway")
+	}
+	if err := m.e.st.CreateMcpServer(&store.McpServer{Name: "x", Slug: "x", URL: "https://x.example/mcp", Auth: "none", Status: "new", ProjectID: "pj_gone"}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a server for a project that's gone: %v", err)
+	}
+	f := newFakeMCP(t)
+	f.key = "canary-key-123456"
+	own, err := m.e.AddMcpServer(context.Background(), McpServerReq{Name: "Tracker", URL: f.url(), Auth: "header", Scope: "project:" + m.p.ID,
+		Header: &McpHeaderAuth{Scheme: "bearer", Value: f.key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps, err := m.e.findProjectServer(m.p.ID, "TRACKER"); err != nil || ps.srv.ID != own.ID {
+		t.Errorf("by name, its own first: %v %v", ps, err)
+	}
+	if ps, err := m.e.findProjectServer(m.p.ID, v.Slug); err != nil || ps.srv.ID != v.ID {
+		t.Errorf("by slug: %v %v", ps, err)
+	}
+}
