@@ -168,6 +168,18 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	start := "your parent's latest committed work"
 	if t.ParentID != "" && e.parentBranch(t) == mainBranch {
 		start = "the project's base, `origin/sb/main`: the work accepted so far. For newer work from the real remote, `git merge upstream/<default-branch>` (fetched every turn); another helper's work is on its branch, to merge when your task says so: `git fetch origin && git merge origin/sb/<id>`"
+		var viaPR []string
+		for _, r := range ProjectRepos(p) {
+			if e.prBased(t, r) {
+				viaPR = append(viaPR, r.Name)
+			}
+		}
+		if len(viaPR) > 0 {
+			start = "the latest commit of the repository's default branch (`upstream/HEAD`, as it was when you started) for " + strings.Join(viaPR, ", ") +
+				": your work there goes out as a pull request into it, holding only your changes. " +
+				"Another helper's work is on its branch, to merge only when your task says so: `git fetch origin && git merge origin/sb/<id>`. " +
+				"(Repositories without a GitHub or GitLab connection start from the project's base, `origin/sb/main`.)"
+		}
 	}
 	network := map[string]string{
 		"open":       "public internet through Switchboard's proxy (HTTP_PROXY is set). Local network and tailnet addresses are blocked.",
