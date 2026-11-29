@@ -220,6 +220,13 @@ ApplicationWindow {
     Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
         function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
+        function onProjectSettingsRequested(pid, section) { // (Settings' link to a project's own connected tools)
+            settings.close()
+            inbox.close()
+            backend.selectProject(pid)
+            projectDlg.openFor(true)
+            projectDlg.section = section
+        }
     }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
     AutomationsBrowser { id: automations; objectName: "automations" }
