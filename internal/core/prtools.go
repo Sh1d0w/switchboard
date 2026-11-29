@@ -34,8 +34,8 @@ var prToolDefs = []ToolDef{
 
 func init() { allTools = append(allTools, prToolDefs...) }
 
-// The branch GitHub images are committed to: GitHub has no public API for PR attachments.
-var prAssetsBranch = "switchboard-assets"
+// Where GitHub takes attachments (tests point it at a fake).
+var githubUploads = "https://uploads.github.com"
 
 const maxPRImage = 10 << 20
 
@@ -150,39 +150,44 @@ func githubUpdatePR(ctx context.Context, base string, h map[string]string, num i
 	return fmt.Sprintf("Updated PR #%d: %s", num, pr.HTMLURL), nil
 }
 
+// githubUploadImage uploads like the browser's drag and drop (and gh --attach) do: to the
+// repository's user attachments. Nothing is committed to the repository.
 func githubUploadImage(ctx context.Context, owner, repo string, h map[string]string, name string, data []byte) (string, error) {
-	base := fmt.Sprintf("%s/repos/%s/%s", githubAPI, owner, repo)
-	branch := prAssetsBranch
-	// Make sure the assets branch exists (from the default branch's head).
-	if err := httpJSON(ctx, "GET", base+"/git/ref/heads/"+url.PathEscape(branch), h, nil, nil); err != nil {
-		var info struct {
-			DefaultBranch string `json:"default_branch"`
-		}
-		if err := httpJSON(ctx, "GET", base, h, nil, &info); err != nil {
-			return "", err
-		}
-		var ref struct {
-			Object struct {
-				SHA string `json:"sha"`
-			} `json:"object"`
-		}
-		if err := httpJSON(ctx, "GET", base+"/git/ref/heads/"+url.PathEscape(info.DefaultBranch), h, nil, &ref); err != nil {
-			return "", err
-		}
-		if err := httpJSON(ctx, "POST", base+"/git/refs", h, map[string]any{"ref": "refs/heads/" + branch, "sha": ref.Object.SHA}, nil); err != nil &&
-			!strings.Contains(err.Error(), "already exists") { // another agent made it meanwhile
-			return "", fmt.Errorf("could not create the %s branch for images: %w", branch, err)
-		}
+	var info struct {
+		ID int64 `json:"id"`
 	}
-	p := "pr-assets/" + name
-	in := map[string]any{"message": "Add PR image " + name + " [skip ci]", "content": base64.StdEncoding.EncodeToString(data), "branch": branch}
-	if err := httpJSON(ctx, "PUT", base+"/contents/"+p, h, in, nil); err != nil {
-		return "", fmt.Errorf("could not upload the image: %w", err)
+	if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s", githubAPI, owner, repo), h, nil, &info); err != nil {
+		return "", err
 	}
-	// github.com/…/blob/…?raw=true (not raw.githubusercontent.com) so it renders for anyone who can
-	// see a private repository.
-	u := fmt.Sprintf("https://github.com/%s/%s/blob/%s/%s?raw=true", owner, repo, branch, p)
-	return fmt.Sprintf("Uploaded. Paste this markdown into the pull request description or a comment:\n\n![%s](%s)", name, u), nil
+	q := url.Values{"name": {name}, "content_type": {imageExts[strings.ToLower(path.Ext(name))]}, "repository_id": {strconv.FormatInt(info.ID, 10)}}
+	req, err := http.NewRequestWithContext(ctx, "POST", githubUploads+"/user-attachments/assets?"+q.Encode(), bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	for k, v := range h {
+		req.Header.Set(k, v)
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Accept", "application/json")
+	resp, err := gitHostClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var out struct {
+		URL     string `json:"url"`
+		Href    string `json:"href"`
+		Message string `json:"message"`
+	}
+	_ = json.Unmarshal(b, &out)
+	if out.URL == "" {
+		out.URL = out.Href
+	}
+	if resp.StatusCode >= 300 || out.URL == "" {
+		return "", fmt.Errorf("GitHub refused the image upload (HTTP %d %s): show the image in the chat instead (attach)", resp.StatusCode, out.Message)
+	}
+	return fmt.Sprintf("Uploaded. Paste this markdown into the pull request description or a comment:\n\n![%s](%s)", name, out.URL), nil
 }
 
 // ---------- GitLab ----------
