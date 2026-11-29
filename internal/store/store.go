@@ -156,6 +156,11 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE automation_runs ADD COLUMN repeats INTEGER NOT NULL DEFAULT 1`, ""},
 	// an automation's runs may use connected tools set to Ask without asking (the user's switch)
 	{`ALTER TABLE schedules ADD COLUMN allow_mcp_ask INTEGER NOT NULL DEFAULT 0`, ""},
+	// connected tools: global (project_id '') or one project's own; a global one's switch for
+	// every project. Servers from before are global and off: the projects that attached them
+	// keep them (their rows say on), the others don't get them (mcp.go)
+	{`ALTER TABLE mcp_servers ADD COLUMN project_id TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE mcp_servers ADD COLUMN global_on INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {

@@ -141,9 +141,10 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM artifacts WHERE project_id=?`,
 		`DELETE FROM blobs WHERE project_id=?`,
 		`DELETE FROM secrets WHERE project_id=?`,
-		`DELETE FROM mcp_calls WHERE project_id=?`, // connected tools (mcp.go)
-		`DELETE FROM mcp_project_servers WHERE project_id=?`,
-		`DELETE FROM mcp_tool_policy WHERE project_id=?`,
+		`DELETE FROM mcp_calls WHERE project_id=?`, // connected tools (mcp.go), with its own servers
+		`DELETE FROM mcp_project_servers WHERE project_id=? OR server_id IN (SELECT id FROM mcp_servers WHERE project_id=?1)`,
+		`DELETE FROM mcp_tool_policy WHERE project_id=? OR server_id IN (SELECT id FROM mcp_servers WHERE project_id=?1)`,
+		`DELETE FROM mcp_servers WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,
 		`DELETE FROM automation_runs WHERE project_id=?`,
 		`DELETE FROM memory_fts WHERE project_id=?`,
