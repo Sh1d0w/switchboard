@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -458,12 +459,13 @@ type PRResult struct {
 	Base   string `json:"base"`
 	Branch string `json:"branch"`
 	Exists bool   `json:"exists,omitempty"`
+	Draft  bool   `json:"draft,omitempty"`
 }
 
 // OpenPR publishes the chat's branch (staged now, or the commit staged under key when an
 // approval was requested) and opens a pull request (GitHub) or merge request (GitLab) into
 // base (default: the remote's default branch).
-func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, body, base, key string) (*PRResult, error) {
+func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, body, base, key string, draft bool) (*PRResult, error) {
 	p, r, err := e.gitRepo(t, repoName)
 	if err != nil {
 		return nil, err
@@ -491,6 +493,9 @@ func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, b
 		return nil, err
 	}
 	if base == "" {
+		base = r.Branch // (the branch the project pins, else the default branch)
+	}
+	if base == "" {
 		base = defaultBranch(e.upstreamPath(p.ID, r.Name))
 	}
 	if base == "" || !branchNameRe.MatchString(base) {
@@ -503,9 +508,9 @@ func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, b
 	var res *PRResult
 	switch c.Kind {
 	case "github":
-		res, err = githubPR(ctx, r.URL, token, pushed.Branch, base, title, body)
+		res, err = githubPR(ctx, r.URL, token, pushed.Branch, base, title, body, draft)
 	case "gitlab":
-		res, err = gitlabMR(ctx, c.BaseURL, r.URL, token, pushed.Branch, base, title, body)
+		res, err = gitlabMR(ctx, c.BaseURL, r.URL, token, pushed.Branch, base, title, body, draft)
 	default:
 		err = fmt.Errorf("unsupported connection %q", c.Kind)
 	}
@@ -513,11 +518,21 @@ func (e *Engine) OpenPR(ctx context.Context, t *store.Thread, repoName, title, b
 		return nil, err
 	}
 	res.Repo, res.Base, res.Branch = r.Name, base, pushed.Branch
+	// tracked from now on: the watcher follows it until it's merged or closed (pulls.go)
+	if err := e.st.PutPullRequest(&store.PullRequest{ThreadID: t.ID, Repo: r.Name, ProjectID: p.ID, Kind: res.Kind, Number: res.Number,
+		URL: res.URL, Title: res.Title, Branch: res.Branch, Base: base, Draft: res.Draft}); err != nil {
+		log.Printf("recording %s's pull request: %v", t.ID, err)
+	}
 	e.Emit(p.ID, t.ID, "pull_request", res, false)
+	if t.ParentID != "" { // the coordinator's chat lists its helpers' requests too
+		e.Emit(p.ID, t.ParentID, "pull_request", map[string]any{"repo": res.Repo, "number": res.Number, "title": res.Title, "url": res.URL,
+			"kind": res.Kind, "base": res.Base, "branch": res.Branch, "exists": res.Exists, "draft": res.Draft, "from": t.ID}, false)
+	}
+	e.emitPulls(p.ID)
 	return res, nil
 }
 
-func githubPR(ctx context.Context, cloneURL, token, head, base, title, body string) (*PRResult, error) {
+func githubPR(ctx context.Context, cloneURL, token, head, base, title, body string, draft bool) (*PRResult, error) {
 	owner, repo, ok := githubOwnerRepo(cloneURL)
 	if !ok {
 		return nil, fmt.Errorf("not a GitHub repository URL: %s", cloneURL)
@@ -529,22 +544,23 @@ func githubPR(ctx context.Context, cloneURL, token, head, base, title, body stri
 		Title   string `json:"title"`
 	}
 	err := httpJSON(ctx, "POST", fmt.Sprintf("%s/repos/%s/%s/pulls", githubAPI, owner, repo), h,
-		map[string]any{"title": title, "head": head, "base": base, "body": body}, &pr)
+		map[string]any{"title": title, "head": head, "base": base, "body": body, "draft": draft}, &pr)
 	if statusOf(err) == 422 && strings.Contains(err.Error(), "already exists") {
 		var list []struct {
 			Number  int    `json:"number"`
 			HTMLURL string `json:"html_url"`
 			Title   string `json:"title"`
+			Draft   bool   `json:"draft"`
 		}
 		q := url.Values{"head": {owner + ":" + head}, "state": {"open"}}
 		if err2 := httpJSON(ctx, "GET", fmt.Sprintf("%s/repos/%s/%s/pulls?%s", githubAPI, owner, repo, q.Encode()), h, nil, &list); err2 == nil && len(list) > 0 {
-			return &PRResult{Number: list[0].Number, URL: list[0].HTMLURL, Title: list[0].Title, Kind: "pull_request", Exists: true}, nil
+			return &PRResult{Number: list[0].Number, URL: list[0].HTMLURL, Title: list[0].Title, Kind: "pull_request", Exists: true, Draft: list[0].Draft}, nil
 		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GitHub didn't open the pull request: %w", err)
 	}
-	return &PRResult{Number: pr.Number, URL: pr.HTMLURL, Title: pr.Title, Kind: "pull_request"}, nil
+	return &PRResult{Number: pr.Number, URL: pr.HTMLURL, Title: pr.Title, Kind: "pull_request", Draft: draft}, nil
 }
 
 func gitlabProjectPath(baseURL, cloneURL string) (string, error) {
@@ -569,7 +585,10 @@ func gitlabProjectPath(baseURL, cloneURL string) (string, error) {
 	return path, nil
 }
 
-func gitlabMR(ctx context.Context, baseURL, cloneURL, token, source, target, title, body string) (*PRResult, error) {
+func gitlabMR(ctx context.Context, baseURL, cloneURL, token, source, target, title, body string, draft bool) (*PRResult, error) {
+	if draft && !gitlabDraftTitle.MatchString(title) { // GitLab's draft mark: the title's prefix
+		title = "Draft: " + title
+	}
 	path, err := gitlabProjectPath(baseURL, cloneURL)
 	if err != nil {
 		return nil, err
@@ -590,14 +609,18 @@ func gitlabMR(ctx context.Context, baseURL, cloneURL, token, source, target, tit
 		}
 		q := url.Values{"source_branch": {source}, "state": {"opened"}}
 		if err2 := httpJSON(ctx, "GET", api+"?"+q.Encode(), h, nil, &list); err2 == nil && len(list) > 0 {
-			return &PRResult{Number: list[0].IID, URL: list[0].WebURL, Title: list[0].Title, Kind: "merge_request", Exists: true}, nil
+			return &PRResult{Number: list[0].IID, URL: list[0].WebURL, Title: list[0].Title, Kind: "merge_request", Exists: true,
+				Draft: gitlabDraftTitle.MatchString(list[0].Title)}, nil
 		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GitLab didn't open the merge request: %w", err)
 	}
-	return &PRResult{Number: mr.IID, URL: mr.WebURL, Title: mr.Title, Kind: "merge_request"}, nil
+	return &PRResult{Number: mr.IID, URL: mr.WebURL, Title: mr.Title, Kind: "merge_request", Draft: draft}, nil
 }
+
+// gitlabDraftTitle: a merge request GitLab treats as a draft ("Draft:", "[Draft]", "(Draft)").
+var gitlabDraftTitle = regexp.MustCompile(`(?i)^\s*(draft:|\[draft\]|\(draft\))`)
 
 // hostToken returns the connection and an API token for a repository.
 func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection, string, error) {

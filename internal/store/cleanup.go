@@ -63,7 +63,8 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		`DELETE FROM todos WHERE thread_id IN ` + in,
 		`DELETE FROM grants WHERE thread_id IN ` + in,
 		`DELETE FROM inbox WHERE thread_id IN ` + in,
-		`DELETE FROM mcp_calls WHERE thread_id IN ` + in, // (the call log follows its chat)
+		`DELETE FROM mcp_calls WHERE thread_id IN ` + in,     // (the call log follows its chat)
+		`DELETE FROM pull_requests WHERE thread_id IN ` + in, // (pulls.go: the request itself stays on its host)
 		`DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
 		`DELETE FROM artifacts WHERE thread_id IN ` + in,
 		`DELETE FROM threads WHERE id IN ` + in,
@@ -142,6 +143,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM blobs WHERE project_id=?`,
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM mcp_calls WHERE project_id=?`, // connected tools (mcp.go)
+		`DELETE FROM pull_requests WHERE project_id=?`,
 		`DELETE FROM mcp_project_servers WHERE project_id=?`,
 		`DELETE FROM mcp_tool_policy WHERE project_id=?`,
 		`DELETE FROM schedules WHERE project_id=?`,

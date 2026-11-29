@@ -68,11 +68,14 @@ type Engine struct {
 
 	checkWorkspace workspaceCheck // tests: instead of workspaceStatus (done.go)
 	sweeping       atomic.Bool    // a sweep of finished chats is under way (cleanup.go)
-	sweepFrom      int            // where the next sweep starts (the last one ran out of time there)
-	acceptedChecks sync.Map       // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
-	blobMu         sync.Mutex     // a blob's file is written or removed with its rows settled (attachments.go)
-	web            webSearch      // the SearXNG instance, rate limits and cache (websearch.go)
-	bk             backupState    // the backup, check or restore under way (backup.go)
+	pullWatching   atomic.Bool    // a look at the open pull requests is under way (pulls.go)
+	// pullToken reads a request's host token (tests: a fake host); nil: hostToken
+	pullToken      func(ctx context.Context, r store.Repo) (*store.Connection, string, error)
+	sweepFrom      int         // where the next sweep starts (the last one ran out of time there)
+	acceptedChecks sync.Map    // chat/repo -> acceptedCheck: is its branch in the base or upstream (retention.go)
+	blobMu         sync.Mutex  // a blob's file is written or removed with its rows settled (attachments.go)
+	web            webSearch   // the SearXNG instance, rate limits and cache (websearch.go)
+	bk             backupState // the backup, check or restore under way (backup.go)
 
 	// Background work (chat starts, sweeps, titles, tidies…) runs through goBG, so Close can
 	// stop it (bgCtx ends) and wait for it; srvWG: the chats' socket servers.

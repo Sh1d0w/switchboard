@@ -229,11 +229,11 @@ func TestGitHubPRCreateAndExisting(t *testing.T) {
 	old := githubAPI
 	githubAPI = srv.URL
 	defer func() { githubAPI = old }()
-	pr, err := githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body")
+	pr, err := githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body", false)
 	if err != nil || pr.Number != 7 || pr.Exists {
 		t.Fatalf("create: %+v %v", pr, err)
 	}
-	pr, err = githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body")
+	pr, err = githubPR(context.Background(), "https://github.com/me/app.git", "tok", "sb/t1", "main", "T", "body", false)
 	if err != nil || pr.Number != 7 || !pr.Exists {
 		t.Fatalf("existing: %+v %v", pr, err)
 	}
@@ -266,11 +266,11 @@ func TestGitLabMRCreateAndExisting(t *testing.T) {
 	clone := strings.Replace(srv.URL, "http://", "https://", 1) + "/group/sub/app.git"
 	base := strings.Replace(srv.URL, "http://", "https://", 1)
 	// gitlabMR talks to the server over plain http in the test (same host and path rules).
-	mr, err := gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b")
+	mr, err := gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b", false)
 	if err != nil || mr.Number != 3 || mr.Exists {
 		t.Fatalf("create: %+v %v", mr, err)
 	}
-	mr, err = gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b")
+	mr, err = gitlabMR(context.Background(), srv.URL, strings.Replace(clone, "https://", "http://", 1), "glpat", "sb/t1", "main", "T", "b", false)
 	if err != nil || mr.Number != 3 || !mr.Exists {
 		t.Fatalf("existing: %+v %v", mr, err)
 	}
