@@ -50,21 +50,21 @@ const usage = `sbctl — Switchboard from the terminal
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
                      [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
                      (--fallback-model: switch to it when the provider keeps rate limiting;
-                      --advisor: the model its helpers and plain chats consult, none, or the server's)
+                      --advisor: the model its agents and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr]
-                                                     --wait: follow until it and its helpers finish
+                                                     --wait: follow until it and its agents finish
                                                        (chat new: only with a message)
                                                      --allow: your message permits pushing (push),
                                                        opening a PR (pr), or both (push,pr)
-  sbctl chats <project-id>                           tree of chats and helpers
+  sbctl chats <project-id>                           tree of chats and agents
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
   sbctl stop <chat-id> [--tree]
-  sbctl rm <chat-id>                                 delete a chat and its helpers, with all they made
+  sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
   sbctl memory <project-id> [path]
@@ -274,7 +274,7 @@ func run(cmd string, args []string) error {
 		}
 		return follow(args[0], "", lastEventID(args[0]), false)
 	case "rm":
-		if err := need(args, 1, "rm <chat-id>   (deletes it and its helpers, with all they made)"); err != nil {
+		if err := need(args, 1, "rm <chat-id>   (deletes it and its agents, with all they made)"); err != nil {
 			return err
 		}
 		return call("DELETE", "/threads/"+args[0], nil, nil)
@@ -480,7 +480,7 @@ func scheduleCmd(args []string) error {
 		if err := call("POST", "/schedules/"+args[1]+"/run", nil, &t); err != nil {
 			return err
 		}
-		fmt.Printf("started helper %v\n", t["id"])
+		fmt.Printf("started agent %v\n", t["id"])
 		return nil
 	case "rm":
 		return call("DELETE", "/schedules/"+args[1], nil, nil)
@@ -834,9 +834,9 @@ func render(e event, live bool) {
 	case "agent_message":
 		fmt.Printf("%s   %s⇄ %s → %s [%s]: %s%s\n", who, cyan, s("from"), s("to"), s("kind"), oneLine(s("text"), 200), reset)
 	case "subagent_started":
-		fmt.Printf("%s   %s+ spawned %s (%s) on %s%s\n", who, amber, s("child"), s("role"), s("model"), reset)
+		fmt.Printf("%s   %s+ spawned %s%s on %s%s\n", who, amber, s("child"), roleTag(s("role")), s("model"), reset)
 	case "subagent_finished":
-		fmt.Printf("%s   %s✓ helper %s (%s) reported%s\n", who, green, s("child"), s("role"), reset)
+		fmt.Printf("%s   %s✓ agent %s%s reported%s\n", who, green, s("child"), roleTag(s("role")), reset)
 	case "memory_tidied":
 		rules := ""
 		if p["rules_changed"] == true {
@@ -947,6 +947,15 @@ func oneLine(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
+}
+
+// roleTag is " (role)" after an agent's id, or "" for the default role ("agent", "helper"
+// in older chats), so nothing reads "agent … (agent)".
+func roleTag(role string) string {
+	if role == "" || role == "agent" || role == "helper" {
+		return ""
+	}
+	return " (" + role + ")"
 }
 
 // visible drops what a terminal wouldn't show as it is (escape sequences, other controls,

@@ -35,7 +35,7 @@ func newAutomationFlags(name string) *automationFlags {
 	f.once = f.fs.String("once", "", "a one-off: \"YYYY-MM-DD HH:MM\" in its time zone")
 	f.tz = f.fs.String("tz", "", "IANA time zone (default this computer's)")
 	f.model = f.fs.String("model", "", "model id (default the project's)")
-	f.mode = f.fs.String("mode", "", "helper (under the project's main chat) or chat (its own)")
+	f.mode = f.fs.String("mode", "", "helper (an agent under the project's main chat) or chat (its own)")
 	f.notify = f.fs.String("notify", "", "never, attention (default) or always")
 	f.after = f.fs.String("after", "", "archive (default) or keep")
 	f.task = f.fs.String("task", "", "instructions (set)")
