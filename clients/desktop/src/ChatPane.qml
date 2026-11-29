@@ -146,12 +146,18 @@ Rectangle {
             // Stick to the bottom while the user is there; leave them alone when they
             // scroll up (by wheel, drag, flick or the scrollbar).
             property bool atEnd: true
-            onContentYChanged: if (moving || dragging || vbar.pressed) atEnd = (contentY + height >= contentHeight - 40)
+            // Once the user deliberately reaches the bottom (via the pill or by scrolling
+            // there), never show the pill again on later scrolling.
+            property bool latestPinned: false
+            onContentYChanged: if (moving || dragging || vbar.pressed) {
+                atEnd = (contentY + height >= contentHeight - 40)
+                if (atEnd) latestPinned = true
+            }
             onContentHeightChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
             onCountChanged: if (atEnd && !moving) Qt.callLater(() => list.positionViewAtEnd())
             Connections {
                 target: backend
-                function onThreadSelected() { list.atEnd = true; Qt.callLater(() => list.positionViewAtEnd()) }
+                function onThreadSelected() { list.atEnd = true; list.latestPinned = false; Qt.callLater(() => list.positionViewAtEnd()) }
             }
             delegate: MessageDelegate {
                 columnWidth: 760
@@ -168,8 +174,8 @@ Rectangle {
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: list.atEnd ? -40 : 14
-                opacity: list.atEnd ? 0 : 1
+                anchors.bottomMargin: (list.atEnd || list.latestPinned) ? -40 : 14
+                opacity: (list.atEnd || list.latestPinned) ? 0 : 1
                 width: jl.implicitWidth + 28; height: 30
                 radius: 15
                 color: Ui.raised
@@ -177,7 +183,7 @@ Rectangle {
                 Behavior on anchors.bottomMargin { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: Ui.normal } }
                 Text { textFormat: Text.PlainText; id: jl; anchors.centerIn: parent; text: qsTr("↓  Latest"); color: Ui.strong; font.pixelSize: Ui.fontSmall }
-                TapHandler { onTapped: { list.atEnd = true; list.positionViewAtEnd() } }
+                TapHandler { onTapped: { list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
             }
 
@@ -387,7 +393,7 @@ Rectangle {
         backend.sendMessage(text, grantPush, grantPR)
         input.text = ""
         resetGrants()
-        list.atEnd = true
+        list.atEnd = true; list.latestPinned = true
     }
 
     // ---- opening the project's chat (or why it can't) ----
