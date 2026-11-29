@@ -157,7 +157,7 @@ func GitHubManifest(base string) map[string]any {
 			"url": base, "active": false,
 		},
 		// Contents: clone and push agent branches. Pull requests: open them. Nothing else.
-		"default_permissions": map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"},
+		"default_permissions": map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read", "checks": "read", "statuses": "read"},
 		"setup_on_update":     true,
 	}
 }

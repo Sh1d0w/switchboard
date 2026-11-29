@@ -132,7 +132,7 @@ func firstNonEmpty(s ...string) string {
 // otherwise leave it open in the sidebar for good. A turn the user spoke in keeps it open:
 // they're working with it. (A message brought it out of the archive: deliver.)
 func (e *Engine) backToArchive(t *store.Thread, userTurn bool) {
-	if t.Kind != "sub" || t.ParentID == "" || userTurn || t.Archived || e.keepRunOpen(t) || !e.reported(t) {
+	if t.Kind != "sub" || t.ParentID == "" || userTurn || t.Archived || e.keepRunOpen(t) || !e.reported(t) || e.hasOpenPR(t) {
 		return
 	}
 	if n, _ := e.st.PendingMail(t.ID); n > 0 {

@@ -408,7 +408,14 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 				continue
 			}
 			spec.Repos = append(spec.Repos, r.Name)
-			repos = append(repos, repoSpec{Name: r.Name, Base: base, Upstream: r.URL != ""})
+			b := base
+			if b == mainBranch && e.prBased(t, r) { // its work goes out as a request: it starts from upstream's latest
+				b = "" // (upstream/HEAD: the default branch)
+				if r.Branch != "" && branchNameRe.MatchString(r.Branch) && !strings.Contains(r.Branch, "..") {
+					b = "upstream/" + r.Branch // (the branch the project pins)
+				}
+			}
+			repos = append(repos, repoSpec{Name: r.Name, Base: b, Upstream: r.URL != ""})
 		}
 	}
 	reposJSON, _ := json.Marshal(repos)
@@ -846,6 +853,9 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		}
+		if n%8 == 0 { // every 2 minutes: how the open pull requests stand (pulls.go)
+			e.watchPulls()
 		}
 		if n%240 == 0 { // every hour: images no project needs any more
 			e.sweepImages()

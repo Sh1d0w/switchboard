@@ -74,9 +74,12 @@ var allTools = []ToolDef{
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
-	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it. Use when the user asks for a PR/MR. Write a clear title and a description of what changed and how it was verified.",
-		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"), "base": str("Target branch; defaults to the repository's default branch")}, "title")},
-	{"accept", "Make one of your helpers' verified work the project's base (sb/main), which new helpers start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
+	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it; called again, it updates the open one with your latest commits. A helper opens its work as a draft once it has reviewed it (no permission needed for a draft of its own branch); a ready-for-review request needs the user's permission. Write a clear title and a description of what changed and how it was verified.",
+		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"),
+			"base":   str("Target branch; defaults to the repository's default branch"),
+			"draft":  map[string]any{"type": "boolean", "description": "Open it as a draft (default true for a helper)"},
+			"review": str("What your self-review checked and fixed before opening it (diff read, tests run, issues found and fixed); it goes in the description")}, "title")},
+	{"accept", "For repositories without a GitHub or GitLab connection (work in connected ones lands by its pull request being merged): make one of your helpers' verified work the project's base (sb/main), which new helpers there start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
 		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
 	webSearchDef,
 	mcpToolsDef, // connected tools (mcp.go)
@@ -264,11 +267,16 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err := e.deliver(t, parent, "report", s("result")); err != nil {
 			return "", err
 		}
+		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
+		if e.hasOpenPR(t) { // its work isn't in until its request is merged: it stays (pulls.go)
+			e.setStatus(t, "idle")
+			return "Report delivered. Your request stays open, and so do you: Switchboard watches it and wakes you when it needs you " +
+				"(conflicts, failing checks, reviews) and marks you done when it's merged. End your turn now.", nil
+		}
 		e.setStatus(t, "done")
 		if !e.keepRunOpen(t) {
 			_ = e.SetArchived(t.ID, true) // finished helpers move to the project's archive
 		}
-		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		return "Report delivered. Your task is complete; end your turn now.", nil
 
 	case "mark_done":
@@ -382,7 +390,12 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return e.Accept(ctx, t, s("chat"), strings.ToLower(s("commit")))
 
 	case "push_branch", "open_pull_request":
-		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base")})
+		draft := "false"
+		if v, ok := a["draft"].(bool); (ok && v) || (!ok && e.prsOwnWork(t)) { // (a helper's: a draft unless it says otherwise)
+			draft = "true"
+		}
+		return e.gitAction(ctx, t, name, map[string]string{"repo": s("repo"), "branch": s("branch"), "title": s("title"), "body": s("body"), "base": s("base"),
+			"draft": draft, "review": s("review")})
 
 	case "web_search":
 		return e.webSearchTool(ctx, t, a)
@@ -438,6 +451,24 @@ func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, 
 		return "", fmt.Errorf("invalid base branch %q", a["base"])
 	}
 	ownBranch := a["branch"] == "" || a["branch"] == t.Branch
+	// A helper's own work goes out as a draft request, which it keeps up to date while it's
+	// open: no permission needed for that (the user's rule; ready for review and merging stay
+	// theirs). It says what its self-review checked, and that goes in the description.
+	if ownBranch && e.prsOwnWork(t) {
+		switch {
+		case action == "open_pull_request" && a["draft"] == "true":
+			if strings.TrimSpace(a["review"]) == "" {
+				return "", fmt.Errorf("review your work before you open the request (read the whole diff, run the tests and linters, fix what you find), then say what you checked and fixed in review")
+			}
+			a["body"] = strings.TrimSpace(a["body"]) + "\n\n## Self-review\n\n" + strings.TrimSpace(a["review"])
+			return e.runGitAction(ctx, t, action, a)
+		case action == "push_branch" && e.openPRFor(t, r.Name) != nil:
+			return e.runGitAction(ctx, t, action, a)
+		}
+	}
+	if action == "open_pull_request" && strings.TrimSpace(a["review"]) != "" && !strings.Contains(a["body"], "## Self-review") {
+		a["body"] = strings.TrimSpace(a["body"]) + "\n\n## Self-review\n\n" + strings.TrimSpace(a["review"])
+	}
 	g := e.automationGrant(t, e.st.Grant(t.ID)) // (an automation's run: what the user allowed it)
 	if ownBranch && ((action == "push_branch" && (g.Push || g.PR)) || (action == "open_pull_request" && g.PR)) {
 		return e.runGitAction(ctx, t, action, a)
@@ -463,7 +494,7 @@ func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, 
 
 func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
 	if action == "open_pull_request" {
-		pr, err := e.OpenPR(ctx, t, a["repo"], a["title"], a["body"], a["base"], a["key"])
+		pr, err := e.OpenPR(ctx, t, a["repo"], a["title"], a["body"], a["base"], a["key"], a["draft"] == "true")
 		if err != nil {
 			return "", err
 		}
