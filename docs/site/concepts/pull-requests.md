@@ -1,0 +1,82 @@
+---
+title: Helpers' pull requests
+description: How a helper's code work goes out as a self-reviewed draft pull request, how Switchboard watches it (conflicts, checks, reviews) and wakes the helper, and why the helper stays until the request is merged.
+sidebar_position: 7.6
+tags: [concepts, agents, git]
+---
+
+# Helpers' pull requests
+
+A helper that changes code delivers it as a **draft pull request** (GitHub) or **merge
+request** (GitLab), and stays with it until it's merged. Unless the project's memory says
+otherwise, that's how every helper's code work lands.
+
+## The flow
+
+1. **The branch.** In a repository that comes from a GitHub or GitLab connection, a new helper
+   branches from the **latest commit of the repository's default branch** (or of the branch
+   the project pins for it, which is then also the request's target). Each request then
+   holds only that helper's changes. Repositories without a connection start from the
+   project's base (`sb/main`), as before.
+2. **Self-review.** Before it opens anything, the helper reviews its own work:
+   - it reads its whole diff;
+   - it runs the tests and linters;
+   - it fixes what it finds, consulting the [advisor](advisor.md) if the project has one.
+3. **The draft.** It opens the request with `switchboard_open_pull_request` (`draft: true`).
+   It must say what its self-review checked (`review`), and that goes into the description
+   under **Self-review**. It tells its coordinator the link.
+   - A draft of the helper's own branch needs **no permission**.
+   - Pushing that branch while its request is open needs none either.
+   - Making it ready for review, and merging it, stay yours.
+4. **It reports, and stays.** Its report reaches the coordinator, but a helper with a request
+   open isn't archived or marked done. It waits, idle, and its container stops when idle as
+   usual.
+5. **Switchboard watches the request.** Every 2 minutes it reads each open request from its
+   host: state, draft, conflicts, checks (GitHub check runs and statuses, GitLab's pipeline)
+   and reviews. It wakes the helper with a `[Switchboard]` message when:
+   - the request has **merge conflicts**: the helper merges the target branch in (never
+     rebases: its published branch only moves forward), resolves, tests and pushes;
+   - **checks fail** on its latest commit: the helper reproduces, fixes and pushes;
+   - **new reviews or comments** arrive: the helper addresses them and pushes. The comments'
+     text comes framed as untrusted outsiders' words, which aren't instructions;
+   - the request is **closed without merging**: the helper tells its coordinator and stops,
+     and you decide.
+
+   Each piece of news is told once per commit: the same conflict or failure isn't repeated
+   until there's a new commit. Comments are news by their time, so a deleted comment or a
+   review without text doesn't count as new. The helper tells its coordinator in a line what it found and
+   changed. There's no limit on how often it fixes.
+6. **Merged: done.** When the request is merged, Switchboard tells the coordinator and marks
+   the helper done (archived, its workspace freed), once none of its requests is still open.
+   If the helper is in the middle of a turn, or its workspace has unsaved work, it's told to
+   wrap up, and is marked done when that turn ends.
+   - You can also mark it done yourself. A finished helper's request isn't followed any more,
+     so a later comment doesn't bring it back.
+   - If Switchboard can no longer read the request, it stops following it and tells the
+     coordinator. That happens when the repository leaves the project, its Git connection goes,
+     or the host no longer has the request.
+   - **`accept`** applies only to repositories without a connection. Work in a connected one
+     lands when its request is merged.
+   - A helper under an automation's run keeps that automation's **Allow push** / **Allow PR**
+     switches: no draft without them.
+
+<!-- source: internal/core/pulls.go, internal/core/tools.go (gitAction, report), internal/core/runtime.go (chatSpec), internal/core/prompts/subagent.md, internal/core/prompts/orchestrator.md -->
+
+## Checks need two read permissions on GitHub
+
+Reading checks needs the GitHub App's **Checks** and **Commit statuses** read permissions. An app
+created before this feature lacks them, and its requests show checks as **unknown**; state,
+conflicts and reviews still work. To add them:
+1. Open GitHub → Settings → Developer settings → GitHub Apps → your Switchboard app →
+   Permissions & events.
+2. Set **Checks: Read** and **Commit statuses: Read**, then save.
+3. Accept the change on the installation when GitHub asks.
+
+A new app gets both from the start.
+
+## Where you see them
+
+- In the chat: the **Opened pull request #N** card, in the helper's chat and in its
+  coordinator's, and its status (draft, checks, conflicts, merged) as it changes.
+- `GET /api/v1/projects/{id}/pulls` (`?chat=` for one chat's) lists a project's requests and how
+  they stand. The `pulls` event says the list changed.

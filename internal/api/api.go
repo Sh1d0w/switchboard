@@ -270,6 +270,18 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/projects", a.createProject)
 	h("GET /api/v1/projects/{id}", a.getProject)
+	// the pull and merge requests its helpers opened, newest first (?chat= for one chat's)
+	h("GET /api/v1/projects/{id}/pulls", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		prs, err := a.e.PullRequests(r.PathValue("id"), r.URL.Query().Get("chat"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, prs)
+		return nil
+	})
 	h("PATCH /api/v1/projects/{id}", a.patchProject)
 	// deleting removes everything the project or chat made, everywhere (cleanup.go)
 	// (in the background: stopping containers and removing files can take a while; the apps

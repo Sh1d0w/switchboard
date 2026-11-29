@@ -302,7 +302,12 @@ func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit 
 	var moves []move
 	var notFF, notIn []string
 	published, found := false, false
+	var viaPR []string
 	for _, r := range ProjectRepos(p) {
+		if e.prBased(h, r) { // (its work there lands by its pull request being merged, not here)
+			viaPR = append(viaPR, r.Name)
+			continue
+		}
 		want, in := e.st.Setting("pin:"+h.ID+"/"+r.Name), ""
 		published = published || e.st.Setting("tip:"+h.ID+"/"+r.Name) != ""
 		if commit != "" {
@@ -333,6 +338,9 @@ func (e *Engine) Accept(ctx context.Context, lead *store.Thread, chatID, commit 
 		found = true
 	}
 	switch {
+	case !found && len(viaPR) > 0 && len(viaPR) == len(ProjectRepos(p)):
+		return "", fmt.Errorf("work in %s lands through pull requests: there's nothing to accept. Its helper's request is merged by the user, "+
+			"and new helpers start from the default branch's latest commit", strings.Join(viaPR, ", "))
 	case !found && commit != "":
 		return "", fmt.Errorf("commit %s isn't in any of the project's repositories", commit)
 	case !found && published:

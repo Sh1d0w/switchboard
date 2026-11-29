@@ -39,6 +39,7 @@ export async function prepareWorkspace(): Promise<string[]> {
         await ensureUpstreamRemote(r, dir);
         let start = "HEAD";
         if (BRANCH && (await verify(`origin/${BRANCH}`, dir))) start = `origin/${BRANCH}`;
+        else if (r.base?.startsWith("upstream/") && (await verify(r.base, dir))) start = r.base; // (a pull-request helper's: the pinned branch)
         else if (r.base && (await verify(`origin/${r.base}`, dir))) start = `origin/${r.base}`;
         else if (r.upstream && (await verify("upstream/HEAD", dir))) start = "upstream/HEAD";
         await git(["checkout", "-q", "-B", BRANCH, start], dir);

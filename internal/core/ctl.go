@@ -184,6 +184,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				if cur, err := thread(); err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
 					e.backToArchive(cur, userTurn)
+					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
@@ -216,6 +217,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			if ev.Type == "run_started" || ev.Type == "tool_call" {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
+			}
+			if ev.Type == "run_started" || ev.Type == "assistant_text" {
+				rt.mu.Lock()
+				rt.spoke = ev.Type == "assistant_text"
+				rt.mu.Unlock()
 			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 		}
@@ -335,7 +341,7 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		switch m.Kind {
 		case "user":
 			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+attachmentNote(m.Attachments, shown)))
-		case "system":
+		case "system", prMailKind: // (Switchboard's own words; a request's reviewers' are framed inside: pulls.go)
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
