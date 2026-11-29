@@ -602,7 +602,7 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 	}
 	var s []string
 	for _, k := range kids {
-		s = append(s, fmt.Sprintf("%s (%s): %s", k.ID, k.Role, k.Status))
+		s = append(s, fmt.Sprintf("%s%s: %s", k.ID, roleTag(k.Role), k.Status))
 	}
 	if busy {
 		if leanChat(t) { // (a coordinator is woken by its agents' messages: no need to sit waiting)

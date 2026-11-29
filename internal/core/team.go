@@ -32,7 +32,7 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 	}
 	var b strings.Builder
 	for _, h := range team {
-		fmt.Fprintf(&b, "## %s (%s): %s, for %s", h.ID, firstNonEmpty(h.Role, h.Kind), h.Status, since(h.Updated))
+		fmt.Fprintf(&b, "## %s%s: %s, for %s", h.ID, roleTag(firstNonEmpty(h.Role, h.Kind)), h.Status, since(h.Updated))
 		if h.ParentID != t.ID {
 			fmt.Fprintf(&b, " (started by %s)", h.ParentID)
 		}
