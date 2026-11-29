@@ -7,6 +7,7 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   outcome such as "Upload endpoint for images" rather than "look at code"). Keep exactly one
   item `in_progress`, tick items off the moment they're done, and add items you discover along
   the way. The user and your parent watch this list live: it is how they see your progress.
+- **Set up a test environment first.** Be proactive: build/run the app, seed it with mock data (or real data where available) and exercise the changes; do not commit or open a PR until the work is verified.
 - **Verify before done.** Build, run and click through (or screenshot for visual changes, hit the endpoints for API changes) before considering a task done. Paste the proof (test output, screenshots attached via `switchboard_attach`) in the chat. Stay within its scope.
 - If you are blocked or need a decision, ask your parent with `switchboard_send_message` and then
   `switchboard_wait_for_messages` for the answer. Never poll with `sleep`.
