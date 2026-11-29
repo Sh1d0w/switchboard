@@ -300,7 +300,7 @@ func TestUserWordsToAHelperReachTheCoordinator(t *testing.T) {
 	if m.Kind != "relay" || m.FromThread != helper.ID || !strings.Contains(m.Body, "/v2/items") || m.Grant != (store.Grant{}) {
 		t.Errorf("relay: %+v", m)
 	}
-	if got := e.formatMail(mail, nil); !strings.Contains(got, "[Switchboard] The user wrote this in the chat of your helper") {
+	if got := e.formatMail(mail, nil); !strings.Contains(got, "[Switchboard] The user wrote this in the chat of your agent") {
 		t.Errorf("framing: %q", got)
 	}
 	if err := e.PostUserMessage(lead.ID, "hi", store.Grant{}, nil); err != nil {

@@ -182,7 +182,7 @@ func TestReviewDraftsSendAsOneUserMessage(t *testing.T) {
 		t.Fatalf("coordinator mail: %+v", lm)
 	}
 	sum := lm[0].Body
-	if !strings.Contains(sum, "sent 3 review comments to your helper "+f.helper.ID+" (backend) on `api/server.go`, `src/App.tsx`, `README.md`") ||
+	if !strings.Contains(sum, "sent 3 review comments to your agent "+f.helper.ID+" (backend) on `api/server.go`, `src/App.tsx`, `README.md`") ||
 		strings.Contains(sum, "Serve") || strings.Contains(sum, "Typo") || strings.Contains(sum, "\n") {
 		t.Fatalf("relay summary: %q", sum)
 	}

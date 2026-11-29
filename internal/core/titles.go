@@ -12,6 +12,15 @@ import (
 	"switchboard/internal/store"
 )
 
+// roleTag is " (role)" after an agent's id or name, or "" for the default role ("agent",
+// "helper" in older chats), so nothing reads "agent … (agent)".
+func roleTag(role string) string {
+	if role == "" || role == "agent" || role == "helper" {
+		return ""
+	}
+	return " (" + role + ")"
+}
+
 // fallbackTitle names a helper right away from its role and the start of its task; the
 // model-written title replaces it a moment later.
 func fallbackTitle(role, task string) string {

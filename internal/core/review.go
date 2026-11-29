@@ -326,7 +326,7 @@ func (e *Engine) ReplyToReviewComment(threadID, id, body string, grant store.Gra
 	if err := e.deliverUser(t, formatReviewReply(c, body), grant, payload); err != nil {
 		return nil, err
 	}
-	e.relaySummary(t, fmt.Sprintf("[Switchboard] The user replied on a review comment in the chat of your helper %s (on %s). That helper has the reply and is handling it; nothing to do unless it affects other work.",
+	e.relaySummary(t, fmt.Sprintf("[Switchboard] The user replied on a review comment in the chat of your agent %s (on %s). That agent has the reply and is handling it; nothing to do unless it affects other work.",
 		e.agentLabel(t.ID), cleanPath(c.Path)))
 	return r, nil
 }
@@ -352,7 +352,7 @@ func reviewSummary(helper string, n int, files []string) string {
 	if n != 1 {
 		what, them = fmt.Sprintf("%d review comments", n), "them"
 	}
-	return fmt.Sprintf("[Switchboard] The user sent %s to your helper %s on %s. That helper has %s and is addressing %s; nothing to do unless it affects other work.",
+	return fmt.Sprintf("[Switchboard] The user sent %s to your agent %s on %s. That agent has %s and is addressing %s; nothing to do unless it affects other work.",
 		what, helper, strings.Join(files, ", "), them, them)
 }
 

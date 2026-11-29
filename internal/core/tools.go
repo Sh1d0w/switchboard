@@ -35,18 +35,18 @@ func obj(props map[string]any, required ...string) map[string]any {
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
 var allTools = []ToolDef{
-	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
-		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give helpers\" (e.g. 'Opus 5.5'); leave out to give the helper your own model")}, "role", "task")},
-	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling). It reaches a busy agent after its current step, so you can steer helpers mid-task.",
+	{"spawn_agent", "Start an agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
+		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'); leave out to give the agent your own model")}, "role", "task")},
+	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
 	{"list_agents", "List the agents in this project with their role, status and model.", obj(map[string]any{})},
-	{"team_status", "What your helpers are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
-	{"report", "Final action of a helper: deliver your result to the agent that started you.",
+	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
+	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues")}, "result")},
-	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (helpers only: after report, then end your turn). With chat it marks one of your own helpers. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while a helper is still working.",
-		obj(map[string]any{"chat": str("Optional: the id of one of your helpers. Leave out to mark yourself done")})},
+	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (started agents only: after report, then end your turn). With chat it marks one of the agents you started. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while an agent it started is still working.",
+		obj(map[string]any{"chat": str("Optional: the id of one of the agents you started. Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
 	{"memory_write", "Create or replace a project memory file. Memory is shared by all chats and models of this project.",
 		obj(map[string]any{"path": str("Path ending in .md, e.g. MEMORY.md or notes/testing.md"), "content": str("Full new file content"), "reason": str("One-line reason, used as the commit message"), "force": forceArg}, "path", "content", "reason")},
@@ -69,19 +69,19 @@ var allTools = []ToolDef{
 			"offset":          map[string]any{"type": "integer", "description": "Skip this many (paging)"}})},
 	{"artifact_search", "Search this project's artifacts by words in their title and content (any case). Returns each match's id, title, kind, dates, link and a snippet around the match. Use it to find an artifact the user refers to; then artifact_read it, and cite it to the user as [Title](artifact:<id>).",
 		obj(map[string]any{"query": str("Words to find (all must appear)"), "kind": str("Optional: only these kinds (comma separated)"), "limit": map[string]any{"type": "integer", "description": "Max results (default 10, max 200)"}}, "query")},
-	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, a helper's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
+	{"artifact_delete", "Delete artifacts permanently, with all their versions; this cannot be undone. Only delete when the user asked you to, or as a cleanup the user asked for (e.g. \"remove the old plans\"); never on your own initiative. It works only in a turn in which the user wrote to you (not one another agent's message, an agent's report or a schedule started). Check what you delete first (artifact_list / artifact_search) and tell the user what you deleted. The user sees the deletion and your reason in the chat.",
 		obj(map[string]any{"ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Artifact ids from this project (at most 100)"}, "reason": str("Why, in a few words: what the user asked for")}, "ids", "reason")},
-	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A helper's files also appear in the user's main chat.",
+	{"attach", "Show a file from your workspace to the user (image, video, PDF, any file). The path must be under /work. A started agent's files also appear in the user's main chat.",
 		obj(map[string]any{"path": str("Absolute path under /work"), "caption": str("Optional caption")}, "path")},
 	{"push_branch", "Push your committed branch for a repository to its real remote (GitHub/GitLab) so the user can see it. Commit first. Use when the user asks you to push. Unless the user allowed it with their message, they are asked to approve.",
 		obj(map[string]any{"repo": str("Repository name (as under /work); optional if the project has one"), "branch": str("Remote branch name; defaults to your own branch")})},
-	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it; called again, it updates the open one with your latest commits. A helper opens its work as a draft once it has reviewed it (no permission needed for a draft of its own branch); a ready-for-review request needs the user's permission. Write a clear title and a description of what changed and how it was verified.",
+	{"open_pull_request", "Push your branch and open a pull request (GitHub) or merge request (GitLab) for it; called again, it updates the open one with your latest commits. A started agent opens its work as a draft once it has reviewed it (no permission needed for a draft of its own branch); a ready-for-review request needs the user's permission. Write a clear title and a description of what changed and how it was verified.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "title": str("Title"), "body": str("Description (markdown)"),
 			"base":   str("Target branch; defaults to the repository's default branch"),
-			"draft":  map[string]any{"type": "boolean", "description": "Open it as a draft (default true for a helper)"},
+			"draft":  map[string]any{"type": "boolean", "description": "Open it as a draft (default true for a started agent)"},
 			"review": str("What your self-review checked and fixed before opening it (diff read, tests run, issues found and fixed); it goes in the description")}, "title")},
-	{"accept", "For repositories without a GitHub or GitLab connection (work in connected ones lands by its pull request being merged): make one of your helpers' verified work the project's base (sb/main), which new helpers there start from: the base fast-forwards to the commits the helper's report was made at. Use it once an integrator (or a single helper) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator helper (it starts from the base) merge the branches, and accept the integrator.",
-		obj(map[string]any{"chat": str("The helper's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the helper's branch)")}, "chat")},
+	{"accept", "For repositories without a GitHub or GitLab connection (work in connected ones lands by its pull request being merged): make the verified work of one of your agents the project's base (sb/main), which new agents there start from: the base fast-forwards to the commits the agent's report was made at. Use it once an integrator (or a single agent) reports work the user wants kept, and it's verified. Refused when that work doesn't contain the current base: then have an integrator agent (it starts from the base) merge the branches, and accept the integrator.",
+		obj(map[string]any{"chat": str("The agent's id"), "commit": str("Optional: the exact commit to accept instead (it must be on the agent's branch)")}, "chat")},
 	webSearchDef,
 	mcpToolsDef, // connected tools (mcp.go)
 	mcpCallDef,
@@ -181,10 +181,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
-		out := fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID))
+		out := fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
 		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
-			out = fmt.Sprintf("Started agent %s (%s) on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
-				child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID))
+			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
+				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
 		}
 		if t.Kind == "orchestrator" && rt != nil {
 			rt.mu.Lock()
@@ -192,7 +192,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			rt.mu.Unlock()
 			if !spoke { // the user sees nothing of this otherwise: helpers' messages are folded away
 				out += " First tell the user in a sentence or two what you understood and what you've set in motion " +
-					"(which helper, doing what) and what comes next."
+					"(which agent, doing what) and what comes next."
 			}
 		}
 		return out, nil
@@ -449,7 +449,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 // the user saw.
 func (e *Engine) gitAction(ctx context.Context, t *store.Thread, action string, a map[string]string) (string, error) {
 	if e.leanNow(t) {
-		return "", fmt.Errorf("you have no checkout or branch to push. Ask a helper (switchboard_spawn_agent) to merge the helpers' branches, run the tests and %s; it uses these tools on its own branch",
+		return "", fmt.Errorf("you have no checkout or branch to push. Ask an agent (switchboard_spawn_agent) to merge the agents' branches, run the tests and %s; it uses these tools on its own branch",
 			map[string]string{"push_branch": "push", "open_pull_request": "open the pull request"}[action])
 	}
 	p, r, err := e.gitRepo(t, a["repo"])
@@ -608,14 +608,14 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 		if leanChat(t) { // (a coordinator is woken by its agents' messages: no need to sit waiting)
 			return "No new messages yet. Agents: " + strings.Join(s, "; ") + ". End your turn: their reports and questions start a new turn for you."
 		}
-		return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
+		return "No new messages yet. Agents: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
 	}
-	next := "Answer the user now (team_status shows what each helper last said) and end your turn."
+	next := "Answer the user now (team_status shows what each agent last said) and end your turn."
 	if t.Kind == "sub" { // a helper with helpers of its own answers to its parent
 		next = "Finish your task with what they gave you (team_status shows what each said) and report it, or tell your parent what you need."
 	}
-	return "No new messages. None of your helpers is working (" + strings.Join(s, "; ") + "), so nothing is on its way from them: " +
-		"don't wait again. " + next + " If a helper (or anyone else) writes later, its message starts a new turn for you."
+	return "No new messages. None of your agents is working (" + strings.Join(s, "; ") + "), so nothing is on its way from them: " +
+		"don't wait again. " + next + " If an agent (or anyone else) writes later, its message starts a new turn for you."
 }
 
 // leanChat: a project's main chat, its orchestrator, which gives all code work to helpers.
@@ -686,7 +686,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 		return nil, fmt.Errorf("task is required")
 	}
 	if e.depth(parent) >= e.cfg.MaxDepth {
-		return nil, fmt.Errorf("helpers cannot start more helpers at this depth")
+		return nil, fmt.Errorf("agents at this depth cannot start more agents")
 	}
 	threads, err := e.st.Threads(parent.ProjectID)
 	if err != nil {
@@ -699,13 +699,13 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 		}
 	}
 	if active >= e.cfg.MaxActive {
-		return nil, fmt.Errorf("%d helpers are already active in this project (limit %d); wait for one to report", active, e.cfg.MaxActive)
+		return nil, fmt.Errorf("%d agents are already active in this project (limit %d); wait for one to report", active, e.cfg.MaxActive)
 	}
 	if modelID, err = e.spawnModel(parent, modelID); err != nil {
 		return nil, err
 	}
 	if role = store.CleanRole(role); role == "" {
-		role = "helper"
+		role = "agent"
 	}
 	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
 	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,

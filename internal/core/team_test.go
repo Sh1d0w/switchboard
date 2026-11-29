@@ -21,8 +21,8 @@ func TestTeamStatus(t *testing.T) {
 	if err := e.st.CreateThread(lead); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := e.teamStatus(lead); !strings.Contains(out, "no helpers") {
-		t.Fatalf("no helpers yet: %q", out)
+	if out, _ := e.teamStatus(lead); !strings.Contains(out, "no agents") {
+		t.Fatalf("no agents yet: %q", out)
 	}
 	h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "tester", Title: "Write the tests", Status: "running"}
 	if err := e.st.CreateThread(h); err != nil {

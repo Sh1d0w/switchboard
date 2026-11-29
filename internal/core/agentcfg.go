@@ -198,9 +198,9 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 }
 
 func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Model) string {
-	role := map[string]string{"orchestrator": "the orchestrator", "sub": "a helper agent", "chat": "an assistant"}[t.Kind]
-	if t.Role != "" && t.Kind == "sub" {
-		role = "a helper agent (" + t.Role + ")"
+	role := map[string]string{"orchestrator": "the orchestrator", "sub": "an agent", "chat": "an assistant"}[t.Kind]
+	if t.Kind == "sub" {
+		role = "an agent" + roleTag(t.Role)
 	}
 	lean, workspace := leanChat(t), "workspace"
 	if lean {
@@ -275,7 +275,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		"{{ROLE}}", role, "{{PROJECT}}", p.Name, "{{REPOS}}", strings.Join(repos, ", "),
 		"{{BRANCH}}", t.Branch, "{{NETWORK}}", network, "{{VISION}}", vision,
 		"{{MEMORY}}", strings.TrimSpace(mem), "{{OPEN_TODOS}}", todos, "{{SKILLS}}", e.skillIndex(p.ID),
-		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", t.Role,
+		"{{MAX_ACTIVE}}", fmt.Sprint(e.cfg.MaxActive), "{{PARENT}}", t.ParentID, "{{ROLE_NAME}}", "agent"+roleTag(t.Role),
 		"{{START}}", start, "{{MCP}}", e.mcpPreamble(p),
 	)
 	kind := t.Kind
