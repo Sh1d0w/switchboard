@@ -11,17 +11,21 @@ import (
 )
 
 const mcpUsage = `usage:
-  sbctl mcp list                                        connected tool servers and their status
+  sbctl mcp list                                        connected tool servers: scope, status, projects using them
   sbctl mcp catalog                                     the built-in presets
-  sbctl mcp add <name> <url> [--preset ID] (--oauth [--client-id ID [--client-secret S]] | --key KEY [--header H] [--scheme bearer|basic|raw] | --none)
+  sbctl mcp add <name> <url> [--preset ID] [--scope global|project:<id>] [--on]
+                (--oauth [--client-id ID [--client-secret S]] | --key KEY [--header H] [--scheme bearer|basic|raw] | --none)
+                                                        --scope project:<id>: that project's own; --on: a global one on for every project
+  sbctl mcp on <id> | off <id>                          a global server's switch for every project
   sbctl mcp connect <id> [--port 33418]                 sign in: open the address shown, then paste the address the browser ended on
   sbctl mcp disconnect <id> | rm <id>
   sbctl mcp tools <id>                                  re-list a server's tools`
 
 const projectMcpUsage = `usage:
-  sbctl project mcp list <project>
-  sbctl project mcp attach <project> <server> [--off]
-  sbctl project mcp detach <project> <server>
+  sbctl project mcp list <project>                      the servers it sees, and whether each is on for it
+  sbctl project mcp on <project> <server> | off <project> <server>
+  sbctl project mcp attach <project> <server> [--off]   (the same as on, or off)
+  sbctl project mcp detach <project> <server>           forget its choices for a global server: it follows the global switch
   sbctl project mcp policy <project> <server> <tool>=allow|ask|off...
   sbctl project mcp calls <project> [--limit N]`
 
@@ -42,9 +46,14 @@ func mcpCmd(args []string) error {
 			if d, _ := x["status_detail"].(string); d != "" {
 				detail = " — " + d
 			}
-			fmt.Printf("%v  %-16v %-24v %-11v %v tools, %d projects%s\n", x["id"], x["slug"], x["host"], x["status"], x["tool_count"], len(asList(x["projects"])), detail)
+			fmt.Printf("%v  %-16v %-24v %-18s %-11v %v tools, %d projects%s\n", x["id"], x["slug"], x["host"], mcpScopeWords(x), x["status"], x["tool_count"], len(asList(x["projects"])), detail)
 		}
 		return nil
+	case "on", "off":
+		if err := need(args, 1, "mcp "+sub+" <id>"); err != nil {
+			return err
+		}
+		return call("PATCH", "/mcp/servers/"+args[0], map[string]any{"global_on": sub == "on"}, nil)
 	case "catalog":
 		var out struct {
 			Presets []map[string]any `json:"presets"`
@@ -66,11 +75,13 @@ func mcpCmd(args []string) error {
 		scheme := fs.String("scheme", "bearer", "bearer, basic (user:token) or raw")
 		clientID := fs.String("client-id", "", "a client id registered with the service")
 		clientSecret := fs.String("client-secret", "", "its secret, if it has one")
+		scope := fs.String("scope", "global", "global, or project:<id> (that project's own)")
+		on := fs.Bool("on", false, "a global server: on for every project now")
 		pos := parse(fs, args)
 		if err := need(pos, 2, "mcp add <name> <url> (--oauth | --key KEY | --none)"); err != nil {
 			return err
 		}
-		body := map[string]any{"name": pos[0], "url": pos[1], "preset": *preset}
+		body := map[string]any{"name": pos[0], "url": pos[1], "preset": *preset, "scope": *scope, "global_on": *on}
 		switch {
 		case *key != "":
 			body["auth"] = "header"
@@ -152,6 +163,17 @@ func mcpCmd(args []string) error {
 	return usage
 }
 
+// mcpScopeWords: "global, on" / "global, off" / "project pj_…".
+func mcpScopeWords(x map[string]any) string {
+	if pid, _ := x["project_id"].(string); pid != "" {
+		return "project " + pid
+	}
+	if on, _ := x["global_on"].(bool); on {
+		return "global, on"
+	}
+	return "global, off"
+}
+
 func asList(v any) []any {
 	l, _ := v.([]any)
 	return l
@@ -168,19 +190,37 @@ func projectMcpCmd(args []string) error {
 		var out struct {
 			Servers []map[string]any `json:"servers"`
 			Network string           `json:"network"`
+			Context struct {
+				Servers int `json:"servers"`
+				Tools   int `json:"tools"`
+				Chars   int `json:"chars"`
+			} `json:"context"`
 		}
 		if err := call("GET", "/projects/"+project+"/mcp", nil, &out); err != nil {
 			return err
 		}
 		if out.Network == "none" {
 			fmt.Println("(Turned off: this project has no network access.)")
+		} else if out.Context.Servers > 0 {
+			fmt.Printf("Agents' instructions list %d tools of %d servers (%d characters).\n", out.Context.Tools, out.Context.Servers, out.Context.Chars)
 		}
 		for _, s := range out.Servers {
 			on := "on"
 			if e, _ := s["enabled"].(bool); !e {
 				on = "off"
 			}
-			fmt.Printf("%v %v [%s] %v · %v allowed · %v ask · %v off\n", s["id"], s["slug"], on, s["status"], s["allowed"], s["asked"], s["off"])
+			why := "this project's own"
+			if pid, _ := s["project_id"].(string); pid == "" {
+				switch c, _ := s["choice"].(string); {
+				case c != "":
+					why = "global, " + on + " here"
+				case s["global_on"] == true:
+					why = "global, on everywhere"
+				default:
+					why = "global, off everywhere"
+				}
+			}
+			fmt.Printf("%v %v [%s: %s] %v · %v allowed · %v ask · %v off\n", s["id"], s["slug"], on, why, s["status"], s["allowed"], s["asked"], s["off"])
 			for _, t := range asList(s["tools"]) {
 				tm, _ := t.(map[string]any)
 				flags := ""
@@ -195,12 +235,17 @@ func projectMcpCmd(args []string) error {
 		return nil
 	case "attach":
 		fs := flag.NewFlagSet("project mcp attach", flag.ExitOnError)
-		off := fs.Bool("off", false, "attach it switched off")
+		off := fs.Bool("off", false, "switch it off for this project")
 		pos := parse(fs, args)
 		if err := need(pos, 1, "project mcp attach <project> <server>"); err != nil {
 			return err
 		}
 		return call("PUT", "/projects/"+project+"/mcp/"+pos[0], map[string]any{"enabled": !*off}, nil)
+	case "on", "off":
+		if err := need(args, 1, "project mcp "+sub+" <project> <server>"); err != nil {
+			return err
+		}
+		return call("PUT", "/projects/"+project+"/mcp/"+args[0], map[string]any{"enabled": sub == "on"}, nil)
 	case "detach":
 		if err := need(args, 1, "project mcp detach <project> <server>"); err != nil {
 			return err
@@ -218,7 +263,7 @@ func projectMcpCmd(args []string) error {
 			}
 			tools[k] = v
 		}
-		return call("PUT", "/projects/"+project+"/mcp/"+args[0], map[string]any{"enabled": true, "tools": tools}, nil)
+		return call("PUT", "/projects/"+project+"/mcp/"+args[0], map[string]any{"tools": tools}, nil)
 	case "calls":
 		fs := flag.NewFlagSet("project mcp calls", flag.ExitOnError)
 		limit := fs.Int("limit", 50, "how many")
