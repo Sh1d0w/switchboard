@@ -115,8 +115,9 @@ sbctl — Switchboard from the terminal
   sbctl project set <id> [project flags]             change only the settings you name
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
-                     [--machine-label L]... [--fallback-model ID]
-                     (--fallback-model: switch to it when the provider keeps rate limiting)
+                     [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --advisor: the model its helpers and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
@@ -280,7 +281,7 @@ secrets and chats.
 ```text
 sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                      [--start-hook-file F] [--env K=V]... [--network open|restricted|none]
-                     [--allow LIST] [--machine-label L]... [--fallback-model ID]
+                     [--allow LIST] [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
 ```
 
 This creates a project with `POST /api/v1/projects` and prints its id. If the name is several
@@ -1269,3 +1270,15 @@ Every command the program dispatches, with the REST call it makes:
 | `machine list` | `GET /api/v1/machines` |
 | `machine drain`, `machine resume` | `PATCH /api/v1/machines/{id}` |
 | `machine rm` | `DELETE /api/v1/machines/{id}` |
+
+## `sbctl advisor`
+
+```sh
+sbctl advisor                 # the server's default advisor
+sbctl advisor set <model-id>  # choose it
+sbctl advisor off             # none (projects can still choose their own)
+```
+
+A project chooses its own with `sbctl project set <id> --advisor <model-id>|off|default`. See [The advisor](../concepts/advisor.md).
+
+<!-- source: cmd/sbctl/main.go (advisorCmd, projectBody) -->

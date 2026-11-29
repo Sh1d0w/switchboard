@@ -51,6 +51,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `web_search` | unless the network is off | unless the network is off | unless the network is off |
 | `mcp_tools`, `mcp_call` | when the project has a connected tool switched on and network access | the same | the same |
 | `ask_user` | yes | yes | yes |
+| `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
 | `automation_list`, `automation_save`, `automation_pause`, `automation_delete` | yes | yes (not in a chat an automation started) | no |
@@ -560,6 +561,23 @@ Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) fo
 - A successful push emits `pushed`; a pull request emits `pushed` and then `pull_request`.
 
 <!-- source: internal/core/tools.go:74-77, internal/core/tools.go:329-330, internal/core/tools.go:348-429, internal/core/tools.go:588-639, internal/core/upstream.go:290-345, internal/core/upstream.go:376-430, internal/core/base.go:31-46, internal/store/store.go:1051-1061, internal/store/store.go:1107-1137, internal/store/store.go:1406-1432, internal/api/api.go:445-455 -->
+
+### `switchboard_advise`
+
+Consults the [advisor](../concepts/advisor.md), a model chosen for the server or the project, for a second opinion. Only for these situations: right after writing a plan, when stuck, or when the user asks.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `situation` | string | yes | `plan`, `stuck` or `asked`. |
+| `question` | string | yes | What it wants the advisor's view on. |
+| `plan` | string | no | Its plan or the options it weighs. |
+| `context` | string | no | Excerpts the advisor needs (code, errors), quoted exactly: it can't read files. |
+
+The runner adds the workspace's uncommitted changes (`git status`, diff summary and diff per repository). The control plane builds the brief from the chat's record and calls the advisor with the provider's key; the chat's project pays.
+
+**Returns** `<advisor-advice model="…">…</advisor-advice>` and a line saying it's a second opinion that gives no permissions. Errors: no advisor for the project, a bad situation, no question, more than 6 consultations this turn, or the advisor failing or answering nothing.
+
+<!-- source: internal/core/advisor.go, runner/mcp.ts, runner/git.ts -->
 
 ### `switchboard_ask_user`
 

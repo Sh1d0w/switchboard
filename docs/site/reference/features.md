@@ -48,6 +48,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 | `PLACE` | Placement (where chats run) | | | |
 | `AUTO` | Automations | | `SEC` | Client-side safety |
 | `SEARCH` | Web search | | `MCP` | Connected tools |
+| `ADV` | The advisor | | | |
 
 
 ---
@@ -1359,6 +1360,58 @@ See [Connected tools](../concepts/connected-tools.md), [Connect Jira, Linear, Gi
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`automation add`/`set --allow-mcp-ask`)
 
 <!-- source: internal/core/mcp.go, internal/core/mcpclient.go, internal/core/mcpoauth.go, internal/api/mcp.go, internal/store/mcp.go, cmd/sbctl/mcp.go, clients/desktop/src (McpConnections.qml, McpConnect.qml, McpProjectSection.qml, McpTools.qml, McpApprovalCard.qml, AutomationEditor.qml, InboxPopup.qml, chatmodel.cpp) -->
+
+## ADV: the advisor
+
+See [The advisor](../concepts/advisor.md).
+
+### ADV-001 · The server's default advisor
+
+- **Behaviour:** One model (or none) that helpers and plain chats consult for a second opinion, unless their project chooses otherwise.
+- **Acceptance:** an unknown model is refused; the choice survives a restart; every app hears of a change (`advisor`); a model used as the advisor can't be switched off in OpenRouter's list.
+- **API / events / tools:** API: `GET`/`PUT /settings/advisor` (`{"model"}`); events: `advisor`; sbctl: `advisor [set <model> | off]`.
+- **Desktop:** Settings → Models → Advisor.
+- **Parity:** Desktop ☐ (after the Settings redesign) · Android ☐ · sbctl ✅
+
+### ADV-002 · A project's advisor, or none
+
+- **Behaviour:** Each project picks **Server default**, **Off for this project**, or a model of its own.
+- **Acceptance:** `advisor` is `""`, `"off"` or a model id; an unknown model is refused; off refuses the next call at once; running chats of the project reload their tools and instructions after their current turn (so do those on the server's default when it changes); a removed model means no advisor; the dialog keeps the choice when the server's default arrives after it opened.
+- **API / events / tools:** API: `advisor` on `PATCH /projects/{id}` (and in the project); sbctl: `project set <id> --advisor <model>|off|default`.
+- **Desktop:** Project settings → Advisor (the server's default is named in the first option).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+### ADV-003 · Consulting the advisor
+
+- **Behaviour:** Helpers and plain chats (never the coordinator) call `switchboard_advise` with a situation (`plan`, `stuck`, `asked`) and a question. The control plane builds the brief from the record (task, the user's messages, todos, recent steps with failures, the workspace's uncommitted changes, the earlier advice, then the question), asks the advisor, and returns the advice framed as a second opinion.
+- **Acceptance:**
+  - the coordinator's tools and instructions never include it;
+  - the brief never includes the agent's reasoning, and project secrets are masked;
+  - the question comes last;
+  - the call runs on the control plane, and usage counts for the project and the advisor's model;
+  - an empty or failed answer is an error the agent sees;
+  - at most 6 consultations per turn.
+- **API / events / tools:** tools: `advise`; events: `advice`.
+- **Desktop:** an advisor card in the chat.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log` shows the tool call)
+
+### ADV-004 · Reminders to consult
+
+- **Behaviour:** Once a turn, with the next tool result, Switchboard reminds a chat that has an advisor to consult it after it writes a new plan (three or more open todo items where none were open) and after three failed steps in a row.
+- **Acceptance:** no reminder without an advisor; none twice in a turn; ticking items of an existing plan isn't a new plan; a success between failures resets the count; none after the chat consulted on its plan that turn.
+- **API / events / tools:** the runner's `/interject` (with tool results).
+- **Desktop:** n/a (the agent's).
+- **Parity:** server-side.
+
+### ADV-005 · The advisor card
+
+- **Behaviour:** Each consultation shows in the chat, in every view: the situation ("on its plan", "stuck", "as asked"), the advisor's model and time, the question, and the advice as markdown, folded to a few lines with **Show all advice**.
+- **Acceptance:** an `advice` event makes one card (not folded into the steps); the advice can be selected and copied.
+- **API / events / tools:** events: `advice` (`situation`, `question`, `advice`, `model`, `ms`).
+- **Desktop:** chat transcript.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
+
+<!-- source: internal/core/advisor.go, internal/core/ctl.go, internal/api/api.go, runner/git.ts, runner/mcp.ts, cmd/sbctl/main.go, clients/desktop/src (chatmodel.cpp, MessageDelegate.qml, ProjectDialog.qml) -->
 
 <!-- source: clients/desktop/src (Main.qml, Sidebar.qml, ChatPane.qml, MessageDelegate.qml, TodoPanel.qml, Settings.qml, ProjectDialog.qml, ArtifactsBrowser.qml, SkillPicker.qml, SkillsEditor.qml, MemoryView.qml, MachinesPane.qml, Welcome.qml), cmd/sbctl/main.go, internal/api/*.go, internal/core/tools.go; see each linked page for line-level sources -->
 

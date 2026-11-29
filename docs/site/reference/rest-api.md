@@ -161,6 +161,7 @@ A **project** has these fields:
 | `env` | Plain environment variables (names: letters, digits and `_`, not starting with a digit) |
 | `default_model` | Model id for new chats |
 | `fallback_model` | Model chats switch to when their provider keeps limiting requests (`""`: wait) |
+| `advisor` | The model its helpers and plain chats consult (`""`: the server's default, `"off"`: none, or a model id) |
 | `network` | `open`, `restricted` or `none` |
 | `allow` | For `restricted`: domains, `*.` wildcards or `@presets` |
 | `permission` | `auto` (the container is the sandbox) or `ask` (commands and edits wait for you) |
@@ -345,6 +346,8 @@ curl -s -X POST "$SB/api/v1/threads/<thread id>/attachments?name=error.png" \
 | --- | --- | --- |
 | `POST` | `/api/v1/threads/{id}/done` | Mark a chat done: archive it and its helpers, free their disk |
 | `POST` | `/api/v1/projects/{id}/archive/delete` | Delete archived chats |
+| `GET` | `/api/v1/settings/advisor` | The server's default advisor: `{"model"}` (`""`: none) |
+| `PUT` | `/api/v1/settings/advisor` | Set it (`{"model"}`; an unknown model is `400`) |
 | `GET` | `/api/v1/settings/retention` | How long archived chats are kept |
 | `PUT` | `/api/v1/settings/retention` | Change it |
 
