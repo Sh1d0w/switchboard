@@ -217,9 +217,9 @@ ApplicationWindow {
     Settings { id: settings; objectName: "settings" }
     ProjectDialog { id: projectDlg; objectName: "projectDlg"; onCompose: (text) => win.compose(text, true) }
     InboxPopup { id: inbox; objectName: "inbox" }
-    Connections { // an inbox item's "Sign in": Settings → Connections
+    Connections { // an inbox item's "Sign in", a project's Open Settings: Settings → Connections → Connected tools
         target: backend
-        function onSettingsRequested(tab) { settings.openTab(tab) }
+        function onSettingsRequested(tab) { if (tab === 1) settings.openPart(1, "tools"); else settings.openTab(tab) }
     }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
     AutomationsBrowser { id: automations; objectName: "automations" }
