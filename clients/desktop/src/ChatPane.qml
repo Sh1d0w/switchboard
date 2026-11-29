@@ -328,7 +328,7 @@ Rectangle {
             // there), never show the pill again on later scrolling.
             property bool latestPinned: false
             onContentYChanged: {
-                const bottom = (contentY + height >= contentHeight - 40)
+                const bottom = (contentY + height >= contentHeight + originY - 40)
                 if (bottom) {
                     atEnd = true
                     latestPinned = true
@@ -338,9 +338,9 @@ Rectangle {
                 }
             }
             onMovementEnded: {
-                const bottom = (contentY + height >= contentHeight - 40)
+                const bottom = (contentY + height >= contentHeight + originY - 40)
                 if (bottom) { atEnd = true; latestPinned = true }
-                else atEnd = false
+                else { atEnd = false; latestPinned = false }
             }
             // One jump per event-loop pass, however many height changes come in it: callLater
             // coalesces calls of the same function (a new arrow each time would not be).
