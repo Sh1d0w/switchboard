@@ -547,7 +547,7 @@ Team plan items (`Backend::teamPlan`): the agent cards after the last user messa
 | Else state `idle` (waiting, not reported back) | `pending` |
 | Else | `in_progress` |
 
-The item's text is the agent's title, or its role.
+The item's text is the agent's title, or its role. Items carry a stable `id` (the agent's thread id) so the panel can key rows by it.
 
 Panel rules:
 
@@ -556,7 +556,7 @@ Panel rules:
 - Collapsed it's a pill: ring, "done / total", and the current item (220 px at most) or "All done".
 - **Roomy** when the space beside the 760 px text column is at least 334 px: the panel sits beside the text (300 px wide) and its open/collapsed state is remembered (`ui/todoPanel/open`, default open). Not roomy: it starts as the pill and opens floating over the transcript; that isn't remembered, and it closes when the window becomes roomy again.
 - Items: pending is a hollow circle; cancelled a hollow circle with a slash and struck-through text; in progress a ring with a pulsing core and a highlighted row in bold; completed a green check that pops in. Text wraps to 3 lines.
-- The list is updated in place by content (removed, inserted, moved, status changed) so changes animate; opening another chat replaces it outright.
+- The list is updated in place by id (falling back to content when an item has no id) (removed, inserted, moved, status changed) so changes animate; opening another chat replaces it outright.
 
 <!-- source: clients/desktop/src/TodoPanel.qml:1-323; clients/desktop/src/backend.cpp:105-122; clients/desktop/src/chatmodel.cpp:241-247; clients/desktop/src/ChatPane.qml:538-548 -->
 
