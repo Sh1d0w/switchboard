@@ -5,6 +5,8 @@ FROM node:24-trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git ca-certificates curl ripgrep procps less jq unzip xz-utils python3 make g++ \
+      imagemagick scrot ffmpeg iproute2 net-tools x11-apps xvfb xauth dbus-x11 \
+      fonts-dejavu chromium \
  && rm -rf /var/lib/apt/lists/*
 
 # Pinned agent harness (>=7 days old, per the user's npm min-release-age policy).
