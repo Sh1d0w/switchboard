@@ -866,6 +866,57 @@ private slots:
         QVERIFY(m.items()[3].title.contains("/lint"));
     }
 
+    // A consultation of the advisor is a card of its own, in the default view too: what was
+    // asked and the advice, with the situation and the model; it renders cleanly.
+    void adviceInTheTranscript() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // (the delegate's approval cards use it)
+        QmlHarness h(760, 600);
+        h.backend.m_chat.apply(ev(1, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "failed"}}));
+        h.backend.m_chat.apply(ev(2, "advice", {{"situation", "stuck"}, {"question", "Why does the blob store panic?"},
+                                               {"advice", "**Initialise the map** in `NewStore`, then rerun the tests."}, {"model", "pv/wise"}, {"ms", 4200}}));
+        const auto &items = h.backend.m_chat.items();
+        QCOMPARE(items.last().kind, QString("advice"));
+        QCOMPARE(items.last().title, QString("Why does the blob store panic?"));
+        QCOMPARE(items.last().meta.value("situation").toString(), QString("stuck"));
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view); // (outlives the rows: they go with the view)
+        h.view.rootContext()->setContextProperty("markdown", md);
+        QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 600; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+        QTRY_VERIFY(h.texts().contains("Consulted the advisor: stuck"));
+        QVERIFY(h.texts().contains("Why does the blob store panic?"));
+        QVERIFY(h.texts().contains("Initialise the map"));
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("advice-card");
+    }
+
+    // A project's advisor survives the server's default arriving (which changes the list of
+    // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
+    void projectAdvisorChoiceSurvives() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(900, 800);
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}},
+                              QVariantMap{{"id", "pv/b"}, {"name", "b"}, {"caps", QVariantMap{}}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 900; height: 800; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        for (const QString &choice : {QString("off"), QString("pv/b"), QString()}) {
+            h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"advisor", choice}};
+            QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+            pd->setProperty("serverAdvisor", "pv/a"); // (the server's default, arriving after)
+            QCoreApplication::processEvents();
+            QVariant body;
+            QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+            QCOMPARE(body.toMap().value("advisor").toString(), choice);
+            QObject *sel = h.find("advisorSelect");
+            QCOMPARE(sel->property("currentIndex").toInt(), choice == "off" ? 1 : choice == "pv/b" ? 3 : 0);
+            QMetaObject::invokeMethod(pd, "close");
+        }
+    }
+
     // In the default view too, a compaction's summary is never shown as an answer.
     void compactionFoldsInTidyView() {
         ChatModel m;

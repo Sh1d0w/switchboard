@@ -21,6 +21,15 @@ Sheet {
     property string network: "open"
     property string permission: "auto"
     property var allow: []
+    property string serverAdvisor: "" // the server's default advisor model ("": none set)
+    // the project's advisor as chosen: "" the server's default, "off", or a model id (the
+    // Select shows it; its list changes when the server's default arrives, so it's kept here)
+    property string advisorChoice: ""
+    function advisorIndex() {
+        if (advisorChoice === "off") return 1
+        const i = backend.models.findIndex(m => m.id === advisorChoice)
+        return advisorChoice !== "" && i >= 0 ? i + 2 : 0 // (a removed model: the default)
+    }
 
     function openFor(edit) {
         editing = edit
@@ -41,6 +50,10 @@ Sheet {
         const mi = backend.models.findIndex(m => m.id === (src.default_model || ""))
         model.currentIndex = mi >= 0 ? mi : backend.models.findIndex(m => m.caps.tools !== false)
         fallback.currentIndex = backend.models.findIndex(m => m.id === (src.fallback_model || "")) + 1
+        // the advisor: the server's default, off, or a model of its own
+        advisorChoice = src.advisor || ""
+        advisorSel.currentIndex = advisorIndex()
+        backend.request("GET", "/settings/advisor", null, (e, r) => dlg.serverAdvisor = e || !r ? "" : (r.model || ""))
         open()
     }
 
@@ -67,6 +80,7 @@ Sheet {
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
+            advisor: advisorChoice,
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -406,6 +420,23 @@ Sheet {
         id: fallback
         Layout.fillWidth: true
         model: [qsTr("Wait and retry")].concat(backend.models.map(m => qsTr("Switch to %1").arg(backend.modelLabel(m.id))))
+    }
+
+    FieldLabel { text: qsTr("Advisor") }
+    Select {
+        id: advisorSel
+        objectName: "advisorSelect"
+        Layout.fillWidth: true
+        model: [dlg.serverAdvisor ? qsTr("Server default (%1)").arg(backend.modelLabel(dlg.serverAdvisor)) : qsTr("Server default (none set)"),
+                qsTr("Off for this project")].concat(backend.models.map(m => backend.modelLabel(m.id)))
+        onModelChanged: currentIndex = dlg.advisorIndex() // (a new list starts at 0: show the choice again)
+        onActivated: (i) => dlg.advisorChoice = i === 0 ? "" : i === 1 ? "off" : backend.models[i - 2].id
+    }
+    Text {
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        text: qsTr("A model its helpers and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+        color: Ui.muted; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
     }
 
     // Scheduled work lives in Automations (Ctrl+Shift+T): one line here leads there.

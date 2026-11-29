@@ -64,6 +64,7 @@ Item {
             case "git": return gitC
             case "automation": return automationC
             case "reviewreply": return reviewReplyC
+            case "advice": return adviceC
             case "approval": {
                 const action = msg.meta.action
                 return action === "skill_save" ? skillApprovalC : action === "automation_save" ? automationApprovalC
@@ -71,6 +72,84 @@ Item {
             }
             }
             return systemC
+        }
+    }
+
+    // ---- the agent consulted the advisor: its question, and the advice (folded to a few lines) ----
+    Component {
+        id: adviceC
+        Rectangle {
+            id: adv
+            property bool open: false
+            readonly property string situation: msg.meta.situation || ""
+            implicitHeight: advCol.implicitHeight + 24
+            radius: Math.max(Ui.radius, 10)
+            color: Ui.surface
+            border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.28)
+            Column {
+                id: advCol
+                x: 14; y: 12
+                width: parent.width - 28
+                spacing: 8
+                Row {
+                    spacing: 8
+                    width: parent.width
+                    Rectangle {
+                        width: 24; height: 24; radius: 12
+                        color: Ui.accentSoft
+                        Icon { anchors.centerIn: parent; name: "sparkles"; size: 14; color: Ui.accent }
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: adv.situation === "plan" ? qsTr("Consulted the advisor on its plan")
+                            : adv.situation === "stuck" ? qsTr("Consulted the advisor: stuck")
+                            : qsTr("Consulted the advisor, as asked")
+                        color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: backend.modelLabel(msg.meta.model || "") + (msg.meta.ms ? " · " + (msg.meta.ms / 1000).toFixed(1) + " s" : "")
+                        color: Ui.muted; font.pixelSize: Ui.fontSmall
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    width: parent.width
+                    text: msg.title
+                    color: Ui.text; font.pixelSize: Ui.fontSmall + 1; font.italic: true
+                    wrapMode: Text.Wrap
+                    maximumLineCount: adv.open ? 0 : 2
+                    elide: Text.ElideRight
+                }
+                Item { // the advice: a few lines folded, all of it opened
+                    width: parent.width
+                    height: adv.open ? adviceText.implicitHeight : Math.min(adviceText.implicitHeight, 96)
+                    clip: true
+                    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                    TextEdit {
+                        id: adviceText
+                        width: parent.width
+                        readOnly: true
+                        selectByMouse: true
+                        textFormat: TextEdit.RichText
+                        wrapMode: TextEdit.Wrap
+                        text: (theme.accent, markdown.renderCached(msg.text, Ui.fontBody))
+                        color: Ui.text
+                        selectionColor: Ui.selection
+                        onLinkActivated: (url) => backend.openLink(url)
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    visible: adviceText.implicitHeight > 96
+                    text: adv.open ? qsTr("Show less") : qsTr("Show all advice")
+                    color: Ui.accent; font.pixelSize: Ui.fontSmall
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: adv.open = !adv.open }
+                }
+            }
         }
     }
 
