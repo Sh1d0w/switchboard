@@ -697,11 +697,6 @@ Item {
                     HoverHandler { id: doneHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: msg.markDone(msg.meta.thread, hc.info.title || msg.title) }
                 }
-                Row {
-                    spacing: 2
-                    Text { anchors.verticalCenter: parent.verticalCenter; textFormat: Text.PlainText; text: qsTr("Open"); color: Ui.accent; font.pixelSize: Ui.fontSmall }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-right"; size: 14; color: Ui.accent }
-                }
             }
             HoverHandler { id: hHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: if (msg.meta.thread && !doneHover.hovered) msg.openThread(msg.meta.thread) }
