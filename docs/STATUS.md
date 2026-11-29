@@ -395,7 +395,7 @@ Instructions for a kind of task, used by any agent of a project and run by the u
   script → **Ask the agent** starts `/bootstrap`.
 - **`bootstrap`:** the agent reads the repositories broadly (docs, CI, containers, version pins,
   build files, tests), writes a pinned, checksum-verified, idempotent script for the base image
-  (Debian 12, Node 24, Python 3.11 without pip or venv…), checks what it can without root (syntax,
+  (Debian 13, Node 24, Python 3.13 without pip or venv…), checks what it can without root (syntax,
   each download and checksum into a scratch dir and the tool's version, Debian package names
   with a user-level apt), and delivers one bash block plus an artifact. Live run against
   `inkling-2-mini` on a small Go repository: the script built the image in 22 s and the tools
