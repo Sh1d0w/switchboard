@@ -327,9 +327,20 @@ Rectangle {
             // Once the user deliberately reaches the bottom (via the pill or by scrolling
             // there), never show the pill again on later scrolling.
             property bool latestPinned: false
-            onContentYChanged: if (moving || dragging || vbar.pressed) {
-                atEnd = (contentY + height >= contentHeight - 40)
-                if (atEnd) latestPinned = true
+            onContentYChanged: {
+                const bottom = (contentY + height >= contentHeight - 40)
+                if (bottom) {
+                    atEnd = true
+                    latestPinned = true
+                } else if (moving || dragging || vbar.pressed) {
+                    atEnd = false
+                    latestPinned = false
+                }
+            }
+            onMovementEnded: {
+                const bottom = (contentY + height >= contentHeight - 40)
+                if (bottom) { atEnd = true; latestPinned = true }
+                else atEnd = false
             }
             // One jump per event-loop pass, however many height changes come in it: callLater
             // coalesces calls of the same function (a new arrow each time would not be).
