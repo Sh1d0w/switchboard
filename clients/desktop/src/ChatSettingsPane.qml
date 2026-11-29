@@ -43,7 +43,7 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Show every tool call and thought")
                 description: qsTr("For debugging agents: every step, thought and message between agents. Off, each run is one live line, then a short summary.")
-                hint: qsTr("Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; messages between agents count as steps there, and helpers appear as cards with their progress.")
+                hint: qsTr("Off, a chat shows what the agent is doing as one live line per run of steps, then a short summary; messages between agents count as steps there, and agents it started appear as cards with their progress.")
                 controlWidth: 60
                 MiniSwitch {
                     checked: backend.showDetails
@@ -61,7 +61,7 @@ ColumnLayout {
             SettingRow {
                 title: qsTr("Delete archived chats after")
                 description: qsTr("A chat holding work that isn't saved or pushed yet is never deleted.")
-                hint: qsTr("A chat left in the archive this long goes with its helpers: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work, or work that isn't in the project base or upstream yet, is never deleted.")
+                hint: qsTr("A chat left in the archive this long goes with its agents: transcript, branch, workspace and the attachments only it used. What was pushed or opened as a pull request on GitHub or GitLab stays, and so do project memory and artifacts other chats made. A chat holding unsaved work, or work that isn't in the project base or upstream yet, is never deleted.")
                 controlWidth: 160
                 Select {
                     id: retSel

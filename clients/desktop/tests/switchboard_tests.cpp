@@ -1044,7 +1044,7 @@ private slots:
         h.backend.m_pulls.clear();
         emit h.backend.pullsChanged();
         QTRY_VERIFY(h.texts().contains("No pull requests yet"));
-        QVERIFY(h.texts().contains("Helpers open a draft when their work is ready"));
+        QVERIFY(h.texts().contains("Agents open a draft when their work is ready"));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -1131,7 +1131,7 @@ private slots:
                 };
                 qint64 id = 0;
                 QVariantList evs{in(++id, "user_message", {{"text", "Fix the login redirect loop, and add an audit log for admin actions."}}),
-                                 in(++id, "assistant_text", {{"message_id", "a1"}, {"text", "Two helpers are on it: one for the login fix, one for the audit log. Each opens a draft when its work is ready."}})};
+                                 in(++id, "assistant_text", {{"message_id", "a1"}, {"text", "Two agents are on it: one for the login fix, one for the audit log. Each opens a draft when its work is ready."}})};
                 for (auto v = h.backend.m_pulls.crbegin(); v != h.backend.m_pulls.crend(); ++v) { // (the oldest first)
                     const QVariantMap p = v->toMap();
                     if (h.backend.rootChat(p.value("thread_id").toString()) != "th_main" || p.value("state") == "closed")
@@ -1140,7 +1140,7 @@ private slots:
                                                      {"kind", "pull_request"}, {"base", "main"}, {"branch", p.value("branch")}, {"draft", true}, {"from", p.value("thread_id")}});
                     evs << in(++id, "pr_status", p);
                 }
-                evs << in(++id, "assistant_text", {{"message_id", "a2"}, {"text", "The audit log's retention job is merged. The login fix has a conflict with `main`; its helper is merging it in."}});
+                evs << in(++id, "assistant_text", {{"message_id", "a2"}, {"text", "The audit log's retention job is merged. The login fix has a conflict with `main`; its agent is merging it in."}});
                 h.backend.m_chat.load(evs);
                 QVERIFY(h.load("import QtQuick\nimport QtQuick.Layouts\nimport QtQuick.Controls.Material\n"
                                "Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong\n"
@@ -1544,7 +1544,7 @@ private slots:
         QCOMPARE(ChatModel::subject("read", "/work/app/src/ChatPane.qml"), QString("ChatPane.qml"));
         QCOMPARE(ChatModel::subject("execute", "bash"), QString()); // a bare tool name says nothing
         QCOMPARE(ChatModel::subject("other", "switchboard_spawn_agent"), QString());
-        QCOMPARE(ChatModel::stage("other", "switchboard_wait_for_messages"), QString("Waiting for helpers"));
+        QCOMPARE(ChatModel::stage("other", "switchboard_wait_for_messages"), QString("Waiting for agents"));
         QCOMPARE(ChatModel::stage("other", "todowrite"), QString("Updating the plan"));
         QCOMPARE(ChatModel::stage("execute", "go test"), QString("Running"));
     }
@@ -2360,7 +2360,7 @@ private slots:
                                  "Off everywhere", "Switched off in Settings. Switch one on for this project only.", "Jira", "14 allowed · 7 ask · 2 off", "Linear", "mcp.linear.app",
                                  "Choose tools", "41 tools in agents' instructions from 4 servers · about 370 tokens",
                                  "Switched off here, even if on everywhere", "Wiki", "Key refused", "Replace key",
-                                 "Every chat, helper and automation in this project acts with these sign-ins."})
+                                 "Every chat, agent and automation in this project acts with these sign-ins."})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
         const QVariantList reach = sec->property("reach").toList();
         QCOMPARE(reach.size(), 5);
@@ -2380,7 +2380,7 @@ private slots:
         for (const char *want : {"No tool servers of its own", "Add a tool server for this project", "Tools for every project are added in Settings → Connections.",
                                  "No connected tools are on for this project: nothing is added to its agents' instructions."})
             QVERIFY2(t.contains(want), qPrintable(QString(want) + " in:\n" + t));
-        QVERIFY(!t.contains("Off everywhere") && !t.contains("Every chat, helper"));
+        QVERIFY(!t.contains("Off everywhere") && !t.contains("Every chat, agent"));
         h.shot("connected-tools-project-empty");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }

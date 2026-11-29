@@ -84,7 +84,7 @@ Rectangle {
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.isHelper ? pane.t.role : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
+                            text: pane.isHelper ? Ui.roleName(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
                             font.weight: Font.DemiBold
@@ -185,13 +185,13 @@ Rectangle {
                     quiet: true
                     ToolTip.visible: hovered
                     ToolTip.delay: 500
-                    ToolTip.text: qsTr("Archive this helper and free its container and files. Its transcript, artifacts and committed branch stay.")
+                    ToolTip.text: qsTr("Archive this agent and free its container and files. Its transcript, artifacts and committed branch stay.")
                     onClicked: pane.markDone(pane.t.id, pane.t.title || pane.t.role, false)
                 }
                 IconButton {
                     icon: "square"
                     tint: Ui.bad
-                    tip: pane.isHelper ? qsTr("Stop this helper (Ctrl+.)") : qsTr("Stop the agent and its helpers (Ctrl+Shift+>)")
+                    tip: pane.isHelper ? qsTr("Stop this agent (Ctrl+.)") : qsTr("Stop this chat and its agents (Ctrl+Shift+>)")
                     visible: pane.working
                     onClicked: backend.stop(!pane.isHelper)
                 }
@@ -291,7 +291,7 @@ Rectangle {
                         Layout.fillWidth: true
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        text: qsTr("Ask the helper to commit it, or discard it.")
+                        text: qsTr("Ask the agent to commit it, or discard it.")
                         color: Ui.muted
                         font.pixelSize: Ui.fontSmall
                     }
@@ -414,7 +414,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     width: parent.width
                     horizontalAlignment: Text.AlignHCenter
-                    text: pane.isHelper ? qsTr("Helper · %1").arg(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
+                    text: pane.isHelper ? Ui.agentLabel(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                     color: Ui.strong
                     font.pixelSize: Ui.fontTitle + 4
                     font.weight: Font.DemiBold
@@ -425,11 +425,11 @@ Rectangle {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                     text: pane.isHelper
-                          ? qsTr("A helper started by the project's agent. It works in its own container on branch %1 and reports back when done; you can message it here.").arg(pane.t.branch || "sb/…")
+                          ? qsTr("An agent started by the project's coordinator. It works in its own container on branch %1 and reports back when done; you can message it here.").arg(pane.t.branch || "sb/…")
                           : pane.isLean
-                          ? (pane.isMain ? qsTr("Your project's agent.") : qsTr("Another coordinator in this project, outside the main agent's team."))
-                            + " " + qsTr("It plans and delegates: helpers do the work in parallel, each in its own container on its own branch, starting from the project base sb/main. It keeps project memory.")
-                          : qsTr("A chat of its own in this project, outside the agent's team. It works in its own container on branch %1.").arg(pane.t.branch || "sb/…")
+                          ? (pane.isMain ? qsTr("Your project's coordinator.") : qsTr("Another coordinator in this project, outside the main chat's team."))
+                            + " " + qsTr("It plans and delegates: agents do the work in parallel, each in its own container on its own branch, starting from the project base sb/main. It keeps project memory.")
+                          : qsTr("A chat of its own in this project, outside the coordinator's team. It works in its own container on branch %1.").arg(pane.t.branch || "sb/…")
                     color: Ui.muted
                     font.pixelSize: Ui.fontBody
                     lineHeight: 1.2
@@ -533,7 +533,7 @@ Rectangle {
                             visible: input.text === "" && !input.preeditText
                             y: input.topPadding
                             text: pane.working ? qsTr("Add to the conversation — delivered after the current step")
-                                               : pane.isHelper ? qsTr("Message this helper") : qsTr("What should we work on?")
+                                               : pane.isHelper ? qsTr("Message this agent") : qsTr("What should we work on?")
                             color: Ui.muted
                             font: input.font
                         }

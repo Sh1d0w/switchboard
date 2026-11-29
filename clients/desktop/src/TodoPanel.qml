@@ -179,7 +179,7 @@ Item {
             Column {
                 x: 44; y: 10
                 spacing: 1
-                Text { textFormat: Text.PlainText; text: panel.team ? qsTr("Helpers") : qsTr("Plan"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
+                Text { textFormat: Text.PlainText; text: panel.team ? qsTr("Agents") : qsTr("Plan"); color: Ui.strong; font.pixelSize: Ui.fontBody; font.weight: Font.DemiBold }
                 Text {
                     textFormat: Text.PlainText
                     text: panel.allDone ? qsTr("All %1 done").arg(panel.items.length) : qsTr("%1 of %2 done").arg(panel.done).arg(panel.items.length)

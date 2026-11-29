@@ -33,7 +33,7 @@ Rectangle {
     function when(a) { return a ? schedule.describe(a.cron || "", a.once_at || 0, a.tz || backend.serverTz) : "" }
     function reposText(a) { return !a || !a.repos || a.repos.length === 0 ? qsTr("all repositories") : a.repos.join(", ") }
     function modelText(a) { return !a || !a.model ? qsTr("project's default model") : backend.modelLabel(a.model) }
-    function modeText(a) { return a && a.mode === "chat" ? qsTr("its own chat") : qsTr("helper under the coordinator") }
+    function modeText(a) { return a && a.mode === "chat" ? qsTr("its own chat") : qsTr("agent under the coordinator") }
     function notifyText(a) { return ({ never: qsTr("never tells you"), always: qsTr("tells you every time"), attention: qsTr("tells you when it needs you") })[(a && a.notify) || "attention"] }
     function afterText(a) { return a && a.after === "keep" ? qsTr("stays open until you mark it done") : qsTr("archived when done") }
     // the fields an edit changes, in words: [{label, old, new}]

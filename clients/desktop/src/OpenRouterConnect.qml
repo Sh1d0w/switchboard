@@ -243,7 +243,7 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 lineHeight: 1.2
                 color: Ui.text; font.pixelSize: Ui.fontSmall + 1
-                text: qsTr("Pick one for a chat (Ctrl+K) or as a project's default. Agents can give helpers any of them by name: ask for “a reviewer on Opus 5.5”.")
+                text: qsTr("Pick one for a chat (Ctrl+K) or as a project's default. Chats can give the agents they start any of them by name: ask for “a reviewer on Opus 5.5”.")
             }
             RowLayout {
                 spacing: 8

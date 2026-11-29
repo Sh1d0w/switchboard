@@ -31,7 +31,7 @@ Rectangle {
                 model: [
                     ["Enter", qsTr("Send message")], ["Shift+Enter", qsTr("New line")],
                     ["Ctrl+K", qsTr("Switch model")], ["Ctrl+N", qsTr("New project")],
-                    ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+>", qsTr("Stop chat and its helpers")],
+                    ["Ctrl+.", qsTr("Stop this chat")], ["Ctrl+Shift+>", qsTr("Stop chat and its agents")],
                     ["Ctrl+I", qsTr("Needs you")], [[{ t: "Ctrl+", i: "arrow-up" }, { t: "Ctrl+", i: "arrow-down" }], qsTr("Previous / next chat")],
                     ["Ctrl+B", qsTr("Show or hide the side panel")], ["Ctrl+Shift+D", qsTr("Changes on the chat's branch")],
                     [[{ t: "", i: "arrow-up" }, { t: "", i: "arrow-down" }], qsTr("In Changes: move the line cursor (Shift: select lines)")],

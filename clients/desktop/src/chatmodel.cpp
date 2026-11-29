@@ -247,10 +247,10 @@ QString ChatModel::stage(const QString &kind, const QString &title, const QStrin
                 tool.truncate(i);
                 break;
             }
-        if (tool == "spawn_agent") return tr("Starting a helper");
-        if (tool == "wait_for_messages") return tr("Waiting for helpers");
-        if (tool == "send_message") return tr("Messaging a helper");
-        if (tool == "team_status") return tr("Checking on helpers");
+        if (tool == "spawn_agent") return tr("Starting an agent");
+        if (tool == "wait_for_messages") return tr("Waiting for agents");
+        if (tool == "send_message") return tr("Messaging an agent");
+        if (tool == "team_status") return tr("Checking on agents");
         if (tool == "report") return tr("Reporting back");
         if (tool == "ask_user") return tr("Asking you");
         if (tool == "attach") return tr("Attaching a file");
@@ -368,7 +368,7 @@ bool ChatModel::applyWork(const QString &type, const QVariantMap &p, qint64 ts, 
         w.meta["message"] = w.meta.value("message").toInt() + 1;
         w.meta["steps"] = w.meta.value("steps").toInt() + 1;
         if (w.status != "done") {
-            w.meta["stage"] = p.value("kind").toString() == "report" ? tr("Hearing back from a helper") : tr("Messaging between agents");
+            w.meta["stage"] = p.value("kind").toString() == "report" ? tr("Hearing back from an agent") : tr("Messaging between agents");
             w.meta["subject"] = QString();
             w.meta["thinking"] = false;
         }
@@ -575,7 +575,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             return true;
         }
         it.kind = "system";
-        it.title = tr("Helper reported back: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
+        it.title = tr("Agent reported back: %1").arg(text("title").isEmpty() ? text("role") : text("title"));
         it.meta = {{"thread", text("child")}, {"icon", "done"}};
     } else if (type == "chat_done") { // on the helper's card in its parent; a line in its own chat
         const int row = find("helper", text("chat"));
@@ -590,7 +590,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.meta = {{"icon", "done"}};
     } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
         it.kind = "system";
-        it.title = tr("Shared with the chat that started this helper, so it can keep the other helpers in step");
+        it.title = tr("Shared with the chat that started this agent, so it can keep its other agents in step");
         it.meta = {{"icon", "relay"}};
     } else if (type == "memory_write") {
         it.kind = "system";

@@ -487,7 +487,7 @@ Item {
                         spacing: 10
                         Repeater {
                             model: [
-                                { key: "helper", icon: "users", title: qsTr("Helper under the coordinator"), text: qsTr("Reports to the project's main chat, which can follow up.") },
+                                { key: "helper", icon: "users", title: qsTr("Agent under the coordinator"), text: qsTr("Reports to the project's main chat, which can follow up.") },
                                 { key: "chat", icon: "message-square", title: qsTr("Its own chat"), text: qsTr("A standalone chat in the project; the coordinator isn't involved.") }
                             ]
                             Rectangle {

@@ -395,7 +395,7 @@ Rectangle {
                                 elide: Text.ElideRight
                                 textFormat: Text.PlainText
                                 text: r.unsaved ? (r.helpers === 1 ? qsTr("Delete both, unsaved work too?") : r.helpers > 1 ? qsTr("Delete all %1, unsaved work too?").arg(r.helpers + 1) : qsTr("Delete, unsaved work too?"))
-                                                : (r.helpers === 1 ? qsTr("Delete with 1 helper?") : r.helpers > 1 ? qsTr("Delete with %1 helpers?").arg(r.helpers) : qsTr("Delete?"))
+                                                : (r.helpers === 1 ? qsTr("Delete with 1 agent?") : r.helpers > 1 ? qsTr("Delete with %1 agents?").arg(r.helpers) : qsTr("Delete?"))
                                 color: Ui.bg
                                 font.pixelSize: Ui.fontSmall
                                 font.weight: Font.DemiBold
@@ -404,7 +404,7 @@ Rectangle {
                         HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
                         ToolTip.visible: pillHover.hovered
                         ToolTip.delay: 300
-                        ToolTip.text: (r.helpers === 1 ? qsTr("Deletes this chat and its helper") : r.helpers > 1 ? qsTr("Deletes this chat and its %1 helpers").arg(r.helpers) : qsTr("Deletes this chat"))
+                        ToolTip.text: (r.helpers === 1 ? qsTr("Deletes this chat and its agent") : r.helpers > 1 ? qsTr("Deletes this chat and its %1 agents").arg(r.helpers) : qsTr("Deletes this chat"))
                                       + qsTr(": transcripts, branches, workspaces and the attachments only they used.")
                                       + (r.unsaved ? " " + qsTr("A workspace may hold work that wasn't committed and published.") : "")
                         TapHandler {
@@ -505,7 +505,7 @@ Rectangle {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                text: qsTr("They go with their helpers, branches, transcripts, workspaces and the attachments only they used. What was pushed or opened as a pull request stays, and so does project memory. Chats that are working are left alone.")
+                text: qsTr("They go with their agents, branches, transcripts, workspaces and the attachments only they used. What was pushed or opened as a pull request stays, and so does project memory. Chats that are working are left alone.")
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall + 1
             }

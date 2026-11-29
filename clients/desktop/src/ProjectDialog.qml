@@ -763,8 +763,8 @@ Popup {
                         SettingRow {
                             divider: true
                             title: qsTr("Advisor")
-                            description: qsTr("A model its helpers and plain chats consult for a second opinion.")
-                            hint: qsTr("A model its helpers and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
+                            description: qsTr("A model its agents and plain chats consult for a second opinion.")
+                            hint: qsTr("A model its agents and plain chats consult for a second opinion: on their plan, when stuck, or when you ask. The coordinator only delegates and has none. Each consultation shows in the chat and counts in Usage.")
                             controlWidth: 300
                             Select {
                                 id: advisorSel
@@ -1027,7 +1027,7 @@ Popup {
                         description: dlg.mine.length === 0 ? qsTr("None yet: recurring work on a timetable")
                             : (dlg.mineOn.length === 1 ? qsTr("1 active") : qsTr("%1 active").arg(dlg.mineOn.length))
                               + (dlg.nextRun > 0 ? "  ·  " + schedule.nextText(dlg.nextRun, Date.now()) : "")
-                        hint: qsTr("An automation starts an agent with your instructions on a timetable, as a helper under the main chat or as a chat of its own. They're made and changed in Automations (Ctrl+Shift+T).")
+                        hint: qsTr("An automation starts an agent with your instructions on a timetable, under the main chat or as a chat of its own. They're made and changed in Automations (Ctrl+Shift+T).")
                         actions: PrimaryButton {
                             visible: dlg.mine.length > 0
                             text: qsTr("Open Automations")
