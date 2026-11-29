@@ -1698,8 +1698,16 @@ private slots:
             if (v.toMap().value("threadId") == "h2" && v.toMap().value("rowType") == "agent")
                 QCOMPARE(v.toMap().value("agentState").toString(), QString("idle")); // took its message mid-turn
         QVERIFY(!state.contains("h4"));
+        // an agent that asked the user and waits for the answer: "needs you", over working and queued
+        b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "h1"}, {"body", "Which one?"}},
+                     QVariantMap{{"id", "ib_q2"}, {"kind", "question"}, {"project_id", "pj"}, {"thread_id", "h2"}, {"body", "And this?"}}};
+        b.rebuildTree();
+        for (const auto &v : b.m_threadModel.rows())
+            if (v.toMap().value("rowType") == "agent" && (v.toMap().value("threadId") == "h1" || v.toMap().value("threadId") == "h2"))
+                QCOMPARE(v.toMap().value("agentState").toString(), QString("needs"));
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
         QTRY_VERIFY(h.texts().contains("Retry uploads"));
+        QVERIFY(h.texts().contains("needs you"));
         h.shot("sidebar-queued");
     }
 
