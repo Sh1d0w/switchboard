@@ -94,7 +94,7 @@ Starts an agent with its own container and git branch to do one self-contained t
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
 | `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. |
 
-**Returns** `Started agent <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known)
+**Returns** `Started agent <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known; ` (<role>)` is left out for the default role, `agent`)
 
 **Rules**
 
