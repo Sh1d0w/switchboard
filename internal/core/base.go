@@ -58,8 +58,9 @@ func (e *Engine) passOn(from *store.Thread) store.Grant {
 //	set <new> <old>        sb/main from old to new ("" old: it must not exist; "" new: remove)
 //	adopt <ref>            sb/main to <ref> when that fast-forwards it or there's none:
 //	                       MOVED|SAME <sha>, KEPT, NO_BRANCH
-//	guard {<ref> <sha> exact|forward}  put back a ref that isn't sha (exact) or doesn't contain
-//	                       it (forward): RESTORED <ref> <was>, or LOST <ref>
+//	guard {<ref> <sha> exact|forward|syncing}  put back a ref that isn't sha (exact) or doesn't
+//	                       contain it (forward; syncing: and skip a sha not here yet):
+//	                       RESTORED <ref> <was>, or LOST <ref>
 const baseScript = `set -e
 repo="$1"; mode="$2"; shift 2
 cd "/sb/repos/$repo.git"
@@ -107,7 +108,8 @@ guard)
     ref="$1"; want="$2"; how="$3"; shift 3
     cur=$(at "$ref")
     [ "$cur" = "$want" ] && continue
-    if [ "$how" = forward ] && [ -n "$cur" ] && $G merge-base --is-ancestor "$want" "$cur" 2>/dev/null; then continue; fi
+    if [ "$how" != exact ] && [ -n "$cur" ] && $G merge-base --is-ancestor "$want" "$cur" 2>/dev/null; then continue; fi
+    [ "$how" = syncing ] && [ -z "$(at "$want")" ] && continue # (on its way from a machine)
     if [ -n "$(at "$want")" ] && $G update-ref "$ref" "$want"; then echo "RESTORED $ref ${cur:-none}"; else echo "LOST $ref"; fi
   done ;;
 esac`
@@ -196,7 +198,7 @@ func (e *Engine) guardRefsLocked(ctx context.Context, p *store.Project) {
 		for _, t := range threads {
 			want, ref := e.st.Setting("tip:"+t.ID+"/"+r.Name), "refs/heads/"+t.Branch
 			if ValidSHA(want) && t.Branch != mainBranch && ValidRef(ref) && refs[ref] != want {
-				check = append(check, ref, want, "forward")
+				check = append(check, ref, want, e.tipCheck(&t))
 			}
 		}
 		if len(check) == 0 {
@@ -213,6 +215,17 @@ func (e *Engine) guardRefsLocked(ctx context.Context, p *store.Project) {
 			}
 		}
 	}
+}
+
+// tipCheck is how guard checks a chat's branch: it must contain the tip its runner last
+// published ("forward"). A chat working on another machine publishes there, and its commits
+// reach this copy only when its turn ends (machinesync.go): until then a tip this copy
+// doesn't have yet is on its way, not lost ("syncing").
+func (e *Engine) tipCheck(t *store.Thread) string {
+	if rt := e.liveRuntime(t.ID); rt != nil && rt.machine != store.LocalMachine && (t.Status == "running" || t.Status == "starting") {
+		return "syncing"
+	}
+	return "forward"
 }
 
 // tampered tells the user, in the orchestrator's chat, that a branch was changed outside
