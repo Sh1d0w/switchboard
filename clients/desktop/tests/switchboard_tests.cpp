@@ -131,6 +131,42 @@ static QString segmentSummary(const QList<Markdown::Segment> &segments) {
 class SwitchboardTests : public QObject {
     Q_OBJECT
 
+public:
+    // A project with two top-level chats and their helpers, and the requests they opened
+    // (the newest first, as GET /projects/{id}/pulls lists them); the open chat is "Fix login".
+    static void stubPulls(Backend &b) {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        auto chat = [&](const char *id, const char *parent, const char *title) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", *parent ? "sub" : "orchestrator"},
+                                               {"title", title}, {"role", "coder"}, {"status", "idle"}, {"branch", ""}});
+        };
+        chat("th_main", "", "QualiBooth");
+        chat("th_a", "th_main", "Fix login");
+        chat("th_b", "th_main", "Add an audit log");
+        chat("th_s", "", "Search ideas");
+        chat("th_s1", "th_s", "Spike: search");
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "QualiBooth"}}};
+        b.m_projectId = "pj";
+        b.m_threadId = "th_a";
+        auto pr = [&](const char *thread, const char *repo, int number, const char *title, const char *branch, const char *state, bool draft,
+                      const char *checks, bool conflict, int reviews, bool changes, qint64 checkedAgo) {
+            return QVariantMap{{"thread_id", thread}, {"repo", repo}, {"project_id", "pj"}, {"kind", "pull_request"}, {"number", number},
+                               {"url", QString("https://example.invalid/%1/pull/%2").arg(repo).arg(number)}, {"title", title},
+                               {"branch", branch}, {"base", "main"},
+                               {"state", state}, {"draft", draft}, {"checks", checks}, {"conflict", conflict}, {"reviews", reviews},
+                               {"changes_requested", changes}, {"head_sha", "5c1e0a9"}, {"checked", checkedAgo < 0 ? 0 : now - checkedAgo},
+                               {"created", now - 3600 * 1000}, {"updated", now}};
+        };
+        b.m_pulls = {
+            pr("th_s1", "portal", 45, "Spike a Meilisearch adapter", "sb/spike-search", "open", true, "unknown", false, 0, false, -1),
+            pr("th_b", "portal", 44, "Add an audit log for admin actions", "sb/audit-log", "open", false, "unknown", false, 3, true, 60 * 1000),
+            pr("th_a", "portal", 42, "Fix the login redirect loop", "sb/fix-login", "open", true, "failing", true, 0, false, 3 * 60 * 1000),
+            pr("th_b", "infra", 9, "Keep audit logs for 90 days", "sb/audit-log", "merged", false, "passing", false, 1, false, 20 * 60 * 1000),
+            pr("th_a", "portal", 38, "Fix login: first attempt", "sb/fix-login-1", "closed", false, "failing", false, 2, false, 3600 * 1000),
+        };
+        b.rebuildTree();
+    }
+
 private slots:
     // The setup script's progress lines, and nothing else, become checklist updates.
     void versionsCompareByCommitCount() {
@@ -844,6 +880,320 @@ private slots:
         own.apply(ev(1, "chat_done", {{"chat", "th_2"}, {"by", "th_1"}}));
         QCOMPARE(own.rowCount(), 1);
         QCOMPARE(own.items()[0].kind, QString("system"));
+    }
+
+    // A request's card follows it: pr_status events update its cards in place (by whose it is,
+    // repository and number), never add a row (nor split a run of steps), and are ignored with
+    // no card. The same live and replayed, in the helper's chat and in its coordinator's.
+    void pullRequestCardFollowsItsStatus() {
+        auto in = [](const char *thread, qint64 id, const QString &type, const QVariantMap &payload) {
+            QVariantMap e = ev(id, type, payload);
+            e.insert("thread_id", thread);
+            return e;
+        };
+        auto status = [](const QVariantMap &over) {
+            QVariantMap s{{"thread_id", "th_h"}, {"repo", "portal"}, {"number", 42}, {"url", "https://example.invalid/pr/42"}, {"title", "Fix the login redirect"},
+                          {"kind", "pull_request"}, {"branch", "sb/fix"}, {"base", "main"}, {"state", "open"}, {"draft", true}, {"checks", "pending"},
+                          {"conflict", false}, {"reviews", 0}, {"changes_requested", false}, {"head_sha", "abc"}, {"checked", 1000}};
+            for (auto it = over.begin(); it != over.end(); ++it)
+                s.insert(it.key(), it.value());
+            return s;
+        };
+        const QVariantMap opened{{"repo", "portal"}, {"number", 42}, {"title", "Fix login"}, {"url", "https://example.invalid/pr/42"},
+                                 {"kind", "pull_request"}, {"base", "main"}, {"branch", "sb/fix"}, {"draft", true}};
+        for (const char *chat : {"th_h", "th_main"}) { // the helper's own chat, then its coordinator's (with from)
+            const bool coordinator = QString(chat) == "th_main";
+            QVariantMap pr = opened;
+            if (coordinator)
+                pr.insert("from", "th_h");
+            QVariantMap again = pr;
+            again.insert("exists", true);
+            const QVariantList evs{
+                in(chat, 1, "user_message", {{"text", "ship it"}}),
+                in(chat, 2, "tool_call", {{"id", "c1"}, {"kind", "execute"}, {"title", "go test"}, {"status", "completed"}}),
+                in(chat, 3, "pull_request", pr),
+                in(chat, 4, "tool_call", {{"id", "c2"}, {"kind", "execute"}, {"title", "go vet"}, {"status", "completed"}}),
+                in(chat, 5, "pr_status", status({{"checks", "failing"}, {"conflict", true}})),            // mid-run: no row of its own
+                in(chat, 6, "tool_call", {{"id", "c3"}, {"kind", "execute"}, {"title", "make"}, {"status", "completed"}}),
+                in(chat, 7, "pr_status", status({{"thread_id", "th_other"}, {"number", 7}})),             // another request: no card, ignored
+                in(chat, 8, "pull_request", again),                                                       // new commits: a second card
+                in(chat, 9, "pr_status", status({{"draft", false}, {"checks", "passing"}, {"reviews", 2}, {"changes_requested", true}})),
+                in(chat, 10, "pr_status", status({{"state", "merged"}, {"draft", false}, {"checks", "passing"}, {"reviews", 3}, {"title", "Fix the login redirect loop"}})),
+                in(chat, 11, "status", {{"status", "idle"}}),
+            };
+            ChatModel live, history;
+            for (const auto &e : evs)
+                live.apply(e.toMap());
+            live.endStreaming();
+            history.load(evs);
+            auto shape = [](const ChatModel &m) {
+                QStringList out;
+                for (const auto &it : m.items())
+                    out << it.kind + "/" + it.title + "/" + it.text + "/" + it.meta.value("state").toString() + "/" + it.meta.value("checks").toString()
+                               + "/" + it.meta.value("reviews").toString() + "/" + it.meta.value("draft").toString() + "/" + it.meta.value("steps").toString();
+                return out;
+            };
+            QCOMPARE(shape(history), shape(live));
+            QCOMPARE(shape(live), (QStringList{"user//ship it/////", "work///////1", "git/Opened pull request #42/Fix the login redirect loop/merged/passing/3/false/",
+                                               "work///////2", "git/Updated pull request #42/Fix the login redirect loop/merged/passing/3/false/"}));
+            const auto &first = live.items()[2];
+            QCOMPARE(first.meta.value("from").toString(), coordinator ? QString("th_h") : QString());
+            QVERIFY(first.meta.value("watched").toBool());
+            QCOMPARE(first.meta.value("conflict").toBool(), false); // (the latest look's)
+            QCOMPARE(first.meta.value("changes_requested").toBool(), false);
+        }
+        // before Switchboard's first look the card says what the event said, and nothing of checks
+        ChatModel fresh;
+        fresh.apply(in("th_h", 1, "pull_request", opened));
+        QVERIFY(!fresh.items()[0].meta.contains("checks"));
+        QVERIFY(!fresh.items()[0].meta.value("watched").toBool());
+        // an "Updated" card starts from how the request stood
+        fresh.apply(in("th_h", 2, "pr_status", status({{"checks", "failing"}, {"conflict", true}})));
+        QVariantMap again = opened;
+        again.insert("exists", true);
+        fresh.apply(in("th_h", 3, "pull_request", again));
+        QCOMPARE(fresh.rowCount(), 2);
+        QCOMPARE(fresh.items()[1].meta.value("checks").toString(), QString("failing"));
+        QVERIFY(fresh.items()[1].meta.value("conflict").toBool());
+        // a status with no card at all adds nothing
+        ChatModel none;
+        QVERIFY(!none.apply(in("th_h", 1, "pr_status", status({}))));
+        QCOMPARE(none.rowCount(), 0);
+    }
+
+    // The project's requests: counted, each chat's tree found by its top-level chat, titles
+    // without the project's name.
+    void backendKnowsThePulls() {
+        Backend b("http://127.0.0.1:1");
+        auto chat = [&](const char *id, const char *parent, const char *title) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"title", title}, {"role", "coder"}});
+        };
+        chat("th_main", "", "QualiBooth");
+        chat("th_a", "th_main", "Fix login");
+        chat("th_a2", "th_a", "");
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "QualiBooth"}}};
+        QCOMPARE(b.rootChat("th_a2"), QString("th_main"));
+        QCOMPARE(b.rootChat("th_main"), QString("th_main"));
+        QCOMPARE(b.rootChat("th_gone"), QString("th_gone"));
+        QCOMPARE(b.chatTitle("th_a"), QString("Fix login"));
+        QCOMPARE(b.chatTitle("th_a2"), QString("coder"));
+        QCOMPARE(b.chatLabel("th_a"), QString("Fix login, QualiBooth"));
+        QSignalSpy changed(&b, &Backend::pullsChanged);
+        b.m_pulls = {QVariantMap{{"state", "open"}}, QVariantMap{{"state", "merged"}}, QVariantMap{{"state", "open"}}};
+        QCOMPARE(b.openPulls(), 2);
+        // another project's pulls event changes nothing here
+        b.m_projectId = "pj";
+        b.handleEvent({{"type", "pulls"}, {"project_id", "pj_other"}, {"payload", QVariantMap{{"project", "pj_other"}}}});
+        QVERIFY(!b.m_pullsTimer.isActive());
+        b.handleEvent({{"type", "pr_status"}, {"project_id", "pj"}, {"thread_id", "th_a"}, {"payload", QVariantMap{{"thread_id", "th_a"}}}});
+        QVERIFY(b.m_pullsTimer.isActive()); // (one reload for a look's pr_status and pulls)
+        b.m_pullsTimer.stop();
+        // a project switch forgets the last one's
+        b.switchProject("pj2");
+        QVERIFY(b.m_pulls.isEmpty());
+        QVERIFY(changed.count() >= 1);
+        for (const char *icon : {"git-pull-request-draft", "git-pull-request-closed", "circle-dashed", "git-merge", "circle-check", "circle-x", "loader", "triangle-alert", "message-square-diff", "messages-square"})
+            QVERIFY2(!IconProvider::tinted(QString(icon) + "/ffffff").isEmpty(), icon);
+    }
+
+    // The Pull requests panel: by helper, the open chat's tree (or the project's, the tree
+    // first), each row with its state and status; empty states that say what to expect.
+    void pullsPanelGroupsByHelper() {
+        QmlHarness h(520, 760);
+        stubPulls(h.backend);
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; PullsPanel { objectName: \"pp\"; anchors.fill: parent } }"));
+        QObject *pp = h.find("pp");
+        QVERIFY(pp);
+        QTRY_VERIFY(h.texts().contains("Fix the login redirect loop"));
+        QString t = h.texts();
+        QVERIFY(t.contains("Fix login")); // the helpers, by their own titles
+        QVERIFY(t.contains("Add an audit log"));
+        QVERIFY(!t.contains("Spike: search")); // another top-level chat's helper
+        QVERIFY(t.contains("2 open  ·  1 merged  ·  1 closed"));
+        QVERIFY(t.contains("Draft"));
+        QVERIFY(t.contains("Checks failing"));
+        QVERIFY(t.contains("Conflicts"));
+        QVERIFY(t.contains("Changes requested"));
+        QVERIFY(t.contains("Merged"));
+        QVERIFY(t.contains("Closed"));
+        QVERIFY(t.contains("3 reviews"));
+        QVERIFY(t.contains("checked 3 min ago"));
+        QVERIFY(t.contains("portal #42  ·  sb/fix-login → main"));
+        QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 4);
+        // unknown checks say why, once Switchboard has looked
+        bool why = false;
+        for (QQuickItem *c : itemsNamed(h.view.contentItem(), "prChecks"))
+            why |= c->isVisible() && c->property("tip").toString().contains("Checks and Commit statuses");
+        QVERIFY(why);
+        // the open chat's group comes first, in either view
+        QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
+        pp->setProperty("scope", "project");
+        QTRY_VERIFY(h.texts().contains("Spike: search"));
+        QVERIFY(h.texts().contains("Elsewhere in the project"));
+        QVERIFY(h.texts().contains("not checked yet"));
+        QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 5);
+        QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
+        // nothing in this chat's tree: the way to the rest
+        pp->setProperty("scope", "chat");
+        h.backend.m_threadId = "th_lone";
+        h.backend.m_threads.insert("th_lone", QVariantMap{{"id", "th_lone"}, {"project_id", "pj"}, {"title", "Lone"}});
+        emit h.backend.threadSelected();
+        QTRY_VERIFY(h.texts().contains("None from this chat yet"));
+        QVERIFY(h.texts().contains("Show the project's 5 requests"));
+        // nothing at all
+        h.backend.m_pulls.clear();
+        emit h.backend.pullsChanged();
+        QTRY_VERIFY(h.texts().contains("No pull requests yet"));
+        QVERIFY(h.texts().contains("Helpers open a draft when their work is ready"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // The request's card in the chat: its state and status as chips, "by" the helper in the
+    // coordinator's chat, and changed in place by a pr_status.
+    void pullRequestCardShowsItsStatus() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 400);
+        stubPulls(h.backend);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        QVariantMap e = ev(1, "pull_request", {{"repo", "portal"}, {"number", 42}, {"title", "Fix login"}, {"url", "https://example.invalid/pr/42"},
+                                               {"kind", "pull_request"}, {"base", "main"}, {"branch", "sb/fix-login"}, {"draft", true}, {"from", "th_a"}});
+        e.insert("thread_id", "th_main");
+        h.backend.m_chat.apply(e);
+        QVERIFY(h.load("import QtQuick\nListView { width: 760; height: 400; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } }"));
+        QTRY_VERIFY(h.texts().contains("Opened pull request #42"));
+        QVERIFY(h.texts().contains("by Fix login"));
+        QVERIFY(h.texts().contains("Draft"));
+        QVERIFY(!h.texts().contains("Checks")); // not looked at yet
+        QVariantMap pr42;
+        for (const auto &v : std::as_const(h.backend.m_pulls))
+            if (v.toMap().value("number").toInt() == 42)
+                pr42 = v.toMap();
+        QVariantMap s = ev(2, "pr_status", pr42);
+        s.insert("thread_id", "th_main");
+        QVERIFY(h.backend.m_chat.apply(s));
+        QCOMPARE(h.backend.m_chat.rowCount(), 1);
+        QTRY_VERIFY(h.texts().contains("Checks failing"));
+        QVERIFY(h.texts().contains("Conflicts"));
+        QVERIFY(h.texts().contains("Fix the login redirect loop"));
+        QVariantMap merged = pr42;
+        merged.insert("state", "merged");
+        s = ev(3, "pr_status", merged);
+        s.insert("thread_id", "th_main");
+        h.backend.m_chat.apply(s);
+        QTRY_VERIFY(h.texts().contains("Merged"));
+        QVERIFY(!h.texts().contains("Conflicts")); // (only an open request's)
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty() && h.warnings.filter("PrStatusChips").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Opt-in pictures of the pull requests (stubbed: nothing is fetched), dark and light: the
+    // coordinator's chat with its helpers' cards beside the panel, the project view, the empty
+    // panel, a narrow window, and a helper's own chat.
+    void pullRequestStateShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_STATE_SHOTS"))
+            QSKIP("set SB_SHOTS and SB_STATE_SHOTS");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        const QMap<QString, QByteArray> palettes{
+            {"dark", "accent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nlighter_background = \"#24283b\"\ndark_background = \"#16161e\"\nselection = \"#283457\"\n"
+                     "muted = \"#414868\"\nforeground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\ndark_foreground = \"#565f89\"\nred = \"#f7768e\"\n"
+                     "green = \"#9ece6a\"\nyellow = \"#e0af68\"\ncyan = \"#7dcfff\"\nmagenta = \"#bb9af7\"\n"},
+            {"light", "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nlighter_background = \"#dce0e8\"\ndark_background = \"#e3e4e8\"\nselection = \"#ccd0da\"\n"
+                      "muted = \"#acb0be\"\nforeground = \"#4c4f69\"\nbright_foreground = \"#4c4f69\"\ndark_foreground = \"#9ca0b0\"\nred = \"#d20f39\"\n"
+                      "green = \"#40a02b\"\nyellow = \"#df8e1d\"\ncyan = \"#179299\"\nmagenta = \"#ea76cb\"\n"},
+        };
+        for (auto pal = palettes.begin(); pal != palettes.end(); ++pal) {
+            QTemporaryDir themeDir;
+            QDir(themeDir.path()).mkpath("theme");
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(pal.value());
+            colors.close();
+            Theme theme(themeDir.path());
+            Markdown md(&theme);
+            PreviewSandbox preview;
+            Clipboard clipboard;
+            for (const bool narrow : {false, true}) {
+                if (narrow && pal.key() != "dark")
+                    continue;
+                QmlHarness h(narrow ? 900 : 1280, 820);
+                h.view.rootContext()->setContextProperty("theme", &theme);
+                h.view.rootContext()->setContextProperty("markdown", &md);
+                h.view.rootContext()->setContextProperty("preview", &preview);
+                h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+                stubPulls(h.backend);
+                h.backend.m_threadId = "th_main";
+                auto in = [](qint64 id, const QString &type, const QVariantMap &payload) {
+                    QVariantMap e = ev(id, type, payload);
+                    e.insert("thread_id", "th_main");
+                    return e;
+                };
+                qint64 id = 0;
+                QVariantList evs{in(++id, "user_message", {{"text", "Fix the login redirect loop, and add an audit log for admin actions."}}),
+                                 in(++id, "assistant_text", {{"message_id", "a1"}, {"text", "Two helpers are on it: one for the login fix, one for the audit log. Each opens a draft when its work is ready."}})};
+                for (auto v = h.backend.m_pulls.crbegin(); v != h.backend.m_pulls.crend(); ++v) { // (the oldest first)
+                    const QVariantMap p = v->toMap();
+                    if (h.backend.rootChat(p.value("thread_id").toString()) != "th_main" || p.value("state") == "closed")
+                        continue;
+                    evs << in(++id, "pull_request", {{"repo", p.value("repo")}, {"number", p.value("number")}, {"title", p.value("title")}, {"url", p.value("url")},
+                                                     {"kind", "pull_request"}, {"base", "main"}, {"branch", p.value("branch")}, {"draft", true}, {"from", p.value("thread_id")}});
+                    evs << in(++id, "pr_status", p);
+                }
+                evs << in(++id, "assistant_text", {{"message_id", "a2"}, {"text", "The audit log's retention job is merged. The login fix has a conflict with `main`; its helper is merging it in."}});
+                h.backend.m_chat.load(evs);
+                QVERIFY(h.load("import QtQuick\nimport QtQuick.Layouts\nimport QtQuick.Controls.Material\n"
+                               "Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong\n"
+                               " RowLayout { anchors.fill: parent; spacing: 0\n"
+                               "  ChatPane { Layout.fillWidth: true; Layout.fillHeight: true; inspectorOpen: true; pullsOpen: true }\n"
+                               "  Inspector { objectName: \"ins\"; tab: \"pulls\"; Layout.fillHeight: true; Layout.preferredWidth: Math.min(560, parent.width * 0.4) } } }"));
+                emit h.backend.threadSelected();
+                emit h.backend.threadChanged();
+                QTest::qWait(300);
+                const QString tag = narrow ? "narrow-" + pal.key() : pal.key();
+                h.shot("pulls-" + tag);
+                auto noWarnings = [&] {
+                    QStringList bad;
+                    for (const QString &w : h.warnings)
+                        if (!w.contains("Connection refused") && !w.contains("setBackend"))
+                            bad << w;
+                    return bad.join("\n");
+                };
+                QVERIFY2(noWarnings().isEmpty(), qPrintable(noWarnings()));
+                if (narrow)
+                    continue;
+                QObject *pp = h.find("pullsPanel");
+                QVERIFY(pp);
+                pp->setProperty("scope", "project");
+                h.shot("pulls-project-" + tag);
+                // a helper's own chat: its card, and the panel on its tree
+                QVariantList own;
+                id = 100;
+                for (auto v = h.backend.m_pulls.crbegin(); v != h.backend.m_pulls.crend(); ++v) { // (the oldest first)
+                    const QVariantMap p = v->toMap();
+                    if (p.value("thread_id") != "th_a")
+                        continue;
+                    QVariantMap e = ev(++id, "pull_request", {{"repo", p.value("repo")}, {"number", p.value("number")}, {"title", p.value("title")}, {"url", p.value("url")},
+                                                              {"kind", "pull_request"}, {"base", "main"}, {"branch", p.value("branch")}, {"draft", true}});
+                    e.insert("thread_id", "th_a");
+                    QVariantMap s = ev(++id, "pr_status", p);
+                    s.insert("thread_id", "th_a");
+                    own << e << s;
+                }
+                pp->setProperty("scope", "chat");
+                h.backend.m_threadId = "th_a";
+                h.backend.m_chat.load(own);
+                emit h.backend.threadSelected();
+                emit h.backend.threadChanged();
+                QTest::qWait(200);
+                h.shot("pulls-helper-" + tag);
+                // nothing yet
+                h.backend.m_pulls.clear();
+                emit h.backend.pullsChanged();
+                h.shot("pulls-empty-" + tag);
+                QVERIFY2(noWarnings().isEmpty(), qPrintable(noWarnings()));
+            }
+        }
     }
 
     // A message sent as /name keeps its text as typed and names the skill; an agent's skill,
