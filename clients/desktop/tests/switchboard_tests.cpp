@@ -1889,6 +1889,8 @@ private slots:
         backend.m_chat.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- Fix the sidebar\n\n## Important Details\n- PR #8\n\n## Work State\n- waiting"}}));
         backend.m_chat.apply(ev(3, "context_compacted", {{"from", 182340}, {"limit", 200000}, {"summary", "## Objective\n- Fix the sidebar"}}));
         backend.m_chat.apply(ev(4, "assistant_text", {{"message_id", "msg_b"}, {"text", "Carrying on with the review."}}));
+        // an open request in trouble: the header's red count, in white
+        backend.m_pulls = {QVariantMap{{"thread_id", "main"}, {"repo", "app"}, {"number", 9}, {"state", "open"}, {"conflict", true}, {"title", "T"}}};
         QQuickView view;
         QStringList warnings;
         QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
@@ -1919,6 +1921,9 @@ private slots:
             return texts.contains("Context compacted");
         }());
         QVERIFY(!texts.join("\n").contains("Important Details"));
+        QQuickItem *badge = itemsNamed(view.contentItem(), "pullsBadge").value(0);
+        QVERIFY(badge && badge->isVisible());
+        QCOMPARE(badge->childItems().value(0)->property("color").value<QColor>(), QColor("white"));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
             view.grabWindow().save(dir + "/compaction-row.png");
