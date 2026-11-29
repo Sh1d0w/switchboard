@@ -2,10 +2,12 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -102,6 +104,61 @@ func TestWorkspaceStatus(t *testing.T) {
 	if !byName["scratch.log"].NotRepo {
 		t.Errorf("an entry outside the repositories wasn't listed: %+v", got)
 	}
+	if sl := byName["scratch.log"]; !sl.Hashed || len(sl.Sums) != 1 || sl.Sums[0] != fmt.Sprintf("%x", sha256.Sum256([]byte("x"))) {
+		t.Errorf("an entry outside the repositories wasn't hashed: %+v", sl)
+	}
+	// the scratch directory isn't looked at (a link by its name is); a directory with a link
+	// or a pipe in it, a sparse file over the budget or more than 200 files is listed but not
+	// hashed; an empty directory is hashed, with nothing in it
+	_ = os.MkdirAll(filepath.Join(work, ".scratch", "deep"), 0o755)
+	_ = os.WriteFile(filepath.Join(work, ".scratch", "deep", "app.log"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(work, "linked"), 0o755)
+	_ = os.WriteFile(filepath.Join(work, "linked", "a.png"), []byte("x"), 0o644)
+	_ = os.Symlink("/etc/passwd", filepath.Join(work, "linked", "b"))
+	_ = os.MkdirAll(filepath.Join(work, "empty"), 0o755)
+	if f, err := os.Create(filepath.Join(work, "big.bin")); err == nil {
+		_ = f.Truncate(300 << 20) // sparse: next to nothing on disk
+		_ = f.Close()
+	}
+	_ = os.MkdirAll(filepath.Join(work, "piped"), 0o755)
+	_ = syscall.Mkfifo(filepath.Join(work, "piped", "fifo"), 0o644)
+	_ = os.MkdirAll(filepath.Join(work, "many"), 0o755)
+	for i := range 201 {
+		_ = os.WriteFile(filepath.Join(work, "many", strconv.Itoa(i)), []byte("x"), 0o644)
+	}
+	byName = map[string]RepoStatus{}
+	for _, r := range check() {
+		byName[r.Repo] = r
+	}
+	if _, listed := byName[".scratch"]; listed {
+		t.Errorf("the scratch directory was listed: %+v", byName)
+	}
+	if l := byName["linked"]; !l.NotRepo || l.Hashed {
+		t.Errorf("a directory with a link in it: %+v", l)
+	}
+	if b := byName["big.bin"]; !b.NotRepo || b.Hashed {
+		t.Errorf("a file over the budget: %+v", b)
+	}
+	if e := byName["empty"]; !e.NotRepo || !e.Hashed || len(e.Sums) != 0 {
+		t.Errorf("an empty directory: %+v", e)
+	}
+	for _, n := range []string{"piped", "many"} {
+		if e := byName[n]; !e.NotRepo || e.Hashed {
+			t.Errorf("%s: %+v", n, e)
+		}
+	}
+	for _, n := range []string{".scratch", "linked", "empty", "big.bin", "piped", "many"} {
+		_ = os.RemoveAll(filepath.Join(work, n))
+	}
+	_ = os.Symlink("/work/app", filepath.Join(work, ".scratch"))
+	byName = map[string]RepoStatus{}
+	for _, r := range check() {
+		byName[r.Repo] = r
+	}
+	if s, listed := byName[".scratch"]; !listed || s.Hashed {
+		t.Errorf("a link named .scratch: %+v", byName)
+	}
+	_ = os.Remove(filepath.Join(work, ".scratch"))
 	// the stand-ins' empty mount points aren't work; one with something in it (from before
 	// the stand-ins) is listed
 	if err := prepareShadows(ChatPaths{Work: work, Home: t.TempDir(), Cfg: t.TempDir()}); err != nil {

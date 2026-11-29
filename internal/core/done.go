@@ -415,7 +415,7 @@ func (e *Engine) markDoneTool(ctx context.Context, t *store.Thread, chat string)
 // untracked files (in every worktree), commits (on HEAD, local branches, tags, worktrees)
 // that no branch or tag of the project's repository copies or upstream copies has (so a failed
 // publish, here or from a machine, counts), stashes, and anything in /work outside a
-// repository.
+// repository but the scratch directory and files the chat keeps already (keptAlready).
 func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, error) {
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
@@ -447,7 +447,9 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 	var others []string
 	for _, r := range repos {
 		if r.NotRepo {
-			others = append(others, r.Repo)
+			if !e.keptAlready(t.ID, r) {
+				others = append(others, r.Repo)
+			}
 			continue
 		}
 		why := append([]string{}, r.Files...)
@@ -469,6 +471,33 @@ func (e *Engine) unsaved(ctx context.Context, t *store.Thread) ([]Uncommitted, e
 		out = append(out, Uncommitted{Chat: t.ID, Repo: "", Files: others})
 	}
 	return out, nil
+}
+
+// keptAlready: the contents of every non-empty file of an entry outside the repositories
+// are a file the chat keeps itself (its agent attached it, or the user sent it), so freeing
+// the entry loses nothing but its names and empty files. An entry the check couldn't hash
+// completely, or one from a machine too old to hash, isn't.
+func (e *Engine) keptAlready(threadID string, r RepoStatus) bool {
+	if !r.Hashed {
+		return false
+	}
+	if len(r.Sums) == 0 {
+		return true
+	}
+	kept, err := e.st.ThreadBlobs(threadID)
+	if err != nil {
+		return false
+	}
+	for _, sha := range r.Sums {
+		b, err := e.st.Blob(sha)
+		if err != nil || !kept[sha] {
+			return false
+		}
+		if fi, err := os.Stat(e.BlobPath(sha)); err != nil || !fi.Mode().IsRegular() || fi.Size() != b.Size {
+			return false
+		}
+	}
+	return true
 }
 
 type workspaceCheck func(ctx context.Context, t *store.Thread, tips map[string][]string) ([]RepoStatus, error)
@@ -513,10 +542,13 @@ func (e *Engine) workspaceStatus(ctx context.Context, t *store.Thread, tips map[
 }
 
 // RepoStatus is one top-level entry of a workspace: a repository, as git there sees it, or
-// (NotRepo) anything else.
+// (NotRepo) anything else, with the SHA-256 of each of its non-empty files when Hashed (all
+// of them were: no links or special files, within the check's size limits).
 type RepoStatus struct {
 	Repo    string   `json:"repo"`
 	NotRepo bool     `json:"not_repo,omitempty"`
+	Sums    []string `json:"sums,omitempty"`
+	Hashed  bool     `json:"hashed,omitempty"`
 	Commits int      `json:"commits"` // on HEAD, local branches, tags or worktrees, and on no known tip
 	Stashes int      `json:"stashes"`
 	Files   []string `json:"files"` // changed and untracked (not ignored) files, as git status shows them
@@ -648,7 +680,8 @@ neutralize() {
 // Every line the script prints starts with the separator (read from stdin, unknown to the
 // agent), then a kind: "repo NAME" opens a repository, followed by "commits N",
 // "stashes N" and "file LINE" (git status lines, other worktrees' prefixed with their
-// path); "other NAME" is an entry in /work outside any repository; "end" closes the output.
+// path); "other NAME" is an entry in /work outside any repository, followed by "sum SHA256"
+// for each of its non-empty files and "hashed" when that's all of it; "end" closes the output.
 // Any failure fails the whole check.
 //
 // What runs here reads agent-written repositories, so nothing a repository names may decide
@@ -661,7 +694,13 @@ neutralize() {
 // each is Switchboard's empty file or directory, which the check passes over; one with
 // something in it was there before the stand-in covered it (an older chat), and is listed
 // like any other entry. (TestStandInNames keeps it in step with shadowMounts.)
+//
+// scratchName (/work/.scratch) is where agents are told to put throwaway output (logs,
+// screenshots, recordings): the check passes over it, so it goes with the workspace.
+// (Repository names can't start with a dot, so it's never a repository.)
 const standInNames = `AGENTS.md|CLAUDE.md|CONTEXT.md|opencode.json|opencode.jsonc|.opencode`
+
+const scratchName = ".scratch"
 
 const workspaceScript = `set -e
 IFS= read -r sep
@@ -681,14 +720,39 @@ status() {
   submodules | while IFS= read -r x; do echo "$x: a submodule, not checked"; done >> /tmp/s
   files "$1" < /tmp/s
 }
+# sums: an entry outside the repositories, as the SHA-256 of each non-empty file, then
+# "hashed" when that's all of it. Links, special files, anything unreadable, more than 200
+# files or more bytes than the budget left (for every entry together, so the check stays
+# quick; apparent sizes, so a sparse or compressed file can't slip past) and it's left at
+# its name: listed as unsaved.
+budget=268435456 # bytes
+sums() {
+  [ ! -L "$1" ] || return 0
+  if ! find "$1" ! -type d ! -type f -print -quit > /tmp/odd 2>&1 || [ -s /tmp/odd ]; then return 0; fi
+  find "$1" -type f -printf '%s\n' > /tmp/sizes 2>/dev/null || return 0
+  [ "$(wc -l < /tmp/sizes)" -le 200 ] || return 0
+  n=0
+  while read -r z; do
+    case "$z" in ''|*[!0-9]*) return 0 ;; esac
+    n=$((n+z))
+    [ "$n" -le "$budget" ] || return 0
+  done < /tmp/sizes
+  budget=$((budget-n))
+  find "$1" -type f -size +0c -exec sh -c 'for f; do sha256sum < "$f" || exit 1; done' sh {} + > /tmp/sums 2>/dev/null || return 0
+  while read -r s _; do out sum "$s"; done < /tmp/sums
+  out hashed
+}
 for d in /work/* /work/.[!.]* /work/..?*; do
   [ -e "$d" ] || [ -L "$d" ] || continue
   name=${d#/work/}
-  case "$name" in # Switchboard's stand-ins' mount points (shadow.go): nothing to keep while empty
+  case "$name" in
+    ` + scratchName + `) # throwaway output (the prompts say so): nothing to keep
+      if [ -d "$d" ] && [ ! -L "$d" ]; then continue; fi ;;
+    # Switchboard's stand-ins' mount points (shadow.go): nothing to keep while empty
     ` + standInNames + `)
       if [ ! -L "$d" ] && { { [ -f "$d" ] && [ ! -s "$d" ]; } || { [ -d "$d" ] && [ -z "$(ls -A "$d" 2>/dev/null || echo unreadable)" ]; }; }; then continue; fi ;;
   esac
-  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$(shown "$name")"; continue; fi
+  if [ -L "$d" ] || [ ! -d "$d" ] || [ ! -e "$d/.git" ]; then out other "$(shown "$name")"; sums "$d"; continue; fi
   cd "$d"
   neutralize
   out repo "$name"
@@ -742,6 +806,15 @@ func parseWorkspace(out, sep string) ([]RepoStatus, error) {
 		}
 		var err error
 		switch {
+		case kind == "sum" || kind == "hashed":
+			if cur == nil || !cur.NotRepo || cur.Hashed || (kind == "sum" && (len(val) != 64 || !ValidSHA(val))) {
+				return nil, bad
+			}
+			if kind == "hashed" {
+				cur.Hashed = true
+			} else {
+				cur.Sums = append(cur.Sums, val)
+			}
 		case kind == "end":
 			ended = true
 		case kind == "repo" || kind == "other":

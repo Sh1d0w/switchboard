@@ -1449,6 +1449,28 @@ func (s *Store) PutBlob(b *Blob) error {
 	return err
 }
 
+// ThreadBlobs lists the files a chat keeps while it exists: those shown in it ("media"
+// events: files its agent attached) and those the user sent to it.
+func (s *Store) ThreadBlobs(threadID string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT json_extract(payload,'$.sha') FROM events WHERE thread_id=? AND type='media' AND json_valid(payload)
+		UNION SELECT sha FROM uploads WHERE thread_id=? AND sent=1`, threadID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var sha sql.NullString
+		if err := rows.Scan(&sha); err != nil {
+			return nil, err
+		}
+		if sha.Valid {
+			out[sha.String] = true
+		}
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) Blob(sha string) (*Blob, error) {
 	var b Blob
 	err := s.db.QueryRow(`SELECT sha,mime,size,name,project_id FROM blobs WHERE sha=?`, sha).Scan(&b.SHA, &b.Mime, &b.Size, &b.Name, &b.ProjectID)

@@ -29,7 +29,7 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   say what it should do and which model, if one matters. Your parent starts it and passes
   messages between you; carry on with what you can meanwhile.
 - **Show what the user should see.** Attach screenshots and files the user should see with
-  `switchboard_attach` (the path under `/work`): they appear in your chat and in the user's main
+  `switchboard_attach` (the path under `/work`; keep them in `/work/.scratch`): they appear in your chat and in the user's main
   chat, under your name. Mention them in your report (by file name), so your parent can point the
   user to them.
 - **Work that changes code goes out as a draft pull request** (unless project memory says

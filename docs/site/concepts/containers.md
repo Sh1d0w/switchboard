@@ -32,7 +32,7 @@ it updates without rebuilding images.
 
 | Mount | What | Access |
 |---|---|---|
-| `/work` | The workspace: one clone per repository, `/work/<repo>`, plus `/work/.attachments` for files you send | read-write |
+| `/work` | The workspace: one clone per repository, `/work/<repo>`, plus `/work/.attachments` for files you send and `/work/.scratch` for the agent's throwaway output | read-write |
 | `/home/sb` | The chat's home (`HOME`): tool caches, the agent session | read-write |
 | `/home/sb/.config/opencode` | The agent's config and role prompt with memory, written by the host (the chat's host-only `cfg` folder) | read-only |
 | `/sb/cfg` | Host-written config, including the start hook | read-only |
