@@ -522,10 +522,27 @@ type McpAuthReturn struct {
 func parseMcpRedirect(raw string) (McpAuthReturn, error) {
 	var r McpAuthReturn
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.RawQuery == "" {
+	if err != nil {
 		return r, errors.New("that doesn't look like the address the browser ended on (it has ?code=… in it)")
 	}
 	q := u.Query()
+	// a code in the fragment too: query params win, the fragment fills in the rest
+	if f := strings.TrimPrefix(u.Fragment, "?"); f != "" {
+		for _, part := range strings.Split(f, "&") {
+			kv := strings.SplitN(part, "=", 2)
+			if len(kv) != 2 {
+				continue
+			}
+			key, _ := url.QueryUnescape(kv[0])
+			val, _ := url.QueryUnescape(kv[1])
+			if q.Get(key) == "" {
+				q[key] = []string{val}
+			}
+		}
+	}
+	if len(q) == 0 {
+		return r, errors.New("that doesn't look like the address the browser ended on (it has ?code=… in it)")
+	}
 	r.State, r.Code, r.Error = q.Get("state"), q.Get("code"), q.Get("error")
 	r.Iss, r.HasIss = q.Get("iss"), q.Has("iss")
 	return r, nil
