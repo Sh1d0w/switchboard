@@ -9,7 +9,7 @@ This page lists every setting you can change in Switchboard: for the whole serve
 
 In the app, **Settings** (Ctrl+Shift+S) is a panel with its sections listed on the left, in two groups: **Agents** (Models, Connections, Web search, Chat) and **Server** (Server, Machines, Backups, Usage). The open section is on the right, with its own scroll; Esc or the close button in its corner closes the panel. **Connections** has three parts, picked at its top: Git hosts, Connected tools and Repositories. **Project settings** opens from the gear in a project chat's header (Ctrl+,).
 
-<!-- source: clients/desktop/src/Settings.qml:16-41, clients/desktop/src/ChatPane.qml:155 -->
+<!-- source: clients/desktop/src/Settings.qml:15-43, clients/desktop/src/ChatPane.qml:155 -->
 
 ## Server-wide settings
 

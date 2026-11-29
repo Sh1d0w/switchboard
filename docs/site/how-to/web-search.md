@@ -74,8 +74,9 @@ See [Security model → Web search](../concepts/security-model.md#web-search).
   read-only. Its secret key is generated once and kept in the vault.
 
 **Status** shows whether it runs and answers, its version, the engines it uses and the last
-error. **Restart** recreates it (and applies changed settings). **Update to the pinned
-version** downloads the pinned image again and recreates it.
+error. **Restart** recreates it (and applies changed settings). When the running container is
+older than the pinned version, **update available** shows beside its state, and **Update**
+downloads the pinned image and recreates it.
 
 <!-- source: internal/core/searxng.go (searxngImage, searxngArgs, ensureSearxngLocked, StartWebSearch); internal/core/searxng/settings.yml -->
 
