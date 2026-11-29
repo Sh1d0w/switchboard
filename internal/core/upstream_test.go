@@ -192,7 +192,7 @@ func TestGitActionNeedsGrantOrApproval(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	if mails, _ := e.st.TakeMail(th.ParentID, 10, false); len(mails) == 0 || mails[0].Body != "[Helper "+th.ID+": its push branch for app was approved by the user and done]" {
+	if mails, _ := e.st.TakeMail(th.ParentID, 10, false); len(mails) == 0 || mails[0].Body != "[Agent "+th.ID+": its push branch for app was approved by the user and done]" {
 		t.Errorf("the orchestrator didn't hear about its helper's approval: %+v", mails)
 	}
 }

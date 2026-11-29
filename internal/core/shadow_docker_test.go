@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"switchboard/internal/store"
 )
 
 // shadowAttack is what an agent would do to swap OpenCode's read-only config for its own:
@@ -33,6 +35,11 @@ func TestChatConfigCantBeSwapped(t *testing.T) {
 		t.Fatal(err)
 	}
 	th := chatOn(t, e, KindOpenAI, "https://api.openai.com/v1", "k")
+	// a chat that works itself (the coordinator neither edits nor runs commands at all)
+	th = &store.Thread{ProjectID: th.ProjectID, Kind: "chat", ModelID: th.ModelID}
+	if err := e.st.CreateThread(th); err != nil {
+		t.Fatal(err)
+	}
 	p, _ := e.st.Project(th.ProjectID)
 	p.Permission = "ask"
 	files, err := e.agentFiles(p, th)

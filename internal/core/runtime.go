@@ -54,6 +54,8 @@ type threadRT struct {
 	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
 	advisor  advisorState // this turn's consultations and reminders (advisor.go)
 	spoke    bool         // the agent wrote to the user in this turn (spawn_agent reminds a coordinator that hasn't)
+	// toldParent: in this turn the agent wrote to the agent that started it (endedSilently)
+	toldParent bool
 }
 
 func (rt *threadRT) wait() <-chan struct{} {
@@ -329,6 +331,10 @@ func (e *Engine) fail(threadID string, err error) {
 	}
 	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": err.Error()}, false)
 	e.setStatus(t, "error")
+	if t.ParentID != "" && !e.isTidy(t) && !e.reported(t) { // its coordinator no longer waits in a loop: it must hear of it
+		e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s couldn't run: %s. Tell the user, and start it again or another one if the work still needs doing.",
+			e.agentLabel(t.ID), clip(strings.Join(strings.Fields(err.Error()), " "), 300)))
+	}
 }
 
 // repoSpec is what the runner needs to prepare /work inside the container.

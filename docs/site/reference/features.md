@@ -287,6 +287,23 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** the project's row in the sidebar opens it.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
+### HELP-009 · A lean harness: small contexts, few requests, a stable prompt
+
+- **Behaviour:**
+  - Every request carries the whole conversation, so the harness keeps it small and reads it rarely.
+    - Agents use their model's whole window and compact at 85% of it (earlier when a small window needs more room for a reply). The coordinator's window is capped at 64k with 8k for a reply (it compacts at about 54k), since its conversation lives long and it only plans and delegates; its context gauge shows that window.
+    - The coordinator acknowledges, then ends its turn, rather than waiting in a loop: its agents' reports, their questions and the user's messages start new turns.
+    - An approval that was carried out ("approved and done") is a note: it goes with the coordinator's next turn rather than starting one.
+    - So that nothing is left hanging, an agent whose turn ends before it reported, without a word to its coordinator, or whose start fails, makes Switchboard tell the coordinator (with the agent's last words), which then tells the user.
+  - The coordinator can't run commands or edit files; it has no checkout.
+  - OpenCode's own session titles are off. Switchboard doesn't ask a self-hosted model for chat titles, since that request would evict a chat's cached prompt on the same GPU.
+  - The system prompt puts what changes as a project goes (skills, connected tools, memory, open todos) last.
+  - OpenCode's session hints (`X-Session-Affinity`, `X-Session-Id`) reach the model server.
+- **Acceptance:** the chat model's `limit.input` is its window (the coordinator's at most 64k) and `compaction.reserved` is max(15% of it, the reply's room), so OpenCode compacts at 85%; the coordinator's permissions deny `edit` and `bash`; `agent.title.disable` is set; the preamble ends with the memory and open todos; `spawn_agent` tells a coordinator its agent's report starts a new turn.
+- **API / events / tools:** API: `GET /threads/{id}/usage` (each request's input, cached and output tokens, to check the cache).
+- **Desktop:** n/a (the agents').
+- **Parity:** server-side.
+
 ### HELP-002 · Helper cards
 
 - **Behaviour:** In the parent's chat, each helper is a card: title, role, model, task, state, progress bar and current step from its todo list, "Reported back", a **push allowed** chip when the coordinator passed on your grant, and **Mark done** on hover. Tapping opens the helper.

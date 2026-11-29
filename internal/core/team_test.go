@@ -91,12 +91,12 @@ func TestWaitWithIdleHelpers(t *testing.T) {
 	}
 	// a message waiting to start it: it's on its way
 	_ = e.st.PutMail(&store.Mail{ThreadID: h.ID, FromThread: lead.ID, Kind: "agent", Body: "go on"})
-	if out, _ := wait("1"); !strings.Contains(out, "Call wait_for_messages again") {
+	if out, _ := wait("1"); !strings.Contains(out, "End your turn") {
 		t.Fatalf("helper with mail waiting: %q", out)
 	}
 	_ = e.st.DropMail(h.ID)
 	e.setStatus(h, "running")
-	if out, _ := wait("1"); !strings.Contains(out, "Call wait_for_messages again") {
+	if out, _ := wait("1"); !strings.Contains(out, "End your turn") {
 		t.Fatalf("running helper: %q", out)
 	}
 	// a helper whose start failed, with its task still waiting: nothing will come of it. Told
@@ -143,5 +143,61 @@ func TestSpawnRemindsToAcknowledge(t *testing.T) {
 	events(`[{"type":"run_started","payload":{}}]`)
 	if out, _ := e.callTool(context.Background(), rt, lead, "spawn_agent", json.RawMessage(`{"role":"x","task":"y"}`)); !strings.Contains(out, "tell the user") {
 		t.Errorf("a new turn didn't start silent: %q", out)
+	}
+}
+
+// A turn an agent ends without a word to its coordinator, before it reported, tells the
+// coordinator (which doesn't wait in a loop any more); one that wrote to it doesn't.
+func TestAgentEndingSilentlyTellsItsCoordinator(t *testing.T) {
+	d := newDoneTree(t)
+	h := d.sibl
+	rt := d.busy(h.ID)
+	d.e.Emit(d.p.ID, h.ID, "assistant_text", map[string]string{"text": "I give up on the build"}, false)
+	d.e.setStatus(h, "running")
+	runFinished(t, rt)
+	mails, _ := d.e.st.TakeMail(d.main.ID, 10, false)
+	if len(mails) != 1 || !strings.Contains(mails[0].Body, "without reporting") || !strings.Contains(mails[0].Body, "I give up on the build") {
+		t.Fatalf("silent end: %+v", mails)
+	}
+	// it asked its coordinator something this turn: not silent
+	ctlCall(t, rt, "POST", "/events", `[{"type":"run_started","payload":{}}]`)
+	_ = d.e.deliver(d.thread(t, h.ID), d.thread(t, d.main.ID), "agent", "which branch?")
+	_, _ = d.e.st.TakeMail(d.main.ID, 10, false)
+	d.e.setStatus(h, "running")
+	runFinished(t, rt)
+	if mails, _ := d.e.st.TakeMail(d.main.ID, 10, false); len(mails) != 0 {
+		t.Errorf("told though it had written: %+v", mails)
+	}
+}
+
+// A note (news nothing needs doing about) doesn't start a turn by itself; it goes with the
+// next real message.
+func TestNotesWaitForATurn(t *testing.T) {
+	d := newDoneTree(t)
+	_ = d.e.st.PutMail(&store.Mail{ThreadID: d.main.ID, Kind: store.NoteMail, Body: "[Agent x: push approved and done]"})
+	if n, _ := d.e.st.StartingMail(d.main.ID); n != 0 {
+		t.Fatalf("a note starts a turn: %d", n)
+	}
+	_ = d.e.st.PutMail(&store.Mail{ThreadID: d.main.ID, Kind: "user", FromThread: "user", Body: "hi"})
+	if n, _ := d.e.st.StartingMail(d.main.ID); n != 1 {
+		t.Fatalf("starting mail: %d", n)
+	}
+	mails, _ := d.e.st.TakeMail(d.main.ID, 20, true)
+	if out := d.e.formatMail(mails, nil); !strings.Contains(out, "push approved and done") || !strings.Contains(out, "hi") {
+		t.Errorf("the note didn't go with the turn: %q", out)
+	}
+}
+
+func TestSelfHosted(t *testing.T) {
+	for u, want := range map[string]bool{
+		"http://localhost:8000/v1": true, "http://neptune.tailedb457.ts.net:8000/v1": true, "http://192.168.1.5:8000/v1": true,
+		"http://100.101.102.103:8000/v1": true, "http://gpu-box:8000/v1": true, "https://api.together.xyz/v1": false,
+	} {
+		if got := selfHosted(&store.Provider{Kind: "openai-compatible", BaseURL: u}); got != want {
+			t.Errorf("%s: %v", u, got)
+		}
+	}
+	if selfHosted(&store.Provider{Kind: "anthropic", BaseURL: "http://localhost"}) {
+		t.Error("a vendor's kind")
 	}
 }

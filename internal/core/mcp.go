@@ -1523,8 +1523,12 @@ func (e *Engine) resolveMcpApproval(it *store.InboxItem, approved, always bool, 
 		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
 		e.wake(t.ID)
 		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // the outcome only, never the result
-			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "system",
-				Body: fmt.Sprintf("[Helper %s: its %s call %s was %s]", t.ID, srvName, a["tool"], summary)})
+			kind := "system"
+			if summary == "approved by the user and done" { // (nothing to act on: it goes with its next turn)
+				kind = store.NoteMail
+			}
+			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: kind,
+				Body: fmt.Sprintf("[Agent %s: its %s call %s was %s]", t.ID, srvName, a["tool"], summary)})
 			e.wake(lead.ID)
 		}
 	}

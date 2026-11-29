@@ -574,6 +574,7 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 | `GET` | `/api/v1/projects/{id}/events` | Stored events of a project after `?since=` |
 | `GET` | `/api/v1/projects/{id}/pulls` | The pull/merge requests its chats opened and how they stand (`?chat=` for one chat's), newest first |
 | `GET` | `/api/v1/threads/{id}/events` | Stored events of a chat after `?since=` (its transcript); `&lean=1` leaves out `tool_call` output and `reasoning` text |
+| `GET` | `/api/v1/threads/{id}/usage` | The chat's model requests one by one, oldest first: `ts`, `model_id`, `input` (uncached), `cached`, `cache_write`, `output`, `cost` (`?limit=`, default 500, at most 5000) |
 
 An **event** is:
 

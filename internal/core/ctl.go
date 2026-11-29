@@ -89,10 +89,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						return
 					}
 				}
-				mails, err := e.st.TakeMail(rt.id, 20, true)
-				if err != nil {
-					http.Error(w, err.Error(), 500)
-					return
+				var mails []store.Mail
+				if n, _ := e.st.StartingMail(rt.id); n > 0 { // (notes alone wait for a turn something else starts)
+					if mails, err = e.st.TakeMail(rt.id, 20, true); err != nil {
+						http.Error(w, err.Error(), 500)
+						return
+					}
 				}
 				if len(mails) > 0 {
 					ids := make([]int64, len(mails))
@@ -185,6 +187,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					e.setStatus(cur, "idle")
 					e.backToArchive(cur, userTurn)
 					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)
+					e.endedSilently(rt, cur)
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
@@ -221,6 +224,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if ev.Type == "run_started" || ev.Type == "assistant_text" {
 				rt.mu.Lock()
 				rt.spoke = ev.Type == "assistant_text"
+				if ev.Type == "run_started" {
+					rt.toldParent = false
+				}
 				rt.mu.Unlock()
 			}
 			e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
@@ -341,7 +347,7 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		switch m.Kind {
 		case "user":
 			parts = append(parts, strings.TrimSpace(m.Body+"\n\n"+attachmentNote(m.Attachments, shown)))
-		case "system", prMailKind: // (Switchboard's own words; a request's reviewers' are framed inside: pulls.go)
+		case "system", prMailKind, store.NoteMail: // (Switchboard's own words; a request's reviewers' are framed inside: pulls.go)
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)

@@ -270,6 +270,23 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	})
 	h("POST /api/v1/projects", a.createProject)
 	h("GET /api/v1/projects/{id}", a.getProject)
+	// a chat's model requests one by one (input, cached, output…), oldest first: what each
+	// request cost, and whether the prompt cache held (?limit=, default 500, at most 5000)
+	h("GET /api/v1/threads/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
+			return err
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		if limit <= 0 {
+			limit = 500
+		}
+		rows, err := a.st.ThreadUsage(r.PathValue("id"), min(limit, 5000))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, rows)
+		return nil
+	})
 	// the pull and merge requests its helpers opened, newest first (?chat= for one chat's)
 	h("GET /api/v1/projects/{id}/pulls", func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
