@@ -1001,6 +1001,7 @@ private slots:
     void pullsPanelGroupsByHelper() {
         QmlHarness h(520, 760);
         stubPulls(h.backend);
+        h.backend.m_threadId = "th_main"; // the coordinator: its helpers' requests
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; PullsPanel { objectName: \"pp\"; anchors.fill: parent } }"));
         QObject *pp = h.find("pp");
         QVERIFY(pp);
@@ -1025,14 +1026,21 @@ private slots:
         for (QQuickItem *c : itemsNamed(h.view.contentItem(), "prChecks"))
             why |= c->isVisible() && c->property("tip").toString().contains("Checks and Commit statuses");
         QVERIFY(why);
-        // the open chat's group comes first, in either view
+        // a helper's chat: its own requests only (not its siblings'), and they come first in either view
+        h.backend.m_threadId = "th_a";
+        emit h.backend.threadSelected();
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 2);
+        QVERIFY(!h.texts().contains("Add an audit log"));
+        QVERIFY(h.texts().contains("1 open  ·  1 closed"));
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
+        h.shot("pulls-this-chat");
         pp->setProperty("scope", "project");
         QTRY_VERIFY(h.texts().contains("Spike: search"));
         QVERIFY(h.texts().contains("Elsewhere in the project"));
         QVERIFY(h.texts().contains("not checked yet"));
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 5);
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullsHelper").value(0)->property("text").toString(), QString("Fix login"));
+        h.shot("pulls-project");
         // nothing in this chat's tree: the way to the rest
         pp->setProperty("scope", "chat");
         h.backend.m_threadId = "th_lone";
@@ -1668,7 +1676,8 @@ private slots:
         chat("m0", "", "Demo", "running", 0, false);
         chat("h1", "m0", "Fix login", "running", 0, false);
         chat("h2", "m0", "Add audit log", "idle", 1, false);
-        chat("h3", "m0", "Retry uploads", "done", 2, true); // archived, then given more work
+        chat("h3", "m0", "Retry uploads", "idle", 2, true); // archived, then given more work
+        chat("h5", "m0", "Reporting", "done", 1, false); // reported, and given messages mid-turn: not queued
         chat("h4", "m0", "Old work", "done", 0, true);
         b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
         b.m_projectId = "pj";
@@ -1682,6 +1691,12 @@ private slots:
         }
         QCOMPARE(state.value("h2"), QString("queued"));
         QCOMPARE(state.value("h3"), QString("queued")); // listed, not left in the archive
+        QCOMPARE(state.value("h5"), QString("done"));
+        b.handleEvent({{"type", "interjected"}, {"thread_id", "h2"}, {"payload", QVariantMap{{"mail_ids", QVariantList{1}}}}});
+        b.rebuildTree();
+        for (const auto &v : b.m_threadModel.rows())
+            if (v.toMap().value("threadId") == "h2" && v.toMap().value("rowType") == "agent")
+                QCOMPARE(v.toMap().value("agentState").toString(), QString("idle")); // took its message mid-turn
         QVERIFY(!state.contains("h4"));
         QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
         QTRY_VERIFY(h.texts().contains("Retry uploads"));

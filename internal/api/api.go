@@ -292,7 +292,13 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
-		prs, err := a.e.PullRequests(r.PathValue("id"), r.URL.Query().Get("chat"))
+		var prs []store.PullRequest
+		var err error
+		if r.URL.Query().Get("refresh") == "1" && r.URL.Query().Get("chat") == "" {
+			prs, err = a.e.RefreshPulls(r.Context(), r.PathValue("id"))
+		} else {
+			prs, err = a.e.PullRequests(r.PathValue("id"), r.URL.Query().Get("chat"))
+		}
 		if err != nil {
 			return err
 		}
