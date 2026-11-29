@@ -917,6 +917,150 @@ private slots:
         }
     }
 
+    // Project settings is one form across its sections: an edit made in one survives a visit to
+    // another and reaches body(); the section with it is marked and the form is dirty; a bad
+    // variables line brings Environment up with the error; a new project has no Automations
+    // or Danger zone, and opens on General.
+    void projectDialogSections() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(1100, 800);
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_models = {QVariantMap{{"id", "pv/a"}, {"name", "a"}, {"caps", QVariantMap{}}}};
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {{"id", "pj"}, {"name", "demo"}, {"network", "open"}, {"env", QVariantMap{{"A", "1"}}},
+                               {"repos", QVariantList{QVariantMap{{"name", "app"}, {"url", "https://example.com/app.git"}}}}};
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1100; height: 800; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        auto body = [&] { QVariant b; QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, b)); return b.toMap(); };
+        auto shown = [&] {
+            QStringList keys;
+            for (const QVariant &s : pd->property("sections").toList())
+                if (s.toMap().contains("key") && s.toMap().value("visible", true).toBool())
+                    keys << s.toMap().value("key").toString();
+            return keys;
+        };
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QCOMPARE(pd->property("section").toString(), QString("general"));
+        QVERIFY(!pd->property("dirty").toBool());
+        QVERIFY(shown().contains("danger") && shown().contains("automations"));
+        const QVariantMap before = body();
+        QCOMPARE(before.value("name").toString(), QString("demo"));
+        QCOMPARE(before.value("repos").toList().size(), 1);
+        QCOMPARE(before.value("env").toMap().value("A").toString(), QString("1"));
+        // an edit on Permissions, then another section: it stays, and only Permissions is marked
+        pd->setProperty("section", "permissions");
+        pd->setProperty("permission", "ask");
+        pd->setProperty("section", "models");
+        QTest::qWait(50);
+        QCOMPARE(body().value("permission").toString(), QString("ask"));
+        QVERIFY(pd->property("dirty").toBool());
+        QVariantMap marks = pd->property("marks").toMap();
+        QVERIFY(marks.value("permissions").toBool());
+        QVERIFY(!marks.value("general").toBool() && !marks.value("network").toBool());
+        QVERIFY(h.texts().contains("Unsaved changes"));
+        // a variables line that isn't KEY=VALUE: Save shows why, on Environment
+        QObject *env = nullptr;
+        for (QObject *o : pd->findChildren<QObject *>())
+            if (o->property("placeholder").toString() == "NAME=value")
+                env = o;
+        QVERIFY(env);
+        env->setProperty("text", "A=1\nnot a pair");
+        QTest::qWait(20);
+        QVERIFY(pd->property("marks").toMap().value("environment").toBool());
+        QMetaObject::invokeMethod(pd, "save");
+        QCOMPARE(pd->property("section").toString(), QString("environment"));
+        QVERIFY(pd->property("err").toString().contains("not a pair"));
+        QVERIFY(!pd->property("saving").toBool()); // (nothing was sent)
+        QMetaObject::invokeMethod(pd, "close");
+        // a new project: the form is empty, on General, without what needs a project
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, false));
+        QTest::qWait(50);
+        QCOMPARE(pd->property("section").toString(), QString("general"));
+        QVERIFY(!shown().contains("danger") && !shown().contains("automations"));
+        QVERIFY(shown().contains("environment") && shown().contains("network"));
+        QCOMPARE(body().value("name").toString(), QString());
+        QCOMPARE(body().value("repos").toList().size(), 0);
+        QVERIFY(!pd->property("dirty").toBool()); // (a new project has nothing to lose)
+        QMetaObject::invokeMethod(pd, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused"))
+                bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Opt-in pictures of Project settings in states a live server rarely shows (SB_SHOTS: the
+    // folder, with SB_STATE_SHOTS set): a failed build with its log, secrets, a repository the
+    // policy refuses, an allowlist with presets, labels no machine has, automations, unsaved
+    // changes and an error. Nothing is sent.
+    void projectStateShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty() || qEnvironmentVariableIsEmpty("SB_STATE_SHOTS"))
+            QSKIP("set SB_SHOTS and SB_STATE_SHOTS");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(qEnvironmentVariableIntValue("SB_SHOT_W") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_W") : 1280,
+                     qEnvironmentVariableIntValue("SB_SHOT_H") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_H") : 860);
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_models = {QVariantMap{{"id", "pv_1/claude-opus-5-5"}, {"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"tools", true}}}},
+                              QVariantMap{{"id", "pv_1/claude-haiku-5"}, {"name", "claude-haiku-5"}, {"caps", QVariantMap{{"tools", true}}}}};
+        h.backend.m_connections = {QVariantMap{{"id", "cn_1"}, {"kind", "gitlab"}, {"ready", true}}, QVariantMap{{"id", "cn_2"}, {"kind", "github"}, {"ready", true}}};
+        h.backend.m_machines = {
+            QVariantMap{{"id", "local"}, {"name", "This machine"}, {"online", true}, {"state", "active"}, {"labels", QVariantList{}}, {"info", QVariantMap{{"cpus", 16}, {"memory_mb", 65536}}}},
+            QVariantMap{{"id", "m_2"}, {"name", "gpu-box"}, {"online", true}, {"state", "active"}, {"labels", QVariantList{"gpu", "linux"}}, {"info", QVariantMap{{"hostname", "gpu-box"}, {"cpus", 32}, {"memory_mb", 131072}}}},
+        };
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        h.backend.m_automations = {
+            QVariantMap{{"id", "au_1"}, {"project_id", "pj"}, {"name", "Nightly dependency update"}, {"enabled", true}, {"cron", "0 3 * * *"}, {"tz", "Europe/Berlin"}, {"next", QVariantList{now + 9 * 3600 * 1000}}},
+            QVariantMap{{"id", "au_2"}, {"project_id", "pj"}, {"name", "Weekly report"}, {"enabled", false}, {"cron", "0 9 * * 1"}, {"tz", "Europe/Berlin"}},
+        };
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "QualiBooth"}, {"network", "restricted"}, {"allow", QVariantList{"@npm", "@github", "api.example.com"}},
+            {"machine_labels", QVariantList{"gpu", "arm64"}}, {"build_status", "failed"}, {"image", "switchboard/p-pj:5c1e0a"}, {"permission", "ask"},
+            {"bootstrap", "apt-get update\napt-get install -y nodejs npm\nnpm install -g pnpm@9.12.0\n"},
+            {"env", QVariantMap{{"NODE_ENV", "development"}, {"TZ", "Europe/Berlin"}}},
+            {"repos", QVariantList{QVariantMap{{"name", "portal"}, {"url", "https://gitlab.com/qualibooth/portal.git"}, {"conn", "cn_1"}},
+                                   QVariantMap{{"name", "infra"}, {"url", "ssh://git.local/infra.git"}, {"conn", ""}}}},
+            {"secrets", QVariantList{QVariantMap{{"name", "NPM_TOKEN"}, {"scope", "build"}}, QVariantMap{{"name", "SENTRY_DSN"}, {"scope", "chat"}}}},
+            {"repo_problems", QVariantMap{{"infra", "This repository is outside the allowed folders / hosts: add it in Settings or change it"}}},
+        };
+        h.backend.m_buildLog = "building image switchboard/p-pj:5c1e0a\n#5 [3/4] RUN --mount=type=secret,id=NPM_TOKEN sh /bootstrap.sh\n#5 0.412 + apt-get install -y nodejs npm\n"
+                               "#5 2.118 E: Unable to locate package nodejs\n#5 ERROR: process \"/bin/sh -c sh /bootstrap.sh\" did not complete successfully: exit code: 100\n";
+        QVERIFY(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                       " Material.background: Ui.raised; Material.foreground: Ui.strong; ProjectDialog { objectName: \"pd\" } }"));
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("presetHosts", QVariantMap{{"@npm", QVariantList{"registry.npmjs.org"}}, {"@pypi", QVariantList{"pypi.org"}}, {"@github", QVariantList{"github.com"}},
+                                                    {"@go", QVariantList{"proxy.golang.org"}}, {"@docker", QVariantList{"registry-1.docker.io"}}, {"@debian", QVariantList{"deb.debian.org"}}});
+        for (const char *key : {"general", "image", "environment", "permissions", "network", "machines", "automations"}) {
+            pd->setProperty("section", QString(key));
+            h.shot(QString("pstate-%1").arg(key));
+        }
+        // unsaved changes in two sections, and an error from the server
+        pd->setProperty("network", "open");
+        pd->setProperty("permission", "auto");
+        pd->setProperty("err", "Connection refused");
+        pd->setProperty("section", "network");
+        h.shot("pstate-dirty");
+        pd->setProperty("err", "");
+        pd->setProperty("section", "danger");
+        h.shot("pstate-danger");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused"))
+                bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // In the default view the agents' back-and-forth is counted in the run, not shown as cards
     // (a helper's task stays: what it was asked); the debug view shows every message.
     void agentMessagesFoldInTidyView() {
@@ -3072,6 +3216,88 @@ Rectangle {
                 parts->setProperty("part", QString("git"));
             }
         }
+    }
+
+    // Opt-in pictures of Project settings, every section of a real project and the new-project
+    // form: SB_SETTINGS_SERVER is the server (only read from: GET /projects, GET /projects/{id}),
+    // SB_SHOTS the folder, SB_SHOT_PROJECT the project's name or id (the first one otherwise).
+    // Nothing is saved, built or deleted: the dialog is only opened and shown.
+    void projectShots() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
+        if (server.isEmpty() || dir.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME")); // (a folder with theme/colors.toml: another theme)
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Schedule schedule;
+        HostSetup hostSetup;
+        Backend backend(server);
+        backend.refresh(); // (GETs only: projects, models, machines, connections, tools, automations)
+        QTest::qWait(2500);
+        const QString want = qEnvironmentVariable("SB_SHOT_PROJECT");
+        QString pid;
+        for (const QVariant &p : std::as_const(backend.m_projects)) {
+            const QVariantMap m = p.toMap();
+            if (pid.isEmpty() && (want.isEmpty() || m.value("id") == want || m.value("name") == want))
+                pid = m.value("id").toString();
+        }
+        QVERIFY2(!pid.isEmpty(), "no such project on the server");
+        // the project as the app holds it once open (selectProject would also ask for its main chat)
+        backend.m_projectId = pid;
+        backend.loadProject(); // GET /projects/{id}: the project, its secrets and repository problems
+        QTest::qWait(1500);
+        QQuickView view;
+        backend.setEngine(view.engine()); // (request() answers reach QML only through it)
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+            view.rootContext()->setContextProperty(name, obj);
+        QQmlComponent c(view.engine());
+        const QByteArray w = qEnvironmentVariable("SB_SHOT_W", "1280").toUtf8(), h = qEnvironmentVariable("SB_SHOT_H", "860").toUtf8();
+        c.setData("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { width: " + w + "; height: " + h + "; color: Ui.bg;"
+                  " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
+                  " Material.foreground: Ui.strong; Material.roundedScale: theme.radius;"
+                  " ProjectDialog { objectName: \"pd\" } }",
+                  QUrl("qrc:/projectharness.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl("qrc:/projectharness.qml"), nullptr, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *pd = root->findChild<QObject *>("pd");
+        QVERIFY(pd);
+        const int wait = qEnvironmentVariableIntValue("SB_SHOT_WAIT") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_WAIT") : 1200;
+        // every section the dialog lists (its `sections`, each with a key), else the one scroll
+        auto shoot = [&](const QString &prefix) {
+            QTest::qWait(wait);
+            QStringList keys;
+            for (const QVariant &s : pd->property("sections").toList())
+                if (s.toMap().value("visible", true).toBool() && s.toMap().contains("key"))
+                    keys << s.toMap().value("key").toString();
+            if (keys.isEmpty()) {
+                view.grabWindow().save(dir + "/" + prefix + ".png");
+                QMetaObject::invokeMethod(pd, "scrollToEnd");
+                QTest::qWait(400);
+                view.grabWindow().save(dir + "/" + prefix + "-end.png");
+                return;
+            }
+            for (int i = 0; i < keys.size(); ++i) {
+                pd->setProperty("section", keys[i]);
+                QTest::qWait(500);
+                view.grabWindow().save(dir + QString("/%1-%2-%3.png").arg(prefix).arg(i).arg(keys[i]));
+            }
+        };
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        shoot("project");
+        QMetaObject::invokeMethod(pd, "close");
+        QTest::qWait(300);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, false));
+        shoot("new");
+        QMetaObject::invokeMethod(pd, "close");
     }
 
     // A chat opened before shows at once from its copy, which the live stream kept current;
