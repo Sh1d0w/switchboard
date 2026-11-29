@@ -78,8 +78,9 @@ var kinds = map[string]providerKind{
 // query parameters for paging and streaming. Everything else (credentials of any kind,
 // method overrides, organisation or project selectors) is dropped.
 var (
-	forwardHeaders = []string{"Content-Type", "Accept", "User-Agent", "Anthropic-Version", "Openai-Beta"}
-	forwardQuery   = []string{"alt", "beta", "pageSize", "pageToken", "limit", "after_id", "before_id"}
+	forwardHeaders = []string{"Content-Type", "Accept", "User-Agent", "Anthropic-Version", "Openai-Beta",
+		"X-Session-Affinity", "X-Session-Id"} // (OpenCode's session hints: a server with several prompt caches keeps a chat on one)
+	forwardQuery = []string{"alt", "beta", "pageSize", "pageToken", "limit", "after_id", "before_id"}
 )
 
 // forwardableHeaders builds the headers sent upstream. Anthropic beta features (some run

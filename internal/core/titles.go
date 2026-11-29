@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"log"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -65,8 +67,8 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			return
 		}
 		pv, err := e.st.Provider(m.ProviderID)
-		if err != nil {
-			return
+		if err != nil || selfHosted(pv) {
+			return // (the request would evict a chat's cached prompt on the same GPU; the fallback title stays)
 		}
 		ans, used, err := complete(ctx, pv, m.Name,
 			"You write short titles for tasks. Reply with only the title: 3 to 6 words, sentence case, no quotes, no final full stop.",
@@ -114,4 +116,24 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	t.Archived, t.Disk, t.DoneBy = archived, "", ""
 	e.Emit(t.ProjectID, t.ID, "thread", t, false)
 	return nil
+}
+
+// selfHosted: a model server on this computer, the LAN or the tailnet (one GPU that every
+// chat shares, with a small prompt cache), as opposed to a vendor's or a hosted API.
+func selfHosted(pv *store.Provider) bool {
+	if pv.Kind != "openai-compatible" {
+		return false
+	}
+	u, err := url.Parse(pv.BaseURL)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "localhost" || strings.HasSuffix(h, ".ts.net") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || !strings.Contains(h, ".") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) // (tailnet 100.64/10)
+	}
+	return false
 }

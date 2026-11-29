@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS usage(
   id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, thread_id TEXT NOT NULL, model_id TEXT NOT NULL,
   input INTEGER NOT NULL, output INTEGER NOT NULL, cached INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS usage_ts ON usage(ts);
+CREATE INDEX IF NOT EXISTS usage_thread ON usage(thread_id);
 CREATE TABLE IF NOT EXISTS schedules(
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, cron TEXT NOT NULL,
   task TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, last_run INTEGER NOT NULL DEFAULT 0,
@@ -897,6 +898,37 @@ func (s *Store) AddUsage(u Usage) error {
 	return err
 }
 
+// RequestUsage is one model request's usage (a chat's, as the gateway metered it).
+type RequestUsage struct {
+	TS         int64   `json:"ts"`
+	ModelID    string  `json:"model_id"`
+	Input      int64   `json:"input"`
+	Output     int64   `json:"output"`
+	Cached     int64   `json:"cached"`
+	CacheWrite int64   `json:"cache_write"`
+	Cost       float64 `json:"cost"`
+}
+
+// ThreadUsage is a chat's requests, oldest first (the newest limit of them).
+func (s *Store) ThreadUsage(threadID string, limit int) ([]RequestUsage, error) {
+	rows, err := s.db.Query(`SELECT ts, model_id, input, output, cached, cache_write, cost FROM
+		(SELECT rowid, ts, model_id, input, output, cached, cache_write, cost FROM usage WHERE thread_id=? ORDER BY rowid DESC LIMIT ?)
+		ORDER BY rowid`, threadID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RequestUsage{}
+	for rows.Next() {
+		var u RequestUsage
+		if err := rows.Scan(&u.TS, &u.ModelID, &u.Input, &u.Output, &u.Cached, &u.CacheWrite, &u.Cost); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
 // UsageSince sums usage per project and model since a time (unix ms).
 func (s *Store) UsageSince(since int64) ([]Usage, error) {
 	rows, err := s.db.Query(`SELECT project_id, model_id, SUM(input), SUM(output), SUM(cached), SUM(cache_write), SUM(cost), COUNT(*)
@@ -1248,6 +1280,17 @@ func (s *Store) SetTitleIf(id, old, title string) (bool, error) {
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// NoteMail is mail that doesn't start a turn by itself (news nothing needs doing about): it
+// goes with the next turn's messages, or a tool result in the middle of one.
+const NoteMail = "note"
+
+// StartingMail counts a chat's waiting mail that starts a turn (all but notes).
+func (s *Store) StartingMail(threadID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind!=?`, threadID, NoteMail).Scan(&n)
+	return n, err
 }
 
 func (s *Store) PendingMail(threadID string) (int, error) {

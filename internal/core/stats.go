@@ -81,6 +81,9 @@ func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm ti
 		return
 	}
 	limit, known := m.Caps.ContextLimit()
+	if m.ID == t.ModelID {
+		limit = workingContext(t, limit) // (the coordinator's window is capped: agentcfg.go)
+	}
 	e.statsMu.Lock()
 	prev := e.stats[t.ID]
 	s := ChatStats{Model: m.ID, Context: u.input + u.cached + u.cacheWrite + u.output, Limit: limit, Known: known, Output: u.output, Compact: prev.Compact}

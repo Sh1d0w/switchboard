@@ -34,7 +34,7 @@ func obj(props map[string]any, required ...string) map[string]any {
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
 var allTools = []ToolDef{
-	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the helper's id. Afterwards call wait_for_messages to receive its report.",
+	{"spawn_agent", "Start a helper agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
 		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give helpers\" (e.g. 'Opus 5.5'); leave out to give the helper your own model")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, a helper, or a sibling). It reaches a busy agent after its current step, so you can steer helpers mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
@@ -180,12 +180,16 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", err
 		}
 		out := fmt.Sprintf("Started helper %s (%s) on its own branch %s, running %s. Call wait_for_messages to receive its report.", child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID))
+		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
+			out = fmt.Sprintf("Started agent %s (%s) on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
+				child.ID, child.Role, "sb/"+child.ID, e.modelName(child.ModelID))
+		}
 		if t.Kind == "orchestrator" && rt != nil {
 			rt.mu.Lock()
 			spoke := rt.spoke
 			rt.mu.Unlock()
 			if !spoke { // the user sees nothing of this otherwise: helpers' messages are folded away
-				out += " Before you wait: tell the user in a sentence or two what you understood and what you've set in motion " +
+				out += " First tell the user in a sentence or two what you understood and what you've set in motion " +
 					"(which helper, doing what) and what comes next."
 			}
 		}
@@ -599,6 +603,9 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 		s = append(s, fmt.Sprintf("%s (%s): %s", k.ID, k.Role, k.Status))
 	}
 	if busy {
+		if leanChat(t) { // (a coordinator is woken by its agents' messages: no need to sit waiting)
+			return "No new messages yet. Agents: " + strings.Join(s, "; ") + ". End your turn: their reports and questions start a new turn for you."
+		}
 		return "No new messages yet. Helpers: " + strings.Join(s, "; ") + ". Call wait_for_messages again to keep waiting."
 	}
 	next := "Answer the user now (team_status shows what each helper last said) and end your turn."
@@ -737,6 +744,13 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	payload := map[string]string{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
 	e.Emit(from.ProjectID, from.ID, "agent_message", payload, false)
 	e.Emit(to.ProjectID, to.ID, "agent_message", payload, false)
+	if to.ID == from.ParentID { // (it kept its coordinator in the loop this turn: endedSilently)
+		if rt := e.liveRuntime(from.ID); rt != nil {
+			rt.mu.Lock()
+			rt.toldParent = true
+			rt.mu.Unlock()
+		}
+	}
 	var grant store.Grant
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
@@ -828,8 +842,12 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool
 		_ = e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "system", Body: text})
 		e.wake(t.ID)
 		if lead, err := e.st.Thread(t.ParentID); err == nil && leanChat(lead) { // it reports to the user: a summary
-			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "system",
-				Body: fmt.Sprintf("[Helper %s: its %s for %s was %s]", t.ID, action, a["repo"], outcome)})
+			kind := "system"
+			if outcome == "approved by the user and done" { // (nothing to act on: it goes with its next turn)
+				kind = store.NoteMail
+			}
+			_ = e.st.PutMail(&store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: kind,
+				Body: fmt.Sprintf("[Agent %s: its %s for %s was %s]", t.ID, action, a["repo"], outcome)})
 			e.wake(lead.ID)
 		}
 	}

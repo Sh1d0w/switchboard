@@ -33,6 +33,39 @@ func (e *Engine) cfgDir(threadID string) string { return filepath.Join(e.threadD
 // outputLimit is the room kept for a reply: a quarter of the context, at most 32k tokens.
 func outputLimit(context int) int { return min(32768, context/4) }
 
+// Working context: agents use their model's whole window and compact at compactAt of it.
+// The coordinator's conversation is long-lived and it only plans and delegates, so its
+// window is capped: every request carries the whole conversation (and, on a self-hosted
+// model whose prompt cache another chat evicted, it's recomputed in full).
+const (
+	coordinatorContext = 64_000
+	coordinatorOutput  = 8_192
+	compactAt          = 85 // percent of the working context
+)
+
+func workingContext(t *store.Thread, window int) int {
+	if leanChat(t) {
+		return min(window, coordinatorContext)
+	}
+	return window
+}
+
+// compactReserve is what OpenCode keeps free of the working context: compaction starts at
+// compactAt of it, or earlier when a reply's room (output) needs more (a small window).
+func compactReserve(context, output int) int {
+	return max(context*(100-compactAt)/100, output)
+}
+
+// chatPermissions: OpenCode's tools as the chat may use them. The coordinator has no checkout
+// and delegates all work, so it neither runs commands nor edits files (when it did, their
+// output filled its context for good).
+func chatPermissions(t *store.Thread, perm string) map[string]string {
+	if leanChat(t) {
+		return map[string]string{"edit": "deny", "bash": "deny", "webfetch": "allow", "skill": "deny"}
+	}
+	return map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny"}
+}
+
 // writeAgentConfig writes a chat's agent config into its cfg dir on this machine.
 func (e *Engine) writeAgentConfig(p *store.Project, t *store.Thread) error {
 	files, err := e.agentFiles(p, t)
@@ -79,6 +112,7 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 	}
 	models, _ := e.st.Models()
 	ocModels := map[string]any{}
+	chatContext, chatOutput := 0, 0 // the chat model's working context and reply room (compaction is set from them)
 	for _, x := range models {
 		if x.ProviderID != m.ProviderID {
 			continue
@@ -96,7 +130,18 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// Always a limit: OpenCode compacts the conversation only when it knows one (it
 		// starts when context + the reply's room would pass it).
 		ctx, _ := x.Caps.ContextLimit()
-		entry["limit"] = map[string]int{"context": ctx, "output": outputLimit(ctx)}
+		limit := map[string]int{"context": ctx, "output": outputLimit(ctx)}
+		if x.Name == m.Name { // the chat's model: compaction at compactAt of its working context
+			ctx = workingContext(t, ctx)
+			out := outputLimit(ctx)
+			if leanChat(t) {
+				out = min(out, coordinatorOutput) // (its replies are short: more room for the conversation)
+			}
+			// (with an input limit, OpenCode compacts at input - compaction.reserved)
+			limit = map[string]int{"context": ctx, "input": ctx, "output": out}
+			chatContext, chatOutput = ctx, out
+		}
+		entry["limit"] = limit
 		ocModels[x.Name] = entry
 	}
 	pv, err := e.st.Provider(m.ProviderID)
@@ -129,13 +174,17 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		"share":              "disabled",
 		// skill: OpenCode's own skills come from files an agent can write (the workspace, its
 		// home); Switchboard's skill tool serves the project's instead
-		"permission": map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny"},
-		// summarise the conversation as it fills the context; old tool output is pruned first
-		"compaction": map[string]bool{"auto": true, "prune": true},
+		"permission": chatPermissions(t, perm),
+		// summarise the conversation as it fills the context (at compactAt of it); old tool output
+		// is pruned first
+		"compaction": map[string]any{"auto": true, "prune": true, "reserved": compactReserve(chatContext, chatOutput)},
 		// messages that arrive mid-turn are handed over after each tool call
 		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
 		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages
 		"experimental": map[string]any{"mcp_timeout": mcpRequestTimeout.Milliseconds()},
+		// no session titles from OpenCode: Switchboard names chats itself, and on a self-hosted
+		// model each one would be a request that evicts the chat's cached prompt
+		"agent": map[string]any{"title": map[string]bool{"disable": true}},
 	}
 	if perm == "ask" { // formatters and language servers run the repositories' programs unasked
 		cfg["formatter"], cfg["lsp"] = false, false
@@ -244,6 +293,9 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		}
 	}
 	out = strings.TrimRight(out, "\n") + e.advisorSection(t) + "\n" // (only when it has one)
+	// what changes as the project goes (skills, connected tools, memory, open todos) comes
+	// last: a change there leaves the rest of the prompt, and its cache, as it was
+	out = strings.TrimRight(out, "\n") + "\n\n" + strings.TrimSpace(r.Replace(prompt("context"))) + "\n"
 	if e.isTidy(t) {                                                // a memory tidy's role (memtidy.go)
 		out += "\n" + tidyInstructions()
 	}

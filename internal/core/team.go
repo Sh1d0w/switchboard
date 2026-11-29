@@ -156,3 +156,41 @@ func (e *Engine) reported(t *store.Thread) bool {
 	}
 	return false
 }
+
+// tellParent leaves Switchboard's note for the agent that started t, and wakes it.
+func (e *Engine) tellParent(t *store.Thread, body string) {
+	if t.ParentID == "" {
+		return
+	}
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: body}); err == nil {
+		e.wake(t.ParentID)
+	}
+}
+
+// endedSilently: an agent's turn ended without a word to the agent that started it and
+// before it reported (its model stopped, or it forgot). The coordinator doesn't wait in a
+// loop any more, so without this it would never hear of it and the user would be left
+// waiting. (A report, a question to it, or more mail on the way says the agent isn't stuck.)
+func (e *Engine) endedSilently(rt *threadRT, t *store.Thread) {
+	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || e.isTidy(t) || e.reported(t) {
+		return
+	}
+	rt.mu.Lock()
+	told := rt.toldParent
+	rt.mu.Unlock()
+	if told {
+		return
+	}
+	if n, _ := e.st.PendingMail(t.ID); n > 0 {
+		return
+	}
+	last := "(nothing)"
+	if evs, err := e.st.RecentEvents(t.ID, []string{"assistant_text"}, 1); err == nil && len(evs) > 0 {
+		var p struct{ Text string }
+		if json.Unmarshal(evs[len(evs)-1].Payload, &p) == nil && strings.TrimSpace(p.Text) != "" {
+			last = "«" + clip(strings.Join(strings.Fields(p.Text), " "), 400) + "»"
+		}
+	}
+	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you. Its last words: %s. "+
+		"Ask it what's left (switchboard_send_message), or check on it (switchboard_team_status), and tell the user if it's stuck.", e.agentLabel(t.ID), last))
+}
