@@ -84,7 +84,7 @@ Rectangle {
                         }
                         Text {
                             textFormat: Text.PlainText
-                            text: pane.isHelper ? Ui.roleName(pane.t.role) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
+                            text: pane.isHelper ? (pane.t.title || Ui.roleName(pane.t.role)) : pane.isMain ? (backend.project.name || "") : (pane.t.title || backend.project.name || "")
                             color: Ui.strong
                             font.pixelSize: Ui.fontLarge
                             font.weight: Font.DemiBold

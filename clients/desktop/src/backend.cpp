@@ -951,7 +951,7 @@ QString Backend::stateOf(const QVariantMap &t, int attention) const {
         return "needs";
     if (s == "running" || s == "starting")
         return "working";
-    if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped"))
+    if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped" || s == "done" || s.isEmpty()))
         return "queued";
     return s.isEmpty() ? "idle" : s;
 }
@@ -985,7 +985,7 @@ void Backend::rebuildTree() {
         QList<QVariantMap> active, others, archived;
         auto place = [&](QVariantMap c, int depth, bool underArchived, QList<QVariantMap> &into) {
             const QString st = stateOf(c, attention.value(c.value("id").toString()));
-            const bool busy = st == "working" || st == "needs";
+            const bool busy = st == "working" || st == "needs" || st == "queued"; // (a queued chat waits to run: listed, not archived)
             const bool inArchive = (underArchived || c.value("archived").toBool()) && !busy;
             c.insert("depth", depth);
             (inArchive ? archived : into).append(c);

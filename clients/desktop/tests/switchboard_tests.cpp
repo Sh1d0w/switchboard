@@ -1655,6 +1655,39 @@ private slots:
         QCOMPARE(label(), QString("Error"));
     }
 
+    // A chat that waits to run (messages queued, not yet taken) shows in the list as queued,
+    // even when it had finished or was archived: it's about to work again.
+    void queuedChatListed() {
+        QmlHarness h(300, 360);
+        Backend &b = h.backend;
+        auto chat = [&](const char *id, const char *parent, const char *title, const char *status, int pending, bool archived) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"role", "implementer"}, {"title", title}, {"status", status}, {"pending", pending},
+                                               {"archived", archived}, {"created", qint64(id[1])}, {"branch", ""}});
+        };
+        chat("m0", "", "Demo", "running", 0, false);
+        chat("h1", "m0", "Fix login", "running", 0, false);
+        chat("h2", "m0", "Add audit log", "idle", 1, false);
+        chat("h3", "m0", "Retry uploads", "done", 2, true); // archived, then given more work
+        chat("h4", "m0", "Old work", "done", 0, true);
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        b.m_projectId = "pj";
+        b.m_collapsed.remove("pj");
+        b.rebuildTree();
+        QHash<QString, QString> state;
+        for (const auto &v : b.m_threadModel.rows()) {
+            const QVariantMap r = v.toMap();
+            if (r.value("rowType") == "agent")
+                state.insert(r.value("threadId").toString(), r.value("agentState").toString());
+        }
+        QCOMPARE(state.value("h2"), QString("queued"));
+        QCOMPARE(state.value("h3"), QString("queued")); // listed, not left in the archive
+        QVERIFY(!state.contains("h4"));
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        QTRY_VERIFY(h.texts().contains("Retry uploads"));
+        h.shot("sidebar-queued");
+    }
+
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
     // helper and another top-level chat; the pane tells the main chat from the others.
     void sidebarAndChatPaneLoad() {
@@ -1717,17 +1750,24 @@ private slots:
                     QCOMPARE(pane->property("isLean").toBool(), QString(id) == "main");
                     QCOMPARE(pane->property("isHelper").toBool(), QString(id) == "h1");
                     // the header: a coordinator shows what it does, not a branch
-                    bool lean = false, attributed = false;
+                    bool lean = false, attributed = false, titled = false;
                     std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *item) { // (delegates are items, not QObject children)
                         const QString text = item->property("text").toString();
                         lean |= text == "plans and delegates · base sb/main";
                         attributed |= text == "Files from h1 title";
+                        titled |= text == QString(id) + " title"; // a helper's header: its own title, not its role
                         for (const QQuickItem *c : item->childItems())
                             walk(c);
                     };
                     walk(qobject_cast<const QQuickItem *>(pane));
                     QCOMPARE(lean, QString(id) == "main");
                     QVERIFY2(attributed, "the helper's files aren't attributed to it");
+                    if (QString(id) != "main")
+                        QVERIFY2(titled, qPrintable(QString("%1's header doesn't show its title").arg(id)));
+                    if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+                        QTest::qWait(300);
+                        view.grabWindow().save(dir + "/chatpane-" + id + ".png");
+                    }
                 }
                 QQuickItem *staged = nullptr; // the push's card offers its staged diff
                 QTRY_VERIFY((staged = itemsNamed(view.contentItem(), "cardStagedDiff").value(0)));
@@ -1790,6 +1830,77 @@ private slots:
                                                 : QStringList{"assistant:Before.", "reasoning", "compaction", "assistant:After."};
             QCOMPARE(kinds, want); // the summary itself is never an answer
         }
+    }
+
+    // A summary that doesn't match the gateway's capture still folds: one "Context compacted"
+    // row with stats, never the summary as an answer; the gateway's event then adds its stats.
+    void compactionFoldsLookalikeSummary() {
+        const QString summary = "## Objective\n- ship it\n\n## Important Details\n- a\n\n## Work State\n- b";
+        ChatModel m;
+        m.setTidy(false);
+        m.apply(ev(1, "assistant_text", {{"message_id", "msg_s"}, {"text", summary}}));
+        QCOMPARE(m.rowCount(), 1);
+        QCOMPARE(m.items()[0].kind, QString("compaction"));
+        QCOMPARE(m.items()[0].title, QString("Context compacted"));
+        m.apply(ev(2, "context_compacted", {{"from", 182000}, {"limit", 200000}, {"summary", "## Objective\n- ship it (captured differently)"}}));
+        QCOMPARE(m.rowCount(), 1); // the same row, now with the gateway's numbers
+        QVERIFY2(m.items()[0].text.contains("of") && m.items()[0].text.contains("tokens"), qPrintable(m.items()[0].text));
+        m.apply(ev(3, "assistant_text", {{"message_id", "msg_n"}, {"text", "## Objective\nnot a summary, one heading"}}));
+        QCOMPARE(m.items().last().kind, QString("assistant"));
+    }
+
+    // Pictures of it in the chat pane (SB_SHOTS).
+    void compactionRowShot() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coordinator"},
+                                                     {"title", "Demo"}, {"status", "idle"}, {"created", 1}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+        backend.m_projectId = "pj";
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Started the helpers."}}));
+        backend.m_chat.apply(ev(2, "assistant_text", {{"message_id", "msg_s"}, {"text", "## Objective\n- Fix the sidebar\n\n## Important Details\n- PR #8\n\n## Work State\n- waiting"}}));
+        backend.m_chat.apply(ev(3, "context_compacted", {{"from", 182340}, {"limit", 200000}, {"summary", "## Objective\n- Fix the sidebar"}}));
+        backend.m_chat.apply(ev(4, "assistant_text", {{"message_id", "msg_b"}, {"text", "Carrying on with the review."}}));
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.rootContext()->setContextProperty("preview", &preview);
+        view.rootContext()->setContextProperty("clipboard", &clipboard);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 420);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        QStringList texts;
+        QTRY_VERIFY([&] {
+            texts.clear();
+            std::function<void(const QQuickItem *)> walk = [&](const QQuickItem *i) {
+                if (i->isVisible())
+                    texts << i->property("text").toString();
+                for (const QQuickItem *c : i->childItems())
+                    walk(c);
+            };
+            walk(view.contentItem());
+            return texts.contains("Context compacted");
+        }());
+        QVERIFY(!texts.join("\n").contains("Important Details"));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/compaction-row.png");
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
     void compactionWithoutSummaryKeepsTheNextAnswer() {

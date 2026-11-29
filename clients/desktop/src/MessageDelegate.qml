@@ -911,19 +911,32 @@ Item {
             id: cc
             property bool open: false
             spacing: 6
-            Item {
+            Item { // one line: a rule, a pill with what happened and its stats, a rule
                 width: parent.width
-                implicitHeight: crow.implicitHeight + 4
-                Row {
-                    id: crow
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 8
-                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "fold-vertical"; size: 14; color: Ui.accent }
-                    Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: msg.title; color: Ui.muted; font.pixelSize: Ui.fontSmall; font.underline: ch.hovered }
-                    Icon { anchors.verticalCenter: parent.verticalCenter; visible: !!msg.detail; name: "chevron-right"; size: 14; color: Ui.muted; rotation: cc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+                implicitHeight: pill.height + 4
+                Rectangle { anchors.verticalCenter: parent.verticalCenter; x: 0; width: Math.max(0, pill.x - 12); height: 1; color: Ui.line }
+                Rectangle { anchors.verticalCenter: parent.verticalCenter; x: pill.x + pill.width + 12; width: Math.max(0, parent.width - x); height: 1; color: Ui.line }
+                Rectangle {
+                    id: pill
+                    anchors.centerIn: parent
+                    width: crow.implicitWidth + 24
+                    height: crow.implicitHeight + 10
+                    radius: height / 2
+                    color: ch.hovered && msg.detail ? Ui.surface : "transparent"
+                    border.color: Ui.line
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    Row {
+                        id: crow
+                        anchors.centerIn: parent
+                        spacing: 7
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "fold-vertical"; size: 13; color: Ui.accent }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: msg.title; color: Ui.text; font.pixelSize: Ui.fontSmall; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; visible: !!msg.text; text: "· " + msg.text; color: Ui.muted; font.pixelSize: Ui.fontSmall }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; visible: !!msg.detail; name: "chevron-right"; size: 13; color: Ui.muted; rotation: cc.open ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+                    }
+                    HoverHandler { id: ch; cursorShape: msg.detail ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler { onTapped: cc.open = !cc.open }
                 }
-                HoverHandler { id: ch; cursorShape: msg.detail ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler { onTapped: cc.open = !cc.open }
             }
             Rectangle {
                 visible: cc.open && !!msg.detail
