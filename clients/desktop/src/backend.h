@@ -48,6 +48,10 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList inbox READ inbox NOTIFY inboxChanged)
     Q_PROPERTY(QVariantList artifacts READ artifacts NOTIFY artifactsChanged)
     Q_PROPERTY(QVariantMap artifact READ artifact NOTIFY artifactChanged)
+    // The open project's pull and merge requests, newest first (GET /projects/{id}/pulls),
+    // reloaded on `pulls` and `pr_status` events; openPulls counts those still open.
+    Q_PROPERTY(QVariantList pulls READ pulls NOTIFY pullsChanged)
+    Q_PROPERTY(int openPulls READ openPulls NOTIFY pullsChanged)
     // Every project's automations (GET /automations), kept live from `automation` events,
     // and the server's own time zone (what an automation without one runs in).
     Q_PROPERTY(QVariantList automations READ automations NOTIFY automationsChanged)
@@ -88,6 +92,9 @@ public:
     QVariantList inbox() const { return m_inbox; }
     QVariantList artifacts() const { return m_artifacts; }
     QVariantMap artifact() const { return m_artifact; }
+    QVariantList pulls() const { return m_pulls; }
+    int openPulls() const;
+    Q_INVOKABLE void loadPulls();
     QVariantList automations() const { return m_automations; }
     QString serverTz() const { return m_serverTz; }
     QString buildLog() const { return m_buildLog; }
@@ -232,6 +239,10 @@ public:
     Q_INVOKABLE QString machineName(const QString &machineId) const;
     // "Chat title, project name" for lists that span projects
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
+    // a chat's own title (its role when untitled; "" when unknown), for lists within a project
+    Q_INVOKABLE QString chatTitle(const QString &threadId) const;
+    // the top-level chat a chat belongs to (itself when it has no known parent)
+    Q_INVOKABLE QString rootChat(const QString &threadId) const;
     // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
     Q_INVOKABLE QString mainChat(const QString &projectId) const { return mainOf(projectId); }
     // A chat's live progress: {state, title, done, total, current, stage, subject}.
@@ -294,6 +305,7 @@ signals:
     void machinesChanged();
     void inboxChanged();
     void artifactsChanged();
+    void pullsChanged();
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
@@ -382,6 +394,9 @@ private:
     bool m_machinesLoading = false, m_machinesAgain = false;
     QVariantMap m_stats;
     QVariantMap m_artifact;
+    QVariantList m_pulls;
+    bool m_pullsLoading = false, m_pullsAgain = false;
+    QTimer m_pullsTimer;
     QVariantList m_automations;
     QString m_serverTz;
     QVariantList m_connections;

@@ -67,6 +67,9 @@
         <file>git-compare.svg</file>
         <file>git-merge.svg</file>
         <file>git-pull-request.svg</file>
+        <file>git-pull-request-draft.svg</file>
+        <file>git-pull-request-closed.svg</file>
+        <file>circle-dashed.svg</file>
         <file>globe.svg</file>
         <file>grip-vertical.svg</file>
         <file>hard-drive.svg</file>

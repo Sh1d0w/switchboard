@@ -8,6 +8,7 @@ Rectangle {
     property alias text: label.text
     property color tint: Ui.muted
     property bool filled: false
+    property color ink: filled ? Qt.lighter(tint, 1.15) : tint // the text's and icon's colour
     property bool clickable: false
     property string tip: ""
     signal clicked()
@@ -34,7 +35,7 @@ Rectangle {
             textFormat: Text.PlainText
             id: label
             anchors.verticalCenter: parent.verticalCenter
-            color: chip.filled ? Qt.lighter(chip.tint, 1.15) : chip.tint
+            color: chip.ink
             font.pixelSize: Ui.fontSmall
         }
     }
