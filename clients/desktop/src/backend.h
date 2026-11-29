@@ -164,7 +164,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void loadConnections();
     // Opens the browser to create and install the Switchboard GitHub App.
-    Q_INVOKABLE void connectGitHub();
+    Q_INVOKABLE void connectGitHub(const QString &name = QString());
     // Connects an OpenRouter account in the browser (OAuth with PKCE): a one-shot loopback
     // listener catches the browser's return and the server exchanges the code for a key.
     // providerId reconnects that provider (a new key); empty adds one named name.

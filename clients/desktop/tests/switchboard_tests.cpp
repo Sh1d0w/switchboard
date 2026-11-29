@@ -3830,6 +3830,76 @@ Rectangle {
         }
     }
 
+    // Opt-in: several GitHub accounts in Settings → Git and in the repository picker, against a
+    // mock server (SB_SETTINGS_SERVER) that lists them and accepts PATCH/POST; pictures to SB_SHOTS.
+    void gitAccountsShots() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
+        if (server.isEmpty() || dir.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER and SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(server);
+        backend.m_projectId = "-";
+        backend.loadConnections();
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.connections().isEmpty(), 5000);
+        QQuickView view;
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nRectangle { width: 820; height: 1100; color: Ui.bg;"
+                  " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                  " Flickable { anchors.fill: parent; anchors.margins: 24; contentHeight: g.implicitHeight; GitConnections { id: g; objectName: \"git\"; width: parent.width } }"
+                  " RepoPicker { objectName: \"picker\"; anchors.centerIn: parent; width: 560; height: 520 } }",
+                  QUrl("qrc:/gitaccountsharness.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl("qrc:/gitaccountsharness.qml"), nullptr, root);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *git = root->findChild<QObject *>("git");
+        QVERIFY(git);
+        auto shot = [&](const QString &n) { QTest::qWait(600); view.grabWindow().save(dir + "/git-" + n + ".png"); };
+        auto eval = [&](const QString &js) { QQmlExpression e(qmlContext(git->findChildren<QObject *>(Qt::FindDirectChildrenOnly).first()), git, js); const QVariant v = e.evaluate(); if (e.hasError()) qWarning() << e.error().toString(); return v; };
+        shot("list"); // every account, PAT near expiry and expired
+        QCOMPARE(eval("git.githubs.length").toInt(), 4);
+        QCOMPARE(eval("Ui.connLabel(git.githubs[1])").toString(), QString("Work · acme-dev"));
+        QCOMPARE(eval("Ui.connLabel({kind:'github', name:'', account:'x'})").toString(), QString("GitHub · x"));
+        QCOMPARE(eval("Ui.tokenExpiry(git.githubs[2]).state").toString(), QString("soon"));
+        QCOMPARE(eval("Ui.tokenExpiry(git.githubs[3]).state").toString(), QString("expired"));
+        QVERIFY(!eval("git.nameProblem(' work ', '')").toString().isEmpty()); // taken (case, spaces aside)
+        QVERIFY(eval("git.nameProblem('Work', 'c2')").toString().isEmpty()); // itself
+        // rename in place
+        git->setProperty("renaming", "c1");
+        shot("rename");
+        eval("git.rename(git.githubs[0], 'Home')"); // (the field's Save does this)
+        QTRY_COMPARE_WITH_TIMEOUT(eval("git.githubs[0].name").toString(), QString("Home"), 5000);
+        QCOMPARE(eval("git.renaming").toString(), QString());
+        // add: name + App
+        git->setProperty("ghAdding", true);
+        eval("ghName.text = 'Client X'");
+        shot("add-app");
+        git->setProperty("ghAuth", "pat");
+        git->setProperty("ghStep", 3);
+        shot("add-pat");
+        eval("ghToken.text = 'github_pat_secret'; git.connectGitHubToken()");
+        QTRY_COMPARE_WITH_TIMEOUT(eval("git.githubs.length").toInt(), 5, 5000);
+        QCOMPARE(eval("git.githubs[4].name").toString(), QString("Client X"));
+        shot("added");
+        // picker: one chip per ready account, named; the filter keys on the id (survives a rename)
+        git->setProperty("visible", false);
+        QObject *picker = root->findChild<QObject *>("picker");
+        QMetaObject::invokeMethod(picker, "open");
+        QTest::qWait(400);
+        picker->setProperty("source", "c2");
+        QMetaObject::invokeMethod(picker, "load");
+        QTRY_COMPARE_WITH_TIMEOUT(picker->property("repos").toList().size(), 3, 5000);
+        shot("picker");
+    }
+
     // Opt-in pictures of Project settings, every section of a real project and the new-project
     // form: SB_SETTINGS_SERVER is the server (only read from: GET /projects, GET /projects/{id}),
     // SB_SHOTS the folder, SB_SHOT_PROJECT the project's name or id (the first one otherwise).

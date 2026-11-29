@@ -426,7 +426,7 @@ Popup {
                                         status: repo.problem !== "" ? Ui.warn : "transparent"
                                     }
                                     badges: Chip {
-                                        text: repo.kind === "github" ? qsTr("GitHub") : repo.kind === "gitlab" ? qsTr("GitLab") : repo.connection ? qsTr("Connected") : qsTr("Git URL")
+                                        text: repo.connection ? Ui.connLabel(repo.connection) : qsTr("Git URL")
                                         tip: !repo.connection ? qsTr("Repository by URL") : repo.kind === "github" ? qsTr("From GitHub") : repo.kind === "gitlab" ? qsTr("From GitLab") : qsTr("From a connection")
                                     }
                                     actionsWidth: 32
