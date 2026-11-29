@@ -225,7 +225,7 @@ Rectangle {
                             anchors.centerIn: parent
                             textFormat: Text.PlainText
                             text: backend.openPulls > 99 ? "99+" : backend.openPulls
-                            color: parent.parent.trouble ? Ui.bg : Ui.accentText
+                            color: parent.parent.trouble ? "white" : Ui.accentText // (white on red, like the other counts)
                             font.pixelSize: 9
                             font.weight: Font.Bold
                         }
