@@ -20,6 +20,9 @@ Qt 6.8, Python 3.13 and GCC 14) with:
 - Python 3.13 (`python3`), but **no pip and no venv** (`python3-pip` and `python3-venv`
   aren't installed);
 - git, ca-certificates, curl, jq, ripgrep, unzip, xz-utils, procps, less, make, gcc/g++;
+- screenshot/video: ImageMagick (`import`), `scrot`, `ffmpeg`;
+- browser: `chromium`;
+- local server/debug: `iproute2`, `net-tools`, `xvfb`/`xauth`/`x11-apps` (`xeyes`, `xwininfo`), `dbus-x11`, `fonts-dejavu`;
 - OpenCode (the agent harness).
 
 Don't reinstall what's there.
