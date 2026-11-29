@@ -51,7 +51,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     // A watcher's look sends pr_status (to two chats) and then pulls: one reload for them all.
     m_pullsTimer.setSingleShot(true);
     m_pullsTimer.setInterval(150);
-    connect(&m_pullsTimer, &QTimer::timeout, this, &Backend::loadPulls);
+    connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
@@ -729,6 +729,16 @@ QString Backend::rootChat(const QString &threadId) const {
     return cur;
 }
 
+bool Backend::isUnder(const QString &threadId, const QString &ancestor) const {
+    QString cur = threadId;
+    for (int depth = 0; depth < 64 && !cur.isEmpty(); ++depth) { // (a cycle can't hang it)
+        if (cur == ancestor)
+            return true;
+        cur = m_threads.value(cur).toMap().value("parent_id").toString();
+    }
+    return false;
+}
+
 int Backend::openPulls() const {
     int n = 0;
     for (const auto &v : m_pulls)
@@ -736,24 +746,31 @@ int Backend::openPulls() const {
     return n;
 }
 
-void Backend::loadPulls() {
+void Backend::loadPulls(bool refresh) {
     if (m_projectId.isEmpty())
         return;
     if (m_pullsLoading) { // (one at a time: an older answer can't overwrite a newer one)
         m_pullsAgain = true;
+        m_pullsRefresh |= refresh;
         return;
     }
     m_pullsLoading = true;
+    emit pullsLoadingChanged();
     const QString pid = m_projectId;
-    call("GET", "/projects/" + pid + "/pulls", {}, [this, pid](const QString &err, const QVariant &data) {
+    // refresh: the server reads each open request from GitHub/GitLab first (the Reload button)
+    call("GET", "/projects/" + pid + "/pulls" + (refresh ? "?refresh=1" : ""), {}, [this, pid](const QString &err, const QVariant &data) {
         m_pullsLoading = false;
+        emit pullsLoadingChanged();
         if (err.isEmpty() && pid == m_projectId) {
             m_pulls = data.toList();
             emit pullsChanged();
+        } else if (!err.isEmpty()) {
+            emit toast(err);
         }
         if (m_pullsAgain || pid != m_projectId) {
-            m_pullsAgain = false;
-            loadPulls();
+            const bool again = m_pullsRefresh;
+            m_pullsAgain = m_pullsRefresh = false;
+            loadPulls(again);
         }
     });
 }
@@ -951,7 +968,7 @@ QString Backend::stateOf(const QVariantMap &t, int attention) const {
         return "needs";
     if (s == "running" || s == "starting")
         return "working";
-    if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped" || s == "done" || s.isEmpty()))
+    if (t.value("pending").toInt() > 0 && (s == "idle" || s == "stopped" || s.isEmpty()))
         return "queued";
     return s.isEmpty() ? "idle" : s;
 }
@@ -2135,6 +2152,15 @@ void Backend::handleEvent(const QVariantMap &ev) {
         m_threads.insert(tid, t);
         if (tid == m_threadId)
             emit threadChanged();
+    } else if (type == "interjected" && m_threads.contains(tid)) { // a busy agent took its waiting messages mid-turn
+        QVariantMap t = m_threads.value(tid).toMap();
+        if (t.value("pending").toInt() > 0) {
+            t.insert("pending", std::max(0, t.value("pending").toInt() - int(p.value("mail_ids").toList().size())));
+            m_threads.insert(tid, t);
+            scheduleTree();
+            if (tid == m_threadId)
+                emit threadChanged();
+        }
     } else if ((type == "user_message" || (type == "agent_message" && p.value("to") == tid)) && m_threads.contains(tid)) {
         QVariantMap t = m_threads.value(tid).toMap();
         if (t.value("status") != "running" && t.value("status") != "starting") { // waits for the agent
