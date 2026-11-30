@@ -115,7 +115,7 @@ build_number() { n="$(printf '%s' "$1" | tr '.' '\n' | sed -n 's/^r\([0-9][0-9]*
 # interface check (internal/listen/check.go): WireGuard or tun/tap, not hardware, a bridge or a
 # bridge port, no address and no route (any table) outside the private, CGNAT and unique-local
 # ranges, no nexthop-object routes. (The same line as the machine installer's.)
-sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); s=/sys/class/net/$d; r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -n "$d" ] && [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -q nhid && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -E " dev $d( |\$)" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) ' | grep -qvE "^($r)( |\$)" && ! ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p' | grep -qvE "^($a)\$" && echo "$d"; }
+sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); case "$d" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*|docker*|br-*|veth*|virbr*|cni*|podman*|flannel*|cali*|kube*|vnet*|lxc*|lxd*) return 1 ;; esac; s=/sys/class/net/$d; e=$(printf '%s' "$d" | sed 's/[.]/\\./g'); r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } || return 1; t=$({ ip -o route show table all && ip -o -6 route show table all; } 2>/dev/null) || return 1; u=$(printf '%s\n' "$t" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) '); printf '%s\n' "$u" | grep -qE " dev $e( |\$)" || return 1; printf '%s\n' "$t" | grep -q nhid && return 1; printf '%s\n' "$u" | grep -qv ' dev ' && return 1; printf '%s\n' "$u" | grep -E " dev $e( |\$)" | grep -qvE "^($r)( |\$)" && return 1; m=$(ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p'); printf '%s\n' "$m" | grep -qvE "^($a)\$" && return 1; printf '%s\n' "$m" | grep -qvE '^(169\.254\.|fe[89ab])' || return 1; printf '%s\n' "$d"; }
 
 # ---- this computer ----
 step os run "Checking the system"
@@ -309,18 +309,17 @@ if [ "$MODE" = machine ]; then
   # or a shell
   case "$SERVER" in *"
 "*) fail agent "That isn't a server address." ;; esac
-  printf '%s' "$SERVER" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\]|(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?)(:[0-9]{1,5})?$' ||
+  printf '%s' "$SERVER" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\]|(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]{1,5})?$' ||
     fail agent "That isn't a server address this computer may use: $SERVER (https, or http to the server's mesh address)."
   # plain http to a mesh address: only out of a mesh interface, curl bound to it
-  VIA=""
+  VIA="" MESHIP=""
   case "$SERVER" in
     http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
     *)
-      IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
-      DEV="$(sbmesh "$IP")" || fail agent "The route to $IP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)."
-      VIA="$DEV" ;;
+      MESHIP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
+      [ -n "$MESHIP" ] && VIA="$(sbmesh "$MESHIP")" && [ -n "$VIA" ] || fail agent "The route to $MESHIP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)." ;;
   esac
-  if [ -n "$VIA" ]; then curl -fsSL --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
+  if [ -n "$MESHIP" ]; then [ -n "$VIA" ] || fail agent "No mesh interface to reach $SERVER through."; curl -fsSL --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
   else curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
   # the token goes in the environment, never on a command line; plain http to the server's
   # mesh address only when the server said so (SB_PLAIN_OK)
