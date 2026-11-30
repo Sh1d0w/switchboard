@@ -327,33 +327,51 @@ Rectangle {
             // Once the user deliberately reaches the bottom (via the pill or by scrolling
             // there), never show the pill again on later scrolling.
             property bool latestPinned: false
+            // Only the user scrolling up leaves the end (a wheel or touchpad, a drag, a flick, the
+            // scrollbar). The view also moves by itself: it springs back into bounds when it grows
+            // (the composer shrinking after a send), and rows arriving meanwhile don't count as
+            // the user scrolling away (the "Latest" pill would show instead of the view following).
+            property real lastY: 0
+            function atBottom() { return contentY + height >= contentHeight + originY - 40 }
             onContentYChanged: {
-                const bottom = (contentY + height >= contentHeight + originY - 40)
-                if (bottom) {
+                const up = contentY < lastY
+                const springing = lastY + height > contentHeight + originY + bottomMargin + 1 // (it was past the end)
+                lastY = contentY
+                if (atBottom()) {
                     atEnd = true
                     latestPinned = true
-                } else if (moving || dragging || vbar.pressed) {
+                } else if (up && !springing && (moving || vbar.pressed)) {
                     atEnd = false
                     latestPinned = false
                 }
             }
             onMovementEnded: {
-                const bottom = (contentY + height >= contentHeight + originY - 40)
-                if (bottom) { atEnd = true; latestPinned = true }
-                else { atEnd = false; latestPinned = false }
+                if (atBottom()) { atEnd = true; latestPinned = true }
+                else if (atEnd) Qt.callLater(stickToEnd) // (what came while it moved is below)
             }
             // One jump per event-loop pass, however many height changes come in it: callLater
             // coalesces calls of the same function (a new arrow each time would not be).
-            function stickToEnd() { if (atEnd && !moving) positionViewAtEnd() }
-            onContentHeightChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
-            onCountChanged: if (atEnd && !moving) Qt.callLater(stickToEnd)
+            // (not while the user holds or flings it; it springing back doesn't wait)
+            readonly property bool held: dragging || flicking || vbar.pressed
+            function stickToEnd() { if (atEnd && !held) positionViewAtEnd() }
+            onContentHeightChanged: if (atEnd && !held) Qt.callLater(stickToEnd)
+            onCountChanged: if (atEnd && !held) Qt.callLater(stickToEnd)
+            // the view itself changes size (the composer grows or shrinks as it's written in and
+            // sent, a banner comes or goes): the end stays in sight
+            onHeightChanged: if (atEnd && !held) positionViewAtEnd() // (at once: it animates, frame by frame)
+            // A whole chat at once (opened, or from its copy) is laid out from its top: it's
+            // shown once it sits at its end, so its top never flashes by first.
+            property bool settling: false
+            opacity: settling ? 0 : 1
+            function settle() { positionViewAtEnd(); settling = false }
+            function arrived() { atEnd = true; latestPinned = false; settling = true; Qt.callLater(list.settle) }
             Connections {
                 target: backend
-                function onThreadSelected() { list.atEnd = true; list.latestPinned = false; Qt.callLater(list.stickToEnd) }
+                function onThreadSelected() { list.arrived() }
             }
-            Connections { // a whole chat at once (opened, or from its copy): start at its end, not its top
+            Connections {
                 target: backend.chat
-                function onModelReset() { list.atEnd = true; list.latestPinned = false; list.positionViewAtEnd() }
+                function onModelReset() { list.arrived() }
             }
             // a live message's entrance (MessageDelegate), made for it alone and gone after
             Component {
@@ -376,9 +394,13 @@ Rectangle {
                 onOpenImage: (url) => pane.openImage(url)
             }
             footer: WorkingIndicator { // until the agent's first step shows in its own row
+                id: footerDots
                 width: list.width
                 columnWidth: 760
-                active: pane.working && !backend.chat.tailWorking
+                // (not while the chat's history loads: its last step may be running, and the dots
+                // would show, then fold away as it arrives)
+                active: pane.working && !backend.chat.tailWorking && !backend.historyLoading
+                animated: !list.settling // opening a chat: as it is, at once
             }
 
             // jump-to-latest pill

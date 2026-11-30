@@ -29,12 +29,15 @@ Column {
                 required property var modelData
                 readonly property string url: backend.blobUrl(modelData.sha)
                 width: grid.tile
-                // one image keeps its shape (within reason); several are squares
-                height: grid.images.length === 1 ? Math.max(90, Math.min(340, width * (pic.aspect > 0 ? pic.aspect : 0.66))) : width
+                // one image keeps its shape (within reason); several are squares. The shape is
+                // known before it loads (its size comes with the attachment, or from an earlier
+                // showing), so the row doesn't change height when it does.
+                readonly property var known: modelData.w > 0 ? [modelData.w, modelData.h] : Ui.imageSize(modelData.sha)
+                readonly property real aspect: pic.aspect > 0 ? pic.aspect : known[0] > 0 ? known[1] / known[0] : 0.66
+                height: grid.images.length === 1 ? Math.max(90, Math.min(340, width * aspect)) : width
                 radius: 14
                 color: Ui.surface
                 border.color: Ui.line
-                Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                 RoundedImage {
                     id: pic
                     anchors.fill: parent

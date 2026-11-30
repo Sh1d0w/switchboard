@@ -253,6 +253,62 @@ private slots:
         QCOMPARE(doc.begin().next().begin().fragment().charFormat().intProperty(QTextFormat::FontPixelSize), 18);
     }
 
+    // An agent naming a chat by its id links to it, shown by its title in the accent colour:
+    // in prose and inline code; not in code blocks, links, paths and branches, nor for ids the
+    // app doesn't know. New titles re-render.
+    void markdownLinksChatIds() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        md.setChatTitles({{"t1b35c7a398", "Fix Android JDK setup"}, {"t352ba40e61", "Replace token button"}});
+        const QString html = md.render("Waiting on the fixer `t1b35c7a398` and the implementer t352ba40e61. "
+                                       "Branch sb/t352ba40e61, unknown t0000000000, [named](https://x.example/t1b35c7a398), "
+                                       "`sbctl log --thread=t1b35c7a398`, file t352ba40e61.json, **bold t352ba40e61**.\n\n"
+                                       "    t1b35c7a398 in indented code\n",
+                                       14);
+        QTextDocument doc;
+        doc.setHtml(html);
+        const QString plain = doc.toPlainText();
+        QVERIFY2(plain.contains("fixer Fix Android JDK setup and the implementer Replace token button."), qPrintable(plain));
+        QVERIFY(plain.contains("sb/t352ba40e61") && plain.contains("t0000000000") && plain.contains("t1b35c7a398 in indented code"));
+        QVERIFY2(plain.contains("--thread=t1b35c7a398") && plain.contains("t352ba40e61.json"), qPrintable(plain)); // (code and file names as written)
+        QVERIFY(plain.contains("bold Replace token button"));
+        QVERIFY(html.contains("href=\"chat:t1b35c7a398\"") && html.contains("href=\"chat:t352ba40e61\""));
+        QCOMPARE(html.count("href=\"chat:"), 3);
+        QVERIFY(html.contains("href=\"https://x.example/t1b35c7a398\""));
+        bool accent = false, bold = false;
+        for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+            for (auto it = b.begin(); !it.atEnd(); ++it)
+                if (it.fragment().text() == "Fix Android JDK setup") {
+                    accent = it.fragment().charFormat().foreground().color() == QColor(theme.accent());
+                    QVERIFY(!it.fragment().charFormat().background().style() || it.fragment().charFormat().background().color().alpha() == 0);
+                    QVERIFY(!it.fragment().charFormat().font().fixedPitch()); // (out of the code chip)
+                } else if (it.fragment().text() == "Replace token button" && it.fragment().charFormat().fontWeight() >= QFont::Bold) {
+                    bold = true; // (a link keeps the emphasis around it)
+                }
+        QVERIFY(accent && bold);
+        QSignalSpy changed(&md, &Markdown::changed);
+        md.setChatTitles({{"t1b35c7a398", "Fix Android JDK setup"}, {"t352ba40e61", "Replace token button"}});
+        QCOMPARE(changed.count(), 0); // the same titles: nothing to redo
+        md.setChatTitles({{"t1b35c7a398", "Android SDK"}});
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(md.renderCached("see `t1b35c7a398`", 14).contains("Android SDK"));
+    }
+
+    void chatLinksOpenKnownChats() {
+        Backend b("http://127.0.0.1:1");
+        b.m_threads.insert("t1b35c7a398", QVariantMap{{"id", "t1b35c7a398"}, {"project_id", "pj"}, {"title", "Fix Android JDK setup"}});
+        QCOMPARE(b.chatTitles().value("t1b35c7a398"), QString("Fix Android JDK setup"));
+        b.m_threads.insert("t2222222222", QVariantMap{{"id", "t2222222222"}, {"role", "reviewer"}});
+        b.m_threads.insert("t3333333333", QVariantMap{{"id", "t3333333333"}, {"role", "helper"}});
+        QCOMPARE(b.chatTitles().value("t2222222222"), QString("Agent · reviewer")); // (untitled: as its card names it)
+        QCOMPARE(b.chatTitles().value("t3333333333"), QString("Agent"));
+        QSignalSpy toast(&b, &Backend::toast);
+        QVERIFY(b.openLink("chat:t1b35c7a398"));
+        QCOMPARE(b.threadId(), QString("t1b35c7a398"));
+        QVERIFY(!b.openLink("chat:t0000000000"));
+        QCOMPARE(toast.count(), 1);
+    }
+
     void deltasStreamIntoOneRow() {
         ChatModel m;
         m.apply(ev(0, "assistant_delta", {{"message_id", "m1"}, {"text", "Hel"}}));
@@ -3764,6 +3820,206 @@ Rectangle {
             if (!w.contains("Connection refused") && !w.contains("setBackend"))
                 bad << w;
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // At the end of a chat, the view follows what comes: after a send, the agent starting, its
+    // steps and the working dots below them, every frame at the bottom and no "Latest" pill.
+    // Opening a chat shows its end from the first frame, never its top.
+    void chatFollowsItsEnd() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "One"}});
+        backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "running"}, {"title", "Two"}});
+        QVariantList history;
+        for (int i = 0; i < 40; ++i) {
+            history << ev(2 * i + 1, "user_message", {{"text", QString("question %1").arg(i)}});
+            history << ev(2 * i + 2, "assistant_text", {{"message_id", QString("m%1").arg(i)}, {"text", QString("answer %1\n\n").arg(i).repeated(3)}});
+        }
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(900, 700);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(view.contentItem());
+        QVERIFY(list);
+        QQmlContext *ctx = qmlContext(view.rootObject());
+        auto js = [&](const QString &code) { return QQmlExpression(ctx, view.rootObject(), code).evaluate(); };
+        QStringList bad;
+        auto check = [&](const QString &when, int frames) {
+            for (int f = 0; f < frames; ++f) {
+                QTest::qWait(16);
+                (void)view.grabWindow(); // (a frame: what the user would see)
+                const double y = list->property("contentY").toDouble(), h = list->property("height").toDouble(),
+                             ch = list->property("contentHeight").toDouble(), oy = list->property("originY").toDouble();
+                const double gap = ch + oy - (y + h);
+                const bool pill = !js("list.atEnd || list.latestPinned").toBool();
+                if (list->opacity() > 0 && (gap > 2 || pill)) {
+                    bad << QString("%1, frame %2: %3 px above the end%4").arg(when).arg(f).arg(gap).arg(pill ? ", the Latest pill" : "");
+                    return;
+                }
+            }
+        };
+        // opening a chat (its history arrives as a whole: a reset)
+        backend.selectThread("t1");
+        backend.m_chat.load(history);
+        backend.setHistoryLoading(false);
+        check("opened", 30);
+        // a send: the text goes, the message comes back, the agent starts and works
+        js("input.text = 'line one\\nline two\\nline three'");
+        QTest::qWait(50);
+        js("send()");
+        backend.m_chat.apply(ev(1000, "user_message", {{"text", "please fix it"}}));
+        check("sent", 10);
+        QVariantMap t = backend.m_threads.value("t1").toMap();
+        t.insert("status", "running");
+        backend.m_threads.insert("t1", t);
+        emit backend.threadChanged();
+        backend.m_chat.apply(ev(1001, "run_started", {}));
+        check("started", 30);
+        for (int i = 0; i < 4; ++i) {
+            backend.m_chat.apply(ev(1002 + i, "tool_call", {{"id", QString("c%1").arg(i)}, {"title", QString("grep %1").arg(i)}, {"status", "completed"}, {"output", "x"}}));
+            check(QString("step %1").arg(i), 8);
+        }
+        backend.m_chat.apply(ev(1010, "assistant_delta", {{"message_id", "z"}, {"text", "Found it.\n\nThe fix is "}}));
+        check("streaming", 20);
+        // the view springing back into bounds (it grew) isn't the user scrolling away
+        js("list.contentY = list.contentY + 300");
+        backend.m_chat.apply(ev(1011, "tool_call", {{"id", "c9"}, {"title", "make"}, {"status", "completed"}, {"output", "ok"}}));
+        QTest::qWait(400);
+        check("sprang back", 10);
+        // the user scrolling up with the wheel leaves the end: the view stays put, the pill shows
+        const QPointF mid(450, 300);
+        const double before = list->property("contentY").toDouble();
+        auto wheel = [&](QPoint pixels, QPoint angle, Qt::ScrollPhase phase) {
+            const QPointF at = list->mapFromScene(mid);
+            QWheelEvent e(at, view.mapToGlobal(mid), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false);
+            QCoreApplication::sendEvent(list, &e); // (straight to the view: the window's delivery needs a real pointer)
+            QTest::qWait(16);
+        };
+        // a touchpad: pixel deltas in phases (neither a drag nor a flick)
+        wheel({}, {}, Qt::ScrollBegin);
+        for (int i = 0; i < 12; ++i)
+            wheel(QPoint(0, 40), QPoint(0, 120), Qt::ScrollUpdate);
+        wheel({}, {}, Qt::ScrollEnd);
+        QTest::qWait(600);
+        const double scrolled = list->property("contentY").toDouble();
+        QVERIFY2(scrolled < before - 100, qPrintable(QString("the wheel didn't scroll: %1 -> %2").arg(before).arg(scrolled)));
+        QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), "scrolling up didn't leave the end");
+        backend.m_chat.apply(ev(1012, "tool_call", {{"id", "c10"}, {"title", "ls"}, {"status", "completed"}, {"output", "ok"}}));
+        QTest::qWait(100);
+        QCOMPARE(list->property("contentY").toDouble(), scrolled);
+        js("list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd()"); // (the pill)
+        QTest::qWait(50);
+        // one flick up from the very end (its first step counts: the end's margin isn't "past the end")
+        js("list.flick(0, 1500)");
+        QTest::qWait(600);
+        QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), "a flick up from the end didn't leave it");
+        js("list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd()");
+        QTest::qWait(50);
+        // one click on the scrollbar's track, above the handle: a single jump up from the end
+        QQuickItem *bar = qvariant_cast<QQuickItem *>(js("vbar"));
+        QVERIFY(bar);
+        const QPointF track = bar->mapToScene(QPointF(bar->width() / 2, 30));
+        QTest::mouseMove(&view, track.toPoint());
+        QTest::qWait(100);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, track.toPoint());
+        QTest::qWait(300);
+        QVERIFY2(!js("list.atEnd || list.latestPinned").toBool(), qPrintable(QString("a click on the scrollbar's track didn't leave the end (y %1)").arg(list->property("contentY").toDouble())));
+        js("list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd()");
+        // a chat whose history is still loading, then arrives (no working dots meanwhile)
+        backend.selectThread("t2");
+        QVERIFY(!js("list.footerItem.active").toBool());
+        backend.m_chat.load(history);
+        backend.setHistoryLoading(false);
+        check("opened while it works", 30);
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Opt-in frames of switching chats on a live server (only read from), to catch flashing
+    // and jumps: SB_SETTINGS_SERVER the server, SB_SHOTS the folder, SB_SWITCH the chat ids in
+    // the order to open them ("ta,tb,ta"). Each frame's view geometry goes to switch.log.
+    void chatSwitchFrames() {
+        const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
+        const QStringList ids = qEnvironmentVariable("SB_SWITCH").split(',', Qt::SkipEmptyParts);
+        if (server.isEmpty() || dir.isEmpty() || ids.isEmpty())
+            QSKIP("set SB_SETTINGS_SERVER, SB_SHOTS and SB_SWITCH");
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        Theme theme(qEnvironmentVariable("SB_SHOT_THEME"));
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Schedule schedule;
+        HostSetup hostSetup;
+        Backend backend(server);
+        QObject::connect(&backend, &Backend::threadsChanged, &md, [&] { md.setChatTitles(backend.chatTitles()); });
+        backend.m_projectId = "-";
+        backend.refresh();
+        QTest::qWait(2500);
+        QQuickView view;
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.engine()->setNetworkAccessManagerFactory(new GuardedNetworkFactory(backend.origin()));
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
+                 {"schedule", &schedule}, {"hostSetup", &hostSetup}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(1100, 900);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(view.contentItem());
+        QVERIFY(list);
+        QFile log(dir + "/switch.log");
+        QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QElapsedTimer t;
+        for (int step = 0; step < ids.size(); ++step) {
+            backend.selectThread(ids[step]);
+            t.start();
+            for (int f = 0; f < 120; ++f) { // ~2 s of frames
+                QCoreApplication::processEvents();
+                QTest::qWait(16);
+                const QImage img = view.grabWindow();
+                int faded = 0;
+                for (QQuickItem *c : list->property("contentItem").value<QQuickItem *>()->childItems())
+                    faded += c->isVisible() && c->opacity() < 0.99;
+                log.write(QString("%1 %2 t=%3 count=%4 y=%5 h=%6 origin=%7 faded=%8 loading=%9\n")
+                              .arg(step).arg(f, 3).arg(t.elapsed(), 5).arg(list->property("count").toInt())
+                              .arg(list->property("contentY").toDouble(), 0, 'f', 0).arg(list->property("contentHeight").toDouble(), 0, 'f', 0)
+                              .arg(list->property("originY").toDouble(), 0, 'f', 0).arg(faded).arg(backend.historyLoading())
+                              .toUtf8());
+                img.save(dir + QString("/switch-%1-%2.png").arg(step).arg(f, 3, 10, QChar('0')));
+            }
+        }
     }
 
     // Opt-in pictures of every Settings tab, as a server shows them: SB_SETTINGS_SERVER is
