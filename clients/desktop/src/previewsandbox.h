@@ -3,6 +3,9 @@
 #include <QHash>
 #include <QObject>
 #include <QQuickWebEngineProfile>
+#include <QVariantMap>
+
+class Theme;
 
 // The web profile for HTML and diagram previews of agent-written artifacts, which are
 // untrusted. Pages are served from the private sbpreview: scheme with a strict content
@@ -20,6 +23,21 @@ public:
     // Stores a page to show and returns its URL. kind is "html" or "mermaid" (whose page
     // may load the bundled mermaid script).
     Q_INVOKABLE QUrl page(const QString &html, const QString &kind);
+
+    // The app's theme for HTML pages that ask for it, with
+    // <meta name="switchboard-theme" content="app"> in their head (pages without it keep
+    // their own look, on white). Data goes one way only, app to page: CSS variables
+    // (--sb-bg, --sb-accent… see themeVars) in a <style id="sb-theme"> put before the page's
+    // own markup, and data-sb-theme="dark|light" on <html>. A theme change is pushed into the
+    // open page with runJavaScript (themeScript), without reloading it.
+    Q_INVOKABLE static bool optsIn(const QString &html);
+    Q_INVOKABLE static QString themed(const QString &html, QObject *theme);
+    Q_INVOKABLE static QString themeScript(QObject *theme);
+    static QVariantMap themeTokens(const Theme *theme); // name (without --sb-) -> CSS value; "dark" -> bool
+    static QString themeCss(const QVariantMap &tokens);
+    static QString themeScript(const QVariantMap &tokens);
+    static QString themed(const QString &html, const QVariantMap &tokens);
+    static const QStringList &themeVars(); // the contract, the same on Android and in the html-artifact skill
 
     // Call before QtWebEngineQuick::initialize() / the application object.
     static void registerScheme();
