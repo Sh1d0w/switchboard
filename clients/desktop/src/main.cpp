@@ -22,6 +22,7 @@
 #include "prefs.h"
 #include "previewsandbox.h"
 #include "schedule.h"
+#include "scrolling.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -40,6 +41,7 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon::fromTheme("switchboard"));
 
     QQuickStyle::setStyle("Material");
+    Scrolling::apply(); // a larger mouse-wheel step (before any view is made)
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.

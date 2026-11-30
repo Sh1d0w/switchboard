@@ -5,8 +5,10 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QList>
+#include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QUrl>
+#include <type_traits>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -23,9 +25,7 @@ void Markdown::themeChanged() {
     m_palette = Highlight::Palette::make(QColor(t.sunken()), QColor(t.foreground()), QColor(t.muted()), QColor(t.red()),
                                          QColor(t.green()), QColor(t.yellow()), QColor(t.orange()), QColor(t.blue()),
                                          QColor(t.magenta()), QColor(t.cyan()));
-    m_prose.clear();
-    m_code.clear();
-    m_cacheChars = 0;
+    clearCaches();
     ++m_revision;
     emit changed();
 }
@@ -35,9 +35,12 @@ void Markdown::setChatTitles(const QHash<QString, QString> &titles) {
         return;
     m_chatTitles = titles;
     m_prose.clear(); // (rendered with the old titles; code blocks don't link chats)
+    m_proseDocs.clear();
     m_cacheChars = 0;
     for (const QString &v : std::as_const(m_code))
         m_cacheChars += v.capacity();
+    for (const Content &d : std::as_const(m_codeDocs))
+        m_cacheChars += d.size;
     ++m_revision;
     emit changed();
 }
@@ -254,6 +257,7 @@ QList<Markdown::Segment> Markdown::split(const QString &source, bool streaming) 
 }
 
 QVariantList Markdown::segments(const QString &markdown, int px, bool streaming) const {
+    Q_UNUSED(px) // (the segments are the same at any size; fill() takes it)
     QVariantList out;
     const QList<Segment> parts = split(markdown, streaming);
     for (int k = 0; k < parts.size(); ++k) {
@@ -261,11 +265,10 @@ QVariantList Markdown::segments(const QString &markdown, int px, bool streaming)
         if (s.kind == Segment::Prose) {
             // while streaming, the last segment is still being written: not worth keeping
             const bool open = streaming && k == parts.size() - 1;
-            const QString html = cached(m_prose, {QString::number(px), s.text}, [&] { return render(s.text, px); }, !open);
-            out.append(QVariantMap{{"kind", "md"}, {"html", html}, {"lang", QString()}, {"label", QString()},
+            out.append(QVariantMap{{"kind", "md"}, {"md", s.text}, {"keep", !open}, {"lang", QString()}, {"label", QString()},
                                    {"code", QString()}, {"closed", true}, {"lines", 0}});
         } else {
-            out.append(QVariantMap{{"kind", "code"}, {"html", QString()}, {"lang", s.lang}, {"label", Highlight::label(s.lang)},
+            out.append(QVariantMap{{"kind", "code"}, {"md", QString()}, {"keep", true}, {"lang", s.lang}, {"label", Highlight::label(s.lang)},
                                    {"code", s.text}, {"closed", s.closed}, {"lines", int(s.text.count(u'\n') + 1)}});
         }
     }
@@ -273,19 +276,80 @@ QVariantList Markdown::segments(const QString &markdown, int px, bool streaming)
 }
 
 QString Markdown::renderCached(const QString &markdown, int px) const {
-    return cached(m_prose, {QString::number(px), markdown}, [&] { return render(markdown, px); }, true);
+    return cached<QString>(m_prose, {QString::number(px), markdown}, [&] { return render(markdown, px); }, true);
 }
 
 QString Markdown::highlight(const QString &code, const QString &lang, int lines, bool keep) const {
-    return cached(m_code, {lang, QString::number(lines), code},
-                  [&] { return Highlight::toHtml(code, lang, m_palette, lines); }, keep);
+    return cached<QString>(m_code, {lang, QString::number(lines), code},
+                           [&] { return Highlight::toHtml(code, lang, m_palette, lines); }, keep);
+}
+
+// What a kept document holds: its content and its first block's formats, and a guess at
+// the memory that takes, in QChars (its text, and as much again for blocks and formats).
+static Markdown::Content contentOf(const QTextDocument &doc) {
+    const QTextBlock first = doc.begin();
+    return {QTextDocumentFragment(&doc), first.blockFormat(), first.charFormat(), 2 * qsizetype(doc.characterCount()) + 256};
+}
+
+Markdown::Content Markdown::proseDocument(const QString &markdown, int px, bool keep) const {
+    return cached<Content>(m_proseDocs, {QString::number(px), markdown}, [&] {
+        // (through render()'s HTML, once: the HTML import adds what the transcript has always
+        // shown, such as underlined links and its heading sizes)
+        QTextDocument doc;
+        doc.setHtml(render(markdown, px));
+        return contentOf(doc);
+    }, keep);
+}
+
+Markdown::Content Markdown::codeDocument(const QString &code, const QString &lang, int lines, bool keep) const {
+    return cached<Content>(m_codeDocs, {lang, QString::number(lines), code}, [&] {
+        QTextDocument doc;
+        Highlight::toDocument(doc, code, lang, m_palette, lines);
+        return contentOf(doc); // (a folded block holds what shows)
+    }, keep);
+}
+
+// What setHtml() does, with a kept document in place of HTML: the old text and its formats
+// go; the target keeps its own font, margins and text width (the TextEdit's).
+void Markdown::put(QTextDocument *doc, const Content &content) {
+    if (!doc)
+        return;
+    doc->setUndoRedoEnabled(false); // (read-only text: nothing to undo, no history kept)
+    QTextCursor cur(doc);
+    cur.beginEditBlock();
+    doc->clear();
+    cur.setBlockFormat(content.block);
+    cur.setBlockCharFormat(content.blockChar);
+    cur.insertFragment(content.fragment);
+    cur.endEditBlock();
+}
+
+int Markdown::fill(QQuickTextDocument *target, const QString &markdown, int px, bool keep) const {
+    if (target)
+        put(target->textDocument(), proseDocument(markdown, px, keep));
+    return ++m_fills;
+}
+
+int Markdown::fillCode(QQuickTextDocument *target, const QString &code, const QString &lang, int lines, bool keep) const {
+    if (target)
+        put(target->textDocument(), codeDocument(code, lang, lines, keep));
+    return ++m_fills;
+}
+
+void Markdown::clearCaches() const {
+    m_prose.clear();
+    m_code.clear();
+    m_proseDocs.clear();
+    m_codeDocs.clear();
+    m_cacheChars = 0;
 }
 
 // Finished segments are kept, so each is rendered once. They are found by a digest of what
 // they were made from (a block's code isn't held twice), and the caches are bounded by the
 // memory they hold, starting over when full.
-QString Markdown::cached(QHash<QByteArray, QString> &cache, std::initializer_list<QStringView> parts,
-                         const std::function<QString()> &make, bool keep) const {
+template <typename T>
+T Markdown::cached(QHash<QByteArray, T> &cache, std::initializer_list<QStringView> parts, const std::function<T()> &make,
+                   bool keep) const {
     QCryptographicHash hash(QCryptographicHash::Sha1);
     for (QStringView part : parts) {
         hash.addData(QByteArrayView(reinterpret_cast<const char *>(part.data()), part.size() * qsizetype(sizeof(QChar))));
@@ -295,14 +359,17 @@ QString Markdown::cached(QHash<QByteArray, QString> &cache, std::initializer_lis
     auto it = cache.constFind(key);
     if (it != cache.constEnd())
         return *it;
-    const QString value = make();
+    const T value = make();
     if (!keep)
         return value;
-    const qsizetype size = key.size() / 2 + value.capacity(); // in QChars
+    qsizetype size = key.size() / 2; // in QChars
+    if constexpr (std::is_same_v<T, QString>)
+        size += value.capacity();
+    else
+        size += value.size;
     m_cacheChars += size;
     if (m_cacheChars > 8'000'000) {
-        m_prose.clear();
-        m_code.clear();
+        clearCaches();
         m_cacheChars = size;
     }
     cache.insert(key, value);

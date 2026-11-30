@@ -4,6 +4,8 @@
 #include <QLocale>
 #include <QSet>
 #include <QStringList>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <cmath>
 
 namespace Highlight {
@@ -1317,9 +1319,13 @@ Palette Palette::make(const QColor &bg, const QColor &fg, const QColor &muted, c
     return p;
 }
 
-QString toHtml(const QString &code, const QString &language, const Palette &palette, int lines) {
-    const QString id = languageId(language);
-    const QList<Token> tokens = Scanner(code, lookup(id)).run();
+namespace {
+
+// Walks the code line by line for toHtml() and toDocument(): sink.line(background, empty)
+// opens a line (an invalid colour: no background), sink.text(text, kind) adds a run of it,
+// sink.more(count) notes the characters a very long line leaves out, sink.endLine() ends it.
+template <typename Sink>
+void walk(const QString &code, const QList<Token> &tokens, const Palette &palette, int lines, Sink &sink) {
     // which lines to render
     QList<int> starts{0};
     for (int i = 0; i < code.size(); ++i)
@@ -1330,21 +1336,9 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
         last = qMin(last, lines);
     else if (lines < 0)
         first = qMax(0, last + lines);
-
-    QString style[KindCount];
-    for (int k = 1; k < KindCount; ++k) {
-        style[k] = QStringLiteral("<span style=\"color:%1%2\">")
-                       .arg(palette.color[k].name(),
-                            k == Comment ? QStringLiteral(";font-style:italic")
-                            : k == Heading || (k == Meta && id == u"diff") ? QStringLiteral(";font-weight:600")
-                                                                                 : QString());
-    }
-    const QString lineStyle = QStringLiteral("margin:0;white-space:pre-wrap;line-height:128%");
     // room for what is rendered (a folded block renders 20 lines, not the whole code)
-    const qsizetype shownChars = qMin<qsizetype>((last < starts.size() ? starts[last] : code.size()) - starts[first],
-                                                 qsizetype(last - first) * MaxLine);
-    QString out;
-    out.reserve(shownChars * 3 / 2 + (last - first) * 90 + 64);
+    sink.reserve(qMin<qsizetype>((last < starts.size() ? starts[last] : code.size()) - starts[first], qsizetype(last - first) * MaxLine),
+                 last - first);
     int t = 0;
     for (int ln = first; ln < last; ++ln) {
         const int ls = starts[ln];
@@ -1353,31 +1347,22 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
         const int le = qMin(full, ls + MaxLine);
         while (t < tokens.size() && tokens[t].start + tokens[t].length <= ls)
             ++t;
-        QString background;
-        if (t < tokens.size() && tokens[t].start <= ls && (tokens[t].kind == Inserted || tokens[t].kind == Deleted)) {
-            background = QStringLiteral(";background-color:")
-                       + (tokens[t].kind == Inserted ? palette.insertedBackground : palette.deletedBackground).name();
-        }
-        if (le == ls || (le == ls + 1 && code[ls] == u'\r')) {
-            out += QStringLiteral("<p style=\"-qt-paragraph-type:empty;") + lineStyle + background + QStringLiteral("\"><br /></p>");
+        QColor background;
+        if (t < tokens.size() && tokens[t].start <= ls && (tokens[t].kind == Inserted || tokens[t].kind == Deleted))
+            background = tokens[t].kind == Inserted ? palette.insertedBackground : palette.deletedBackground;
+        const bool empty = le == ls || (le == ls + 1 && code[ls] == u'\r');
+        sink.line(background, empty);
+        if (empty)
             continue;
-        }
-        out += QStringLiteral("<p style=\"") + lineStyle + background + QStringLiteral("\">");
         int pos = ls;
         int k = t;
         while (k < tokens.size() && tokens[k].start < le) {
             const Token &tok = tokens[k];
             const int a = qMax(tok.start, pos), b = qMin(tok.start + tok.length, le);
             if (a > pos)
-                escapeInto(out, QStringView(code).mid(pos, a - pos));
+                sink.text(QStringView(code).mid(pos, a - pos), Plain);
             if (b > a) {
-                if (tok.kind != Plain) {
-                    out += style[tok.kind];
-                    escapeInto(out, QStringView(code).mid(a, b - a));
-                    out += QLatin1String("</span>");
-                } else {
-                    escapeInto(out, QStringView(code).mid(a, b - a));
-                }
+                sink.text(QStringView(code).mid(a, b - a), tok.kind);
                 pos = b;
             }
             if (tok.start + tok.length > le)
@@ -1385,14 +1370,116 @@ QString toHtml(const QString &code, const QString &language, const Palette &pale
             ++k;
         }
         if (pos < le)
-            escapeInto(out, QStringView(code).mid(pos, le - pos));
+            sink.text(QStringView(code).mid(pos, le - pos), Plain);
         if (full > le)
-            out += style[Comment] + QStringLiteral("  … %1 more characters").arg(QLocale().toString(full - le))
-                 + QLatin1String("</span>");
-        out += QLatin1String("</p>");
+            sink.more(full - le);
+        sink.endLine();
     }
-    out.squeeze(); // it is cached: keep only what it holds
+}
+
+// Text as the document takes it: the characters it would take as structure (line and
+// paragraph separators, frame markers, object replacement, controls) become U+FFFD; \r goes.
+QString clean(QStringView text) {
+    QString out;
+    out.reserve(text.size());
+    for (QChar c : text) {
+        switch (c.unicode()) {
+        case '\r': break;
+        case '\t': out += c; break;
+        case 0x2028: case 0x2029: case 0xFDD0: case 0xFDD1: case 0xFFFC: out += QChar(0xFFFD); break;
+        default: out += (c.unicode() < 0x20 || c.unicode() == 0x7F) ? QChar(0xFFFD) : c;
+        }
+    }
     return out;
+}
+
+} // namespace
+
+QString toHtml(const QString &code, const QString &language, const Palette &palette, int lines) {
+    const QString id = languageId(language);
+    struct Sink {
+        QString style[KindCount];
+        const QString lineStyle = QStringLiteral("margin:0;white-space:pre-wrap;line-height:128%");
+        QString out;
+        bool empty = false;
+        void reserve(qsizetype chars, int count) { out.reserve(chars * 3 / 2 + count * 90 + 64); }
+        void line(const QColor &background, bool isEmpty) {
+            empty = isEmpty;
+            const QString bg = background.isValid() ? QStringLiteral(";background-color:") + background.name() : QString();
+            if (empty)
+                out += QStringLiteral("<p style=\"-qt-paragraph-type:empty;") + lineStyle + bg + QStringLiteral("\"><br /></p>");
+            else
+                out += QStringLiteral("<p style=\"") + lineStyle + bg + QStringLiteral("\">");
+        }
+        void text(QStringView t, Kind kind) {
+            if (kind != Plain) {
+                out += style[kind];
+                escapeInto(out, t);
+                out += QLatin1String("</span>");
+            } else {
+                escapeInto(out, t);
+            }
+        }
+        void more(int count) {
+            out += style[Comment] + QStringLiteral("  … %1 more characters").arg(QLocale().toString(count)) + QLatin1String("</span>");
+        }
+        void endLine() {
+            if (!empty)
+                out += QLatin1String("</p>");
+        }
+    } sink;
+    for (int k = 1; k < KindCount; ++k) {
+        sink.style[k] = QStringLiteral("<span style=\"color:%1%2\">")
+                            .arg(palette.color[k].name(),
+                                 k == Comment ? QStringLiteral(";font-style:italic")
+                                 : k == Heading || (k == Meta && id == u"diff") ? QStringLiteral(";font-weight:600")
+                                                                                      : QString());
+    }
+    walk(code, Scanner(code, lookup(id)).run(), palette, lines, sink);
+    sink.out.squeeze(); // it is cached: keep only what it holds
+    return sink.out;
+}
+
+void toDocument(QTextDocument &doc, const QString &code, const QString &language, const Palette &palette, int lines) {
+    const QString id = languageId(language);
+    struct Sink {
+        QTextCursor cur;
+        QTextCharFormat format[KindCount];
+        bool first = true;
+        void reserve(qsizetype, int) {}
+        void line(const QColor &background, bool) {
+            QTextBlockFormat bf; // (no margins)
+            QTextCharFormat cf;
+            bf.setLineHeight(128, QTextBlockFormat::ProportionalHeight);
+            if (background.isValid()) {
+                // the line's colour, also in its block's character format (the HTML import puts
+                // it there, and that is what a TextEdit paints across the line)
+                bf.setBackground(QColor(background.rgb())); // (8 bits a channel, as toHtml's)
+                cf.setBackground(bf.background());
+            }
+            if (first) {
+                cur.setBlockFormat(bf);
+                cur.setBlockCharFormat(cf);
+            } else {
+                cur.insertBlock(bf, cf);
+            }
+            first = false;
+        }
+        void text(QStringView t, Kind kind) { cur.insertText(clean(t), format[kind]); }
+        void more(int count) { cur.insertText(QStringLiteral("  … %1 more characters").arg(QLocale().toString(count)), format[Comment]); }
+        void endLine() {}
+    } sink{QTextCursor(&doc)};
+    for (int k = 1; k < KindCount; ++k) {
+        QTextCharFormat &f = sink.format[k];
+        f.setForeground(QColor(palette.color[k].rgb()));
+        if (k == Comment)
+            f.setFontItalic(true);
+        else if (k == Heading || (k == Meta && id == u"diff"))
+            f.setFontWeight(600);
+    }
+    sink.cur.beginEditBlock();
+    walk(code, Scanner(code, lookup(id)).run(), palette, lines, sink);
+    sink.cur.endEditBlock();
 }
 
 } // namespace Highlight

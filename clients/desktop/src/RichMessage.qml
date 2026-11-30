@@ -38,7 +38,7 @@ Item {
                 continue
             }
             const o = segments.get(i)
-            for (const role of ["kind", "html", "lang", "label", "code", "closed", "lines"])
+            for (const role of ["kind", "md", "keep", "lang", "label", "code", "closed", "lines"])
                 if (o[role] !== s[role])
                     segments.setProperty(i, role, s[role])
         }
@@ -58,7 +58,8 @@ Item {
                 id: seg
                 required property int index
                 required property string kind
-                required property string html
+                required property string md
+                required property bool keep
                 required property string lang
                 required property string label
                 required property string code
@@ -72,9 +73,14 @@ Item {
                 Component {
                     id: proseC
                     TextEdit {
-                        readonly property rect caret: positionToRectangle(length)
+                        // (once the new text is in and laid out: `length` changes while it's
+                        // being replaced)
+                        readonly property rect caret: (filled, contentWidth, contentHeight, positionToRectangle(length))
                         width: seg.width
-                        text: seg.html
+                        // The text is filled in from C++ with a copy of the rendered document
+                        // (kept there): no `text`, so a row made again parses no HTML. Again
+                        // when the theme (revision), the markdown or the size changes.
+                        readonly property int filled: (markdown.revision, markdown.fill(textDocument, seg.md, root.fontSize, seg.keep))
                         textFormat: TextEdit.RichText
                         color: Ui.text
                         font.pixelSize: root.fontSize
