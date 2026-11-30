@@ -6878,6 +6878,45 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // Project settings: "Agent model" (index 0: the model of the chat that starts them; then the
+    // models that can use tools), read from and saved as default_agent_model; a model that's
+    // gone shows as the first choice.
+    void projectAgentModel() {
+        AppHarness h("http://127.0.0.1:1", "dark", 1100, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_w/claude-opus-5-5"}, {"default_agent_model", "pv_w/claude-haiku-5"}};
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QObject *sel = h.find("agentModelSelect");
+        QVERIFY(sel);
+        const QStringList options = sel->property("model").toStringList();
+        QCOMPARE(options.first(), QString("Same as the chat that starts them"));
+        QCOMPARE(options.size(), 6); // (not the embedding model, nor the one without tools)
+        QCOMPARE(sel->property("currentIndex").toInt(), 2); // Same, Work's Opus, Haiku
+        auto body = [&] { QVariant b; QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, b)); return b.toMap(); };
+        QCOMPARE(body().value("default_agent_model").toString(), QString("pv_w/claude-haiku-5"));
+        QVERIFY(!pd->property("dirty").toBool());
+        QTest::qWait(50);
+        h.shot("project-agent-model");
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 4)); // Sonnet
+        QCOMPARE(body().value("default_agent_model").toString(), QString("pv_p/claude-sonnet-5"));
+        QVERIFY(pd->property("dirty").toBool());
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
+        QCOMPARE(body().value("default_agent_model").toString(), QString());
+        // a model that's gone: the first choice, and untouched it isn't a change
+        QMetaObject::invokeMethod(pd, "close");
+        h.backend.m_project.insert("default_agent_model", "pv_x/gone");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(20);
+        QCOMPARE(sel->property("currentIndex").toInt(), 0);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
     // Settings → Models: every provider can be renamed (a taken name is caught before sending,
     // the server's refusal shown under the field); OpenRouter's card has its service tier.
     void providerRenameAndTier() {
