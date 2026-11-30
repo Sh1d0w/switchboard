@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -81,7 +82,14 @@ func main() {
 		}
 		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) { _ = srv.Serve(l) })
 		nw.Mesh = mesh
-		core.DenyNets(mesh.Denied) // agents may not reach the mesh
+		core.DenyNets(mesh.Denied)         // agents may not reach the mesh
+		core.DenyOwn(func() []netip.Addr { // nor, as a private git host, the server itself
+			var out []netip.Addr
+			for _, ap := range mesh.Addrs() {
+				out = append(out, ap.Addr())
+			}
+			return out
+		})
 	}
 	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
 	if err != nil {
@@ -213,6 +221,15 @@ func tailLines(s string, n int) string {
 // runMachine runs the machine agent: SB_SERVER (the control plane's address) and SB_TOKEN
 // (this machine's token) come from the environment, as the installer writes them.
 func runMachine() {
+	if len(os.Args) > 2 && os.Args[2] == "check" { // as the agent would reach SB_SERVER
+		msg, err := machine.CheckServer(strings.TrimRight(os.Getenv("SB_SERVER"), "/"), os.Getenv("SB_PLAIN_OK") == "1")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(msg)
+		return
+	}
 	fs := flag.NewFlagSet("machine", flag.ExitOnError)
 	home, _ := os.UserHomeDir()
 	dataDefault := filepath.Join(home, ".local", "share", "switchboard-machine")

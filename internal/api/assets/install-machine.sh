@@ -5,6 +5,8 @@
 set -eu
 SERVER="${1:?usage: sh install.sh <server-url>}"
 SERVER="${SERVER%/}"
+case "$SERVER" in *"
+"*|-*) echo "That isn't a server address." >&2; exit 1 ;; esac # (the checks below go line by line)
 # https, or http to this computer or a Tailscale/Headscale address (100.64.0.0/10, encrypted
 # by WireGuard); with SB_PLAIN_OK=1 (the server's command adds it when its address is a mesh
 # listener's) also http to a private or unique-local IP address on the mesh. Never to a name.
@@ -14,6 +16,33 @@ if [ "${SB_PLAIN_OK:-}" = 1 ] && printf '%s' "$SERVER" | grep -Eiq '^http://(10\
 elif ! printf '%s' "$SERVER" | grep -Eiq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
   echo "The server must be https, or http to its mesh address, not $SERVER: the token would travel in the clear." >&2; exit 1
 fi
+# Plain http to a mesh address goes only out of a mesh interface (WireGuard, or tun/tap: never
+# a LAN card, a bridge, or one with the default route), with curl bound to it: while the mesh
+# is down, or when a LAN uses the same range, whoever answers for that address would get the
+# token and could serve the agent's binary. The agent checks this again before every
+# connection. Loopback (an SSH tunnel) needs no check.
+mesh_dev() {
+  command -v ip >/dev/null 2>&1 || return 1
+  dev="$(ip route get "$1" 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
+  d="/sys/class/net/$dev"
+  [ -n "$dev" ] && [ -d "$d" ] || return 1
+  if [ -e "$d/device" ] || [ -e "$d/bridge" ] || [ -e "$d/brport" ]; then return 1; fi
+  [ -e "$d/tun_flags" ] || grep -qx 'DEVTYPE=wireguard' "$d/uevent" 2>/dev/null || return 1
+  if ip route show table all dev "$dev" 2>/dev/null | grep -qE '^(default|0\.0\.0\.0/0|::/0) '; then return 1; fi
+  printf '%s\n' "$dev"
+}
+VIA=""
+case "$SERVER" in
+  http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
+  http://*)
+    IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
+    DEV="$(mesh_dev "$IP")" || { echo "The route to $IP doesn't go through a mesh interface (WireGuard, Tailscale, ZeroTier…): is the mesh up on this computer? Not sending the token over the LAN." >&2; exit 1; }
+    VIA="if!$DEV"
+    echo "Reaching $SERVER through $DEV."
+    ;;
+esac
+fetch() { if [ -n "$VIA" ]; then curl --interface "$VIA" "$@"; else curl "$@"; fi; }
+
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ;;
   *) echo "Switchboard machines are Linux x86-64 for now (this is $(uname -s)/$(uname -m))." >&2; exit 1 ;;
@@ -35,7 +64,7 @@ UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboard-machine.service
 mkdir -p "$BIN" "$CONF" "$(dirname "$UNIT")"
 chmod 700 "$CONF"
 echo "Downloading the agent from $SERVER …"
-curl -fsSL -H "Authorization: Bearer $TOKEN" "$SERVER/machine/v1/binary" -o "$BIN/switchboardd.new"
+fetch -fsSL -H "Authorization: Bearer $TOKEN" "$SERVER/machine/v1/binary" -o "$BIN/switchboardd.new"
 chmod 755 "$BIN/switchboardd.new"
 mv "$BIN/switchboardd.new" "$BIN/switchboardd"
 ( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env"; [ -z "$PLAIN" ] || echo SB_PLAIN_OK=1 >> "$CONF/env" )

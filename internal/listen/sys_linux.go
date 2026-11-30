@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -59,6 +60,10 @@ func ReadSystem() (System, error) {
 				ifc.Kind = "wireguard"
 			case exists(dir + "/tun_flags"):
 				ifc.Kind = "tun"
+				// IFF_TAP: a virtual Ethernet port (ZeroTier, or a VM's tap): unknown flags count as tap
+				f, err := os.ReadFile(dir + "/tun_flags")
+				v, perr := strconv.ParseUint(strings.TrimSpace(string(f)), 0, 32)
+				ifc.Tap = err != nil || perr != nil || v&0x0002 != 0
 			}
 		}
 		sys.Ifaces = append(sys.Ifaces, ifc)
@@ -152,17 +157,93 @@ func readRoutes() (map[int][]netip.Prefix, bool, error) {
 	return routes, opaque, nil
 }
 
-// bindToDevice is the listening socket's Control: it only takes packets that came in on the
-// interface (a container on docker0 sending to the mesh address is refused by the kernel).
-func bindToDevice(name string) func(network, address string, c syscall.RawConn) error {
+const soBindToIfindex = 62 // SO_BINDTOIFINDEX (Linux 5.0)
+
+// BindToIndex is a socket's Control that binds it to the interface with this index (the one
+// that was checked, not whatever has its name by then): a listening socket then only takes
+// packets that came in on it (a container on docker0 sending to the mesh address is refused
+// by the kernel), and a dialling one only sends through it.
+func BindToIndex(index int) func(network, address string, c syscall.RawConn) error {
 	return func(network, address string, c syscall.RawConn) error {
 		var serr error
-		if err := c.Control(func(fd uintptr) { serr = syscall.BindToDevice(int(fd), name) }); err != nil {
+		if err := c.Control(func(fd uintptr) { serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, soBindToIfindex, index) }); err != nil {
 			return err
 		}
 		if serr != nil {
-			return fmt.Errorf("binding to %s (SO_BINDTODEVICE): %w", name, serr)
+			return fmt.Errorf("binding to interface %d (SO_BINDTOIFINDEX): %w", index, serr)
 		}
 		return nil
 	}
+}
+
+// routeGet asks the kernel which interface it would send a packet to ip through (as `ip route
+// get`: policy rules and every table apply).
+func routeGet(ip netip.Addr) (int, error) {
+	ip = ip.Unmap()
+	fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_ROUTE)
+	if err != nil {
+		return 0, err
+	}
+	defer syscall.Close(fd)
+	if err := syscall.Bind(fd, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
+		return 0, err
+	}
+	fam := syscall.AF_INET
+	if ip.Is6() {
+		fam = syscall.AF_INET6
+	}
+	dst := ip.AsSlice()
+	alen := syscall.SizeofRtAttr + len(dst)
+	b := make([]byte, syscall.NLMSG_HDRLEN+syscall.SizeofRtMsg+alen)
+	ne := binary.NativeEndian
+	ne.PutUint32(b[0:], uint32(len(b)))
+	ne.PutUint16(b[4:], syscall.RTM_GETROUTE)
+	ne.PutUint16(b[6:], syscall.NLM_F_REQUEST)
+	ne.PutUint32(b[8:], 1)
+	b[16] = byte(fam)         // rtm_family
+	b[17] = byte(ip.BitLen()) // rtm_dst_len
+	a := b[syscall.NLMSG_HDRLEN+syscall.SizeofRtMsg:]
+	ne.PutUint16(a[0:], uint16(alen))
+	ne.PutUint16(a[2:], syscall.RTA_DST)
+	copy(a[4:], dst)
+	if err := syscall.Sendto(fd, b, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
+		return 0, err
+	}
+	buf := make([]byte, 16384)
+	n, _, err := syscall.Recvfrom(fd, buf, 0)
+	if err != nil {
+		return 0, err
+	}
+	msgs, err := syscall.ParseNetlinkMessage(buf[:n])
+	if err != nil {
+		return 0, err
+	}
+	for i := range msgs {
+		m := &msgs[i]
+		switch m.Header.Type {
+		case syscall.NLMSG_ERROR:
+			if len(m.Data) >= 4 {
+				if e := int32(ne.Uint32(m.Data)); e != 0 {
+					return 0, fmt.Errorf("no route to %s: %w", ip, syscall.Errno(-e))
+				}
+			}
+		case syscall.RTM_NEWROUTE:
+			if len(m.Data) < syscall.SizeofRtMsg {
+				continue
+			}
+			if rt := (*syscall.RtMsg)(unsafe.Pointer(&m.Data[0])); rt.Type != syscall.RTN_UNICAST {
+				return 0, fmt.Errorf("no route to %s (it's local, or unreachable)", ip)
+			}
+			attrs, err := syscall.ParseNetlinkRouteAttr(m)
+			if err != nil {
+				return 0, err
+			}
+			for _, at := range attrs {
+				if at.Attr.Type == syscall.RTA_OIF && len(at.Value) >= 4 {
+					return int(ne.Uint32(at.Value)), nil
+				}
+			}
+		}
+	}
+	return 0, fmt.Errorf("no route to %s", ip)
 }

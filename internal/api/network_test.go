@@ -237,7 +237,13 @@ func TestMachineInstallPlainOK(t *testing.T) {
 		if out["plain_ok"] != c.want || strings.Contains(inst, "SB_PLAIN_OK=1") != c.want {
 			t.Errorf("%s: %v", c.primary, out)
 		}
+		// plain http to a mesh address: fetched only through a mesh interface
+		if _, ip := plainMeshIP(c.primary); ip != strings.Contains(inst, "ip route get") {
+			t.Errorf("%s: route check %v", c.primary, inst)
+		}
 	}
+	n0 := &Network{Loopback: "127.0.0.1:7777", PublicURLs: []string{"http://10.8.0.1:7777"}, Mesh: mesh}
+	t.Logf("mesh install command: %s", machineCreated(&API{base: n0.Primary(), net: n0}, nil, "x")["install"])
 	// today's command, unchanged
 	n := &Network{PublicURLs: []string{"https://box.tail1234.ts.net"}}
 	if got := machineCreated(&API{base: n.Primary(), net: n}, nil, "sbm_x")["install"]; got != "curl -fsSL https://box.tail1234.ts.net/machine/install.sh | sh -s -- https://box.tail1234.ts.net" {
