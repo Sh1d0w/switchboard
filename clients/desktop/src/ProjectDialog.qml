@@ -617,6 +617,7 @@ Popup {
                             id: env
                             Layout.fillWidth: true
                             rows: 4
+                            wrapMode: TextEdit.Wrap // (a long value shows whole; one NAME=value a line still)
                             placeholder: "NAME=value"
                         }
                         RowLayout {
