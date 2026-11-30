@@ -1,27 +1,257 @@
 import QtQuick
+import QtQuick.Controls
 
-// Full-window image view. Click or Esc closes it.
+// Full-window picture viewer, on a message's pictures: prev/next (buttons, Left/Right), "2 / 5",
+// the picture's name and caption under it; zoom with the wheel or a pinch, double-click for
+// 2.5x and back, drag to pan when zoomed. Only a click on the dark background (or Esc, in
+// Main, or the x) closes it: clicks on the picture and the bars don't.
+// items: [{sha, name, caption, mime} or {url, name}] (a url when it isn't on the server yet)
 Rectangle {
     id: box
-    property string url: ""
+    property var items: []
+    property int index: 0
     property bool shown: false
-    function show(u) { url = u; shown = true }
-    function hide() { shown = false }
+    readonly property int count: items ? items.length : 0
+    readonly property var current: count > 0 ? items[Math.max(0, Math.min(index, count - 1))] : ({})
+    readonly property string url: current.url ? current.url : current.sha ? backend.blobUrl(current.sha) : ""
+    readonly property string caption: current.caption || ""
+    // zoom (1 = fit) and pan (px, from the middle)
+    property real zoom: 1
+    property real panX: 0
+    property real panY: 0
+    readonly property real maxZoom: 6
+
+    // the keys go to the viewer while it shows (a focused composer would keep Left/Right),
+    // and back to whatever had them before
+    property Item returnFocus: null
+    function show(list, at) {
+        items = list || []
+        index = Math.max(0, Math.min(at || 0, count - 1))
+        resetZoom()
+        if (!shown) returnFocus = box.Window.activeFocusItem
+        shown = true
+        box.forceActiveFocus()
+    }
+    function hide() {
+        if (!shown) return
+        shown = false
+        if (returnFocus && box.activeFocus) returnFocus.forceActiveFocus()
+        returnFocus = null
+    }
+    function next() { if (index < count - 1) { index++; resetZoom() } }
+    function prev() { if (index > 0) { index--; resetZoom() } }
+    function resetZoom() { zoom = 1; panX = 0; panY = 0 }
+    // pan kept so the picture never leaves more than the empty margin it had at fit
+    function clampPan() {
+        const mx = Math.max(0, (pic.paintedWidth * zoom - view.width) / 2)
+        const my = Math.max(0, (pic.paintedHeight * zoom - view.height) / 2)
+        panX = Math.max(-mx, Math.min(mx, panX))
+        panY = Math.max(-my, Math.min(my, panY))
+    }
+    // zoom to z keeping the point p (in view's coordinates) where it is
+    function zoomAt(z, p) {
+        z = Math.max(1, Math.min(maxZoom, z))
+        const cx = view.width / 2 + panX, cy = view.height / 2 + panY // the picture's middle
+        panX += (p.x - cx) * (1 - z / zoom)
+        panY += (p.y - cy) * (1 - z / zoom)
+        zoom = z
+        clampPan()
+    }
+    // whether a point (in box's coordinates) is on the picture as shown
+    function onPicture(p) {
+        const q = pic.mapFromItem(box, p.x, p.y)
+        const x0 = (pic.width - pic.paintedWidth) / 2, y0 = (pic.height - pic.paintedHeight) / 2
+        return pic.status === Image.Ready && q.x >= x0 && q.x <= x0 + pic.paintedWidth && q.y >= y0 && q.y <= y0 + pic.paintedHeight
+    }
+    function onBar(p) {
+        return p.y < topBar.y + topBar.height || p.y > bottomBar.y || (prevBtn.visible && prevBtn.contains(prevBtn.mapFromItem(box, p.x, p.y)))
+               || (nextBtn.visible && nextBtn.contains(nextBtn.mapFromItem(box, p.x, p.y)))
+    }
+
     anchors.fill: parent
     color: Qt.rgba(0, 0, 0, 0.86)
     opacity: shown ? 1 : 0
     visible: opacity > 0
     z: 200
     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-    Image {
+
+    Item { // where the picture goes: between the bars, clear of the arrows
+        id: view
         anchors.fill: parent
-        anchors.margins: 40
-        source: box.url
-        sourceSize.width: 2560
-        fillMode: Image.PreserveAspectFit
-        asynchronous: true
-        scale: box.shown ? 1 : 0.96
-        Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+        anchors.topMargin: topBar.height
+        anchors.bottomMargin: bottomBar.height
+        anchors.leftMargin: 64
+        anchors.rightMargin: 64
+        Image {
+            id: pic
+            objectName: "lightboxImage"
+            anchors.fill: parent
+            anchors.margins: 8
+            source: box.url
+            sourceSize.width: 2560
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+            transform: [
+                Scale { origin.x: pic.width / 2; origin.y: pic.height / 2; xScale: box.zoom; yScale: box.zoom },
+                Translate { x: box.panX; y: box.panY }
+            ]
+            scale: box.shown ? 1 : 0.96
+            Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+        }
+        Spinner { anchors.centerIn: parent; size: 22; running: box.shown && pic.status === Image.Loading }
+        WheelHandler {
+            id: wheel
+            onWheel: (event) => box.zoomAt(box.zoom * Math.pow(1.0015, event.angleDelta.y), wheel.point.position)
+        }
+        PinchHandler { // (a touchpad's pinch)
+            target: null
+            property real startZoom: 1
+            onActiveChanged: if (active) startZoom = box.zoom
+            onActiveScaleChanged: box.zoomAt(startZoom * activeScale, centroid.position)
+        }
+        DragHandler { // pan, when zoomed in
+            target: null
+            enabled: box.zoom > 1
+            property real startX: 0
+            property real startY: 0
+            onActiveChanged: if (active) { startX = box.panX; startY = box.panY }
+            onTranslationChanged: if (active) { box.panX = startX + translation.x; box.panY = startY + translation.y; box.clampPan() }
+            cursorShape: active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+        }
     }
-    TapHandler { onTapped: box.hide() }
+
+    TapHandler { // the background closes it; a double-click on the picture zooms in and back
+        onTapped: (point) => { if (!box.onPicture(point.position) && !box.onBar(point.position)) box.hide() }
+        onDoubleTapped: (point) => {
+            if (!box.onPicture(point.position)) return
+            if (box.zoom > 1) box.resetZoom()
+            else box.zoomAt(2.5, view.mapFromItem(box, point.position.x, point.position.y))
+        }
+    }
+
+    Item { // top: where it is in the set, and close
+        id: topBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 52
+        Rectangle {
+            anchors.centerIn: parent
+            visible: box.count > 1
+            width: counter.implicitWidth + 20
+            height: 26
+            radius: 13
+            color: Qt.rgba(0, 0, 0, 0.5)
+            Text {
+                id: counter
+                objectName: "lightboxCounter"
+                anchors.centerIn: parent
+                text: qsTr("%1 / %2").arg(box.index + 1).arg(box.count)
+                color: "white" // (over the dark backdrop, whatever the theme)
+                font.pixelSize: Ui.fontSmall + 1
+                font.weight: Font.DemiBold
+            }
+        }
+        RoundButton {
+            objectName: "lightboxClose"
+            anchors.right: parent.right
+            anchors.rightMargin: 14
+            anchors.verticalCenter: parent.verticalCenter
+            icon: "x"
+            tip: qsTr("Close (Esc)")
+            onClicked: box.hide()
+        }
+    }
+
+    RoundButton {
+        id: prevBtn
+        objectName: "lightboxPrev"
+        anchors.left: parent.left
+        anchors.leftMargin: 14
+        anchors.verticalCenter: view.verticalCenter
+        visible: box.count > 1
+        enabled: box.index > 0
+        icon: "chevron-left"
+        tip: qsTr("Previous (Left)")
+        onClicked: box.prev()
+    }
+    RoundButton {
+        id: nextBtn
+        objectName: "lightboxNext"
+        anchors.right: parent.right
+        anchors.rightMargin: 14
+        anchors.verticalCenter: view.verticalCenter
+        visible: box.count > 1
+        enabled: box.index < box.count - 1
+        icon: "chevron-right"
+        tip: qsTr("Next (Right)")
+        onClicked: box.next()
+    }
+
+    Rectangle { // bottom: the picture's name and what the agent said it shows
+        id: bottomBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: barCol.height + 24
+        color: Qt.rgba(0, 0, 0, 0.55)
+        Column {
+            id: barCol
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 12
+            width: Math.min(parent.width - 48, 860)
+            spacing: 4
+            Text {
+                objectName: "lightboxName"
+                width: parent.width
+                textFormat: Text.PlainText
+                text: box.current.name || ""
+                visible: text !== ""
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideMiddle
+                color: "white"
+                font.pixelSize: Ui.fontSmall + 1
+                font.weight: Font.DemiBold
+            }
+            Flickable { // a long caption scrolls, within 30% of the window
+                width: parent.width
+                height: Math.min(captionText.implicitHeight, box.height * 0.3)
+                visible: box.caption !== ""
+                contentHeight: captionText.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                Text {
+                    id: captionText
+                    objectName: "lightboxCaption"
+                    width: parent.width
+                    textFormat: Text.PlainText
+                    text: box.caption
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: lineCount > 1 ? Text.AlignLeft : Text.AlignHCenter
+                    color: Qt.rgba(1, 1, 1, 0.82)
+                    font.pixelSize: Ui.fontSmall + 1
+                }
+            }
+        }
+    }
+
+    Keys.onLeftPressed: box.prev()
+    Keys.onRightPressed: box.next()
+
+    // a round button over the dark backdrop (white, whatever the theme)
+    component RoundButton: Rectangle {
+        id: rb
+        property string icon: ""
+        property string tip: ""
+        signal clicked()
+        width: 40; height: 40; radius: 20
+        color: Qt.rgba(1, 1, 1, rbHover.hovered && rb.enabled ? 0.22 : 0.12)
+        opacity: enabled ? 1 : 0.35
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+        Icon { anchors.centerIn: parent; name: rb.icon; size: 20; color: "white" }
+        HoverHandler { id: rbHover; cursorShape: rb.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+        TapHandler { gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: rb.clicked() }
+        ToolTip.visible: rbHover.hovered && rb.tip !== ""
+        ToolTip.text: rb.tip
+        ToolTip.delay: 500
+    }
 }

@@ -34,6 +34,9 @@
 #include "theme.h"
 #include "threadmodel.h"
 #include <QSignalSpy>
+#include <QPainter>
+#include <QBuffer>
+#include <QWheelEvent>
 #include <QJSValue>
 #include <QQmlContext>
 #include <QQmlExpression>
@@ -353,6 +356,37 @@ static QByteArray paletteToml(const QString &look) {
 
 // The app's views against a server (a MockGitHost, or nothing at 127.0.0.1:1), in a look
 // ("dark" or "light"), with everything QML reaches: the chat pane, Settings panes, dialogs.
+// Pictures for the image tests: a PNG per sha, w x h, a colour and a big number on it,
+// served by host as the server's blobs.
+static QByteArray pngOf(int w, int h, QColor color, const QString &label) {
+    QImage img(w, h, QImage::Format_RGB32);
+    img.fill(color);
+    QPainter p(&img);
+    p.setPen(QPen(Qt::white, 6));
+    p.drawRect(img.rect().adjusted(3, 3, -4, -4));
+    QFont f = p.font();
+    f.setPixelSize(qMin(w, h) / 3);
+    p.setFont(f);
+    p.drawText(img.rect(), Qt::AlignCenter, label);
+    p.end();
+    QByteArray out;
+    QBuffer buf(&out);
+    buf.open(QIODevice::WriteOnly);
+    img.save(&buf, "PNG");
+    return out;
+}
+static void serveBlobs(MockGitHost &host, const QHash<QString, QByteArray> &blobs) {
+    host.custom = [blobs](const MockGitHost::Req &r, int &status, QByteArray &out) {
+        if (!r.path.startsWith("/blobs/"))
+            return false;
+        const QString sha = r.path.mid(7);
+        if (!blobs.contains(sha))
+            status = 404;
+        out = blobs.value(sha);
+        return true;
+    };
+}
+
 struct AppHarness {
     QTemporaryDir themeDir;
     std::unique_ptr<Theme> theme;
@@ -364,7 +398,10 @@ struct AppHarness {
     QQuickView view; // (last: it goes first)
     QStringList warnings;
     AppHarness(const QString &server, const QString &look = "dark", int w = 1000, int h = 720) : backend(server) {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        // (SB_SHOTS_GPU: the platform's graphics, for pictures of what the software renderer
+        // leaves out, such as MultiEffect's rounded thumbnails; e.g. under xvfb-run with -platform xcb)
+        if (qEnvironmentVariableIsEmpty("SB_SHOTS_GPU"))
+            QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         QDir(themeDir.path()).mkpath("theme");
         QFile colors(themeDir.path() + "/theme/colors.toml");
         if (colors.open(QIODevice::WriteOnly))
@@ -1150,7 +1187,7 @@ private slots:
         view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QObject *strip = view.rootObject();
-        QSignalSpy opened(strip, SIGNAL(openImage(QString)));
+        QSignalSpy opened(strip, SIGNAL(openImage(QVariant,int)));
         const QVariantList refs{QVariantMap{{"sha", QString(64, 'a')}, {"name", "a.png"}, {"mime", "image/png"}, {"size", 10}},
                                 QVariantMap{{"sha", QString(64, 'b')}, {"name", "b.txt"}, {"mime", "text/plain"}, {"size", 5}}};
         QMetaObject::invokeMethod(strip, "restore", Q_ARG(QVariant, QVariant(refs)));
@@ -1163,7 +1200,12 @@ private slots:
 
         QTest::mouseClick(&view, Qt::LeftButton, {}, QPoint(30, 44)); // the thumbnail
         QTRY_COMPARE(opened.count(), 1);
-        QVERIFY(opened.at(0).at(0).toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+        { // the viewer gets the waiting pictures (not the text file), from the one clicked
+            const QVariantList pics = opened.at(0).at(0).value<QJSValue>().toVariant().toList();
+            QCOMPARE(pics.size(), 1);
+            QVERIFY(pics[0].toMap().value("url").toString().endsWith("/api/v1/blobs/" + QString(64, 'a')));
+            QCOMPARE(opened.at(0).at(1).toInt(), 0);
+        }
 
         // hovering shows its remove button (clicked before the tile's tooltip shows: in this
         // short window it would cover the button)
@@ -1616,7 +1658,7 @@ private slots:
     // stay media rows of their own.
     void helperMediaGroupsUnderTheHelper() {
         auto media = [](qint64 id, const char *sha, const char *name, const char *from, const char *mime = "image/png") {
-            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10}, {"caption", ""}};
+            QVariantMap p{{"sha", QString(64, sha[0])}, {"name", name}, {"mime", mime}, {"size", 10}, {"caption", QString("what %1 shows").arg(name)}};
             if (*from)
                 p.insert({{"from", from}, {"role", "implementer"}, {"title", "Drag and drop"}});
             return ev(id, "media", p);
@@ -1652,6 +1694,10 @@ private slots:
         const QVariantMap first = row.meta.value("items").toList().first().toMap();
         QCOMPARE(first.value("sha").toString(), QString(64, 'a'));
         QCOMPARE(first.value("mime").toString(), QString("image/png"));
+        // each file keeps its own caption (it's shown under that picture, not in a list)
+        for (const auto &f : row.meta.value("items").toList())
+            QCOMPARE(f.toMap().value("caption").toString(), QString("what %1 shows").arg(f.toMap().value("name").toString()));
+        QCOMPARE(live.items()[3].text, QString("what mine.png shows")); // (the chat's own: the row's text)
     }
 
     // A helper started with the user's push/PR permission says so on its card.
@@ -2749,9 +2795,13 @@ private slots:
         for (const char *name : {"log.txt", "notes.pdf"}) // a helper's files, in the main chat (no pictures: nothing to fetch)
             backend.m_chat.apply(ev(name[0] == 'n' ? 4 : 3, "media", {{"sha", QString(64, name[0])}, {"name", name}, {"mime", name[0] == 'n' ? "application/pdf" : "text/plain"},
                                                  {"size", 10}, {"caption", "the empty state"}, {"from", "h1"}, {"role", "tester"}, {"title", "h1 title"}}));
+        for (const char *name : {"a-empty.png", "b-full.png"}) // and pictures, each with what it shows
+            backend.m_chat.apply(ev(name[0] == 'a' ? 6 : 7, "media", {{"sha", QString(64, name[0])}, {"name", name}, {"mime", "image/png"}, {"size", 10},
+                                                 {"caption", QString("caption of ") + name}, {"from", "h1"}, {"role", "tester"}, {"title", "h1 title"}}));
         QCOMPARE(backend.m_chat.items().last().kind, QString("helperMedia"));
+        QCOMPARE(backend.m_chat.items().last().meta.value("items").toList().size(), 4);
         // a push waiting for approval: its card, with the staged diff, loads cleanly
-        backend.m_chat.apply(ev(5, "approval", {{"id", "ib_push"}, {"action", "push_branch"}, {"repo", "app"}, {"chat_branch", "sb/x"}, {"commit", QString(40, 'a')}}));
+        backend.m_chat.apply(ev(8, "approval", {{"id", "ib_push"}, {"action", "push_branch"}, {"repo", "app"}, {"chat_branch", "sb/x"}, {"commit", QString(40, 'a')}}));
         backend.m_inbox = {QVariantMap{{"id", "ib_push"}, {"kind", "approval"}, {"project_id", pid}, {"body", "{}"}}};
         QVERIFY(backend.m_chat.items()[0].meta.value("delivered").toBool());
         QStringList warnings;
@@ -2796,6 +2846,22 @@ private slots:
                     walk(qobject_cast<const QQuickItem *>(pane));
                     QCOMPARE(lean, QString(id) == "main");
                     QVERIFY2(attributed, "the helper's files aren't attributed to it");
+                    { // a picture's caption sits under its own tile, not in a "name: caption" list
+                        QStringList under;
+                        for (QQuickItem *c : itemsNamed(const_cast<QQuickItem *>(qobject_cast<const QQuickItem *>(pane)), "attachmentCaption"))
+                            if (c->isVisible())
+                                under << c->property("text").toString();
+                        under.sort();
+                        QCOMPARE(under, (QStringList{"caption of a-empty.png", "caption of b-full.png"}));
+                        bool listed = false;
+                        std::function<void(const QQuickItem *)> find = [&](const QQuickItem *item) {
+                            listed |= item->property("text").toString().contains("a-empty.png: ");
+                            for (const QQuickItem *c : item->childItems())
+                                find(c);
+                        };
+                        find(qobject_cast<const QQuickItem *>(pane));
+                        QVERIFY2(!listed, "a picture's caption is still listed under the grid");
+                    }
                     if (QString(id) != "main")
                         QVERIFY2(titled, qPrintable(QString("%1's header doesn't show its title").arg(id)));
                     if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
@@ -2811,7 +2877,251 @@ private slots:
             }
             QTest::qWait(50);
         }
+        // (the pictures have no server to come from here: chatPanePictures shows them)
+        warnings.removeIf([](const QString &w) { return w.contains("QQuickImage: Connection refused"); });
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // A message's pictures: a lone one is a thumbnail 240 px on its long side (the shape kept,
+    // clamped), several tile; labelled, each carries its caption under it, two to a row; a
+    // click opens the viewer on the message's pictures (not its other files) at the one clicked.
+    void attachmentGridThumbnailsAndCaptions() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QList<QColor> colors{QColor("#2f6fdf"), QColor("#d0634b"), QColor("#3a9d5d"), QColor("#8a55c8")};
+        for (int i = 0; i < 4; i++)
+            blobs.insert(QString(64, QChar('a' + i)), pngOf(i == 1 ? 500 : 1600, i == 1 ? 1500 : 1000, colors[i], QString::number(i + 1)));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 760, 820);
+        QVERIFY2(h.load(R"(Rectangle {
+            color: Ui.bg
+            Column {
+                x: 20; y: 20; spacing: 24; width: 560
+                AttachmentGrid { objectName: "wide"; alignLeft: true; labelled: true; maxWidth: 560
+                    items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "wide.png", mime: "image/png", w: 1600, h: 1000,
+                              caption: "The settings page after the fix: the save button sits under the form." }] }
+                AttachmentGrid { objectName: "tall"; alignLeft: true; maxWidth: 560
+                    items: [{ sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", name: "tall.png", mime: "image/png", w: 500, h: 1500 }] }
+                AttachmentGrid { objectName: "gallery"; alignLeft: true; labelled: true; maxWidth: 560
+                    items: [{ sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", name: "01-empty.png", mime: "image/png", caption: "Empty state: no chats yet, the composer is disabled." },
+                            { sha: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", name: "02-one.png", mime: "image/png", caption: "One chat: its card shows the model and the status, and a long caption is cut after three lines so the grid stays tidy and readable." },
+                            { sha: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", name: "03-notes.png", mime: "image/png", caption: "" },
+                            { sha: "eeee", name: "notes.pdf", mime: "application/pdf", size: 2048, caption: "the notes" }] }
+            }
+        })"), qPrintable(h.warnings.join("\n")));
+        QObject *wide = h.find("wide"), *tall = h.find("tall"), *gallery = h.find("gallery");
+        QVERIFY(wide && tall && gallery);
+        auto tiles = [&](QObject *grid) { return itemsNamed(qobject_cast<QQuickItem *>(grid), "attachmentTile"); };
+        auto captions = [&](QObject *grid) {
+            QStringList out;
+            for (QQuickItem *c : itemsNamed(qobject_cast<QQuickItem *>(grid), "attachmentCaption"))
+                if (c->isVisible())
+                    out << c->property("text").toString();
+            return out;
+        };
+        // a lone picture: a thumbnail, its long side 240, the shape from its size
+        QCOMPARE(tiles(wide).size(), 1);
+        QCOMPARE(tiles(wide)[0]->width(), 240.0);
+        QCOMPARE(tiles(wide)[0]->height(), 150.0);
+        QCOMPARE(tiles(tall)[0]->height(), 240.0);
+        QCOMPARE(tiles(tall)[0]->width(), 80.0);
+        QCOMPARE(captions(wide), QStringList{"The settings page after the fix: the save button sits under the form."});
+        QVERIFY(captions(tall).isEmpty()); // (not labelled: a user's upload)
+        // several, labelled: two to a row, each caption under its own tile, cut at three lines
+        QCOMPARE(gallery->property("cols").toInt(), 2);
+        const auto g = tiles(gallery);
+        QCOMPARE(g.size(), 3);
+        QCOMPARE(g[0]->mapToScene({0, 0}).y(), g[1]->mapToScene({0, 0}).y());
+        QVERIFY(g[2]->mapToScene({0, 0}).y() > g[0]->mapToScene({0, 0}).y());
+        QCOMPARE(captions(gallery), (QStringList{"Empty state: no chats yet, the composer is disabled.",
+                                                 "One chat: its card shows the model and the status, and a long caption is cut after three lines so the grid stays tidy and readable."}));
+        for (QQuickItem *c : itemsNamed(qobject_cast<QQuickItem *>(gallery), "attachmentCaption")) {
+            QVERIFY(c->property("lineCount").toInt() <= 3);
+            if (c->isVisible()) {
+                QCOMPARE(c->width(), g[0]->width());
+                // under its tile
+                QQuickItem *tile = c->parentItem()->childItems().first();
+                QVERIFY(c->mapToScene({0, 0}).y() >= tile->mapToScene({0, tile->height()}).y());
+            }
+        }
+        QVERIFY(itemsNamed(qobject_cast<QQuickItem *>(gallery), "attachmentCaption")[1]->property("truncated").toBool());
+        // the pictures arrived from the server
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + QString(64, 'c')) > 0, 3000);
+        QTest::qWait(300);
+        // a picture's shape is remembered once it has loaded (its next showing reserves its room)
+        const QString shape = "((s) => s[0] > 0 ? s[1] / s[0] : 0)(Ui.imageSize(\"" + QString(64, 'c') + "\"))";
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(gallery, shape).toDouble(), 1000.0 / 1600.0, 3000);
+        // a click opens the viewer on the three pictures, at the one clicked
+        QSignalSpy opened(gallery, SIGNAL(openImage(QVariant,int)));
+        const QPointF at = g[1]->mapToScene({g[1]->width() / 2, g[1]->height() / 2});
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at.toPoint());
+        QTRY_COMPARE(opened.count(), 1);
+        const QVariantList pics = opened.at(0).at(0).value<QJSValue>().toVariant().toList();
+        QCOMPARE(pics.size(), 3);
+        QCOMPARE(opened.at(0).at(1).toInt(), 1);
+        QCOMPARE(pics[1].toMap().value("name").toString(), QString("02-one.png"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("attachment-grid");
+    }
+
+    // The viewer steps through a message's pictures: the arrows and Left/Right move (and stop
+    // at the ends), "2 / 3" and the caption follow; the wheel zooms and a click on the picture,
+    // zoomed or not, leaves it open; a click on the dark background closes it.
+    void lightboxStepsThroughAMessagesPictures() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QList<QColor> colors{QColor("#2f6fdf"), QColor("#d0634b"), QColor("#3a9d5d")};
+        for (int i = 0; i < 3; i++)
+            blobs.insert(QString(64, QChar('a' + i)), pngOf(1200, 800, colors[i], QString::number(i + 1)));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 760);
+        // (a composer with the keys, as in the app: its arrow keys mustn't keep the viewer's)
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; TextArea { objectName: \"composer\"; width: 300; height: 40; text: \"draft\"; focus: true }"
+                        " Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *box = h.find("lightbox");
+        QVERIFY(box);
+        auto *composer = qobject_cast<QQuickItem *>(h.find("composer"));
+        QVERIFY(composer);
+        composer->forceActiveFocus();
+        QTRY_VERIFY(composer->hasActiveFocus());
+        QVariantList items;
+        for (int i = 0; i < 3; i++)
+            items << QVariantMap{{"sha", QString(64, QChar('a' + i))}, {"name", QString("0%1-step.png").arg(i + 1)}, {"mime", "image/png"},
+                                 {"caption", i == 1 ? "" : QString("Step %1: what the screen shows after it.").arg(i + 1)}};
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 0));
+        QTRY_VERIFY(box->property("visible").toBool());
+        auto shown = [&](const char *name) { return h.showing(name) ? h.showing(name)->property("text").toString() : QString(); };
+        QQuickItem *pic = h.showing("lightboxImage");
+        QVERIFY(pic);
+        QTRY_COMPARE_WITH_TIMEOUT(pic->property("status").toInt(), 1, 3000); // Image.Ready
+        QCOMPARE(shown("lightboxCounter"), QString("1 / 3"));
+        QCOMPARE(shown("lightboxCaption"), QString("Step 1: what the screen shows after it."));
+        QCOMPARE(shown("lightboxName"), QString("01-step.png"));
+        h.shot("lightbox-first");
+
+        QVERIFY(qobject_cast<QQuickItem *>(box)->hasActiveFocus()); // the keys are the viewer's now
+        QTest::keyClick(&h.view, Qt::Key_Left); // (the first: stays)
+        QCOMPARE(box->property("index").toInt(), 0);
+        QTest::keyClick(&h.view, Qt::Key_Right);
+        QCOMPARE(box->property("index").toInt(), 1);
+        QCOMPARE(shown("lightboxCounter"), QString("2 / 3"));
+        QCOMPARE(shown("lightboxCaption"), QString()); // (none for this one)
+        QCOMPARE(shown("lightboxName"), QString("02-step.png"));
+        QQuickItem *next = h.showing("lightboxNext");
+        QVERIFY(next);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, next->mapToScene({20, 20}).toPoint());
+        QTRY_COMPARE(box->property("index").toInt(), 2);
+        QCOMPARE(shown("lightboxCaption"), QString("Step 3: what the screen shows after it."));
+        QTest::keyClick(&h.view, Qt::Key_Right); // (the last: stays)
+        QCOMPARE(box->property("index").toInt(), 2);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, next->mapToScene({20, 20}).toPoint()); // (disabled: nor closes)
+        QTest::qWait(50);
+        QVERIFY(box->property("shown").toBool());
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.showing("lightboxPrev")->mapToScene({20, 20}).toPoint());
+        QTRY_COMPARE(box->property("index").toInt(), 1);
+        QTRY_COMPARE_WITH_TIMEOUT(pic->property("status").toInt(), 1, 3000);
+
+        // a click on the picture leaves it open; the wheel zooms in on it, and still
+        const QPoint mid(500, 380);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, mid);
+        QTest::qWait(400); // (past a double click)
+        QVERIFY(box->property("shown").toBool());
+        QWheelEvent wheel(QPointF(mid), h.view.mapToGlobal(QPointF(mid)), QPoint(), QPoint(0, 480), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(&h.view, &wheel);
+        QTRY_VERIFY(box->property("zoom").toReal() > 1.5);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(150, 380));
+        QTest::qWait(400);
+        QVERIFY2(box->property("shown").toBool(), "a click on the zoomed picture closed the viewer");
+        h.shot("lightbox-zoomed");
+        QTest::keyClick(&h.view, Qt::Key_Right); // stepping on resets the zoom
+        QCOMPARE(box->property("index").toInt(), 2);
+        QCOMPARE(box->property("zoom").toReal(), 1.0);
+        h.shot("lightbox-last");
+
+        // the close button, and the dark background, close it
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(30, 140));
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY(composer->hasActiveFocus()); // and back to the composer
+        QCOMPARE(composer->property("cursorPosition").toInt(), 0); // (whose caret the arrows never moved)
+        QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 1));
+        QCOMPARE(box->property("index").toInt(), 1);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.showing("lightboxClose")->mapToScene({20, 20}).toPoint());
+        QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Pictures in a chat (pictures with SB_SHOTS): a user's two uploads tile without names, the
+    // agent's own picture is a thumbnail with its caption, a helper's pictures each carry theirs;
+    // a click opens the viewer on that message's pictures only.
+    void chatPanePictures() {
+        MockGitHost host;
+        QHash<QString, QByteArray> blobs;
+        const QList<QColor> colors{QColor("#2f6fdf"), QColor("#d0634b"), QColor("#3a9d5d"), QColor("#8a55c8"), QColor("#c2933a"), QColor("#4a8fa8")};
+        for (int i = 0; i < 6; i++)
+            blobs.insert(QString(64, QChar('a' + i)), pngOf(1280, 800, colors[i], QString::number(i + 1)));
+        serveBlobs(host, blobs);
+        AppHarness h(host.url(), "dark", 1000, 1100);
+        Backend &backend = h.backend;
+        const QString pid = "pj_pictures";
+        backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", ""},
+                                                     {"title", "Main chat"}, {"status", "idle"}, {"created", 1}, {"branch", ""}});
+        backend.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", pid}, {"parent_id", "main"}, {"kind", "sub"}, {"role", "frontend"},
+                                                   {"title", "Settings redesign"}, {"status", "idle"}, {"created", 2}, {"branch", ""}});
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}};
+        backend.m_projectId = pid;
+        backend.rebuildTree();
+        auto pic = [](char c, const QString &name) {
+            return QVariantMap{{"sha", QString(64, c)}, {"name", name}, {"mime", "image/png"}, {"size", 2048}, {"w", 1280}, {"h", 800}};
+        };
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "These two look off, can you check?"}, {"attachments", QVariantList{pic('a', "before.png"), pic('b', "after.png")}}}));
+        QVariantMap own = pic('c', "fixed.png");
+        own.insert("caption", "The fixed layout: the buttons line up with the form again.");
+        backend.m_chat.apply(ev(2, "media", own));
+        const char *caps[] = {"Empty state: no projects yet.", "One project open, with its chats listed under it.",
+                              "The settings page: every field has its label above it and the save button is at the bottom right."};
+        for (int i = 0; i < 3; i++) {
+            QVariantMap m = pic('d' + i, QString("0%1-shot.png").arg(i + 1));
+            m.insert({{"caption", caps[i]}, {"from", "h1"}, {"role", "frontend"}, {"title", "Settings redesign"}});
+            backend.m_chat.apply(ev(3 + i, "media", m));
+        }
+        backend.m_threadId = "main";
+        QVERIFY2(h.load("ChatPane { objectName: \"pane\" }"), qPrintable(h.warnings.join("\n")));
+        emit backend.threadSelected();
+        emit backend.threadChanged();
+        QObject *pane = h.view.rootObject();
+        QVERIFY(pane);
+        QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + QString(64, 'f')) > 0, 3000);
+        QTRY_COMPARE(itemsNamed(h.view.contentItem(), "attachmentTile").size(), 6);
+        QTest::qWait(300);
+        auto tiles = itemsNamed(h.view.contentItem(), "attachmentTile"); // (in reading order)
+        std::sort(tiles.begin(), tiles.end(), [](QQuickItem *a, QQuickItem *b) {
+            const QPointF pa = a->mapToScene({0, 0}), pb = b->mapToScene({0, 0});
+            return pa.y() != pb.y() ? pa.y() < pb.y() : pa.x() < pb.x();
+        });
+        QCOMPARE(tiles[2]->width(), 240.0); // the agent's own picture: a thumbnail
+        QCOMPARE(tiles[2]->height(), 150.0);
+        QStringList under;
+        for (QQuickItem *c : itemsNamed(h.view.contentItem(), "attachmentCaption"))
+            if (c->isVisible())
+                under << c->property("text").toString();
+        under.sort();
+        QStringList want{caps[0], caps[1], caps[2], "The fixed layout: the buttons line up with the form again."};
+        want.sort();
+        QCOMPARE(under, want);
+        QVERIFY(!h.texts().contains("before.png")); // (a user's uploads: no names under them)
+        QSignalSpy opened(pane, SIGNAL(openImage(QVariant,int)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, tiles[4]->mapToScene({40, 40}).toPoint());
+        QTRY_COMPARE(opened.count(), 1);
+        const QVariantList got = opened.at(0).at(0).value<QJSValue>().toVariant().toList();
+        QCOMPARE(got.size(), 3); // the helper's three, not every picture in the chat
+        QCOMPARE(opened.at(0).at(1).toInt(), 1);
+        QCOMPARE(got[1].toMap().value("caption").toString(), QString(caps[1]));
+        QSignalSpy own1(pane, SIGNAL(openImage(QVariant,int)));
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, tiles[2]->mapToScene({40, 40}).toPoint());
+        QTRY_COMPARE(own1.count(), 1);
+        QCOMPARE(own1.at(0).at(0).value<QJSValue>().toVariant().toList().size(), 1);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        h.shot("chatpane-pictures");
     }
 
     // The sidebar: under a project, its main chat's helpers, then its other top-level chats

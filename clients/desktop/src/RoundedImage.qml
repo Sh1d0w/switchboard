@@ -10,6 +10,9 @@ Item {
     property int decodeWidth: Math.max(64, Math.round(width * 2)) // sharp on HiDPI, small in memory
     // height / width of the picture itself, once known
     readonly property real aspect: img.implicitWidth > 0 ? img.implicitHeight / img.implicitWidth : 0
+    // the picture's size as decoded (its shape; scaled down to decodeWidth)
+    readonly property real pictureWidth: img.implicitWidth
+    readonly property real pictureHeight: img.implicitHeight
 
     Image {
         id: img
