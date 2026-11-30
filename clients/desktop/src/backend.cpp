@@ -30,6 +30,9 @@
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
+    // the server's address: fine as it is, or (plain http to a name) checked in refresh()
+    // before anything is sent there
+    m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine;
     m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
     pruneCache();
     m_reconnect.setSingleShot(true);
@@ -412,6 +415,15 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
 }
 
 void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
+    if (!m_baseChecked) { // nothing goes to a plain-http name before refresh() checked it
+        if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
+            if (cb)
+                cb(0, m_error.isEmpty() ? tr("Use https for %1.").arg(QUrl(m_base).host()) : m_error, {});
+            return;
+        }
+        QTimer::singleShot(250, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
+        return;
+    }
     QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
@@ -556,6 +568,8 @@ void Backend::loadServer() {
 }
 
 void Backend::upload(const QString &path, const QString &file, std::function<void(const QString &)> done) {
+    if (!m_baseChecked)
+        return done(m_error.isEmpty() ? tr("Not connected yet.") : m_error);
     auto *f = new QFile(file);
     if (!f->open(QIODevice::ReadOnly)) {
         delete f;
@@ -1459,6 +1473,11 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
             onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
     };
     auto *f = new QFile(QUrl(fileUrl).toLocalFile());
+    if (!m_baseChecked) {
+        delete f;
+        QTimer::singleShot(0, this, [finish, err = tr("Not connected yet.")]() mutable { finish(err, {}); });
+        return handle;
+    }
     if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
         delete f;
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
@@ -2056,6 +2075,8 @@ QString Backend::modelLabel(const QString &modelId) const {
 
 void Backend::openStream() {
     closeStream();
+    if (!m_baseChecked)
+        return; // (refresh() opens it once the address is checked)
     QUrl url(m_base + "/api/v1/stream");
     QUrlQuery q;
     q.addQueryItem("since", QString::number(m_lastEventId));

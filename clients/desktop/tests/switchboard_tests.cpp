@@ -607,9 +607,65 @@ private slots:
         };
         auto r = connect("http://8.8.8.8:7777");
         QVERIFY2(r[0].contains("Use https"), qPrintable(r[0]));
+        // a saved server: nothing is sent to an http name before it's checked, never to a public IP
+        QVERIFY(Backend("http://127.0.0.1:1").m_baseChecked);
+        QVERIFY(Backend("https://box.example.org").m_baseChecked);
+        QVERIFY(!Backend("http://box.wg:7777").m_baseChecked);
+        Backend pub("http://8.8.8.8:7777");
+        QString perr;
+        pub.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { perr = e; });
+        QVERIFY2(perr.contains("Use https"), qPrintable(perr));
         r = connect("http://localhost.:1"); // a name (trailing dot) that resolves to loopback: asked once
         if (r[0].isEmpty()) // (unless the resolver doesn't know "localhost.")
             QVERIFY2(r[1].contains("plain http"), qPrintable(r[1]));
+    }
+
+    // The first-run network chooser works when used: each network's details reach
+    // setupServer, a typed address reaches connectTo, and the SSH tunnel's end fills it in.
+    void welcomeNetworkChooser() {
+        HostSetup hostSetup;
+        Clipboard clipboard;
+        QmlHarness h(1000, 900);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nWelcome { choice: \"server\" }"), qPrintable(h.warnings.join("\n")));
+        QObject *w = h.view.rootObject();
+        auto field = [&](const QString &placeholderStart) -> QQuickItem * {
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+                if (i->property("placeholderText").toString().startsWith(placeholderStart))
+                    return i;
+            return nullptr;
+        };
+        w->setProperty("network", QString("mesh"));
+        QQuickItem *iface = field("Its interface");
+        QVERIFY(iface);
+        iface->setProperty("text", QString("wg0;id")); // refused before anything runs
+        QMetaObject::invokeMethod(w, "setUp", Q_ARG(QVariant, QString("user@box")));
+        QCOMPARE(hostSetup.state(), QString("failed"));
+        hostSetup.cancel();
+        w->setProperty("network", QString("headscale"));
+        QQuickItem *login = field("Headscale server");
+        QVERIFY(login);
+        login->setProperty("text", QString("http://hs.example.com")); // not https: refused
+        QMetaObject::invokeMethod(w, "setUp", Q_ARG(QVariant, QString("user@box")));
+        QCOMPARE(hostSetup.state(), QString("failed"));
+        QVERIFY2(hostSetup.error().contains("Headscale"), qPrintable(hostSetup.error()));
+        hostSetup.cancel();
+        // a typed address goes to connectTo: a public http one is refused with its reason
+        w->setProperty("manual", true);
+        QQuickItem *url = field("Server address");
+        QVERIFY(url);
+        url->setProperty("text", QString("http://8.8.8.8:7777"));
+        QMetaObject::invokeMethod(w, "connect");
+        QTRY_VERIFY(w->property("err").toString().contains("Use https"));
+        // set up for an SSH tunnel: the command, and the tunnel's address filled in
+        w->setProperty("manual", false);
+        w->setProperty("sshTarget", QString("me@box"));
+        emit hostSetup.finished(QVariantMap{{"url", "http://127.0.0.1:7777"}, {"network", "local"}});
+        QTRY_COMPARE_WITH_TIMEOUT(w->property("tunnel").toString(), QString("ssh -N -L 7778:127.0.0.1:7777 me@box"), 4000);
+        QCOMPARE(field("Server address")->property("text").toString(), QString("http://127.0.0.1:7778"));
+        QCOMPARE(w->property("addrText").toString(), QString("http://127.0.0.1:7778"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // Pictures (SB_SHOTS) of the first-run network chooser and Settings → Server's network.
