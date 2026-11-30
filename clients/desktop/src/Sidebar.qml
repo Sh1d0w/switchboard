@@ -244,14 +244,33 @@ Rectangle {
                         font.pixelSize: 11; font.weight: Font.Bold
                     }
                 }
-                Text {
+                Item { // the name, and an unread one's dot just after it
                     Layout.fillWidth: true
-                    text: r.title
-                    textFormat: Text.PlainText
-                    color: current ? Ui.strong : Ui.text
-                    font.pixelSize: Ui.fontBody
-                    font.weight: current || r.unread ? Font.DemiBold : Font.Normal
-                    elide: Text.ElideRight
+                    implicitHeight: pName.implicitHeight
+                    Text {
+                        id: pName
+                        objectName: "projectName"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width - (pDot.visible ? pDot.width + 6 : 0))
+                        text: r.title
+                        textFormat: Text.PlainText
+                        // every project's name alike, at full strength: the open one stands out
+                        // by its row and its monogram, an unread one by its dot
+                        color: Ui.strong
+                        font.pixelSize: Ui.fontBody
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+                    Rectangle { // unread: its main chat has news
+                        id: pDot
+                        objectName: "unreadDot"
+                        visible: !!r.unread
+                        x: pName.width + 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 7; height: 7; radius: 3.5
+                        color: Ui.accent
+                        Accessible.name: qsTr("Unread")
+                    }
                 }
                 Rectangle { // needs you
                     visible: r.attention > 0
