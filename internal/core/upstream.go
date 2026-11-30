@@ -645,7 +645,11 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		}
 		if sec.isPAT() {
 			if sec.Expires != 0 && sec.Expires <= time.Now().Unix() {
-				return nil, "", fmt.Errorf("the GitHub token of the %q connection has expired: add a new one in Settings → Git connections", c.Name)
+				name := c.Name
+				if name == "" {
+					name = DefaultConnName(c.Kind)
+				}
+				return nil, "", fmt.Errorf("the GitHub token of the %q connection has expired: replace it in Settings → Git connections", name)
 			}
 			return c, sec.Token, nil
 		}

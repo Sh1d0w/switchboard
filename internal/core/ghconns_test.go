@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -301,3 +302,75 @@ func mustConn(t *testing.T, e *Engine, id string) *store.Connection {
 	}
 	return c
 }
+
+// A token check: only 401 is a rejection (a 403 rate limit or a slow GitHub isn't); the
+// result is the token's own, so a replaced token isn't marked by its predecessor; a rename
+// and a token change go together or not at all; a deleted connection stays deleted.
+func TestTokenProbeAndUpdate(t *testing.T) {
+	var limited atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); {
+		case limited.Load():
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+		case tok == "old" || tok == "new":
+			_, _ = w.Write([]byte(`{"login":"me"}`))
+		default:
+			w.WriteHeader(401)
+		}
+	}))
+	defer srv.Close()
+	defer SetGitHubAPIForTest(srv.URL)()
+	e := newTestEngine(t)
+	ctx := context.Background()
+	sec := func(tok string) json.RawMessage {
+		b, _ := json.Marshal(githubSecret{Auth: "pat", Token: tok})
+		return b
+	}
+	c := &store.Connection{Kind: "github", Name: "Work", BaseURL: "https://github.com", Account: "me", Secret: sec("revoked")}
+	_ = e.st.PutConnection(c)
+	other := &store.Connection{Kind: "github", Name: "Personal", BaseURL: "https://github.com", Account: "me", Secret: sec("old")}
+	_ = e.st.PutConnection(other)
+
+	if v := e.ConnectionView(ctx, *c); v.Ready || !strings.Contains(v.Error, "revoked") {
+		t.Fatalf("a revoked token: %+v", v)
+	}
+	limited.Store(true)
+	if v := e.ConnectionView(ctx, *other); !v.Ready {
+		t.Errorf("a rate limit marked a good token rejected: %+v", v)
+	}
+	limited.Store(false)
+	// the replaced token's own check: not the old token's cached rejection
+	if _, err := e.UpdateConnection(ctx, c.ID, nil, ptr("new")); err != nil {
+		t.Fatal(err)
+	}
+	got := mustConn(t, e, c.ID)
+	var s githubSecret
+	_ = json.Unmarshal(got.Secret, &s)
+	if s.Token != "new" {
+		t.Fatalf("the token wasn't stored: %q", s.Token)
+	}
+	conns.mu.Lock()
+	conns.probes[probeKey(c.ID, "revoked")] = cachedProbe{errors.New("revoked (late)"), time.Now()} // a probe of the old token finishing late
+	conns.mu.Unlock()
+	if v := e.ConnectionView(ctx, *got); !v.Ready {
+		t.Errorf("a late probe of the old token marked the new one: %+v", v)
+	}
+	// a name that's taken: neither the name nor the token changes
+	if _, err := e.UpdateConnection(ctx, c.ID, ptr("Personal"), ptr("old")); err == nil {
+		t.Fatal("a taken name was accepted")
+	}
+	_ = json.Unmarshal(mustConn(t, e, c.ID).Secret, &s)
+	if s.Token != "new" || mustConn(t, e, c.ID).Name != "Work" {
+		t.Errorf("a refused update changed something: %q %q", s.Token, mustConn(t, e, c.ID).Name)
+	}
+	// deleted meanwhile: it stays deleted
+	_ = e.st.DeleteConnection(c.ID)
+	if _, err := e.UpdateConnection(ctx, c.ID, ptr("Again"), nil); err == nil {
+		t.Error("updating a deleted connection succeeded")
+	}
+	if _, err := e.st.Connection(c.ID); err == nil {
+		t.Error("an update brought a deleted connection back")
+	}
+}
+

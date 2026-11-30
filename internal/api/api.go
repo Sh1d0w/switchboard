@@ -854,26 +854,10 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		if req.Name == nil && req.Token == nil {
 			return errors.New("send a name or a token")
 		}
-		id := r.PathValue("id")
-		if req.Name != nil { // checked first: a bad name changes nothing
-			if _, err := a.st.Connection(id); err != nil {
-				return err
-			}
-			if err := a.e.CheckConnName(*req.Name, id); err != nil {
-				return err
-			}
-		}
-		var c *store.Connection
-		var err error
-		if req.Token != nil {
-			if c, err = a.e.ReplaceToken(r.Context(), id, *req.Token); err != nil {
-				return err
-			}
-		}
-		if req.Name != nil {
-			if c, err = a.e.RenameConnection(id, *req.Name); err != nil {
-				return err
-			}
+		// both or neither: the token is checked, then name and token change together
+		c, err := a.e.UpdateConnection(r.Context(), r.PathValue("id"), req.Name, req.Token)
+		if err != nil {
+			return err
 		}
 		a.e.Emit("", "", "connection", map[string]string{"id": c.ID, "kind": c.Kind}, true)
 		writeJSON(w, 200, a.e.ConnectionView(r.Context(), *c))

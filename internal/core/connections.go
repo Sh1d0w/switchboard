@@ -104,13 +104,17 @@ func (e *Engine) ForgetConnection(id string) {
 	defer conns.mu.Unlock()
 	delete(conns.repos, id)
 	delete(conns.insts, id)
-	delete(conns.probes, id)
 	if id == "" { // GitHub told us installations changed: forget all GitHub state
 		conns.repos = map[string]cachedRepos{}
 		conns.insts = map[string]cachedInsts{}
 		conns.probes = map[string]cachedProbe{}
 		conns.tokens = map[string]cachedToken{}
 		return
+	}
+	for k := range conns.probes { // (by connection and token)
+		if strings.HasPrefix(k, id+":") {
+			delete(conns.probes, k)
+		}
 	}
 	for k := range conns.tokens {
 		if strings.HasPrefix(k, id+":") {
@@ -270,16 +274,44 @@ func (e *Engine) GitHubSetupName(name string) (string, error) {
 
 // RenameConnection changes a connection's name.
 func (e *Engine) RenameConnection(id, name string) (*store.Connection, error) {
-	connNames.Lock()
-	defer connNames.Unlock()
+	return e.UpdateConnection(context.Background(), id, &name, nil)
+}
+
+// UpdateConnection renames a connection and/or replaces its token, all or nothing: the new
+// token is checked with its host first (outside the lock: a network call), then the name and
+// both changes are applied at once, to the connection as it is then. A connection deleted
+// meanwhile stays deleted.
+func (e *Engine) UpdateConnection(ctx context.Context, id string, name, token *string) (*store.Connection, error) {
 	c, err := e.st.Connection(id)
 	if err != nil {
 		return nil, err
 	}
-	if c.Name, err = e.checkConnName(name, id); err != nil {
+	var sec []byte
+	if token != nil {
+		if sec, err = e.tokenSecret(ctx, c, *token); err != nil {
+			return nil, err
+		}
+	}
+	connNames.Lock() // (serialises names; the row is rewritten whole)
+	defer connNames.Unlock()
+	if c, err = e.st.Connection(id); err != nil {
 		return nil, err
 	}
-	return c, e.st.PutConnection(c)
+	if name != nil {
+		if c.Name, err = e.checkConnName(*name, id); err != nil {
+			return nil, err
+		}
+	}
+	if sec != nil {
+		c.Secret = sec
+	}
+	if err := e.st.UpdateConnection(c); err != nil {
+		return nil, err
+	}
+	if sec != nil {
+		e.ForgetConnection(id)
+	}
+	return c, nil
 }
 
 // GitHubManifest is posted by the user's browser to github.com to create the app.
@@ -524,6 +556,8 @@ func githubTokenExpiry(h string) int64 {
 	return 0
 }
 
+var errNoRepoScope = errors.New("the classic token lacks the repo scope (or use a fine-grained token)")
+
 // githubUser checks a personal access token: its login and expiry. A classic token without
 // the repo scope is refused (fine-grained tokens send no scopes header).
 func githubUser(ctx context.Context, token string) (string, int64, error) {
@@ -557,7 +591,7 @@ func githubUser(ctx context.Context, token string) (string, int64, error) {
 			}
 		}
 		if !ok {
-			return "", 0, errors.New("the classic token lacks the repo scope (or use a fine-grained token)")
+			return "", 0, errNoRepoScope
 		}
 	}
 	return u.Login, githubTokenExpiry(resp.Header.Get("github-authentication-token-expiration")), nil
@@ -633,16 +667,19 @@ func (e *Engine) ConnectGitLab(ctx context.Context, name, baseURL, token string)
 // ReplaceToken swaps the token of a personal-access-token connection (GitHub token or
 // GitLab) for a new one of the same account, e.g. after it expired or was revoked.
 func (e *Engine) ReplaceToken(ctx context.Context, id, token string) (*store.Connection, error) {
+	return e.UpdateConnection(ctx, id, nil, &token)
+}
+
+// tokenSecret checks a new token for connection c with its host (it must be the same
+// account's) and gives the secret to store.
+func (e *Engine) tokenSecret(ctx context.Context, c *store.Connection, token string) ([]byte, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New("paste the new token")
 	}
-	c, err := e.st.Connection(id)
-	if err != nil {
-		return nil, err
-	}
 	var login string
 	var sec []byte
+	var err error
 	switch c.Kind {
 	case "github":
 		var old githubSecret
@@ -673,17 +710,7 @@ func (e *Engine) ReplaceToken(ctx context.Context, id, token string) (*store.Con
 	if !strings.EqualFold(login, c.Account) {
 		return nil, fmt.Errorf("the token belongs to %s, but this connection is %s's: add it as a new connection instead", login, c.Account)
 	}
-	connNames.Lock() // serialise with renames, which rewrite the same row
-	defer connNames.Unlock()
-	if c, err = e.st.Connection(id); err != nil {
-		return nil, err
-	}
-	c.Secret = sec
-	if err := e.st.PutConnection(c); err != nil {
-		return nil, err
-	}
-	e.ForgetConnection(id)
-	return c, nil
+	return sec, nil
 }
 
 // NumberDuplicateConnNames gives connections whose shown names collide (rows stored before
@@ -985,10 +1012,16 @@ func (e *Engine) ConnectionViews(ctx context.Context) ([]ConnectionView, error) 
 	if err != nil {
 		return nil, err
 	}
-	out := []ConnectionView{}
-	for _, c := range list {
-		out = append(out, e.ConnectionView(ctx, c))
+	out := make([]ConnectionView, len(list))
+	var wg sync.WaitGroup
+	for i := range list { // (each may ask GitHub: at once, not one after another)
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			out[i] = e.ConnectionView(ctx, list[i])
+		}(i)
 	}
+	wg.Wait()
 	return out, nil
 }
 
@@ -1027,32 +1060,45 @@ func (e *Engine) ConnectionView(ctx context.Context, c store.Connection) Connect
 }
 
 // probeToken checks (cached for a minute) that GitHub still accepts a personal access
-// token, so a revoked one shows as not ready. Only a rejection counts: a network failure
-// leaves the connection as it was.
+// token, so a revoked one shows as not ready. Only a rejection (401, or a classic token that
+// lost the repo scope) counts: a rate limit (403, 429), a server or network failure leaves the
+// connection as it was, remembered for half a minute so a slow GitHub doesn't stall every
+// listing. The cache is by connection and token, so a probe of a replaced token that finishes
+// late can't mark the new one.
 func (e *Engine) probeToken(ctx context.Context, connID, token string) error {
+	key := probeKey(connID, token)
 	conns.mu.Lock()
-	if p, ok := conns.probes[connID]; ok && time.Since(p.fetched) < time.Minute {
+	if p, ok := conns.probes[key]; ok && time.Since(p.fetched) < time.Minute {
 		conns.mu.Unlock()
 		return p.err
 	}
 	conns.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
 	var res error
+	fetched := time.Now()
 	if _, _, err := githubUser(ctx, token); err != nil {
 		switch st := statusOf(err); {
 		case st == 401:
 			res = errors.New("GitHub rejects the personal access token (revoked or invalid): replace it with a new one")
-		case st == 0 && strings.Contains(err.Error(), "repo scope"):
+		case errors.Is(err, errNoRepoScope):
 			res = err
-		case st == 0 || st >= 500 || st == 429:
-			return nil // couldn't tell: not cached, try again next time
-		default:
-			res = fmt.Errorf("GitHub rejects the personal access token: %v", err)
+		default: // couldn't tell
+			fetched = fetched.Add(-30 * time.Second)
 		}
 	}
 	conns.mu.Lock()
-	conns.probes[connID] = cachedProbe{res, time.Now()}
+	conns.probes[key] = cachedProbe{res, fetched}
 	conns.mu.Unlock()
 	return res
+}
+
+// probeTimeout bounds one token check while connections are listed.
+var probeTimeout = 5 * time.Second
+
+func probeKey(connID, token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return connID + ":" + hex.EncodeToString(sum[:8])
 }
 
 // SetGitHubAPIForTest points GitHub API calls at u (tests in other packages); it returns
