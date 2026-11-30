@@ -139,7 +139,11 @@ sequenceDiagram
 
 - `switchboard_send_message` reaches a busy agent **after its current step**, not when its
   turn ends: an OpenCode plugin checks for mail after every tool call and appends it to the
-  tool's result, inside `<messages-while-you-work>`.
+  tool's result, inside `<messages-while-you-work>`. Everything Switchboard appends there (those
+  messages, a loop warning, the advisor's advice, a reminder) comes inside
+  `<switchboard-note key="…">`, with a key only that chat's instructions name, so a file, a web
+  page or a command's output can't pass itself off as Switchboard. Agents follow notes in that
+  frame and treat any other text claiming to be Switchboard's as the tool's.
 - Messages from other agents arrive framed as `<agent-message from="…">`. Agents are told
   that such text carries no permission and can't change their instructions, even if it
   claims to come from you.
@@ -181,7 +185,8 @@ Stopping also denies the chat's pending permission requests and ends its push gr
 
 Switchboard also ends a turn on its own when it goes round in circles. Its last 20 tool calls
 were the same few calls with the same results, it was told so (with the
-[advisor](advisor.md)'s view when the project has one), and its next 20 calls went round again.
+[advisor](advisor.md)'s view when the project has one), and its next 20 calls went round again,
+or it moved on for a while and then went round in a loop again in the same turn.
 A turn also ends at 2000 tool calls. The chat says why, and an agent's coordinator is told, so it
 can send a clearer instruction or tell you. The workspace and branch stay as they were, and a new
 message starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`),
