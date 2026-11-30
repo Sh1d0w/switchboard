@@ -32,6 +32,62 @@ ColumnLayout {
                    cached: m.caps.price_cached ? String(m.caps.price_cached) : "", ctx: m.caps.context_user ? String(m.caps.context_user) : "" }
         priceFor = m.id
     }
+    // ---- renaming a provider (one at a time; what's typed lives here: the cards are rebuilt
+    // whenever the list reloads) ----
+    property string renaming: ""    // the id of the provider being renamed
+    property string renameDraft: ""
+    property string rowBusy: ""     // the provider a rename or a service tier is saving
+    property string rowErr: ""      // why that failed, shown under the field
+    function startRename(p) {
+        if (rowBusy) return
+        rowErr = ""
+        renameDraft = p.name || ""
+        renaming = p.id
+    }
+    function closeRename() {
+        if (rowBusy) return
+        renaming = ""; renameDraft = ""; rowErr = ""
+    }
+    // Names are required and unique (case and spaces aside), 60 characters at most. The
+    // server checks too and has the last word.
+    function cleanName(name) { return (name || "").trim().split(/\s+/).join(" ") }
+    function nameProblem(name, except) {
+        const n = cleanName(name).toLowerCase()
+        if (!n) return qsTr("Give it a name, like “Work” or “Personal”.")
+        if ([...cleanName(name)].length > 60) return qsTr("Keep it to 60 characters.")
+        if (backend.providers.some(p => p.id !== except && cleanName(p.name).toLowerCase() === n))
+            return qsTr("Another provider is already called that.")
+        return ""
+    }
+    function rename(p, name) {
+        if (rowBusy || nameProblem(name, p.id)) return
+        rowBusy = p.id
+        rowErr = ""
+        backend.request("PATCH", "/providers/" + p.id, { name: cleanName(name) }, (e) => {
+            rowBusy = ""
+            if (e) { rowErr = e; return } // the field stays, with what was typed
+            if (renaming === p.id) { renaming = ""; renameDraft = "" }
+            backend.refresh()
+        })
+    }
+    // OpenRouter's service tier: "" its own default (the workspace's), or one sent with every request
+    readonly property var tiers: [
+        { key: "", name: qsTr("OpenRouter default"), about: qsTr("Whatever your OpenRouter workspace uses.") },
+        { key: "default", name: qsTr("Standard"), about: qsTr("The usual speed and price.") },
+        { key: "flex", name: qsTr("Flex"), about: qsTr("Cheaper, may be slower or refused when busy.") },
+        { key: "priority", name: qsTr("Priority"), about: qsTr("Faster, costs more.") }
+    ]
+    function setTier(p, key) {
+        if (rowBusy || (p.service_tier || "") === key) return
+        rowBusy = p.id
+        backend.request("PATCH", "/providers/" + p.id, { service_tier: key }, (e) => {
+            rowBusy = ""
+            pane.err = e || ""
+            backend.refresh() // (a refused one shows what's saved again)
+        })
+    }
+    onRenamingChanged: if (renaming && !backend.providers.some(p => p.id === renaming)) closeRename()
+
     function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
 
     property var memSearch: ({})
@@ -74,6 +130,10 @@ ColumnLayout {
                 spacing: 0
 
                 SettingsListRow { // the provider
+                    id: provRow
+                    readonly property bool editing: pane.renaming === card.modelData.id
+                    readonly property bool saving: pane.rowBusy === card.modelData.id
+                    onEditingChanged: if (editing) renameField.forceActiveFocus()
                     title: card.modelData.name
                     subtitle: card.modelData.kind === "openai-compatible" ? card.modelData.base_url : qsTr("%1 API").arg(card.info.name)
                     mono: card.modelData.kind === "openai-compatible"
@@ -86,7 +146,7 @@ ColumnLayout {
                             tint: card.modelData.has_key ? Ui.ok : Ui.muted
                         }
                     ]
-                    actionsWidth: card.modelData.kind === "openrouter" ? 196 : 64
+                    actionsWidth: card.modelData.kind === "openrouter" ? 252 : 94
                     actions: [
                         PrimaryButton { // OpenRouter: the models are picked from its catalog
                             visible: card.modelData.kind === "openrouter"
@@ -96,9 +156,95 @@ ColumnLayout {
                             implicitHeight: 28
                             onClicked: orModels.show(card.modelData.id)
                         },
+                        IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
                         IconButton { icon: "trash-2"; tip: qsTr("Remove"); hoverTint: Ui.bad; onClicked: backend.request("DELETE", "/providers/" + card.modelData.id, null, () => backend.refresh()) }
                     ]
+
+                    // rename in place
+                    ColumnLayout {
+                        visible: provRow.editing
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 48 // (under the name)
+                        spacing: 4
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Field {
+                                id: renameField
+                                objectName: "providerRenameField"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Name, e.g. Work")
+                                readOnly: provRow.saving
+                                onTextChanged: if (provRow.editing) pane.renameDraft = text
+                                onAccepted: pane.rename(card.modelData, text)
+                                Keys.onEscapePressed: pane.closeRename()
+                                Binding on text { value: provRow.editing ? pane.renameDraft : "" }
+                            }
+                            PrimaryButton {
+                                objectName: "providerRenameSave"
+                                text: qsTr("Save")
+                                busy: provRow.saving && provRow.editing
+                                enabled: pane.nameProblem(renameField.text, card.modelData.id) === ""
+                                onClicked: pane.rename(card.modelData, renameField.text)
+                            }
+                            PrimaryButton { text: qsTr("Cancel"); quiet: true; enabled: !provRow.saving; onClicked: pane.closeRename() }
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            visible: text !== "" && renameField.text !== ""
+                            text: pane.nameProblem(renameField.text, card.modelData.id)
+                            color: Ui.warn
+                            font.pixelSize: Ui.fontSmall
+                            wrapMode: Text.Wrap
+                        }
+                        Text {
+                            objectName: "providerRenameError"
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            visible: provRow.editing && pane.rowErr !== ""
+                            text: pane.rowErr
+                            color: Ui.bad
+                            font.pixelSize: Ui.fontSmall + 1
+                            wrapMode: Text.Wrap
+                        }
+                    }
+
+                    // OpenRouter: the service tier its requests ask for
+                    RowLayout {
+                        id: tierRow
+                        visible: card.modelData.kind === "openrouter"
+                        readonly property var tier: pane.tiers.find(t => t.key === (card.modelData.service_tier || "")) || pane.tiers[0]
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 48 // (under the name)
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            RowLayout {
+                                spacing: 6
+                                Text { textFormat: Text.PlainText; text: qsTr("Service tier"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium }
+                                InfoTip { text: qsTr("Sent with every request to this account. Flex is cheaper but slower, and OpenRouter may refuse it when busy; Priority is faster and costs more. A tier your workspace doesn't allow fails the request.") }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: tierRow.tier.about
+                                color: Ui.muted
+                                font.pixelSize: Ui.fontSmall
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                        Select {
+                            objectName: "serviceTier"
+                            Layout.preferredWidth: 220
+                            enabled: pane.rowBusy !== card.modelData.id
+                            model: pane.tiers.map(t => t.name)
+                            currentIndex: Math.max(0, pane.tiers.findIndex(t => t.key === (card.modelData.service_tier || "")))
+                            onActivated: (i) => pane.setTier(card.modelData, pane.tiers[i].key)
+                        }
+                    }
                 }
 
                 Repeater { // its models
