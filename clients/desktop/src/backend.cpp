@@ -1523,13 +1523,17 @@ void Backend::loadConnections() {
     });
 }
 
-void Backend::connectGitHub(const QString &name) {
+void Backend::connectGitHub(const QString &name, const QJSValue &callback) {
     QVariantMap body;
     if (!name.trimmed().isEmpty())
         body.insert("name", name.trimmed());
-    call("POST", "/connections/github", body, [this](const QString &err, const QVariant &data) {
+    QJSValue fn = callback;
+    callStatus("POST", "/connections/github", body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable())
+            fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
         if (!err.isEmpty()) {
-            emit toast(err);
+            if (!fn.isCallable())
+                emit toast(err);
             return;
         }
         // Our own setup page on the daemon, which hands over to github.com.
