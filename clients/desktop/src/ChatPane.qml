@@ -10,7 +10,7 @@ Rectangle {
     id: pane
     color: Ui.bg
     signal pickModel()
-    signal openImage(string url)
+    signal openImage(var items, int index) // pictures for the viewer, and the one to show first
     signal editProject()
     signal toggleInspector()
     signal openPulls()
@@ -452,7 +452,7 @@ Rectangle {
                 working: pane.working
                 onOpenThread: (id) => backend.selectThread(id)
                 onMarkDone: (id, title) => pane.markDone(id, title, false)
-                onOpenImage: (url) => pane.openImage(url)
+                onOpenImage: (items, index) => pane.openImage(items, index)
             }
             footer: WorkingIndicator { // until the agent's first step shows in its own row
                 id: footerDots
@@ -607,7 +607,7 @@ Rectangle {
                     opacity: count > 0 ? 1 : 0
                     Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                    onOpenImage: (url) => pane.openImage(url)
+                    onOpenImage: (items, index) => pane.openImage(items, index)
                     onUploadingChanged: if (uploading === 0 && pane.sendQueued) pane.send()
                 }
                 ScrollView {
