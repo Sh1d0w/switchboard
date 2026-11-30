@@ -1,0 +1,234 @@
+package core
+
+// The loop guard: an agent that keeps making the same few tool calls and getting the same
+// answers is stuck, however sure of itself it sounds, and nothing else ends its turn (every
+// call succeeds, so the advisor's failure count never grows, and OpenCode only notices three
+// identical calls in a row, which an A, B, A, B loop never is). A small model once ran two
+// greps in turn for seven hours. So Switchboard watches each turn's calls: the first time
+// they go round in a loop it tells the agent, with the advisor's view of how to get out when
+// the project has an advisor; if the agent keeps looping it stops the turn and tells the
+// agent that started it (or the user). A turn also stops at maxStepsPerTurn calls.
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"switchboard/internal/store"
+)
+
+const (
+	loopWindow      = 20   // the latest counted tool calls looked at; also the grace after a warning
+	loopDistinct    = 3    // at most this many different calls among them: a loop
+	maxStepsPerTurn = 2000 // a turn is stopped after this many counted tool calls, loop or not
+)
+
+// loopState is a chat's loop bookkeeping for its current turn (on its runtime).
+type loopState struct {
+	turn       int      // bumped by every turn: late advice for an earlier turn is dropped
+	off        bool     // not watched (a memory tidy)
+	recent     []string // fingerprints of the latest counted calls, oldest first (≤ loopWindow)
+	titles     []string // their titles, same order (for the warning and the advisor)
+	counted    int      // counted tool calls this turn (waiting doesn't count)
+	afterWait  bool     // the last call waited: the next one is the check it waited for
+	warned     bool     // it was warned, and hasn't moved on since
+	consulting bool     // the advisor is being asked about the loop
+	stopped    int      // counted calls when the guard stopped this turn (0: it hasn't)
+	nudge      string   // the warning to hand over with the next tool result
+}
+
+// waitingCall: a call that waits on purpose (for messages, CI, a server coming up), by its
+// title (a command's title is the command). It doesn't count, and neither does the check
+// right after it (sleep, then gh pr checks): a poll may rightly get the same answer for a while.
+var waitingCall = regexp.MustCompile(`(?i)wait_for_|(^|[;&|(]\s*)sleep\s+\d|--watch\b|(^|[;&|(]\s*)watch\s`)
+
+// distinct is how many different calls a full window holds (0 while it isn't full).
+func distinct(recent []string) int {
+	if len(recent) < loopWindow {
+		return 0
+	}
+	seen := map[string]bool{}
+	for _, f := range recent {
+		seen[f] = true
+	}
+	return len(seen)
+}
+
+// isLoop: the window is full and holds at most loopDistinct different calls.
+func isLoop(recent []string) bool {
+	n := distinct(recent)
+	return n > 0 && n <= loopDistinct
+}
+
+// movedOn: a full window of mostly different calls; a few variations on the loop aren't.
+func movedOn(recent []string) bool { return distinct(recent) >= loopWindow/2 }
+
+// loopSummary names the calls the loop goes round, in the order first seen.
+func loopSummary(titles []string) string {
+	count := map[string]int{}
+	var order []string
+	for _, s := range titles {
+		if count[s] == 0 {
+			order = append(order, s)
+		}
+		count[s]++
+	}
+	var lines []string
+	for _, s := range order {
+		lines = append(lines, fmt.Sprintf("- %s (×%d of the last %d)", clip(strings.Join(strings.Fields(s), " "), 300), count[s], len(titles)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// loopWatch follows a chat's tool calls for a loop and for the turn's step limit.
+func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload json.RawMessage) {
+	if rt == nil {
+		return
+	}
+	if typ == "run_started" {
+		off := e.isTidy(t)
+		rt.mu.Lock()
+		rt.loop = loopState{turn: rt.loop.turn + 1, off: off}
+		rt.mu.Unlock()
+		return
+	}
+	if typ != "tool_call" {
+		return
+	}
+	var p struct{ Title, Input, Output string }
+	_ = json.Unmarshal(payload, &p)
+	waiting := waitingCall.MatchString(p.Title)
+	rt.mu.Lock()
+	l := &rt.loop
+	if l.off || waiting || l.afterWait {
+		l.afterWait = waiting && !l.off
+		rt.mu.Unlock()
+		return
+	}
+	l.counted++
+	if l.stopped > 0 { // calls still coming: the cancel went missing; again, every window
+		again := (l.counted-l.stopped)%loopWindow == 0
+		rt.mu.Unlock()
+		if again {
+			rt.push(Command{Type: "cancel"})
+		}
+		return
+	}
+	// the same call with the same answer: the agent learnt nothing from it
+	sum := sha256.Sum256([]byte(p.Title + "\x00" + p.Input + "\x00" + p.Output))
+	l.recent = append(l.recent, string(sum[:]))
+	l.titles = append(l.titles, p.Title)
+	if n := len(l.recent); n > loopWindow {
+		l.recent, l.titles = l.recent[n-loopWindow:], l.titles[n-loopWindow:]
+	}
+	loop := isLoop(l.recent)
+	counted, turn := l.counted, l.turn
+	summary := ""
+	if loop {
+		summary = loopSummary(l.titles)
+	}
+	var why string
+	warn := false
+	switch {
+	case counted >= maxStepsPerTurn && loop:
+		why = fmt.Sprintf("it made %d tool calls in one turn, Switchboard's limit, the latest going round in a loop:\n%s", counted, summary)
+	case counted >= maxStepsPerTurn:
+		why = fmt.Sprintf("it made %d tool calls in one turn, Switchboard's limit", counted)
+	case !loop:
+		if movedOn(l.recent) { // a window of other work: a later loop gets its own warning
+			l.warned = false
+		}
+	case l.consulting:
+	case !l.warned:
+		warn, l.consulting = true, true // (until the warning is delivered: no second one, no stop)
+	default: // the window was emptied when it was warned: it has looped for a whole window since
+		why = fmt.Sprintf("it kept repeating the same few tool calls (%d calls this turn), even after it was told:\n%s", counted, summary)
+	}
+	if why != "" {
+		l.stopped = counted
+	}
+	rt.mu.Unlock()
+
+	switch {
+	case why != "":
+		e.stopLoop(rt, t, why)
+	case warn:
+		e.warnLoop(rt, t, turn, counted, summary)
+	}
+}
+
+// warnLoop tells a looping agent so, with the advisor's view when the project has an
+// advisor (asked by the plane itself: an agent caught in a loop rarely thinks of it; the
+// consultation counts toward its turn's maxConsultsPerTurn).
+func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summary string) {
+	what := "few calls"
+	if !strings.Contains(summary, "\n") {
+		what = "call"
+	}
+	head := fmt.Sprintf("[Switchboard] You are going round in a loop: your last %d tool calls were the same %s again and again, "+
+		"with the same results:\n%s\n", loopWindow, what, summary)
+	plain := head + "Running them again won't tell you anything new. Stop, and change course: re-read your task, try a different " +
+		"approach, or if you can't go on, say what blocks you"
+	if t.Kind == "sub" {
+		plain += " to the agent that started you (switchboard_send_message) and end your turn"
+	}
+	plain += ". If you keep repeating them, Switchboard will stop your turn."
+	// deliver hands the warning over, unless the agent got out of the loop meanwhile (the
+	// advisor can take minutes), and starts the grace afresh: a whole window from now.
+	deliver := func(text string) {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		l := &rt.loop
+		if l.turn != turn || l.stopped > 0 {
+			return
+		}
+		l.consulting = false
+		if !isLoop(l.recent) {
+			return
+		}
+		l.warned, l.nudge = true, text
+		l.recent, l.titles = nil, nil
+	}
+	if _, _, ok := e.advisorFor(t); !ok {
+		deliver(plain)
+		return
+	}
+	args, _ := json.Marshal(map[string]string{
+		"situation": "stuck",
+		"question": "Switchboard (not the agent) is asking: the agent is caught in a loop, repeating the same tool calls with the " +
+			"same results. Why is it likely stuck, and what should it do instead, concretely? If it can't go on, say so and what it " +
+			"should report.",
+		"context": fmt.Sprintf("After %d tool calls this turn, its last %d were only these, over and over:\n%s", counted, loopWindow, summary),
+	})
+	started := e.goBG(func() {
+		advice, err := e.advise(e.bgCtx, rt, t, args)
+		if err != nil {
+			deliver(plain)
+			return
+		}
+		deliver(head + "Switchboard asked the advisor how to get out of it:\n\n" + advice +
+			"\n\nDon't run those calls again. If you keep repeating them, Switchboard will stop your turn.")
+	})
+	if !started { // shutting down
+		deliver(plain)
+	}
+}
+
+// stopLoop ends the turn and says why: to the agent that started it (which decides what
+// next), and in the chat.
+func (e *Engine) stopLoop(rt *threadRT, t *store.Thread, why string) {
+	why = e.maskText(t.ProjectID, why) // (the titles are the agent's text, and go to its coordinator as Switchboard's words)
+	rt.push(Command{Type: "cancel"})   // not Stop: its work and its mail stay; a new message starts it again
+	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": "Switchboard stopped this turn: " + clip(why, 1500)}, false)
+	if t.Kind != "sub" || t.ParentID == "" {
+		return
+	}
+	rt.mu.Lock()
+	rt.toldParent = true // (this note says it all: no "ended silently" after it)
+	rt.mu.Unlock()
+	e.tellParent(t, fmt.Sprintf("[Switchboard] I stopped your agent %s's turn: %s\n"+
+		"Its workspace and branch are as it left them. Send it a clearer instruction or a different approach "+
+		"(switchboard_send_message starts it again), do it another way, or tell the user it's stuck.", e.agentLabel(t.ID), clip(why, 1500)))
+}

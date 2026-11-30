@@ -100,12 +100,13 @@ func (rt *threadRT) advisorTurnStarted() {
 	rt.mu.Unlock()
 }
 
-// takeNudge is the reminder to hand over with a tool's result, once.
+// takeNudge is the reminder (and the loop guard's warning, loopguard.go) to hand over with a
+// tool's result, once.
 func (rt *threadRT) takeNudge() string {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	n := rt.advisor.nudge
-	rt.advisor.nudge = ""
+	n := strings.TrimSpace(rt.advisor.nudge + "\n\n" + rt.loop.nudge) // (and the loop guard's warning)
+	rt.advisor.nudge, rt.loop.nudge = "", ""
 	return n
 }
 
