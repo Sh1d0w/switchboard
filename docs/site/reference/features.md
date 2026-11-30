@@ -108,7 +108,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** the section appears when `whoami` has `network` and is hidden otherwise; a down listener shows its error in red; no control changes the network.
 - **API / events / tools:** API: `GET /whoami` (`network`).
 - **Desktop:** Settings → Server → Network.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+- **Parity:** Desktop ✅ · Android ✅ (Settings → Server → Network; Machines says when other computers can't join) · sbctl n/a
 
 ### SRV-009 · Server address rules (plain http only on the mesh)
 
@@ -116,7 +116,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** `http://8.8.8.8` and an `http` name with any public address are refused with "Use https for …"; `http://10.8.0.1:7777` connects without a question; `http://box.wg:7777` resolving to `10.8.0.1` asks once, then connects on **Connect anyway**; `box.example.org` becomes `https://box.example.org`; a saved `http` name that now resolves publicly isn't contacted; with the mesh down (the route through the LAN), nothing is sent to the mesh address, and it reconnects once the mesh is back. See the [client contract](client-contract.md#choosing-the-server).
 - **API / events / tools:** API: `GET /health`.
 - **Desktop:** first run → I already have one running; Restore from a backup → On a server; Settings → Server → Change server.
-- **Parity:** Desktop ✅ · Android ☐ (ServerAddress.kt: the new default scheme, resolution, the question, no link-local; dial the checked address; a `TRANSPORT_VPN` network whose routes cover it, requests bound to it) · sbctl n/a (`SB_ADDR` as given)
+- **Parity:** Desktop ✅ · Android ✅ (the same rules; plain http only through a `TRANSPORT_VPN` network whose routes cover the address, requests bound to it, error ending "Is the mesh up on this phone?"; the VPN path unit-tested, not yet on a device with a real VPN) · sbctl n/a (`SB_ADDR` as given)
 
 ### SRV-006 · First-run gates
 
