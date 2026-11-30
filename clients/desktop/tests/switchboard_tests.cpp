@@ -8,7 +8,9 @@
 #include <QSettings>
 #include <QtTest>
 #include <QtWebEngineQuick>
+#ifdef Q_OS_UNIX
 #include <unistd.h>
+#endif
 
 #include "chatmodel.h"
 #include "clipboard.h"
@@ -1087,6 +1089,18 @@ private slots:
         QVERIFY(js("document.getElementById('sb-theme') === null").toBool());
         QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("white"));
         h.shot("html-artifact-unthemed");
+
+        // a theme change that comes as a new page starts loading (the old one still shown, with
+        // no theme in it) reaches the new page once it has loaded: it isn't spent on the old one
+        sv->setProperty("source", QString("<!doctype html><meta name=\"switchboard-theme\" content=\"app\">"
+                                          "<p>next</p><script>window.__themeEvents=0;window.__ready3=true;"
+                                          "addEventListener('sb-theme',function(){window.__themeEvents++})</script>"));
+        QCoreApplication::processEvents();                // (its reload runs: the new page starts loading)
+        sv->setProperty("pushedTheme", QString("stale")); // as if the theme had changed since it was built
+        QMetaObject::invokeMethod(sv, "pushTheme");       // the change arrives at once
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready3 === true").toBool(), 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(js("window.__themeEvents").toInt(), 1, 5000);
+        QCOMPARE(sv->property("pushedTheme").toString(), PreviewSandbox::themeScript(&theme));
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
@@ -7390,8 +7404,10 @@ Rectangle {
 int main(int argc, char *argv[]) {
     if (qEnvironmentVariableIsEmpty("SB_SHOTS_GPU"))
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+#ifdef Q_OS_UNIX
     if (geteuid() == 0 && qEnvironmentVariableIsEmpty("QTWEBENGINE_DISABLE_SANDBOX"))
         qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+#endif
     PreviewSandbox::registerScheme();
     QtWebEngineQuick::initialize();
     QGuiApplication app(argc, argv);

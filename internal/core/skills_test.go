@@ -55,7 +55,7 @@ func TestSystemHTMLArtifactSkillParses(t *testing.T) {
 		t.Errorf("html-artifact skill frontmatter: %+v", s)
 	}
 	for _, want := range []string{
-		`<meta name="switchboard-theme" content="app">`, "data-sb-theme", "sb-theme", "localStorage", "eval", "WebGL",
+		`<meta name="switchboard-theme" content="app">`, "data-sb-theme", "sb-theme", "localStorage", "sessionStorage", "IndexedDB", "eval", "WebGL",
 		"data:", "2 MB", "touch-action: none", "requestAnimationFrame", "switchboard_artifact_create", "switchboard_artifact_update",
 		"--sb-bg", "--sb-surface", "--sb-surface-2", "--sb-line", "--sb-text", "--sb-strong", "--sb-muted", "--sb-accent",
 		"--sb-on-accent", "--sb-accent-soft", "--sb-ok", "--sb-warn", "--sb-bad", "--sb-info", "--sb-magenta", "--sb-blue",
