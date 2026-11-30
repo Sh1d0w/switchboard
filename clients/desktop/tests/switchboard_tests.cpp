@@ -2779,6 +2779,65 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
+    // The header's open-request count on accents from yellow to blue, on a dark and a light
+    // theme: white digits on the blues, black on the light accents (SB_SHOTS for pictures).
+    void pullsBadgeDigitsReadOnAnyAccent() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        const QString dark = "background = \"#1a1b26\"\nlighter_background = \"#24283b\"\ndark_background = \"#13141c\"\n"
+                             "foreground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\n";
+        const QString light = "background = \"#fafafa\"\nlighter_background = \"#ffffff\"\ndark_background = \"#eeeeee\"\n"
+                              "foreground = \"#383a42\"\nbright_foreground = \"#101010\"\nmuted = \"#c8c8c8\"\ndark_foreground = \"#808080\"\n";
+        const QList<std::tuple<QString, QString, QString, QString>> cases{
+            {"yellow-dark", dark, "#FFD60A", "black"}, {"blue-dark", dark, "#3B82F6", "white"},
+            {"royal-dark", dark, "#2563EB", "white"}, {"blue-light", light, "#3B82F6", "white"},
+            {"yellow-light", light, "#FFD60A", "black"}};
+        for (const auto &[name, palette, accent, digits] : cases) {
+            QTemporaryDir dir;
+            QVERIFY(QDir(dir.path()).mkpath("theme"));
+            QFile f(dir.path() + "/theme/colors.toml");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write((palette + "accent = \"" + accent + "\"\n").toUtf8());
+            f.close();
+            Theme theme(dir.path());
+            Markdown md(&theme);
+            PreviewSandbox preview;
+            Clipboard clipboard;
+            Backend backend("http://127.0.0.1:1");
+            backend.m_threads.insert("main", QVariantMap{{"id", "main"}, {"project_id", "pj"}, {"parent_id", ""}, {"kind", "orchestrator"}, {"role", "coordinator"},
+                                                         {"title", "Demo"}, {"status", "idle"}, {"created", 1}, {"branch", ""}});
+            backend.m_projects = {QVariantMap{{"id", "pj"}, {"name", "Demo"}}};
+            backend.m_projectId = "pj";
+            backend.m_threadId = "main";
+            backend.m_chat.apply(ev(1, "assistant_text", {{"message_id", "msg_a"}, {"text", "Opened the pull request."}}));
+            backend.m_pulls = {QVariantMap{{"thread_id", "main"}, {"repo", "app"}, {"number", 9}, {"state", "open"}, {"title", "T"}}};
+            QQuickView view;
+            QStringList warnings;
+            QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) { for (const auto &w : ws) warnings << w.toString(); });
+            view.engine()->addImageProvider("icon", new IconProvider);
+            view.rootContext()->setContextProperty("theme", &theme);
+            view.rootContext()->setContextProperty("backend", &backend);
+            view.rootContext()->setContextProperty("markdown", &md);
+            view.rootContext()->setContextProperty("preview", &preview);
+            view.rootContext()->setContextProperty("clipboard", &clipboard);
+            view.setResizeMode(QQuickView::SizeRootObjectToView);
+            view.setSource(QUrl("qrc:/ChatPane.qml"));
+            QCOMPARE(view.status(), QQuickView::Ready);
+            view.resize(900, 200);
+            view.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&view));
+            emit backend.threadSelected();
+            emit backend.threadChanged();
+            QQuickItem *badge = nullptr;
+            QTRY_VERIFY((badge = itemsNamed(view.contentItem(), "pullsBadge").value(0)) && badge->isVisible());
+            if (const QString shots = qEnvironmentVariable("SB_SHOTS"); !shots.isEmpty()) {
+                QTest::qWait(400);
+                view.grabWindow().save(shots + "/pulls-badge-" + name + ".png");
+            }
+            QCOMPARE(badge->childItems().value(0)->property("color").value<QColor>(), QColor(digits));
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+        }
+    }
+
     void compactionWithoutSummaryKeepsTheNextAnswer() {
         ChatModel m;
         m.apply(ev(1, "context_compacted", {{"from", 1}, {"summary", ""}}));
@@ -3998,6 +4057,24 @@ Rectangle {
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#FFD60A"));
         QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    // Black on light accents, white on the blues (a blue badge with black digits is hard to read).
+    void accentForegroundIsWhiteOnBlue() {
+        const QList<QPair<QString, QString>> cases{
+            {"#FFD60A", "black"}, {"#22C55E", "black"}, {"#7AA2F7", "black"}, {"#FFFFFF", "black"},
+            {"#3B82F6", "white"}, {"#2563EB", "white"}, {"#1E66F5", "white"}, {"#5E81AC", "white"}, {"#7C3AED", "white"}};
+        for (const auto &c : cases) {
+            QTemporaryDir dir;
+            QVERIFY(QDir(dir.path()).mkpath("theme"));
+            QFile f(dir.path() + "/theme/colors.toml");
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QString("accent = \"%1\"\n").arg(c.first).toUtf8());
+            f.close();
+            Theme theme(dir.path());
+            QCOMPARE(theme.accent(), c.first);
+            QVERIFY2(theme.accentForeground() == c.second, qPrintable(c.first + " -> " + theme.accentForeground()));
+        }
     }
 
     // What agents write for an artifact, [Title](artifact:<id>), stays a link and names it.
