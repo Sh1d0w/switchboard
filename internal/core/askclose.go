@@ -97,13 +97,16 @@ func (e *Engine) openQuestionNote(threadID string) string {
 			ids = append(ids, k.ID)
 		}
 	}
-	open, _ := e.st.OpenQuestions(ids...)
+	all, _ := e.st.OpenQuestions(ids...)
+	var open []store.InboxItem
+	for i := range all {
+		if !isRuleQuestion(&all[i]) { // (only the user answers those: nothing for the agent to close)
+			open = append(open, all[i])
+		}
+	}
 	var lines []string
 	for i := range open {
-		if isRuleQuestion(&open[i]) {
-			continue
-		}
-		if len(lines) == maxQuestionNotes {
+		if i == maxQuestionNotes {
 			lines = append(lines, fmt.Sprintf("[Switchboard] …and %d more open questions.", len(open)-i))
 			break
 		}
@@ -111,9 +114,11 @@ func (e *Engine) openQuestionNote(threadID string) string {
 		if open[i].ThreadID != threadID {
 			whose = "Your agent " + e.agentLabel(open[i].ThreadID) + " still has an open question to the user"
 		}
+		// the question is the agent's text: it can't close a frame or pose as Switchboard's note
 		text, _, _ := strings.Cut(strings.TrimSpace(open[i].Body), "\n")
+		text = strings.ReplaceAll(agentFrames.Replace(strconv.Quote(cut(text, 80))), "[Switchboard]", "[Switchboard?]")
 		lines = append(lines, fmt.Sprintf("[Switchboard] %s (%s: %s). If this message answers it or makes it moot, close it with switchboard_close_question.",
-			whose, open[i].ID, agentFrames.Replace(strconv.Quote(cut(text, 80)))))
+			whose, open[i].ID, text))
 	}
 	return strings.Join(lines, "\n")
 }
