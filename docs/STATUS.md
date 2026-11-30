@@ -330,7 +330,8 @@ tools; not yet against a real fresh server.
 ## Versions and updates
 
 One version for everything, from git (`scripts/version.sh`: `0.1.0.r<commits>.g<commit>`,
-`.dirty` with uncommitted changes), stamped into the Go binaries (`core.Build`), the app
+a 7-character commit, `.dirty` with uncommitted changes; it fails on a shallow clone or without
+git unless `SB_VERSION` is set), stamped into the Go binaries (`core.Build`), the app
 (`SB_VERSION`) and the package. The app compares it with the server's (`/whoami`) and offers:
 update (the app uploads the server it carries, `PUT/POST /api/v1/server/update`; the
 server checks the upload runs and is that version, swaps it in atomically and re-executes

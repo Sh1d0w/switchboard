@@ -54,7 +54,9 @@ inspect() {
 # (capture first: with pipefail, grep -q exiting early would SIGPIPE the writer and fail)
 log_has() { local out; out=$("$SB" log "$1" 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'); grep -qiE "$2" <<<"$out"; }
 
-( cd "$ROOT" && go build -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
+# stamped like `make build` (scripts/version.sh): this writes bin/, so an unstamped "dev" build
+# would replace the one `make build` left there
+( cd "$ROOT" && v="$(scripts/version.sh)" && go build -ldflags "-X switchboard/internal/core.Build=$v" -o bin/ ./cmd/... ) || { echo "build failed"; exit 1; }
 # (after the build, which keeps Go's own cache: nothing below reads your config or cache)
 export XDG_CONFIG_HOME="$WORK/config" XDG_CACHE_HOME="$WORK/cache"
 # the daemon runs its built-in runner and base image (as an installed one does)
