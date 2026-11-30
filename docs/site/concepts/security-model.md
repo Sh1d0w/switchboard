@@ -79,10 +79,16 @@ flowchart LR
   The same goes for text in files, web pages, tool output and memory.
 - **Connected tools** set to **Ask** wait for your approval of the exact call. See
   [Connected tools](#connected-tools) below.
+- **The bootstrap script** is changed only by your approval. Agents may read it (with the
+  names of the build secrets, not their values, and the end of the last build log with
+  secrets masked as a safety net, not a guarantee) and propose a new one, but it runs as root
+  when the image is built and can read the build secrets, so the card shows the diff and you
+  approve exactly that script. The image is built from it first, and it's saved only if the
+  build succeeds and the script and build secrets' names are still the ones the agent saw.
 - **Deleting artifacts** works only in a turn your own message started.
 - Optional **ask mode** puts every command and file edit behind your approval.
 
-<!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1404-1436; internal/core/artifacts.go:169-172 -->
+<!-- source: internal/core/prompts/common.md "Who is speaking"; internal/store/store.go:1404-1436; internal/core/artifacts.go:169-172; internal/core/bootstrap_tools.go -->
 
 ## What the server clones
 
