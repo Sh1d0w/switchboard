@@ -383,3 +383,84 @@ func TestFinishedHelpersRequestStillFollowed(t *testing.T) {
 		t.Fatalf("merge not seen: %+v", prs[0])
 	}
 }
+
+// A merge reaches the coordinator once, with the line to tick its todo item, whether the
+// helper was still waiting (it's marked done) or already finished by the user (it's left
+// alone: not told, woken or brought back); the next look tells no one again.
+func TestMergeNoticeReachesCoordinatorOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/app/pulls/9":
+			_, _ = w.Write([]byte(`{"state":"closed","merged":true,"draft":false,"title":"T","mergeable":true,"mergeable_state":"clean","comments":0,"review_comments":0,"head":{"sha":"abc"}}`))
+		case "/repos/me/app/issues/9/comments", "/repos/me/app/pulls/9/reviews", "/repos/me/app/pulls/9/comments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	for _, doneFirst := range []bool{false, true} {
+		d := newDoneTree(t)
+		d.e.pullToken = func(context.Context, store.Repo) (*store.Connection, string, error) {
+			return &store.Connection{Kind: "github"}, "tok", nil
+		}
+		p, _ := d.e.st.Project(d.p.ID)
+		p.Repos = []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}
+		_ = d.e.st.UpdateProject(p)
+		h := d.sibl
+		if doneFirst {
+			_ = d.e.st.SetArchived(h.ID, true)
+			if ok, err := d.e.st.SetThreadDone(h.ID, "user"); !ok || err != nil {
+				t.Fatal("mark done", err)
+			}
+		}
+		_ = d.e.st.PutPullRequest(&store.PullRequest{ThreadID: h.ID, Repo: "app", ProjectID: p.ID, Kind: "pull_request", Number: 9,
+			URL: "https://github.com/me/app/pull/9", Branch: h.Branch, Base: "main", State: "open"})
+		look := func() {
+			pr, _ := d.e.st.PullRequest(h.ID, "app")
+			d.e.checkPull(context.Background(), pr)
+		}
+		look()
+		mails, _ := d.e.st.TakeMail(d.main.ID, 10, false)
+		if len(mails) != 1 || !strings.Contains(mails[0].Body, "#9 of your agent") || !strings.Contains(mails[0].Body, "was merged") ||
+			!strings.Contains(mails[0].Body, "mark that item completed") {
+			t.Fatalf("done first %v: the coordinator's notice: %+v", doneFirst, mails)
+		}
+		th := d.thread(t, h.ID)
+		if doneFirst {
+			if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
+				t.Errorf("a finished helper was told: %+v", mails)
+			}
+			if th.DoneBy != "user" || !th.Archived {
+				t.Errorf("a finished helper was brought back: done by %q, archived %v", th.DoneBy, th.Archived)
+			}
+		} else {
+			eventually(t, "marked done when merged", func() bool { return d.thread(t, h.ID).DoneBy == "merged" })
+		}
+		if pr, _ := d.e.st.PullRequest(h.ID, "app"); pr.State != "merged" || !notified(pr.Notified, "merged") {
+			t.Errorf("done first %v: merge not recorded: %+v", doneFirst, pr)
+		}
+		look()
+		if mails, _ := d.e.st.TakeMail(d.main.ID, 10, false); len(mails) != 0 {
+			t.Errorf("done first %v: told twice: %+v", doneFirst, mails)
+		}
+	}
+}
+
+// The orchestrator is told to keep a request's todo item open until it's merged, and to tick
+// it on the merge notice, or right after merging it itself.
+func TestOrchestratorTicksTodoOnMerge(t *testing.T) {
+	p := strings.Join(strings.Fields(prompt("orchestrator")), " ")
+	for _, want := range []string{
+		"stays open until it's merged: tick it when Switchboard's merge notice arrives",
+		"when you merge it yourself (`switchboard_merge_pull_request`), tick it right after",
+		"a Switchboard notice that a request was merged: tick the item tracking it",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("orchestrator prompt lacks %q", want)
+		}
+	}
+}
