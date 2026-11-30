@@ -177,6 +177,10 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 	if len(exactUsable) > 0 {
 		return pick(exactUsable)
 	}
+	// a model id ("pv_x/name") that's gone: the user picked that model; no other one is guessed
+	if strings.HasPrefix(q, "pv_") && strings.Contains(q, "/") && len(exact) == 0 {
+		return nil, fmt.Errorf("the model %s was removed (or its account was); ask the user which model to use instead", q)
+	}
 	if len(exact) > 0 {
 		return nil, unusable(exact[0])
 	}
@@ -374,11 +378,17 @@ func (e *Engine) helperModelsSection(own string) string {
 		kindOfProvider[p.ID] = p.Kind
 	}
 	count := map[string]int{}
+	labels := map[string]map[string]bool{} // a short label → the providers that have it
 	var list []modelChoice
 	for _, c := range choices {
 		count[strings.ToLower(c.Name)]++
 		if !c.noTools() && !c.embedding() {
 			list = append(list, c)
+			l := strings.ToLower(stripVendor(c.label()))
+			if labels[l] == nil {
+				labels[l] = map[string]bool{}
+			}
+			labels[l][c.ProviderID] = true
 		}
 	}
 	if len(list) < 2 { // nothing to choose between
@@ -391,7 +401,7 @@ func (e *Engine) helperModelsSection(own string) string {
 		return strings.ToLower(list[i].label()) < strings.ToLower(list[j].label())
 	})
 	var b strings.Builder
-	b.WriteString("\n\n## Models you can give agents\n\nAn agent runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works).\n\n")
+	b.WriteString("\n\n## Models you can give agents\n\nAn agent runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works). Pass `effort` only when the user asks for one, and only a level of that model's range (low, medium, high, xhigh, max…).\n\n")
 	for i, c := range list {
 		if i == maxHelperModels {
 			fmt.Fprintf(&b, "- …and %d more: pass a name or id; if it fits several models or none, the error lists them\n", len(list)-i)
@@ -408,6 +418,9 @@ func (e *Engine) helperModelsSection(own string) string {
 		if c.Caps.Reason != nil && *c.Caps.Reason {
 			what = append(what, "reasoning")
 		}
+		if r := effortRange(c.Caps); r != "" { // (spawn_agent's effort, when the user asks for one)
+			what = append(what, "effort "+r)
+		}
 		if ctx, known := c.Caps.ContextLimit(); known {
 			what = append(what, shortTokens(ctx)+" context")
 		}
@@ -419,6 +432,9 @@ func (e *Engine) helperModelsSection(own string) string {
 		}
 		label := stripVendor(c.label())
 		line := "- " + label
+		if len(labels[strings.ToLower(label)]) > 1 { // the same model on two accounts: say whose
+			line += " on account " + strconv.Quote(c.provider)
+		}
 		if !strings.EqualFold(label, id) {
 			line += " · `" + id + "`"
 		}

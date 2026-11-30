@@ -40,7 +40,7 @@ type threadRT struct {
 	cancelGen int // bumped by Stop; blocking tools return when it changes
 	servers   []*http.Server
 	busy      bool
-	afterTurn string // the status a report set during the turn: taken when the turn ends (reportStatus)
+	afterTurn string      // the status a report set during the turn: taken when the turn ends (reportStatus)
 	lastWork  time.Time   // last prompt start/finish
 	lastLimit time.Time   // last rate-limit notice shown
 	limits    []time.Time // recent rate-limited responses (fallback.go)
@@ -1024,6 +1024,13 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 // permission the message itself gives (e.g. "push it and open a PR"); attachments are files
 // uploaded with UploadAttachment.
 func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attachments []store.Attachment) error {
+	return e.PostUserMessageWith(threadID, text, grant, attachments, nil)
+}
+
+// PostUserMessageWith is PostUserMessage with the models the message mentions (mentions.go):
+// everything is checked first; a chat other than the coordinator then switches to the
+// mentioned model, before the message is delivered.
+func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, attachments []store.Attachment, mentions []Mention) error {
 	t, err := e.st.Thread(threadID)
 	if err != nil {
 		return err
@@ -1032,12 +1039,34 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	if err != nil {
 		return err
 	}
+	plan, err := e.planMentions(t, text, mentions)
+	if err != nil {
+		return err
+	}
+	text = plan.text
 	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return fmt.Errorf("empty message")
 	}
-	// "/name …" runs a skill: the agent gets the message with the skill's instructions
-	// (expanded here, so every app and sbctl get it); the transcript keeps it as typed.
-	body, skill := e.expandSlash(t.ProjectID, text)
+	form, switched := mentionNamed, false // (a chat already on the mentioned model isn't told it switched)
+	if leanChat(t) {
+		form = mentionCoordinator
+	} else if plan.switchTo != "" && plan.switchTo != t.ModelID {
+		if err := e.SetModel(t.ID, plan.switchTo); err != nil {
+			return err
+		}
+		if t, err = e.st.Thread(t.ID); err != nil {
+			return err
+		}
+		form, switched = mentionSwitched, true
+	}
+	// what the agent reads: mentions rewritten, then "/name …" runs a skill (the agent gets
+	// the message with the skill's instructions, expanded here, so every app and sbctl get
+	// it); the transcript keeps it as typed.
+	said := rewriteMentions(text, plan.snaps, form)
+	body, skill := e.expandSlash(t.ProjectID, said)
+	if leanChat(t) && len(plan.snaps) > 0 {
+		body += "\n\n" + mentionHint
+	}
 	payload := map[string]any{"text": text, "grant": grant}
 	if len(atts) > 0 {
 		payload["attachments"] = atts
@@ -1045,8 +1074,14 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 	if skill != "" {
 		payload["skill"] = skill
 	}
+	if len(plan.snaps) > 0 {
+		payload["mentions"] = plan.snaps
+	}
 	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
+		if switched { // (the switch stays: say so rather than leave it unexplained)
+			return fmt.Errorf("the chat switched to %s, but your message couldn't be delivered: %w", e.modelName(t.ModelID), err)
+		}
 		return err
 	}
 	if len(atts) > 0 {
@@ -1059,7 +1094,7 @@ func (e *Engine) PostUserMessage(threadID, text string, grant store.Grant, attac
 		}
 	}
 	e.wakeForUser(t)
-	e.relayToCoordinator(t, text, len(atts))
+	e.relayToCoordinator(t, said, len(atts))
 	return nil
 }
 
@@ -1160,7 +1195,8 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.st.Model(modelID); err != nil {
+	nm, err := e.st.Model(modelID)
+	if err != nil {
 		return fmt.Errorf("unknown model %q", modelID)
 	}
 	if t.ModelID == modelID {
@@ -1185,6 +1221,12 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	}
 	_ = e.st.SetThreadField(t.ID, "session_id", "")
 	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
+	if t.Effort != "" && !nm.Caps.HasEffort(t.Effort) { // the chat's effort goes with a model that can't take it
+		_ = e.st.SetThreadField(t.ID, "effort", "")
+		if nt, err := e.st.Thread(t.ID); err == nil {
+			e.Emit(nt.ProjectID, nt.ID, "thread", nt, false)
+		}
+	}
 	if rt != nil {
 		rt.push(Command{Type: "restart", Preface: brief})
 	} else if brief != "" {
@@ -1194,6 +1236,10 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 }
 
 func (e *Engine) handoffBrief(threadID string) string {
+	t, err := e.st.Thread(threadID)
+	if err != nil {
+		return ""
+	}
 	evs, err := e.st.RecentEvents(threadID, []string{"user_message", "assistant_text", "agent_message"}, 16)
 	if err != nil || len(evs) == 0 {
 		return ""
@@ -1208,7 +1254,7 @@ func (e *Engine) handoffBrief(threadID string) string {
 				Attachments []store.Attachment `json:"attachments"`
 			}
 			_ = json.Unmarshal(ev.Payload, &a)
-			lines = append(lines, strings.TrimSpace("USER: "+p["text"]+"\n"+attachmentNote(a.Attachments, nil)))
+			lines = append(lines, strings.TrimSpace("USER: "+mentionedText(ev.Payload, leanChat(t))+"\n"+attachmentNote(a.Attachments, nil)))
 		case "assistant_text":
 			lines = append(lines, "ASSISTANT: "+p["text"])
 		case "agent_message":

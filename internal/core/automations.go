@@ -538,7 +538,7 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.spawnPrepared(main, "scheduled", x.Task, model, store.Grant{}, prep, nil)
+	return e.spawnPrepared(main, "scheduled", x.Task, model, "", store.Grant{}, prep, nil)
 }
 
 // ranAutomation records a run that started and tells the apps (and, for a helper, its

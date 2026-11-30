@@ -77,31 +77,71 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, ms)
 		return nil
 	})
-	// A new key for a provider (a pasted replacement).
+	// A provider's new name, service tier (OpenRouter) or key (a pasted replacement): any of
+	// them, all checked before any is applied.
 	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			APIKey string `json:"api_key"`
+			APIKey      *string `json:"api_key"`
+			Name        *string `json:"name"`
+			ServiceTier *string `json:"service_tier"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		if strings.TrimSpace(req.APIKey) == "" {
-			return fmt.Errorf("an API key is required")
+		if req.APIKey == nil && req.Name == nil && req.ServiceTier == nil {
+			return fmt.Errorf("nothing to change: send name, service_tier or api_key")
 		}
 		p, err := a.st.Provider(r.PathValue("id"))
 		if err != nil {
 			return err
 		}
-		if err := core.CheckProviderKey(r.Context(), p, strings.TrimSpace(req.APIKey)); err != nil {
-			return err
+		key := ""
+		if req.APIKey != nil {
+			if key = strings.TrimSpace(*req.APIKey); key == "" {
+				return fmt.Errorf("an API key is required")
+			}
 		}
-		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
-			return err
+		var name string
+		if req.Name != nil {
+			if name, err = core.ProviderName(*req.Name); err != nil {
+				return err
+			}
+		}
+		if req.ServiceTier != nil {
+			if err := core.CheckServiceTier(p, *req.ServiceTier); err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			if err := core.CheckProviderKey(r.Context(), p, key); err != nil {
+				return err
+			}
+		}
+		if req.Name != nil && name != p.Name {
+			if err := a.st.RenameProvider(p.ID, name); err != nil {
+				return err
+			}
+		}
+		if req.ServiceTier != nil {
+			if err := a.st.SetProviderTier(p.ID, *req.ServiceTier); err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			if err := a.st.SetProviderKey(p.ID, key); err != nil {
+				return err
+			}
 		}
 		if p, err = a.st.Provider(p.ID); err != nil {
 			return err
 		}
-		models, _ := a.e.RefreshModels(r.Context(), p.ID)
+		a.e.Emit("", "", "provider", p, true) // (every app's model lists and mentions show the name)
+		var models []store.Model
+		if key != "" {
+			models, _ = a.e.RefreshModels(r.Context(), p.ID)
+		} else {
+			models = a.e.ProviderModels(p.ID)
+		}
 		writeJSON(w, 200, map[string]any{"provider": p, "models": nonNil(models)})
 		return nil
 	})
@@ -518,11 +558,25 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			ModelID  *string `json:"model_id"`
 			Title    *string `json:"title"`
 			Archived *bool   `json:"archived"`
+			Effort   *string `json:"effort"` // a level the chat's (new) model takes; "" clears
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
 		id := r.PathValue("id")
+		if req.Effort != nil { // checked against the model it will have, before anything changes
+			model := ""
+			if req.ModelID != nil {
+				model = *req.ModelID
+			} else if t, err := a.st.Thread(id); err == nil {
+				model = t.ModelID
+			} else {
+				return err
+			}
+			if err := a.e.CheckEffort(model, *req.Effort); err != nil {
+				return err
+			}
+		}
 		if req.Title != nil {
 			if err := a.st.SetThreadField(id, "title", strings.TrimSpace(*req.Title)); err != nil {
 				return err
@@ -530,6 +584,11 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		if req.ModelID != nil {
 			if err := a.e.SetModel(id, *req.ModelID); err != nil {
+				return err
+			}
+		}
+		if req.Effort != nil {
+			if err := a.e.SetEffort(id, *req.Effort); err != nil {
 				return err
 			}
 		}
@@ -562,11 +621,12 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			Text        string             `json:"text"`
 			Grant       store.Grant        `json:"grant"`
 			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
+			Mentions    []core.Mention     `json:"mentions"`    // models picked with @ (mentions.go)
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
+		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
 	})
 	// A file removed from the message being written: gone from the server at once.
 	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
@@ -975,11 +1035,12 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 		BaseURL string `json:"base_url"`
 		APIKey  string `json:"api_key"`
 	}
-	if err := decode(r, &req); err != nil {
+	err := decode(r, &req)
+	if err != nil {
 		return err
 	}
-	if req.Name == "" {
-		return fmt.Errorf("a name is required")
+	if req.Name, err = core.ProviderName(req.Name); err != nil {
+		return err
 	}
 	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
 	if err != nil {
@@ -1018,6 +1079,8 @@ type projectReq struct {
 	FallbackModel *string   `json:"fallback_model"`
 	// the advisor its chats consult: "" the server's default, "off" none, or a model id
 	Advisor *string `json:"advisor"`
+	// its chats' reasoning effort when they set none (for models that take it); "" the model's
+	DefaultEffort *string `json:"default_effort"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -1088,6 +1151,12 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			}
 		}
 		p.Advisor = v
+	}
+	if req.DefaultEffort != nil {
+		if err := core.ValidEffortLevel(*req.DefaultEffort); err != nil {
+			return err
+		}
+		p.DefaultEffort = *req.DefaultEffort
 	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")
@@ -1231,11 +1300,12 @@ func (a *API) putSecret(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Title   string      `json:"title"`
-		ModelID string      `json:"model_id"`
-		Kind    string      `json:"kind"` // orchestrator | chat
-		Text    string      `json:"text"` // optional first message
-		Grant   store.Grant `json:"grant"`
+		Title    string         `json:"title"`
+		ModelID  string         `json:"model_id"`
+		Kind     string         `json:"kind"` // orchestrator | chat
+		Text     string         `json:"text"` // optional first message
+		Grant    store.Grant    `json:"grant"`
+		Mentions []core.Mention `json:"mentions"` // the first message's
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -1260,12 +1330,21 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 		req.Title = map[string]string{"orchestrator": "Orchestrator", "chat": "New chat"}[req.Kind]
 	}
 	t := &store.Thread{ProjectID: p.ID, Kind: req.Kind, Title: req.Title, ModelID: req.ModelID}
+	// (no chat is made for a bad first message; one that mentions a model starts on it, and
+	// mentions without a token have the server write it into the text)
+	switchTo, first, err := a.e.CheckMentions(t, req.Text, req.Mentions)
+	if err != nil {
+		return err
+	}
+	if switchTo != "" {
+		t.ModelID = switchTo
+	}
 	if err := a.st.CreateThread(t); err != nil {
 		return err
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
-	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant, nil); err != nil {
+	if strings.TrimSpace(first) != "" {
+		if err := a.e.PostUserMessageWith(t.ID, req.Text, req.Grant, nil, req.Mentions); err != nil {
 			return err
 		}
 	}
