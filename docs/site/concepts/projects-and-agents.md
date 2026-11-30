@@ -179,6 +179,16 @@ own words.
 
 Stopping also denies the chat's pending permission requests and ends its push grant.
 
+Switchboard also ends a turn on its own when it goes round in circles. Its last 20 tool calls
+were the same few calls with the same results, it was told so (with the
+[advisor](advisor.md)'s view when the project has one), and its next 20 calls went round again.
+A turn also ends at 2000 tool calls. The chat says why, and an agent's coordinator is told, so it
+can send a clearer instruction or tell you. The workspace and branch stay as they were, and a new
+message starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`),
+and the check right after each, don't count.
+
+<!-- source: internal/core/loopguard.go -->
+
 <!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant) -->
 
 ## Related
