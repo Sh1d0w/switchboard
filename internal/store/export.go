@@ -10,12 +10,21 @@ type ExportFilter struct {
 	Models   []string `json:"models,omitempty"`
 }
 
-// ExportChat is one chat an export holds: the chat, every model it used and its event count.
+// ExportChat is one chat an export holds: the chat, every model it used, how many of its
+// events a transcript shows, and when it was last active (its newest event, or its own last
+// change when that's later).
 type ExportChat struct {
 	Thread
-	Models []string `json:"models"`
-	Events int      `json:"events"`
+	Models     []string `json:"models"`
+	Events     int      `json:"events"`
+	LastActive int64    `json:"last_active"`
 }
+
+// TranscriptEvents are the event types an export's transcript shows (core/export.go); only
+// they are counted.
+var TranscriptEvents = []string{"user_message", "assistant_text", "reasoning", "tool_call", "agent_message",
+	"error", "warning", "rate_limited", "egress_blocked", "handoff", "context_compacted", "run_started",
+	"run_finished", "subagent_started", "subagent_finished", "advice"}
 
 // colIn is "col IN (?,…)" for vals, its values appended to args.
 func colIn(col string, vals []string, args *[]any) string {
@@ -27,8 +36,9 @@ func colIn(col string, vals []string, args *[]any) string {
 // ExportChats lists the chats the filter picks, oldest first, with the models each used and
 // how many events it has.
 func (s *Store) ExportChats(f ExportFilter) ([]ExportChat, error) {
-	q := `SELECT ` + threadCols + ` FROM threads WHERE created<=? AND updated>=?`
-	args := []any{f.To, f.From}
+	// (a chat's row isn't touched by every event: its newest event counts too)
+	q := `SELECT ` + threadCols + ` FROM threads WHERE created<=? AND (updated>=? OR EXISTS (SELECT 1 FROM events e WHERE e.thread_id=threads.id AND e.ts>=?))`
+	args := []any{f.To, f.From, f.From}
 	if len(f.Projects) > 0 {
 		q += ` AND ` + colIn("project_id", f.Projects, &args)
 	}
@@ -55,9 +65,15 @@ func (s *Store) ExportChats(f ExportFilter) ([]ExportChat, error) {
 	}
 	for i := range out {
 		c := &out[i]
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE thread_id=?`, c.ID).Scan(&c.Events); err != nil {
+		var args []any
+		in := colIn("type", TranscriptEvents, &args)
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE thread_id=? AND `+in, append([]any{c.ID}, args...)...).Scan(&c.Events); err != nil {
 			return nil, err
 		}
+		if err := s.db.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM events WHERE thread_id=?`, c.ID).Scan(&c.LastActive); err != nil {
+			return nil, err
+		}
+		c.LastActive = max(c.LastActive, c.Updated)
 		c.Models = []string{}
 		if c.ModelID != "" {
 			c.Models = append(c.Models, c.ModelID)

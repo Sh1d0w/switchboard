@@ -139,6 +139,7 @@ struct MockGitHost {
     QJsonArray conns;
     QList<Req> log;
     int delayMs = 0;    // PATCH and POST answer this late
+    int cutAfter = -1;  // >= 0: answers are cut off after this many bytes of their body
     int failStatus = 0; // PATCH and POST are refused with this status and failError
     QString failError;
     // answers a request first when it returns true (other APIs than Git connections)
@@ -188,9 +189,9 @@ private:
         log << req;
         int status = 200;
         const QByteArray body = answer(req, status);
-        auto send = [sock, status, body] {
+        auto send = [sock, status, body, cut = cutAfter] {
             sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
-                        QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                        QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
             sock->disconnectFromHost();
         };
         if (req.method != "GET" && delayMs > 0)
@@ -4850,6 +4851,18 @@ Rectangle {
             QTRY_COMPARE_WITH_TIMEOUT(pane->property("err").toString(), QString("from is after to"), 5000);
             QVERIFY(!QFile::exists(bad));
             refuse = false;
+            // cut off mid-way (the server failed while it wrote): an error, and no file
+            host.cutAfter = 1000;
+            const QString cut = out.path() + "/cut-" + look + ".zip";
+            pane->setProperty("err", "");
+            QMetaObject::invokeMethod(pane, "exportTo", Q_ARG(QVariant, cut));
+            QTRY_VERIFY_WITH_TIMEOUT(!pane->property("err").toString().isEmpty(), 5000);
+            QVERIFY(!pane->property("busy").toBool());
+            QVERIFY(!QFile::exists(cut));
+            host.cutAfter = -1;
+            // a pick the new range no longer offers stays as a chip (it still filters)
+            pane->setProperty("models", QVariantList{"pv_9/gone"});
+            QTRY_VERIFY(h.texts().contains("gone  0"));
             QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
         }
     }
