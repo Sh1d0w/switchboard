@@ -8,8 +8,8 @@ tags: [how-to, machines, operations]
 # Add machines
 
 Chats run in Docker on a pool of machines. The control plane's own computer is the first,
-**This machine**. Add more Linux computers on your tailnet to run more chats at once, or to
-give some projects bigger hardware.
+**This machine**. Add more Linux computers on the server's network (its tailnet or mesh) to
+run more chats at once, or to give some projects bigger hardware.
 
 ![Settings → Machines with three machines, one offline](../assets/machines-pane.png)
 
@@ -17,13 +17,26 @@ give some projects bigger hardware.
 
 ## Before you start
 
-- The machine runs **Linux x86-64** with systemd. Docker, git and Tailscale are installed by
-  the setup if missing.
-- The control plane must be reachable from it over HTTPS on your tailnet. A server set up from
-  the app already is. For one you started with `make start`: `tailscale serve --bg 7777`, and
-  start the daemon with `PUBLIC_URL=https://<server>.<tailnet>.ts.net`.
+- The machine runs **Linux x86-64** with systemd. Docker and git are installed by the setup
+  if missing, and Tailscale too when the server is on Tailscale.
+- The control plane must be reachable from it on the server's network, so the machine's
+  token and its chats' secrets never travel in the clear:
+  - **Tailscale:** over HTTPS (a server set up from the app already is; for one you started
+    with `make start`: `tailscale serve --bg 7777`, and start the daemon with
+    `PUBLIC_URL=https://<server>.<tailnet>.ts.net`).
+  - **Headscale, WireGuard, NetBird, ZeroTier, Nebula:** join the machine to the same mesh
+    first. It then reaches the server at its mesh address over plain http (the mesh encrypts
+    it): the install command carries `SB_PLAIN_OK=1`, which allows http to that **IP
+    address** only, and only because the server's main address is one of its mesh
+    listeners. A name is never allowed over plain http.
+  - **Local only / SSH tunnel:** the server can't be reached from other computers, and
+    Settings → Machines says so. A machine can still join over its own tunnel: run
+    `ssh -N -L 7777:127.0.0.1:7777 you@server` on it (kept up by a service) and use
+    `http://127.0.0.1:7777` as the server address.
 
-<!-- source: scripts/setup-host.sh:70-73; docs/TESTING.md 8c -->
+See [Choose the server's network](networks.md).
+
+<!-- source: scripts/setup-host.sh; internal/api/network.go (machineCreated, plainOK); internal/machine/agent.go (secureServer); internal/api/assets/install-machine.sh -->
 
 ## Add a machine from the app
 
@@ -31,7 +44,9 @@ give some projects bigger hardware.
    its SSH address (`user@host`).
 2. **Set it up.** Over SSH, with your keys, the app installs what's missing there, installs
    the machine agent (`switchboardd machine`) as a systemd user service, and joins the pool.
-   It asks for a sudo password or a Tailscale approval only if it needs one.
+   It asks for a sudo password or a Tailscale approval only if it needs one. On a server
+   that isn't on Tailscale, the machine must already be on its mesh: the setup only checks it
+   can reach the server.
 3. Within seconds the machine shows **online** with its CPUs and memory.
 
 ### Or by hand
@@ -43,12 +58,14 @@ command to run on the machine:
 sbctl machine add big-box --label gpu --capacity 8
 # prints the token (shown once) and:
 curl -fsSL https://<server>.<tailnet>.ts.net/machine/install.sh | sh -s -- https://<server>.<tailnet>.ts.net
+# on a mesh listener:
+curl -fsSL http://10.8.0.1:7777/machine/install.sh | SB_PLAIN_OK=1 sh -s -- http://10.8.0.1:7777
 ```
 
 The installer asks for the token, downloads this control plane's own binary, and runs
 `switchboardd machine` as a user service.
 
-<!-- source: internal/api/machines.go:29-49,111-125; cmd/sbctl/main.go:31-32,1004-1025; scripts/setup-host.sh:178-200 -->
+<!-- source: internal/api/machines.go (POST /machines); internal/api/network.go (machineCreated); cmd/sbctl/main.go (machine add); scripts/setup-host.sh (machine) -->
 
 ## How the pool works
 

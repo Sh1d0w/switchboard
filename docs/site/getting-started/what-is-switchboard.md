@@ -17,7 +17,7 @@ conversation, the project's memory, documents the agents write, and what they ch
 | Piece | What it is | Where it runs |
 |---|---|---|
 | **`switchboardd`**, the control plane (also "the server") | A Go program that holds your projects, chats, API keys, memory and settings, and starts the agents. One binary with two modes. | An always-on Linux box, or your own computer |
-| **Machines** | Linux computers with Docker that run chat containers. The control plane's own computer is the first ("This machine"). | Your tailnet |
+| **Machines** | Linux computers with Docker that run chat containers. The control plane's own computer is the first ("This machine"). | Your tailnet or mesh |
 | **Chat containers** | One Docker container per chat, with the agent harness (OpenCode) and Switchboard's runner inside. | On a machine |
 | **The desktop app** | A Qt/QML app for Omarchy/Arch. A client only: it shows what the server holds. | Your computer |
 | **`sbctl`** | A command-line client for the same API. | Anywhere that reaches the server |
@@ -42,7 +42,7 @@ flowchart TB
       runner[sb-runner] --- oc[OpenCode]
     end
   end
-  app & cli -- "tailscale serve (HTTPS, tailnet only)" --> api
+  app & cli -- "tailscale serve or a mesh listener (mesh only)" --> api
   runner -- gw.sock --> gw
   runner -- ctl.sock --> api
   runner -- egress.sock --> eg
@@ -59,7 +59,7 @@ in a per-chat folder:
   never enter a container.
 - `ctl.sock`, the runner's control channel: work to do, events back, and Switchboard's tools.
 - `egress.sock`, an HTTP(S) proxy that enforces the project's network policy and always
-  refuses private, LAN, loopback and tailnet addresses.
+  refuses private, LAN, loopback, tailnet and mesh addresses.
 
 <!-- source: internal/core/net.go:21-25; internal/core/kinds.go:41-91; docs/STATUS.md "Decisions taken during the build" -->
 
@@ -77,9 +77,12 @@ the same state.
 pushes and pull requests need your permission, the network follows your policy, and secrets
 are scoped.
 
-**No accounts, no tokens.** The server listens on `127.0.0.1` only and is published on your
-tailnet with `tailscale serve`. Anything that can reach it may use it, so reaching it is the
-security boundary. See [Security model](../concepts/security-model.md).
+**No accounts, no tokens.** The server listens on `127.0.0.1` and is reachable from other
+devices over your private mesh only: `tailscale serve` on your tailnet, or a listener bound to
+your Headscale, WireGuard, NetBird, ZeroTier or Nebula interface (or an SSH tunnel). Anything
+that can reach it may use it, so reaching it is the security boundary. See
+[Choose the server's network](../how-to/networks.md) and
+[Security model](../concepts/security-model.md).
 
 <!-- source: cmd/switchboardd/main.go:47-60; docs/plan.html summary; internal/api (HostGuard) -->
 

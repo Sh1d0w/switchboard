@@ -11,30 +11,30 @@ The control plane (`switchboardd`) serves one HTTP API that the desktop app and 
 
 ### Base URL
 
-The server listens on `127.0.0.1:7777` by default and refuses any other listen address: other devices reach it through `tailscale serve`. All client routes live under `/api/v1/`. The examples below use:
+The server listens on `127.0.0.1:7777` by default and refuses any other listen address: other devices reach it through `tailscale serve`, a listener bound to a mesh interface (`-listen-iface`), or an SSH tunnel (see [Choose the server's network](../how-to/networks.md)). All client routes live under `/api/v1/`. The examples below use:
 
 ```sh
 SB=http://127.0.0.1:7777
 ```
 
-The server's own idea of its address (the `-public-url` flag, or `http://` plus the listen address) is what it returns in `whoami`, uses in GitHub redirects, and compares `Origin` headers against.
+The server's own idea of its address (the first `-public-url` flag, or `http://` plus the listen address) is what it returns in `whoami`, uses in GitHub redirects and machines' install command; every `-public-url` is an accepted `Origin`.
 
-<!-- source: cmd/switchboardd/main.go:48-66, cmd/switchboardd/main.go:123 -->
+<!-- source: cmd/switchboardd/network.go; internal/api/network.go -->
 
 ### No tokens, and the two guards
 
-There are no accounts, sessions or tokens on `/api/v1/`. Anything that can reach the server may use and manage it. That's safe only because the server is reachable from this computer or your tailnet alone, and agents can't reach it (their containers have no network, and their proxy refuses local and tailnet addresses).
+There are no accounts, sessions or tokens on `/api/v1/`. Anything that can reach the server may use and manage it. That's safe only because the server is reachable from this computer or your tailnet or mesh alone, and agents can't reach it (their containers have no network, and their proxy refuses local, tailnet and mesh addresses).
 
 A web page open in your browser could still try to send the server requests. Two checks stop that:
 
 | Check | Applies to | Refuses | Answer |
 | --- | --- | --- | --- |
-| Host check (`HostGuard`) | Every request, on every path | A `Host` header that isn't `localhost`, an IP address, the public URL's host name, or a name ending in `.ts.net` | `421 Misdirected Request`, plain text `unknown host` |
-| Web page check (`guard`) | Requests under `/api/v1/` that change something (any method but `GET` and `HEAD`) | An `Origin` header that isn't the server's own base URL, or `Sec-Fetch-Site: cross-site` / `same-site` | `403`, JSON `{"error": "requests from web pages aren't accepted"}` |
+| Host check (`HostGuard`) | Every request, on every path | A `Host` header that isn't `localhost` or a public URL's host name; with today's flags only, also any IP address or a name ending in `.ts.net` pass; with the newer network flags only loopback addresses and the mesh listeners' current addresses do. `X-Forwarded-*` never counts | `421 Misdirected Request`, plain text `unknown host` |
+| Web page check (`guard`) | Requests under `/api/v1/` that change something (any method but `GET` and `HEAD`) | An `Origin` header that isn't one of the server's own public URLs (with the newer flags, or a mesh listener's `http://` address; `null` never is), or `Sec-Fetch-Site: cross-site` / `same-site` | `403`, JSON `{"error": "requests from web pages aren't accepted"}` |
 
 Why both:
 
-- **DNS rebinding.** A malicious site can point its own domain name at `127.0.0.1` and then talk to your server "as itself". The host check answers nothing to a name it doesn't know. IP addresses pass because a name can't be rebound to one.
+- **DNS rebinding.** A malicious site can point its own domain name at `127.0.0.1` (or the server's mesh address) and then talk to your server "as itself". The host check answers nothing to a name it doesn't know. IP addresses pass because a name can't be rebound to one.
 - **Cross-site requests.** A page on another site can send a `POST` (it just can't read the answer). Browsers mark such requests with `Origin` or `Sec-Fetch-Site`, so the server refuses changes that carry those marks. Reads (`GET`) stay open, so a browser can follow a redirect back to the server, for example after connecting GitHub.
 
 Tools like `curl` and `sbctl` send neither header, so they pass. The GitHub connect pages (`/connect/github/...`) and the machine routes (`/machine/...`) sit outside the web page check but inside the host check.
@@ -72,20 +72,24 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 
 | Method | Path | What it does |
 | --- | --- | --- |
-| `GET` | `/api/v1/whoami` | The server's build and whether it can update itself |
+| `GET` | `/api/v1/whoami` | The server's build, whether it can update itself, and its network (read-only) |
 | `GET` | `/api/v1/health` | A liveness check |
 
 `GET /api/v1/whoami` answers:
 
 ```json
-{"version": "<build>", "arch": "amd64", "updatable": true, "restartable": true, "url": "http://127.0.0.1:7777"}
+{"version": "<build>", "arch": "amd64", "updatable": true, "restartable": true, "url": "http://127.0.0.1:7777",
+ "network": {"kind": "local", "primary": "http://127.0.0.1:7777", "urls": ["http://127.0.0.1:7777"], "machines": false,
+             "listeners": [{"kind": "loopback", "addresses": ["127.0.0.1:7777"], "up": true}]}}
 ```
+
+`network` says how the server is reached: its kind (the `-network` label, or inferred), its public URLs (the main one first), whether other computers can join as machines, and each listener (a mesh one with `interface`, `port`, `addresses`, the `sources` it accepts, `up` and an `error` when it's down). It's read-only: the network changes only from the server's shell. See the [client contract](client-contract.md#health-whoami-and-versions).
 
 `updatable` is true when the server can restart itself and may write the folder its binary is in. A server installed by a package can't replace its own binary, so it reports `false`. `restartable` is true when it can restart itself at all.
 
 `GET /api/v1/health` answers `{"ok": true, "mode": "local", "version": "...", "time": "<RFC 3339 time, UTC>"}`.
 
-<!-- source: internal/api/api.go:51-61, internal/api/update.go:40-60 -->
+<!-- source: internal/api/api.go (whoami), internal/api/network.go (Summary), internal/api/update.go:40-60 -->
 
 ## Providers and models
 
@@ -705,10 +709,10 @@ A **machine** in the list is `{id, name, labels, capacity, state, info, created,
 `POST /api/v1/machines` takes `{"name", "labels", "capacity"}`. `name` is required, up to 60 characters; `capacity` defaults to 4. It answers `201`:
 
 ```json
-{"machine": {...}, "token": "sbm_...", "install": "curl -fsSL <server>/machine/install.sh | sh -s -- <server>", "server": "<server>"}
+{"machine": {...}, "token": "sbm_...", "install": "curl -fsSL <server>/machine/install.sh | sh -s -- <server>", "server": "<server>", "plain_ok": false}
 ```
 
-The token is shown this once; the server keeps only its hash. Run the install command on the new machine and give it the token.
+The token is shown this once; the server keeps only its hash. Run the install command on the new machine and give it the token. `plain_ok` is `true` when the server's main address is one of its mesh listeners' IP addresses: the install command then runs the installer with `SB_PLAIN_OK=1` (`… | SB_PLAIN_OK=1 sh -s -- <server>`), which lets the machine reach it over plain http on the mesh; a client that sets a machine up itself passes it on.
 
 `PATCH /api/v1/machines/{id}` takes any of `{"name", "labels", "capacity", "state"}`. `capacity` is 1 to 256; labels are lower-cased and de-duplicated. Setting `state` back to `active` cancels a pending removal.
 

@@ -598,7 +598,7 @@ Sizes are relative: S ≈ a few days, M ≈ 1–2 weeks, L ≈ 3–5 weeks of fo
 - **Observability.** Structured logs, a `/healthz`, and a status page in the app (machines, accounts, queue). Skip Prometheus until something hurts.
 - **Updates.** One version number for server, daemon and runner image; the server refuses mismatched daemons with a clear message.
 - **Disk.** Images, volumes and caches will fill a small box. Retention defaults and a "reclaim space" button from day one.
-- **Mobile on the tailnet.** The phone must have Tailscale connected; Android's always-on VPN setting makes this painless. A custom control server (Headscale) changes nothing in the design.
+- **Mobile on the tailnet.** The phone must have Tailscale connected; Android's always-on VPN setting makes this painless. (Corrected 2026-11-30: a custom control server (Headscale) needs `--login-server`, a sign-in link from that host, and a mesh listener when it gives no serve certificates; see `docs/site/how-to/networks.md`.)
 - **Voice.** You dictated this request; make the mobile and desktop composers voice-friendly (push-to-talk into the message box using the platform's dictation).
 - **Terms and account risk.** Summarised in section 4. The practical rules: official binaries only, vendor login flows only, one user, modest concurrency, API keys where the terms are unclear. Keep an API-key account configured for each vendor so a suspended subscription never stops your work.
 

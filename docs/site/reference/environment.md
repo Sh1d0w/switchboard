@@ -17,8 +17,11 @@ switchboardd -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
 
 | Flag | Default | What it does |
 |---|---|---|
-| `-addr` | `127.0.0.1:7777` | Address to listen on. Must be loopback (`127.0.0.1`, `localhost` or `::1`): the server refuses to start on any other address. Put `tailscale serve` in front for other devices. |
-| `-public-url` | `http://` plus `-addr` | The base URL other devices and machines use, such as `https://box.your-tailnet.ts.net`. Must be `http` or `https` with no path. It goes into the install command for new machines. |
+| `-addr` | `127.0.0.1:7777` | Address to listen on. Must be loopback (`127.0.0.1`, `localhost` or `::1`): the server refuses to start on any other address (`0.0.0.0`, `::`, a LAN address). Other devices come through `tailscale serve`, a mesh listener (`-listen-iface`) or an SSH tunnel. |
+| `-public-url` | `http://` plus `-addr` | A base URL other devices and machines use, such as `https://box.your-tailnet.ts.net` or `http://10.8.0.1:7777`. Must be `http` or `https` with no path, user, query or fragment. **Repeatable**: the first is the main one (the install command for new machines, the GitHub App, `whoami`); every one's host is accepted in `Host` and as an `Origin`. |
+| `-listen-iface` | none | `<interface>[:port]`: also listen on a mesh interface's own addresses (WireGuard, NetBird `wt0`, ZeroTier `zt…`, Nebula, `tailscale0` under Headscale), on `-addr`'s port unless given. Repeatable. Linux only. Refused unless it's a WireGuard or tun/tap device with no public address and no route to the internet (in any routing table), never loopback, a bridge, a container network or hardware; checked again every 30 seconds. Connections are taken only on that device and only from its own networks. See [Choose the server's network](../how-to/networks.md). |
+| `-allow-cidr` | none | With `-listen-iface`: also accept connections from this network (repeatable), for an interface with a `/32` address (`-allow-cidr 10.8.0.0/24`; Headscale: `100.64.0.0/10` and `fd7a:115c:a1e0::/48`). Only private, CGNAT or unique-local ranges, never overlapping a non-mesh interface's network. |
+| `-network` | empty | A label for the kind of network, shown in Settings → Server (`local`, `tailscale`, `headscale`, `wireguard`, `netbird`, `zerotier`, `nebula`…). Without it, the kind is inferred: a `*.ts.net` public URL is Tailscale, none is Local, a mesh listener is Mesh, anything else Reverse proxy. |
 | `-data` | `$XDG_DATA_HOME/switchboard`, else `~/.local/share/switchboard` | The [data directory](./data-directory.md): database, vault key, memory, workspaces, blobs. |
 | `-run` | `$XDG_RUNTIME_DIR/switchboard`, else `/tmp/switchboard-<uid>` | The runtime directory for sockets and start secrets. Keep it short and on a tmpfs. |
 | `-repo` | empty | Development: use `runner/` and `images/` from this Switchboard checkout instead of the ones built into the binary. It must contain `runner/main.ts`. |
@@ -33,9 +36,9 @@ The flag package accepts both `-flag` and `--flag`.
 
 <!-- source: internal/core/openrouter.go:42-75; internal/core/mcpclient.go (mcpLoopback, mcpAddrOK) -->
 
-The server answers only requests addressed to it by a loopback name, an IP address, the host of `-public-url`, or a `*.ts.net` name. Any other `Host` gets `421 unknown host`, which blocks DNS-rebinding pages.
+The server answers only requests addressed to it by name or address. With today's flags only (`-addr` and at most one `-public-url`): a loopback name, any IP address, the host of `-public-url`, or a `*.ts.net` name, as before. With any of the newer flags (`-listen-iface`, `-allow-cidr`, `-network`, a second `-public-url`) the list is strict: `localhost`, loopback addresses, the public URLs' hosts and the mesh listeners' current addresses, and nothing else (no `*.ts.net`, no other IP). Any other `Host` gets `421 unknown host`, which blocks DNS-rebinding pages. `X-Forwarded-*` headers are never used. Changes (anything but GET/HEAD) whose `Origin` isn't one of the public URLs (or, with the newer flags, a mesh listener's `http://` address) get `403`.
 
-<!-- source: cmd/switchboardd/main.go:38-67, cmd/switchboardd/main.go:75-83, internal/api/machines.go:138-160, internal/api/machines.go:48, internal/core/runtime.go:852-857 -->
+<!-- source: cmd/switchboardd/network.go (netFlags), internal/api/network.go (Network.HostGuard, hostAllowed, ownOrigin), internal/api/api.go (API.guard), internal/core/runtime.go:852-857 -->
 
 ### Subcommands
 
@@ -43,6 +46,7 @@ The server answers only requests addressed to it by a loopback name, an IP addre
 |---|---|
 | `switchboardd version` | Prints the build's version and exits. `-version` and `--version` work too. |
 | `switchboardd machine` | Runs this computer as a machine in a control plane's pool. |
+| `switchboardd check-network <flags>` | Checks the network flags (`-addr`, `-public-url`, `-listen-iface`, `-allow-cidr`, `-network`) as a start would, without starting anything, and prints `url=` and `sources=` for each mesh listener. The setup script uses it to check an interface before installing. |
 
 `switchboardd machine` takes two flags and two environment variables:
 
@@ -52,6 +56,7 @@ The server answers only requests addressed to it by a loopback name, an IP addre
 | `-run` | `$XDG_RUNTIME_DIR/sbm`, else `/tmp/sbm-<uid>` | Sockets and secrets (tmpfs, short path). |
 | `SB_SERVER` | none | The control plane's address. |
 | `SB_TOKEN` | none | This machine's token (`sbm_…`), shown once when you add the machine. |
+| `SB_PLAIN_OK` | unset | `1`: also accept `SB_SERVER` over plain `http` to a private or unique-local **IP address** (a mesh listener; never a name). The server's install command sets it only when its main address is one of its mesh listeners. Without it: `https`, or `http` to loopback or a Tailscale/Headscale address. |
 
 The installer writes both variables to a private env file, so the token never appears on a command line. When the machine is removed from the pool, the agent exits with code `3`, and the service doesn't restart on that code.
 
@@ -199,20 +204,29 @@ Switchboard runs as **user** services (`systemctl --user`), never as root. There
 
 | Unit | Installed by | Where | Runs |
 |---|---|---|---|
-| `switchboardd.service` | `scripts/setup-host.sh server` | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/switchboardd -addr 127.0.0.1:7777 -public-url https://<tailnet name>` |
+| `switchboardd.service` | `scripts/setup-host.sh server [network]` | `$XDG_CONFIG_HOME/systemd/user/` (default `~/.config/systemd/user/`) | `~/.local/bin/switchboardd -addr 127.0.0.1:7777` plus the network's flags (below) |
 | `switchboardd.service` | the desktop package | `/usr/lib/systemd/user/` | `/usr/bin/switchboardd -addr 127.0.0.1:7777` |
 | `switchboard-machine.service` | the machine installer (`/machine/install.sh`) | `$XDG_CONFIG_HOME/systemd/user/` | `~/.local/bin/switchboardd machine` |
 
-<!-- source: scripts/setup-host.sh:120-175, clients/desktop/pkgbuild/switchboardd.service:1-13, clients/desktop/pkgbuild/PKGBUILD:33, internal/api/assets/install-machine.sh:27-57 -->
+<!-- source: scripts/setup-host.sh, clients/desktop/pkgbuild/switchboardd.service:1-13, clients/desktop/pkgbuild/PKGBUILD:33, internal/api/assets/install-machine.sh:27-57 -->
 
 ### The server (setup-host.sh server)
 
-The desktop app runs `setup-host.sh` over SSH when you choose **On a server**. You can also unpack a server bundle and run `./setup-host.sh server` by hand. It installs git, curl, Docker and Tailscale when they're missing, gives your user Docker access, turns on lingering so the service keeps running after you log out, then:
+The desktop app runs `setup-host.sh` over SSH when you choose **On a server**. You can also unpack a server bundle and run `./setup-host.sh server [network]` by hand. It installs git, curl, Docker (and Tailscale, for the Tailscale and Headscale networks) when they're missing, gives your user Docker access, turns on lingering so the service keeps running after you log out, then:
 
 - installs `switchboardd` and `sbctl` in `~/.local/bin`, keeping an installed version that is newer,
 - writes `switchboardd.service` with the flags on its `ExecStart` line. No environment file is written. If your user has just been added to the `docker` group, the command runs through `sg docker` until your next login,
 - restarts the service, with `Restart=on-failure` and `RestartSec=3`,
-- publishes port 7777 on your tailnet with `tailscale serve --bg 7777`. It refuses to install while Tailscale Funnel is on, because Funnel would put Switchboard on the internet.
+- makes it reachable on the network chosen. It refuses to install while Tailscale Funnel is on, because Funnel would put Switchboard on the internet.
+
+| Network argument | Service flags (after `-addr 127.0.0.1:7777`) | Reachable at |
+|---|---|---|
+| `tailscale` (default) | `-public-url https://<name>.ts.net` (exactly as before) | `tailscale serve --bg 7777` |
+| `headscale <https://login.server>` | with certificates: `-public-url https://<name> -network headscale`; without: `-listen-iface tailscale0 -allow-cidr 100.64.0.0/10 -allow-cidr fd7a:115c:a1e0::/48 -public-url http://<100.x>:7777 -network headscale` | `tailscale serve`, or the listener |
+| `mesh <interface> [<cidr>]` | `-listen-iface <interface> [-allow-cidr <cidr>] -public-url http://<its address>:7777 -network <wireguard\|netbird\|zerotier\|nebula\|mesh>` | the listener |
+| `local` | `-network local` | `127.0.0.1:7777` only (SSH tunnel) |
+
+Network arguments are checked before anything runs (an `https://` host for Headscale, an interface name, no shell characters), and a sign-in link is passed on to the app only from `login.tailscale.com` or the Headscale server given. Its last lines report `@result url=<address>` and `@result network=<argument>`.
 
 The script reads `XDG_RUNTIME_DIR` (default `/run/user/<uid>`, so `systemctl --user` works over SSH) and `XDG_CONFIG_HOME`. When stdin isn't a terminal, its first line may carry the sudo password.
 
@@ -221,7 +235,7 @@ journalctl --user -u switchboardd -f
 systemctl --user restart switchboardd
 ```
 
-<!-- source: scripts/setup-host.sh:1-40, scripts/setup-host.sh:88-118, scripts/setup-host.sh:120-175 -->
+<!-- source: scripts/setup-host.sh (valid_net, auth_url, the control plane) -->
 
 ### The packaged server
 
@@ -239,7 +253,7 @@ systemctl --user edit switchboardd
 
 ### A machine (setup-host.sh machine, or install.sh)
 
-`setup-host.sh machine` prepares the computer the same way, then runs the control plane's `/machine/install.sh` with `SB_TOKEN` (and `SB_SG`, the path of `sg` when Docker access is new) in its environment. By hand, run the command Settings → Machines → Add a machine shows:
+`setup-host.sh machine [tailscale|none]` prepares the computer the same way (Tailscale only with `tailscale`, the default; `none` when it's on the server's mesh already), then runs the control plane's `/machine/install.sh` with `SB_TOKEN` (and `SB_SG`, the path of `sg` when Docker access is new, and `SB_PLAIN_OK=1` when the app passed the server's `plain_ok`) in its environment. Its stdin carries the sudo password, the server's address, the token and `1` or nothing for plain http, one per line. By hand, run the command Settings → Machines → Add a machine shows:
 
 ```bash
 curl -fsSL https://box.your-tailnet.ts.net/machine/install.sh | sh -s -- https://box.your-tailnet.ts.net
@@ -247,10 +261,10 @@ curl -fsSL https://box.your-tailnet.ts.net/machine/install.sh | sh -s -- https:/
 
 The installer:
 
-- accepts the server only over `https`, or `http` to loopback or a Tailscale address, so the token doesn't travel in the clear,
+- accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
 - reads the token from `SB_TOKEN`, or asks for it,
 - downloads `switchboardd` into `~/.local/bin`,
-- writes `SB_SERVER` and `SB_TOKEN` to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),
+- writes `SB_SERVER` and `SB_TOKEN` (and `SB_PLAIN_OK=1` when it was used) to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),
 - writes `switchboard-machine.service` with `EnvironmentFile=` pointing at that file, `Restart=always`, `RestartSec=5` and `RestartPreventExitStatus=3`, so a machine removed from the pool stays stopped.
 
 To take a machine out for good, remove it in Settings → Machines, then run:

@@ -1047,7 +1047,7 @@ sb-unity-activate   # uses start-only secrets</pre>
     <div class="card"><h3>MCP &amp; skills portability</h3><p>Write one project-level MCP config and translate it per harness. Store skills once as <code>SKILL.md</code> folders and mount them where each harness looks.</p></div>
     <div class="card"><h3>Vendor CLI churn</h3><p>Vendor CLIs ship weekly, and Google replaced a whole CLI this year. Pin versions, bump on purpose, and keep a recorded-conversation test per adapter.</p></div>
     <div class="card"><h3>Disk</h3><p>Images, volumes and caches fill small boxes. Set retention defaults and ship a "reclaim space" button from day one.</p></div>
-    <div class="card"><h3>Phone on the tailnet</h3><p>Android's always-on VPN setting keeps Tailscale connected. Headscale wouldn't change anything in the design.</p></div>
+    <div class="card"><h3>Phone on the tailnet</h3><p>Android's always-on VPN setting keeps Tailscale connected. A self-hosted Headscale needs its login server and may lack serve certificates: see docs/site/how-to/networks.md.</p></div>
     <div class="card"><h3>Voice</h3><p>You dictate, so both composers get push-to-talk into the message box.</p></div>
     <div class="card"><h3>Account safety net</h3><p>Keep an API-key account set up for each vendor, so a suspended subscription never stops your work.</p></div>
   </div>

@@ -17,13 +17,16 @@ for you, on a server over SSH or on this computer.
   `qt6-declarative`, `qt6-multimedia`, `qt6-wayland`, `qt6-webengine`); building it needs
   `gcc`, `make` and `go`.
 - **For the control plane:** Linux with systemd, on x86-64 (amd64) or arm64. The setup
-  installs what's missing: git, Docker, Docker access for your user, Tailscale, and
-  "lingering" so the service keeps running after you log out.
+  installs what's missing: git, Docker, Docker access for your user, Tailscale (when that's
+  the network you pick), and "lingering" so the service keeps running after you log out.
+- **A private network for your devices:** Tailscale (set up for you), your own Headscale
+  server, or a WireGuard, NetBird, ZeroTier or Nebula mesh you already run; or just SSH.
+  See [Choose the server's network](../how-to/networks.md).
 - **For pool machines** (optional, later): Linux x86-64 with Docker.
 - **A model.** Your own OpenAI-compatible endpoint, or an API key from Anthropic, OpenAI or
   Google. The server must be able to reach it.
 
-<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh:70-118; Makefile server-bundle -->
+<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh; Makefile server-bundle -->
 
 ## 1. Install the app
 
@@ -52,28 +55,42 @@ You can change this later in **Settings → Server → Change server**.
 
 Pick this for an always-on box, so agents keep working while your laptop sleeps.
 
-1. Choose **On a server**, enter the server's SSH address (`user@host`, or a name from your
-   SSH config) and press **Set it up**.
+1. Choose **On a server** and its **Network**: **Tailscale** (the default), **Headscale**
+   (enter your Headscale server's `https://` address), **Other mesh** (enter the mesh's
+   interface on the server, like `wg0`, `wt0`, `zt…` or `nebula1`) or **SSH tunnel**. Enter
+   the server's SSH address (`user@host`, or a name from your SSH config) and press **Set it
+   up**.
 2. Over SSH, with your own keys, the app installs what's missing, installs `switchboardd`
    and `sbctl` into `~/.local/bin`, writes a systemd **user** service `switchboardd`,
-   starts it, and publishes it on your tailnet with `tailscale serve --bg 7777`.
+   starts it, and makes it reachable on that network only: `tailscale serve --bg 7777` for
+   Tailscale (and Headscale with certificates), a listener on the mesh's interface otherwise.
 3. It asks you only for what it can't do itself:
    - your **sudo password**, if the server needs one (used for this setup only, not kept);
-   - an **approval in the browser** tab it opens, if the server isn't on your tailnet yet.
-4. When it says **All set**, the app connects to `https://<server>.<tailnet>.ts.net`.
+   - an **approval in the browser** tab it opens, if the server isn't on your tailnet or
+     Headscale network yet (only links from `login.tailscale.com` or your Headscale server
+     are opened).
+4. When it says **All set**, the app connects: to `https://<server>.<tailnet>.ts.net`, or to
+   the mesh address it found (like `http://10.8.0.1:7777`). For an SSH tunnel it shows the
+   `ssh -L` command to start instead, then you connect to `http://127.0.0.1:7778`.
 
-The setup refuses to continue if **Tailscale Funnel** is on for that host: Funnel would put
-Switchboard on the public internet. Turn it off first with `tailscale funnel reset`.
+The setup refuses to continue if **Tailscale Funnel** is on for that host (Funnel would put
+Switchboard on the public internet; turn it off first with `tailscale funnel reset`), and
+refuses a mesh interface that isn't one: a LAN card, Docker's bridge, an interface with a
+public address or one that carries the default route.
 
-<!-- source: scripts/setup-host.sh:120-176; clients/desktop/src/SetupProgress.qml; clients/desktop/src/hostsetup.cpp -->
+<!-- source: scripts/setup-host.sh; clients/desktop/src/Welcome.qml; clients/desktop/src/SetupProgress.qml; clients/desktop/src/hostsetup.cpp -->
 
-> **Why the tailnet?** The control plane has no accounts or passwords. It listens on
-> `127.0.0.1:7777` only, and `tailscale serve` makes it reachable over HTTPS from your
-> tailnet. Reaching it is what authorises you, so never expose it any other way. See
+> **Why a mesh?** The control plane has no accounts or passwords. It listens on
+> `127.0.0.1:7777`, and is reachable from other devices only over your private mesh
+> (`tailscale serve`, or a listener bound to the mesh's interface). Reaching it is what
+> authorises you, so never expose it on a LAN or the internet. See
+> [Choose the server's network](../how-to/networks.md) and
 > [Security model](../concepts/security-model.md).
 
 If you already run a server, choose **On a server → I already have one running**, enter its
-address (for example `box.your-tailnet.ts.net`) and press **Connect**.
+address (for example `box.your-tailnet.ts.net` or `http://10.8.0.1:7777`) and press
+**Connect**. Plain `http` is accepted only for this computer or a mesh address; to a name, the
+app asks once.
 
 ### On this computer
 
@@ -81,14 +98,17 @@ Choose **On this computer → Start it here**. The app starts `switchboardd` as 
 service (it starts with every login). It needs Docker. Your work then lives in
 `~/.local/share/switchboard` on this computer.
 
-To let other devices use it later, publish it on your tailnet and tell it its public
-address:
+To let other devices use it later, make it reachable on your mesh and tell it its address,
+for example with Tailscale:
 
 ```sh
 tailscale serve --bg 7777
 systemctl --user edit switchboardd    # add a new ExecStart line with:
 #   -public-url https://<this machine>.<tailnet>.ts.net
 ```
+
+or on another mesh: `-listen-iface wg0 -public-url http://10.8.0.1:7777` (see
+[Choose the server's network](../how-to/networks.md)).
 
 <!-- source: clients/desktop/pkgbuild/switchboardd.service; clients/desktop/src/Welcome.qml -->
 
@@ -100,6 +120,9 @@ Build a server bundle and run the same setup script yourself:
 make server-bundle ARCH=amd64          # or ARCH=arm64
 scp dist/switchboard-server-linux-amd64.tar.gz box:
 ssh box 'tar xzf switchboard-server-linux-amd64.tar.gz && cd linux-amd64 && ./setup-host.sh server'
+# or: ./setup-host.sh server headscale https://headscale.example.com
+#     ./setup-host.sh server mesh wg0
+#     ./setup-host.sh server local     (SSH tunnel)
 ```
 
 Then in the app choose **On a server → I already have one running**.
@@ -122,7 +145,8 @@ make help       # everything else
 
 The first start builds the base image, which takes about a minute. To let other devices
 reach a development server: `tailscale serve --bg 7777`, then
-`make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net`.
+`make restart PUBLIC_URL=https://<machine>.<tailnet>.ts.net` (or run `bin/switchboardd` with
+`-listen-iface` for another mesh).
 
 <!-- source: Makefile; go.mod:3; cmd/switchboardd/main.go:104-111 -->
 
