@@ -102,6 +102,11 @@ nothing but the mesh, and refuses otherwise:
   listening socket is bound to the device (`SO_BINDTODEVICE`), so a container on Docker's bridge
   sending to the mesh address is refused by the kernel.
 
+"Every device on that mesh" includes whatever a member brings in: a peer that routes or
+bridges its LAN into the mesh (a WireGuard site-to-site peer, ZeroTier bridging, a NetBird
+or Tailscale subnet router) makes that LAN's devices mesh devices too. Keep the mesh, and what
+its members route into it, to your own devices.
+
 If the interface goes away, the server waits for it (loopback keeps working); if it comes back
 with another address, or is re-created, the server listens again; if it turns unsafe, the
 listener closes with its connections, and Settings → Server shows why. Linux only.
