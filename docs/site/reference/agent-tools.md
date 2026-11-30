@@ -170,6 +170,22 @@ An agent's final action: delivers its result to the chat that started it. Agents
 |---|---|---|---|
 | `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
 
+### `switchboard_set_pull_request_state`
+
+Changes a pull request's (GitHub) or merge request's (GitLab) state on one of the chat's repositories.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `repo` | string | no | Repository name; optional if the project has one. |
+| `number` | integer | yes | The PR/MR number. |
+| `state` | `ready`, `draft`, `closed`, `open` | yes | Ready for review, back to draft, closed without merging, or reopened. |
+
+- **GitHub:** draft and ready go through GraphQL (`markPullRequestReadyForReview`, `convertPullRequestToDraft`, by the request's node id), close and reopen through REST.
+- **GitLab:** a draft is its title's `Draft:` prefix (other draft prefixes are recognised when it's made ready); close and reopen are state events.
+- A merged request, or one already in that state, says so; ready or draft on a closed one asks to reopen it first.
+
+**Refused:** `ready`, `closed` and `open` outside a turn the user asked for it: their own message (a top-level chat), or the pull request permission they gave with it (passed on to an agent by its coordinator). `draft` is always allowed.
+
 ### `switchboard_read_issue`, `switchboard_list_issues`, `switchboard_create_issue`, `switchboard_comment_issue`, `switchboard_set_issue_state`, `switchboard_set_issue_labels`, `switchboard_read_pull_request`, `switchboard_list_pull_requests`, `switchboard_comment_pull_request`, `switchboard_merge_pull_request`
 
 Tools that operate on the repositories this chat works on (GitHub and GitLab): read issues and PRs/MRs, list them, create issues, comment, add/remove labels, close/reopen issues, and merge a PR/MR. `merge_pull_request` is irreversible and takes an optional `sha` (expected head commit; the merge is refused if the branch moved).
