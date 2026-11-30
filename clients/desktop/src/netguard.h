@@ -55,25 +55,26 @@ private:
     std::function<QUrl()> m_origin;
 };
 
+// tells every manager QML made (each in the thread it lives in) to drop its connections
+class MeshDropper : public QObject {
+    Q_OBJECT
+signals:
+    void drop();
+};
+
 class GuardedNetworkFactory : public QQmlNetworkAccessManagerFactory {
 public:
     explicit GuardedNetworkFactory(std::function<QUrl()> origin) : m_origin(std::move(origin)) {}
     QNetworkAccessManager *create(QObject *parent) override {
         auto *m = new GuardedNetworkAccessManager(m_origin, parent);
-        QMutexLocker l(&m_lock);
-        m_made.append(m);
+        // queued into the manager's own thread; the connection goes with the manager
+        QObject::connect(&m_dropper, &MeshDropper::drop, m, &GuardedNetworkAccessManager::drop, Qt::QueuedConnection);
         return m;
     }
-    // drops every open connection of the managers made (each in its own thread)
-    void dropAll() {
-        QMutexLocker l(&m_lock);
-        for (const QPointer<GuardedNetworkAccessManager> &m : std::as_const(m_made))
-            if (m)
-                QMetaObject::invokeMethod(m.data(), &GuardedNetworkAccessManager::drop, Qt::QueuedConnection);
-    }
+    // drops every open connection of the managers made
+    void dropAll() { emit m_dropper.drop(); }
 
 private:
     std::function<QUrl()> m_origin;
-    QMutex m_lock;
-    QList<QPointer<GuardedNetworkAccessManager>> m_made;
+    MeshDropper m_dropper;
 };

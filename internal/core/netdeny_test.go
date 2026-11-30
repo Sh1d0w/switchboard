@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -38,14 +39,15 @@ func TestNotTheServer(t *testing.T) {
 			}
 		}
 	}
-	cases := map[string]bool{"127.0.0.1": true, "[::1]": true, "0.0.0.0": true, "localhost": true, "localhost.": true,
+	cases := map[string]bool{"127.0.0.1": true, "127.0.0.1.": true, "[::1].": true, "[::1]": true, "0.0.0.0": true, "localhost": true, "localhost.": true,
 		"10.255.255.77": false, "[fd00:77::1]": false}
 	if own != "" {
 		cases[own] = true
 	}
 	for host, bad := range cases {
-		if got := notTheServer(ctx, host, true, true) != ""; got != bad {
-			t.Errorf("%s: refused %v", host, got)
+		// (as this computer, not merely as a failed lookup)
+		if got := strings.Contains(notTheServer(ctx, host, true, true), "(the server)"); got != bad {
+			t.Errorf("%s: refused as this computer %v", host, got)
 		}
 	}
 	if notTheServer(ctx, "no-such-host.invalid", true, true) == "" {

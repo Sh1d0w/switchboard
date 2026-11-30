@@ -26,7 +26,11 @@ if [ "${1:-}" != --inside ]; then
            "mesh back up, agent dial: reached"; do
     expect "$l"
   done
-  for c in "LAN on the same range" "full-tunnel VPN (def1 routes)" "VPN with a default route in its table" "VPN routing a public prefix" "VPN with a public address"; do
+  for m in busybox fails "name:-n" "name:a[b" "name:wg+"; do
+    expect "mesh up, ip $m, installer: The route to 10.8.0.1 doesn't go through a mesh interface"
+    expect "mesh up, ip $m, install command fetch: refused"
+  done
+  for c in "LAN on the same range" "full-tunnel VPN (def1 routes)" "VPN with a default route in its table" "VPN routing a public prefix" "VPN with a public address" "through vp+n" "through docker9" "through ll0"; do
     expect "mesh down, $c, installer: The route to 10.8.0.1 doesn't go through a mesh interface"
     expect "mesh down, $c, install command fetch: refused"
     grep -F "mesh down, $c, agent dial:" "$S/out" | grep -qF "not a mesh this computer can trust" || { echo "FAILED: agent dial, $c"; fails=$((fails + 1)); }
@@ -111,7 +115,7 @@ echo "install command: $INSTALL"
 # dead http_proxy set (it must not be used). Then the mesh goes down while the LAN, or a
 # full-tunnel VPN (OpenVPN-style def1 routes, a default route, a route to public space, a
 # public address) carries the same range: every one refuses.
-sed -n '1,/^fetch()/p' "$ROOT/internal/api/assets/install-machine.sh" > "$S/inst_head.sh"
+sed -n '/^case "\$(uname -s)/q;p' "$ROOT/internal/api/assets/install-machine.sh" > "$S/inst_head.sh"
 echo 'fetch -fsS "$SERVER/api/v1/health" >/dev/null && echo fetched || echo refused' >> "$S/inst_head.sh"
 printf '%s\n' "$INSTALL" | sed 's/ | SB_PLAIN_OK=1 sh -s -- .*/ >\/dev\/null \&\& echo fetched || echo refused/' > "$S/fetch.sh"
 asmachine() { nsenter -t $PEER -n unshare -m --propagation private sh -c 'mount -t sysfs sysfs /sys && "$@"' sh env http_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 "$@"; }
@@ -142,7 +146,34 @@ inpeer ip route del 8.8.8.0/24 dev vpn0
 inpeer ip addr add 203.0.113.9/24 dev vpn0
 machine_checks "mesh down, VPN with a public address"
 inpeer ip link del vpn0
+# Interfaces the shell check must refuse like the server's: a name that's a regex (vp+n, with
+# a default route in its table), a container name (docker9), only a link-local address (ll0)
+for dev in vp+n docker9 ll0; do
+  inpeer ip link add "$dev" type wireguard
+  if [ "$dev" = ll0 ]; then inpeer ip -6 addr add fe80::5/64 dev ll0 nodad; else inpeer ip addr add 10.8.0.5/24 dev "$dev"; fi
+  inpeer ip link set "$dev" up
+  [ "$dev" = ll0 ] && inpeer ip route add 10.8.0.0/24 dev ll0
+  [ "$dev" = vp+n ] && inpeer ip route add default dev vp+n table 51821
+  machine_checks "mesh down, through $dev"
+  inpeer ip link del "$dev"
+done
 inpeer ip link set wgp up
+# busybox's ip hides multipath nexthops (a route line without a device) or fails: refused
+mkdir -p "$S/fakeip"
+cat > "$S/fakeip/ip" <<'IPEOF'
+#!/bin/sh
+case "$FAKE_IP/$*" in
+  busybox/"-o route show table all") /usr/bin/ip -o route show table all; echo "default proto static metric 100" ;;
+  fails/"-o route show table all") exit 1 ;;
+  name:*/"route get "*) printf '%s dev %s src 10.8.0.2\n' "$3" "${FAKE_IP#name:}" ;;
+  *) exec /usr/bin/ip "$@" ;;
+esac
+IPEOF
+chmod +x "$S/fakeip/ip"
+for mode in busybox fails "name:-n" "name:a[b" "name:wg+"; do
+  echo "mesh up, ip $mode, installer: $(asmachine PATH="$S/fakeip:$PATH" FAKE_IP=$mode SB_PLAIN_OK=1 SB_TOKEN=sbm_x sh "$S/inst_head.sh" http://10.8.0.1:$PORT 2>&1 | tail -1)"
+  echo "mesh up, ip $mode, install command fetch: $(asmachine PATH="$S/fakeip:$PATH" FAKE_IP=$mode sh "$S/fetch.sh" 2>/dev/null | tail -1)"
+done
 inpeer ip -6 addr add fd00:8::2/64 dev wgp nodad 2>/dev/null
 echo "mesh back up, agent dial: $(asmachine SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
 echo "whoami network: $(inpeer curl -s http://10.8.0.1:$PORT/api/v1/whoami | sed -n 's/.*"network":\({.*}\),"restartable.*/\1/p')"
