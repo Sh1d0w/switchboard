@@ -272,7 +272,24 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if nudge := rt.takeNudge(); nudge != "" { // a reminder to consult the advisor (advisor.go)
 			text = strings.TrimLeft(text+"\n\n"+nudge, "\n")
 		}
-		writeJSON(w, 200, map[string]any{"text": text, "files": files})
+		if text != "" { // (in a frame a tool's output can't imitate: notekey.go)
+			text = e.noteFrame(t.ID, text)
+		}
+		// "workspace": the advisor waits for the workspace's uncommitted changes (loopguard.go)
+		writeJSON(w, 200, map[string]any{"text": text, "files": files, "workspace": rt.takeWorkRequest()})
+	})
+
+	// The workspace's uncommitted changes, which the runner sends when /interject asked for them.
+	mux.HandleFunc("POST /workspace", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		rt.putWork(req.Text)
+		w.WriteHeader(http.StatusNoContent)
 	})
 
 	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.
@@ -410,7 +427,7 @@ const taskReminder = "[Switchboard] This is your task. Before anything else, wri
 
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
-var agentFrames = frames("agent-message", "messages-while-you-work", "skill", "mcp-result", "mcp-tools") // nor pass its text off as a skill or a connected tool's answer
+var agentFrames = frames("agent-message", "messages-while-you-work", "switchboard-note", "advisor-advice", "skill", "mcp-result", "mcp-tools") // nor pass its text off as a skill or a connected tool's answer
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {

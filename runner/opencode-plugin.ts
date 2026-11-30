@@ -3,12 +3,13 @@
 // with the tool's result, so a busy agent hears them now rather than when its turn ends.
 import http from "node:http";
 
-type Interjection = { text: string; files: unknown[] };
+// workspace: the advisor (asked by the loop guard) waits for the workspace's changes
+type Interjection = { text: string; files: unknown[]; workspace: boolean };
 
 // The server marks the messages delivered when it answers: once it has, the answer is
 // read to the end (no timeout cuts it short), so a message is never lost on the way.
 function interject(): Promise<Interjection> {
-  const none = { text: "", files: [] };
+  const none = { text: "", files: [], workspace: false };
   return new Promise((resolve) => {
     const req = http.request({ socketPath: "/sb/sock/ctl.sock", path: "/interject", method: "POST", timeout: 5000 }, (res) => {
       req.setTimeout(0);
@@ -17,7 +18,11 @@ function interject(): Promise<Interjection> {
       res.on("end", () => {
         try {
           const r = res.statusCode === 200 ? JSON.parse(Buffer.concat(chunks).toString()) : null;
-          resolve(r?.text ? { text: String(r.text), files: Array.isArray(r.files) ? r.files : [] } : none);
+          resolve({
+            text: r?.text ? String(r.text) : "",
+            files: r?.text && Array.isArray(r.files) ? r.files : [],
+            workspace: r?.workspace === true,
+          });
         } catch {
           resolve(none);
         }
@@ -31,6 +36,17 @@ function interject(): Promise<Interjection> {
     });
     req.end();
   });
+}
+
+// The workspace's uncommitted changes, for the advisor (sent in the background: the agent
+// isn't held up, and the advisor goes without them if this fails).
+async function sendWorkspace(): Promise<void> {
+  try {
+    const { workspaceChanges } = await import("./git.ts");
+    const { ctl } = await import("./ctl.ts");
+    const text = await workspaceChanges().catch((e: any) => `(couldn't read: ${e?.message ?? e})`);
+    await ctl("POST", "/workspace", { text });
+  } catch {}
 }
 
 // The user's attachments land in /work before the agent reads about them. Saving them can
@@ -50,7 +66,8 @@ export const SwitchboardMessages = async () => ({
     // Messages are taken (and marked delivered) only when this result can carry them;
     // otherwise they wait for the next step, or the next turn.
     if (!output || typeof output.output !== "string") return;
-    const { text, files } = await interject();
+    const { text, files, workspace } = await interject();
+    if (workspace) void sendWorkspace();
     if (text) output.output += text + (await save(files));
   },
 });

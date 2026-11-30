@@ -96,6 +96,27 @@ export async function uncommitted(): Promise<string[]> {
   return dirty;
 }
 
+// The files the chat's branch changed, as "repo/path", against where it started (its base,
+// or the default branch): the report's proof check reads them (a UI change is shown on
+// screen). A repository whose base can't be found is left out.
+export async function changedFiles(): Promise<string[]> {
+  const out: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    const bases = [r.base?.startsWith("upstream/") ? r.base : "", r.base ? `origin/${r.base}` : "", "upstream/HEAD", "origin/sb/main", "origin/HEAD"];
+    for (const base of bases) {
+      if (!base || !(await verify(base, dir))) continue;
+      try {
+        const names = await git(["diff", "--name-only", "--no-renames", `${base}...HEAD`], dir);
+        for (const n of names.split("\n")) if (n) out.push(`${r.name}/${n}`);
+      } catch {}
+      break;
+    }
+  }
+  return out;
+}
+
 // What the advisor sees of the workspace (switchboard_advise): per repository with changes,
 // git status, the diff's summary and the diff itself, cut to a budget so one large change
 // doesn't crowd out the rest. Read here: the control plane can't see inside the container.
@@ -105,7 +126,8 @@ export async function workspaceChanges(budget = 14_000): Promise<string> {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
     try {
-      const status = await git(["status", "--short", "--untracked-files=all"], dir);
+      // (--no-optional-locks: sent in the background for the loop guard, while the agent may run git itself)
+      const status = await git(["--no-optional-locks", "status", "--short", "--untracked-files=all"], dir);
       if (status === "") continue;
       const stat = await git(["diff", "HEAD", "--stat"], dir).catch(() => "");
       const diff = await git(["diff", "HEAD", "--no-color", "--no-ext-diff"], dir).catch(() => "");

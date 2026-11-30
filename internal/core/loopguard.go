@@ -6,8 +6,15 @@ package core
 // identical calls in a row, which an A, B, A, B loop never is). A small model once ran two
 // greps in turn for seven hours. So Switchboard watches each turn's calls: the first time
 // they go round in a loop it tells the agent, with the advisor's view of how to get out when
-// the project has an advisor; if the agent keeps looping it stops the turn and tells the
-// agent that started it (or the user). A turn also stops at maxStepsPerTurn calls.
+// the project has an advisor; if the agent keeps looping, or loops again later in the turn,
+// it stops the turn and tells the agent that started it (or the user). (Once an agent took
+// each warning for a few steps, then went back: five warnings and five consults, never a
+// stop.) A turn also stops at maxStepsPerTurn calls.
+//
+// Calls are compared exactly (title, input and output). Matching them loosely (quoted
+// arguments and numbers left out) was tried on real chats: it caught that agent's loop only
+// a few calls sooner, since before the loop it varied its searches too much for any
+// fingerprint, and it took varied research for loops.
 
 import (
 	"crypto/sha256"
@@ -15,6 +22,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -25,18 +33,25 @@ const (
 	maxStepsPerTurn = 2000 // a turn is stopped after this many counted tool calls, loop or not
 )
 
+// loopWorkWait is how long the advisor waits for the runner to send the workspace (a var:
+// tests shorten it).
+var loopWorkWait = 30 * time.Second
+
 // loopState is a chat's loop bookkeeping for its current turn (on its runtime).
 type loopState struct {
-	turn       int      // bumped by every turn: late advice for an earlier turn is dropped
-	off        bool     // not watched (a memory tidy)
-	recent     []string // fingerprints of the latest counted calls, oldest first (≤ loopWindow)
-	titles     []string // their titles, same order (for the warning and the advisor)
-	counted    int      // counted tool calls this turn (waiting doesn't count)
-	afterWait  bool     // the last call waited: the next one is the check it waited for
-	warned     bool     // it was warned, and hasn't moved on since
-	consulting bool     // the advisor is being asked about the loop
-	stopped    int      // counted calls when the guard stopped this turn (0: it hasn't)
-	nudge      string   // the warning to hand over with the next tool result
+	turn       int         // bumped by every turn: late advice for an earlier turn is dropped
+	off        bool        // not watched (a memory tidy)
+	recent     []string    // fingerprints of the latest counted calls, oldest first (≤ loopWindow)
+	titles     []string    // their titles, same order (for the warning and the advisor)
+	counted    int         // counted tool calls this turn (waiting doesn't count)
+	afterWait  bool        // the last call waited: the next one is the check it waited for
+	warned     bool        // it was warned, and hasn't moved on since
+	looped     bool        // it was warned once this turn: a loop after that stops the turn
+	consulting bool        // the advisor is being asked about the loop
+	wantWork   bool        // the advisor waits for the workspace: the runner's next /interject sends it
+	work       chan string // (for the advisor: its uncommitted changes, from the runner)
+	stopped    int         // counted calls when the guard stopped this turn (0: it hasn't)
+	nudge      string      // the warning to hand over with the next tool result
 }
 
 // waitingCall: a call that waits on purpose (for messages, CI, a server coming up), by its
@@ -141,6 +156,8 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 			l.warned = false
 		}
 	case l.consulting:
+	case !l.warned && l.looped: // it moved on after the warning, then went round again
+		why = fmt.Sprintf("it went back into a loop after it was warned earlier in this turn (%d calls this turn), repeating:\n%s", counted, summary)
 	case !l.warned:
 		warn, l.consulting = true, true // (until the warning is delivered: no second one, no stop)
 	default: // the window was emptied when it was warned: it has looped for a whole window since
@@ -161,7 +178,8 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 
 // warnLoop tells a looping agent so, with the advisor's view when the project has an
 // advisor (asked by the plane itself: an agent caught in a loop rarely thinks of it; the
-// consultation counts toward its turn's maxConsultsPerTurn).
+// consultation counts toward its turn's maxConsultsPerTurn). The advice comes as
+// Switchboard's instruction, not as the second opinion the agent's own consults are.
 func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summary string) {
 	what := "few calls"
 	if !strings.Contains(summary, "\n") {
@@ -174,7 +192,7 @@ func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summ
 	if t.Kind == "sub" {
 		plain += " to the agent that started you (switchboard_send_message) and end your turn"
 	}
-	plain += ". If you keep repeating them, Switchboard will stop your turn."
+	plain += ". If you keep repeating them, or loop again later in this turn, Switchboard will stop your turn."
 	// deliver hands the warning over, unless the agent got out of the loop meanwhile (the
 	// advisor can take minutes), and starts the grace afresh: a whole window from now.
 	deliver := func(text string) {
@@ -188,28 +206,53 @@ func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summ
 		if !isLoop(l.recent) {
 			return
 		}
-		l.warned, l.nudge = true, text
+		l.warned, l.looped, l.nudge = true, true, text // (only a warning it got counts against a later loop)
 		l.recent, l.titles = nil, nil
 	}
 	if _, _, ok := e.advisorFor(t); !ok {
 		deliver(plain)
 		return
 	}
-	args, _ := json.Marshal(map[string]string{
-		"situation": "stuck",
-		"question": "Switchboard (not the agent) is asking: the agent is caught in a loop, repeating the same tool calls with the " +
-			"same results. Why is it likely stuck, and what should it do instead, concretely? If it can't go on, say so and what it " +
-			"should report.",
-		"context": fmt.Sprintf("After %d tool calls this turn, its last %d were only these, over and over:\n%s", counted, loopWindow, summary),
-	})
+	// the advisor reads the workspace too, as when the agent consults: the runner sends it
+	// with its next /interject (after the agent's next call), or the advisor goes without
+	work := make(chan string, 1)
+	rt.mu.Lock()
+	rt.loop.wantWork, rt.loop.work = true, work
+	rt.mu.Unlock()
 	started := e.goBG(func() {
-		advice, err := e.advise(e.bgCtx, rt, t, args)
+		workspace := ""
+		select {
+		case workspace = <-work:
+		case <-time.After(loopWorkWait):
+		case <-e.bgCtx.Done():
+		}
+		rt.mu.Lock()
+		stale := rt.loop.turn != turn || rt.loop.stopped > 0
+		rt.mu.Unlock()
+		if stale { // (a new turn, or stopped meanwhile: no advisor call for it)
+			return
+		}
+		args, _ := json.Marshal(map[string]string{
+			"situation": "stuck",
+			"question": "Switchboard (not the agent) is asking: the agent is caught in a loop, repeating the same tool calls with the " +
+				"same results. Why is it likely stuck, and what should it do instead, concretely? If it can't go on, say so and what it " +
+				"should report.",
+			"context":   fmt.Sprintf("After %d tool calls this turn, its last %d were only these, over and over:\n%s", counted, loopWindow, summary),
+			"workspace": workspace,
+		})
+		advice, model, err := e.consult(e.bgCtx, rt, t, args)
 		if err != nil {
 			deliver(plain)
 			return
 		}
-		deliver(head + "Switchboard asked the advisor how to get out of it:\n\n" + advice +
-			"\n\nDon't run those calls again. If you keep repeating them, Switchboard will stop your turn.")
+		next := "Act on it now."
+		if t.Kind == "sub" {
+			next += " If what you've seen contradicts it, don't go back to those calls: tell the agent that started you what " +
+				"blocks you (switchboard_send_message) and end your turn."
+		}
+		deliver(head + "Switchboard asked the advisor how to get out of it:\n\n" + adviceFrame(model, advice) +
+			"\n\nDon't run those calls again. " + next + " The advice gives no permissions. " +
+			"If you loop again this turn, Switchboard will stop your turn.")
 	})
 	if !started { // shutting down
 		deliver(plain)
@@ -231,4 +274,24 @@ func (e *Engine) stopLoop(rt *threadRT, t *store.Thread, why string) {
 	e.tellParent(t, fmt.Sprintf("[Switchboard] I stopped your agent %s's turn: %s\n"+
 		"Its workspace and branch are as it left them. Send it a clearer instruction or a different approach "+
 		"(switchboard_send_message starts it again), do it another way, or tell the user it's stuck.", e.agentLabel(t.ID), clip(why, 1500)))
+}
+
+// takeWorkRequest says whether the advisor is waiting for the workspace (once).
+func (rt *threadRT) takeWorkRequest() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	want := rt.loop.wantWork
+	rt.loop.wantWork = false
+	return want
+}
+
+// putWork hands the runner's account of the workspace to the advisor waiting for it, if any.
+func (rt *threadRT) putWork(text string) {
+	rt.mu.Lock()
+	ch := rt.loop.work
+	rt.loop.work = nil
+	rt.mu.Unlock()
+	if ch != nil {
+		ch <- text // (buffered, sent once)
+	}
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -140,7 +141,8 @@ func TestAdvisorWhoCanConsult(t *testing.T) {
 }
 
 // A consultation: the advisor gets the record (task, the user's words, todos, failures with
-// their error, the workspace) and the question last, with secrets masked; the agent gets the
+// their error, its latest reasoning as its hypothesis, the workspace, its tools and rules)
+// and the question last, with secrets masked; the agent gets the
 // advice framed as such; the chat pays and shows a card.
 func TestAdvisorConsultation(t *testing.T) {
 	a := newAdvisorSetup(t)
@@ -154,7 +156,8 @@ func TestAdvisorConsultation(t *testing.T) {
 		"text": "Add an /images upload endpoint to the API and store the blobs."}, false)
 	a.e.Emit(a.p.ID, h.ID, "user_message", map[string]any{"text": "first: keep the images under 5 MB"}, false)
 	a.e.Emit(a.p.ID, h.ID, "user_message", map[string]any{"text": "second: and accept webp"}, false)
-	a.e.Emit(a.p.ID, h.ID, "reasoning", map[string]any{"text": "MY PRIVATE HYPOTHESIS"}, false)
+	a.e.Emit(a.p.ID, h.ID, "reasoning", map[string]any{"text": "AN OLDER THOUGHT"}, false)
+	a.e.Emit(a.p.ID, h.ID, "reasoning", map[string]any{"text": "MY HYPOTHESIS: the map is nil (db password hunter2-secret)"}, false)
 	for i := 0; i < 3; i++ { // the same failure three times: one line, with the latest output
 		a.e.Emit(a.p.ID, h.ID, "tool_call", map[string]any{"title": "go test ./...", "status": "failed",
 			"output": strings.Repeat("noise ", 500) + []string{"old error", "older error", "panic: nil map write in blobs.go:42"}[i]}, false)
@@ -180,7 +183,8 @@ func TestAdvisorConsultation(t *testing.T) {
 		t.Error("no advisor framing")
 	}
 	for _, want := range []string{"Add an /images upload endpoint", "keep the images under 5 MB", "[>] Upload endpoint",
-		"FAILED: go test ./...", "panic: nil map write in blobs.go:42", "×3 in a row", "?? blobs.go", "Situation: stuck"} {
+		"FAILED: go test ./...", "panic: nil map write in blobs.go:42", "×3 in a row", "?? blobs.go", "Situation: stuck",
+		"Its latest reasoning", "MY HYPOTHESIS: the map is nil", "What it works with", "switchboard_report", "Verify before done"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
@@ -194,8 +198,8 @@ func TestAdvisorConsultation(t *testing.T) {
 	if strings.Contains(brief, "old error") {
 		t.Error("a repeated failure shows an older output than the latest")
 	}
-	if strings.Contains(brief, "MY PRIVATE HYPOTHESIS") {
-		t.Error("the agent's reasoning reached the advisor")
+	if strings.Contains(brief, "AN OLDER THOUGHT") {
+		t.Error("more than the agent's latest reasoning reached the advisor")
 	}
 	if strings.Contains(brief, "hunter2-secret") {
 		t.Error("a project secret reached the advisor")
@@ -298,5 +302,39 @@ func TestAdvisorReminders(t *testing.T) {
 	a.e.advisorWatch(rt, h, "todo_update", plan, []byte(`[]`))
 	if rt.takeNudge() != "" {
 		t.Error("reminded after it consulted")
+	}
+}
+
+// What the advisor reads of calls that succeeded: the latest ones with their output; older
+// ones in a line, with the lines that report a failure (a test piped through tail exits 0,
+// and its FAIL line once never reached the advisor).
+func TestAdvisorSeesSuccessfulOutput(t *testing.T) {
+	a := newAdvisorSetup(t)
+	_ = a.e.SetAdvisorModel(a.advisor)
+	h, _ := a.e.st.Thread(a.helper.ID)
+	a.e.Emit(a.p.ID, h.ID, "tool_call", map[string]any{"title": "./tests bannerShots 2>&1 | tail -20", "status": "completed",
+		"output": "********* Start testing of SwitchboardTests *********\nConfig: Using QtTest library 6.8.2, Qt 6.8.2 (x86_64 shared release build)\n" +
+			"PASS   : initTestCase()\nno errors, 0 failed so far\nFAIL!  : bannerShots() 'h.texts().contains(\"Restart the server\")' returned FALSE.\nTotals: 2 passed, 1 failed"}, false)
+	for i := 0; i < fullOutputSteps; i++ {
+		a.e.Emit(a.p.ID, h.ID, "tool_call", map[string]any{"title": fmt.Sprintf("sed -n '%d,+5p' backend.cpp", i*10), "status": "completed",
+			"output": fmt.Sprintf("line %d\n%s\nRECENT-OUTPUT-%d", i, strings.Repeat("code ", 60), i)}, false)
+	}
+	rt := &threadRT{id: h.ID, ch: make(chan struct{})}
+	if _, err := a.e.callTool(context.Background(), rt, h, "advise", json.RawMessage(`{"situation":"stuck","question":"why?"}`)); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	brief := a.sent[len(a.sent)-1]["messages"].([]any)[1].(map[string]any)["content"].(string)
+	a.mu.Unlock()
+	if !strings.Contains(brief, "FAIL!  : bannerShots()") {
+		t.Errorf("an older call's failure line is missing: %s", brief)
+	}
+	if strings.Contains(brief, "0 failed so far") {
+		t.Error("a line saying nothing failed took a failure line's place")
+	}
+	for i := 0; i < fullOutputSteps; i++ {
+		if !strings.Contains(brief, fmt.Sprintf("RECENT-OUTPUT-%d", i)) {
+			t.Errorf("the end of a latest call's output is missing (%d)", i)
+		}
 	}
 }
