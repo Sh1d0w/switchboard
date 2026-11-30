@@ -45,27 +45,32 @@ projects, chats, keys and memory live, and agents run) and connects to it.
 make install     # builds and installs the package: the app, and switchboardd for running here
 ```
 
-**The control plane on a server:** in the app choose **On a server**, enter its SSH address
-(`user@host`, or a name from your SSH config) and press **Set it up**. Over SSH, with your own
-keys, it installs what's missing (git, Docker, Tailscale), installs Switchboard as a service,
-publishes it on your tailnet only (`tailscale serve`) and connects.
+**The control plane on a server:** in the app choose **On a server**, pick its network
+(Tailscale, Headscale, another mesh such as WireGuard, NetBird, ZeroTier or Nebula, or an SSH
+tunnel), enter its SSH address (`user@host`, or a name from your SSH config) and press **Set it
+up**. Over SSH, with your own keys, it installs what's missing (git, Docker, Tailscale when
+that's the network), installs Switchboard as a service, makes it reachable on that network only
+(`tailscale serve`, or a listener on the mesh's interface) and connects.
 It asks only for what it can't do itself: your sudo password if the server needs one, and,
-if the server isn't on your tailnet yet, an approval in the browser tab it opens. Machines for
-the pool are added the same way in Settings → Machines.
+if the server isn't on your tailnet or Headscale network yet, an approval in the browser tab it
+opens. Machines for the pool are added the same way in Settings → Machines. Plain LAN and
+internet-facing setups are not offered: whoever reaches the server controls it. See
+[Networks](docs/site/how-to/networks.md).
 
 By hand instead: `make server-bundle ARCH=amd64` (or arm64), copy
 `dist/switchboard-server-linux-amd64.tar.gz` to the server, unpack it and run
-`./setup-host.sh server`; then in the app choose **On a server → I already have one running**
+`./setup-host.sh server` (or `server headscale https://…`, `server mesh wg0`, `server local`);
+then in the app choose **On a server → I already have one running**
 and enter its address. To run it on your own computer, choose **On this computer**.
 
 There are no accounts or app tokens: the server listens on 127.0.0.1 and is reached from other
-devices on your tailnet only (through `tailscale serve`), and every app that reaches it can use
-and manage it, from any computer or, later, a phone. (Pool machines are the exception: each has
-its own token.) Agents can't reach it: their containers have no network, and their proxy
-refuses local and tailnet addresses.
+devices on your mesh only (through `tailscale serve`, or a listener bound to the mesh's
+interface), and every app that reaches it can use and manage it, from any computer or a
+phone. (Pool machines are the exception: each has its own token.) Agents can't reach it: their
+containers have no network, and their proxy refuses local and mesh addresses.
 
 The server needs to reach your models: give providers addresses it can reach (a model server
-on another tailnet machine, served on its tailnet address, ideally with an API key).
+on another mesh machine, served on its mesh address, ideally with an API key).
 
 ## Run it (development)
 
@@ -91,7 +96,7 @@ The first start builds the base image (about a minute). Then, from another termi
 ./bin/sbctl watch <project-id>                                 # live activity
 ```
 
-Other computers (and later the phone) connect to the same server over your tailnet: see
+Other computers (and later the phone) connect to the same server over your mesh: see
 "Another desktop" in [`docs/TESTING.md`](docs/TESTING.md).
 
 Run `./bin/sbctl help` for everything (secrets, network policy, memory, artifacts, inbox,
@@ -132,7 +137,7 @@ checks with every chat on a second machine (a machine agent with its own data on
 
 ### More machines
 
-Other Linux computers with Docker on your tailnet can run chats too: Settings → Machines →
+Other Linux computers with Docker on the server's network can run chats too: Settings → Machines →
 Add machine (or `sbctl machine add <name> [--label gpu]`) gives a command to run there and a
 token. Projects can ask for labels (`sbctl project set <id> --machine-label gpu`); new chats go
 to the least busy machine that fits. Turn a machine's **Runs chats** off, or remove it, when you need it back.

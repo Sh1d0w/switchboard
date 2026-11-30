@@ -22,10 +22,13 @@ QString HostSetup::bundleRoot() {
     return {};
 }
 
-QVariantMap HostSetup::parseLine(const QString &line) {
+QVariantMap HostSetup::parseLine(const QString &line, const QString &loginServer) {
     // @step <id> <state> <text>   @auth <url>   @result <key>=<value>
     static const QRegularExpression stepRe("^@step (\\S+) (run|ok|skip|fail) ?(.*)$");
     static const QRegularExpression authRe("^@auth (https://login\\.tailscale\\.com/\\S+)$");
+    static const QRegularExpression anyAuthRe("^@auth (https://\\S+)$");
+    if (auto m = anyAuthRe.match(line); m.hasMatch() && !loginServer.isEmpty() && m.captured(1).startsWith(loginServer + "/"))
+        return {{"kind", "auth"}, {"url", m.captured(1)}};
     static const QRegularExpression resultRe("^@result ([a-z]+)=(\\S*)$");
     if (auto m = stepRe.match(line); m.hasMatch())
         return {{"kind", "step"}, {"id", m.captured(1)}, {"state", m.captured(2)}, {"text", m.captured(3)}};
@@ -36,11 +39,35 @@ QVariantMap HostSetup::parseLine(const QString &line) {
     return {};
 }
 
-void HostSetup::setupServer(const QString &target) { begin("server", target); }
+QStringList HostSetup::networkArgs(const QString &mode, const QString &network, const QString &arg) {
+    static const QRegularExpression loginRe("^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$");
+    static const QRegularExpression ifaceRe("^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$");
+    const QString a = arg.trimmed();
+    if (mode == "server") {
+        if ((network == "tailscale" || network == "local") && a.isEmpty())
+            return {network};
+        if (network == "headscale" && loginRe.match(QString(a).remove(QRegularExpression("/$"))).hasMatch())
+            return {network, QString(a).remove(QRegularExpression("/$"))};
+        if (network == "mesh" && ifaceRe.match(a).hasMatch())
+            return {network, a};
+    } else if (mode == "machine" && (network == "tailscale" || network == "none") && a.isEmpty()) {
+        return {network};
+    }
+    return {};
+}
 
-void HostSetup::setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken) {
+void HostSetup::setupServer(const QString &target, const QString &network, const QString &arg) {
+    m_netArgs = networkArgs("server", network, arg);
+    m_login = network == "headscale" && !m_netArgs.isEmpty() ? m_netArgs.value(1) : QString();
+    begin("server", target);
+}
+
+void HostSetup::setupMachine(const QString &target, const QString &serverUrl, const QString &machineToken, const QString &network, bool plainOk) {
     m_serverUrl = serverUrl;
     m_machineToken = machineToken;
+    m_plainOk = plainOk;
+    m_netArgs = networkArgs("machine", network, {});
+    m_login.clear();
     begin("machine", target);
 }
 
@@ -53,12 +80,15 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     m_authUrl.clear();
     m_result.clear();
     // One row per step, in order; setup-host.sh reports the ones after "copy".
+    // (the network row's id is "tailscale" whatever the network: the script's step id)
+    const QString net = m_netArgs.value(0);
+    const QString netTitle = net == "tailscale" ? tr("Tailscale") : net == "headscale" ? tr("Headscale") : net == "mesh" ? tr("The mesh") : tr("Network");
     QList<QPair<QString, QString>> rows = {
         {"connect", tr("Connecting over SSH")}, {"copy", tr("Copying the setup")}, {"os", tr("Checking the system")},
         {"git", tr("git")}, {"docker", tr("Docker")}, {"docker-access", tr("Docker access")},
-        {"tailscale", tr("Tailscale")}, {"linger", tr("Staying up after logout")}};
+        {"tailscale", netTitle}, {"linger", tr("Staying up after logout")}};
     if (mode == "server")
-        rows += {{"install", tr("Installing Switchboard")}, {"publish", tr("Publishing on your tailnet")}};
+        rows += {{"install", tr("Installing Switchboard")}, {"publish", net == "local" ? tr("This computer only") : tr("Making it reachable")}};
     else
         rows += {{"agent", tr("Installing the machine agent")}};
     m_steps.clear();
@@ -67,6 +97,9 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     static const QRegularExpression targetRe("^[A-Za-z0-9._@-]+$"); // never an option or shell text
     if (m_target.isEmpty() || !targetRe.match(m_target).hasMatch() || m_target.startsWith('-'))
         return fail(tr("Enter the server's SSH address, like user@host or a name from your SSH config."));
+    if (m_netArgs.isEmpty())
+        return fail(net.isEmpty() && mode == "server" ? tr("Check the network's details: a Headscale server like https://headscale.example.com, or an interface name like wg0.")
+                                                      : tr("Unknown network."));
     if (bundleRoot().isEmpty())
         return fail(tr("This app was built without the server bundle (make server-bundle, or install the package)."));
     m_state = "running";
@@ -128,7 +161,7 @@ void HostSetup::copyStep(const QString &arch) {
     setStep("copy", "run");
     const QString dir = bundleRoot() + "/linux-" + arch;
     QStringList files{dir + "/setup-host.sh"};
-    if (m_mode == "server")
+    if (m_mode == "server") // (the server also checks a mesh interface before it's installed)
         files << dir + "/switchboardd" << dir + "/sbctl";
     for (const QString &f : files)
         if (!QFileInfo::exists(f))
@@ -148,13 +181,14 @@ void HostSetup::copyStep(const QString &arch) {
 
 void HostSetup::runStep() {
     m_buffer.clear();
-    const QString cmd = QString("sh %1/setup-host.sh %2").arg(kRemoteDir, m_mode);
+    // (each argument passed networkArgs: no shell text can get in)
+    const QString cmd = QString("sh %1/setup-host.sh %2 %3").arg(kRemoteDir, m_mode, m_netArgs.join(' '));
     auto *p = spawn("ssh", sshOptions() << m_target << cmd);
     connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
         m_buffer += QString::fromUtf8(p->readAllStandardOutput());
         int nl;
         while ((nl = m_buffer.indexOf('\n')) >= 0) {
-            const QVariantMap l = parseLine(m_buffer.left(nl).trimmed());
+            const QVariantMap l = parseLine(m_buffer.left(nl).trimmed(), m_login);
             m_buffer.remove(0, nl + 1);
             const QString kind = l.value("kind").toString();
             if (kind == "step") {
@@ -201,7 +235,7 @@ void HostSetup::runStep() {
     // and token. Through stdin: never in arguments or files.
     QByteArray in = m_sudo.toUtf8() + "\n";
     if (m_mode == "machine")
-        in += m_serverUrl.toUtf8() + "\n" + m_machineToken.toUtf8() + "\n";
+        in += m_serverUrl.toUtf8() + "\n" + m_machineToken.toUtf8() + "\n" + (m_plainOk ? "1" : "") + "\n";
     p->write(in);
     p->closeWriteChannel();
 }

@@ -4,7 +4,9 @@ After=network-online.target docker.service
 
 [Service]
 # Another address for other devices: systemctl --user edit switchboardd, then add
-# -public-url https://<this machine>.<tailnet>.ts.net to a new ExecStart line.
+# -public-url https://<this machine>.<tailnet>.ts.net (tailscale serve), or -listen-iface
+# <mesh interface> with -public-url http://<its address>:7777, to a new ExecStart line
+# (see the docs: Networks).
 ExecStart=/usr/bin/switchboardd -addr 127.0.0.1:7777
 Restart=on-failure
 RestartSec=3

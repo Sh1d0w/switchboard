@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // The live progress of setting up a server or a machine over SSH (hostSetup): a timeline
 // whose rail fills as steps finish, the step under way pulsing, ticks that pop in, and the
-// two moments that need the user (a sudo password, a Tailscale approval) sliding in where
+// two moments that need the user (a sudo password, a Tailscale or Headscale approval) sliding in where
 // they're needed. One orchestrated entrance; motion otherwise only answers progress.
 ColumnLayout {
     id: sp

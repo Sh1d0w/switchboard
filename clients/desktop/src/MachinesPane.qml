@@ -19,6 +19,7 @@ ColumnLayout {
     property string setupName: ""
     property string setupTarget: ""
     readonly property bool settingUp: setupMachine !== null && hostSetup.state !== "idle"
+    readonly property string networkName: Ui.networkName((backend.server.network || {}).kind || "")
 
     function create(then) {
         backend.request("POST", "/machines", { name: mname.text.trim(), labels: mlabels.text.split(",").map(s => s.trim()).filter(s => s) }, (e, r) => {
@@ -35,7 +36,9 @@ ColumnLayout {
         create((r) => {
             pane.setupMachine = r.machine
             mssh.text = ""
-            hostSetup.setupMachine(pane.setupTarget, r.server, r.token)
+            // Tailscale is set up there too; on another network the machine must be on it already
+            const kind = (backend.server.network || {}).kind || "tailscale"
+            hostSetup.setupMachine(pane.setupTarget, r.server, r.token, kind === "tailscale" ? "tailscale" : "none", r.plain_ok === true)
         })
     }
     // gave up on a failed setup: the machine it made goes too
@@ -269,7 +272,9 @@ ColumnLayout {
     SettingsSection {
         visible: !pane.added && !pane.settingUp
         title: qsTr("Add a machine")
-        description: qsTr("Any Linux computer with Docker on your tailnet.")
+        description: ((backend.server.network || {}).machines === false)
+            ? qsTr("This server is reachable on its own computer only, so other computers can't join it. Set it up on a network (Tailscale, Headscale or another mesh), or have the machine forward the port over SSH (see the docs: Add machines).")
+            : qsTr("Any Linux computer with Docker on the server's network (%1).").arg(pane.networkName)
         SettingsCard {
             spacing: 10
             RowLayout {
@@ -325,7 +330,7 @@ ColumnLayout {
         visible: pane.added !== null
         tone: Ui.accent
         spacing: 10
-        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on your tailnet), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
+        Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: qsTr("On “%1” (Linux with Docker, on the server's network), run this and paste the token when it asks:").arg(pane.added ? pane.added.machine.name : ""); color: Ui.strong; font.pixelSize: Ui.fontBody; wrapMode: Text.Wrap }
         Repeater {
             model: pane.added ? [[qsTr("Command"), pane.added.install], [qsTr("Token"), pane.added.token]] : []
             RowLayout {
@@ -340,7 +345,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: pane.added && pane.added.server.indexOf("127.0.0.1") >= 0
-            text: qsTr("This server only knows its local address, which other machines can't reach. Start it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) and add the machine again.")
+            text: qsTr("This server only knows its local address, which other machines can't reach: forward its port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 on the machine), or set the server up on a network and add the machine again.")
             color: Ui.warn; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
         RowLayout {

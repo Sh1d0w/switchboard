@@ -11,6 +11,7 @@ Flickable {
     property string target: ""     // the server being restored into, once chosen
     property bool busy: false
     property string err: ""
+    property bool plainSeen: false // the plain-http warning for target was shown
     property string addrText: ""
     signal back()
 
@@ -29,15 +30,16 @@ Flickable {
             return
         }
         const u = backend.serverAddress(wr.addrText)
-        if (!u) { err = qsTr("Enter the server's address, e.g. box.your-tailnet.ts.net"); return }
-        target = u
+        if (!u) { err = qsTr("Enter the server's address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777"); return }
+        target = u; plainSeen = false
     }
     // the restored server is up: use it (the app restarts on a server elsewhere)
     function finish() {
         busy = true
-        const done = (e) => { wr.busy = false; wr.err = e || "" }
+        // (plain http to a name: its warning shows once, Continue again goes on)
+        const done = (e, w) => { wr.busy = false; wr.err = e || w || ""; if (w) wr.plainSeen = true }
         if (where === "here") backend.runHere(done)
-        else backend.connectTo(target, done)
+        else backend.connectTo(target, done, plainSeen)
     }
 
     ColumnLayout {
@@ -80,7 +82,7 @@ Flickable {
             Repeater {
                 model: [
                     { key: "here", title: qsTr("On this computer"), body: qsTr("Switchboard starts here, restores the backup and runs in the background.") },
-                    { key: "server", title: qsTr("On a server already running"), body: qsTr("A new, empty Switchboard on your tailnet. No server yet? Set one up first (On a server → Set it up), then restore from its Settings → Backups.") }
+                    { key: "server", title: qsTr("On a server already running"), body: qsTr("A new, empty Switchboard on your mesh. No server yet? Set one up first (On a server → Set it up), then restore from its Settings → Backups.") }
                 ]
                 Rectangle {
                     id: opt
@@ -124,7 +126,7 @@ Flickable {
                             visible: opt.chosen && opt.modelData.key === "server"
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
-                            placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net")
+                            placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777")
                             onTextChanged: wr.addrText = text
                             onAccepted: wr.choose()
                         }

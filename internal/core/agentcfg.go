@@ -231,7 +231,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		}
 	}
 	network := map[string]string{
-		"open":       "public internet through Switchboard's proxy (HTTP_PROXY is set). Local network and tailnet addresses are blocked.",
+		"open":       "public internet through Switchboard's proxy (HTTP_PROXY is set). Local network and mesh addresses are blocked.",
 		"restricted": "restricted to an allowlist (" + strings.Join(p.Allow, ", ") + "). Other hosts are refused by the proxy; if you need one, ask the user to add it.",
 		"none":       "none. This project has no network access.",
 	}[p.Network]

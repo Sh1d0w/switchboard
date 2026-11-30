@@ -4,7 +4,8 @@ STATE   := $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/switchboard
 PIDFILE := $(STATE)/switchboardd.pid
 LOGFILE := $(STATE)/switchboardd.log
 ADDR    := 127.0.0.1:7777
-# The address other devices use (with tailscale serve in front), e.g.
+# The address other devices use (tailscale serve in front, or a mesh listener: see the
+# docs, Networks), e.g.
 #   make start PUBLIC_URL=https://box.your-tailnet.ts.net
 PUBLIC_URL ?=
 

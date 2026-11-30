@@ -22,7 +22,8 @@ import (
 // runner exposes on 127.0.0.1 inside the container:
 //   gw.sock     → the LLM gateway (adds the provider's API key, which never enters the container)
 //   egress.sock → an HTTP(S) proxy enforcing the project's network policy
-// Private, loopback, link-local and CGNAT (tailnet) destinations are always refused.
+// Private, loopback, link-local and CGNAT (tailnet) destinations are always refused, and
+// the networks of the server's mesh listeners (netdeny.go).
 
 // Presets expand "@name" entries in a restricted allowlist.
 var Presets = map[string][]string{

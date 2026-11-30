@@ -1,10 +1,20 @@
 #!/bin/sh
 # Sets up a computer for Switchboard, from nothing: what's missing (git, Docker, Docker
-# access, Tailscale, staying up after logout), then either
-#   setup-host.sh server    the control plane (switchboardd and sbctl next to this script),
-#                           published on the tailnet only
-#   setup-host.sh machine   a machine in a control plane's pool (the server's address and the
-#                           machine token come on stdin)
+# access, the network, staying up after logout), then either
+#   setup-host.sh server [network]    the control plane (switchboardd and sbctl next to this
+#                                     script), reachable on that network only
+#   setup-host.sh machine [network]   a machine in a control plane's pool (the server's address
+#                                     and the machine token come on stdin)
+# The network (default tailscale; whoever reaches the server controls it, so never a LAN or
+# the internet):
+#   tailscale                         Tailscale (installed and signed in if needed); tailscale serve
+#   headscale <https://login.server>  the same with your Headscale server; serve's HTTPS when it
+#                                     has certificates, else a listener on tailscale0
+#   mesh <interface> [<cidr>]         a mesh you set up (WireGuard, NetBird, ZeroTier, Nebula): a
+#                                     listener on its interface (cidr: the peers' network, for
+#                                     an interface with a /32 address)
+#   local                             this computer only (reach it over an SSH tunnel)
+#   none                              (machine) the network is there already: only check the server
 #
 # The desktop app runs it over SSH and shows its progress; it can also be run by hand. The
 # first line of stdin may carry the sudo password (the app asks for it only if sudo needs
@@ -14,6 +24,7 @@
 set -eu
 
 MODE="${1:-}"
+NET="${2:-tailscale}" NETARG="${3:-}" NETCIDR="${4:-}"
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 ME="$(id -un)"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" # systemctl --user over ssh
@@ -22,11 +33,12 @@ trap 'rm -rf "$TMP"' EXIT
 step() { printf '@step %s %s %s\n' "$1" "$2" "$3"; }
 fail() { step "$1" fail "$2"; exit 1; }
 
-# The app sends the sudo password (maybe empty) and, for a machine, the server and token.
+# The app sends the sudo password (maybe empty) and, for a machine, the server, the token and
+# whether the server allows plain http to its mesh address (1, or nothing).
 SUDO_PASS=""
 if [ ! -t 0 ]; then
   IFS= read -r SUDO_PASS || true
-  if [ "$MODE" = machine ]; then IFS= read -r SERVER || true; IFS= read -r TOKEN || true; fi
+  if [ "$MODE" = machine ]; then IFS= read -r SERVER || true; IFS= read -r TOKEN || true; IFS= read -r PLAIN_OK || true; fi
 fi
 [ "$MODE" = machine ] && [ -t 0 ] && { printf 'Server address: '; read -r SERVER; printf 'Machine token: '; stty -echo; read -r TOKEN; stty echo; echo; }
 
@@ -39,14 +51,49 @@ as_root() {
   fi
 }
 
-# runs a command that may need the user to approve something in a browser (Tailscale): the
-# link is passed on, and it's waited for (10 minutes at most)
+# The network's arguments are checked before anything runs: they end up in commands and in
+# the service's command line. A new kind of mesh is one more row in valid_net (and the app's
+# list), no server change.
+valid_net() {
+  case "$NET$NETARG$NETCIDR" in *"
+"*) return 1 ;; esac # (grep checks line by line)
+  case "$MODE/$NET" in
+    server/tailscale|machine/tailscale|server/local|machine/none) [ -z "$NETARG" ] ;;
+    server/headscale|machine/headscale) printf '%s' "$NETARG" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?/?$' ;;
+    server/mesh) printf '%s' "$NETARG" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$' &&
+      { [ -z "$NETCIDR" ] || printf '%s' "$NETCIDR" | grep -Eq '^[0-9a-fA-F.:]+/[0-9]{1,3}$'; } ;;
+    *) false ;;
+  esac
+}
+# which mesh an interface is (only a label for Settings), by its usual name
+mesh_kind() {
+  case "$1" in
+    wt*) echo netbird ;; wg*) echo wireguard ;; zt*) echo zerotier ;; nebula*) echo nebula ;;
+    tailscale*) echo headscale ;; *) echo mesh ;;
+  esac
+}
+LOGIN="${NETARG%/}" # headscale: the login server; its sign-in links are the only ones passed on
+LOGIN_HOST="$(printf '%s' "$LOGIN" | sed -n 's|^https://\([^/:]*\).*|\1|p')"
+uses_tailscale() { [ "$NET" = tailscale ] || [ "$NET" = headscale ]; }
+
+# runs a command that may need the user to approve something in a browser (Tailscale, or the
+# Headscale server): the link is passed on, and it's waited for (10 minutes at most). Only a
+# link to login.tailscale.com, or to the Headscale server given, is ever passed on.
+auth_url() { # the first sign-in link in a file
+  if [ "$NET" = headscale ]; then
+    grep -Eo 'https://[^ ]+' "$1" | while IFS= read -r u; do
+      case "$u" in "$LOGIN"/*) printf '%s\n' "$u"; break ;; esac
+    done
+  else
+    grep -Eo 'https://login\.tailscale\.com/[^ ]+' "$1" | head -1
+  fi
+}
 with_approval() {
   out="$TMP/approval.out"
   "$@" >"$out" 2>&1 &
   pid=$! sent="" n=0
   while kill -0 "$pid" 2>/dev/null && [ $n -lt 600 ]; do
-    url="$(grep -Eo 'https://login\.tailscale\.com/[^ ]+' "$out" | head -1 || true)"
+    url="$(auth_url "$out" || true)"
     if [ -n "$url" ] && [ -z "$sent" ]; then echo "@auth $url"; sent=1; fi
     sleep 1; n=$((n + 1))
   done
@@ -66,6 +113,7 @@ build_number() { n="$(printf '%s' "$1" | tr '.' '\n' | sed -n 's/^r\([0-9][0-9]*
 
 # ---- this computer ----
 step os run "Checking the system"
+valid_net || fail os "Unknown network for $MODE: $NET $NETARG (see the top of setup-host.sh)."
 [ "$(uname -s)" = Linux ] || fail os "Switchboard needs Linux (this is $(uname -s))."
 command -v systemctl >/dev/null || fail os "Switchboard runs as a systemd service; this system has no systemd."
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) fail os "Unsupported processor: $(uname -m)." ;; esac
@@ -100,18 +148,39 @@ else
   step docker-access ok "$ME can use Docker"
 fi
 
-step tailscale run "Tailscale"
-if ! command -v tailscale >/dev/null; then
-  curl -fsSL https://tailscale.com/install.sh -o "$TMP/ts-install.sh" || fail tailscale "Couldn't download Tailscale's installer."
-  as_root sh "$TMP/ts-install.sh" >/dev/null 2>&1 || fail tailscale "Tailscale's installer failed."
+# the network step's id stays "tailscale" (the app's checklist row), whatever the network
+NAME=""
+if uses_tailscale; then
+  WHAT=Tailscale; [ "$NET" = headscale ] && WHAT="Headscale ($LOGIN_HOST)"
+  step tailscale run "$WHAT"
+  if ! command -v tailscale >/dev/null; then
+    curl -fsSL https://tailscale.com/install.sh -o "$TMP/ts-install.sh" || fail tailscale "Couldn't download Tailscale's installer."
+    as_root sh "$TMP/ts-install.sh" >/dev/null 2>&1 || fail tailscale "Tailscale's installer failed."
+  fi
+  if ! tailscale status >/dev/null 2>&1; then
+    as_root true # (asks for the password here, not inside the wait below)
+    if [ "$NET" = headscale ]; then
+      step tailscale run "Sign this computer into $LOGIN_HOST (a browser tab opens)"
+      with_approval as_root tailscale up --login-server "$LOGIN" || fail tailscale "It wasn't added to $LOGIN_HOST in time; try again (or approve it there: headscale nodes register)."
+    else
+      step tailscale run "Sign this computer into your tailnet (a browser tab opens)"
+      with_approval as_root tailscale up || fail tailscale "It wasn't added to the tailnet in time; try again."
+    fi
+  fi
+  NAME="$(tailscale status --peers=false --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
+  step tailscale ok "On the $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) as ${NAME:-this computer}"
+elif [ "$NET" = mesh ]; then
+  step tailscale run "The mesh ($NETARG)"
+  # the server itself says whether it may listen there, and where
+  [ -x "$HERE/switchboardd" ] || fail tailscale "switchboardd isn't next to this script."
+  CHECK="$("$HERE/switchboardd" check-network -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+  MESHURL="$(printf '%s\n' "$CHECK" | sed -n 's/^url=//p' | head -1)"
+  SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
+  [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
+  step tailscale ok "$NETARG ($(mesh_kind "$NETARG")), connections from $SOURCES"
+else
+  step tailscale skip "$( [ "$NET" = local ] && echo "This computer only: reach it over an SSH tunnel" || echo "On your network already")"
 fi
-if ! tailscale status >/dev/null 2>&1; then
-  as_root true # (asks for the password here, not inside the wait below)
-  step tailscale run "Sign this computer into your tailnet (a browser tab opens)"
-  with_approval as_root tailscale up || fail tailscale "It wasn't added to the tailnet in time; try again."
-fi
-NAME="$(tailscale status --peers=false --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1)"
-step tailscale ok "On the tailnet as ${NAME:-this computer}"
 
 step linger run "Staying up after logout"
 if loginctl show-user "$ME" -p Linger 2>/dev/null | grep -q yes; then step linger skip "Already on"
@@ -119,13 +188,37 @@ else as_root loginctl enable-linger "$ME" || fail linger "Couldn't turn on linge
 
 # ---- the control plane ----
 if [ "$MODE" = server ]; then
-  [ -n "$NAME" ] || fail tailscale "This computer has no tailnet name (MagicDNS off?)."
-  URL="https://$NAME"
+  # FLAGS: how the server is reached (tailscale keeps today's flags exactly); SERVE: publish
+  # it with tailscale serve
+  SERVE=""
+  case "$NET" in
+    tailscale)
+      [ -n "$NAME" ] || fail tailscale "This computer has no tailnet name (MagicDNS off?)."
+      URL="https://$NAME" FLAGS="-public-url $URL" SERVE=1 ;;
+    headscale)
+      # serve's HTTPS needs certificates, which a Headscale server may not give: then a
+      # listener on tailscale0 instead (WireGuard encrypts it)
+      if [ -n "$NAME" ] && tailscale status --json 2>/dev/null | tr -d ' \n' | grep -q "\"CertDomains\":\[[^]]*\"$NAME\""; then
+        URL="https://$NAME" FLAGS="-public-url $URL -network headscale" SERVE=1
+      else
+        IP="$(tailscale ip -4 2>/dev/null | head -1)"
+        printf '%s' "$IP" | grep -Eq '^100\.[0-9.]+$' || fail tailscale "This computer has no Headscale address (tailscale ip -4)."
+        URL="http://$IP:7777"
+        FLAGS="-listen-iface tailscale0 -allow-cidr 100.64.0.0/10 -allow-cidr fd7a:115c:a1e0::/48 -public-url $URL -network headscale"
+        CHECK="$("$HERE/switchboardd" check-network $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+      fi ;;
+    mesh)
+      URL="$MESHURL" FLAGS="-listen-iface $NETARG ${NETCIDR:+-allow-cidr $NETCIDR }-public-url $URL -network $(mesh_kind "$NETARG")" ;;
+    local)
+      URL="http://127.0.0.1:7777" FLAGS="-network local" ;;
+  esac
   step install run "Installing Switchboard"
   # Funnel would put it on the internet: refuse before installing or publishing anything
-  FUNNEL="$(tailscale funnel status 2>&1)" || fail install "Couldn't check Tailscale Funnel: $FUNNEL"
-  if printf '%s' "$FUNNEL" | grep -q "Funnel on"; then
-    fail install "Tailscale Funnel is on here, which would put Switchboard on the internet. Turn it off first: tailscale funnel reset"
+  if uses_tailscale; then
+    FUNNEL="$(tailscale funnel status 2>&1)" || fail install "Couldn't check Tailscale Funnel: $FUNNEL"
+    if printf '%s' "$FUNNEL" | grep -q "Funnel on"; then
+      fail install "Tailscale Funnel is on here, which would put Switchboard on the internet. Turn it off first: tailscale funnel reset"
+    fi
   fi
   [ -x "$HERE/switchboardd" ] && [ -x "$HERE/sbctl" ] || fail install "switchboardd and sbctl aren't next to this script."
   mkdir -p "$HOME/.local/bin"
@@ -142,8 +235,8 @@ if [ "$MODE" = server ]; then
   fi
   UNIT="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/switchboardd.service"
   mkdir -p "$(dirname "$UNIT")"
-  RUN="%h/.local/bin/switchboardd -addr 127.0.0.1:7777 -public-url $URL"
-  [ -z "$SG" ] || RUN="$SG docker -c 'exec $HOME/.local/bin/switchboardd -addr 127.0.0.1:7777 -public-url $URL'"
+  RUN="%h/.local/bin/switchboardd -addr 127.0.0.1:7777 $FLAGS"
+  [ -z "$SG" ] || RUN="$SG docker -c 'exec $HOME/.local/bin/switchboardd -addr 127.0.0.1:7777 $FLAGS'"
   cat >"$UNIT" <<EOF
 [Unit]
 Description=Switchboard control plane ($URL)
@@ -165,21 +258,33 @@ EOF
   done
   step install ok "Running $INSTALLED"
 
-  step publish run "Publishing it on your tailnet"
-  if ! with_approval tailscale serve --bg 7777; then # it may need permission to, once
-    as_root tailscale set --operator="$ME" >/dev/null 2>&1 || true
-    with_approval tailscale serve --bg 7777 || fail publish "tailscale serve didn't work (HTTPS certificates on for the tailnet?)."
+  if [ -n "$SERVE" ]; then
+    step publish run "Publishing it on your $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet)"
+    if ! with_approval tailscale serve --bg 7777; then # it may need permission to, once
+      as_root tailscale set --operator="$ME" >/dev/null 2>&1 || true
+      with_approval tailscale serve --bg 7777 || fail publish "tailscale serve didn't work (HTTPS certificates on for the tailnet?)."
+    fi
+    step publish ok "$URL ($( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) only)"
+  elif [ "$NET" = local ]; then
+    step publish skip "This computer only (127.0.0.1:7777): connect through an SSH tunnel"
+  else
+    n=0; until curl -s -o /dev/null "$URL/api/v1/health"; do # (from here, it comes in on lo)
+      n=$((n + 1)); [ $n -gt 50 ] && fail publish "It doesn't answer on $URL: journalctl --user -u switchboardd"; sleep 0.2
+    done
+    step publish ok "$URL (that mesh only)"
   fi
-  step publish ok "$URL (tailnet only)"
   echo "@result url=$URL"
+  echo "@result network=$NET"
 fi
 
 # ---- a machine in the pool ----
 if [ "$MODE" = machine ]; then
   step agent run "Installing the machine agent"
   [ -n "${SERVER:-}" ] && [ -n "${TOKEN:-}" ] || fail agent "The server's address and the machine token are needed."
-  curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh" || fail agent "Couldn't reach $SERVER from here (is this computer on the same tailnet?)."
-  # the token goes in the environment, never on a command line
+  curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh" || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
+  # the token goes in the environment, never on a command line; plain http to the server's
+  # mesh address only when the server said so (SB_PLAIN_OK)
+  [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
   export SB_TOKEN="$TOKEN" SB_SG="$SG"
   if [ -n "$SG" ]; then sg docker -c "sh '$TMP/sb-machine.sh' '$SERVER'" >"$TMP/sb-machine.log" 2>&1
   else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The agent's installer failed."; }
