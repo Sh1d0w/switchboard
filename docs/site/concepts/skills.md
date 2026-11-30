@@ -85,6 +85,12 @@ asked. Agents only save skills when you ask them to.
 
 ![An agent asking to add a skill: the whole skill is shown before you save it](../assets/skill-approval.png)
 
+## Agents and the bootstrap script
+
+The `bootstrap` skill ends by proposing the script with `switchboard_project_bootstrap_save`,
+not by handing you text to paste. You approve it from a card that shows the diff, and the image
+is built from it before it's saved (a script that doesn't build is never saved); see [Write a bootstrap script](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap).
+
 ## Managing skills
 
 Open the side panel's **Skills** tab (Ctrl+Shift+K) to view, create, edit and delete

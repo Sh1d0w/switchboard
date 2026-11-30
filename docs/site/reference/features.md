@@ -455,15 +455,18 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SKILL-004 · Ask the agent to write the bootstrap script
 
-- **Behaviour:** A button next to the bootstrap script starts `/bootstrap` in the project's chat.
-- **Acceptance:** the button sends /bootstrap to the project's chat.
+- **Behaviour:** A button next to the bootstrap script starts `/bootstrap` in the project's chat. The agent reads the repositories, writes the script and proposes it with `project_bootstrap_save` (SKILL-005): you approve it from a card instead of pasting it.
+- **Acceptance:** the button sends /bootstrap to the project's chat, and the agent's script arrives as an approval card, not as text to copy.
 - **Desktop:** Project settings → Image → Bootstrap script → Ask the agent.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/bootstrap"`)
 
+### SKILL-005 · Approve a bootstrap script an agent proposes
 
----
-
-## ART: artifacts
+- **Behaviour:** Agents read the project's bootstrap script (with the last image build's state, the build secrets' names and the end of the last build log) and propose a whole new one, instead of you copying it between the chat and Project settings. The card is titled by what it does (set, change or remove the script), shows +N −M line counts, a **Changes / Whole script** toggle (the diff is the default and folded when it has more than 12 lines: **Read all** opens it, and **Save and rebuild** stays disabled until it was opened once; **Fold** doesn't take that back), the agent's notes (what you must add yourself) and, except for a removal, a warning that the script runs as root when the image is built and can read the build secrets it names (or that every new chat starts from that image). **Save and rebuild** (**Remove script** for a removal) builds the image from the proposed script first, then saves the script only if the build succeeds: a script that doesn't build is never saved, and the project keeps its previous script and image. **Decline** saves nothing. The agent is told the outcome: a failure or a decline wakes it with a message (a failed build carries the end of the build log, quoted and masked, so it can fix the script and propose again); success and an interrupted build reach it as a note with its next turn. The same entry is in Needs you: "Approve a new bootstrap script for <project>", with the reason, **Open in chat** and **Decline**. Any chat may propose (no grant needed); changing the script is only ever your approval. A newer proposal from the same chat replaces its waiting one. Not offered to a chat an automation started, nor to agents such a chat started. Build log text given to agents is masked as a safety net, not a guarantee: a secret transformed some other way isn't caught.
+- **Acceptance:** the card shows the diff against the current script and the build secrets' names; Save stays disabled until a long proposal (more than 12 diff lines) was opened with Read all; the resolved line reads "Approved · building the image; it's saved once it builds", then "Saved · the image is built", "Not saved: the image didn't build (the agent has the log)", "Not saved: the server stopped before the image was built", "Not saved: the script changed after the agent proposed this" (the project's script, or the names of its build secrets, changed after the agent read them), "Replaced by a newer proposal" or "Declined"; a script that fails to build is not saved; a proposal is refused (nothing is proposed) when it holds the value of a project secret, control or invisible characters, invalid UTF-8, more than 64 KB, or is empty without `clear`.
+- **API / events / tools:** API: `POST /inbox/{id}/answer`; events: `approval` (`action: bootstrap_save`: `op`, `project_id`, `project_name`, `script`, `diff`, `reason`, `notes`, `build_secrets`), `approval_resolved` (`outcome`: `building`, then `saved`, `build_failed`, `stale`, `failed` or `interrupted`; or `declined`, `replaced`; `message`), `project`; tools: `project_bootstrap`, `project_bootstrap_save`.
+- **Desktop:** the card in the chat and the entry in Needs you.
+- **Parity:** Desktop ✅ · Android ◐ (card and Needs you entry built, not yet exercised on a device) · sbctl ✅ (`watch` shows the diff, then `approve` or `deny`)
 
 ### ART-001 · Artifact cards and links
 
