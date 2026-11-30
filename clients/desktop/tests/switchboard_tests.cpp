@@ -2227,6 +2227,76 @@ private slots:
         QCOMPARE(sel->property("currentIndex").toInt(), 2); // still b, not "None"
     }
 
+    // Settings → Models: the providers open collapsed (a count, no models), a click on the
+    // chevron shows one's models, and it stays open when the list reloads (a test, a refresh).
+    void providersOpenCollapsed() {
+        QmlHarness h(1280, 860);
+        h.backend.m_providers = {QVariantMap{{"id", "pv_i"}, {"name", "Inkling 2 Mini"}, {"kind", "openai-compatible"}, {"base_url", "http://inkling.example.ts.net:8000/v1"}, {"has_key", false}},
+                                 QVariantMap{{"id", "pv_a"}, {"name", "Anthropic"}, {"kind", "anthropic"}, {"base_url", ""}, {"has_key", true}},
+                                 QVariantMap{{"id", "pv_o"}, {"name", "OpenAI"}, {"kind", "openai"}, {"base_url", ""}, {"has_key", true}}};
+        QVariantList models{QVariantMap{{"id", "pv_i/inkling-2-mini"}, {"name", "inkling-2-mini"}, {"provider_id", "pv_i"}, {"tested", true},
+                                        {"caps", QVariantMap{{"tools", true}, {"vision", false}, {"context", 131072}}}}};
+        for (const char *n : {"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-4-6",
+                              "claude-opus-5", "claude-opus-5-5", "claude-sonnet-4-5", "claude-sonnet-5"})
+            models << QVariantMap{{"id", QString("pv_a/") + n}, {"name", n}, {"provider_id", "pv_a"}, {"tested", QString(n).contains("opus")},
+                                  {"caps", QVariantMap{{"tools", true}, {"vision", true}, {"reasoning", true}, {"context", 200000}}}};
+        for (const char *n : {"gpt-5", "gpt-5-mini", "o4"})
+            models << QVariantMap{{"id", QString("pv_o/") + n}, {"name", n}, {"provider_id", "pv_o"}, {"caps", QVariantMap{{"tools", true}, {"context", 400000}}}};
+        h.backend.m_models = models;
+        HostSetup hostSetup;
+        Clipboard clipboard;
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls.Material\nRectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent;"
+                        " Material.background: Ui.raised; Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *settings = h.find("settings");
+        QVERIFY(settings);
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 0)); // Settings → Models
+        QTest::qWait(300);
+        QObject *mp = nullptr;
+        for (QObject *o : h.view.rootObject()->findChildren<QObject *>())
+            if (o->property("priceFor").isValid()) mp = o;
+        QVERIFY(mp);
+        QTRY_VERIFY(mp->property("active").toBool()); // (once the popup has opened)
+        // collapsed: every provider with its count, none of their models
+        QString t = h.texts();
+        QVERIFY(t.contains("Inkling 2 Mini") && t.contains("Anthropic") && t.contains("OpenAI"));
+        QVERIFY(t.contains("10 models") && t.contains("1 model") && t.contains("3 models"));
+        QVERIFY(!t.contains("claude-fable-5") && !t.contains("gpt-5") && !t.contains("inkling-2-mini"));
+        h.shot("models-collapsed");
+        // a click on Anthropic's chevron shows its models, only its
+        const QList<QQuickItem *> chevrons = itemsNamed(h.view.contentItem(), "providerDisclose");
+        QCOMPARE(chevrons.size(), 3);
+        QQuickItem *anthropic = chevrons[1];
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, anthropic->mapToScene(QPointF(10, anthropic->height() / 2)).toPoint());
+        QTRY_VERIFY(h.texts().contains("claude-fable-5-2"));
+        t = h.texts();
+        QVERIFY(t.contains("claude-opus-5-5") && t.contains("Re-test") && t.contains("Test"));
+        QVERIFY(!t.contains("gpt-5") && !t.contains("inkling-2-mini"));
+        h.shot("models-expanded");
+        // the list reloads (as after a test): still open
+        h.backend.m_providers = QVariantList(h.backend.m_providers);
+        h.backend.m_models = QVariantList(models);
+        emit h.backend.modelsChanged();
+        QCoreApplication::processEvents();
+        QVERIFY(h.texts().contains("claude-haiku-5-5"));
+        // a click again hides them; opening the page again starts collapsed
+        anthropic = itemsNamed(h.view.contentItem(), "providerDisclose")[1];
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, anthropic->mapToScene(QPointF(10, anthropic->height() / 2)).toPoint());
+        QTRY_VERIFY(!h.texts().contains("claude-haiku-5-5"));
+        QMetaObject::invokeMethod(mp, "setOpen", Q_ARG(QVariant, "pv_o"), Q_ARG(QVariant, true));
+        QVERIFY(h.texts().contains("gpt-5-mini"));
+        mp->setProperty("active", false);
+        mp->setProperty("active", true);
+        QCoreApplication::processEvents();
+        QVERIFY(!h.texts().contains("gpt-5-mini"));
+        // a model's prices open: its provider shows it
+        QMetaObject::invokeMethod(mp, "editPrices", Q_ARG(QVariant, models[0]));
+        QCoreApplication::processEvents();
+        QVERIFY(h.texts().contains("inkling-2-mini"));
+    }
+
     // In the default view too, a compaction's summary is never shown as an answer.
     void compactionFoldsInTidyView() {
         ChatModel m;
