@@ -2299,6 +2299,8 @@ private slots:
         clickIn(hook, hookItem->width() / 2, hookItem->height() - 4); // (the border margin: to the end)
         QVERIFY(hookEdit->hasActiveFocus());
         QCOMPARE(hookEdit->property("cursorPosition").toInt(), 7);
+        clickIn(hook, 4, 17); // (the left margin by line 1: its start, not the end)
+        QCOMPARE(hookEdit->property("cursorPosition").toInt(), 0);
         clickIn(env, envItem->width() / 2, envItem->height() / 2);
         QVERIFY(envEdit->hasActiveFocus());
         clickIn(hook, 12, 17); // (on line 1: the cursor goes where you click, not to the end)

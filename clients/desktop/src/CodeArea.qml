@@ -12,7 +12,7 @@ Rectangle {
     property int maxHeight: 360
     property alias readOnly: edit.readOnly
     property alias wrapMode: edit.wrapMode // NoWrap for code (scrolls sideways); Wrap for prose
-    implicitHeight: Math.min(Math.max(rows, edit.lineCount) * 18 + 20, maxHeight)
+    implicitHeight: Math.min(Math.max(rows * 18, edit.contentHeight) + 20, maxHeight)
     radius: Ui.smallRadius
     color: Ui.sidebar
     border.color: edit.activeFocus ? Ui.accent : Ui.line
@@ -72,12 +72,13 @@ Rectangle {
             font: edit.font
         }
     }
-    // the border margin, outside the text: the cursor goes to the end
+    // the border margin, outside the text: the cursor goes to the nearest place in the text
     TapHandler {
         onTapped: (point) => {
             const p = edit.mapFromItem(area, point.position)
-            if (p.x < 0 || p.y < 0 || p.x > edit.width || p.y > edit.height)
-                edit.cursorPosition = edit.length
+            if (!edit.readOnly && (p.x < 0 || p.y < 0 || p.x > edit.width || p.y > edit.height))
+                edit.cursorPosition = edit.positionAt(Math.max(0, Math.min(p.x, edit.width)),
+                                                      Math.max(0, Math.min(p.y, edit.height)))
             edit.forceActiveFocus()
         }
     }
