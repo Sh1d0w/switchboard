@@ -55,7 +55,7 @@ var reserved = func() []netip.Prefix {
 
 func publicAddr(a netip.Addr) bool {
 	a = a.Unmap()
-	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || cgnat.Contains(a) || thisNet.Contains(a) {
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || cgnat.Contains(a) || thisNet.Contains(a) || extraDenied(a) {
 		return false
 	}
 	for _, p := range reserved {

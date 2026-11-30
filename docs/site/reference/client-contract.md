@@ -87,7 +87,7 @@ The API has no accounts, passwords or tokens. The server listens on `127.0.0.1:7
 
 So a client sends no `Authorization` header. The one exception is not a client concern: pool machines use an `sbm_` token on `/machine/v1/`.
 
-<!-- source: internal/api/api.go:709-726; cmd/switchboardd/main.go:48-49, 84; internal/api/machines.go:115-129 -->
+<!-- source: internal/api/api.go (API.guard); cmd/switchboardd/network.go (netFlags.network); internal/api/machines.go (GET /machine/v1/binary); internal/core/machineapi.go -->
 
 ### The cross-site guard
 
@@ -102,7 +102,7 @@ What this means for a mobile client:
 - **Must not:** send an `Origin` header on writes, unless it is exactly the server's public URL. Must not send `Sec-Fetch-Site: cross-site` or `same-site`. A native HTTP stack (OkHttp, `HttpURLConnection`) sends neither. A WebView calling the API from page JavaScript would, and its writes would be refused: call the API from native code.
 - `Sec-Fetch-Site: same-origin` or `none` is accepted.
 
-<!-- source: internal/api/machines.go:138-160; internal/api/api.go:709-726; cmd/switchboardd/main.go:123 -->
+<!-- source: internal/api/network.go (Network.HostGuard, hostAllowed, ownOrigin); internal/api/api.go (API.guard); cmd/switchboardd/main.go (http.Server) -->
 
 ### Protections the client must keep
 
