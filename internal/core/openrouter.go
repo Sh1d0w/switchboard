@@ -471,6 +471,21 @@ func validCode(s string) bool {
 // key, with the sign-in's verifier (its nonce is used up either way), and stores it: on
 // providerID (reconnecting), or as a new provider. The code is never logged or echoed.
 func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, nonce, code, providerID, name string) (*store.Provider, error) {
+	// A name the user gave must be free (said before the sign-in is used up); the default
+	// one takes the next free "OpenRouter (2)".
+	name = cleanLabel(name, 60)
+	if providerID == "" {
+		var err error
+		if name == "" {
+			if name, err = e.st.FreeProviderName("OpenRouter"); err != nil {
+				return nil, err
+			}
+		} else if free, err := e.st.FreeProviderName(name); err != nil {
+			return nil, err
+		} else if free != name {
+			return nil, &store.ErrNameTaken{Name: name}
+		}
+	}
 	orAuths.Lock()
 	a, ok := orAuths.m[nonce]
 	delete(orAuths.m, nonce)
@@ -505,10 +520,7 @@ func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, nonce, code, provid
 		}
 		return e.st.Provider(pv.ID)
 	}
-	if strings.TrimSpace(name) == "" {
-		name = "OpenRouter"
-	}
-	return e.st.CreateProvider(cleanLabel(name, 60), KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
+	return e.st.CreateProvider(name, KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
 }
 
 // exchangeOpenRouterCode is POST /auth/keys: the code and its verifier for a user key.

@@ -162,6 +162,8 @@ var migrations = []struct{ add, then string }{
 	// keep them (their rows say on), the others don't get them (mcp.go)
 	{`ALTER TABLE mcp_servers ADD COLUMN project_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE mcp_servers ADD COLUMN global_on INTEGER NOT NULL DEFAULT 0`, ""},
+	// OpenRouter's service tier for a provider's requests ("": OpenRouter's own default)
+	{`ALTER TABLE providers ADD COLUMN service_tier TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -227,7 +229,63 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := uniqueProviderNames(db); err != nil {
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+// uniqueProviderNames runs once: provider names became unique (case aside), so a name used
+// twice gets " (2)", " (3)"… by creation order, skipping names already taken.
+func uniqueProviderNames(db *sql.DB) error {
+	var done string
+	if db.QueryRow(`SELECT value FROM settings WHERE key='provider_names_unique'`).Scan(&done) == nil {
+		return nil
+	}
+	rows, err := db.Query(`SELECT id,name FROM providers ORDER BY created, id`)
+	if err != nil {
+		return err
+	}
+	type row struct{ id, name string }
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			rows.Close()
+			return err
+		}
+		all = append(all, r)
+	}
+	rows.Close()
+	taken := map[string]bool{}
+	for _, r := range all {
+		taken[strings.ToLower(strings.TrimSpace(r.name))] = true
+	}
+	seen := map[string]bool{}
+	for _, r := range all {
+		k := strings.ToLower(strings.TrimSpace(r.name))
+		if !seen[k] {
+			seen[k] = true
+			continue
+		}
+		name := nextFreeName(strings.TrimSpace(r.name), taken)
+		taken[strings.ToLower(name)], seen[strings.ToLower(name)] = true, true
+		if _, err := db.Exec(`UPDATE providers SET name=? WHERE id=?`, name, r.id); err != nil {
+			return err
+		}
+	}
+	_, err = db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('provider_names_unique','1')`)
+	return err
+}
+
+// nextFreeName is "name (2)", "name (3)"…, the first that taken (lowercase names) lacks.
+func nextFreeName(name string, taken map[string]bool) string {
+	for i := 2; ; i++ {
+		n := fmt.Sprintf("%s (%d)", name, i)
+		if !taken[strings.ToLower(n)] {
+			return n
+		}
+	}
 }
 
 // migrate applies one migration and its follow-up in a single transaction.
@@ -265,12 +323,46 @@ func now() int64 { return time.Now().UnixMilli() }
 
 type Provider struct {
 	ID      string `json:"id"`
-	Name    string `json:"name"`
+	Name    string `json:"name"` // unique among providers, case aside
 	Kind    string `json:"kind"` // openai-compatible | anthropic | openai | google
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"-"`
 	HasKey  bool   `json:"has_key"`
 	Created int64  `json:"created"`
+	// ServiceTier: OpenRouter's service_tier sent with every request ("" sends none: the
+	// workspace's default). Set by the user only; agents can't choose it.
+	ServiceTier string `json:"service_tier"`
+}
+
+// ErrNameTaken: another provider has that name. It reads as a conflict (409).
+type ErrNameTaken struct{ Name string }
+
+func (e *ErrNameTaken) Error() string {
+	return fmt.Sprintf("a connection named %q already exists", e.Name)
+}
+func (e *ErrNameTaken) Is(err error) bool { return err == ErrConflict }
+
+// nameTaken: a provider other than id is named name (case aside). Callers hold s.mu.
+func (s *Store) nameTaken(name, id string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM providers WHERE lower(trim(name))=lower(?) AND id!=?`, strings.TrimSpace(name), id).Scan(&n)
+	return n > 0, err
+}
+
+// FreeProviderName is name, or "name (2)", "name (3)"… when it's taken.
+func (s *Store) FreeProviderName(name string) (string, error) {
+	ps, err := s.Providers()
+	if err != nil {
+		return "", err
+	}
+	taken := map[string]bool{}
+	for _, p := range ps {
+		taken[strings.ToLower(strings.TrimSpace(p.Name))] = true
+	}
+	if !taken[strings.ToLower(name)] {
+		return name, nil
+	}
+	return nextFreeName(name, taken), nil
 }
 
 type Caps struct {
@@ -320,6 +412,12 @@ type Model struct {
 func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if taken, err := s.nameTaken(name, ""); err != nil {
+		return nil, err
+	} else if taken {
+		return nil, &ErrNameTaken{name}
+	}
 	p := &Provider{ID: NewID("pv_"), Name: name, Kind: kind, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
 	_, err := s.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`, p.ID, p.Name, p.Kind, p.BaseURL, s.seal("providers.api_key", p.APIKey), p.Created)
 	p.HasKey = key != ""
@@ -327,7 +425,7 @@ func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, erro
 }
 
 func (s *Store) Providers() ([]Provider, error) {
-	rows, err := s.db.Query(`SELECT id,name,kind,base_url,api_key,created FROM providers ORDER BY created`)
+	rows, err := s.db.Query(`SELECT id,name,kind,base_url,api_key,created,service_tier FROM providers ORDER BY created`)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +433,7 @@ func (s *Store) Providers() ([]Provider, error) {
 	var out []Provider
 	for rows.Next() {
 		var p Provider
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created, &p.ServiceTier); err != nil {
 			return nil, err
 		}
 		if p.APIKey, err = s.unseal("providers.api_key", p.APIKey); err != nil {
@@ -349,7 +447,7 @@ func (s *Store) Providers() ([]Provider, error) {
 
 func (s *Store) Provider(id string) (*Provider, error) {
 	var p Provider
-	err := s.db.QueryRow(`SELECT id,name,kind,base_url,api_key,created FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created)
+	err := s.db.QueryRow(`SELECT id,name,kind,base_url,api_key,created,service_tier FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created, &p.ServiceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -365,6 +463,37 @@ func (s *Store) SetProviderKey(id, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, s.seal("providers.api_key", key), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RenameProvider gives a provider a new name, refused when another has it (case aside).
+func (s *Store) RenameProvider(id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if taken, err := s.nameTaken(name, id); err != nil {
+		return err
+	} else if taken {
+		return &ErrNameTaken{name}
+	}
+	return s.updateProvider(`UPDATE providers SET name=? WHERE id=?`, name, id)
+}
+
+// SetProviderTier records the service tier sent with the provider's requests ("": none).
+func (s *Store) SetProviderTier(id, tier string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateProvider(`UPDATE providers SET service_tier=? WHERE id=?`, tier, id)
+}
+
+func (s *Store) updateProvider(q string, args ...any) error {
+	res, err := s.db.Exec(q, args...)
 	if err != nil {
 		return err
 	}

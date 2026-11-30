@@ -77,31 +77,71 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		writeJSON(w, 200, ms)
 		return nil
 	})
-	// A new key for a provider (a pasted replacement).
+	// A provider's new name, service tier (OpenRouter) or key (a pasted replacement): any of
+	// them, all checked before any is applied.
 	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			APIKey string `json:"api_key"`
+			APIKey      *string `json:"api_key"`
+			Name        *string `json:"name"`
+			ServiceTier *string `json:"service_tier"`
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		if strings.TrimSpace(req.APIKey) == "" {
-			return fmt.Errorf("an API key is required")
+		if req.APIKey == nil && req.Name == nil && req.ServiceTier == nil {
+			return fmt.Errorf("nothing to change: send name, service_tier or api_key")
 		}
 		p, err := a.st.Provider(r.PathValue("id"))
 		if err != nil {
 			return err
 		}
-		if err := core.CheckProviderKey(r.Context(), p, strings.TrimSpace(req.APIKey)); err != nil {
-			return err
+		key := ""
+		if req.APIKey != nil {
+			if key = strings.TrimSpace(*req.APIKey); key == "" {
+				return fmt.Errorf("an API key is required")
+			}
 		}
-		if err := a.st.SetProviderKey(p.ID, strings.TrimSpace(req.APIKey)); err != nil {
-			return err
+		var name string
+		if req.Name != nil {
+			if name, err = core.ProviderName(*req.Name); err != nil {
+				return err
+			}
+		}
+		if req.ServiceTier != nil {
+			if err := core.CheckServiceTier(p, *req.ServiceTier); err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			if err := core.CheckProviderKey(r.Context(), p, key); err != nil {
+				return err
+			}
+		}
+		if req.Name != nil && name != p.Name {
+			if err := a.st.RenameProvider(p.ID, name); err != nil {
+				return err
+			}
+		}
+		if req.ServiceTier != nil {
+			if err := a.st.SetProviderTier(p.ID, *req.ServiceTier); err != nil {
+				return err
+			}
+		}
+		if key != "" {
+			if err := a.st.SetProviderKey(p.ID, key); err != nil {
+				return err
+			}
 		}
 		if p, err = a.st.Provider(p.ID); err != nil {
 			return err
 		}
-		models, _ := a.e.RefreshModels(r.Context(), p.ID)
+		a.e.Emit("", "", "provider", p, true) // (every app's model lists and mentions show the name)
+		var models []store.Model
+		if key != "" {
+			models, _ = a.e.RefreshModels(r.Context(), p.ID)
+		} else {
+			models = a.e.ProviderModels(p.ID)
+		}
 		writeJSON(w, 200, map[string]any{"provider": p, "models": nonNil(models)})
 		return nil
 	})
@@ -975,11 +1015,17 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 		BaseURL string `json:"base_url"`
 		APIKey  string `json:"api_key"`
 	}
-	if err := decode(r, &req); err != nil {
+	err := decode(r, &req)
+	if err != nil {
 		return err
 	}
-	if req.Name == "" {
-		return fmt.Errorf("a name is required")
+	if req.Name, err = core.ProviderName(req.Name); err != nil {
+		return err
+	}
+	if free, err := a.st.FreeProviderName(req.Name); err != nil {
+		return err
+	} else if free != req.Name {
+		return &store.ErrNameTaken{Name: req.Name}
 	}
 	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
 	if err != nil {
