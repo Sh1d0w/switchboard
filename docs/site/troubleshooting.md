@@ -230,6 +230,20 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 - **A machine stays offline**: On the machine: `systemctl --user status` for the agent's service and its log. It needs to
   reach the control plane's public URL over HTTPS, or over plain http to its mesh address (with `SB_PLAIN_OK=1` in its env file).
 
+- **`the route to 10.8.0.1 goes through eth0, not a mesh this computer can trust`** / **`The route to … isn't through a mesh
+  interface`** (a machine, its installer or the install command): plain http to the server's mesh address would leave
+  through the LAN (the mesh is down, or the LAN uses the same range). Bring the mesh up on the machine (`ip route get <address>`
+  must show the mesh's interface) and try again. `switchboardd machine check` shows what the agent sees.
+
+- **`Not sending anything to … over plain http: … Is the mesh up on this computer?`** (the app): the same, on this computer.
+  The app reconnects by itself once the route goes through the mesh again.
+
+- **`… is a tap device`**: ZeroTier's interfaces (and VMs') are taps. For a private ZeroTier network of your own devices,
+  `setup-host.sh server mesh zt…` adds `-allow-tap`; by hand, add it to the service's flags.
+
+- **`… isn't on a private ZeroTier network`**: The setup refuses a public ZeroTier network, which anyone may join. Make the
+  network private in ZeroTier Central (or your controller).
+
 - **`SB_SERVER must be https …, or http to a mesh address`**: The machine was given a plain-http address the agent won't send
   its token to: a name, a public address, or a mesh address without `SB_PLAIN_OK=1`. Use the install command from **Add a
   machine** as shown (it includes `SB_PLAIN_OK=1` when the server's main address is a mesh listener's).

@@ -102,6 +102,14 @@ nothing but the mesh, and refuses otherwise:
   listening socket is bound to the device (`SO_BINDTODEVICE`), so a container on Docker's bridge
   sending to the mesh address is refused by the kernel.
 
+**The checks can't tell a mesh of your own devices from a shared one.** A split-tunnel company
+or commercial VPN that gives you a private subnet, a public ZeroTier network anyone may join,
+or a tap device a virtual machine is attached to all look like a mesh interface; listening on
+one hands the server to everyone on it. So use only a mesh whose every member is yours. For
+ZeroTier, the setup refuses unless `zerotier-cli listnetworks` shows the network as `PRIVATE`,
+and the server accepts a tap device (ZeroTier's are taps) only with `-allow-tap`. The setup
+prints the networks the listener accepts, with "these must all be your own devices".
+
 "Every device on that mesh" includes whatever a member brings in: a peer that routes or
 bridges its LAN into the mesh (a WireGuard site-to-site peer, ZeroTier bridging, a NetBird
 or Tailscale subnet router) makes that LAN's devices mesh devices too. Keep the mesh, and what
@@ -115,6 +123,25 @@ Connect the app to the address the setup printed, for example `http://10.8.0.1:7
 join over the mesh too: their install command carries `SB_PLAIN_OK=1`, which allows plain http
 to that mesh IP address (never to a name, which could point elsewhere).
 
+**Plain http leaves a client only through the mesh.** The app, the machine agent and the
+machine installer send plain http to a mesh address only while the route to it goes out of a
+mesh interface (WireGuard or tun/tap, no default route), bound to that interface; the app and
+the agent check before every connection. If the mesh is down, or a LAN uses the same range,
+nothing is sent, so a device on that LAN answering for the server's address gets no token, no
+secrets and no chance to serve the agent's binary. The app dials the address it checked, never
+resolving the name a second time.
+
+**Containers on the server can reach other mesh devices.** The control plane refuses the mesh
+for agents (their proxy, repositories, connected tools), but containers on Docker's bridge on
+the server (the built-in web search, image builds) are masqueraded by Docker and can open
+connections to other devices on the mesh, as the server would; this was already so on a
+tailnet. To close it, drop their traffic to the mesh in Docker's own chain, for example:
+
+```sh
+sudo iptables -I DOCKER-USER -d 10.8.0.0/24 -j DROP           # the mesh's network
+sudo ip6tables -I DOCKER-USER -d fd00:8::/64 -j DROP
+```
+
 **By hand** (or to change the network later), the service's flags are:
 
 ```sh
@@ -125,6 +152,7 @@ switchboardd -addr 127.0.0.1:7777 -listen-iface wg0 -public-url http://10.8.0.1:
 |---|---|
 | `-listen-iface <if>[:port]` | Also listen on that mesh interface (repeatable; the port defaults to `-addr`'s). |
 | `-allow-cidr <cidr>` | Also accept connections from this private network on the mesh listeners (repeatable). |
+| `-allow-tap` | Accept a tap device (ZeroTier's are taps; so is a VM's). Only for a private ZeroTier network of your own devices. |
 | `-public-url <url>` | An address devices use (repeatable; the first is the main one, used for machines and GitHub). |
 | `-network <kind>` | Only a label for Settings → Server: `wireguard`, `netbird`, `zerotier`, `nebula`, `headscale`, `local`… |
 

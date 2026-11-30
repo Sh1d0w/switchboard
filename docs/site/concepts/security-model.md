@@ -56,6 +56,16 @@ flowchart LR
   `-allow-cidr`: private, CGNAT or unique-local only, overlapping no other interface). It's
   checked again every 30 seconds: one that goes away is waited for, one re-created or
   readdressed is bound again, one that turns unsafe is closed with its connections.
+- **A shared "mesh" can't be told apart.** A split-tunnel company or commercial VPN with a
+  private subnet, a public ZeroTier network or a VM's tap device all pass the interface
+  checks; every device on such a network could use the server. Use only a mesh of your own
+  devices. Tap devices need `-allow-tap`, which the setup gives only to a ZeroTier network
+  `zerotier-cli` shows as `PRIVATE`.
+- **Plain http leaves a client only through the mesh.** The app, the machine agent and the
+  machine installer send plain http to a mesh address only when the route to it goes out of a
+  mesh interface without a default route, bound to it (checked before every connection by the
+  app and the agent), and the app dials the address it checked instead of resolving the name
+  again. While the mesh is down, or when a LAN uses the same range, nothing is sent.
 - **No accounts or tokens.** Everything that reaches the server may use and manage it. Your
   mesh membership is the lock, so keep the tailnet or mesh to your own devices (or use its
   ACLs). The network is changed only from the server's shell, never through the API.
@@ -209,6 +219,13 @@ talk to them.
   layers).
 
 <!-- source: internal/store/vault.go; cmd/switchboardd/main.go:91-98; internal/core/env.go:36-45; internal/core/images.go:126-140; runner/main.ts:231-266 -->
+
+**Containers on Docker's bridge can reach the mesh.** SearXNG and image builds run on the
+server's Docker bridge; Docker masquerades them, so they can connect to other devices on the
+tailnet or mesh as the server (not to the server's own listener: it's bound to the mesh
+device). Agents can't use them to (their tools don't reach those containers' network). To
+close it, add a `DOCKER-USER` drop for the mesh's networks (see
+[Choose the server's network](../how-to/networks.md)).
 
 ## The desktop app
 
