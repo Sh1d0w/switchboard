@@ -1,6 +1,6 @@
 ---
 title: Connect GitHub and GitLab
-description: Let Switchboard list, clone and push your repositories with a private GitHub App or a GitLab token.
+description: Let Switchboard list, clone and push your repositories with one or more GitHub accounts (a private GitHub App or a fine-grained token each) or a GitLab token.
 sidebar_position: 3
 tags: [how-to, git]
 ---
@@ -17,7 +17,24 @@ repository files, and their branches are pushed by Switchboard.
 
 <!-- source: clients/desktop/src/GitConnections.qml; internal/core/connections.go -->
 
-## GitHub: a private GitHub App
+## GitHub: one or more named accounts
+
+You can connect several GitHub accounts, e.g. one for work and one of your own. Each gets a
+**name** ("Work", "Personal": required, unique, at most 60 characters) that shows wherever
+you pick a repository, and signs in one of two ways:
+
+| | GitHub App (recommended) | Fine-grained token |
+|---|---|---|
+| Set up | A private app created for you in the browser | A token you create on GitHub and paste |
+| Pushes and pull requests show as | the app | you |
+| Expires | no (short-lived tokens, renewed by Switchboard) | yes; Switchboard warns you a week before |
+| Sees check runs (GitHub Actions) | yes | no: GitHub has no Checks permission for these tokens |
+
+**Settings → Connections → GitHub → Add GitHub account** (with no account yet, the form is
+already open): type the name, choose how it signs in, **Continue**. Every step has **Back**
+and **Cancel**.
+
+### With a GitHub App
 
 Switchboard creates a **GitHub App that belongs to your account**, private, with no webhooks,
 asking only for:
@@ -26,20 +43,21 @@ asking only for:
 |---|---|
 | **Contents** · read & write | Clone the repositories you allow, and push agents' branches when you say so |
 | **Pull requests** · read & write | Open pull requests for finished work, and follow them |
+| **Issues** · read & write | Read and comment on issues |
 | **Checks** · read | See whether a pull request's checks pass ([Agents' pull requests](../concepts/pull-requests.md)) |
 | **Commit statuses** · read | The same, for CI that reports statuses |
 | **Metadata** · read | List those repositories |
 
-An app created before Checks and Commit statuses were added lacks them. In that case add both
-(read-only) under your app's **Permissions & events** on GitHub and accept the change. Until
+An app created before Issues, Checks and Commit statuses were added lacks them. In that case
+add them under your app's **Permissions & events** on GitHub and accept the change. Until
 then, checks show as unknown.
 
-<!-- source: internal/core/connections.go:150-160 -->
+<!-- source: internal/core/connections.go (GitHubManifest) -->
 
-1. **Settings → Connections → GitHub → Create app on GitHub.** Your browser opens GitHub
-   with a ready-made app; confirm its name.
+1. **Create app on GitHub.** Your browser opens GitHub with a ready-made app; confirm its
+   name.
 2. GitHub asks **where to install it**: all repositories or only some.
-3. Come back to Switchboard: the steps tick over to **Ready** by themselves.
+3. Come back to Switchboard: the account turns ready by itself.
 
 The browser flow goes through the server's own address
 (`/connect/github/start` → GitHub → `/connect/github/callback`), so the browser on your
@@ -49,7 +67,45 @@ authorised by a single-use random `state` that expires.
 Switchboard reads the app's installations live with the app's key, so repositories you add
 to the installation on GitHub show up without reconnecting.
 
-<!-- source: internal/api/api.go:632-635,668-708 (connectRoutes) -->
+<!-- source: internal/api/api.go (connectRoutes) -->
+
+### With a fine-grained token
+
+1. **Open GitHub token page**, pick the repositories Switchboard may use, and give the token
+   these repository permissions:
+
+   | Permission | Why |
+   |---|---|
+   | **Contents** · read & write | Clone and push agents' branches |
+   | **Pull requests** · read & write | Open pull requests for finished work |
+   | **Issues** · read & write | Read and comment on issues |
+   | **Commit statuses** · read | See results that CI reports as statuses |
+   | **Metadata** · read | List those repositories (GitHub adds it by itself) |
+
+2. **I have a token** → paste it → **Connect**. Switchboard checks it right away and shows
+   which GitHub account it belongs to and when it expires.
+
+If the name was taken meanwhile, the form goes back to the name and keeps the token you
+pasted.
+
+<!-- source: clients/desktop/src/GitConnections.qml; internal/core/connections.go (ConnectGitHubToken) -->
+
+### Rename an account, replace its token
+
+Each account's row has:
+
+- **Rename** (the pencil): change the name in place.
+- **Replace token** (the key; token accounts only): paste a new token **for the same GitHub
+  account**. The connection keeps its name, and the projects that use it keep working. Use
+  this when a token is about to expire, has expired ("Token expired") or was revoked ("Token
+  not accepted"). Don't disconnect the account for that: its projects would lose their
+  repositories' access. A token of another GitHub account is refused; add that one as a new
+  account instead.
+
+Over the API, both are `PATCH /api/v1/connections/{id}` with `{"name": "…"}` and/or
+`{"token": "…"}`; a taken name answers 409.
+
+<!-- source: clients/desktop/src/GitConnections.qml (rename, replaceToken); internal/core/connections.go (RenameConnection, ReplaceToken); internal/api/api.go -->
 
 ## GitLab: a personal access token
 
@@ -98,7 +154,9 @@ connection, the server clones with its own user's SSH setup.
 
 ## Remove a connection
 
-Remove it in **Settings → Connections**, or `DELETE /api/v1/connections/{id}`. For
-GitHub, also uninstall or delete the app on GitHub if you no longer want it there.
+Remove it in **Settings → Connections** (**Disconnect**), or `DELETE /api/v1/connections/{id}`.
+Projects that use the connection lose their access through it. For a GitHub App, also
+uninstall or delete the app on GitHub if you no longer want it there; for a token, revoke it
+on GitHub.
 
 Next: [push and open pull requests](push-and-prs.md).

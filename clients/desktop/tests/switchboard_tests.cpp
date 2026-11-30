@@ -120,6 +120,187 @@ static QList<QQuickItem *> itemsNamed(QQuickItem *item, const QString &name) {
     return out;
 }
 
+// A stand-in for the server's Git connections API (GET/PATCH/POST under /api/v1/connections),
+// in this process: it keeps what was asked, can answer late (so a second submit lands while
+// the first is on its way) and can refuse the next change.
+struct MockGitHost {
+    struct Req {
+        QString method, path;
+        QJsonObject body;
+    };
+    QTcpServer server;
+    QJsonArray conns;
+    QList<Req> log;
+    int delayMs = 0;    // PATCH and POST answer this late
+    int failStatus = 0; // PATCH and POST are refused with this status and failError
+    QString failError;
+
+    MockGitHost() {
+        server.listen(QHostAddress::LocalHost);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [this] {
+            while (QTcpSocket *sock = server.nextPendingConnection())
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [this, sock] { read(sock); });
+        });
+    }
+    QString url() const { return "http://127.0.0.1:" + QString::number(server.serverPort()); }
+    int count(const QString &method, const QString &path) const {
+        int n = 0;
+        for (const Req &r : log)
+            n += r.method == method && r.path == path;
+        return n;
+    }
+    QList<Req> changes() const { // everything but the reads
+        QList<Req> out;
+        for (const Req &r : log)
+            if (r.method != "GET")
+                out << r;
+        return out;
+    }
+    static QJsonObject github(const QString &id, const QString &name, const QString &account, const QString &auth) {
+        return {{"id", id}, {"kind", "github"}, {"name", name}, {"account", account}, {"auth", auth}, {"ready", true}, {"expiry", ""}};
+    }
+
+private:
+    void read(QTcpSocket *sock) {
+        const QByteArray all = sock->peek(1 << 20);
+        const int head = all.indexOf("\r\n\r\n");
+        if (head < 0)
+            return;
+        int length = 0;
+        for (const QByteArray &line : all.left(head).split('\n'))
+            if (line.toLower().startsWith("content-length:"))
+                length = line.mid(15).trimmed().toInt();
+        if (all.size() < head + 4 + length)
+            return;
+        sock->readAll();
+        const QList<QByteArray> first = all.left(all.indexOf('\r')).split(' ');
+        Req req{QString::fromLatin1(first.value(0)), QString::fromUtf8(first.value(1)).section('?', 0, 0).mid(7), // (without /api/v1)
+                QJsonDocument::fromJson(all.mid(head + 4, length)).object()};
+        log << req;
+        int status = 200;
+        const QByteArray body = answer(req, status);
+        auto send = [sock, status, body] {
+            sock->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " +
+                        QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            sock->disconnectFromHost();
+        };
+        if (req.method != "GET" && delayMs > 0)
+            QTimer::singleShot(delayMs, sock, send);
+        else
+            send();
+    }
+    QByteArray answer(const Req &req, int &status) {
+        auto json = [](const QJsonValue &v) { return v.isArray() ? QJsonDocument(v.toArray()).toJson() : QJsonDocument(v.toObject()).toJson(); };
+        if (req.method == "GET") {
+            if (req.path == "/connections")
+                return json(conns);
+            if (req.path.endsWith("/repos"))
+                return R"([{"full_name":"a/one"},{"full_name":"a/two"}])";
+            return "{}";
+        }
+        if (failStatus) {
+            status = failStatus;
+            return json(QJsonObject{{"error", failError}});
+        }
+        if (req.method == "PATCH") {
+            for (int i = 0; i < conns.size(); ++i) {
+                QJsonObject c = conns[i].toObject();
+                if ("/connections/" + c["id"].toString() != req.path)
+                    continue;
+                if (req.body.contains("name"))
+                    c["name"] = req.body["name"];
+                if (req.body.contains("token")) { // a good token: the account works again
+                    c["ready"] = true;
+                    c["expiry"] = "";
+                    c.remove("error");
+                }
+                conns[i] = c;
+                return json(c);
+            }
+            status = 404;
+            return R"({"error":"not found"})";
+        }
+        if (req.method == "POST" && req.path == "/connections/github/token") {
+            const QJsonObject c = github("c" + QString::number(conns.size() + 1), req.body["name"].toString(), "new-account", "pat");
+            conns.append(c);
+            status = 201;
+            return json(c);
+        }
+        if (req.method == "POST" && req.path == "/connections/github")
+            return R"({"url":"about:blank"})"; // (nothing the app would open)
+        return "{}";
+    }
+};
+
+// Settings → Git on its own, talking to a MockGitHost.
+struct GitSettingsHarness {
+    Theme theme;
+    Backend backend;
+    QQuickView view;
+    QStringList warnings;
+    QObject *git = nullptr;
+    explicit GitSettingsHarness(const QString &server) : backend(server) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
+            for (const auto &x : ws)
+                warnings << x.toString();
+        });
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+    }
+    void type(const QString &text) { // into whatever has the focus
+        for (const QChar c : text)
+            QTest::keyClick(&view, c.toLatin1());
+    }
+    bool load() {
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\nRectangle { width: 820; height: 1100; color: Ui.bg;"
+                  " Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                  " Flickable { anchors.fill: parent; anchors.margins: 24; contentHeight: g.implicitHeight; GitConnections { id: g; objectName: \"git\"; width: parent.width } } }",
+                  QUrl("qrc:/gitsettingsharness.qml"));
+        QObject *root = c.create(view.rootContext());
+        if (!root) {
+            warnings << c.errorString();
+            return false;
+        }
+        view.setContent(QUrl("qrc:/gitsettingsharness.qml"), nullptr, root);
+        view.show();
+        view.requestActivate();
+        git = root->findChild<QObject *>("git");
+        return git && QTest::qWaitForWindowExposed(&view);
+    }
+    // in the pane's own scope: `git`, and the ids of its fields (ghName, ghToken)
+    QVariant eval(const QString &js) {
+        QQmlExpression e(qmlContext(git->findChildren<QObject *>(Qt::FindDirectChildrenOnly).first()), git, js);
+        const QVariant v = e.evaluate();
+        if (e.hasError())
+            warnings << e.error().toString();
+        return v;
+    }
+    // the one item called name that is showing (rows keep their hidden editors)
+    QQuickItem *showing(const QString &name) const {
+        for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    }
+    void click(QQuickItem *item) {
+        QTest::qWait(50); // (the layout settles: a step that just opened has moved things)
+        const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+    }
+    void shot(const QString &name) {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(500); // (animations settle)
+        view.grabWindow().save(dir + "/" + name + ".png");
+    }
+};
+
 static QString segmentSummary(const QList<Markdown::Segment> &segments) {
     QStringList out;
     for (const auto &s : segments)
@@ -3830,8 +4011,258 @@ Rectangle {
         }
     }
 
+    // Settings → Git, a token account's Replace token: only on token rows; the new token goes
+    // to PATCH /connections/{id} as {token}, once however often it's submitted; a refusal shows
+    // under the field, which keeps what was pasted (also when the list reloads meanwhile); a
+    // good one reloads the list and empties the field, and so does Cancel.
+    void gitReplaceToken() {
+        MockGitHost host;
+        QJsonObject old = MockGitHost::github("c3", "Old laptop", "old-account", "pat");
+        old["ready"] = false;
+        old["expiry"] = "expired";
+        old["expires"] = 1700000000;
+        old["error"] = "the personal access token has expired: replace it with a new one";
+        host.conns = {MockGitHost::github("c1", "Personal", "me", "app"), MockGitHost::github("c2", "Work", "acme-dev", "pat"), old};
+        GitSettingsHarness h(host.url());
+        h.backend.loadConnections();
+        QTRY_COMPARE_WITH_TIMEOUT(h.backend.connections().size(), 3, 5000);
+        QVERIFY2(h.load(), qPrintable(h.warnings.join("\n")));
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
+
+        // the action is on the two token rows, not on the app's
+        const QList<QQuickItem *> buttons = itemsNamed(h.view.contentItem(), "replaceToken");
+        QCOMPARE(buttons.size(), 3);
+        QVERIFY(!buttons[0]->isVisible());
+        QVERIFY(buttons[1]->isVisible() && buttons[2]->isVisible());
+        QVERIFY(!h.showing("replaceField"));
+        // the account that doesn't work is not counted as connected
+        QCOMPARE(h.eval("git.ghBroken.length").toInt(), 1);
+        QVERIFY(h.eval("git.ghTokenTrouble").toBool());
+        // each working account's repositories are counted once (the expired one's not at all)
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.repoCounts['c2']").toInt(), 2, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.repoCounts['c1']").toInt(), 2, 5000);
+        QTest::qWait(100);
+        QCOMPARE(host.count("GET", "/connections/c1/repos"), 1);
+        QCOMPARE(host.count("GET", "/connections/c2/repos"), 1);
+        QCOMPARE(host.count("GET", "/connections/c3/repos"), 0);
+
+        // open it on the expired account and type a token GitHub refuses
+        h.click(buttons[2]);
+        QCOMPARE(h.eval("git.replacing").toString(), QString("c3"));
+        QQuickItem *field = h.showing("replaceField");
+        QVERIFY(field);
+        QTRY_VERIFY(field->hasActiveFocus());
+        QCOMPARE(field->property("echoMode").toInt(), 2); // TextInput.Password
+        h.type("github_pat_refused");
+        QCOMPARE(h.eval("git.tokenDraft").toString(), QString("github_pat_refused"));
+        h.shot("git-replace-open");
+        host.delayMs = 250;
+        host.failStatus = 400;
+        host.failError = "the token belongs to someone-else, but this connection is old-account's: add it as a new connection instead";
+        const int lists = host.count("GET", "/connections");
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QCOMPARE(h.eval("git.rowBusy").toString(), QString("c3"));
+        QTest::keyClick(&h.view, Qt::Key_Return); // again, and the button too, while it's on its way
+        h.click(h.showing("replaceSave"));
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.rowBusy").toString(), QString(), 5000);
+        QTest::qWait(350); // (a second request would have been answered by now)
+        QCOMPARE(host.changes().size(), 1);
+        QCOMPARE(host.changes()[0].method, QString("PATCH"));
+        QCOMPARE(host.changes()[0].path, QString("/connections/c3"));
+        QCOMPARE(host.changes()[0].body, (QJsonObject{{"token", "github_pat_refused"}}));
+        // refused: said under the field, which stays with its text; nothing reloaded
+        QCOMPARE(h.eval("git.replacing").toString(), QString("c3"));
+        QCOMPARE(h.eval("git.rowErr").toString(), host.failError);
+        QVERIFY(h.showing("replaceError"));
+        QCOMPARE(h.showing("replaceError")->property("text").toString(), host.failError);
+        QCOMPARE(h.showing("replaceField")->property("text").toString(), QString("github_pat_refused"));
+        QCOMPARE(host.count("GET", "/connections"), lists);
+        h.shot("git-replace-error");
+
+        // the list reloads (the window came back from the browser): the rows are rebuilt, the editor isn't lost
+        QSignalSpy reloaded(&h.backend, &Backend::connectionsChanged);
+        h.backend.loadConnections();
+        QVERIFY(reloaded.wait(5000));
+        QTRY_VERIFY(h.showing("replaceField"));
+        QCOMPARE(h.showing("replaceField")->property("text").toString(), QString("github_pat_refused"));
+        QCOMPARE(h.showing("replaceError")->property("text").toString(), host.failError);
+        QTRY_VERIFY(h.showing("replaceField")->hasActiveFocus());
+
+        // a good token: sent once (two clicks), the list reloads, the field is emptied and closed
+        host.failStatus = 0;
+        QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
+        h.type(" github_pat_good ");
+        const int listsBefore = host.count("GET", "/connections");
+        QQuickItem *save = h.showing("replaceSave");
+        h.click(save);
+        h.click(save);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.replacing").toString(), QString(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.githubs[2].ready").toBool(), true, 5000);
+        QTest::qWait(350);
+        QCOMPARE(host.changes().size(), 2);
+        QCOMPARE(host.changes()[1].path, QString("/connections/c3"));
+        QCOMPARE(host.changes()[1].body, (QJsonObject{{"token", "github_pat_good"}})); // (trimmed; nothing else sent)
+        QCOMPARE(host.count("GET", "/connections"), listsBefore + 1);
+        QCOMPARE(h.eval("git.tokenDraft").toString(), QString());
+        QCOMPARE(h.eval("git.rowErr").toString(), QString());
+        QVERIFY(!h.showing("replaceField"));
+        for (QQuickItem *f : itemsNamed(h.view.contentItem(), "replaceField"))
+            QCOMPARE(f->property("text").toString(), QString()); // no token left in a hidden field
+        QCOMPARE(h.eval("git.ghBroken.length").toInt(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(host.count("GET", "/connections/c3/repos"), 1, 5000); // counted now that it works
+
+        // Cancel forgets what was typed
+        host.delayMs = 0;
+        h.click(itemsNamed(h.view.contentItem(), "replaceToken")[1]);
+        QCOMPARE(h.eval("git.replacing").toString(), QString("c2"));
+        QTRY_VERIFY(h.showing("replaceField") && h.showing("replaceField")->hasActiveFocus());
+        h.type("github_pat_never_sent");
+        QCOMPARE(h.showing("replaceField")->property("text").toString(), QString("github_pat_never_sent"));
+        h.click(h.showing("replaceCancel"));
+        QCOMPARE(h.eval("git.replacing").toString(), QString());
+        QCOMPARE(h.eval("git.tokenDraft").toString(), QString());
+        for (QQuickItem *f : itemsNamed(h.view.contentItem(), "replaceField"))
+            QCOMPARE(f->property("text").toString(), QString());
+        // an app has no token: nothing opens, nothing is sent
+        h.eval("git.startReplace(git.githubs[0])");
+        QCOMPARE(h.eval("git.replacing").toString(), QString());
+        h.eval("git.replacing = 'c1'; git.tokenDraft = 'x'; git.replaceToken(git.githubs[0])"); // (even forced open)
+        QCOMPARE(h.eval("git.rowBusy").toString(), QString());
+        QVERIFY(!h.showing("replaceField"));
+        h.eval("git.closeRowEditor()");
+        QCOMPARE(h.eval("git.tokenDraft").toString(), QString());
+        QTest::qWait(250);
+        QCOMPARE(host.changes().size(), 2);
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Settings → Git: renaming keeps what's typed across a reload and a refusal and is sent
+    // once; names count code points like the server; the add form has a way back from every
+    // step, sends once, goes back to the name when the server says it's taken (the token
+    // stays), and is emptied only once the server has accepted.
+    void gitAccountFormAndRename() {
+        MockGitHost host;
+        host.conns = {MockGitHost::github("c1", "Personal", "me", "app"), MockGitHost::github("c2", "Work", "acme-dev", "pat")};
+        GitSettingsHarness h(host.url());
+        h.backend.loadConnections();
+        QTRY_COMPARE_WITH_TIMEOUT(h.backend.connections().size(), 2, 5000);
+        QVERIFY2(h.load(), qPrintable(h.warnings.join("\n")));
+        QVERIFY(QTest::qWaitForWindowActive(&h.view));
+
+        // names: 60 characters, counted as the server does (code points, runs of spaces as one)
+        QVERIFY(h.eval("git.nameProblem('😀'.repeat(60), '')").toString().isEmpty());
+        QVERIFY(!h.eval("git.nameProblem('😀'.repeat(61), '')").toString().isEmpty());
+        QVERIFY(h.eval("git.nameProblem('a'.repeat(30) + '   ' + 'b'.repeat(29), '')").toString().isEmpty());
+        QVERIFY(!h.eval("git.nameProblem('a'.repeat(61), '')").toString().isEmpty());
+        QVERIFY(!h.eval("git.nameProblem(' work ', '')").toString().isEmpty());
+        QVERIFY(h.eval("git.nameProblem('Work', 'c2')").toString().isEmpty());
+
+        // rename: what's typed survives the list reloading under it
+        h.eval("git.startRename(git.githubs[0])");
+        QQuickItem *field = h.showing("renameField");
+        QVERIFY(field);
+        QCOMPARE(field->property("text").toString(), QString("Personal"));
+        QTRY_VERIFY(field->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_A, Qt::ControlModifier);
+        h.type("Home");
+        QSignalSpy reloaded(&h.backend, &Backend::connectionsChanged);
+        h.backend.loadConnections();
+        QVERIFY(reloaded.wait(5000));
+        QTRY_VERIFY(h.showing("renameField"));
+        QCOMPARE(h.showing("renameField")->property("text").toString(), QString("Home"));
+        // refused by the server: said under the field, which stays; sent once for two Enters
+        host.delayMs = 200;
+        host.failStatus = 409;
+        host.failError = "a connection named \"Home\" already exists";
+        QTRY_VERIFY(h.showing("renameField")->hasActiveFocus());
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.rowErr").toString(), host.failError, 5000);
+        QTest::qWait(300);
+        QCOMPARE(host.changes().size(), 1);
+        QCOMPARE(host.changes()[0].body, (QJsonObject{{"name", "Home"}}));
+        QCOMPARE(h.eval("git.renaming").toString(), QString("c1"));
+        QCOMPARE(h.showing("renameField")->property("text").toString(), QString("Home"));
+        QCOMPARE(h.showing("renameError")->property("text").toString(), host.failError);
+        // accepted: closed and reloaded
+        host.failStatus = 0;
+        QTest::keyClick(&h.view, Qt::Key_Return);
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.githubs[0].name").toString(), QString("Home"), 5000);
+        QCOMPARE(h.eval("git.renaming").toString(), QString());
+        QCOMPARE(host.changes().size(), 2);
+
+        // add an account with a token: Back from the last step and from the middle one
+        h.eval("git.ghAdding = true; ghName.text = 'Work'");
+        QVERIFY(!h.eval("git.nameProblem(ghName.text, '')").toString().isEmpty());
+        h.eval("ghName.text = 'Client X'; git.ghAuth = 'pat'; git.ghStep = 3");
+        QVERIFY(h.showing("ghBack3"));
+        h.click(h.showing("ghBack3"));
+        QCOMPARE(h.eval("git.ghStep").toInt(), 2);
+        QTRY_VERIFY(h.showing("ghBack2"));
+        h.click(h.showing("ghBack2"));
+        QCOMPARE(h.eval("git.ghStep").toInt(), 1);
+        QCOMPARE(h.eval("ghName.text").toString(), QString("Client X"));
+        // the server says the name is taken (added elsewhere meanwhile): back to the name, both kept
+        h.eval("git.ghStep = 3; ghToken.text = 'github_pat_new'");
+        host.failStatus = 409;
+        host.failError = "a connection named \"Client X\" already exists";
+        h.eval("git.connectGitHubToken(); git.connectGitHubToken()"); // (Enter twice)
+        QVERIFY(h.eval("git.busy").toBool());
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.busy").toBool(), false, 5000);
+        QTest::qWait(300);
+        QCOMPARE(host.changes().size(), 3);
+        QCOMPARE(host.changes()[2].path, QString("/connections/github/token"));
+        QCOMPARE(host.changes()[2].body, (QJsonObject{{"name", "Client X"}, {"token", "github_pat_new"}}));
+        QCOMPARE(h.eval("git.ghStep").toInt(), 1);
+        QCOMPARE(h.eval("ghName.text").toString(), QString("Client X"));
+        QCOMPARE(h.eval("ghToken.text").toString(), QString("github_pat_new"));
+        QCOMPARE(h.eval("git.ghNameErr").toString(), host.failError);
+        QCOMPARE(h.showing("ghNameProblem")->property("text").toString(), host.failError);
+        QCOMPARE(h.eval("git.err").toString(), QString());
+        // a refused token is another matter: the step stays, with the token, and the banner says why
+        host.failStatus = 400;
+        host.failError = "GitHub rejected the token: Bad credentials";
+        h.eval("ghName.text = 'Client Y'; git.ghStep = 3; git.connectGitHubToken()");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.err").toString(), host.failError, 5000);
+        QCOMPARE(h.eval("git.ghStep").toInt(), 3);
+        QCOMPARE(h.eval("ghToken.text").toString(), QString("github_pat_new"));
+        // accepted: only now is the form (and the token in it) emptied
+        host.failStatus = 0;
+        h.eval("git.connectGitHubToken()");
+        QCOMPARE(h.eval("ghToken.text").toString(), QString("github_pat_new")); // (still there while it's on its way)
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.githubs.length").toInt(), 3, 5000);
+        QCOMPARE(h.eval("git.githubs[2].name").toString(), QString("Client Y"));
+        QCOMPARE(h.eval("ghToken.text").toString(), QString());
+        QCOMPARE(h.eval("ghName.text").toString(), QString());
+        QVERIFY(!h.eval("git.ghAdding").toBool());
+
+        // add an account with an app: the form waits for the server's answer
+        const int before = host.changes().size();
+        host.failStatus = 409;
+        host.failError = "a connection named \"Team\" already exists";
+        h.eval("git.ghAdding = true; ghName.text = 'Team'; git.ghAuth = 'app'; git.ghStep = 2");
+        QTRY_VERIFY(h.showing("ghCreateApp"));
+        h.click(h.showing("ghCreateApp"));
+        h.click(h.showing("ghCreateApp"));
+        QCOMPARE(h.eval("ghName.text").toString(), QString("Team")); // (not emptied before the answer)
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.busy").toBool(), false, 5000);
+        QTest::qWait(300);
+        QCOMPARE(host.changes().size(), before + 1);
+        QCOMPARE(host.changes()[before].body, (QJsonObject{{"name", "Team"}}));
+        QVERIFY(h.eval("git.ghAdding").toBool());
+        QCOMPARE(h.eval("git.ghStep").toInt(), 1);
+        QCOMPARE(h.eval("ghName.text").toString(), QString("Team"));
+        QCOMPARE(h.eval("git.ghNameErr").toString(), host.failError);
+        host.failStatus = 0;
+        h.eval("git.ghStep = 2; git.createGitHubApp()");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval("git.ghAdding").toBool(), false, 5000);
+        QCOMPARE(h.eval("ghName.text").toString(), QString());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Opt-in: several GitHub accounts in Settings → Git and in the repository picker, against a
-    // mock server (SB_SETTINGS_SERVER) that lists them and accepts PATCH/POST; pictures to SB_SHOTS.
+    // mock server (SB_SETTINGS_SERVER) that lists them and accepts PATCH/POST (a token with "other" in it is
+    // refused); pictures to SB_SHOTS. What it shows is tested without a server in gitReplaceToken.
     void gitAccountsShots() {
         const QString server = qEnvironmentVariable("SB_SETTINGS_SERVER"), dir = qEnvironmentVariable("SB_SHOTS");
         if (server.isEmpty() || dir.isEmpty())
@@ -3873,16 +4304,30 @@ Rectangle {
         QVERIFY(!eval("git.nameProblem(' work ', '')").toString().isEmpty()); // taken (case, spaces aside)
         QVERIFY(eval("git.nameProblem('Work', 'c2')").toString().isEmpty()); // itself
         // rename in place
-        git->setProperty("renaming", "c1");
+        eval("git.startRename(git.githubs[0])");
         shot("rename");
         eval("git.rename(git.githubs[0], 'Home')"); // (the field's Save does this)
         QTRY_COMPARE_WITH_TIMEOUT(eval("git.githubs[0].name").toString(), QString("Home"), 5000);
         QCOMPARE(eval("git.renaming").toString(), QString());
+        // replace a token in place: open on the expired account, then refused by the server
+        eval("git.startReplace(git.githubs[3]); git.tokenDraft = 'github_pat_other_account'");
+        shot("replace");
+        eval("git.replaceToken(git.githubs[3])");
+        QTRY_VERIFY_WITH_TIMEOUT(!eval("git.rowErr").toString().isEmpty(), 5000);
+        QCOMPARE(eval("git.tokenDraft").toString(), QString("github_pat_other_account"));
+        shot("replace-error");
+        eval("git.tokenDraft = 'github_pat_fresh'; git.replaceToken(git.githubs[3])");
+        QTRY_COMPARE_WITH_TIMEOUT(eval("git.githubs[3].ready").toBool(), true, 5000);
+        QCOMPARE(eval("git.replacing").toString(), QString());
+        shot("replaced");
         // add: name + App
         git->setProperty("ghAdding", true);
         eval("ghName.text = 'Client X'");
         shot("add-app");
+        git->setProperty("ghStep", 2);
+        shot("add-app-step2");
         git->setProperty("ghAuth", "pat");
+        shot("add-pat-step2");
         git->setProperty("ghStep", 3);
         shot("add-pat");
         eval("ghToken.text = 'github_pat_secret'; git.connectGitHubToken()");
