@@ -82,7 +82,7 @@ func (e *Engine) modelStats(t *store.Thread, m *store.Model, u tokenUsage, tm ti
 	}
 	limit, known := m.Caps.ContextLimit()
 	if m.ID == t.ModelID {
-		limit = workingContext(t, limit) // (the coordinator's window is capped: agentcfg.go)
+		limit = workingContext(limit) // (the context the agent works with: agentcfg.go)
 	}
 	e.statsMu.Lock()
 	prev := e.stats[t.ID]
