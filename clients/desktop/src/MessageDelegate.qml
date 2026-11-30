@@ -68,6 +68,7 @@ Item {
             case "approval": {
                 const action = msg.meta.action
                 return action === "skill_save" ? skillApprovalC : action === "automation_save" ? automationApprovalC
+                     : action === "bootstrap_save" ? bootstrapApprovalC
                      : action === "mcp_call" ? mcpApprovalC : approvalC
             }
             }
@@ -1206,6 +1207,16 @@ Item {
     Component {
         id: skillApprovalC
         SkillApproval {
+            meta: msg.meta
+            pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
+            status: msg.status
+        }
+    }
+
+    // ---- approval: the agent proposes a bootstrap script (BootstrapApproval.qml) ----
+    Component {
+        id: bootstrapApprovalC
+        BootstrapApproval {
             meta: msg.meta
             pending: msg.status === "pending" && backend.inbox.some(i => i.id === msg.meta.id)
             status: msg.status
