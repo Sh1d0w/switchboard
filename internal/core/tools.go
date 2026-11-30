@@ -45,7 +45,8 @@ var allTools = []ToolDef{
 	{"list_agents", "List the agents in this project with their role, status and model.", obj(map[string]any{})},
 	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
-		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues")}, "result")},
+		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues"),
+			"not_shown": str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise")}, "result")},
 	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (started agents only: after report, then end your turn). With chat it marks one of the agents you started. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while an agent it started is still working.",
 		obj(map[string]any{"chat": str("Optional: the id of one of the agents you started. Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
@@ -280,12 +281,15 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
 				return "", err
 			}
+			if err := e.proofGate(t, a); err != nil { // (a UI change never shown)
+				return "", err
+			}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
 		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
-		if err := e.deliver(t, parent, "report", s("result")); err != nil {
+		if err := e.deliver(t, parent, "report", s("result")+proofNote(a)); err != nil {
 			return "", err
 		}
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
