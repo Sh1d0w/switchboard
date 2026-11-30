@@ -5350,6 +5350,130 @@ Rectangle {
             QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
         }
     }
+
+    // The model picker shows an effort row for the highlighted model only when it has levels;
+    // ← and → choose one (else they move in the filter); Enter sends the model and the level
+    // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
+    // the effort in effect: its own, else the project's default when the model has it.
+    void effortInModelPicker() {
+        MockGitHost host;
+        QList<QJsonObject> patches;
+        QJsonObject thread{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-haiku-5"}, {"effort", ""}};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "PATCH" && req.path == "/threads/t1") {
+                patches << req.body;
+                for (const QString &k : req.body.keys())
+                    thread[k] = req.body[k];
+                body = QJsonDocument(thread).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 1000, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", thread.toVariantMap());
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        QObject *mp = h.find("mp");
+        auto chip = [&] { return h.showing("modelChipText")->property("text").toString(); };
+        auto effortShown = [&] { return h.showing("effortBox") != nullptr; };
+        QCOMPARE(chip(), QString("Work · claude-haiku-5"));
+
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-haiku-5"));
+        QVERIFY(!effortShown()); // haiku has no levels
+        h.key(Qt::Key_Up); // Opus (Work): it has
+        QCOMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-opus-5-5"));
+        QTRY_VERIFY(effortShown());
+        QCOMPARE(mp->property("effort").toString(), QString());
+        QVERIFY(h.texts().contains("Changing it re-reads the conversation once."));
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Right);
+        QCOMPARE(mp->property("effort").toString(), QString("high"));
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Left);
+        QCOMPARE(mp->property("effort").toString(), QString("high"));
+        h.shot("model-picker-effort");
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(QJsonDocument(patches[0]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"high","model_id":"pv_w/claude-opus-5-5"})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · high"));
+
+        // the chat's own model: only the level changes
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("effort").toString(), QString("high")); // (starts at the chat's)
+        h.key(Qt::Key_Left);
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(patches.size(), 2);
+        QCOMPARE(QJsonDocument(patches[1]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"medium"})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · medium"));
+
+        // a model without levels: ← and → move in the filter
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.type("sonnet");
+        QTRY_COMPARE(mp->property("highlightedId").toString(), QString("pv_p/claude-sonnet-5"));
+        QVERIFY(!effortShown());
+        QObject *filter = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "sonnet") filter = i;
+        QVERIFY(filter);
+        const int at = filter->property("cursorPosition").toInt();
+        h.key(Qt::Key_Left);
+        QCOMPARE(filter->property("cursorPosition").toInt(), at - 1);
+        QMetaObject::invokeMethod(mp, "close");
+
+        // no level of its own: the project's default, when the model has it
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-opus-5-5"}, {"effort", ""}});
+        h.backend.m_project.insert("default_effort", "max");
+        emit h.backend.projectChanged();
+        emit h.backend.threadChanged();
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-haiku-5"}, {"effort", ""}});
+        emit h.backend.threadChanged();
+        QTRY_COMPARE(chip(), QString("Work · claude-haiku-5")); // (haiku hasn't that level)
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // Project settings: "Default effort" by the default model, saved with the form.
+    void projectDefaultEffort() {
+        AppHarness h("http://127.0.0.1:1", "dark", 1100, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_w/claude-opus-5-5"}, {"default_effort", "high"}};
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QObject *sel = h.find("defaultEffort");
+        QVERIFY(sel);
+        QCOMPARE(sel->property("currentIndex").toInt(), 4); // Model's default, Minimal, Low, Medium, High
+        QCOMPARE(sel->property("displayText").toString(), QString("High"));
+        QVariant body;
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString("high"));
+        QVERIFY(!pd->property("dirty").toBool());
+        h.shot("project-default-effort");
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 6));
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString("max"));
+        QVERIFY(pd->property("dirty").toBool());
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString()); // the model's own
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
 };
 
 QTEST_MAIN(SwitchboardTests)
