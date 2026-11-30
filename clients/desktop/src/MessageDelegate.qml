@@ -137,7 +137,7 @@ Item {
                         selectByMouse: true
                         textFormat: TextEdit.RichText
                         wrapMode: TextEdit.Wrap
-                        text: (theme.accent, markdown.renderCached(msg.text, Ui.fontBody))
+                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.text, Ui.fontBody))
                         color: Ui.text
                         selectionColor: Ui.selection
                         onLinkActivated: (url) => backend.openLink(url)
@@ -754,7 +754,7 @@ Item {
                 Text {
                     width: parent.width
                     // collapsed, only the start is typeset
-                    text: (theme.accent, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
+                    text: (theme.accent, markdown.revision, markdown.renderCached(ac.open ? msg.text : msg.text.slice(0, 600), Ui.fontBody))
                     color: Ui.text
                     font.pixelSize: Ui.fontBody
                     wrapMode: Text.Wrap
@@ -970,7 +970,7 @@ Item {
                     id: sumText
                     x: 14; y: 12
                     width: parent.width - 28
-                    text: cc.open ? (theme.accent, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1)) : ""
+                    text: cc.open ? (theme.accent, markdown.revision, markdown.renderCached(msg.detail || "", Ui.fontSmall + 1)) : ""
                     textFormat: Text.RichText
                     wrapMode: Text.Wrap
                     color: Ui.text

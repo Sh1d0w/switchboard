@@ -18,7 +18,7 @@ Item {
     property bool busy: false
     implicitHeight: card.height + 10
 
-    function md(s) { return (theme.accent, markdown.render(s, Ui.fontBody)) }
+    function md(s) { return (theme.accent, markdown.revision, markdown.render(s, Ui.fontBody)) }
 
     Rectangle {
         id: card

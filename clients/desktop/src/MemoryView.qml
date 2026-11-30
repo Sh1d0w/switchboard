@@ -266,7 +266,7 @@ Item {
             TextEdit {
                 width: parent.width
                 padding: 18
-                text: (theme.accent, markdown.render(mv.content, Ui.fontBody))
+                text: (theme.accent, markdown.revision, markdown.render(mv.content, Ui.fontBody))
                 textFormat: TextEdit.RichText
                 color: Ui.text
                 font.pixelSize: Ui.fontBody
