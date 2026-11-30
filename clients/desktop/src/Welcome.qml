@@ -20,11 +20,16 @@ Rectangle {
     property string warn: ""   // plain http to a name: shown once, Connect again goes on
     property string warned: "" // the address it was shown for
     property string tunnel: "" // set up for an SSH tunnel: the command to run here
+    // what's typed in the option's fields (they live in the Repeater's delegate, out of reach
+    // of the functions here)
+    property string loginText: ""
+    property string ifaceText: ""
+    property string addrText: ""
 
     function setUp(target) {
         err = ""
         sshTarget = target.trim()
-        hostSetup.setupServer(sshTarget, network, network === "headscale" ? login.text : network === "mesh" ? iface.text : "")
+        hostSetup.setupServer(sshTarget, network, network === "headscale" ? loginText : network === "mesh" ? ifaceText : "")
     }
     Connections {
         target: hostSetup
@@ -44,7 +49,8 @@ Rectangle {
                 hostSetup.cancel()
                 welcome.tunnel = "ssh -N -L 7778:127.0.0.1:7777 " + welcome.sshTarget
                 welcome.manual = true
-                url.text = "http://127.0.0.1:7778"
+                welcome.addrText = "http://127.0.0.1:7778" // (the field follows: onAddrPreset)
+                welcome.addrPreset()
                 return
             }
             // (the setup chose this address: no need to confirm plain http to it)
@@ -52,18 +58,21 @@ Rectangle {
         }
     }
 
+    signal addrPreset() // addrText was set for the address field to show
+
     function startHere() {
         busy = true; err = ""
         backend.runHere((e) => { welcome.busy = false; welcome.err = e || "" })
     }
     function connect() {
         busy = true; err = ""
-        const again = warn !== "" && warned === url.text.trim()
+        const typed = addrText.trim()
+        const again = warn !== "" && warned === typed
         warn = ""
         // on success the app restarts on that server
-        backend.connectTo(url.text, (e, w) => {
+        backend.connectTo(typed, (e, w) => {
             welcome.busy = false; welcome.err = e || ""
-            if (w) { welcome.warn = w; welcome.warned = url.text.trim() }
+            if (w) { welcome.warn = w; welcome.warned = typed }
         }, again)
     }
 
@@ -198,18 +207,20 @@ Rectangle {
                                 visible: welcome.network === "headscale"
                                 Layout.fillWidth: true
                                 placeholderText: qsTr("Headscale server, like https://headscale.example.com")
+                                onTextChanged: welcome.loginText = text
                             }
                             Field {
                                 id: iface
                                 visible: welcome.network === "mesh"
                                 Layout.fillWidth: true
                                 placeholderText: qsTr("Its interface on the server, like wg0, wt0, zt… or nebula1")
+                                onTextChanged: welcome.ifaceText = text
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 Layout.topMargin: 4
                                 spacing: 8
-                                readonly property bool ready: ssh.text.trim() !== "" && (welcome.network !== "headscale" || login.text.trim() !== "") && (welcome.network !== "mesh" || iface.text.trim() !== "")
+                                readonly property bool ready: ssh.text.trim() !== "" && (welcome.network !== "headscale" || welcome.loginText.trim() !== "") && (welcome.network !== "mesh" || welcome.ifaceText.trim() !== "")
                                 Field { id: ssh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); onAccepted: if (parent.ready) welcome.setUp(text) }
                                 PrimaryButton { text: qsTr("Set it up"); enabled: parent.ready; onClicked: welcome.setUp(ssh.text) }
                             }
@@ -246,7 +257,14 @@ Rectangle {
                                     CopyButton { text: welcome.tunnel; tip: qsTr("Copy the command") }
                                 }
                             }
-                            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777"); onAccepted: if (text.trim()) welcome.connect() }
+                            Field {
+                                id: url
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777")
+                                onTextChanged: welcome.addrText = text
+                                onAccepted: if (text.trim()) welcome.connect()
+                                Connections { target: welcome; function onAddrPreset() { url.text = welcome.addrText } }
+                            }
                             RowLayout { // plain http to a name: once
                                 visible: welcome.warn !== ""
                                 Layout.fillWidth: true
