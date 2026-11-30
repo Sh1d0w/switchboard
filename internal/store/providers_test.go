@@ -25,6 +25,16 @@ func TestProviderNamesUnique(t *testing.T) {
 	if err := st.RenameProvider(b.ID, "WORK"); !errors.Is(err, ErrConflict) || err.Error() != `a connection named "WORK" already exists` {
 		t.Fatalf("rename to a taken name: %v", err)
 	}
+	// case folding beyond ASCII (SQLite's lower() wouldn't see these as the same)
+	if _, err := st.CreateProvider("Équipe", "anthropic", "https://api.anthropic.com/v1", "k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateProvider("ÉQUIPE", "anthropic", "https://api.anthropic.com/v1", "k"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a duplicate in other case, beyond ASCII: %v", err)
+	}
+	if n, _ := st.FreeProviderName("équipe"); n != "équipe (2)" {
+		t.Fatalf("free name beyond ASCII: %q", n)
+	}
 	if err := st.RenameProvider(a.ID, "work"); err != nil {
 		t.Fatalf("its own name in another case: %v", err)
 	}
@@ -50,7 +60,7 @@ func TestDuplicateProviderNamesMigrated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, n := range []string{"Anthropic", "anthropic", "Anthropic (2)", "Anthropic", "Other"} {
+	for i, n := range []string{"Anthropic", "anthropic", "Anthropic (2)", "Anthropic", "Other", "Ünit", "ünit"} {
 		if _, err := st.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`,
 			"pv_"+string(rune('a'+i)), n, "anthropic", "https://api.anthropic.com/v1", "", 100+i); err != nil {
 			t.Fatal(err)
@@ -69,7 +79,7 @@ func TestDuplicateProviderNamesMigrated(t *testing.T) {
 	for _, p := range ps {
 		got = append(got, p.Name)
 	}
-	want := []string{"Anthropic", "anthropic (3)", "Anthropic (2)", "Anthropic (4)", "Other"}
+	want := []string{"Anthropic", "anthropic (3)", "Anthropic (2)", "Anthropic (4)", "Other", "Ünit", "ünit (2)"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("names: %q, want %q", got, want)
