@@ -63,7 +63,7 @@ Popup {
                 model: backend.connections.filter(c => c.ready).concat([{ id: "", kind: "url", account: "" }])
                 delegate: Chip {
                     required property var modelData
-                    text: modelData.kind === "url" ? qsTr("Git URL") : (modelData.kind === "github" ? "GitHub" : "GitLab") + (modelData.account ? " · " + modelData.account : "")
+                    text: modelData.kind === "url" ? qsTr("Git URL") : Ui.connLabel(modelData)
                     filled: picker.source === modelData.id
                     tint: picker.source === modelData.id ? Ui.accent : Ui.muted
                     clickable: true
