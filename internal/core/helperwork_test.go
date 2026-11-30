@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -177,5 +178,90 @@ func TestAgentConfigMCPTimeout(t *testing.T) {
 	}
 	if got, longest := cfg.Experimental.MCPTimeout, int64(maxWaitSeconds)*1000; got < longest+30_000 {
 		t.Errorf("experimental.mcp_timeout = %d ms, want comfortably above the longest wait (%d ms)", got, longest)
+	}
+}
+
+// A report on a change to the user interface needs it shown (a file attached, or an image
+// uploaded for the pull request) or a reason why not, which goes to the parent with the
+// report; other changes report as before.
+func TestReportProofGate(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	helper := func() *store.Thread {
+		h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "frontend", Status: "running"}
+		if err := e.st.CreateThread(h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	report := func(h *store.Thread, args string) error {
+		_, err := e.callTool(context.Background(), nil, h, "report", json.RawMessage(args))
+		return err
+	}
+	lastMail := func() string {
+		ms, err := e.st.TakeMail(lead.ID, 50, false)
+		if err != nil || len(ms) == 0 {
+			t.Fatalf("no mail: %v", err)
+		}
+		return ms[len(ms)-1].Body
+	}
+	ui := `"changed_files":["switchboard/clients/desktop/src/ServerPane.qml","switchboard/internal/core/x.go"]`
+
+	h := helper()
+	err := report(h, `{"result":"fixed, built clean",`+ui+`}`)
+	if err == nil || !strings.Contains(err.Error(), "ServerPane.qml") || !strings.Contains(err.Error(), "not_shown") || strings.Contains(err.Error(), "x.go") {
+		t.Fatalf("a UI change never shown was reported: %v", err)
+	}
+	if err := report(h, `{"result":"fixed",`+ui+`,"not_shown":"no display: libqoffscreen.so is missing"}`); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastMail(); !strings.Contains(m, "Not shown on screen (the agent's reason): no display: libqoffscreen.so is missing") {
+		t.Errorf("the parent doesn't get the reason: %q", m)
+	}
+
+	h = helper() // attached a screenshot
+	e.Emit(p.ID, h.ID, "media", map[string]any{"name": "build.log", "mime": "text/plain"}, false)
+	if err := report(h, `{"result":"fixed, log attached",`+ui+`}`); err == nil {
+		t.Error("a log counted as showing the change")
+	}
+	e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": "grep -rn upload_image .", "status": "completed"}, false)
+	if err := report(h, `{"result":"fixed",`+ui+`}`); err == nil {
+		t.Error("a command naming upload_image counted as an upload")
+	}
+	e.Emit(p.ID, h.ID, "media", map[string]any{"name": "banner.png", "mime": "image/png"}, false)
+	if err := report(h, `{"result":"fixed, screenshot attached",`+ui+`}`); err != nil {
+		t.Errorf("shown, yet refused: %v", err)
+	}
+	h = helper() // put one in its pull request
+	e.Emit(p.ID, h.ID, "tool_call", map[string]any{"title": "switchboard_upload_image", "status": "completed"}, false)
+	if err := report(h, `{"result":"fixed, screenshot in the PR",`+ui+`}`); err != nil {
+		t.Errorf("uploaded, yet refused: %v", err)
+	}
+	h = helper() // a picture from before its current task doesn't count
+	e.Emit(p.ID, h.ID, "media", map[string]any{"name": "old.png", "mime": "image/png"}, false)
+	e.Emit(p.ID, h.ID, "agent_message", map[string]any{"from": lead.ID, "to": h.ID, "kind": "task", "text": "now the banner"}, false)
+	if err := report(h, `{"result":"fixed",`+ui+`}`); err == nil {
+		t.Error("an image from an earlier task counted")
+	}
+	h = helper() // no UI files; and an old runner that lists none
+	for _, args := range []string{`{"result":"api done","changed_files":["app/internal/x.go","app/res/values/strings.xml"]}`, `{"result":"done"}`} {
+		if err := report(h, args); err != nil {
+			t.Errorf("%s: %v", args, err)
+		}
+	}
+	for _, f := range []string{"a/src/App.tsx", "a/web/index.html", "a/style.SCSS", "a/app/src/main/res/layout/main.xml", "a/res/layout-land/x.xml", "a/Main.qml",
+		"a/app/src/main/java/x/ui/chat/ChatScreen.kt", "a/Sources/Views/Banner.swift", "a/lib/widgets/banner.dart"} {
+		if !uiFile.MatchString(f) || testFile.MatchString(f) {
+			t.Errorf("%s isn't taken for a UI file", f)
+		}
+	}
+	for _, f := range []string{"a/x.go", "a/res/values/strings.xml", "a/README.md", "a/htmlutil.go", "a/app/src/main/java/x/data/Api.kt",
+		"a/src/App.test.tsx", "a/docs/site/index.html", "a/tests/fixture.qml"} {
+		if uiFile.MatchString(f) && !testFile.MatchString(f) {
+			t.Errorf("%s is taken for a UI file", f)
+		}
 	}
 }

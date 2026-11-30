@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -83,4 +84,82 @@ func (e *Engine) reportGate(t *store.Thread) error {
 	}
 	return fmt.Errorf("Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: %s%s. Then call report again",
 		strings.Join(open, "; "), more)
+}
+
+// uiFile: a file that draws the user interface, whose change is shown on screen before it's
+// reported: QML, web front ends, stylesheets, Android layouts, and Kotlin, Swift or Dart under
+// a ui/screen/view/widget directory. testFile: tests and docs, which aren't.
+var (
+	uiFile   = regexp.MustCompile(`(?i)\.(qml|ui|tsx|jsx|vue|svelte|css|scss|sass|less|html?)$|/res/layout[^/]*/[^/]+\.xml$|/(ui|screens?|views?|widgets?|compose)/.*\.(kt|swift|dart)$`)
+	testFile = regexp.MustCompile(`(?i)(^|/)(docs?|tests?|__tests__|testdata|fixtures?)/|\.(test|spec|stories)\.[a-z]+$`)
+)
+
+// proofGate refuses a helper's report on a change to the user interface that it never showed:
+// no image attached (switchboard_attach) or put in a pull request (upload_image) since its task
+// came, and no reason why not. The rules ask for one and small models skip it; the reason,
+// when it can't, goes to its parent with the report (proofNote). The runner lists the
+// branch's changed files.
+func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
+	var ui []string
+	if files, ok := a["changed_files"].([]any); ok {
+		for _, f := range files {
+			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) {
+				ui = append(ui, s)
+			}
+		}
+	}
+	if len(ui) == 0 || proofNote(a) != "" || e.showedSomething(t) {
+		return nil
+	}
+	more := ""
+	if len(ui) > 5 {
+		ui, more = ui[:5], fmt.Sprintf(" and %d more", len(ui)-5)
+	}
+	return fmt.Errorf("Your change touches the user interface (%s%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
+		"when there's no display: QT_QPA_PLATFORM=offscreen, xvfb-run), take a screenshot of the changed screen, look at it, "+
+		"attach it (switchboard_attach) and put it in your pull request (upload_image, then update_pull_request). Then report again. "+
+		"If you really can't, call report again with not_shown saying exactly why (the error output, the missing tool): your "+
+		"coordinator gets that with your report", strings.Join(ui, ", "), more)
+}
+
+// showedSomething: since its task came, the chat attached an image or a video, or uploaded
+// an image for a pull request.
+func (e *Engine) showedSomething(t *store.Thread) bool {
+	var since int64 // its task's arrival (a helper started again keeps its earlier pictures)
+	if evs, err := e.st.RecentEvents(t.ID, []string{"agent_message"}, 200); err == nil {
+		for _, ev := range evs {
+			var p struct{ Kind, To string }
+			if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == "task" && p.To == t.ID {
+				since = ev.ID
+			}
+		}
+	}
+	if evs, err := e.st.RecentEvents(t.ID, []string{"media"}, 50); err == nil {
+		for _, ev := range evs {
+			var p struct{ Mime string }
+			if ev.ID > since && json.Unmarshal(ev.Payload, &p) == nil && (strings.HasPrefix(p.Mime, "image/") || strings.HasPrefix(p.Mime, "video/")) {
+				return true
+			}
+		}
+	}
+	evs, err := e.st.RecentEvents(t.ID, []string{"tool_call"}, 500)
+	if err != nil {
+		return false
+	}
+	for _, ev := range evs {
+		var p struct{ Title, Status string }
+		if ev.ID > since && json.Unmarshal(ev.Payload, &p) == nil && p.Status == "completed" && p.Title == "switchboard_upload_image" {
+			return true
+		}
+	}
+	return false
+}
+
+// proofNote is what the parent reads with a report that couldn't show its change.
+func proofNote(a map[string]any) string {
+	why, _ := a["not_shown"].(string)
+	if why = strings.TrimSpace(why); why == "" {
+		return ""
+	}
+	return "\n\nNot shown on screen (the agent's reason): " + clip(why, 1500)
 }

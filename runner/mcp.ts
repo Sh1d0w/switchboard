@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
-import { publishBranches, uncommitted, workspaceChanges } from "./git.ts";
+import { changedFiles, publishBranches, uncommitted, workspaceChanges } from "./git.ts";
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -51,6 +51,7 @@ async function handle(msg: any) {
             return refuse(
               `uncommitted changes in ${dirty.join(", ")}. Commit them (your branch is what gets merged), or delete or ignore files that shouldn't be kept, then report.`,
             );
+          args.changed_files = await changedFiles().catch(() => []); // (the server checks a UI change was shown)
         }
         if (["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
           const problems = await publishBranches();
