@@ -24,7 +24,7 @@ Popup {
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
         { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
-        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as transcripts in a zip, to look into what a model did.") }
+        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
     ]
     readonly property var current: sections.find(s => s.key === tab) || sections[1]
 
