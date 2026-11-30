@@ -464,3 +464,116 @@ func TestOrchestratorTicksTodoOnMerge(t *testing.T) {
 		}
 	}
 }
+
+// The coordinator's merge notice goes nowhere when the coordinator is itself finished or gone
+// (waking a finished chat would bring it back): the merge is recorded once and not retried.
+// A helper with requests in two repositories, finished between the merges, still has its
+// coordinator told of the second one.
+func TestMergeNoticeCoordinatorFinishedOrGone(t *testing.T) {
+	merged := map[string]bool{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/me/app/pulls/9", "/repos/me/lib/pulls/9":
+			state := `"open","merged":false`
+			if merged[strings.Split(r.URL.Path, "/")[3]] {
+				state = `"closed","merged":true`
+			}
+			_, _ = w.Write([]byte(`{"state":` + state + `,"draft":false,"title":"T","mergeable":true,"mergeable_state":"clean","comments":0,"review_comments":0,"head":{"sha":"abc"}}`))
+		case "/repos/me/app/issues/9/comments", "/repos/me/app/pulls/9/reviews", "/repos/me/app/pulls/9/comments",
+			"/repos/me/lib/issues/9/comments", "/repos/me/lib/pulls/9/reviews", "/repos/me/lib/pulls/9/comments":
+			_, _ = w.Write([]byte(`[]`))
+		default:
+			w.WriteHeader(403)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPI
+	githubAPI = srv.URL
+	defer func() { githubAPI = old }()
+	setup := func(repos ...string) *doneTree {
+		clear(merged)
+		d := newDoneTree(t)
+		d.e.pullToken = func(context.Context, store.Repo) (*store.Connection, string, error) {
+			return &store.Connection{Kind: "github"}, "tok", nil
+		}
+		p, _ := d.e.st.Project(d.p.ID)
+		p.Repos = nil
+		for _, r := range repos {
+			p.Repos = append(p.Repos, store.Repo{Name: r, URL: "https://github.com/me/" + r + ".git", Conn: "cn_x"})
+		}
+		_ = d.e.st.UpdateProject(p)
+		return d
+	}
+	open := func(d *doneTree, h *store.Thread, repo string) {
+		_ = d.e.st.PutPullRequest(&store.PullRequest{ThreadID: h.ID, Repo: repo, ProjectID: d.p.ID, Kind: "pull_request", Number: 9,
+			URL: "https://github.com/me/" + repo + "/pull/9", Branch: h.Branch, Base: "main", State: "open"})
+	}
+	look := func(d *doneTree, h *store.Thread, repo string) *store.PullRequest {
+		pr, _ := d.e.st.PullRequest(h.ID, repo)
+		d.e.checkPull(context.Background(), pr)
+		pr, _ = d.e.st.PullRequest(h.ID, repo)
+		return pr
+	}
+
+	// a finished coordinator (the sub-agent d.helper, coordinating d.grand): not told, not woken
+	for _, grandDone := range []bool{false, true} {
+		d := setup("app")
+		_ = d.e.st.SetArchived(d.helper.ID, true)
+		_, _ = d.e.st.SetThreadDone(d.helper.ID, "user")
+		if grandDone {
+			_, _ = d.e.st.SetThreadDone(d.grand.ID, "user")
+		}
+		open(d, d.grand, "app")
+		merged["app"] = true
+		if pr := look(d, d.grand, "app"); pr.State != "merged" || !notified(pr.Notified, "merged") {
+			t.Errorf("grand done %v: merge not recorded: %+v", grandDone, pr)
+		}
+		if mails, _ := d.e.st.TakeMail(d.helper.ID, 10, false); len(mails) != 0 {
+			t.Errorf("grand done %v: a finished coordinator was told: %+v", grandDone, mails)
+		}
+		if th := d.thread(t, d.helper.ID); th.DoneBy != "user" || !th.Archived {
+			t.Errorf("grand done %v: a finished coordinator was brought back: %+v", grandDone, th)
+		}
+	}
+
+	// a deleted coordinator: counts as told, not tried again every sweep
+	d := setup("app")
+	_, _ = d.e.st.SetThreadDone(d.grand.ID, "user")
+	open(d, d.grand, "app")
+	if _, err := d.e.st.DeleteThreads([]string{d.helper.ID}); err != nil {
+		t.Fatal(err)
+	}
+	merged["app"] = true
+	if pr := look(d, d.grand, "app"); pr.State != "merged" || !notified(pr.Notified, "merged") {
+		t.Errorf("deleted coordinator: merge not recorded (retried every sweep): %+v", pr)
+	}
+
+	// two repositories, the helper finished between the merges: told of both, once each
+	d = setup("app", "lib")
+	h := d.sibl
+	open(d, h, "app")
+	open(d, h, "lib")
+	merged["app"] = true
+	look(d, h, "app")
+	if mails, _ := d.e.st.TakeMail(d.main.ID, 10, false); len(mails) != 1 || !strings.Contains(mails[0].Body, "me/app/pull/9") {
+		t.Fatalf("first merge: %+v", mails)
+	}
+	if th := d.thread(t, h.ID); th.DoneBy != "" {
+		t.Fatalf("marked done with a request still open: %q", th.DoneBy)
+	}
+	_ = d.e.st.SetArchived(h.ID, true)
+	_, _ = d.e.st.SetThreadDone(h.ID, "user")
+	merged["lib"] = true
+	look(d, h, "lib")
+	look(d, h, "lib")
+	mails, _ := d.e.st.TakeMail(d.main.ID, 10, false)
+	if len(mails) != 1 || !strings.Contains(mails[0].Body, "me/lib/pull/9") || !strings.Contains(mails[0].Body, "mark that item completed") {
+		t.Errorf("second merge, helper finished: %+v", mails)
+	}
+	if mails, _ := d.e.st.TakeMail(h.ID, 10, false); len(mails) != 0 {
+		t.Errorf("a finished helper was told: %+v", mails)
+	}
+	if th := d.thread(t, h.ID); th.DoneBy != "user" || !th.Archived {
+		t.Errorf("a finished helper was brought back: %+v", th)
+	}
+}
