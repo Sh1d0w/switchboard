@@ -303,6 +303,7 @@ Item {
                     selectByMouse: true
                     selectionColor: Ui.selection
                     onLinkActivated: (link) => backend.openLink(link)
+                    LinkCursor {}
                 }
             }
             Text {

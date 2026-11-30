@@ -1963,6 +1963,79 @@ private slots:
         h.shot("advice-card");
     }
 
+    // A link shows the pointing hand under the mouse, a web page's and a chat's alike, in an
+    // answer (under the hover area of its copy button), an agent's message and the advice; off
+    // the link the text keeps its own cursor. Checked on the window's cursor: what the user sees.
+    void linksShowThePointingHand() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 600);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        md->setChatTitles({{"t1b35c7a398", "Fix Android JDK setup"}});
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.apply(ev(1, "assistant_text", {{"message_id", "msg_a"},
+            {"text", "Plain words first, then [the docs](https://example.invalid/docs) and the chat t1b35c7a398 to read."}}));
+        h.backend.m_chat.apply(ev(2, "agent_message", {{"from", "lead"}, {"to", "h1"}, {"kind", "task"},
+            {"text", "Plain words first, see [the spec](https://example.invalid/spec) or t1b35c7a398."}}));
+        h.backend.m_chat.apply(ev(3, "advice", {{"situation", "plan"}, {"question", "Which way?"},
+            {"advice", "Plain words first, read [the guide](https://example.invalid/guide) or t1b35c7a398."}, {"model", "pv/wise"}}));
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Fix Android JDK setup"));
+
+        // the texts holding a link to href, and a point on that link (in the text's coordinates)
+        auto linked = [&](const QString &href) {
+            QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+                if ((i->inherits("QQuickText") || i->inherits("QQuickTextEdit")) && i->isVisible()
+                    && i->property("text").toString().contains("href=\"" + href + "\""))
+                    out << i;
+            return out;
+        };
+        auto linkAt = [](QQuickItem *t, qreal x, qreal y) {
+            QString link;
+            QMetaObject::invokeMethod(t, "linkAt", Q_RETURN_ARG(QString, link), Q_ARG(qreal, x), Q_ARG(qreal, y));
+            return link;
+        };
+        auto pointOn = [&](QQuickItem *t, const QString &href) -> QPointF {
+            for (qreal y = 4; y < t->height(); y += 4)
+                for (qreal x = 2; x < t->width(); x += 3)
+                    if (linkAt(t, x, y) == href)
+                        return {x + 3, y}; // (a little into it)
+            return {-1, -1};
+        };
+        auto hoverAt = [&](QQuickItem *t, QPointF p) {
+            const QPoint at = t->mapToScene(p).toPoint();
+            QTest::mouseMove(&h.view, at + QPoint(1, 0));
+            QTest::mouseMove(&h.view, at);
+            QTest::qWait(20);
+            return h.view.cursor().shape();
+        };
+        int checked = 0;
+        for (const QString href : {QString("https://example.invalid/docs"), QString("https://example.invalid/spec"),
+                                   QString("https://example.invalid/guide"), QString("chat:t1b35c7a398")}) {
+            const QList<QQuickItem *> texts = linked(href);
+            QVERIFY2(!texts.isEmpty(), qPrintable(href));
+            for (QQuickItem *t : texts) {
+                const QPointF on = pointOn(t, href);
+                QVERIFY2(on.x() >= 0, qPrintable(href));
+                QCOMPARE(linkAt(t, on.x(), on.y()), href);
+                QVERIFY2(hoverAt(t, on) == Qt::PointingHandCursor, qPrintable(href + " in " + t->metaObject()->className()));
+                // off the link, on the plain words the message starts with: not the hand
+                QVERIFY(linkAt(t, 6, 6).isEmpty());
+                const Qt::CursorShape off = hoverAt(t, {6, 6});
+                QVERIFY2(off != Qt::PointingHandCursor, qPrintable(href + " off the link"));
+                if (t->inherits("QQuickTextEdit"))
+                    QCOMPARE(off, Qt::IBeamCursor); // (selectable text keeps its I-beam)
+                ++checked;
+            }
+        }
+        QCOMPARE(checked, 6); // three web links, a chat link in each of the three messages
+        hoverAt(linked("chat:t1b35c7a398").first(), pointOn(linked("chat:t1b35c7a398").first(), "chat:t1b35c7a398"));
+        h.shot("links-pointing-hand");
+        QVERIFY2(h.warnings.filter("MessageDelegate").isEmpty() && h.warnings.filter("LinkCursor").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // A project's advisor survives the server's default arriving (which changes the list of
     // choices): opened as "off" or a model, it is saved as it was unless the user picks another.
     void projectAdvisorChoiceSurvives() {
