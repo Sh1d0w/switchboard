@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"switchboard/internal/store"
 )
 
 // Questions for the user come in a few shapes, so the apps can offer the right control:
@@ -27,6 +29,9 @@ type Ask struct {
 	// proposed wording, which the server applies itself when the user answers (memtidy.go)
 	Rule     string `json:"rule,omitempty"`
 	UpdateTo string `json:"update_to,omitempty"`
+	// PR: the question asks the user to let the agent take one pull request out of draft or
+	// merge it. A plain Yes to it is the user's say-so for that request alone (askgrant.go).
+	PR *store.AskedPR `json:"pull_request,omitempty"`
 }
 
 var askSchema = obj(map[string]any{
@@ -41,15 +46,31 @@ var askSchema = obj(map[string]any{
 			"recommended": map[string]any{"type": "boolean", "description": "Your suggestion (at most one)"},
 		}, "label")},
 	"allow_other": map[string]any{"type": "boolean", "description": "Let the user answer in their own words too (default true)"},
+	"pull_request": prAskSchema(),
 }, "question")
+
+// prAskSchema: the subject of a yes/no question that asks for one pull request action.
+func prAskSchema() map[string]any {
+	s := obj(map[string]any{
+		"repo":   str("Repository name; optional if the project has one"),
+		"number": map[string]any{"type": "integer", "description": "The pull request / merge request number"},
+		"action": map[string]any{"type": "string", "enum": []string{"ready", "merge"},
+			"description": "ready: take it out of draft (ready for review); merge: merge it (taking it out of draft first if it is one)"},
+	}, "number", "action")
+	s["description"] = "Only with kind confirm, to ask the user to let you act on one pull request you may not touch on your own: " +
+		"their Yes then permits exactly this action on exactly this request, once, in this turn (nothing else — no other request, no push). " +
+		"Say the same thing in the question itself."
+	return s
+}
 
 // parseAsk reads ask_user's arguments into the question and how it's answered.
 func parseAsk(raw json.RawMessage) (string, Ask, error) {
 	var in struct {
-		Question   string      `json:"question"`
-		Kind       string      `json:"kind"`
-		Options    []AskOption `json:"options"`
-		AllowOther *bool       `json:"allow_other"`
+		Question   string         `json:"question"`
+		Kind       string         `json:"kind"`
+		Options    []AskOption    `json:"options"`
+		AllowOther *bool          `json:"allow_other"`
+		PR         *store.AskedPR `json:"pull_request"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return "", Ask{}, fmt.Errorf("bad arguments: %v", err)
@@ -64,6 +85,21 @@ func parseAsk(raw json.RawMessage) (string, Ask, error) {
 		if len(in.Options) > 0 {
 			a.Kind = "choice"
 		}
+		if in.PR != nil {
+			a.Kind = "confirm"
+		}
+	}
+	if in.PR != nil {
+		if a.Kind != "confirm" {
+			return "", Ask{}, fmt.Errorf("pull_request goes with kind confirm: the user's Yes is what permits the action")
+		}
+		if in.PR.Number <= 0 {
+			return "", Ask{}, fmt.Errorf("pull_request needs the request's number")
+		}
+		if in.PR.Action != "ready" && in.PR.Action != "merge" {
+			return "", Ask{}, fmt.Errorf("pull_request action is ready or merge")
+		}
+		a.PR = &store.AskedPR{Repo: strings.TrimSpace(in.PR.Repo), Number: in.PR.Number, Action: in.PR.Action}
 	}
 	switch a.Kind {
 	case "text":
