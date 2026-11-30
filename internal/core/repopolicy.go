@@ -417,10 +417,10 @@ func (e *Engine) checkRepo(ctx context.Context, r store.Repo, how repoCheck) (*r
 	}
 	a := &repoAccess{url: r.URL, scheme: t.scheme, host: t.host, port: t.port}
 	if hostListed(t.host, pol.PrivateHosts) {
-		if reason := notTheServer(ctx, t.host, how != checkStatic); reason != "" {
+		if reason := notTheServer(ctx, t.host, how != checkStatic, how == checkStrict); reason != "" {
 			return fail(true, reason)
 		}
-		return a, nil // the user's own server: any address but this server's mesh listeners
+		return a, nil // the user's own server: any address but this computer's
 	}
 	if reason := hostNotPublic(t.host); reason != "" {
 		return fail(true, reason)

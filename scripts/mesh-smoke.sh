@@ -20,11 +20,16 @@ if [ "${1:-}" != --inside ]; then
   for l in "peer 10.8.0.2 -> mesh IP: 200" "outside wg0's prefix, via the tunnel): 000" "[fd00:8::1] (IPv6): 200" "(outside, IPv6): 000" \
            "(weak host model): 000" "container on docker0 -> mesh IP: 000" "(rebinding): 421" "box.tail1.ts.net: 421" \
            "X-Forwarded-Host mesh IP: 421" "Origin: null: 403" "Origin: https://evil.example: 403" "SB_PLAIN_OK=1 sh -s --" \
-           "mesh up, agent dial: reached http://10.8.0.1:17790 (plain http through wgp)" "mesh up, installer: wgp" "mesh up, install command fetch: fetched" \
+           "mesh up, agent dial: reached http://10.8.0.1:17790 (plain http through wgp)" "mesh up, installer: fetched" "mesh up, install command fetch: fetched" \
+           "upper-case scheme, installer: The server must be https" \
            "mesh down, LAN on the same range, agent dial: the route to 10.8.0.1 goes through u1, not a mesh" \
-           "mesh down, LAN on the same range, installer: refused" "mesh down, LAN on the same range, install command fetch: refused" \
            "mesh back up, agent dial: reached"; do
     expect "$l"
+  done
+  for c in "LAN on the same range" "full-tunnel VPN (def1 routes)" "VPN with a default route in its table" "VPN routing a public prefix" "VPN with a public address"; do
+    expect "mesh down, $c, installer: The route to 10.8.0.1 doesn't go through a mesh interface"
+    expect "mesh down, $c, install command fetch: refused"
+    grep -F "mesh down, $c, agent dial:" "$S/out" | grep -qF "not a mesh this computer can trust" || { echo "FAILED: agent dial, $c"; fails=$((fails + 1)); }
   done
   if [ -n "${FULL:-}" ]; then
     for l in "after a default route via wg0: 000" "route removed: 200" "wg0 re-created (new index): 200"; do expect "$l"; done
@@ -102,24 +107,44 @@ echo "peer POST, no Origin (an app): $(code inpeer curl -X POST -d '{"name":"p2"
 INSTALL="$(inpeer curl -s -X POST -d '{"name":"m1"}' http://10.8.0.1:$PORT/api/v1/machines | python3 -c 'import json,sys; print(json.load(sys.stdin)["install"])')"
 echo "install command: $INSTALL"
 # A machine (the peer namespace, with its own sysfs) reaching the server over plain http: the
-# agent's dial, the installer's and the install command's checks; then the mesh goes down and
-# the LAN (the underlay) routes the same range: all refuse.
-sed -n '/^mesh_dev() {/,/^}/p' "$ROOT/internal/api/assets/install-machine.sh" > "$S/mesh_dev.sh"
+# agent's dial, the installer (up to its first download) and the install command, all with a
+# dead http_proxy set (it must not be used). Then the mesh goes down while the LAN, or a
+# full-tunnel VPN (OpenVPN-style def1 routes, a default route, a route to public space, a
+# public address) carries the same range: every one refuses.
+sed -n '1,/^fetch()/p' "$ROOT/internal/api/assets/install-machine.sh" > "$S/inst_head.sh"
+echo 'fetch -fsS "$SERVER/api/v1/health" >/dev/null && echo fetched || echo refused' >> "$S/inst_head.sh"
 printf '%s\n' "$INSTALL" | sed 's/ | SB_PLAIN_OK=1 sh -s -- .*/ >\/dev\/null \&\& echo fetched || echo refused/' > "$S/fetch.sh"
-asmachine() { nsenter -t $PEER -n unshare -m --propagation private sh -c 'mount -t sysfs sysfs /sys && "$@"' sh "$@"; }
+asmachine() { nsenter -t $PEER -n unshare -m --propagation private sh -c 'mount -t sysfs sysfs /sys && "$@"' sh env http_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 "$@"; }
 machine_checks() {
-  echo "$1, agent dial: $(asmachine env SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
-  echo "$1, installer: $(asmachine sh -c ". '$S/mesh_dev.sh'; mesh_dev 10.8.0.1 || echo refused" 2>&1)"
+  echo "$1, agent dial: $(asmachine SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
+  echo "$1, installer: $(asmachine SB_PLAIN_OK=1 SB_TOKEN=sbm_x sh "$S/inst_head.sh" http://10.8.0.1:$PORT 2>&1 | tail -1)"
   echo "$1, install command fetch: $(asmachine sh "$S/fetch.sh" 2>/dev/null | tail -1)"
 }
 machine_checks "mesh up"
+echo "upper-case scheme, installer: $(asmachine SB_PLAIN_OK=1 SB_TOKEN=sbm_x sh "$S/inst_head.sh" HTTP://10.8.0.1:$PORT 2>&1 | tail -1)"
 inpeer ip link set wgp down
 inpeer ip route add 10.8.0.0/24 via 198.18.0.1 dev u1
 machine_checks "mesh down, LAN on the same range"
 inpeer ip route del 10.8.0.0/24 via 198.18.0.1 dev u1
+# a VPN device (WireGuard, no peers) that carries the mesh's range and something public
+inpeer ip link add vpn0 type wireguard
+inpeer ip addr add 10.8.0.5/24 dev vpn0
+inpeer ip link set vpn0 up
+inpeer ip route add 0.0.0.0/1 dev vpn0; inpeer ip route add 128.0.0.0/1 dev vpn0
+machine_checks "mesh down, full-tunnel VPN (def1 routes)"
+inpeer ip route del 0.0.0.0/1 dev vpn0; inpeer ip route del 128.0.0.0/1 dev vpn0
+inpeer ip route add default dev vpn0 table 51821
+machine_checks "mesh down, VPN with a default route in its table"
+inpeer ip route del default dev vpn0 table 51821
+inpeer ip route add 8.8.8.0/24 dev vpn0
+machine_checks "mesh down, VPN routing a public prefix"
+inpeer ip route del 8.8.8.0/24 dev vpn0
+inpeer ip addr add 203.0.113.9/24 dev vpn0
+machine_checks "mesh down, VPN with a public address"
+inpeer ip link del vpn0
 inpeer ip link set wgp up
 inpeer ip -6 addr add fd00:8::2/64 dev wgp nodad 2>/dev/null
-echo "mesh back up, agent dial: $(asmachine env SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
+echo "mesh back up, agent dial: $(asmachine SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
 echo "whoami network: $(inpeer curl -s http://10.8.0.1:$PORT/api/v1/whoami | sed -n 's/.*"network":\({.*}\),"restartable.*/\1/p')"
 grep "refused a connection" "$DATA/log" | cut -c21-
 if [ "${QUICK:-}" = "" ]; then

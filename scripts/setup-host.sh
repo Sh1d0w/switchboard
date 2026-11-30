@@ -111,19 +111,11 @@ pkg_install() { # git, curl…
 # the commit count in a version (0.1.0.r142.g1e276b0 → 142), 0 without one
 build_number() { n="$(printf '%s' "$1" | tr '.' '\n' | sed -n 's/^r\([0-9][0-9]*\)$/\1/p' | head -1)"; echo "${n:-0}"; }
 
-# the interface the route to an address goes out of, when it's a mesh one: WireGuard or
-# tun/tap, not hardware, a bridge or a bridge port, without the default route (the same check
-# as the machine installer's; the agent checks fully before every connection)
-mesh_dev() {
-  command -v ip >/dev/null 2>&1 || return 1
-  dev="$(ip route get "$1" 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
-  d="/sys/class/net/$dev"
-  [ -n "$dev" ] && [ -d "$d" ] || return 1
-  if [ -e "$d/device" ] || [ -e "$d/bridge" ] || [ -e "$d/brport" ]; then return 1; fi
-  [ -e "$d/tun_flags" ] || grep -qx 'DEVTYPE=wireguard' "$d/uevent" 2>/dev/null || return 1
-  if ip route show table all dev "$dev" 2>/dev/null | grep -qE '^(default|0\.0\.0\.0/0|::/0) '; then return 1; fi
-  printf '%s\n' "$dev"
-}
+# sbmesh <ip>: the interface the route to ip goes out of, when it passes the server's own
+# interface check (internal/listen/check.go): WireGuard or tun/tap, not hardware, a bridge or a
+# bridge port, no address and no route (any table) outside the private, CGNAT and unique-local
+# ranges, no nexthop-object routes. (The same line as the machine installer's.)
+sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); s=/sys/class/net/$d; r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -n "$d" ] && [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -q nhid && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -E " dev $d( |\$)" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) ' | grep -qvE "^($r)( |\$)" && ! ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p' | grep -qvE "^($a)\$" && echo "$d"; }
 
 # ---- this computer ----
 step os run "Checking the system"
@@ -190,7 +182,15 @@ elif [ "$NET" = mesh ]; then
   TAP=""
   case "$NETARG" in zt*)
     command -v zerotier-cli >/dev/null || fail tailscale "zerotier-cli isn't installed, so $NETARG can't be checked."
-    ZT="$(as_root zerotier-cli listnetworks 2>/dev/null | awk -v d="$NETARG" '$8 == d { print $7 }')"
+    # (its JSON, by device: the text listing's columns can be shifted by a network's name)
+    ZJ="$(as_root zerotier-cli -j listnetworks 2>/dev/null)" || ZJ=""
+    if command -v jq >/dev/null; then
+      ZT="$(printf '%s' "$ZJ" | jq -r --arg d "$NETARG" '[.[] | select(.portDeviceName == $d) | .type] | if length == 1 then .[0] else "unknown" end' 2>/dev/null)"
+    elif command -v python3 >/dev/null; then
+      ZT="$(printf '%s' "$ZJ" | python3 -I -c 'import json,sys; n=[x.get("type") for x in json.load(sys.stdin) if x.get("portDeviceName")==sys.argv[1]]; print(n[0] if len(n)==1 else "unknown")' "$NETARG" 2>/dev/null)"
+    else
+      fail tailscale "Can't read ZeroTier's network list without jq or python3: install one, then try again."
+    fi
     [ "$ZT" = PRIVATE ] || fail tailscale "$NETARG isn't on a private ZeroTier network (it's ${ZT:-unknown}): anyone could join a public one and use the server."
     TAP="-allow-tap" ;;
   esac
@@ -309,7 +309,7 @@ if [ "$MODE" = machine ]; then
   # or a shell
   case "$SERVER" in *"
 "*) fail agent "That isn't a server address." ;; esac
-  printf '%s' "$SERVER" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\]|(10|100|172|192)\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]{1,5})?$' ||
+  printf '%s' "$SERVER" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\]|(10|172\.(1[6-9]|2[0-9]|3[01])|192\.168|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?)(:[0-9]{1,5})?$' ||
     fail agent "That isn't a server address this computer may use: $SERVER (https, or http to the server's mesh address)."
   # plain http to a mesh address: only out of a mesh interface, curl bound to it
   VIA=""
@@ -317,10 +317,10 @@ if [ "$MODE" = machine ]; then
     http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
     *)
       IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
-      DEV="$(mesh_dev "$IP")" || fail agent "The route to $IP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)."
-      VIA="if!$DEV" ;;
+      DEV="$(sbmesh "$IP")" || fail agent "The route to $IP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)."
+      VIA="$DEV" ;;
   esac
-  if [ -n "$VIA" ]; then curl -fsSL --interface "$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
+  if [ -n "$VIA" ]; then curl -fsSL --noproxy '*' --interface 'if!'"$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
   else curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
   # the token goes in the environment, never on a command line; plain http to the server's
   # mesh address only when the server said so (SB_PLAIN_OK)
