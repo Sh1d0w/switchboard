@@ -28,7 +28,11 @@ run more chats at once, or to give some projects bigger hardware.
     first. It then reaches the server at its mesh address over plain http (the mesh encrypts
     it): the install command carries `SB_PLAIN_OK=1`, which allows http to that **IP
     address** only, and only because the server's main address is one of its mesh
-    listeners. A name is never allowed over plain http.
+    listeners. A name is never allowed over plain http. The command, the installer and the
+    agent (before every connection) check that the route to that address goes out of a mesh
+    interface (WireGuard or tun/tap, no default route) and bind to it: while the mesh is down,
+    or if the machine's LAN uses the same range, nothing is sent. Check it by hand with
+    `SB_SERVER=http://10.8.0.1:7777 SB_PLAIN_OK=1 switchboardd machine check`.
   - **Local only / SSH tunnel:** the server can't be reached from other computers, and
     Settings → Machines says so. A machine can still join over its own tunnel: run
     `ssh -N -L 7777:127.0.0.1:7777 you@server` on it (kept up by a service) and use
@@ -59,8 +63,11 @@ sbctl machine add big-box --label gpu --capacity 8
 # prints the token (shown once) and:
 curl -fsSL https://<server>.<tailnet>.ts.net/machine/install.sh | sh -s -- https://<server>.<tailnet>.ts.net
 # on a mesh listener:
-curl -fsSL http://10.8.0.1:7777/machine/install.sh | SB_PLAIN_OK=1 sh -s -- http://10.8.0.1:7777
+d=$(ip route get 10.8.0.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); { [ -e /sys/class/net/$d/tun_flags ] || grep -qx DEVTYPE=wireguard /sys/class/net/$d/uevent 2>/dev/null || { echo "The route to 10.8.0.1 isn't through a mesh interface: is the mesh up on this computer?" >&2; false; }; } && curl -fsSL --interface "if!$d" http://10.8.0.1:7777/machine/install.sh | SB_PLAIN_OK=1 sh -s -- http://10.8.0.1:7777
 ```
+
+(The beginning checks the route to the server goes out of a mesh interface and binds the
+download to it.)
 
 The installer asks for the token, downloads this control plane's own binary, and runs
 `switchboardd machine` as a user service.

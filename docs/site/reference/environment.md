@@ -20,6 +20,7 @@ switchboardd -addr 127.0.0.1:7777 -public-url https://box.your-tailnet.ts.net
 | `-addr` | `127.0.0.1:7777` | Address to listen on. Must be loopback (`127.0.0.1`, `localhost` or `::1`): the server refuses to start on any other address (`0.0.0.0`, `::`, a LAN address). Other devices come through `tailscale serve`, a mesh listener (`-listen-iface`) or an SSH tunnel. |
 | `-public-url` | `http://` plus `-addr` | A base URL other devices and machines use, such as `https://box.your-tailnet.ts.net` or `http://10.8.0.1:7777`. Must be `http` or `https` with no path, user, query or fragment. **Repeatable**: the first is the main one (the install command for new machines, the GitHub App, `whoami`); every one's host is accepted in `Host` and as an `Origin`. |
 | `-listen-iface` | none | `<interface>[:port]`: also listen on a mesh interface's own addresses (WireGuard, NetBird `wt0`, ZeroTier `zt…`, Nebula, `tailscale0` under Headscale), on `-addr`'s port unless given. Repeatable. Linux only. Refused unless it's a WireGuard or tun/tap device with no public address and no route to the internet (in any routing table), never loopback, a bridge, a container network or hardware; checked again every 30 seconds. Connections are taken only on that device and only from its own networks. See [Choose the server's network](../how-to/networks.md). |
+| `-allow-tap` | off | With `-listen-iface`: accept a tap device (ZeroTier's interfaces are taps; so is a VM's). Only for a private ZeroTier network of your own devices; the setup passes it only when `zerotier-cli listnetworks` shows the network as `PRIVATE`. |
 | `-allow-cidr` | none | With `-listen-iface`: also accept connections from this network (repeatable), for an interface with a `/32` address (`-allow-cidr 10.8.0.0/24`; Headscale: `100.64.0.0/10` and `fd7a:115c:a1e0::/48`). Only private, CGNAT or unique-local ranges, never overlapping a non-mesh interface's network. |
 | `-network` | empty | A label for the kind of network, shown in Settings → Server (`local`, `tailscale`, `headscale`, `wireguard`, `netbird`, `zerotier`, `nebula`…). Without it, the kind is inferred: a `*.ts.net` public URL is Tailscale, none is Local, a mesh listener is Mesh, anything else Reverse proxy. |
 | `-data` | `$XDG_DATA_HOME/switchboard`, else `~/.local/share/switchboard` | The [data directory](./data-directory.md): database, vault key, memory, workspaces, blobs. |
@@ -46,6 +47,7 @@ The server answers only requests addressed to it by name or address. With today'
 |---|---|
 | `switchboardd version` | Prints the build's version and exits. `-version` and `--version` work too. |
 | `switchboardd machine` | Runs this computer as a machine in a control plane's pool. |
+| `switchboardd machine check` | With `SB_SERVER` (and `SB_PLAIN_OK`): reaches the control plane's `/api/v1/health` exactly as the agent would (the plain-http route check and interface binding included) and says through which interface. |
 | `switchboardd check-network <flags>` | Checks the network flags (`-addr`, `-public-url`, `-listen-iface`, `-allow-cidr`, `-network`) as a start would, without starting anything, and prints `url=` and `sources=` for each mesh listener. The setup script uses it to check an interface before installing. |
 
 `switchboardd machine` takes two flags and two environment variables:
@@ -56,7 +58,7 @@ The server answers only requests addressed to it by name or address. With today'
 | `-run` | `$XDG_RUNTIME_DIR/sbm`, else `/tmp/sbm-<uid>` | Sockets and secrets (tmpfs, short path). |
 | `SB_SERVER` | none | The control plane's address. |
 | `SB_TOKEN` | none | This machine's token (`sbm_…`), shown once when you add the machine. |
-| `SB_PLAIN_OK` | unset | `1`: also accept `SB_SERVER` over plain `http` to a private or unique-local **IP address** (a mesh listener; never a name). The server's install command sets it only when its main address is one of its mesh listeners. Without it: `https`, or `http` to loopback or a Tailscale/Headscale address. |
+| `SB_PLAIN_OK` | unset | `1`: also accept `SB_SERVER` over plain `http` to a private or unique-local **IP address** (a mesh listener; never a name). The server's install command sets it only when its main address is one of its mesh listeners. Without it: `https`, or `http` to loopback or a Tailscale/Headscale address. Plain http to anything but loopback is sent only while the route to the server goes out of a mesh interface that passes the listener's checks (WireGuard or tun/tap, no public address, no route to the internet), checked before every connection, with the socket bound to that interface. |
 
 The installer writes both variables to a private env file, so the token never appears on a command line. When the machine is removed from the pool, the agent exits with code `3`, and the service doesn't restart on that code.
 
@@ -279,7 +281,8 @@ curl -fsSL https://box.your-tailnet.ts.net/machine/install.sh | sh -s -- https:/
 
 The installer:
 
-- accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
+- refuses an address with a newline or a leading `-`, then accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
+- for plain `http` to anything but loopback, checks that `ip route get <address>` leaves through a mesh interface (WireGuard or tun/tap, not hardware or a bridge, no default route) and downloads with `curl --interface "if!<it>"`; otherwise it stops before sending the token,
 - reads the token from `SB_TOKEN`, or asks for it,
 - downloads `switchboardd` into `~/.local/bin`,
 - writes `SB_SERVER` and `SB_TOKEN` (and `SB_PLAIN_OK=1` when it was used) to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),

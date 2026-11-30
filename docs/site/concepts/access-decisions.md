@@ -67,6 +67,7 @@ Each entry is an explicit owner decision. Accounts work should revisit every one
 | 2026-11-30 | **Networks beyond Tailscale, still keyless.** The server can be reached over Headscale or a mesh interface listener (WireGuard, NetBird, ZeroTier, Nebula) as well as `tailscale serve`, or over an SSH tunnel or a reverse proxy bound to the mesh. No device keys or tokens were added: **a mesh listener is open to every device on that mesh**, like a tailnet. The listener refuses any interface that isn't a WireGuard or tun/tap device, has a public address, routes the internet (any table) or is a bridge or container network; it is bound to the device and takes connections from the interface's own networks (and `-allow-cidr`) only. A plain LAN without a VPN, any internet- or LAN-facing proxy, mDNS and automatic failover between meshes are **not supported**. | "Not tied to Tailscale"; "security is the top priority: no external actor can ever reach the server or the mesh". |
 | 2026-11-30 | **The network is changed only from the server's shell** (the setup script, the service's flags), never through the API. `whoami` shows it read-only. | A caller who could change it could open the server to anyone. Proposed: keep it so even with accounts. |
 | 2026-11-30 | **Machines join a mesh listener over plain http** (the mesh encrypts it) when the install command says so (`SB_PLAIN_OK=1`, added only when the server's main address is a mesh listener's IP; a name is never allowed in the clear). | Meshes without serve certificates need it; WireGuard-family meshes encrypt every packet. |
+| 2026-11-30 | **Plain http to a mesh address goes only out of a mesh interface** (app, machine agent, machine installer and its install command): the route must leave through a WireGuard or tun/tap device without a default route, the socket is bound to it, and the app dials the address it checked. Without that, a LAN using the mesh's range (or the mesh being down) would receive the machine token, chats' secrets, or serve the agent's binary. A private git host may be on the mesh, but never the server's own mesh address. | Security review of the network modes. |
 | 2026-11-30 | **Apps may connect over plain http to a name** when every address it resolves to is loopback, private, CGNAT or unique-local, after a one-time warning; dotted names default to https, and plain http never goes to a public address. | Mesh DNS names (MagicDNS, ZeroTier, NetBird) without certificates; the name's owner decides where it points. |
 | 2026-11-28 | **Closed: the approval card shows the staged commit's diff.** It was a gap: you approved "commit X" by its id while the Changes panel showed the mirror as it is now, which an agent could move or rewrite after asking. Now the card's **Show changes** reads the staged commit's own diff on the host, from the stage repository a verified bundle filled, and the Changes panel only shows objects a fetch re-hashed. | What you read is what approving publishes. |
 | 2026-11-30 | **Android dictation uses the microphone (`RECORD_AUDIO`)**, asked on the first tap of the composer's mic and used only while dictating; it stops when the user is done, cancels, switches chat or leaves the app. Audio goes to the device's speech recogniser, never to the Switchboard server; when on-device recognition has no installed language, the system's default recogniser is used, which may send audio to its provider (e.g. Google). | The owner asked for dictation. A possible later setting: "On-device only". |
@@ -170,7 +171,19 @@ When accounts exist, every event and memory commit authored "user" should record
 Not about callers of the API, but recorded here for the same reason: each is a known gap a
 prompt-injected agent could use, accepted for now, with what would close it.
 
-None right now. Closed gaps move to the decision log.
+- **Containers on Docker's bridge can reach other mesh devices** (2026-11-30). SearXNG and
+  image builds (the bootstrap script runs as root in one, after your approval) are masqueraded
+  by Docker and can connect to devices on the tailnet or mesh as the server, though not to
+  the server's own mesh listener (bound to the device) and not through agents' tools. Same as
+  on a tailnet before the network modes. Closes with a `DOCKER-USER` drop for the mesh's
+  networks, which the setup could add (it needs root and must survive Docker restarts).
+- **A shared network passes the mesh checks** (2026-11-30). A split-tunnel company or
+  commercial VPN with a private subnet, a public ZeroTier network or a VM's tap all look like a
+  mesh; whoever is on it reaches the server. Mitigated: taps need `-allow-tap`, ZeroTier must
+  be `PRIVATE`, the setup names the accepted networks as "must all be your own devices".
+  Closes only with accounts.
+
+Closed gaps move to the decision log.
 
 ## When adding accounts: checklist
 

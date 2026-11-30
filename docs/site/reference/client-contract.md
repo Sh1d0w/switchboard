@@ -49,18 +49,39 @@ like encrypt it). A mobile client must apply the same rules.
    Anything else: "Use https for &lt;host&gt;: plain http goes only to this computer or a mesh
    (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses."
    A name that doesn't resolve: "Couldn't find &lt;host&gt;: &lt;error&gt;".
-5. `GET <url>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
-6. On success the URL is saved and the app restarts on it. An address the setup itself
-   reported is used without the plain-http question.
-7. **At every start**, a saved `http://` name is resolved and checked again (rule 4) before
-   anything is sent to it; while it fails, the client shows the error as its connection
-   error and tries again 1.5 s later. (The check and the connection resolve separately, so a
-   name that changes in between isn't caught; the mesh's own DNS is trusted for that.)
+5. **Resolve once, dial the checked address.** For an `http` name, pick one of the checked
+   addresses (IPv4 first) and send every request of that connection to it (`http://<ip>:<port>`),
+   with the typed name and port in the `Host` header. Never let the HTTP stack resolve the name
+   again: a second lookup (TTL 0, or a LAN DNS spoofer) could lead to a public or LAN address.
+6. **The route must be a mesh.** Plain `http` to any address but loopback (a typed mesh IP, or
+   the checked address of a name) is sent only while the device's route to that address goes
+   through a mesh (VPN) interface. Check it **before every request** (cache the answer for about
+   a second). Desktop (Linux): the kernel's route to the address (netlink `RTM_GETROUTE`, as
+   `ip route get`) must leave through a WireGuard or tun/tap device (`/sys/class/net/<if>`:
+   `DEVTYPE=wireguard` or `tun_flags`; not `device`, `bridge` or `brport`) that has no public
+   address and no unicast route, in any routing table, to anything outside the private, CGNAT
+   and unique-local ranges (no default route: a full-tunnel VPN would carry the traffic to its
+   provider; a route whose interface can't be told refuses). **Android:** the address must be
+   covered by a route (`LinkProperties.getRoutes()`, not a default route) of a network whose
+   `NetworkCapabilities` has `TRANSPORT_VPN`, and the request must be bound to that network
+   (`Network.openConnection`, or OkHttp's `socketFactory(network.socketFactory)`); without such a
+   VPN network, refuse. When the check fails: "Not sending anything to &lt;host&gt; over plain
+   http: &lt;why&gt;. Is the mesh up on this computer?"; treat it as disconnected, stop the stream,
+   and check the address again (resolve, route) before the next reconnect. This is what stops a
+   LAN that uses the same range from receiving the requests while the mesh is down.
+7. `GET <dial>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
+8. On success the typed URL (not the IP) is saved and the app restarts on it. An address the
+   setup itself reported is used without the plain-http question (rules 4 to 6 still apply).
+9. **At every start and every reconnect**, a saved `http://` name is resolved and checked again
+   (rules 4 to 6), and a saved mesh IP's route checked, before anything is sent; while it
+   fails, the client shows the error as its connection error and tries again 1.5 s later.
+   Image and file requests for the server's blobs go to the same checked address, under the
+   same route check.
 
-The same check guards the restore flow's calls to a server not chosen yet (`requestAt`): they
+The same checks guard the restore flow's calls to a server not chosen yet (`requestAt`): they
 carry storage credentials and the backup key.
 
-<!-- source: clients/desktop/src/serveraddress.h (normalize, check, meshIp, allMesh); clients/desktop/src/backend.cpp (checkPlain, connectTo, probeAndSave, requestAt, refresh) -->
+<!-- source: clients/desktop/src/serveraddress.h (normalize, check, meshIp, allMesh); clients/desktop/src/meshroute.h (viaMesh, meshDevice, routeOif); clients/desktop/src/backend.cpp (checkPlain, serverOk, serverRequest, connectTo, probeAndSave, requestAt, refresh, setConnected); clients/desktop/src/netguard.h -->
 
 Where the choice is stored: the desktop keeps it in files, not in its settings store. `$XDG_CONFIG_HOME/switchboard/server` (default `~/.config/switchboard/server`) holds the URL; an empty file named `local` in the same folder means "this computer" (`http://127.0.0.1:7777`). A legacy `server-token` file is deleted whenever the choice changes. The environment variable `SB_ADDR` overrides both (development). **Settings → Server → Change server** (asks once more) deletes all three files and restarts into the first-run screen. A mobile client keeps the same single value in its own preferences.
 
