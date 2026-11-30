@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"switchboard/internal/store"
 )
@@ -74,7 +76,11 @@ func (e *Engine) planMentions(t *store.Thread, text string, ms []Mention) (*ment
 	}
 	tokenOf := map[string]string{} // token → model id
 	for _, m := range ms {
-		c, ok := byID[strings.TrimSpace(m.ModelID)]
+		id := strings.TrimSpace(m.ModelID)
+		if !modelIDRe.MatchString(id) { // (ids reach the agent's instructions)
+			return nil, fmt.Errorf("%q isn't a model id", m.ModelID)
+		}
+		c, ok := byID[id]
 		if !ok {
 			return nil, fmt.Errorf("the mentioned model %q is no longer available; pick another", m.ModelID)
 		}
@@ -83,13 +89,17 @@ func (e *Engine) planMentions(t *store.Thread, text string, ms []Mention) (*ment
 		}
 		tok := m.Text
 		if tok == "" { // the server writes it: the label, and the account when another has that label
-			tok = "@" + c.label()
+			suffix := ""
 			if len(labels[strings.ToLower(c.label())]) > 1 {
-				tok += " · " + c.provider
+				suffix = " · " + c.provider
 			}
-			if !strings.Contains(plan.text, tok) {
-				plan.text = strings.TrimRight(plan.text, " ") + " " + tok
-				plan.text = strings.TrimLeft(plan.text, " ")
+			label := []rune(c.label()) // (cut to fit a token's length)
+			if room := maxMentionText - 1 - len([]rune(suffix)); len(label) > room {
+				label = []rune(strings.TrimSpace(string(label[:room])))
+			}
+			tok = "@" + string(label) + suffix
+			if !hasToken(plan.text, tok) {
+				plan.text = strings.TrimLeft(strings.TrimRight(plan.text, " ")+" "+tok, " ")
 			}
 		}
 		if !strings.HasPrefix(tok, "@") || len([]rune(tok)) > maxMentionText || len([]rune(tok)) < 2 {
@@ -101,7 +111,7 @@ func (e *Engine) planMentions(t *store.Thread, text string, ms []Mention) (*ment
 			}
 			continue
 		}
-		if !strings.Contains(plan.text, tok) { // edited away in the composer: not a mention any more
+		if !hasToken(plan.text, tok) { // edited away in the composer: not a mention any more
 			continue
 		}
 		tokenOf[tok] = c.ID
@@ -118,43 +128,106 @@ func (e *Engine) planMentions(t *store.Thread, text string, ms []Mention) (*ment
 	return plan, nil
 }
 
-// rewriteMentions replaces each mention's token with what it names, for the agent: the
-// model, its account and id in the coordinator; the switch in any other chat. Longer tokens
-// go first ("@Opus 5.5" before "@Opus 5").
-func rewriteMentions(text string, snaps []MentionSnap, coordinator bool) string {
+// How a mention reads to the agent.
+type mentionForm int
+
+const (
+	mentionCoordinator mentionForm = iota // the model, its account and id: start work on it
+	mentionSwitched                       // this chat moved to it
+	mentionNamed                          // the model and its account (the chat was on it already; a handoff brief)
+)
+
+// rewriteMentions replaces each mention's token with what it names, for the agent. A token
+// counts only where it ends as a word (tokenEnds), and longer tokens go first.
+func rewriteMentions(text string, snaps []MentionSnap, form mentionForm) string {
 	if len(snaps) == 0 {
 		return text
 	}
 	sorted := append([]MentionSnap(nil), snaps...)
 	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].Text) > len(sorted[j].Text) })
-	var pairs []string
-	for _, s := range sorted {
-		with := fmt.Sprintf("[switched to model %q on account %q]", s.Label, s.Provider)
-		if coordinator {
-			with = fmt.Sprintf("[model %q on account %q, id %s]", s.Label, s.Provider, s.ModelID)
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		matched := false
+		if text[i] == '@' {
+			for _, s := range sorted {
+				if strings.HasPrefix(text[i:], s.Text) && tokenEnds(text, i+len(s.Text)) {
+					switch form {
+					case mentionCoordinator:
+						fmt.Fprintf(&b, "[model %q on account %q, id %q]", s.Label, s.Provider, s.ModelID)
+					case mentionSwitched:
+						fmt.Fprintf(&b, "[switched to model %q on account %q]", s.Label, s.Provider)
+					default:
+						fmt.Fprintf(&b, "[model %q on account %q]", s.Label, s.Provider)
+					}
+					i += len(s.Text)
+					matched = true
+					break
+				}
+			}
 		}
-		pairs = append(pairs, s.Text, with)
+		if !matched {
+			b.WriteByte(text[i])
+			i++
+		}
 	}
-	return strings.NewReplacer(pairs...).Replace(text)
+	return b.String()
+}
+
+// tokenEnds: a token that ends at text[end] ends there as a word: what follows isn't a
+// letter, digit or _, nor . - / : joined to one ("@Opus 5" isn't in "@Opus 5.5").
+func tokenEnds(text string, end int) bool {
+	r, n := utf8.DecodeRuneInString(text[end:])
+	if n == 0 {
+		return true
+	}
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
+	if word(r) {
+		return false
+	}
+	if strings.ContainsRune(".-/:", r) {
+		if r2, n2 := utf8.DecodeRuneInString(text[end+n:]); n2 > 0 && word(r2) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasToken: tok is in text, ending as a word.
+func hasToken(text, tok string) bool {
+	for from := 0; ; {
+		i := strings.Index(text[from:], tok)
+		if i < 0 {
+			return false
+		}
+		if tokenEnds(text, from+i+len(tok)) {
+			return true
+		}
+		from += i + 1
+	}
 }
 
 // mentionedText is a user_message event's text as its agent got it (mentions rewritten),
-// for a handoff brief.
+// for a handoff brief: in a chat other than the coordinator, the models it names.
 func mentionedText(payload json.RawMessage, coordinator bool) string {
 	var p struct {
 		Text     string        `json:"text"`
 		Mentions []MentionSnap `json:"mentions"`
 	}
 	_ = json.Unmarshal(payload, &p)
-	return rewriteMentions(p.Text, p.Mentions, coordinator)
+	form := mentionNamed
+	if coordinator {
+		form = mentionCoordinator
+	}
+	return rewriteMentions(p.Text, p.Mentions, form)
 }
 
-// CheckMentions validates a new chat's first message's mentions before the chat is made,
-// and answers the model a chat other than the coordinator starts on ("" its own).
-func (e *Engine) CheckMentions(t *store.Thread, text string, ms []Mention) (string, error) {
+// CheckMentions validates a new chat's first message's mentions before the chat is made. It
+// answers the model a chat other than the coordinator starts on ("" its own) and the
+// message's text (with tokens the server wrote: "" when there's nothing to send).
+func (e *Engine) CheckMentions(t *store.Thread, text string, ms []Mention) (switchTo, message string, err error) {
 	plan, err := e.planMentions(t, text, ms)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return plan.switchTo, nil
+	return plan.switchTo, plan.text, nil
 }

@@ -1,7 +1,9 @@
 package core
 
 import (
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -79,7 +81,7 @@ func TestMentionInTheCoordinator(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := userMail(t, e, orch.ID)
-	want := `review it with [model "Claude Opus 5.5" on account "Personal", id ` + personal.ID + `/claude-opus-5-5], then fix with [model "Claude Sonnet 5.5" on account "Work", id ` + work.ID + `/claude-sonnet-5-5]` +
+	want := `review it with [model "Claude Opus 5.5" on account "Personal", id "` + personal.ID + `/claude-opus-5-5"], then fix with [model "Claude Sonnet 5.5" on account "Work", id "` + work.ID + `/claude-sonnet-5-5"]` +
 		"\n\n" + mentionHint
 	if body != want {
 		t.Errorf("mail body:\n%s\nwant:\n%s", body, want)
@@ -134,12 +136,15 @@ func TestMentionSwitchesAPlainChat(t *testing.T) {
 		t.Errorf("mail (handoff brief, then the message): %+v", ms)
 	}
 	// the next handoff brief shows the message the way the agent read it
-	if b := e.handoffBrief(chat.ID); !strings.Contains(b, `USER: [switched to model "Claude Opus 5.5" on account "Personal"] take over`) {
+	if b := e.handoffBrief(chat.ID); !strings.Contains(b, `USER: [model "Claude Opus 5.5" on account "Personal"] take over`) {
 		t.Errorf("handoff brief:\n%s", b)
 	}
-	// the same model again: nothing to switch
+	// the same model again: nothing to switch, and the agent isn't told it switched
 	if err := e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal again", store.Grant{}, nil, []Mention{{ModelID: opus, Text: "@Claude Opus 5.5 · Personal"}}); err != nil {
 		t.Fatal(err)
+	}
+	if body := userMail(t, e, chat.ID); body != `[model "Claude Opus 5.5" on account "Personal"] again` {
+		t.Errorf("already on it: %s", body)
 	}
 }
 
@@ -184,6 +189,7 @@ func TestMentionValidation(t *testing.T) {
 		"too long":    {"@" + strings.Repeat("x", 120), []Mention{{ModelID: opus, Text: "@" + strings.Repeat("x", 120)}}, "at most 120"},
 		"gone":        {"@Old", []Mention{{ModelID: work.ID + "/claude-opus-4", Text: "@Old"}}, "is no longer available"},
 		"no account":  {"@x", []Mention{{ModelID: "pv_gone/claude-opus-5-5", Text: "@x"}}, "is no longer available"},
+		"not an id":   {"@x", []Mention{{ModelID: "pv_a/x\n]injected", Text: "@x"}}, "isn't a model id"},
 		"embedding":   {"@e", []Mention{{ModelID: work.ID + "/text-embed-3", Text: "@e"}}, "can't run an agent"},
 		"two for one": {"@Opus", []Mention{{ModelID: opus, Text: "@Opus"}, {ModelID: personal.ID + "/claude-opus-5-5", Text: "@Opus"}}, "mentioned as two different models"},
 	} {
@@ -194,6 +200,13 @@ func TestMentionValidation(t *testing.T) {
 	}
 	if got, _ := lastUserMessage(t, e, orch.ID); got != "" {
 		t.Errorf("a refused message reached the transcript: %q", got)
+	}
+	// a token that runs on into a word isn't the mention any more: dropped
+	if err := e.PostUserMessageWith(orch.ID, "@Claude Opus 5.5x", store.Grant{}, nil, []Mention{{ModelID: opus, Text: "@Claude Opus 5.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, snaps := lastUserMessage(t, e, orch.ID); len(snaps) != 0 {
+		t.Errorf("a broken token kept its mention: %+v", snaps)
 	}
 	// sbctl's mentions carry no token: the server writes it (with the account when the
 	// label is on two) and appends it
@@ -228,8 +241,57 @@ func TestMentionedModelsInTheAgentsList(t *testing.T) {
 
 func TestRewriteMentionsLongestFirst(t *testing.T) {
 	snaps := []MentionSnap{{ModelID: "a/5", Text: "@Opus 5", Label: "Opus 5", Provider: "A"}, {ModelID: "a/55", Text: "@Opus 5.5", Label: "Opus 5.5", Provider: "A"}}
-	got := rewriteMentions("@Opus 5.5 then @Opus 5", snaps, true)
-	if got != `[model "Opus 5.5" on account "A", id a/55] then [model "Opus 5" on account "A", id a/5]` {
+	got := rewriteMentions("@Opus 5.5 then @Opus 5", snaps, mentionCoordinator)
+	if got != `[model "Opus 5.5" on account "A", id "a/55"] then [model "Opus 5" on account "A", id "a/5"]` {
 		t.Errorf("%s", got)
+	}
+}
+
+// A token counts only where it ends as a word: "@Opus 5" isn't in "@Opus 5.5" or "@Opus 50".
+func TestMentionTokensEndAsWords(t *testing.T) {
+	snaps := []MentionSnap{{ModelID: "a/5", Text: "@Opus 5", Label: "Opus 5", Provider: "A"}}
+	got := rewriteMentions("@Opus 5.5, @Opus 50, @Opus 5_x, @Opus 5-mini, (@Opus 5), @Opus 5. Done @Opus 5", snaps, mentionNamed)
+	want := `@Opus 5.5, @Opus 50, @Opus 5_x, @Opus 5-mini, ([model "Opus 5" on account "A"]), [model "Opus 5" on account "A"]. Done [model "Opus 5" on account "A"]`
+	if got != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+	if hasToken("use @Opus 5.5", "@Opus 5") || !hasToken("use @Opus 5.5 or @Opus 5", "@Opus 5") {
+		t.Error("hasToken")
+	}
+}
+
+// A token the server writes stays within the token limit, however long the label.
+func TestServerWrittenTokenFits(t *testing.T) {
+	e, work, _, p := mentionSetup(t)
+	yes := true
+	long := strings.Repeat("Very Long Model Name ", 6) // 126 characters
+	_ = e.st.SyncModels(work.ID, []string{"claude-opus-5-5", "claude-sonnet-5-5", "long"}, map[string]store.Caps{"long": {Tools: &yes, Label: long}})
+	orch := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", ModelID: p.DefaultModel}
+	_ = e.st.CreateThread(orch)
+	if err := e.PostUserMessageWith(orch.ID, "use", store.Grant{}, nil, []Mention{{ModelID: work.ID + "/long"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, snaps := lastUserMessage(t, e, orch.ID)
+	if len(snaps) != 1 || len([]rune(snaps[0].Text)) > maxMentionText || !strings.HasPrefix(got, "use @Very Long") || snaps[0].Label != long {
+		t.Errorf("%q %+v", got, snaps)
+	}
+}
+
+// A message that can't be stored after its mention switched the chat says the chat switched.
+func TestMentionSwitchThenStoreFails(t *testing.T) {
+	e, work, personal, p := mentionSetup(t)
+	chat := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: work.ID + "/claude-sonnet-5-5"}
+	_ = e.st.CreateThread(chat)
+	db, err := sql.Open("sqlite", filepath.Join(e.DataDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER no_user_mail BEFORE INSERT ON mailbox WHEN NEW.kind='user' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	err = e.PostUserMessageWith(chat.ID, "@Claude Opus 5.5 · Personal go", store.Grant{}, nil, []Mention{{ModelID: personal.ID + "/claude-opus-5-5", Text: "@Claude Opus 5.5 · Personal"}})
+	if err == nil || !strings.Contains(err.Error(), "the chat switched to Claude Opus 5.5") || !strings.Contains(err.Error(), "couldn't be delivered") {
+		t.Errorf("error: %v", err)
 	}
 }
