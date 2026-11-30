@@ -5,7 +5,8 @@ import QtQuick.Layouts
 
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
-// 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search.
+// 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
+// 8 Export.
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
@@ -22,20 +23,22 @@ Popup {
         { key: 3, icon: "server", name: qsTr("Server"), blurb: qsTr("The server this app works with, and its version.") },
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
-        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") }
+        { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
+        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as transcripts in a zip, to look into what a model did.") }
     ]
     readonly property var current: sections.find(s => s.key === tab) || sections[1]
 
     // what a page loads when it's opened
     function loadTab(i) {
         tab = i
-        modelsPane.err = usagePane.err = serverPane.err = chatPane.err = "" // (an old error isn't news)
+        modelsPane.err = usagePane.err = serverPane.err = chatPane.err = exportPane.err = "" // (an old error isn't news)
         if (i === 0) { modelsPane.loadMemSearch(); modelsPane.loadAdvisor() }
         if (i === 1) connectionsPane.loadPolicy() // (the repository policy)
         if (i === 2) usagePane.load()
         if (i === 3) backend.loadServer()
         if (i === 5) chatPane.loadRetention()
         if (i === 7) webSearchPane.load()
+        if (i === 8) exportPane.load()
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
@@ -175,6 +178,10 @@ Popup {
                 PanelPage {
                     current: dlg.tab === 7
                     WebSearchPane { id: webSearchPane; Layout.fillWidth: true }
+                }
+                PanelPage {
+                    current: dlg.tab === 8
+                    ExportPane { id: exportPane; objectName: "exportPane"; Layout.fillWidth: true }
                 }
             }
         }

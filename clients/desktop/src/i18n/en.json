@@ -9,5 +9,8 @@
   "from %n servers": { "one": "from %n server", "other": "from %n servers" },
   "%n lines, Show all": { "one": "%n line, Show all", "other": "%n lines, Show all" },
   "%n files": { "one": "%n file", "other": "%n files" },
-  "%n request(s)": { "one": "%n request", "other": "%n requests" }
+  "%n request(s)": { "one": "%n request", "other": "%n requests" },
+  "%n chat(s)": { "one": "%n chat", "other": "%n chats" },
+  "%n event(s)": { "one": "%n event", "other": "%n events" },
+  "%n chat(s) in the range": { "one": "%n chat in the range", "other": "%n chats in the range" }
 }
