@@ -15,10 +15,10 @@ Rectangle {
     property bool whole: false // the whole new script instead of the diff
     property bool seenAll: false
     onExpandedChanged: if (expanded) seenAll = true
-    // long: more lines than show folded (counted on the diff, whichever view is shown)
+    // longScript: more lines than show folded (counted on the diff, whichever view is shown)
     readonly property int foldLines: 12
-    readonly property bool long: diffLines.length > foldLines
-    readonly property bool read: !long || seenAll
+    readonly property bool longScript: diffLines.length > foldLines
+    readonly property bool read: !longScript || seenAll
     readonly property var diffLines: (meta.diff || "").replace(/\n$/, "").split("\n")
     readonly property var secrets: meta.build_secrets || []
     readonly property string verb: meta.op === "clear" ? qsTr("The agent wants to remove the bootstrap script")
