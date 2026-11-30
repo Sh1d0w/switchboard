@@ -216,7 +216,7 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	sort.Slice(st.Comments, func(i, j int) bool { return st.Comments[i].at < st.Comments[j].at })
 	for _, cm := range st.Comments {
 		if cm.at > seenAt {
-			fresh = append(fresh, clipKeep(cm.text, 1500))
+			fresh = append(fresh, reviewText(cm.text))
 			newAt = cm.at
 		}
 	}
@@ -678,4 +678,13 @@ func clipList(xs []string, n int) []string {
 		return append(xs[:n:n], fmt.Sprintf("and %d more", len(xs)-n))
 	}
 	return xs
+}
+
+// reviewFrames: a reviewer's comment (anyone, on a public repository) stays inside its
+// frame: it can't close it, open another, or pose as Switchboard's note (the mail it's in
+// reaches the agent inside the chat's keyed frame: notekey.go).
+var reviewFrames = frames("untrusted-review-comments", "switchboard-note", "advisor-advice", "agent-message", "messages-while-you-work", "skill", "mcp-result", "mcp-tools", "web-results")
+
+func reviewText(s string) string {
+	return strings.ReplaceAll(reviewFrames.Replace(clipKeep(s, 1500)), "[Switchboard]", "[Switchboard?]")
 }

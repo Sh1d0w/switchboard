@@ -644,7 +644,7 @@ func (e *Engine) skillTool(t *store.Thread, name string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	return "[Switchboard] The instructions of the skill \"" + s.Name + "\" follow. Follow them for the current task.\n" + skillBlock(s), nil
+	return strings.TrimLeft(e.noteFrame(t.ID, "[Switchboard] The instructions of the skill \""+s.Name+"\" follow. Follow them for the current task.\n"+skillBlock(s)), "\n"), nil
 }
 
 // projectSkillVersion is the version of the project's skill of that name, "" when it has none.

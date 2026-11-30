@@ -47,6 +47,7 @@ type Engine struct {
 	emitMu      sync.Mutex           // keeps event ids and publish order identical
 	secMu       sync.Mutex
 	secrets     map[string][]string // project -> secret values to mask (cache)
+	noteSecret  string              // what chats' note keys come from (notekey.go; under noteKeyMu)
 	locks       sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process

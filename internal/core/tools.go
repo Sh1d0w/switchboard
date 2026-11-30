@@ -240,7 +240,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if len(mails) > 0 {
 				files, _ := e.mailFiles(t, mails, false)
 				addFiles(ctx, files)
-				return e.waitResult(mails), nil
+				return e.waitResult(t, mails), nil
 			}
 			if kids, busy := e.helpersAtWork(t); len(kids) > 0 && !busy && rt.sayIdleNow() {
 				return e.waitSummary(t), nil // nothing is on its way: don't sit out the timeout
@@ -565,8 +565,9 @@ func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action strin
 
 // waitResult is what wait_for_messages returns of the messages that came. A message from
 // the user says so: bare, a small model read it as one more line of the work at hand and
-// went on with its helpers instead of doing what the user asked.
-func (e *Engine) waitResult(mails []store.Mail) string {
+// went on with its helpers instead of doing what the user asked. It's Switchboard's own
+// note (a tool's result), so it comes in the chat's keyed frame (notekey.go).
+func (e *Engine) waitResult(t *store.Thread, mails []store.Mail) string {
 	parts := make([]string, len(mails))
 	for i, m := range mails {
 		parts[i] = e.formatMail(mails[i:i+1], nil)
@@ -574,7 +575,7 @@ func (e *Engine) waitResult(mails []store.Mail) string {
 			parts[i] = "[Switchboard] The user wrote to you. Their message comes first: do what it asks now, before going on with anything else.\n" + parts[i]
 		}
 	}
-	return strings.Join(parts, "\n\n---\n\n")
+	return strings.TrimLeft(e.noteFrame(t.ID, strings.Join(parts, "\n\n---\n\n")), "\n")
 }
 
 // helpersAtWork: a chat's helpers, and whether any of them (or theirs) is at work: in a

@@ -11,23 +11,29 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"log"
 	"strings"
 	"sync"
 )
 
 const noteKeySetting = "note_key" // the server's secret the chats' keys come from
 
-var noteKeyMu sync.Mutex // (the secret is made once)
+var noteKeyMu sync.Mutex // (guards Engine.noteSecret)
 
 // noteKey is the key a chat's notes carry.
 func (e *Engine) noteKey(threadID string) string {
 	noteKeyMu.Lock()
-	secret := e.st.Setting(noteKeySetting)
+	secret := e.noteSecret // (read or made once; kept even if saving it failed)
 	if secret == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		secret = hex.EncodeToString(b)
-		_ = e.st.SetSetting(noteKeySetting, secret)
+		if secret = e.st.Setting(noteKeySetting); secret == "" {
+			b := make([]byte, 32)
+			_, _ = rand.Read(b)
+			secret = hex.EncodeToString(b)
+			if err := e.st.SetSetting(noteKeySetting, secret); err != nil {
+				log.Printf("note key: not saved (chats get new keys after a restart): %v", err)
+			}
+		}
+		e.noteSecret = secret
 	}
 	noteKeyMu.Unlock()
 	sum := sha256.Sum256([]byte(secret + "\x00" + threadID))
@@ -40,9 +46,9 @@ func (e *Engine) noteFrame(threadID, text string) string {
 }
 
 // withoutNote is a tool's result without the note handed over with it (the advisor reads the
-// tool's own output).
+// tool's own output). The note is last: a lookalike earlier in the output stays.
 func withoutNote(out string) string {
-	if i := strings.Index(out, "\n\n<switchboard-note key="); i >= 0 {
+	if i := strings.LastIndex(out, "\n\n<switchboard-note key="); i >= 0 {
 		return out[:i]
 	}
 	return out

@@ -453,7 +453,7 @@ func (e *Engine) recentSteps(t *store.Thread, budget int) (string, string) {
 			s.key = "tool:" + p.Title + "|" + p.Status
 			title := strings.Join(strings.Fields(p.Title), " ")
 			if p.Status == "failed" {
-				s.text = "FAILED: " + clip(title, 300) + "\n" + tailRunes(p.Output, 1500)
+				s.text = "FAILED: " + clip(title, 300) + "\n" + tailRunes(withoutNote(p.Output), 1500)
 			} else {
 				s.text = "ran: " + clip(title, 200)
 				s.out = strings.TrimSpace(withoutNote(p.Output))
