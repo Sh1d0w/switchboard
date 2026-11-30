@@ -162,8 +162,9 @@ Popup {
         if (!r) return
         const levels = (r.caps && r.caps.efforts) || []
         if (r.id !== current) {
-            // a model with levels gets the one chosen, "" too (else the chat's own would carry over)
-            if (levels.length > 0) backend.setModel(r.id, effort)
+            // the level chosen, when it isn't what the switch gives anyway (the chat's own when the
+            // new model has it, else the default): "" too, else the chat's own would carry over
+            if (levels.length > 0 && effort !== effortFor(r)) backend.setModel(r.id, effort)
             else backend.setModel(r.id)
         } else if (levels.length > 0 && effort !== (backend.thread.effort || "")) {
             backend.setEffort(effort)

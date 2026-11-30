@@ -152,7 +152,8 @@ Item {
                 x: 6
                 y: head.y + head.height + 4
                 width: parent.width - 12
-                height: mp.rows.length ? Math.min(contentHeight, 360) : 0
+                // (a short window: no taller than the room above the composer, two rows at least)
+                height: mp.rows.length ? Math.min(contentHeight, 360, Math.max(76, mp.cardAt.y - 10 - y - foot.height - 12)) : 0
                 clip: true
                 model: mp.rows
                 boundsBehavior: Flickable.StopAtBounds
