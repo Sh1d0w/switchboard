@@ -19,25 +19,40 @@ import (
 var setPRStateDef = ToolDef{"set_pull_request_state", "Change a pull request's (GitHub) or merge request's (GitLab) state on one of your repositories: " +
 	"\"ready\" (out of draft, ready for review), \"draft\" (back to draft), \"closed\" (close it without merging) or \"open\" (reopen it). " +
 	"Back to draft is always allowed. Ready, closed and open are the user's call: they work only when the user asked for it in this turn " +
-	"(their own message, or the pull request permission they gave with it, passed on to you); otherwise ask the user first.",
+	"(their own message, or the pull request permission they gave with it, passed on to you); otherwise ask the user first — " +
+	"their Yes to an ask_user question with pull_request {number, action: \"ready\"} lets you mark that one request ready, once.",
 	obj(map[string]any{"repo": str("Repository name; optional if the project has one"),
 		"number": map[string]any{"type": "integer", "description": "Pull request / merge request number"},
 		"state":  map[string]any{"type": "string", "enum": []string{"ready", "draft", "closed", "open"}}}, "number", "state")}
 
 func init() { allTools = append(allTools, setPRStateDef) }
 
-// prStateAllowed: back to draft always; the rest with the user's say-so for this turn.
-func (e *Engine) prStateAllowed(t *store.Thread, state string) error {
+// prTurnAllowed: the user's say-so for this turn, for any request (their own message, or
+// the pull request permission they gave with it, passed on to an agent by its coordinator).
+func (e *Engine) prTurnAllowed(t *store.Thread) bool {
+	g := e.automationGrant(t, e.st.Grant(t.ID))
+	return g.PR || (g.User && t.Kind != "sub") // (an agent hears the user through its coordinator: the grant it passes on)
+}
+
+// prStateAllowed: back to draft always; the rest with the user's say-so for this turn, and
+// ready for review also with their Yes to a question about this request.
+func (e *Engine) prStateAllowed(t *store.Thread, repo string, num int, state string) error {
 	if state == "draft" {
 		return nil
 	}
-	g := e.automationGrant(t, e.st.Grant(t.ID))
-	if g.PR || (g.User && t.Kind != "sub") { // (an agent hears the user through its coordinator: the grant it passes on)
+	if e.prTurnAllowed(t) {
+		return nil
+	}
+	if state == "ready" && e.st.UseAskGrant(t.ID, repo, num, "ready") {
 		return nil
 	}
 	what := map[string]string{"ready": "mark it ready for review", "closed": "close it", "open": "reopen it"}[state]
-	return fmt.Errorf("only the user can have you %s: ask them (ask_user, or your coordinator), and do it when they say so "+
+	err := fmt.Errorf("only the user can have you %s: ask them (ask_user, or your coordinator), and do it when they say so "+
 		"(their message, or the pull request permission they give with it)", what)
+	if state == "ready" {
+		err = fmt.Errorf("%w.%s", err, askPRHint(repo, num, "ready"))
+	}
+	return err
 }
 
 func (e *Engine) setPRState(ctx context.Context, t *store.Thread, a map[string]any) (string, error) {
@@ -52,11 +67,12 @@ func (e *Engine) setPRState(ctx context.Context, t *store.Thread, a map[string]a
 	default:
 		return "", fmt.Errorf("state must be ready, draft, closed or open")
 	}
-	if err := e.prStateAllowed(t, state); err != nil {
-		return "", err
-	}
 	_, r, err := e.issueRepoFor(t, s("repo"))
 	if err != nil {
+		return "", err
+	}
+	// (the repository is resolved first: a permission for one request is tied to its own)
+	if err := e.prStateAllowed(t, r.Name, num, state); err != nil {
 		return "", err
 	}
 	c, token, err := e.hostToken(ctx, r)

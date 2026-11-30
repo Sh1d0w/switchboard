@@ -167,6 +167,10 @@ var migrations = []struct{ add, then string }{
 	// reasoning effort: a chat's own ("" none) and a project's default for its chats
 	{`ALTER TABLE threads ADD COLUMN effort TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE projects ADD COLUMN default_effort TEXT NOT NULL DEFAULT ''`, ""},
+	// the user's Yes to a question about one pull request (AskedPR as JSON): on the answer
+	// that carries it, and on the turn that answer starts
+	{`ALTER TABLE mailbox ADD COLUMN grant_ask TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE grants ADD COLUMN ask TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -1325,12 +1329,17 @@ func (s *Store) PutMail(m *Mail) error {
 	if m.Kind != "user" {
 		m.Attachments = nil
 		if !m.PassedOn {
-			m.Grant = Grant{} // only the user's own words grant anything
+			m.Grant = Grant{Ask: m.Grant.Ask} // only the user's own words grant anything
 		}
 		m.Grant.User = false // (not stored: a turn is the user's by who wrote its messages)
 	}
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments) VALUES(?,?,?,?,?,?,?,?)`,
-		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments))
+	// An answer permission belongs to the user's answer alone: never to an agent's message,
+	// and never to what a coordinator passes on (it is one agent's question, answered).
+	if !fromUser(m.FromThread, m.Kind) || m.PassedOn {
+		m.Grant.Ask = nil
+	}
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask) VALUES(?,?,?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask))
 	if err != nil {
 		return err
 	}
@@ -1381,18 +1390,26 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var g Grant
+	asked := 0 // answers about a request among these messages: two different ones cancel out
 	for _, id := range ids {
 		var p, r int
 		var created int64
-		var from, kind string
-		err := s.db.QueryRow(`SELECT grant_push, grant_pr, from_thread, kind, created FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r, &from, &kind, &created)
+		var from, kind, ask string
+		err := s.db.QueryRow(`SELECT grant_push, grant_pr, from_thread, kind, created, grant_ask FROM mailbox WHERE id=? AND thread_id=? AND delivered=?`, id, threadID, mailInFlight).Scan(&p, &r, &from, &kind, &created, &ask)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			return g, err
 		}
 		if stale(created) {
-			p, r = 0, 0
+			p, r, ask = 0, 0, ""
+		}
+		if a := parseAsked(ask); a != nil {
+			if asked == 0 || sameAsked(g.Ask, a) {
+				g.Ask, asked = a, asked+1
+			} else {
+				g.Ask = nil // two different requests: the user's Yes is no longer unambiguous
+			}
 		}
 		g.Push, g.PR, g.User = g.Push || p == 1, g.PR || r == 1, g.User || fromUser(from, kind)
 		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=? WHERE id=?`, now(), id); err != nil {
@@ -1402,8 +1419,8 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	if _, err := s.db.Exec(`DELETE FROM grants WHERE thread_id=?`, threadID); err != nil {
 		return g, err
 	}
-	if g.Push || g.PR || g.User {
-		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created) VALUES(?,?,?,?,1,?)`, threadID, b2i(g.Push), b2i(g.PR), b2i(g.User), now()); err != nil {
+	if g.Push || g.PR || g.User || g.Ask != nil {
+		if _, err := s.db.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created,ask) VALUES(?,?,?,?,1,?,?)`, threadID, b2i(g.Push), b2i(g.PR), b2i(g.User), now(), askJSON(g.Ask)); err != nil {
 			return g, err
 		}
 	}
@@ -1417,22 +1434,30 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
 	if err != nil {
 		return nil, err
 	}
 	var out []Mail
 	var push, pr, user bool
+	var asked *AskedPR
+	askConflict := false
 	for rows.Next() {
 		var m Mail
 		var p, r int
-		var atts string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts); err != nil {
+		var atts, ask string
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts, &ask); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		if stale(m.Created) {
-			p, r = 0, 0
+			p, r, ask = 0, 0, ""
+		}
+		if a := parseAsked(ask); a != nil {
+			if asked != nil && !sameAsked(asked, a) { // two different requests: neither is granted
+				askConflict = true
+			}
+			asked = a
 		}
 		m.Attachments = parseAttachments(atts)
 		push, pr, user = push || p == 1, pr || r == 1, user || fromUser(m.FromThread, m.Kind)
@@ -1455,14 +1480,24 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	}
 	// The permission a message gives joins the turn's, if that's still in force: an expired
 	// one stays expired.
-	if push || pr || user {
-		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created) VALUES(?,?,?,?,1,?)
+	newAsk := askJSON(asked)
+	if push || pr || user || newAsk != "" {
+		if _, err := tx.Exec(`INSERT INTO grants(thread_id,push,pr,user_turn,active,created,ask) VALUES(?,?,?,?,1,?,?)
 			ON CONFLICT(thread_id) DO UPDATE SET
 				push = CASE WHEN active=1 AND created>? THEN MAX(push,excluded.push) ELSE excluded.push END,
 				pr = CASE WHEN active=1 AND created>? THEN MAX(pr,excluded.pr) ELSE excluded.pr END,
 				user_turn = CASE WHEN active=1 AND created>? THEN MAX(user_turn,excluded.user_turn) ELSE excluded.user_turn END,
+				ask = CASE WHEN active=1 AND created>?
+					THEN CASE WHEN excluded.ask='' THEN ask WHEN ask='' OR ask=excluded.ask THEN excluded.ask ELSE '' END
+					ELSE excluded.ask END,
 				active=1, created=excluded.created`,
-			threadID, b2i(push), b2i(pr), b2i(user), t, t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
+			threadID, b2i(push), b2i(pr), b2i(user), t, newAsk,
+			t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds(), t-grantTTL.Milliseconds()); err != nil {
+			return nil, err
+		}
+	}
+	if askConflict { // the user said Yes about two different requests: neither is granted
+		if _, err := tx.Exec(`UPDATE grants SET ask='' WHERE thread_id=?`, threadID); err != nil {
 			return nil, err
 		}
 	}
@@ -1712,6 +1747,61 @@ type Grant struct {
 	// User: the user spoke in this turn (their message started it or arrived during it, or
 	// they answered a question). Never sent by clients; set from the mail itself.
 	User bool `json:"-"`
+	// Ask: the user's Yes to a question an agent asked about one pull request (ask_user with
+	// pull_request). It permits that one action on that one request, in that one chat, and
+	// nothing else — never a push, never another request. Never sent by clients: it is made
+	// from the answer itself (core.AnswerInboxAlways).
+	Ask *AskedPR `json:"-"`
+}
+
+// AskedPR is what the user said Yes to: one pull request of one repository, and the action
+// the question named. Merge implies taking it out of draft, since a draft cannot be merged.
+type AskedPR struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Action string `json:"action"` // ready | merge
+}
+
+// Covers tells whether this permission reaches an action on a request: the same repository
+// and number, and an action the user's Yes named.
+func (a *AskedPR) Covers(repo string, num int, action string) bool {
+	if a == nil || a.Number <= 0 || a.Number != num || a.Repo == "" || a.Repo != repo {
+		return false
+	}
+	switch action {
+	case "ready":
+		return a.Action == "ready" || a.Action == "merge"
+	case "merge":
+		return a.Action == "merge"
+	}
+	return false
+}
+
+func askJSON(a *AskedPR) string {
+	if a == nil || a.Number <= 0 || a.Repo == "" || (a.Action != "ready" && a.Action != "merge") {
+		return ""
+	}
+	b, _ := json.Marshal(a)
+	return string(b)
+}
+
+func parseAsked(s string) *AskedPR {
+	if s == "" {
+		return nil
+	}
+	var a AskedPR
+	if json.Unmarshal([]byte(s), &a) != nil || a.Number <= 0 || a.Repo == "" {
+		return nil
+	}
+	return &a
+}
+
+// sameAsked: two answers about different requests cancel out (neither is granted).
+func sameAsked(a, b *AskedPR) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // fromUser tells whether a message is the user's own words: a message or an answer, not an
@@ -1728,8 +1818,26 @@ func stale(created int64) bool { return created <= now()-grantTTL.Milliseconds()
 
 func (s *Store) Grant(threadID string) Grant {
 	var p, r, u int
-	_ = s.db.QueryRow(`SELECT push,pr,user_turn FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r, &u)
-	return Grant{Push: p == 1, PR: r == 1, User: u == 1}
+	var ask string
+	_ = s.db.QueryRow(`SELECT push,pr,user_turn,ask FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&p, &r, &u, &ask)
+	return Grant{Push: p == 1, PR: r == 1, User: u == 1, Ask: parseAsked(ask)}
+}
+
+// UseAskGrant spends the turn's answer permission on one action: it reports whether the
+// user's Yes covered it, and the permission is gone once it has (one Yes, one action).
+// An action it doesn't cover leaves it untouched.
+func (s *Store) UseAskGrant(threadID, repo string, num int, action string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ask string
+	if err := s.db.QueryRow(`SELECT ask FROM grants WHERE thread_id=? AND active=1 AND created>?`, threadID, now()-grantTTL.Milliseconds()).Scan(&ask); err != nil {
+		return false
+	}
+	if !parseAsked(ask).Covers(repo, num, action) {
+		return false
+	}
+	_, _ = s.db.Exec(`UPDATE grants SET ask='' WHERE thread_id=?`, threadID)
+	return true
 }
 
 // EndGrant drops the thread's turn permission (turn finished, stopped, or runner restarted).

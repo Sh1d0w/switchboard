@@ -138,11 +138,11 @@ func TestSetPRStatePermission(t *testing.T) {
 	agent := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID}
 	_ = e.st.CreateThread(agent)
 	for _, th := range []*store.Thread{lead, agent} {
-		if err := e.prStateAllowed(th, "draft"); err != nil {
+		if err := e.prStateAllowed(th, "app", 7, "draft"); err != nil {
 			t.Errorf("%s: draft refused: %v", th.Kind, err)
 		}
 		for _, s := range []string{"ready", "closed", "open"} {
-			if err := e.prStateAllowed(th, s); err == nil || !strings.Contains(err.Error(), "only the user") {
+			if err := e.prStateAllowed(th, "app", 7, s); err == nil || !strings.Contains(err.Error(), "only the user") {
 				t.Errorf("%s: %s without the user: %v", th.Kind, s, err)
 			}
 		}
@@ -163,16 +163,16 @@ func TestSetPRStatePermission(t *testing.T) {
 		}
 	}
 	take(lead, &store.Mail{ThreadID: lead.ID, FromThread: "user", Kind: "user", Body: "mark #7 ready"})
-	if err := e.prStateAllowed(lead, "ready"); err != nil {
+	if err := e.prStateAllowed(lead, "app", 7, "ready"); err != nil {
 		t.Errorf("the user's own turn: %v", err)
 	}
 	take(agent, &store.Mail{ThreadID: agent.ID, FromThread: lead.ID, Kind: "agent", Body: "mark it ready"})
-	if err := e.prStateAllowed(agent, "ready"); err == nil {
+	if err := e.prStateAllowed(agent, "app", 7, "ready"); err == nil {
 		t.Error("an agent's turn without the grant")
 	}
 	e.st.EndGrant(agent.ID)
 	take(agent, &store.Mail{ThreadID: agent.ID, FromThread: lead.ID, Kind: "agent", Body: "mark it ready", Grant: store.Grant{PR: true}, PassedOn: true}) // (as send_message passes it on)
-	if err := e.prStateAllowed(agent, "ready"); err != nil {
+	if err := e.prStateAllowed(agent, "app", 7, "ready"); err != nil {
 		t.Errorf("an agent with the PR grant passed on: %v", err)
 	}
 }
