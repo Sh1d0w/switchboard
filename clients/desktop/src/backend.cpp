@@ -2128,6 +2128,81 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
     });
 }
 
+static QString localPath(const QString &file) {
+    return file.startsWith(QLatin1String("file:"), Qt::CaseInsensitive) ? QUrl(file).toLocalFile() : file;
+}
+
+void Backend::download(const QString &path, const QString &file, const QJSValue &progress, const QJSValue &done) {
+    QJSValue onProgress = progress, onDone = done;
+    auto finish = [this, onDone](const QString &err, const QString &saved) mutable {
+        if (onDone.isCallable() && m_engine)
+            onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), QJSValue(saved)});
+    };
+    const QString target = localPath(file);
+    if (target.isEmpty())
+        return finish(tr("No file to save to."), {});
+    if (m_download)
+        return finish(tr("A download is already under way."), {});
+    if (!m_baseChecked && m_error.isEmpty() && ServerAddress::check(QUrl(m_base)) != ServerAddress::Plain::Refused) // (as callStatus: once refresh() checked it)
+        return void(QTimer::singleShot(250, this, [this, path, file, onProgress, onDone] { download(path, file, onProgress, onDone); }));
+    if (QString err; !serverOk(&err))
+        return finish(err, {});
+    auto out = std::make_shared<QSaveFile>(target);
+    if (!out->open(QIODevice::WriteOnly))
+        return finish(tr("Couldn't write %1: %2").arg(target, out->errorString()), {});
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    req.setTransferTimeout(120000); // (between bytes: a big export streams as it's made)
+    QNetworkReply *reply = m_net.get(req);
+    m_download = reply;
+    auto failed = std::make_shared<QByteArray>(); // an error answer's body, never written to the file
+    auto bytes = std::make_shared<qint64>(0);
+    connect(reply, &QNetworkReply::readyRead, this, [this, reply, out, failed, bytes, onProgress]() mutable {
+        const QByteArray chunk = reply->readAll();
+        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() >= 300) {
+            failed->append(chunk.left(qMax(qsizetype(0), 65536 - failed->size())));
+            return;
+        }
+        if (out->write(chunk) != chunk.size())
+            return reply->abort();
+        *bytes += chunk.size();
+        if (onProgress.isCallable() && m_engine)
+            onProgress.call({QJSValue(double(*bytes))});
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, out, failed, target, finish]() mutable {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString err;
+        if (status >= 300) {
+            failed->append(reply->readAll());
+            err = QJsonDocument::fromJson(*failed).toVariant().toMap().value("error").toString();
+            if (err.isEmpty())
+                err = tr("The server answered %1.").arg(status);
+        } else if (out->error() != QFileDevice::NoError) {
+            err = tr("Couldn't write %1: %2").arg(target, out->errorString());
+        } else if (reply->error() == QNetworkReply::OperationCanceledError) {
+            err = tr("Cancelled.");
+        } else if (reply->error() != QNetworkReply::NoError) {
+            err = reply->errorString();
+        } else if (out->write(reply->readAll()) < 0 || !out->commit()) {
+            err = tr("Couldn't write %1: %2").arg(target, out->errorString());
+        }
+        if (!err.isEmpty())
+            out->cancelWriting(); // (the file isn't touched)
+        finish(err, err.isEmpty() ? target : QString());
+    });
+}
+
+void Backend::cancelDownload() {
+    if (m_download)
+        m_download->abort();
+}
+
+void Backend::showInFolder(const QString &file) {
+    const QString path = localPath(file);
+    if (!path.isEmpty())
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+}
+
 // Links in agent-written text: an artifact or a chat opens in the app; only web and mail links
 // leave it, without credentials in them (they disguise where a link goes) and without a
 // prefilled mail.
