@@ -34,10 +34,18 @@ with the next tool result:
 - after it writes a **new plan**: a todo list with three or more open items, where none were open;
 - after **three failed steps in a row**.
 
-A chat that already consulted on its plan in that turn isn't reminded. As a loop guard, a chat
-can consult at most **6 times per turn**.
+When a chat goes round in a **loop** (its last 20 tool calls are the same few calls with the same
+results), Switchboard doesn't just remind it: it consults the advisor itself, on the chat's
+behalf (situation `stuck`, with the calls it repeats), and hands the advice over with a warning.
+A chat in a loop rarely thinks of consulting. If it keeps looping after the advice, Switchboard
+ends its turn and tells its coordinator. Without an advisor the warning comes alone. See
+[Stopping](projects-and-agents.md#stopping).
 
-<!-- source: internal/core/advisor.go (advisorWatch, maxConsultsPerTurn), internal/core/ctl.go (/events, /interject) -->
+A chat that already consulted on its plan in that turn isn't reminded. A chat can consult at
+most **6 times per turn**; a consultation Switchboard makes for a chat caught in a loop counts
+toward them.
+
+<!-- source: internal/core/advisor.go (advisorWatch, maxConsultsPerTurn), internal/core/loopguard.go (warnLoop), internal/core/ctl.go (/events, /interject) -->
 
 ## What the advisor sees
 

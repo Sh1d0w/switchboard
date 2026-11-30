@@ -11,7 +11,8 @@ tags: [how-to, models, agents]
 
 By default an agent runs on the **model of the chat that started it**: the main chat's
 agents on its model. Agents can't start agents of their own; if one needs another agent on
-a different model, it asks the coordinator, which starts it with that model.
+a different model, it asks the coordinator, which starts it, on that model only when your
+instructions (a message of yours or a memory rule) allow it.
 
 To use another model, say so: *"Have a reviewer on Opus 5.5 check it"*, *"use Fable 5.2 for
 the tests"*. The agent passes the model to `switchboard_spawn_agent`, and the agent's card

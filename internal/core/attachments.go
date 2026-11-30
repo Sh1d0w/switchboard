@@ -100,7 +100,8 @@ func (e *Engine) UploadAttachment(threadID, name string, data []byte) (*store.At
 	if err := e.st.PutBlobUpload(b, t.ID, name); err != nil {
 		return nil, err
 	}
-	return &store.Attachment{SHA: b.SHA, Name: name, Mime: b.Mime, Size: b.Size}, nil
+	w, h := e.imageSize(b.SHA)
+	return &store.Attachment{SHA: b.SHA, Name: name, Mime: b.Mime, Size: b.Size, W: w, H: h}, nil
 }
 
 // DropAttachment forgets a file uploaded to a chat and not sent (removed in the composer):
@@ -146,7 +147,8 @@ func (e *Engine) resolveAttachments(threadID string, refs []store.Attachment) ([
 			name = b.Name
 		}
 		total += b.Size
-		out = append(out, store.Attachment{SHA: b.SHA, Name: CleanAttachmentName(name), Mime: b.Mime, Size: b.Size})
+		w, h := e.imageSize(b.SHA)
+		out = append(out, store.Attachment{SHA: b.SHA, Name: CleanAttachmentName(name), Mime: b.Mime, Size: b.Size, W: w, H: h})
 	}
 	if total > MaxAttachmentTotal {
 		return nil, fmt.Errorf("attachments too large together (max %d MB)", MaxAttachmentTotal>>20)
@@ -178,22 +180,21 @@ func promptFiles(atts []store.Attachment) []PromptFile {
 	return out
 }
 
-// inlineImage reads the blob's own bytes for its type and size in pixels: the stored mime
+// blobImage reads the blob's own bytes for its image type and size in pixels: the stored mime
 // may come from an earlier upload of the same bytes under another name (blobs are
-// content-addressed). "" unless it's a kind every vision API takes, of a sane size.
-func (e *Engine) inlineImage(sha string) string {
+// content-addressed). ("", 0, 0) for anything else.
+func (e *Engine) blobImage(sha string) (mime string, w, h int) {
 	f, err := os.Open(e.BlobPath(sha))
 	if err != nil {
-		return ""
+		return "", 0, 0
 	}
 	defer f.Close()
 	head := make([]byte, 512)
 	n, _ := io.ReadFull(f, head)
-	mime := http.DetectContentType(head[:n])
+	mime = http.DetectContentType(head[:n])
 	if !visionMimes[mime] {
-		return ""
+		return "", 0, 0
 	}
-	var w, h int
 	if mime == "image/webp" {
 		w, h = webpSize(head[:n])
 	} else if _, err := f.Seek(0, io.SeekStart); err == nil {
@@ -201,10 +202,27 @@ func (e *Engine) inlineImage(sha string) string {
 			w, h = c.Width, c.Height
 		}
 	}
-	if w <= 0 || h <= 0 || w > maxInlineSide || h > maxInlineSide {
+	if w <= 0 || h <= 0 {
+		return "", 0, 0
+	}
+	return mime, w, h
+}
+
+// inlineImage is the blob's image type when it's a kind every vision API takes, of a sane
+// size ("" otherwise).
+func (e *Engine) inlineImage(sha string) string {
+	mime, w, h := e.blobImage(sha)
+	if mime == "" || w > maxInlineSide || h > maxInlineSide {
 		return ""
 	}
 	return mime
+}
+
+// imageSize is an image blob's size in pixels (0, 0 for anything else): the apps reserve the
+// room an image takes before it loads, so the transcript doesn't jump when it does.
+func (e *Engine) imageSize(sha string) (int, int) {
+	_, w, h := e.blobImage(sha)
+	return w, h
 }
 
 // webpSize reads a WebP's canvas size from its first chunk.

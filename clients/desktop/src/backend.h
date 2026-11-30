@@ -247,6 +247,7 @@ public:
     Q_INVOKABLE QString chatLabel(const QString &threadId) const;
     // a chat's own title (its role when untitled; "" when unknown), for lists within a project
     Q_INVOKABLE QString chatTitle(const QString &threadId) const;
+    QHash<QString, QString> chatTitles() const; // every chat the app knows: id -> chatTitle (links in prose)
     // the top-level chat a chat belongs to (itself when it has no known parent)
     Q_INVOKABLE QString rootChat(const QString &threadId) const;
     // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
