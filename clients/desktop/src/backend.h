@@ -204,7 +204,11 @@ public:
     Q_INVOKABLE void selectThread(const QString &id);
     // push/pr: permission given by this message ("push it", "open a PR").
     // attachments: refs from uploadAttachment ({sha, name, mime, size})
-    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {});
+    // mentions: the @model tokens in it ([{model_id, text}], Mentions::payload)
+    Q_INVOKABLE void sendMessage(const QString &text, bool push = false, bool pr = false, const QVariantList &attachments = {},
+                                 const QVariantList &mentions = {});
+    // POST /threads/{id}/messages' body for such a message
+    static QVariantMap messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions);
     // Files for the next message: uploads a local file to a chat. progress(fraction),
     // done(error, ref). The handle cancels it.
     Q_INVOKABLE int uploadAttachment(const QString &threadId, const QString &fileUrl, const QString &name, const QJSValue &progress, const QJSValue &done);
@@ -226,7 +230,11 @@ public:
     Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
     Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
-    Q_INVOKABLE void setModel(const QString &modelId);
+    // The open chat's model, and with effort (a string) its reasoning effort too (applied
+    // after the model, so a level of the new model's; "" its default).
+    Q_INVOKABLE void setModel(const QString &modelId, const QVariant &effort = QVariant());
+    // The open chat's reasoning effort ("": the project's or the model's default).
+    Q_INVOKABLE void setEffort(const QString &effort);
     Q_INVOKABLE void answer(const QString &inboxId, const QString &text);
     // fromLink: an artifact: link in agent text, which opens only the open project's artifacts
     Q_INVOKABLE void openArtifact(const QString &id, int version = 0, bool fromLink = false);
@@ -250,6 +258,8 @@ public:
     // a chat's own title (its role when untitled; "" when unknown), for lists within a project
     Q_INVOKABLE QString chatTitle(const QString &threadId) const;
     QHash<QString, QString> chatTitles() const; // every chat the app knows: id -> chatTitle (links in prose)
+    // whether the app knows this chat (false once it's deleted)
+    Q_INVOKABLE bool knowsThread(const QString &threadId) const { return m_threads.contains(threadId); }
     // the top-level chat a chat belongs to (itself when it has no known parent)
     Q_INVOKABLE QString rootChat(const QString &threadId) const;
     // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
@@ -319,7 +329,8 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments);
+    // threadId: the chat it was sent to (perhaps not the open one any more)
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments, const QVariantList &mentions, const QString &threadId);
     void buildLogChanged();
     void connectionsChanged();
     void backupChanged();

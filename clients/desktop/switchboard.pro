@@ -20,6 +20,7 @@ HEADERS += \
     src/chatmodel.h \
     src/diffmodel.h \
     src/markdown.h \
+    src/mentions.h \
     src/netguard.h \
     src/prefs.h \
     src/previewsandbox.h \
@@ -38,6 +39,7 @@ SOURCES += \
     src/chatmodel.cpp \
     src/diffmodel.cpp \
     src/markdown.cpp \
+    src/mentions.cpp \
     src/prefs.cpp \
     src/previewsandbox.cpp \
     src/schedule.cpp \

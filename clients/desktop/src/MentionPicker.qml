@@ -1,0 +1,287 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// @model mentions for the composer: typing "@" (at the start, after a space or an opening
+// bracket or quote; not in an address or in code) opens the models, grouped by account and
+// filtered as you type (spaces too: "@opus work"). Arrows choose, Tab or Enter puts the token
+// in, Esc closes it for that @. A model that can't run an agent is shown dimmed, with why.
+// In the coordinator a mention starts an agent on that model; in any other chat it switches
+// the chat to it. The tokens themselves (their places, look and atomic delete) are the
+// composer's Mentions.
+//   MentionPicker { input: input; card: card; tracker: tokens }
+Item {
+    id: mp
+    required property Item input     // the composer's TextArea
+    required property Item card      // the composer's card, which the list sits above
+    required property QtObject tracker // the composer's Mentions
+    property bool coordinator: false // the chat is a coordinator: mentions start agents
+    property bool locked: false      // a send is waiting (for uploads): the message is fixed until it goes
+    z: 10
+    // where the card is, in this item (which fills the chat pane); recomputed on resizes
+    readonly property point cardAt: (width, height, card.width, card.height, card.parent.y, card.x, card.mapToItem(mp, 0, 0))
+
+    // the @ being typed after: re-read once the text, the cursor and the tokens have settled
+    // (typing changes the text before it moves the cursor: never from the half-way state)
+    property var q: ({ at: -1, query: "" })
+    function reread() { q = tracker.query(input.text, input.cursorPosition) }
+    Connections {
+        target: mp.input
+        function onTextChanged() { Qt.callLater(mp.reread) }
+        function onCursorPositionChanged() { Qt.callLater(mp.reread) }
+    }
+    Connections { target: mp.tracker; function onMentionsChanged() { Qt.callLater(mp.reread) } }
+    readonly property int at: q.at
+    readonly property string query: q.query || ""
+    property int dismissedAt: -1 // the @ Esc closed the list for
+    // the @ typed in this editing session: only that one opens the list (not an "@word" a draft,
+    // a restored message or an undo brings back)
+    property int armedAt: -1
+    function reset() { armedAt = -1; dismissedAt = -1 }
+    readonly property var rows: at >= 0 ? tracker.rows(backend.models, backend.providers, query, 50) : []
+    readonly property bool hasUsable: rows.some(r => r.usable)
+    readonly property bool shown: at >= 0 && at === armedAt && dismissedAt !== at && input.activeFocus && !locked && input.preeditText === ""
+                                  && (rows.length > 0 || !/\s/.test(query)) // (nothing matching words with spaces: just text)
+    readonly property string current: backend.thread.model_id || ""
+
+    // the next row that can be chosen from i on, going step (-1 when none can)
+    function usableFrom(i, step) {
+        const n = rows.length
+        for (let k = 0; k < n; k++) {
+            const j = ((i + step * k) % n + n) % n
+            if (rows[j].usable) return j
+        }
+        return -1
+    }
+    // the highlighted row, by model: kept when the rows change for other reasons (the models
+    // reloaded); the first one again when the query changes
+    property string selectedId: ""
+    property string rowsQuery: ""
+    onShownChanged: if (shown) list.currentIndex = usableFrom(0, 1)
+    onRowsChanged: {
+        const keep = query === rowsQuery ? rows.findIndex(r => r.id === selectedId && r.usable) : -1
+        rowsQuery = query
+        list.currentIndex = keep >= 0 ? keep : usableFrom(0, 1)
+    }
+    onQChanged: {
+        // a space typed with nothing matching: it was just an at sign
+        // (q's own fields: the properties made from it may not have caught up yet)
+        if (q.at >= 0 && /\s$/.test(q.query) && tracker.rows(backend.models, backend.providers, q.query, 1).length === 0) dismissedAt = q.at
+    }
+    // the @ Esc closed it for is gone: an @ typed there again opens it
+    Connections {
+        target: mp.input
+        function onTextChanged() {
+            if (mp.dismissedAt >= 0 && mp.input.text.charAt(mp.dismissedAt) !== "@") mp.dismissedAt = -1
+            if (mp.input.text === "") mp.reset() // (sent, or cleared)
+        }
+    }
+
+    function choose(r) {
+        if (locked || !r || !r.usable || at < 0) return
+        const a = at, end = input.cursorPosition
+        input.remove(a, end)
+        const spaced = input.text.charAt(a) === " "
+        input.insert(a, r.token + (spaced ? "" : " "))
+        tracker.add(r.id, r.token, a)
+        input.cursorPosition = a + r.token.length + 1
+        input.forceActiveFocus()
+    }
+
+    // Called by the composer's key handler: true when the list took the key.
+    function handleKey(e) {
+        if (e.text === "@" && !locked) armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
+        if (!shown) return false
+        switch (e.key) {
+        case Qt.Key_Up:
+        case Qt.Key_Down:
+        case Qt.Key_Tab:
+            if (!hasUsable) return false // (nothing to choose: the keys work as usual)
+            if (e.key === Qt.Key_Tab) choose(rows[list.currentIndex])
+            else list.currentIndex = usableFrom(list.currentIndex + (e.key === Qt.Key_Up ? -1 : 1), e.key === Qt.Key_Up ? -1 : 1)
+            e.accepted = true
+            return true
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            if ((e.modifiers & Qt.ShiftModifier) || !hasUsable) return false // (nothing to put in: Enter sends)
+            choose(rows[list.currentIndex])
+            e.accepted = true
+            return true
+        case Qt.Key_Escape:
+            dismissedAt = at
+            e.accepted = true
+            return true
+        }
+        return false
+    }
+
+    Item {
+        id: panelBox
+        objectName: "mentionPanel"
+        x: mp.cardAt.x
+        width: Math.min(mp.card.width, 520)
+        height: panel.height
+        y: mp.cardAt.y - height - 10
+        opacity: mp.shown ? 1 : 0
+        visible: opacity > 0.01
+        transform: Translate { y: mp.shown ? 0 : 10; Behavior on y { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } } }
+        Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+
+        SoftShadow {
+            anchors.fill: panel
+            radius: panel.radius
+            offsetY: 8
+            blur: 30
+            color: Qt.rgba(0, 0, 0, 0.45)
+        }
+        Rectangle {
+            id: panel
+            width: parent.width
+            height: foot.y + foot.height
+            Behavior on height { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+            radius: Math.max(Ui.radius, 14)
+            color: Ui.raised
+            border.color: Ui.line
+            clip: true
+
+            RowLayout {
+                id: head
+                x: 14; y: 10
+                width: parent.width - 28
+                height: 22
+                spacing: 6
+                Icon { name: "at-sign"; size: 13; color: Ui.accent }
+                Text { textFormat: Text.PlainText; text: qsTr("Models"); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.DemiBold }
+                Item { Layout.fillWidth: true }
+                KeyCap { text: qsTr("Enter"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                Text { textFormat: Text.PlainText; text: qsTr("insert"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1; Layout.rightMargin: 6 }
+                KeyCap { text: qsTr("Esc"); tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                Text { textFormat: Text.PlainText; text: qsTr("close"); color: Ui.muted; font.pixelSize: Ui.fontSmall - 1 }
+            }
+
+            ListView {
+                id: list
+                objectName: "mentionList"
+                onCurrentIndexChanged: mp.selectedId = mp.rows[currentIndex] ? mp.rows[currentIndex].id : ""
+                x: 6
+                y: head.y + head.height + 4
+                width: parent.width - 12
+                // (a short window: no taller than the room above the composer, two rows at least)
+                height: mp.rows.length ? Math.min(contentHeight, 360, Math.max(76, mp.cardAt.y - 10 - y - foot.height - 12)) : 0
+                clip: true
+                model: mp.rows
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 140
+                highlightMoveVelocity: -1
+                highlightFollowsCurrentItem: true
+                highlight: Rectangle {
+                    radius: Math.max(Ui.smallRadius, 9)
+                    color: Ui.selection
+                    border.color: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.35)
+                }
+                ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+                section.property: "provider_id"
+                section.delegate: Item { // the account: its kind's icon and its name
+                    id: sect
+                    required property string section
+                    readonly property var provider: backend.providers.find(p => p.id === sect.section) || ({})
+                    width: list.width
+                    height: 28
+                    Row {
+                        x: 10
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 5
+                        spacing: 6
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: Ui.providerIcon(sect.provider.kind); size: 12; color: Ui.muted }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            textFormat: Text.PlainText
+                            text: (sect.provider.name || "").toUpperCase()
+                            color: Ui.muted
+                            font.pixelSize: Ui.fontSmall - 1
+                            font.letterSpacing: 1.1
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+                delegate: Item {
+                    id: row
+                    required property var modelData
+                    required property int index
+                    readonly property bool current: ListView.isCurrentItem
+                    width: list.width
+                    height: 38
+                    opacity: modelData.usable ? 1 : 0.45
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 28
+                        anchors.rightMargin: 12
+                        spacing: 8
+                        Text {
+                            textFormat: Text.PlainText
+                            text: row.modelData.label
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontBody
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: list.width * 0.5
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: row.modelData.name !== row.modelData.label
+                            textFormat: Text.PlainText
+                            text: row.modelData.name
+                            color: Ui.muted
+                            font.family: Ui.mono
+                            font.pixelSize: Ui.fontSmall
+                            elide: Text.ElideRight
+                        }
+                        Item { Layout.fillWidth: true; visible: row.modelData.name === row.modelData.label }
+                        Text { // why it can't be picked
+                            visible: !row.modelData.usable
+                            textFormat: Text.PlainText
+                            text: row.modelData.reason
+                            color: Ui.warn
+                            font.pixelSize: Ui.fontSmall
+                        }
+                        Chip { visible: row.modelData.usable && row.modelData.id === mp.current; text: qsTr("this chat"); implicitHeight: 18 }
+                    }
+                    HoverHandler { cursorShape: row.modelData.usable ? Qt.PointingHandCursor : Qt.ArrowCursor; onHoveredChanged: if (hovered && row.modelData.usable) list.currentIndex = row.index }
+                    TapHandler { onTapped: mp.choose(row.modelData) }
+                }
+            }
+            Text {
+                id: empty
+                visible: mp.rows.length === 0
+                x: 16
+                y: head.y + head.height + 8
+                width: parent.width - 32
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: backend.models.length === 0 ? qsTr("No models yet. Add a provider in Settings → Models.")
+                                                  : qsTr("No model matches “%1”.").arg(mp.query)
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall + 1
+            }
+            Item { // what a mention does here
+                id: foot
+                x: 0
+                y: (empty.visible ? empty.y + empty.implicitHeight : list.y + list.height) + 6
+                width: parent.width
+                height: footText.implicitHeight + 18
+                Rectangle { x: 1; width: parent.width - 2; height: 1; color: Ui.line }
+                Text {
+                    id: footText
+                    x: 14; y: 9
+                    width: parent.width - 28
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    text: mp.coordinator ? qsTr("The coordinator starts an agent on each model you mention, on exactly that account.")
+                                         : qsTr("Sending switches this chat to the model you mention.")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                }
+            }
+        }
+    }
+}
