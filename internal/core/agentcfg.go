@@ -33,27 +33,41 @@ func (e *Engine) cfgDir(threadID string) string { return filepath.Join(e.threadD
 // outputLimit is the room kept for a reply: a quarter of the context, at most 32k tokens.
 func outputLimit(context int) int { return min(32768, context/4) }
 
-// Working context: agents use their model's whole window and compact at compactAt of it.
-// The coordinator's conversation is long-lived and it only plans and delegates, so its
-// window is capped: every request carries the whole conversation (and, on a self-hosted
-// model whose prompt cache another chat evicted, it's recomputed in full).
+// Working context: every chat uses its model's whole window and compacts at compactAt of
+// it. There is no flat cap any more: the coordinator's conversation used to be held to
+// 64k because every request carries the whole of it, but the bound is the model's own
+// window now, so a model with a large one can use it. Its replies stay short
+// (coordinatorOutput): it only plans and delegates, which leaves the room to the
+// conversation.
 const (
-	coordinatorContext = 64_000
-	coordinatorOutput  = 8_192
-	compactAt          = 85 // percent of the working context
+	coordinatorOutput = 8_192
+	compactAt         = 85 // the most of the working context, in percent, a conversation uses
+	// toolStepTokens is the largest a single step can grow the conversation by before the
+	// next overflow check: OpenCode truncates a tool result at 51,200 bytes and counts
+	// about four bytes to a token (its own estimator is len/4).
+	toolStepTokens = 51200 / 4
 )
 
-func workingContext(t *store.Thread, window int) int {
-	if leanChat(t) {
-		return min(window, coordinatorContext)
+// workingContext is the context a chat's agent works with: its model's window. A model
+// that advertises none already comes with store.DefaultContext from ContextLimit; a
+// window of zero (a model entry without limits) falls back to it too, so a chat always
+// has a bound to compact against.
+func workingContext(window int) int {
+	if window <= 0 {
+		return store.DefaultContext
 	}
 	return window
 }
 
 // compactReserve is what OpenCode keeps free of the working context: compaction starts at
-// compactAt of it, or earlier when a reply's room (output) needs more (a small window).
+// context - reserve. The reserve is a share of the window (compactAt), but never less
+// than the room a compaction actually needs. That room is measurable: between two
+// overflow checks the conversation grows by at most one tool result (toolStepTokens) and
+// one reply (output), so a reserve of output+toolStepTokens guarantees the step that
+// trips compaction, and its own answer, still fit the model's real window. On a small
+// window the reserve is held to half of it, so there is always something to work with.
 func compactReserve(context, output int) int {
-	return max(context*(100-compactAt)/100, output)
+	return min(max(context*(100-compactAt)/100, output+toolStepTokens), context/2)
 }
 
 // chatPermissions: OpenCode's tools as the chat may use them. The coordinator has no checkout
@@ -132,7 +146,7 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		ctx, _ := x.Caps.ContextLimit()
 		limit := map[string]int{"context": ctx, "output": outputLimit(ctx)}
 		if x.Name == m.Name { // the chat's model: compaction at compactAt of its working context
-			ctx = workingContext(t, ctx)
+			ctx = workingContext(ctx)
 			out := outputLimit(ctx)
 			if leanChat(t) {
 				out = min(out, coordinatorOutput) // (its replies are short: more room for the conversation)
