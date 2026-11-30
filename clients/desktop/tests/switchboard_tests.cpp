@@ -2279,6 +2279,60 @@ private slots:
         QCOMPARE(pd->property("section").toString(), QString("environment"));
         QVERIFY(pd->property("err").toString().contains("not a pair"));
         QVERIFY(!pd->property("saving").toBool()); // (nothing was sent)
+        // the script and variables boxes take a click anywhere in them, not only on the first
+        // line; a long variable wraps and the box grows; a long script line scrolls sideways
+        QObject *hook = nullptr;
+        for (QObject *o : pd->findChildren<QObject *>())
+            if (o->property("placeholder").toString().startsWith("# quick steps"))
+                hook = o;
+        QVERIFY(hook);
+        auto inner = [](QObject *area, const char *cls) -> QQuickItem * {
+            for (QQuickItem *c : area->findChildren<QQuickItem *>())
+                if (c->inherits(cls))
+                    return c;
+            return nullptr;
+        };
+        QQuickItem *envEdit = inner(env, "QQuickTextEdit"), *hookEdit = inner(hook, "QQuickTextEdit");
+        QQuickItem *hookFlick = inner(hook, "QQuickFlickable");
+        QVERIFY(envEdit && hookEdit && hookFlick);
+        auto clickIn = [&](QObject *area, qreal x, qreal y) {
+            auto *it = qobject_cast<QQuickItem *>(area);
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, it->mapToScene(QPointF(x, y)).toPoint());
+            QTest::qWait(20);
+        };
+        auto *envItem = qobject_cast<QQuickItem *>(env), *hookItem = qobject_cast<QQuickItem *>(hook);
+        env->setProperty("text", "");
+        hook->setProperty("text", "abc\ndef");
+        QTest::qWait(50);
+        clickIn(env, envItem->width() / 2, envItem->height() - 15); // (inside, well below the one line)
+        QVERIFY(envEdit->hasActiveFocus());
+        h.shot("env-empty-clicked");
+        clickIn(hook, hookItem->width() / 2, hookItem->height() - 4); // (the border margin: to the end)
+        QVERIFY(hookEdit->hasActiveFocus());
+        QCOMPARE(hookEdit->property("cursorPosition").toInt(), 7);
+        clickIn(hook, 4, 17); // (the left margin by line 1: its start, not the end)
+        QCOMPARE(hookEdit->property("cursorPosition").toInt(), 0);
+        clickIn(env, envItem->width() / 2, envItem->height() / 2);
+        QVERIFY(envEdit->hasActiveFocus());
+        clickIn(hook, 12, 17); // (on line 1: the cursor goes where you click, not to the end)
+        QVERIFY(hookEdit->hasActiveFocus());
+        QVERIFY(hookEdit->property("cursorPosition").toInt() < 3);
+        env->setProperty("text", "A=1");
+        QTest::qWait(20);
+        const qreal shortHeight = envItem->implicitHeight();
+        env->setProperty("text", "A=1\nNODE_OPTIONS=" + QString("--max-old-space-size=4096 ").repeated(12) + QString("x").repeated(150));
+        QTRY_VERIFY(envEdit->property("lineCount").toInt() > 3);
+        QVERIFY(envEdit->property("contentWidth").toReal() <= envEdit->width());
+        QTRY_VERIFY(envItem->implicitHeight() > shortHeight);
+        // scripts stay unwrapped: the line runs on, and the box follows the cursor along it
+        hook->setProperty("text", "echo " + QString("x").repeated(300));
+        QTest::qWait(20);
+        QCOMPARE(hookEdit->property("lineCount").toInt(), 1);
+        QVERIFY(hookEdit->width() > hookFlick->width());
+        hookEdit->forceActiveFocus();
+        hookEdit->setProperty("cursorPosition", hookEdit->property("length"));
+        QTRY_VERIFY(hookFlick->property("contentX").toReal() > 0);
+        h.shot("env-long-wrapped");
         QMetaObject::invokeMethod(pd, "close");
         // a new project: the form is empty, on General, without what needs a project
         QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, false));
