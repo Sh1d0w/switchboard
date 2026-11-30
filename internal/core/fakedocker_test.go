@@ -142,6 +142,11 @@ func fakeDocker(args []string) int {
 		fmt.Fprintln(os.Stderr, "fake docker: no state")
 		return 1
 	}
+	// FAKE_DOCKER_BUILD_FAIL: a build prints it (as build output) and fails
+	if out := os.Getenv("FAKE_DOCKER_BUILD_FAIL"); out != "" && (args[0] == "build" || (args[0] == "buildx" && len(args) > 1 && args[1] == "build")) {
+		fmt.Fprintln(os.Stderr, out)
+		return 1
+	}
 	if args[0] == "container" && len(args) > 1 { // docker container inspect …
 		args = args[1:]
 	}

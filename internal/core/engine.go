@@ -7,12 +7,15 @@ package core
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -249,12 +252,41 @@ func (e *Engine) secretValues(projectID string) []string {
 	secs, _ := e.st.Secrets(projectID)
 	var vals []string
 	for _, x := range secs {
-		if len(x.Value) >= 6 { // shorter values would mask ordinary words
-			vals = append(vals, x.Value)
+		vals = append(vals, secretForms(x.Value)...)
+	}
+	// longest first: a value that contains another is masked whole
+	slices.SortFunc(vals, func(a, b string) int { return len(b) - len(a) })
+	e.secrets[projectID] = slices.Compact(vals)
+	return e.secrets[projectID]
+}
+
+// secretForms: what to mask for a secret value. The value itself, the lines of a multi-line
+// one (a key file: logs print it a line at a time, behind prefixes), and its base64 and URL
+// encodings (as a tool may print it). Shorter pieces than 6 characters would mask ordinary
+// words, so they're left alone: masking is a safety net, not a guarantee.
+func secretForms(v string) []string {
+	var out []string
+	add := func(s string) {
+		if len(s) >= 6 {
+			out = append(out, s)
 		}
 	}
-	e.secrets[projectID] = vals
-	return vals
+	add(v)
+	if strings.Contains(v, "\n") {
+		for _, l := range strings.Split(v, "\n") {
+			if l = strings.TrimSpace(l); len(l) >= 12 { // (not "-----END" lines and the like)
+				add(l)
+			}
+		}
+	}
+	if len(v) >= 6 {
+		add(strings.TrimRight(base64.StdEncoding.EncodeToString([]byte(v)), "="))
+		add(strings.TrimRight(base64.URLEncoding.EncodeToString([]byte(v)), "="))
+		if q := url.QueryEscape(v); q != v {
+			add(q)
+		}
+	}
+	return out
 }
 
 // mask replaces secret values inside the JSON payload's string values (never keys).

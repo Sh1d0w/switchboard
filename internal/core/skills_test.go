@@ -34,7 +34,7 @@ func TestSystemBootstrapSkillParses(t *testing.T) {
 	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
 		t.Errorf("bootstrap skill frontmatter: %+v", s)
 	}
-	for _, want := range []string{"trixie", "one command per line", "verification block", "/run/secrets/", "/usr/local/bin", "```bash", "bash -n", "Never write a checksum from memory", "switchboard_spawn_agent", "artifact"} {
+	for _, want := range []string{"trixie", "one command per line", "verification block", "/run/secrets/", "/usr/local/bin", "```bash", "bash -n", "Never write a checksum from memory", "switchboard_spawn_agent", "switchboard_project_bootstrap_save", "switchboard_project_bootstrap"} {
 		if !strings.Contains(s.Body, want) {
 			t.Errorf("bootstrap skill doesn't mention %q", want)
 		}

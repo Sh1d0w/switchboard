@@ -248,48 +248,74 @@ func (e *Engine) EnsureProjectImage(ctx context.Context, projectID string, force
 	if err != nil {
 		return "", err
 	}
-	secs, _ := e.st.Secrets(p.ID)
-	build := map[string]string{}
-	for _, s := range secs {
-		if s.Scope == "build" {
-			build[s.Name] = s.Value
-		}
-	}
-	var logBuf bytes.Buffer
-	building := false
-	res, err := e.images.Project(ctx, ImageRequest{ProjectID: p.ID, Bootstrap: p.Bootstrap, BuildSecrets: build, Force: force},
-		func(line string) {
-			if !building {
-				building = true
-				p.BuildStatus = "building"
-				_ = e.st.UpdateProject(p)
-				e.Emit(p.ID, "", "build", map[string]string{"status": "building"}, false)
-			}
-			logBuf.WriteString(line + "\n")
-			e.Emit(projectID, "", "build_log", map[string]string{"text": line}, true)
-		})
-	p, perr := e.st.Project(projectID)
-	if perr != nil {
-		return "", perr
-	}
-	if building {
-		p.BuildLog = e.maskText(p.ID, tail(logBuf.String(), 20000))
-	}
+	b, err := e.buildImage(ctx, p, p.Bootstrap, force)
 	if err != nil {
-		p.BuildStatus = "failed"
-		_ = e.st.UpdateProject(p)
-		e.Emit(projectID, "", "build", map[string]string{"status": "failed", "error": err.Error()}, false)
 		return "", err
 	}
 	e.markWarm(store.LocalMachine, p)
-	if building || p.Image != res.Tag || p.BuildStatus != "ready" {
-		p.Image, p.ImageHash, p.BuildStatus = res.Tag, res.Hash, "ready"
-		_ = e.st.UpdateProject(p)
+	// recorded only while the project still has the script that was built (an approved
+	// bootstrap may have replaced it meanwhile, with its own image)
+	if cur, cerr := e.st.Project(projectID); cerr == nil && cur.Bootstrap == p.Bootstrap &&
+		(b.built || cur.Image != b.res.Tag || cur.BuildStatus != "ready") {
+		cur.Image, cur.ImageHash, cur.BuildStatus = b.res.Tag, b.res.Hash, "ready"
+		if b.built {
+			cur.BuildLog = b.log
+		}
+		_ = e.st.SetProjectBuild(cur)
 	}
-	if building {
-		e.Emit(projectID, "", "build", map[string]any{"status": "ready", "hash": res.Hash, "image": res.Tag, "seconds": int(res.Took.Seconds())}, false)
+	return b.res.Tag, nil
+}
+
+type imageBuild struct {
+	res   ImageResult
+	built bool   // it was built now (not reused)
+	log   string // this build's log, secrets masked ("" when reused)
+}
+
+// buildImage builds (or reuses) the project's image for script. A build is recorded on the
+// project as it goes (building, then failed with its log) and streamed as build events; on
+// success the caller records the image.
+func (e *Engine) buildImage(ctx context.Context, p *store.Project, script string, force bool) (imageBuild, error) {
+	secs, _ := e.st.Secrets(p.ID)
+	secrets := map[string]string{}
+	for _, s := range secs {
+		if s.Scope == "build" {
+			secrets[s.Name] = s.Value
+		}
 	}
-	return res.Tag, nil
+	var logBuf bytes.Buffer
+	var b imageBuild
+	rec := *p
+	res, err := e.images.Project(ctx, ImageRequest{ProjectID: p.ID, Bootstrap: script, BuildSecrets: secrets, Force: force},
+		func(line string) {
+			if !b.built {
+				b.built = true
+				rec.BuildStatus = "building"
+				_ = e.st.SetProjectBuild(&rec)
+				e.Emit(p.ID, "", "build", map[string]string{"status": "building"}, false)
+			}
+			logBuf.WriteString(line + "\n")
+			e.Emit(p.ID, "", "build_log", map[string]string{"text": line}, true)
+		})
+	b.res = res
+	if b.built {
+		b.log = e.maskText(p.ID, tail(logBuf.String(), 20000))
+	}
+	if err != nil {
+		if cur, cerr := e.st.Project(p.ID); cerr == nil {
+			cur.BuildStatus = "failed"
+			if b.built {
+				cur.BuildLog = b.log
+			}
+			_ = e.st.SetProjectBuild(cur)
+		}
+		e.Emit(p.ID, "", "build", map[string]string{"status": "failed", "error": e.maskText(p.ID, err.Error())}, false)
+		return b, err
+	}
+	if b.built {
+		e.Emit(p.ID, "", "build", map[string]any{"status": "ready", "hash": res.Hash, "image": res.Tag, "seconds": int(res.Took.Seconds())}, false)
+	}
+	return b, nil
 }
 
 type lineWriter struct {
