@@ -2497,6 +2497,68 @@ private slots:
         h.shot("sidebar-queued");
     }
 
+    // Several projects in the sidebar (pictures with SB_SHOTS): the open one, one with an unread
+    // main chat, an idle one, a stopped one that needs you, and an unread one with a long name.
+    // Every name reads alike, at full strength; unread is a dot just after the name.
+    void sidebarProjectNames() {
+        AppHarness h("http://127.0.0.1:1", "dark", 300, 440);
+        Backend &b = h.backend;
+        auto chat = [&](const char *id, const char *pid, const char *parent, const char *title, const char *status, int pending, bool unread, qint64 created) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"role", "implementer"}, {"title", title}, {"status", status}, {"pending", pending}, {"unread", unread},
+                                               {"created", created}, {"branch", ""}});
+        };
+        chat("mq", "pq", "", "QualiBooth", "idle", 0, true, 1);
+        chat("ms", "ps", "", "Switchboard", "running", 0, false, 2);
+        chat("hs", "ps", "ms", "Fix server-update banner", "idle", 1, false, 3);
+        chat("mp", "pp", "", "Personal", "stopped", 0, false, 4);
+        chat("mh", "ph", "", "Horeca", "idle", 0, false, 5);
+        chat("ml", "pl", "", "A project with a rather long name", "idle", 0, true, 6);
+        b.m_projects = {QVariantMap{{"id", "pq"}, {"name", "QualiBooth"}}, QVariantMap{{"id", "ps"}, {"name", "Switchboard"}},
+                        QVariantMap{{"id", "pp"}, {"name", "Personal"}}, QVariantMap{{"id", "ph"}, {"name", "Horeca"}},
+                        QVariantMap{{"id", "pl"}, {"name", "A project with a rather long name"}}};
+        b.m_inbox = {QVariantMap{{"id", "ib_q"}, {"kind", "question"}, {"project_id", "pp"}, {"thread_id", "mp"}, {"body", "Which one?"}}};
+        b.m_projectId = "ps";
+        b.m_threadId = "hs";
+        for (const char *p : {"pq", "pp", "ph", "pl"})
+            b.m_collapsed.insert(p);
+        b.m_collapsed.remove("ps");
+        b.rebuildTree();
+        QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        QTRY_VERIFY(h.texts().contains("Horeca"));
+        QHash<QString, QQuickItem *> names;
+        for (QQuickItem *n : itemsNamed(h.view.contentItem(), "projectName"))
+            if (n->isVisible())
+                names.insert(n->property("text").toString(), n);
+        QCOMPARE(names.size(), 5);
+        const QQuickItem *first = names.value("Personal");
+        for (QQuickItem *n : std::as_const(names)) { // alike: no name dimmed or thinner than another
+            QCOMPARE(n->property("color"), first->property("color"));
+            QCOMPARE(n->property("font").value<QFont>().weight(), first->property("font").value<QFont>().weight());
+        }
+        QCOMPARE(first->property("color").value<QColor>(), QColor(h.theme->strong()));
+        QStringList dotted;
+        for (QQuickItem *n : std::as_const(names)) {
+            QQuickItem *dot = nullptr;
+            for (QQuickItem *s : n->parentItem()->childItems())
+                if (s->objectName() == "unreadDot")
+                    dot = s;
+            QVERIFY(dot);
+            if (!dot->isVisible())
+                continue;
+            dotted << n->property("text").toString();
+            // just after the name (a long one elides and keeps its dot in the row)
+            QVERIFY(dot->x() >= n->x() + n->width());
+            QVERIFY(dot->x() - (n->x() + n->width()) < 12);
+            QVERIFY(dot->x() + dot->width() <= n->parentItem()->width());
+        }
+        dotted.sort();
+        QCOMPARE(dotted, (QStringList{"A project with a rather long name", "QualiBooth"}));
+        QVERIFY(names.value("A project with a rather long name")->property("truncated").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        h.shot("sidebar-project-names");
+    }
+
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
     // helper and another top-level chat; the pane tells the main chat from the others.
     void sidebarAndChatPaneLoad() {
