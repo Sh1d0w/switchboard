@@ -1047,18 +1047,22 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if strings.TrimSpace(text) == "" && len(atts) == 0 {
 		return fmt.Errorf("empty message")
 	}
-	if plan.switchTo != "" && plan.switchTo != t.ModelID {
+	form, switched := mentionNamed, false // (a chat already on the mentioned model isn't told it switched)
+	if leanChat(t) {
+		form = mentionCoordinator
+	} else if plan.switchTo != "" && plan.switchTo != t.ModelID {
 		if err := e.SetModel(t.ID, plan.switchTo); err != nil {
 			return err
 		}
 		if t, err = e.st.Thread(t.ID); err != nil {
 			return err
 		}
+		form, switched = mentionSwitched, true
 	}
 	// what the agent reads: mentions rewritten, then "/name …" runs a skill (the agent gets
 	// the message with the skill's instructions, expanded here, so every app and sbctl get
 	// it); the transcript keeps it as typed.
-	said := rewriteMentions(text, plan.snaps, leanChat(t))
+	said := rewriteMentions(text, plan.snaps, form)
 	body, skill := e.expandSlash(t.ProjectID, said)
 	if leanChat(t) && len(plan.snaps) > 0 {
 		body += "\n\n" + mentionHint
@@ -1075,6 +1079,9 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	}
 	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
+		if switched { // (the switch stays: say so rather than leave it unexplained)
+			return fmt.Errorf("the chat switched to %s, but your message couldn't be delivered: %w", e.modelName(t.ModelID), err)
+		}
 		return err
 	}
 	if len(atts) > 0 {

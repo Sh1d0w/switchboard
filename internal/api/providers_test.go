@@ -129,6 +129,22 @@ func TestNewChatWithAMention(t *testing.T) {
 	if code != 201 || out["model_id"] != pv.ID+"/b" {
 		t.Errorf("new chat: %d %v", code, out)
 	}
+	// no text: a mention without a token gets one written (and posted); a token not in the
+	// (empty) text is no mention, so the chat starts as asked, with nothing sent
+	code, out = do(t, h, "POST", "/api/v1/projects/"+p.ID+"/threads", "", `{"kind":"chat","mentions":[{"model_id":"`+pv.ID+`/b"}]}`)
+	if code != 201 || out["model_id"] != pv.ID+"/b" {
+		t.Errorf("token written: %d %v", code, out)
+	}
+	if evs, _ := st.Events("", out["id"].(string), 0, 50); !hasEvent(evs, "user_message", `"text":"@b"`) {
+		t.Errorf("the written token wasn't posted: %+v", evs)
+	}
+	code, out = do(t, h, "POST", "/api/v1/projects/"+p.ID+"/threads", "", `{"kind":"chat","mentions":[{"model_id":"`+pv.ID+`/b","text":"@b"}]}`)
+	if code != 201 || out["model_id"] != pv.ID+"/a" {
+		t.Errorf("no text: %d %v", code, out)
+	}
+	if evs, _ := st.Events("", out["id"].(string), 0, 50); hasEvent(evs, "user_message", "") {
+		t.Error("an empty message was posted")
+	}
 	before, _ := st.Threads(p.ID)
 	if code, out := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/threads", "", `{"kind":"chat","text":"@c hi","mentions":[{"model_id":"`+pv.ID+`/c","text":"@c"}]}`); code != 400 {
 		t.Errorf("a gone model: %d %v", code, out)
@@ -136,4 +152,13 @@ func TestNewChatWithAMention(t *testing.T) {
 	if after, _ := st.Threads(p.ID); len(after) != len(before) {
 		t.Error("a chat was made for the refused message")
 	}
+}
+
+func hasEvent(evs []store.Event, typ, contains string) bool {
+	for _, ev := range evs {
+		if ev.Type == typ && strings.Contains(string(ev.Payload), contains) {
+			return true
+		}
+	}
+	return false
 }

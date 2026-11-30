@@ -1330,17 +1330,20 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 		req.Title = map[string]string{"orchestrator": "Orchestrator", "chat": "New chat"}[req.Kind]
 	}
 	t := &store.Thread{ProjectID: p.ID, Kind: req.Kind, Title: req.Title, ModelID: req.ModelID}
-	// (no chat is made for a bad first message; one that mentions a model starts on it)
-	if switchTo, err := a.e.CheckMentions(t, req.Text, req.Mentions); err != nil {
+	// (no chat is made for a bad first message; one that mentions a model starts on it, and
+	// mentions without a token have the server write it into the text)
+	switchTo, first, err := a.e.CheckMentions(t, req.Text, req.Mentions)
+	if err != nil {
 		return err
-	} else if switchTo != "" {
+	}
+	if switchTo != "" {
 		t.ModelID = switchTo
 	}
 	if err := a.st.CreateThread(t); err != nil {
 		return err
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
-	if strings.TrimSpace(req.Text) != "" {
+	if strings.TrimSpace(first) != "" {
 		if err := a.e.PostUserMessageWith(t.ID, req.Text, req.Grant, nil, req.Mentions); err != nil {
 			return err
 		}
