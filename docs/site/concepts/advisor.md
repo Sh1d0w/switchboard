@@ -36,9 +36,13 @@ with the next tool result:
 
 When a chat goes round in a **loop** (its last 20 tool calls are the same few calls with the same
 results), Switchboard doesn't just remind it: it consults the advisor itself, on the chat's
-behalf (situation `stuck`, with the calls it repeats), and hands the advice over with a warning.
-A chat in a loop rarely thinks of consulting. If it keeps looping after the advice, Switchboard
-ends its turn and tells its coordinator. Without an advisor the warning comes alone. See
+behalf (situation `stuck`, with the calls it repeats and the workspace's uncommitted changes,
+which the runner sends after the chat's next step), and hands the advice over with a warning.
+A chat in a loop rarely thinks of consulting. This advice comes as Switchboard's instruction,
+not as a second opinion to weigh: act on it now, and an agent whose record contradicts it tells
+its coordinator what blocks it instead of going back to the loop. If it keeps looping after the
+advice, or loops again later in the same turn, Switchboard ends its turn and tells its
+coordinator. Without an advisor the warning comes alone. See
 [Stopping](projects-and-agents.md#stopping).
 
 A chat that already consulted on its plan in that turn isn't reminded. A chat can consult at
@@ -58,17 +62,24 @@ agent's own account of things, because a stuck agent tends to misread its situat
 4. **Its todo list.**
 5. **Its recent steps**:
    - failed tool calls with the end of their output, where the error is;
-   - successful calls in one line each;
+   - the latest 8 successful calls with their output (its start and end): a call that
+     "succeeds" can still hold the failure, as `make test | tail` does;
+   - older successful calls in one line each, plus up to 3 of their lines that report a
+     failure (`FAIL`, `error`, `panic`, `not found`…);
    - what it said, and messages;
    - repeats of the same call collapsed ("×3 in a row"), with the latest output.
-
-   The agent's private reasoning is left out on purpose, so the advisor isn't anchored on its
-   hypothesis.
-6. **Its workspace's uncommitted changes**: `git status`, the diff's summary, the diff for each
+6. **Its latest reasoning**, labelled as its own account to check against the steps. Without
+   it the advisor once contradicted an agent's right diagnosis it had no way to see.
+7. **Its workspace's uncommitted changes**: `git status`, the diff's summary, the diff for each
    repository, and the first few small new files as they are (git's diff leaves them out). The
-   runner reads them inside the chat's container with each consultation.
-7. **The earlier advice** in that chat. The steps listed in item 5 are then only those after it.
-8. **The agent's question, situation, plan** and any excerpts it quoted, last.
+   runner reads them inside the chat's container with each consultation, and for a loop
+   consultation sends them after the chat's next step (the advisor waits up to 30 seconds,
+   then goes without).
+8. **The earlier advice** in that chat. The steps listed in item 5 are then only those after it.
+9. **What it works with**: an agent's rules as its prompt states them, and its Switchboard
+   tools, one line each, so the advice fits what it can and may do (for instance, a screenshot
+   goes in a pull request with `upload_image`, never committed).
+10. **The agent's question, situation, plan** and any excerpts it quoted, last.
 
 Each part has a size budget. Long parts keep their beginning and their end.
 
@@ -81,6 +92,7 @@ for up to 200 seconds (a reasoning model thinks first).
 ## What happens with the answer
 
 - The agent gets the advice framed as a second opinion to weigh. It carries no permissions.
+  (Advice Switchboard asked for about a loop comes as its instruction instead; see above.)
 - The chat shows an **advisor card**: the situation, the advisor's model and how long it took,
   the question, and the advice, folded to a few lines with **Show all advice**.
 - **Cost:** the control plane makes the call with the provider's key, so keys never enter a

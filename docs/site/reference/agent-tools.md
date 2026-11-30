@@ -26,7 +26,7 @@ Some calls are checked inside the container before they reach the control plane,
 
 | Tool | What happens first |
 |---|---|
-| `report` | Refused if any repository in `/work` has uncommitted changes, including new files git doesn't ignore. A repository whose `git status` fails counts as not clean. Your branch is what gets merged, so uncommitted work would be lost. |
+| `report` | Refused if any repository in `/work` has uncommitted changes, including new files git doesn't ignore. A repository whose `git status` fails counts as not clean. Your branch is what gets merged, so uncommitted work would be lost. Then the runner adds `changed_files`: the files the branch changed since it started (`repo/path`, against its base, `upstream/HEAD`, `origin/sb/main` or `origin/HEAD`, the first that exists), for the proof check below. |
 | `spawn_agent`, `push_branch`, `open_pull_request`, `report`, `mark_done` | The chat's committed work is published to its branch on the project mirror first, so the new agent, push, PR, report or Done check sees the latest commits. The runner then tells the control plane which commits it published, so a branch another agent rewrites can be put back. If publishing fails, the call is refused (except `spawn_agent`, which goes ahead; the new agent just doesn't see the unpublished commits). |
 | `attach` | The runner reads the file itself (the control plane can't see inside the container) and sends it along, base64-encoded. The path must resolve, after symlinks, to a regular file under `/work`, at most 50 MB. |
 
@@ -174,6 +174,9 @@ An agent's final action: delivers its result to the chat that started it. Agents
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
+| `not_shown` | string | no | Only for a change to the user interface it couldn't show on screen: exactly why (the error output, the missing tool). |
+
+**Proof check.** A report whose `changed_files` include a user-interface file (`.qml`, `.ui`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, Android `res/layout*/*.xml`, and `.kt`, `.swift` or `.dart` under a `ui`, `screen(s)`, `view(s)`, `widget(s)` or `compose` directory; not tests, `.test.`/`.spec.`/`.stories.` files or anything under `docs/`) is refused until the agent has shown its change since its task came: attached an image or a video (`attach`) or completed an `upload_image` for its pull request. The error names the files and says how (run the app offscreen or under Xvfb, screenshot, attach, put it in the pull request). An agent that really can't passes `not_shown`, and its parent gets the report with "Not shown on screen (the agent's reason): …". The check runs after the todo check, never for a memory tidy, and lets a report without `changed_files` (an older runner) through.
 
 ### `switchboard_set_pull_request_state`
 
@@ -602,6 +605,8 @@ Consults the [advisor](../concepts/advisor.md), a model chosen for the server or
 | `context` | string | no | Excerpts the advisor needs (code, errors), quoted exactly: it can't read files. |
 
 The runner adds the workspace's uncommitted changes (`git status`, diff summary and diff per repository). The control plane builds the brief from the chat's record and calls the advisor with the provider's key; the chat's project pays.
+
+The advisor also gets the agent's latest reasoning, the output of its latest steps, and its rules and tools (see [What the advisor sees](../concepts/advisor.md#what-the-advisor-sees)).
 
 **Returns** `<advisor-advice model="…">…</advisor-advice>` and a line saying it's a second opinion that gives no permissions. Errors: no advisor for the project, a bad situation, no question, more than 6 consultations this turn, or the advisor failing or answering nothing.
 
