@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "hostsetup.h"
 #include "loopbackauth.h"
+#include "meshroute.h"
 #include "serveraddress.h"
 
 #include <QClipboard>
@@ -32,7 +33,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
     // the server's address: fine as it is, or (plain http to a name) checked in refresh()
     // before anything is sent there
-    m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine;
+    m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine && !MeshRoute::needsMesh(QUrl(baseUrl));
     m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
     pruneCache();
     m_reconnect.setSingleShot(true);
@@ -201,23 +202,75 @@ void Backend::startLocal(const QJSValue &callback) {
 
 QString Backend::serverAddress(const QString &rawUrl) const { return ServerAddress::normalize(rawUrl); }
 
-void Backend::checkPlain(const QString &url, std::function<void(const QString &, bool)> done) {
+// plain http to ip: "" when it goes out of a mesh interface (or stays on this computer)
+static QString meshProblem(const QString &host, const QHostAddress &ip) {
+    const QString why = MeshRoute::viaMesh(ip);
+    return why.isEmpty() ? QString() : Backend::tr("Not sending anything to %1 over plain http: %2. Is the mesh up on this computer?").arg(host, why);
+}
+
+void Backend::checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done) {
     const QUrl u(url);
     const QString refused = tr("Use https for %1: plain http goes only to this computer or a mesh (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses.").arg(u.host());
     switch (ServerAddress::check(u)) {
-    case ServerAddress::Plain::Fine:
-        return done({}, false);
+    case ServerAddress::Plain::Fine: {
+        QHostAddress ip;
+        if (MeshRoute::needsMesh(u, &ip))
+            return done(meshProblem(u.host(), ip), false, url);
+        return done({}, false, url);
+    }
     case ServerAddress::Plain::Refused:
-        return done(refused, false);
+        return done(refused, false, {});
     case ServerAddress::Plain::Resolve:
         break;
     }
-    // a name over http: only when every address it has is on this computer or a mesh
-    QHostInfo::lookupHost(u.host(), this, [refused, done, host = u.host()](const QHostInfo &info) {
+    // a name over http: only when every address it has is on this computer or a mesh, and
+    // then to the address checked (never resolved again for this connection)
+    QHostInfo::lookupHost(u.host(), this, [refused, done, u, url](const QHostInfo &info) {
         if (info.error() != QHostInfo::NoError)
-            return done(tr("Couldn't find %1: %2").arg(host, info.errorString()), true);
-        done(ServerAddress::allMesh(info.addresses()) ? QString() : refused, true);
+            return done(tr("Couldn't find %1: %2").arg(u.host(), info.errorString()), true, {});
+        if (!ServerAddress::allMesh(info.addresses()))
+            return done(refused, true, {});
+        QHostAddress ip = info.addresses().constFirst();
+        for (const QHostAddress &a : info.addresses())
+            if (a.protocol() == QAbstractSocket::IPv4Protocol) {
+                ip = a;
+                break;
+            }
+        QUrl d(u);
+        d.setHost(MeshRoute::unmapped(ip).toString());
+        const QString dial = d.toString(QUrl::RemoveUserInfo);
+        done(MeshRoute::unmapped(ip).isLoopback() ? QString() : meshProblem(u.host(), ip), true, dial);
     });
+}
+
+QNetworkRequest Backend::serverRequest(const QUrl &url) const {
+    QNetworkRequest req(url);
+    const QUrl b(m_base);
+    if (!m_dial.isEmpty() && m_dial != m_base) // (dialled by the checked address: the name stays in Host)
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    return req;
+}
+
+bool Backend::serverOk(QString *err) {
+    if (!m_baseChecked) {
+        *err = m_error.isEmpty() ? tr("Not connected yet.") : m_error;
+        return false;
+    }
+    QHostAddress ip;
+    if (!MeshRoute::needsMesh(QUrl(dialBase()), &ip))
+        return true;
+    if (const QString why = meshProblem(QUrl(m_base).host(), ip); !why.isEmpty()) {
+        // the mesh went down (or a LAN took the route): nothing more goes there until a
+        // reconnect has checked the address again
+        m_baseChecked = false;
+        closeStream();
+        setConnected(false);
+        setError(why);
+        m_reconnect.start();
+        *err = why;
+        return false;
+    }
+    return true;
 }
 
 void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
@@ -230,15 +283,20 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
     if (base.isEmpty())
         return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"), {});
     // (this carries storage credentials and the backup key: never in the clear off the mesh)
-    checkPlain(base, [this, base, method, path, body, reply](const QString &err, bool) mutable {
+    checkPlain(base, [this, base, method, path, body, reply](const QString &err, bool, const QString &dial) mutable {
         if (!err.isEmpty())
             return reply(err, {});
-        sendAt(base, method, path, body, reply);
+        sendAt(base, dial, method, path, body, reply);
     });
 }
 
-void Backend::sendAt(const QString &base, const QString &method, const QString &path, const QVariant &body, std::function<void(const QString &, const QVariant &)> reply) {
-    QNetworkRequest req(QUrl(base + "/api/v1" + path));
+void Backend::sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
+                     std::function<void(const QString &, const QVariant &)> reply) {
+    QNetworkRequest req(QUrl(dial + "/api/v1" + path));
+    if (dial != base) {
+        const QUrl b(base);
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    }
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(120000);
     QByteArray data;
@@ -343,7 +401,7 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
         return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
     // Plain http only to this computer or a mesh; to a name, only when all its addresses are
     // (and once confirmed: the name's owner decides where it points)
-    checkPlain(url, [this, url, fn, fail, confirmed](const QString &err, bool named) mutable {
+    checkPlain(url, [this, url, fn, fail, confirmed](const QString &err, bool named, const QString &dial) mutable {
         if (!err.isEmpty())
             return fail(err);
         if (named && !confirmed) {
@@ -351,12 +409,16 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
                 fn.call({QJSValue(QString()), QJSValue(tr("%1 is reached over plain http. That's safe only on a mesh that encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect anyway?").arg(QUrl(url).host()))});
             return;
         }
-        probeAndSave(url, fail);
+        probeAndSave(url, dial, fail);
     });
 }
 
-void Backend::probeAndSave(const QString &url, std::function<void(const QString &)> fail) {
-    QNetworkRequest req(QUrl(url + "/api/v1/health"));
+void Backend::probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail) {
+    QNetworkRequest req(QUrl(dial + "/api/v1/health"));
+    if (dial != url) {
+        const QUrl b(url);
+        req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    }
     req.setTransferTimeout(10000);
     QNetworkReply *r = m_net.get(req);
     connect(r, &QNetworkReply::finished, this, [r, url, fail]() mutable {
@@ -400,6 +462,9 @@ void Backend::setConnected(bool c) {
     if (c == m_connected)
         return;
     m_connected = c;
+    // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting
+    if (!c && (MeshRoute::needsMesh(QUrl(m_base)) || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Resolve))
+        m_baseChecked = false;
     emit connectedChanged();
     if (c)
         setError({});
@@ -424,7 +489,12 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
         QTimer::singleShot(250, this, [this, method, path, body, cb] { callStatus(method, path, body, cb); });
         return;
     }
-    QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
+    if (QString err; !serverOk(&err)) {
+        if (cb)
+            cb(0, err, {});
+        return;
+    }
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
     req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
@@ -568,15 +638,15 @@ void Backend::loadServer() {
 }
 
 void Backend::upload(const QString &path, const QString &file, std::function<void(const QString &)> done) {
-    if (!m_baseChecked)
-        return done(m_error.isEmpty() ? tr("Not connected yet.") : m_error);
+    if (QString err; !serverOk(&err))
+        return done(err);
     auto *f = new QFile(file);
     if (!f->open(QIODevice::ReadOnly)) {
         delete f;
         done(tr("Can't read %1.").arg(file));
         return;
     }
-    QNetworkRequest req(QUrl(m_base + "/api/v1" + path));
+    QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
     req.setTransferTimeout(600000);
     QNetworkReply *reply = m_net.put(req, f);
@@ -597,8 +667,13 @@ void Backend::upload(const QString &path, const QString &file, std::function<voi
 // polls the server until it answers, as `version` when one is given
 void Backend::waitForServer(const QString &version, int tries, std::function<void(const QString &)> done) {
     QTimer::singleShot(1000, this, [this, version, tries, done] {
-        QNetworkRequest req(QUrl(m_base + "/api/v1/health"));
+        QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1/health"));
         req.setTransferTimeout(3000);
+        if (QString err; !serverOk(&err)) {
+            if (tries <= 0)
+                return done(err);
+            return waitForServer(version, tries - 1, done);
+        }
         QNetworkReply *reply = m_net.get(req);
         connect(reply, &QNetworkReply::finished, this, [this, reply, version, tries, done] {
             reply->deleteLater();
@@ -662,12 +737,13 @@ void Backend::restartServer(const QJSValue &callback) {
 
 void Backend::refresh() {
     if (!m_baseChecked) { // a saved http name must still be a mesh one before anything goes there
-        checkPlain(m_base, [this](const QString &err, bool) {
+        checkPlain(m_base, [this](const QString &err, bool, const QString &dial) {
             if (!err.isEmpty()) { // (and again in a moment: DNS may come back, or the network)
                 setError(err);
                 m_reconnect.start();
                 return;
             }
+            m_dial = dial;
             m_baseChecked = true;
             refresh();
         });
@@ -1473,9 +1549,9 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
             onDone.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(ref)});
     };
     auto *f = new QFile(QUrl(fileUrl).toLocalFile());
-    if (!m_baseChecked) {
+    if (QString err; !serverOk(&err)) {
         delete f;
-        QTimer::singleShot(0, this, [finish, err = tr("Not connected yet.")]() mutable { finish(err, {}); });
+        QTimer::singleShot(0, this, [finish, err]() mutable { finish(err, {}); });
         return handle;
     }
     if (threadId.isEmpty() || !f->open(QIODevice::ReadOnly)) {
@@ -1483,9 +1559,9 @@ int Backend::uploadAttachment(const QString &threadId, const QString &fileUrl, c
         QTimer::singleShot(0, this, [finish, err = tr("Can't read this file.")]() mutable { finish(err, {}); });
         return handle;
     }
-    QUrl url(m_base + "/api/v1/threads/" + threadId + "/attachments");
+    QUrl url(dialBase() + "/api/v1/threads/" + threadId + "/attachments");
     url.setQuery("name=" + QString::fromLatin1(QUrl::toPercentEncoding(name)), QUrl::StrictMode);
-    QNetworkRequest req(url);
+    QNetworkRequest req = serverRequest(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");
     req.setTransferTimeout(600000);
     QNetworkReply *reply = m_net.post(req, f);
@@ -1937,7 +2013,7 @@ void Backend::saveArtifact(const QString &content, int baseVersion) {
 }
 
 // QML's network access goes through GuardedNetworkAccessManager, which only fetches blobs.
-QString Backend::blobUrl(const QString &sha) const { return m_base + "/api/v1/blobs/" + sha; }
+QString Backend::blobUrl(const QString &sha) const { return dialBase() + "/api/v1/blobs/" + sha; }
 
 // The attachment cache keeps what was opened in the last two weeks (the server has it all).
 void Backend::pruneCache() {
@@ -1965,7 +2041,11 @@ void Backend::cacheBlob(const QString &sha, const QString &name, std::function<v
         done(path);
         return;
     }
-    QNetworkRequest req(QUrl(blobUrl(sha)));
+    if (QString err; !serverOk(&err)) {
+        emit toast(tr("Couldn't download the file: %1").arg(err));
+        return;
+    }
+    QNetworkRequest req = serverRequest(QUrl(blobUrl(sha)));
     QNetworkReply *reply = m_net.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, path, done] {
         reply->deleteLater();
@@ -2075,13 +2155,13 @@ QString Backend::modelLabel(const QString &modelId) const {
 
 void Backend::openStream() {
     closeStream();
-    if (!m_baseChecked)
+    if (QString err; !serverOk(&err))
         return; // (refresh() opens it once the address is checked)
-    QUrl url(m_base + "/api/v1/stream");
+    QUrl url(dialBase() + "/api/v1/stream");
     QUrlQuery q;
     q.addQueryItem("since", QString::number(m_lastEventId));
     url.setQuery(q);
-    QNetworkRequest req(url);
+    QNetworkRequest req = serverRequest(url);
     req.setRawHeader("Accept", "text/event-stream");
     // The server pings every 20 s, so a silent 45 s means the connection is dead.
     req.setTransferTimeout(45000);

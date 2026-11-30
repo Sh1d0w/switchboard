@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
 
     // All QML network access (images, markdown resources) may reach only the daemon.
     // Declared before the engine so it outlives it.
-    GuardedNetworkFactory netFactory(backend.origin());
+    GuardedNetworkFactory netFactory([&backend] { return backend.origin(); });
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;
     engine.addImageProvider("icon", new IconProvider); // image://icon/<name>/<colour>

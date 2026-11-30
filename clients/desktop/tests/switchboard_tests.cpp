@@ -23,6 +23,7 @@
 #include "mentions.h"
 #include "netguard.h"
 #include "prefs.h"
+#include "meshroute.h"
 #include "serveraddress.h"
 #include "previewsandbox.h"
 #include "schedule.h"
@@ -719,6 +720,39 @@ private slots:
         emit h.backend.serverChanged();
         h.shot("server-network-local");
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Plain http to a mesh address goes only out of a mesh interface: here the route to
+    // 10.255.255.1 is the LAN (or nothing), so nothing is sent, by any path.
+    void plainHttpNeedsMeshRoute() {
+        QVERIFY(MeshRoute::viaMesh(QHostAddress("127.0.0.1")).isEmpty());
+        QVERIFY(MeshRoute::viaMesh(QHostAddress("::1")).isEmpty());
+        if (const QString probe = qEnvironmentVariable("SB_MESH_PROBE"); !probe.isEmpty()) // (a real mesh address here)
+            qInfo() << "viaMesh" << probe << "->" << (MeshRoute::viaMesh(QHostAddress(probe)).isEmpty() ? QString("through a mesh interface") : MeshRoute::viaMesh(QHostAddress(probe)));
+        const QString lan = MeshRoute::viaMesh(QHostAddress("10.255.255.1"));
+        QVERIFY2(!lan.isEmpty(), "the LAN passed as a mesh");
+        QVERIFY(MeshRoute::meshRoute(QHostAddress("10.8.0.0"), 24) && MeshRoute::meshRoute(QHostAddress("100.64.0.0"), 10) && MeshRoute::meshRoute(QHostAddress("fd7a:115c:a1e0::"), 48));
+        QVERIFY(!MeshRoute::meshRoute(QHostAddress("0.0.0.0"), 0) && !MeshRoute::meshRoute(QHostAddress("0.0.0.0"), 1) && !MeshRoute::meshRoute(QHostAddress("10.0.0.0"), 7) && !MeshRoute::meshRoute(QHostAddress("2000::"), 3));
+        QVERIFY(MeshRoute::needsMesh(QUrl("http://10.8.0.1:7777")) && !MeshRoute::needsMesh(QUrl("http://127.0.0.1:7777")) && !MeshRoute::needsMesh(QUrl("https://10.8.0.1")));
+        // a saved server on that address: refresh() refuses, and so does every request
+        Backend b("http://10.255.255.1:7777");
+        QVERIFY(!b.m_baseChecked);
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(b.error().contains("Not sending anything to 10.255.255.1"), 3000);
+        QString got = "(none)";
+        b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { got = e; });
+        QTRY_VERIFY(got.contains("Not sending anything"));
+        // the QML guard too
+        GuardedNetworkAccessManager g(QUrl("http://10.255.255.1:7777"));
+        QVERIFY(!g.allowed(QUrl("http://10.255.255.1:7777/api/v1/blobs/" + QString(64, 'a'))));
+        // and connecting to it
+        QJSEngine js;
+        Backend c("http://127.0.0.1:1");
+        c.setEngine(&js);
+        js.evaluate("var got = null; function cb(e, w) { got = [e || '', w || ''] }");
+        c.connectTo("http://10.255.255.1:7777", js.globalObject().property("cb"), true);
+        QTRY_VERIFY(!js.globalObject().property("got").isNull());
+        QVERIFY2(js.evaluate("got[0]").toString().contains("Not sending anything"), qPrintable(js.evaluate("got[0]").toString()));
     }
 
     // QML may fetch only the daemon's blobs (agent markdown embeds images).
@@ -4561,7 +4595,7 @@ Rectangle {
         QQuickView view;
         backend.setEngine(view.engine());
         view.engine()->addImageProvider("icon", new IconProvider);
-        view.engine()->setNetworkAccessManagerFactory(new GuardedNetworkFactory(backend.origin()));
+        view.engine()->setNetworkAccessManagerFactory(new GuardedNetworkFactory([&backend] { return backend.origin(); }));
         for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
                  {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard},
                  {"schedule", &schedule}, {"hostSetup", &hostSetup}})

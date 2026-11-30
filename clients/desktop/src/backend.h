@@ -112,7 +112,7 @@ public:
     int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
-    QUrl origin() const { return QUrl(m_base); }
+    QUrl origin() const { return QUrl(dialBase()); } // (where requests go: the checked IP for an http name)
 
     // Where the app connects: this machine's daemon, or a server chosen in Settings.
     struct Server {
@@ -158,11 +158,20 @@ public:
     // error message when it doesn't. Plain http to a name (it resolved to mesh addresses only)
     // needs confirming once: the callback then gets ("", warning), and confirmed=true goes on.
     Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback, bool confirmed = false);
-    // plain http to a name: every address it resolves to must be on this computer or a mesh;
-    // done(error, wasName) ("" when fine)
-    void checkPlain(const QString &url, std::function<void(const QString &, bool)> done);
-    void probeAndSave(const QString &url, std::function<void(const QString &)> fail);
-    void sendAt(const QString &base, const QString &method, const QString &path, const QVariant &body, std::function<void(const QString &, const QVariant &)> reply);
+    // plain http: to a name, every address it resolves to must be on this computer or a mesh;
+    // to a mesh address, the route must go out of a mesh interface (meshroute.h).
+    // done(error, wasName, dial): dial is the base URL to send to: url itself, or for a name
+    // the checked address (resolved once, so a second lookup can't lead elsewhere)
+    void checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done);
+    void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
+    void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
+                std::function<void(const QString &, const QVariant &)> reply);
+    QString dialBase() const { return m_dial.isEmpty() ? m_base : m_dial; }
+    // a request to the server: the dial address, and the name it was typed as in Host
+    QNetworkRequest serverRequest(const QUrl &url) const;
+    // whether a request may go to the server now (the address checked, and plain http to a
+    // mesh address still routed through a mesh interface); err: why not
+    bool serverOk(QString *err);
     Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     Q_INVOKABLE void chooseServer();   // forget the choice: the first-launch screen asks again
     void setEngine(QJSEngine *engine) { m_engine = engine; }
@@ -408,7 +417,8 @@ private:
 
     QNetworkAccessManager m_net;
     QString m_base;
-    bool m_baseChecked = false; // its address passed checkPlain (once per run)
+    bool m_baseChecked = false; // its address passed checkPlain (again after each disconnect)
+    QString m_dial;              // the checked base URL requests go to ("": m_base)
     bool m_connected = false;
     QString m_error;
     QVariantList m_projects;
