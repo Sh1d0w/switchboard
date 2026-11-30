@@ -85,9 +85,10 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            Icon { name: backend.serverUpdate === "app-older" ? "triangle-alert" : "download"; size: 18; color: Ui.accent; Layout.alignment: Qt.AlignTop; Layout.topMargin: 1 }
+            Icon { name: backend.serverUpdate === "app-older" ? "triangle-alert" : "download"; size: 18; color: Ui.accent; Layout.alignment: Qt.AlignVCenter }
             Text {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Ui.strong; font.pixelSize: Ui.fontBody
@@ -99,6 +100,7 @@ ColumnLayout {
                 })[backend.serverUpdate] || ""
             }
             PrimaryButton {
+                Layout.alignment: Qt.AlignVCenter
                 visible: backend.serverUpdate === "update" || backend.serverUpdate === "restart"
                 text: backend.serverUpdate === "update" ? qsTr("Update server") : qsTr("Restart server")
                 busy: backend.updating !== ""
