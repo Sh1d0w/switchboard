@@ -4,8 +4,8 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 
-// Settings → Export: chats as Markdown transcripts in a zip, to see what a model did (local
-// models above all). Pick a range, and optionally projects and models (none picked: all);
+// Settings → Export: chats as JSON Lines (an events.jsonl per chat) in a zip, to see what a
+// model did (local models above all). Pick a range, and optionally projects and models (none picked: all);
 // the server counts what the export holds as the choices change.
 ColumnLayout {
     id: pane
@@ -193,7 +193,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: qsTr("A zip with a Markdown transcript per chat (messages, reasoning, tool calls, errors, compactions) and a manifest.")
+                    text: qsTr("A zip with an events.jsonl per chat (one JSON object per line: every event, with reasoning, tool calls, model changes, errors, compactions and usage) and a manifest.")
                     color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
                 }
             }
@@ -235,7 +235,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check a transcript before you share it.")
+            text: qsTr("Secret values were masked when the chats were recorded; nothing else is removed. Check the export before you share it.")
             color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
         }
     }

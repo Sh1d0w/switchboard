@@ -10,21 +10,16 @@ type ExportFilter struct {
 	Models   []string `json:"models,omitempty"`
 }
 
-// ExportChat is one chat an export holds: the chat, every model it used, how many of its
-// events a transcript shows, and when it was last active (its newest event, or its own last
+// ExportChat is one chat an export holds: the chat, every model it used, how many events and
+// model requests (usage rows) it has, and when it was last active (its newest event, or its own last
 // change when that's later).
 type ExportChat struct {
 	Thread
 	Models     []string `json:"models"`
 	Events     int      `json:"events"`
+	Requests   int      `json:"requests"`
 	LastActive int64    `json:"last_active"`
 }
-
-// TranscriptEvents are the event types an export's transcript shows (core/export.go); only
-// they are counted.
-var TranscriptEvents = []string{"user_message", "assistant_text", "reasoning", "tool_call", "agent_message",
-	"error", "warning", "rate_limited", "egress_blocked", "handoff", "context_compacted", "run_started",
-	"run_finished", "subagent_started", "subagent_finished", "advice"}
 
 // colIn is "col IN (?,…)" for vals, its values appended to args.
 func colIn(col string, vals []string, args *[]any) string {
@@ -65,9 +60,10 @@ func (s *Store) ExportChats(f ExportFilter) ([]ExportChat, error) {
 	}
 	for i := range out {
 		c := &out[i]
-		var args []any
-		in := colIn("type", TranscriptEvents, &args)
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE thread_id=? AND `+in, append([]any{c.ID}, args...)...).Scan(&c.Events); err != nil {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM events WHERE thread_id=?`, c.ID).Scan(&c.Events); err != nil {
+			return nil, err
+		}
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM usage WHERE thread_id=?`, c.ID).Scan(&c.Requests); err != nil {
 			return nil, err
 		}
 		if err := s.db.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM events WHERE thread_id=?`, c.ID).Scan(&c.LastActive); err != nil {
@@ -95,4 +91,30 @@ func (s *Store) ExportChats(f ExportFilter) ([]ExportChat, error) {
 		mr.Close()
 	}
 	return out, nil
+}
+
+// ExportUsage is one model request of a chat, as stored (ID is the usage row's rowid).
+type ExportUsage struct {
+	ID int64 `json:"id"`
+	RequestUsage
+}
+
+// ThreadUsageAfter is a chat's model requests after usage row afterID, oldest first, at most
+// limit of them: for paging through all of them.
+func (s *Store) ThreadUsageAfter(threadID string, afterID int64, limit int) ([]ExportUsage, error) {
+	rows, err := s.db.Query(`SELECT rowid, ts, model_id, input, output, cached, cache_write, cost FROM usage
+		WHERE thread_id=? AND rowid>? ORDER BY rowid LIMIT ?`, threadID, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ExportUsage{}
+	for rows.Next() {
+		var u ExportUsage
+		if err := rows.Scan(&u.ID, &u.TS, &u.ModelID, &u.Input, &u.Output, &u.Cached, &u.CacheWrite, &u.Cost); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
 }

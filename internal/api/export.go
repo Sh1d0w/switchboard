@@ -36,7 +36,7 @@ type exportCount struct {
 }
 
 func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
-	// What an export with these filters holds ({chats, events}), and the projects and models
+	// What an export with these filters holds ({chats, events, requests}), and the projects and models
 	// active in the range whatever the filters (with their chat counts), to pick from.
 	h("GET /api/v1/export/preview", func(w http.ResponseWriter, r *http.Request) error {
 		f, err := exportFilter(r)
@@ -47,7 +47,7 @@ func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		if err != nil {
 			return err
 		}
-		var chats, events int
+		var chats, events, requests int
 		projects, models := []exportCount{}, []exportCount{}
 		bump := func(list *[]exportCount, id string) {
 			for i := range *list {
@@ -73,11 +73,12 @@ func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		for _, c := range picked {
 			chats++
 			events += c.Events
+			requests += c.Requests
 		}
-		writeJSON(w, 200, map[string]any{"chats": chats, "events": events, "projects": projects, "models": models})
+		writeJSON(w, 200, map[string]any{"chats": chats, "events": events, "requests": requests, "projects": projects, "models": models})
 		return nil
 	})
-	// The chats as a zip of Markdown transcripts and a manifest, streamed as it's made.
+	// The chats as a zip of events.jsonl files (core/export.go) and a manifest, streamed as it's made.
 	h("GET /api/v1/export", func(w http.ResponseWriter, r *http.Request) error {
 		f, err := exportFilter(r)
 		if err != nil {

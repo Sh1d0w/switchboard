@@ -19,7 +19,7 @@ import (
 	"switchboard/internal/store"
 )
 
-// The export: a zip of transcripts and a manifest, for the chats active in the range, in the
+// The export: a zip of events.jsonl files and a manifest, for the chats active in the range, in the
 // projects and with the models asked for (a model counts when the chat made a request with it,
 // not only when it's the chat's model now). The preview counts the same chats.
 func TestExport(t *testing.T) {
@@ -53,13 +53,22 @@ func TestExport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// the local chat used a local model for a while (a request with it)
-	if err := st.AddUsage(store.Usage{ProjectID: pa.ID, ThreadID: local.ID, ModelID: "pv_2/qwen3-coder", Input: 10, Output: 5}); err != nil {
+	// the local chat used a local model for a while (a request with it, metered now: the events
+	// are dated around it, so it lands between the first turn's events and the rest)
+	if err := st.AddUsage(store.Usage{ProjectID: pa.ID, ThreadID: local.ID, ModelID: "pv_2/qwen3-coder", Input: 10, Output: 5, Cached: 3, CacheWrite: 2, Cost: 0.25}); err != nil {
 		t.Fatal(err)
 	}
+	ts := time.Now().UnixMilli() - 60_000
 	add := func(th *store.Thread, typ string, p any) {
-		b, _ := json.Marshal(p)
-		if err := st.AppendEvent(&store.Event{ProjectID: th.ProjectID, ThreadID: th.ID, Type: typ, Payload: b}); err != nil {
+		b, ok := p.([]byte)
+		if !ok {
+			b, _ = json.Marshal(p)
+		}
+		ts += 10
+		if typ == "context_compacted" {
+			ts += 120_000 // (after the request)
+		}
+		if err := st.AppendEvent(&store.Event{ProjectID: th.ProjectID, ThreadID: th.ID, Type: typ, Payload: b, TS: ts}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,8 +82,9 @@ func TestExport(t *testing.T) {
 	add(local, "context_compacted", map[string]any{"from": 120000, "limit": 128000, "summary": "so far"})
 	add(local, "assistant_text", map[string]any{"text": "It was the lexer."})
 	add(local, "run_finished", map[string]any{"stop_reason": "end_turn"})
-	add(local, "assistant_delta", map[string]any{"text": "never shown"}) // (not a kind a transcript holds, nor counted)
+	add(local, "todo_update", map[string]any{"todos": []any{map[string]any{"content": "fix", "status": "completed"}}})
 	add(local, "status", map[string]any{"status": "idle"})
+	add(local, "warning", []byte(`{"message": "cut off`)) // (not JSON: kept, as a string)
 	add(other, "user_message", map[string]any{"text": "hello"})
 
 	now := time.Now().UnixMilli()
@@ -82,14 +92,14 @@ func TestExport(t *testing.T) {
 
 	// preview
 	code, r := do(t, h, "GET", "/api/v1/export/preview?"+rng, "", "")
-	if code != 200 || r["chats"] != float64(2) || r["events"] != float64(10) {
+	if code != 200 || r["chats"] != float64(2) || r["events"] != float64(13) || r["requests"] != float64(1) {
 		t.Fatalf("preview all: %d %v", code, r)
 	}
 	if ms := fmt.Sprint(r["models"]); ms != "[map[chats:2 id:pv_1/claude] map[chats:1 id:pv_2/qwen3-coder]]" {
 		t.Errorf("preview models: %v", ms)
 	}
 	code, r = do(t, h, "GET", "/api/v1/export/preview?"+rng+"&model=pv_2/qwen3-coder", "", "")
-	if code != 200 || r["chats"] != float64(1) || r["events"] != float64(9) || len(r["projects"].([]any)) != 2 {
+	if code != 200 || r["chats"] != float64(1) || r["events"] != float64(12) || len(r["projects"].([]any)) != 2 {
 		t.Errorf("preview by model: %d %v", code, r)
 	}
 	code, r = do(t, h, "GET", "/api/v1/export/preview?"+rng+"&project="+pb.ID, "", "")
@@ -127,29 +137,63 @@ func TestExport(t *testing.T) {
 		files[f.Name] = string(b)
 	}
 	day := time.UnixMilli(local.Created).UTC().Format("2006-01-02")
-	path := "chats/alpha-site/" + day + "-fix-the-parser-lexer-" + local.ID + "/transcript.md" // (••• slugs to nothing)
-	md, ok := files[path]
+	path := "chats/alpha-site/" + day + "-fix-the-parser-lexer-" + local.ID + "/events.jsonl" // (••• slugs to nothing)
+	jl, ok := files[path]
 	if !ok || len(files) != 2 {
 		t.Fatalf("files: %v", keys(files))
 	}
-	for _, want := range []string{
-		"# Fix the `parser`/lexer! •••",
-		"- **Models used:** `pv_1/claude`, `pv_2/qwen3-coder`",
-		"### User · ", "Why does it crash?",
-		"<details><summary>Reasoning · ", "Look at the lexer first.",
-		"✗ Tool: read lexer.go (read, failed)", "\"path\": \"lexer.go\"", "````text\nhas ```fences``` inside\n````",
-		"**Model changed:** `pv_1/claude` → `pv_2/qwen3-coder`",
-		"**Error:** tool call JSON did not parse",
-		"**Context compacted** (was 120000 tokens, limit 128000)",
-		"### Assistant · ", "It was the lexer.",
-		"Turn finished: end_turn",
-	} {
-		if !strings.Contains(md, want) {
-			t.Errorf("transcript lacks %q:\n%s", want, md)
+	// one JSON object per line: the chat, then every event in id order with the request
+	// merged in by time
+	lines := strings.Split(strings.TrimSuffix(jl, "\n"), "\n")
+	var recs []map[string]any
+	for i, l := range lines {
+		var r map[string]any
+		if err := json.Unmarshal([]byte(l), &r); err != nil {
+			t.Fatalf("line %d: %v: %s", i+1, err, l)
+		}
+		recs = append(recs, r)
+	}
+	var got []string
+	for _, r := range recs {
+		got = append(got, fmt.Sprint(r["record"], ":", r["type"]))
+	}
+	want := "chat:<nil> event:user_message event:run_started event:reasoning event:tool_call event:handoff event:error " +
+		"usage:<nil> event:context_compacted event:assistant_text event:run_finished event:todo_update event:status event:warning"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("records:\n%s\nwant\n%s", strings.Join(got, " "), want)
+	}
+	chat := recs[0]
+	if chat["id"] != local.ID || chat["title"] != "Fix the `parser`/lexer! •••" || chat["project"] != "Alpha Site" ||
+		fmt.Sprint(chat["models"]) != "[pv_1/claude pv_2/qwen3-coder]" || chat["events"] != float64(12) || chat["requests"] != float64(1) ||
+		chat["path"] != nil {
+		t.Errorf("chat line: %v", chat)
+	}
+	var last float64
+	for _, r := range recs[1:] {
+		if r["record"] == "event" {
+			if id := r["id"].(float64); id <= last {
+				t.Errorf("event ids out of order: %v", r)
+			} else {
+				last = id
+			}
 		}
 	}
-	if strings.Contains(md, "never shown") {
-		t.Errorf("a delta made it into the transcript")
+	tool := recs[4]["payload"].(map[string]any)
+	if tool["input"] != `{"path":"lexer.go"}` || tool["output"] != "has ```fences``` inside" || tool["status"] != "failed" {
+		t.Errorf("tool call: %v", recs[4])
+	}
+	if p := recs[5]["payload"].(map[string]any); p["from"] != "pv_1/claude" || p["to"] != "pv_2/qwen3-coder" {
+		t.Errorf("handoff: %v", recs[5])
+	}
+	if u := recs[7]; u["model_id"] != "pv_2/qwen3-coder" || u["input"] != float64(10) || u["output"] != float64(5) ||
+		u["cached"] != float64(3) || u["cache_write"] != float64(2) || u["cost"] != 0.25 || u["id"] == nil || u["ts"] == nil {
+		t.Errorf("usage: %v", u)
+	}
+	if p := recs[8]["payload"].(map[string]any); p["summary"] != "so far" || p["from"] != float64(120000) {
+		t.Errorf("compaction: %v", recs[8])
+	}
+	if w := recs[13]; w["payload"] != nil || w["payload_raw"] != `{"message": "cut off` {
+		t.Errorf("broken payload: %v", w)
 	}
 	for name, body := range files {
 		if strings.Contains(name, "sk-live") || strings.Contains(body, "sk-live") {
@@ -163,7 +207,8 @@ func TestExport(t *testing.T) {
 	}
 	var m core.ExportManifest
 	if err := json.Unmarshal([]byte(files["manifest.json"]), &m); err != nil || len(m.Chats) != 1 || m.Chats[0].ID != local.ID ||
-		m.Chats[0].Path != path || m.Chats[0].Events != 9 || m.Chats[0].Project != "Alpha Site" {
+		m.Chats[0].Path != path || m.Chats[0].Events != 12 || m.Chats[0].Requests != 1 || m.Chats[0].Project != "Alpha Site" ||
+		m.Format != core.ExportFormat {
 		t.Errorf("manifest: %v %s", err, files["manifest.json"])
 	}
 }
