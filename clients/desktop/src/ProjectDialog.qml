@@ -838,7 +838,7 @@ Popup {
 
                     SettingsSection {
                         title: qsTr("Network")
-                        description: qsTr("What chat containers can reach. Your LAN and tailnet are always blocked, whichever you pick.")
+                        description: qsTr("What chat containers can reach. Your LAN and mesh (the server's network) are always blocked, whichever you pick.")
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 12

@@ -14,11 +14,17 @@ Rectangle {
     property string sshTarget: ""
     readonly property bool settingUp: hostSetup.state !== "idle"
     property bool restoring: false // "Restore from a backup" (WelcomeRestore.qml)
+    // how other devices reach the server it sets up: tailscale | headscale | mesh | local (an
+    // SSH tunnel). Whoever reaches it controls it, so only meshes: never the LAN or internet.
+    property string network: "tailscale"
+    property string warn: ""   // plain http to a name: shown once, Connect again goes on
+    property string warned: "" // the address it was shown for
+    property string tunnel: "" // set up for an SSH tunnel: the command to run here
 
     function setUp(target) {
         err = ""
         sshTarget = target.trim()
-        hostSetup.setupServer(sshTarget)
+        hostSetup.setupServer(sshTarget, network, network === "headscale" ? login.text : network === "mesh" ? iface.text : "")
     }
     Connections {
         target: hostSetup
@@ -33,7 +39,17 @@ Rectangle {
         id: finishTimer
         property var result: ({})
         interval: 1400
-        onTriggered: backend.connectTo(result.url, (e) => { welcome.err = e || ""; hostSetup.cancel() })
+        onTriggered: {
+            if (result.network === "local") { // reached through a tunnel: the user starts it
+                hostSetup.cancel()
+                welcome.tunnel = "ssh -N -L 7778:127.0.0.1:7777 " + welcome.sshTarget
+                welcome.manual = true
+                url.text = "http://127.0.0.1:7778"
+                return
+            }
+            // (the setup chose this address: no need to confirm plain http to it)
+            backend.connectTo(result.url, (e) => { welcome.err = e || ""; hostSetup.cancel() }, true)
+        }
     }
 
     function startHere() {
@@ -42,8 +58,13 @@ Rectangle {
     }
     function connect() {
         busy = true; err = ""
+        const again = warn !== "" && warned === url.text.trim()
+        warn = ""
         // on success the app restarts on that server
-        backend.connectTo(url.text, (e) => { welcome.busy = false; welcome.err = e || "" })
+        backend.connectTo(url.text, (e, w) => {
+            welcome.busy = false; welcome.err = e || ""
+            if (w) { welcome.warn = w; welcome.warned = url.text.trim() }
+        }, again)
     }
 
     Flickable {
@@ -86,7 +107,7 @@ Rectangle {
 
             Repeater {
                 model: [
-                    { key: "server", title: qsTr("On a server"), body: qsTr("Connect to a Switchboard on another machine on your tailnet. Nothing runs here but this app.") },
+                    { key: "server", title: qsTr("On a server"), body: qsTr("Connect to a Switchboard on another machine on your mesh (Tailscale, Headscale, WireGuard…). Nothing runs here but this app.") },
                     { key: "here", title: qsTr("On this computer"), body: qsTr("Run it here in the background. Your work lives on this computer; other devices can connect to it later.") }
                 ]
                 Rectangle {
@@ -138,14 +159,59 @@ Rectangle {
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                                text: qsTr("Switchboard sets it up for you over SSH, with your keys: it installs what's missing, starts it, puts it on your tailnet and connects this app.")
+                                text: qsTr("Switchboard sets it up for you over SSH, with your keys: it installs what's missing, starts it, makes it reachable on your network and connects this app.")
                                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                            }
+                            FieldLabel { text: qsTr("Network"); Layout.topMargin: 4 }
+                            Segmented {
+                                id: netPick
+                                Layout.fillWidth: true
+                                options: [{ key: "tailscale", label: qsTr("Tailscale") }, { key: "headscale", label: qsTr("Headscale") },
+                                          { key: "mesh", label: qsTr("Other mesh") }, { key: "local", label: qsTr("SSH tunnel") }]
+                                current: welcome.network
+                                onPicked: (k) => { welcome.network = k; welcome.err = "" }
                             }
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Field { id: ssh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); onAccepted: if (text.trim()) welcome.setUp(text) }
-                                PrimaryButton { text: qsTr("Set it up"); enabled: ssh.text.trim() !== ""; onClicked: welcome.setUp(ssh.text) }
+                                Icon {
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.topMargin: 1
+                                    name: welcome.network === "local" ? "terminal" : welcome.network === "mesh" ? "network" : "shield-check"
+                                    size: 14
+                                    color: Ui.muted
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    text: ({
+                                        "tailscale": qsTr("Installs Tailscale if needed, signs the server in and publishes it with tailscale serve (HTTPS, your tailnet only)."),
+                                        "headscale": qsTr("Like Tailscale, signed in to your own Headscale server. HTTPS when it gives certificates; otherwise it listens on the server's tailscale0 only."),
+                                        "mesh": qsTr("A mesh you set up already (WireGuard, NetBird, ZeroTier, Nebula): it listens on that interface only, open to every device on the mesh. Never a LAN or internet interface."),
+                                        "local": qsTr("No network: it listens on the server's 127.0.0.1 only, and this app reaches it through an SSH tunnel you start.")
+                                    })[welcome.network]
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                                }
+                            }
+                            Field {
+                                id: login
+                                visible: welcome.network === "headscale"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Headscale server, like https://headscale.example.com")
+                            }
+                            Field {
+                                id: iface
+                                visible: welcome.network === "mesh"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Its interface on the server, like wg0, wt0, zt… or nebula1")
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                spacing: 8
+                                readonly property bool ready: ssh.text.trim() !== "" && (welcome.network !== "headscale" || login.text.trim() !== "") && (welcome.network !== "mesh" || iface.text.trim() !== "")
+                                Field { id: ssh; Layout.fillWidth: true; placeholderText: qsTr("SSH address, like user@host"); onAccepted: if (parent.ready) welcome.setUp(text) }
+                                PrimaryButton { text: qsTr("Set it up"); enabled: parent.ready; onClicked: welcome.setUp(ssh.text) }
                             }
                             Text {
                                 textFormat: Text.PlainText
@@ -163,12 +229,36 @@ Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: 28
                             spacing: 8
-                            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net"); onAccepted: if (text.trim()) welcome.connect() }
+                            ColumnLayout { // set up for an SSH tunnel: start it, then connect
+                                visible: welcome.tunnel !== ""
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    text: qsTr("It's running on the server, reachable from there only. Start this tunnel in a terminal here and keep it open, then connect:")
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.tunnel; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                                    CopyButton { text: welcome.tunnel; tip: qsTr("Copy the command") }
+                                }
+                            }
+                            Field { id: url; Layout.fillWidth: true; placeholderText: qsTr("Server address, e.g. box.your-tailnet.ts.net or http://10.8.0.1:7777"); onAccepted: if (text.trim()) welcome.connect() }
+                            RowLayout { // plain http to a name: once
+                                visible: welcome.warn !== ""
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 1; name: "triangle-alert"; size: 14; color: Ui.warn }
+                                Text { textFormat: Text.PlainText; Layout.fillWidth: true; text: welcome.warn; color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; wrapMode: Text.Wrap }
+                            }
                             RowLayout {
                                 Layout.topMargin: 2
                                 spacing: 14
                                 PrimaryButton {
-                                    text: qsTr("Connect")
+                                    text: welcome.warn !== "" ? qsTr("Connect anyway") : qsTr("Connect")
                                     busy: welcome.busy
                                     enabled: url.text.trim() !== ""
                                     onClicked: welcome.connect()
@@ -179,7 +269,7 @@ Rectangle {
                                     color: sHover.hovered ? Ui.strong : Ui.link
                                     font.pixelSize: Ui.fontSmall + 1
                                     HoverHandler { id: sHover; cursorShape: Qt.PointingHandCursor }
-                                    TapHandler { onTapped: welcome.manual = false }
+                                    TapHandler { onTapped: { welcome.manual = false; welcome.tunnel = ""; welcome.warn = "" } }
                                 }
                             }
                         }

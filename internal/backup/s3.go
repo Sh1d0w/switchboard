@@ -62,7 +62,7 @@ func (c *S3Config) Normalize() error {
 	case u.Scheme != "https" && u.Scheme != "http":
 		return errors.New("the endpoint must be an https:// address")
 	case u.Scheme == "http" && !privateHost(u.Hostname()):
-		return errors.New("use https for storage outside your network (plain http is only for this computer, your LAN or tailnet)")
+		return errors.New("use https for storage outside your network (plain http is only for this computer, your LAN or mesh)")
 	case !bucketRe.MatchString(c.Bucket) || strings.Contains(c.Bucket, ".."):
 		return errors.New("enter a bucket name (3 to 63 lower-case letters, digits, dots and dashes)")
 	case len(c.Prefix) > 512 || strings.ContainsAny(c.Prefix, "\x00\r\n\\") || strings.Contains(c.Prefix, "//"):
@@ -77,7 +77,7 @@ func (c *S3Config) Normalize() error {
 	return nil
 }
 
-// privateHost: this computer, a private or tailnet address, or a local name.
+// privateHost: this computer, a private or mesh (CGNAT) address, or a local name.
 func privateHost(h string) bool {
 	if h == "localhost" || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || strings.HasSuffix(h, ".home.arpa") || strings.HasSuffix(h, ".ts.net") || !strings.Contains(h, ".") && net.ParseIP(h) == nil {
 		return true

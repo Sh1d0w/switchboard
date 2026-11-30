@@ -1217,7 +1217,7 @@ func machineCmd(args []string) error {
 		}
 		fmt.Printf("machine %v added. On it (Linux with Docker), run:\n\n  %s\n\nand give it this token when asked (shown only now):\n\n  %s\n", r.Machine["id"], r.Install, r.Token)
 		if strings.Contains(r.Install, "127.0.0.1") || strings.Contains(r.Install, "localhost") {
-			fmt.Println("\nNote: that address only works on this computer. Put tailscale serve in front of the daemon and\nrestart it with PUBLIC_URL=https://<this machine>.<tailnet>.ts.net (make start) for the right one.")
+			fmt.Println("\nNote: that address only works on this computer. Make the server reachable on your mesh\n(setup-host.sh server, or -public-url / -listen-iface: see the docs, Networks) for the right one,\nor forward the port to the machine over SSH (ssh -N -L 7777:127.0.0.1:7777 <server>).")
 		}
 		return nil
 	case "list":

@@ -56,7 +56,7 @@ func TestRepoPolicyAPI(t *testing.T) {
 		"ext::sh -c id":                    "transport::address",
 		"../app":                           "relative path",
 		"https://me:pw@140.82.121.3/a.git": "remove the credentials",
-		"ssh://git@100.100.1.1:2222/a.git": "tailnet",
+		"ssh://git@100.100.1.1:2222/a.git": "mesh (CGNAT)",
 	} {
 		if c, msg := code_c(repos(url)); c != 400 || !strings.Contains(msg, want) {
 			t.Errorf("%s: %d %q, want 400 with %q", url, c, msg, want)

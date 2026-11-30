@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "hostsetup.h"
 #include "loopbackauth.h"
+#include "serveraddress.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -14,6 +15,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QHostAddress>
+#include <QHostInfo>
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -25,8 +27,6 @@
 #include <QUrlQuery>
 #include <algorithm>
 #include <memory>
-
-static bool localAddress(const QUrl &u);
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
     : QObject(parent), m_base(baseUrl) {
@@ -196,16 +196,25 @@ void Backend::startLocal(const QJSValue &callback) {
     });
 }
 
-QString Backend::serverAddress(const QString &rawUrl) const {
-    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
-    if (url.isEmpty())
-        return {};
-    if (!url.contains("://"))
-        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
+QString Backend::serverAddress(const QString &rawUrl) const { return ServerAddress::normalize(rawUrl); }
+
+void Backend::checkPlain(const QString &url, std::function<void(const QString &, bool)> done) {
     const QUrl u(url);
-    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty() || !u.path().isEmpty())
-        return {};
-    return url;
+    const QString refused = tr("Use https for %1: plain http goes only to this computer or a mesh (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses.").arg(u.host());
+    switch (ServerAddress::check(u)) {
+    case ServerAddress::Plain::Fine:
+        return done({}, false);
+    case ServerAddress::Plain::Refused:
+        return done(refused, false);
+    case ServerAddress::Plain::Resolve:
+        break;
+    }
+    // a name over http: only when every address it has is on this computer or a mesh
+    QHostInfo::lookupHost(u.host(), this, [refused, done, host = u.host()](const QHostInfo &info) {
+        if (info.error() != QHostInfo::NoError)
+            return done(tr("Couldn't find %1: %2").arg(host, info.errorString()), true);
+        done(ServerAddress::allMesh(info.addresses()) ? QString() : refused, true);
+    });
 }
 
 void Backend::requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback) {
@@ -216,10 +225,16 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
             fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
     };
     if (base.isEmpty())
-        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"), {});
-    // (this carries storage credentials and the backup key: never in the clear off the network)
-    if (QUrl(base).scheme() == "http" && !localAddress(QUrl(base)))
-        return reply(tr("Use https for a server outside your network (tailscale serve provides it)."), {});
+        return reply(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"), {});
+    // (this carries storage credentials and the backup key: never in the clear off the mesh)
+    checkPlain(base, [this, base, method, path, body, reply](const QString &err, bool) mutable {
+        if (!err.isEmpty())
+            return reply(err, {});
+        sendAt(base, method, path, body, reply);
+    });
+}
+
+void Backend::sendAt(const QString &base, const QString &method, const QString &path, const QVariant &body, std::function<void(const QString &, const QVariant &)> reply) {
     QNetworkRequest req(QUrl(base + "/api/v1" + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(120000);
@@ -314,30 +329,30 @@ static void restartApp() {
     QCoreApplication::quit();
 }
 
-// Plain http is fine on this computer, the LAN and the tailnet (WireGuard encrypts it);
-// anywhere else the server must be https.
-static bool localAddress(const QUrl &u) {
-    const QString h = u.host();
-    if (h == "localhost" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa") || h.endsWith(".ts.net") || !h.contains('.'))
-        return true;
-    const QHostAddress a(h);
-    return !a.isNull() && (a.isLoopback() || a.isPrivateUse() || a.isLinkLocal() || a.isInSubnet(QHostAddress("100.64.0.0"), 10));
-}
-
-void Backend::connectTo(const QString &rawUrl, const QJSValue &callback) {
-    QString url = rawUrl.trimmed().remove(QRegularExpression("/+$"));
-    if (!url.contains("://"))
-        url = (url.endsWith(".ts.net") ? "https://" : "http://") + url;
+void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool confirmed) {
+    const QString url = ServerAddress::normalize(rawUrl);
     QJSValue fn = callback;
     auto fail = [fn](const QString &err) mutable {
         if (fn.isCallable())
             fn.call({QJSValue(err)});
     };
-    const QUrl u(url);
-    if (!u.isValid() || (u.scheme() != "http" && u.scheme() != "https") || u.host().isEmpty())
-        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net"));
-    if (u.scheme() == "http" && !localAddress(u))
-        return fail(tr("Use https for a server outside your network (tailscale serve provides it)."));
+    if (url.isEmpty())
+        return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
+    // Plain http only to this computer or a mesh; to a name, only when all its addresses are
+    // (and once confirmed: the name's owner decides where it points)
+    checkPlain(url, [this, url, fn, fail, confirmed](const QString &err, bool named) mutable {
+        if (!err.isEmpty())
+            return fail(err);
+        if (named && !confirmed) {
+            if (fn.isCallable())
+                fn.call({QJSValue(QString()), QJSValue(tr("%1 is reached over plain http. That's safe only on a mesh that encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect anyway?").arg(QUrl(url).host()))});
+            return;
+        }
+        probeAndSave(url, fail);
+    });
+}
+
+void Backend::probeAndSave(const QString &url, std::function<void(const QString &)> fail) {
     QNetworkRequest req(QUrl(url + "/api/v1/health"));
     req.setTransferTimeout(10000);
     QNetworkReply *r = m_net.get(req);
@@ -632,6 +647,18 @@ void Backend::restartServer(const QJSValue &callback) {
 // ---------- loading ----------
 
 void Backend::refresh() {
+    if (!m_baseChecked) { // a saved http name must still be a mesh one before anything goes there
+        checkPlain(m_base, [this](const QString &err, bool) {
+            if (!err.isEmpty()) { // (and again in a moment: DNS may come back, or the network)
+                setError(err);
+                m_reconnect.start();
+                return;
+            }
+            m_baseChecked = true;
+            refresh();
+        });
+        return;
+    }
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;

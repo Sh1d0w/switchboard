@@ -23,6 +23,7 @@
 #include "mentions.h"
 #include "netguard.h"
 #include "prefs.h"
+#include "serveraddress.h"
 #include "previewsandbox.h"
 #include "schedule.h"
 #include <QTimeZone>
@@ -535,6 +536,133 @@ private slots:
         QCOMPARE(r.value("value").toString(), QString("sbd_x"));
         QVERIFY(HostSetup::parseLine("random apt output").isEmpty());
         QVERIFY(HostSetup::parseLine("@step docker maybe x").isEmpty());
+    }
+
+    // Sign-in links open only on login.tailscale.com or the Headscale server given; the network
+    // arguments that reach the remote command line are a closed set.
+    void hostSetupNetworks() {
+        const QString hs = "https://hs.example.com";
+        QCOMPARE(HostSetup::parseLine("@auth https://hs.example.com/register/nodekey:ab12", hs).value("url").toString(), QString("https://hs.example.com/register/nodekey:ab12"));
+        QVERIFY(HostSetup::parseLine("@auth https://hs.example.com/register/nodekey:ab12").isEmpty()); // no login server given
+        for (const char *bad : {"@auth https://hs.example.com.evil.net/register/x", "@auth https://hs.example.com@evil.net/x", "@auth https://hs.example.comx/x",
+                                "@auth http://hs.example.com/register/x", "@auth https://evil.example/https://hs.example.com/x"})
+            QVERIFY2(HostSetup::parseLine(bad, hs).isEmpty(), bad);
+        QCOMPARE(HostSetup::parseLine("@auth https://login.tailscale.com/a/abc", hs).value("url").toString(), QString("https://login.tailscale.com/a/abc"));
+        QCOMPARE(HostSetup::networkArgs("server", "tailscale", ""), QStringList{"tailscale"});
+        QCOMPARE(HostSetup::networkArgs("server", "local", ""), QStringList{"local"});
+        QCOMPARE(HostSetup::networkArgs("server", "headscale", " https://hs.example.com/ "), (QStringList{"headscale", "https://hs.example.com"}));
+        QCOMPARE(HostSetup::networkArgs("server", "headscale", "https://hs.example.com:8443"), (QStringList{"headscale", "https://hs.example.com:8443"}));
+        QCOMPARE(HostSetup::networkArgs("server", "mesh", "wg0"), (QStringList{"mesh", "wg0"}));
+        QCOMPARE(HostSetup::networkArgs("machine", "none", ""), QStringList{"none"});
+        for (const auto &[mode, net, arg] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
+                 {"server", "headscale", "http://hs.example.com"}, {"server", "headscale", "https://hs.example.com/x"}, {"server", "headscale", "https://a;id"},
+                 {"server", "headscale", "https://$(id)"}, {"server", "headscale", ""}, {"server", "mesh", "wg0;rm"}, {"server", "mesh", "-x"},
+                 {"server", "mesh", "a234567890123456"}, {"server", "mesh", "wg 0"}, {"server", "tailscale", "x"}, {"server", "wireguard", "wg0"},
+                 {"server", "none", ""}, {"machine", "mesh", "wg0"}, {"machine", "local", ""}, {"server", "mesh", "wg0\nid"}})
+            QVERIFY2(HostSetup::networkArgs(mode, net, arg).isEmpty(), qPrintable(QString("%1 %2 %3").arg(mode, net, arg)));
+        HostSetup bad;
+        bad.setupServer("user@box", "mesh", "wg0;id");
+        QCOMPARE(bad.state(), QString("failed")); // (nothing ran)
+    }
+
+    // The client address rules: a scheme added as typed, plain http only to this computer or
+    // a mesh address, never to a public one.
+    void serverAddressRules() {
+        using namespace ServerAddress;
+        for (const auto &[in, out] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {"box.tail1.ts.net", "https://box.tail1.ts.net"}, {"sb.example.org/", "https://sb.example.org"}, {"box.lan:7777", "https://box.lan:7777"},
+                 {"10.8.0.1:7777", "http://10.8.0.1:7777"}, {"[fd00:8::1]:7777", "http://[fd00:8::1]:7777"}, {"localhost:7777", "http://localhost:7777"},
+                 {"box", "http://box"}, {"box:7777", "http://box:7777"}, {" http://box.wg:7777// ", "http://box.wg:7777"}, {"https://x.example", "https://x.example"},
+                 {"ftp://x", ""}, {"https://x/path", ""}, {"https://u:p@x", ""}, {"https://x?q", ""}, {"", ""}})
+            QCOMPARE(normalize(in), QString(out));
+        auto plain = [](const char *u) { return check(QUrl(u)); };
+        QVERIFY(plain("https://sb.example.org") == Plain::Fine);
+        for (const char *u : {"http://127.0.0.1:7777", "http://localhost:7777", "http://[::1]:7777", "http://10.8.0.1:7777", "http://192.168.1.5", "http://172.20.0.1",
+                              "http://100.101.102.103:7777", "http://[fd7a:115c:a1e0::1]:7777", "http://[fd00:8::1]", "http://[::ffff:10.8.0.1]"})
+            QVERIFY2(plain(u) == Plain::Fine, u);
+        for (const char *u : {"http://8.8.8.8", "http://[2001:db8::1]", "http://100.128.0.1", "http://169.254.1.1", "http://[fe80::1]", "http://[::ffff:8.8.8.8]"})
+            QVERIFY2(plain(u) == Plain::Refused, u);
+        for (const char *u : {"http://box.wg:7777", "http://box", "http://box.tail1.ts.net"})
+            QVERIFY2(plain(u) == Plain::Resolve, u);
+        QVERIFY(allMesh({QHostAddress("10.8.0.1"), QHostAddress("fd00::1")}));
+        QVERIFY(!allMesh({QHostAddress("10.8.0.1"), QHostAddress("93.184.216.34")})); // one public address is enough to refuse
+        QVERIFY(!allMesh({}));
+    }
+
+    // connectTo: http to a public address is refused before anything is sent; to a name that
+    // resolves to loopback, it asks once.
+    void connectToPlainHttp() {
+        QJSEngine js;
+        Backend b("http://127.0.0.1:1");
+        b.setEngine(&js);
+        js.evaluate("var got = null; function cb(e, w) { got = [e || '', w || ''] }");
+        auto connect = [&](const QString &url) {
+            js.evaluate("got = null");
+            b.connectTo(url, js.globalObject().property("cb"), false);
+            for (int i = 0; i < 100 && js.globalObject().property("got").isNull(); ++i)
+                QTest::qWait(50);
+            if (js.globalObject().property("got").isNull())
+                return QStringList{"(no answer)", ""};
+            return QStringList{js.evaluate("got[0]").toString(), js.evaluate("got[1]").toString()};
+        };
+        auto r = connect("http://8.8.8.8:7777");
+        QVERIFY2(r[0].contains("Use https"), qPrintable(r[0]));
+        r = connect("http://localhost.:1"); // a name (trailing dot) that resolves to loopback: asked once
+        if (r[0].isEmpty()) // (unless the resolver doesn't know "localhost.")
+            QVERIFY2(r[1].contains("plain http"), qPrintable(r[1]));
+    }
+
+    // Pictures (SB_SHOTS) of the first-run network chooser and Settings → Server's network.
+    void networkShots() {
+        if (qEnvironmentVariableIsEmpty("SB_SHOTS"))
+            QSKIP("set SB_SHOTS");
+        HostSetup hostSetup;
+        Clipboard clipboard;
+        {
+            QmlHarness h(1000, 900);
+            h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+            h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+            QVERIFY2(h.load("import QtQuick\nWelcome { objectName: \"w\"; choice: \"server\" }"), qPrintable(h.warnings.join("\n")));
+            QObject *w = h.view.rootObject();
+            for (const char *net : {"tailscale", "headscale", "mesh", "local"}) {
+                w->setProperty("network", QString(net));
+                h.shot(QString("welcome-network-%1").arg(net));
+                QVERIFY(h.texts().contains("Network"));
+            }
+            w->setProperty("tunnel", QString("ssh -N -L 7778:127.0.0.1:7777 me@box"));
+            w->setProperty("manual", true);
+            w->setProperty("warn", QString("box.wg is reached over plain http. That's safe only on a mesh that encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect anyway?"));
+            h.shot("welcome-tunnel-and-warning");
+            QVERIFY(h.texts().contains("Connect anyway"));
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+        QmlHarness h(1000, 1000);
+        h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        auto net = [](const QString &kind, const QVariantList &urls, const QVariantList &listeners) {
+            return QVariantMap{{"version", "0.1.0.r1.gabc"}, {"network", QVariantMap{{"kind", kind}, {"urls", urls}, {"primary", urls.value(0)}, {"listeners", listeners}, {"machines", kind != "local"}}}};
+        };
+        const QVariantMap loop{{"kind", "loopback"}, {"addresses", QVariantList{"127.0.0.1:7777"}}, {"up", true}};
+        h.backend.m_server = net("wireguard", {"http://10.8.0.1:7777"},
+                                 {loop, QVariantMap{{"kind", "interface"}, {"interface", "wg0"}, {"addresses", QVariantList{"10.8.0.1:7777", "[fd00:8::1]:7777"}},
+                                                    {"sources", QVariantList{"10.8.0.0/24", "fd00:8::/64"}}, {"up", true}}});
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
+        h.shot("server-network-wireguard");
+        QVERIFY(h.texts().contains("WireGuard"));
+        QVERIFY(h.texts().contains("From 10.8.0.0/24, fd00:8::/64 only"));
+        h.backend.m_server = net("headscale", {"http://100.64.0.3:7777"},
+                                 {loop, QVariantMap{{"kind", "interface"}, {"interface", "tailscale0"}, {"addresses", QVariantList{}}, {"sources", QVariantList{}}, {"up", false},
+                                                    {"error", "tailscale0 carries the default route: it's this computer's way to the internet"}}});
+        emit h.backend.serverChanged();
+        h.shot("server-network-down");
+        QVERIFY(h.texts().contains("carries the default route"));
+        h.backend.m_server = net("tailscale", {"https://box.tail1234.ts.net"}, {loop});
+        emit h.backend.serverChanged();
+        h.shot("server-network-tailscale");
+        h.backend.m_server = net("local", {"http://127.0.0.1:7777"}, {loop});
+        emit h.backend.serverChanged();
+        h.shot("server-network-local");
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     // QML may fetch only the daemon's blobs (agent markdown embeds images).

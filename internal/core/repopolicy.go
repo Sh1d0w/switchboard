@@ -26,7 +26,7 @@ import (
 //   - a local path (plain, or file:///path) only inside a "Local repository folders" entry,
 //     symlinks resolved, with no "..", and never inside Switchboard's own data;
 //   - https:// and ssh:// (or scp-style user@host:path) only to a public host (no loopback,
-//     private, link-local or tailnet address, no .local/.internal or single-label name), or
+//     private, link-local or mesh (CGNAT) address, no .local/.internal or single-label name), or
 //     to a host listed in "Private git hosts";
 //   - nothing else (http://, git://, transport::address, relative paths).
 //
@@ -302,7 +302,7 @@ func hostNotPublic(host string) string {
 	h := strings.TrimSuffix(host, ".")
 	if a, err := netip.ParseAddr(h); err == nil {
 		if !publicAddr(a) {
-			return host + " is a loopback, private, link-local or tailnet address"
+			return host + " is a loopback, private, link-local or mesh (CGNAT) address"
 		}
 		return ""
 	}
@@ -362,7 +362,7 @@ func resolvePublic(ctx context.Context, host string) (addrs []netip.Addr, reason
 	r := resolved{at: time.Now(), err: err}
 	for _, a := range found {
 		if a = a.Unmap(); err == nil && !publicAddr(a) {
-			r.reason = fmt.Sprintf("%s resolves to %s, a loopback, private, link-local or tailnet address", host, a)
+			r.reason = fmt.Sprintf("%s resolves to %s, a loopback, private, link-local or mesh (CGNAT) address", host, a)
 			r.addrs = nil
 			break
 		} else if !slices.Contains(r.addrs, a) {

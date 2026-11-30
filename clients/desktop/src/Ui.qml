@@ -59,6 +59,11 @@ QtObject {
     }
     // A Git connection as shown in chips and badges: its name, then the account. Connections
     // saved before names existed are called "GitHub"/"GitLab" (or have no name).
+    // the server's network, as whoami's network.kind names it (setup's label, or inferred)
+    function networkName(kind) {
+        return ({ local: qsTr("Local only"), tailscale: "Tailscale", headscale: "Headscale", wireguard: "WireGuard",
+                  netbird: "NetBird", zerotier: "ZeroTier", nebula: "Nebula", mesh: qsTr("Mesh"), proxy: qsTr("Reverse proxy") })[kind] || kind
+    }
     function connKindName(kind) { return kind === "github" ? "GitHub" : kind === "gitlab" ? "GitLab" : "Git" }
     function connLabel(c) {
         if (!c) return ""

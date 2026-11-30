@@ -155,8 +155,14 @@ public:
     // a call to a server this app doesn't use yet (restoring into a new one): callback(error, data)
     Q_INVOKABLE void requestAt(const QString &baseUrl, const QString &method, const QString &path, const QVariant &body, const QJSValue &callback);
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
-    // error message when it doesn't.
-    Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback);
+    // error message when it doesn't. Plain http to a name (it resolved to mesh addresses only)
+    // needs confirming once: the callback then gets ("", warning), and confirmed=true goes on.
+    Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback, bool confirmed = false);
+    // plain http to a name: every address it resolves to must be on this computer or a mesh;
+    // done(error, wasName) ("" when fine)
+    void checkPlain(const QString &url, std::function<void(const QString &, bool)> done);
+    void probeAndSave(const QString &url, std::function<void(const QString &)> fail);
+    void sendAt(const QString &base, const QString &method, const QString &path, const QVariant &body, std::function<void(const QString &, const QVariant &)> reply);
     Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     Q_INVOKABLE void chooseServer();   // forget the choice: the first-launch screen asks again
     void setEngine(QJSEngine *engine) { m_engine = engine; }
@@ -402,6 +408,7 @@ private:
 
     QNetworkAccessManager m_net;
     QString m_base;
+    bool m_baseChecked = false; // its address passed checkPlain (once per run)
     bool m_connected = false;
     QString m_error;
     QVariantList m_projects;

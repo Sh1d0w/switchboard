@@ -113,11 +113,121 @@ ColumnLayout {
         }
     }
 
+    // ---- how the server is reached (read-only: it changes from the server's shell only) ----
+    SettingsSection {
+        id: netSec
+        readonly property var net: backend.server.network || null
+        visible: net !== null
+        title: qsTr("Network")
+        description: qsTr("Every device that reaches the server can use and manage it, so it's reachable on this network only. It changes only on the server: run the setup again, or change the service's flags (see the docs: Networks).")
+        SettingsCard {
+            padding: 0
+            spacing: 0
+            SettingRow {
+                title: Ui.networkName(netSec.net ? netSec.net.kind : "")
+                description: netSec.net ? ({
+                    local: qsTr("Listens on the server's 127.0.0.1 only: this computer, or an SSH tunnel to it."),
+                    tailscale: qsTr("Published on your tailnet with tailscale serve (HTTPS)."),
+                    headscale: qsTr("On your Headscale network."),
+                    proxy: qsTr("Behind a reverse proxy that is itself bound to your mesh (HTTPS).")
+                })[netSec.net.kind] || qsTr("Listens on the mesh's interface, open to every device on that mesh.") : ""
+                controlWidth: 160
+                Chip {
+                    icon: netSec.net && netSec.net.kind === "local" ? "laptop" : "shield-check"
+                    text: netSec.net && netSec.net.kind === "local" ? qsTr("No network") : qsTr("Mesh only")
+                    tint: Ui.ok
+                    implicitHeight: 24
+                }
+            }
+            SettingRow {
+                divider: true
+                title: qsTr("Addresses")
+                description: qsTr("What other devices and machines use; the first one is the main one.")
+                controlWidth: 0
+                below: ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: netSec.net ? netSec.net.urls : []
+                        RowLayout {
+                            required property string modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Icon { name: "globe"; size: 13; color: Ui.muted; Layout.rightMargin: 6 }
+                            Text { textFormat: Text.PlainText; Layout.fillWidth: true; Layout.maximumWidth: implicitWidth; text: modelData; color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideMiddle }
+                            CopyButton { text: modelData; tip: qsTr("Copy the address") }
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
+                }
+            }
+            SettingRow {
+                divider: true
+                title: qsTr("Listeners")
+                description: qsTr("Where the server takes connections. A mesh listener accepts only its interface's own networks.")
+                controlWidth: 0
+                below: ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        model: netSec.net ? netSec.net.listeners : []
+                        RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Icon {
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: 2
+                                name: modelData.kind === "loopback" ? "laptop" : "network"
+                                size: 14
+                                color: modelData.up ? Ui.ok : Ui.bad
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    text: modelData.kind === "loopback" ? qsTr("Loopback (this computer)") : qsTr("Interface %1").arg(modelData.interface)
+                                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; font.weight: Font.Medium
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    visible: (modelData.addresses || []).length > 0
+                                    text: (modelData.addresses || []).join("  ")
+                                    color: Ui.text; font.family: Ui.mono; font.pixelSize: Ui.fontSmall
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    visible: (modelData.sources || []).length > 0
+                                    text: qsTr("From %1 only").arg((modelData.sources || []).join(", "))
+                                    color: Ui.muted; font.pixelSize: Ui.fontSmall
+                                    wrapMode: Text.Wrap
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    visible: !!modelData.error
+                                    text: modelData.error || ""
+                                    color: Ui.bad; font.pixelSize: Ui.fontSmall; wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     SettingsSection {
         title: qsTr("Devices")
         description: backend.remoteServer
             ? qsTr("Projects, chats, memory and settings live on the server: every app connected to it shows the same, and you continue where you left off.")
-            : qsTr("Projects, chats, memory and settings live on this computer. Change server to move to one on your network.")
+            : qsTr("Projects, chats, memory and settings live on this computer. Change server to move to one on your mesh.")
         SettingsCard {
             padding: 0
             spacing: 0
