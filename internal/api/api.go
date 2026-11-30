@@ -1,8 +1,8 @@
 // Package api is the client-facing HTTP API: REST for commands and one SSE stream for
 // events. There are no accounts or client tokens: the server listens on 127.0.0.1 and is
-// reached from other devices through tailscale serve, and everything that reaches it may use
-// it. HostGuard refuses unknown host names (DNS rebinding) and guard refuses changes sent by
-// web pages. Pool machines are the exception: their /machine/ routes need the machine's token.
+// reached from other devices through the user's mesh (tailscale serve, or a listener on a
+// mesh interface), and everything that reaches it may use it. HostGuard refuses unknown host
+// names (DNS rebinding) and guard refuses changes sent by web pages. Pool machines are the exception: their /machine/ routes need the machine's token.
 package api
 
 import (
@@ -29,12 +29,18 @@ type API struct {
 	st   *store.Store
 	base string // e.g. http://127.0.0.1:7777, for browser redirects
 	up   *updater
+	net  *Network // how it's reached (network.go)
 }
 
-// New serves the API. restart, when given, restarts the server into what's installed (an
-// update); nil when it can't.
+// New serves the API with today's flags: one base URL.
 func New(e *core.Engine, base string, restart func()) http.Handler {
-	a := &API{e: e, st: e.Store(), base: base, up: &updater{dir: filepath.Join(e.DataDir(), "update"), restart: restart}}
+	return NewWithNetwork(e, &Network{PublicURLs: []string{base}}, restart)
+}
+
+// NewWithNetwork serves the API. restart, when given, restarts the server into what's
+// installed (an update); nil when it can't.
+func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
+	a := &API{e: e, st: e.Store(), base: n.Primary(), net: n, up: &updater{dir: filepath.Join(e.DataDir(), "update"), restart: restart}}
 	mux := http.NewServeMux()
 	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -53,6 +59,7 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 	h("GET /api/v1/whoami", func(w http.ResponseWriter, r *http.Request) error {
 		out := a.up.info() // the server's version, and whether it can update itself
 		out["url"] = a.base
+		out["network"] = a.net.Summary() // read-only: it changes only from the server's shell
 		writeJSON(w, 200, out)
 		return nil
 	})
@@ -998,9 +1005,9 @@ func (a *API) connectRoutes(mux *http.ServeMux) {
 	})
 }
 
-// guard: there are no accounts or tokens, since the server is reached on the tailnet (or
+// guard: there are no accounts or tokens, since the server is reached on the user's mesh (or
 // this computer) only, and everything that reaches it may use and manage it. Agents can't
-// reach it: their containers have no network, and their proxy refuses local and tailnet
+// reach it: their containers have no network, and their proxy refuses local and mesh
 // addresses. A web page in a browser could send it requests (though not read the answers), so
 // one that changes something is refused when a page sent it (browsers mark those with Origin
 // or Sec-Fetch-Site), unless it's one of the server's own pages. Reading stays open to
@@ -1009,7 +1016,7 @@ func (a *API) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		changes := r.Method != http.MethodGet && r.Method != http.MethodHead
 		site := r.Header.Get("Sec-Fetch-Site")
-		if o := r.Header.Get("Origin"); changes && (o != "" && !strings.EqualFold(strings.TrimRight(o, "/"), a.base) || site == "cross-site" || site == "same-site") {
+		if o := r.Header.Get("Origin"); changes && (o != "" && !a.ownOrigin(o) || site == "cross-site" || site == "same-site") {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "requests from web pages aren't accepted"})
 			return
 		}

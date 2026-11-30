@@ -3,9 +3,7 @@ package api
 import (
 	_ "embed"
 	"errors"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 
@@ -44,8 +42,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 			return err
 		}
 		// the token is shown once; only its hash is kept
-		writeJSON(w, 201, map[string]any{"machine": m, "token": token,
-			"install": "curl -fsSL " + a.base + "/machine/install.sh | sh -s -- " + a.base, "server": a.base})
+		writeJSON(w, 201, machineCreated(a, m, token))
 		return nil
 	})
 	h("PATCH /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
@@ -142,27 +139,3 @@ var errMachineName = &apiError{"give the machine a name (up to 60 characters)"}
 type apiError struct{ msg string }
 
 func (e *apiError) Error() string { return e.msg }
-
-// HostGuard answers only requests addressed to this server: by a loopback name, its public
-// URL's host, or a Tailscale name (tailscale serve). A web page that points its own domain at
-// 127.0.0.1 (DNS rebinding) gets nothing, not even the routes that need no token.
-func HostGuard(next http.Handler, publicURL string) http.Handler {
-	public := ""
-	if u, err := url.Parse(publicURL); err == nil {
-		public = strings.ToLower(u.Hostname())
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := strings.ToLower(r.Host)
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		host = strings.Trim(host, "[]")
-		switch {
-		// (an IP address can't be rebound to this server: only names are checked)
-		case host == "localhost", net.ParseIP(host) != nil, host == public, strings.HasSuffix(host, ".ts.net"):
-			next.ServeHTTP(w, r)
-		default:
-			http.Error(w, "unknown host", http.StatusMisdirectedRequest)
-		}
-	})
-}

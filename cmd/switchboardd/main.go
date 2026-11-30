@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -51,25 +50,20 @@ func main() {
 		runDefault = filepath.Join(x, "switchboard")
 	}
 
-	addr := flag.String("addr", "127.0.0.1:7777", "listen address (loopback only; use tailscale serve for other devices)")
-	public := flag.String("public-url", "", "the address other devices and browsers use, e.g. https://box.tailnet.ts.net (default http://<addr>)")
+	var nf netFlags
+	nf.register(flag.CommandLine)
+	addr := &nf.addr
 	data := flag.String("data", dataDefault(), "data directory")
 	run := flag.String("run", runDefault, "runtime directory for sockets (tmpfs, short path)")
 	repo := flag.String("repo", "", "use runner/ and images/ from this Switchboard checkout instead of the built-in ones (development)")
 	idle := flag.Duration("idle-stop", 30*time.Minute, "stop chat containers idle this long")
 	flag.Parse()
 
-	// Local mode is the only mode so far: control plane and machine daemon in one process.
-	if host, _, err := net.SplitHostPort(*addr); err != nil || !(host == "127.0.0.1" || host == "localhost" || host == "::1") {
-		log.Fatal("switchboardd listens on loopback only (e.g. 127.0.0.1:7777); for other devices put tailscale serve in front")
-	}
-	base := "http://" + *addr
-	if *public != "" {
-		u, err := url.Parse(*public)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" && u.Path != "/" {
-			log.Fatal("-public-url must be a base URL like https://box.tailnet.ts.net")
-		}
-		base = strings.TrimRight(*public, "/")
+	// The control plane and this computer's machine daemon run in one process. It always
+	// listens on loopback; network.go adds the rest.
+	nw, err := nf.network()
+	if err != nil {
+		log.Fatal(err)
 	}
 	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
 	if err != nil {
@@ -146,7 +140,11 @@ func main() {
 	// what's installed now in its place.
 	var restarting atomic.Bool
 	restart := func() { restarting.Store(true); stop() }
-	srv := &http.Server{Addr: *addr, Handler: api.HostGuard(api.New(eng, base, restart), base), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: nw.HostGuard(api.NewWithNetwork(eng, nw, restart)), ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -156,7 +154,7 @@ func main() {
 		_ = srv.Shutdown(sctx)
 	}()
 	log.Printf("switchboard listening on http://%s (data %s)", *addr, *data)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 	<-stopped // requests in flight finish (5 seconds at most)
