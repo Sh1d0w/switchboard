@@ -54,7 +54,7 @@ func (u *updater) target() (string, bool) {
 
 func (u *updater) info() map[string]any {
 	_, can := u.target()
-	return map[string]any{"version": core.Build, "arch": runtime.GOARCH, "updatable": can, "restartable": u.restart != nil}
+	return map[string]any{"version": core.Build, "api": core.APIVersion, "arch": runtime.GOARCH, "updatable": can, "restartable": u.restart != nil}
 }
 
 // put stores one uploaded file.

@@ -10,3 +10,9 @@ var Build = "dev"
 func SameBuild(other string) bool {
 	return Build == "dev" || other == "dev" || other == Build
 }
+
+// APIVersion is the level of the client API (/api/v1) this server speaks, in /health and
+// /whoami as "api". It goes up when a client must be updated to work with the server. Apps from
+// another repository (Android) compare it instead of Build, whose commit count is this
+// repository's alone.
+const APIVersion = 1

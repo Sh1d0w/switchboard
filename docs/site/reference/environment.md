@@ -176,7 +176,7 @@ Run `make help` to list the targets.
 
 `make app` doesn't pass `ADDR` on. If you run the server on another address, start the app with `SB_ADDR`.
 
-Every binary gets its version from `scripts/version.sh`: the `VERSION` file plus `.r<commits>.g<commit>` (and `.dirty` with uncommitted changes).
+Every binary gets its version from `scripts/version.sh`: the `VERSION` file plus `.r<commits>.g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes). It fails without the full git history (a shallow clone, a tarball); `SB_VERSION` set in the environment is used as the version instead, for builds without git.
 
 <!-- source: Makefile:1-14, Makefile:24-35, Makefile:55-57, Makefile:70-74, scripts/version.sh:1-11 -->
 

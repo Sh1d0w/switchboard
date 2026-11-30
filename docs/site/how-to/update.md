@@ -10,7 +10,16 @@ tags: [how-to, operations, updates]
 Everything in Switchboard carries **one version**, from git: `<VERSION>.r<commits>.g<commit>`
 (for example `0.1.0.r57.g1e276b0`), with `.dirty` for a build with uncommitted changes. A
 higher `r` is newer. The app, the server it carries, the control plane and the machines all
-compare this version.
+compare this version. The commit is always its first 7 characters, so every full clone of a
+commit builds the same version.
+
+`scripts/version.sh` needs the whole history: in a shallow clone (`git clone --depth 1`), a
+copy without `.git` (a tarball), or a checkout git refuses (owned by another user) it stops
+with what to do (`git fetch --unshallow`, `git config --global --add safe.directory …`). To
+build without the history, pass the version worked out where it is: `SB_VERSION=0.1.0.r57.g1e276b0 make build`.
+
+The Android app numbers itself the same way from its own repository (`versionCode` is its `r`).
+It compares the server's client API level (`api` in `/whoami`), not this version.
 
 ```sh
 make version
