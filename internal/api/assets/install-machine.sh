@@ -11,37 +11,33 @@ case "$SERVER" in *"
 # by WireGuard); with SB_PLAIN_OK=1 (the server's command adds it when its address is a mesh
 # listener's) also http to a private or unique-local IP address on the mesh. Never to a name.
 PLAIN=""
-if [ "${SB_PLAIN_OK:-}" = 1 ] && printf '%s' "$SERVER" | grep -Eiq '^http://(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}(:[0-9]+)?$|^http://\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\](:[0-9]+)?$'; then
+if [ "${SB_PLAIN_OK:-}" = 1 ] && printf '%s' "$SERVER" | grep -Eq '^http://(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}(:[0-9]+)?$|^http://\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\](:[0-9]+)?$'; then
   PLAIN=1
-elif ! printf '%s' "$SERVER" | grep -Eiq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
+elif ! printf '%s' "$SERVER" | grep -Eq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
   echo "The server must be https, or http to its mesh address, not $SERVER: the token would travel in the clear." >&2; exit 1
 fi
-# Plain http to a mesh address goes only out of a mesh interface (WireGuard, or tun/tap: never
-# a LAN card, a bridge, or one with the default route), with curl bound to it: while the mesh
+# Plain http to a mesh address goes only out of a mesh interface, with curl bound to it. sbmesh
+# applies the server's own interface check (internal/listen/check.go): a WireGuard or tun/tap
+# device, not hardware, a bridge or a bridge port, with no address and no route (any table)
+# outside the private, CGNAT and unique-local ranges, and no nexthop-object routes on the
+# computer. (The same line is in setup-host.sh and the server's install command.) while the mesh
 # is down, or when a LAN uses the same range, whoever answers for that address would get the
 # token and could serve the agent's binary. The agent checks this again before every
 # connection. Loopback (an SSH tunnel) needs no check.
-mesh_dev() {
-  command -v ip >/dev/null 2>&1 || return 1
-  dev="$(ip route get "$1" 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
-  d="/sys/class/net/$dev"
-  [ -n "$dev" ] && [ -d "$d" ] || return 1
-  if [ -e "$d/device" ] || [ -e "$d/bridge" ] || [ -e "$d/brport" ]; then return 1; fi
-  [ -e "$d/tun_flags" ] || grep -qx 'DEVTYPE=wireguard' "$d/uevent" 2>/dev/null || return 1
-  if ip route show table all dev "$dev" 2>/dev/null | grep -qE '^(default|0\.0\.0\.0/0|::/0) '; then return 1; fi
-  printf '%s\n' "$dev"
-}
+sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); s=/sys/class/net/$d; r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -n "$d" ] && [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -q nhid && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -E " dev $d( |\$)" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) ' | grep -qvE "^($r)( |\$)" && ! ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p' | grep -qvE "^($a)\$" && echo "$d"; }
 VIA=""
 case "$SERVER" in
   http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
   http://*)
     IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
-    DEV="$(mesh_dev "$IP")" || { echo "The route to $IP doesn't go through a mesh interface (WireGuard, Tailscale, ZeroTier…): is the mesh up on this computer? Not sending the token over the LAN." >&2; exit 1; }
-    VIA="if!$DEV"
+    DEV="$(sbmesh "$IP")" || { echo "The route to $IP doesn't go through a mesh interface (WireGuard, Tailscale, ZeroTier…): is the mesh up on this computer? Not sending the token over the LAN." >&2; exit 1; }
+    VIA="$DEV"
     echo "Reaching $SERVER through $DEV."
     ;;
+  *) echo "That isn't a server address: $SERVER" >&2; exit 1 ;;
 esac
-fetch() { if [ -n "$VIA" ]; then curl --interface "$VIA" "$@"; else curl "$@"; fi; }
+# (plain http: never through a proxy, and bound to the mesh interface by name)
+fetch() { if [ -n "$VIA" ]; then curl --noproxy '*' --interface 'if!'"$VIA" "$@"; else curl "$@"; fi; }
 
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ;;

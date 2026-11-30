@@ -69,6 +69,14 @@ like encrypt it). A mobile client must apply the same rules.
    http: &lt;why&gt;. Is the mesh up on this computer?" (Android: "…on this phone?"); treat it as disconnected, stop the stream,
    and check the address again (resolve, route) before the next reconnect. This is what stops a
    LAN that uses the same range from receiving the requests while the mesh is down.
+   **While connected** over plain http, check the route **every second** too: on failure abort
+   every open request (the event stream, uploads) and drop kept-alive connections (desktop:
+   `QNetworkAccessManager::clearConnectionCache` on its own and QML's managers), so the kernel
+   can't move an open connection onto another route in the clear. (Android: requests bound to
+   the VPN `Network` can't be rerouted; still cancel them when it's lost.)
+   **Never through a proxy:** requests to the server ignore the system or environment proxy
+   (desktop: `QNetworkProxy::NoProxy` on every manager that talks to the server; Android:
+   `Proxy.NO_PROXY`), or plain http would reach the proxy in the clear.
 7. `GET <dial>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
 8. On success the typed URL (not the IP) is saved and the app restarts on it. An address the
    setup itself reported is used without the plain-http question (rules 4 to 6 still apply).

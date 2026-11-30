@@ -236,7 +236,8 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
   must show the mesh's interface) and try again. `switchboardd machine check` shows what the agent sees.
 
 - **`Not sending anything to … over plain http: … Is the mesh up on this computer?`** (the app): the same, on this computer.
-  The app reconnects by itself once the route goes through the mesh again.
+  The app reconnects by itself once the route goes through the mesh again. With a Tailscale or Headscale **exit node** on,
+  `tailscale0` routes the internet and plain http to `100.x` is refused: turn the exit node off or use https.
 
 - **`… is a tap device`**: ZeroTier's interfaces (and VMs') are taps. For a private ZeroTier network of your own devices,
   `setup-host.sh server mesh zt…` adds `-allow-tap`; by hand, add it to the service's flags.
