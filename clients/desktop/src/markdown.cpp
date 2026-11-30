@@ -330,6 +330,8 @@ QString Markdown::render(const QString &markdown, int px) const {
     chip.setAlphaF(0.13);
     QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     mono.setPixelSize(px - 1);
+    mono.setFixedPitch(true); // (the system's fixed font doesn't set the flag; without it
+                              // setFont() clears FontFixedPitch and code stops being code)
 
     QTextCursor cur(&doc);
     for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
