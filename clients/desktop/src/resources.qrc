@@ -68,6 +68,7 @@
         <file>ModelsPane.qml</file>
         <file>ConnectionsPane.qml</file>
         <file>UsagePane.qml</file>
+        <file>ExportPane.qml</file>
         <file>ServerPane.qml</file>
         <file>ChatSettingsPane.qml</file>
         <file>GitConnections.qml</file>

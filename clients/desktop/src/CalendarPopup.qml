@@ -2,13 +2,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// A month to pick a day from (days before today are out). Arrow keys move the day, Page
-// Up/Down the month, Enter picks.
+// A month to pick a day from (days before today are out, unless allowPast). Arrow keys move
+// the day, Page Up/Down the month, Enter picks.
 Popup {
     id: cal
     property int year: 2026
     property int month: 1 // 1-12
     property int day: 1
+    property bool allowPast: false // (a schedule looks ahead; an export looks back)
     signal picked(int year, int month, int day)
     property int shownYear: year
     property int shownMonth: month - 1 // 0-11, as MonthGrid has it
@@ -33,12 +34,12 @@ Popup {
     }
     function move(days) {
         const d = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + days)
-        if (d < today) return
+        if (!allowPast && d < today) return
         cursor = d
         shownYear = d.getFullYear(); shownMonth = d.getMonth()
     }
     function pick(d) {
-        if (d < today) return
+        if (!allowPast && d < today) return
         picked(d.getFullYear(), d.getMonth() + 1, d.getDate())
         close()
     }
@@ -61,7 +62,7 @@ Popup {
             IconButton {
                 icon: "chevron-left"
                 tip: qsTr("Previous month (Page Up)")
-                enabled: new Date(cal.shownYear, cal.shownMonth, 1) > cal.today
+                enabled: cal.allowPast || new Date(cal.shownYear, cal.shownMonth, 1) > cal.today
                 opacity: enabled ? 1 : 0.35
                 onClicked: cal.shift(-1)
             }
@@ -91,6 +92,9 @@ Popup {
         MonthGrid {
             id: grid
             Layout.fillWidth: true
+            // (six weeks of 30 px days: MonthGrid sizes its days from its own height, so it
+            // has none to give the layout)
+            Layout.preferredHeight: 6 * 30 + 5 * spacing
             month: cal.shownMonth
             year: cal.shownYear
             locale: Qt.locale()
@@ -98,7 +102,7 @@ Popup {
             delegate: Rectangle {
                 id: dayCell
                 required property var model
-                readonly property bool past: model.date < cal.today
+                readonly property bool past: !cal.allowPast && model.date < cal.today
                 readonly property bool chosen: model.date.getFullYear() === cal.year && model.date.getMonth() === cal.month - 1 && model.date.getDate() === cal.day
                 readonly property bool atCursor: model.date.getTime() === cal.cursor.getTime()
                 implicitHeight: 30

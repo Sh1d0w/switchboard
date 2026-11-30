@@ -483,6 +483,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	a.automationRoutes(h) // (and the schedules routes from before, as aliases)
 	a.artifactRoutes(h)   // list, search and delete
 	a.reviewRoutes(h)     // code review comments on a chat's diff
+	a.exportRoutes(h)     // chats as transcripts (export.go)
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
 	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
