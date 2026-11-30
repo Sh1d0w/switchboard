@@ -724,6 +724,54 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // Settings → Server's update banner (pictures with SB_SHOTS): against an older server on
+    // this computer it offers to restart it, then says it's restarting; on another computer,
+    // to update it; against a newer server it says to update the app. (An agent once couldn't
+    // show it at all: the test build's version was "dev", which hides it.)
+    void updateBanner() {
+        QTemporaryDir config; // (which server the app chose: none, then another computer)
+        QVERIFY(config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        auto restore = qScopeGuard([&] {
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        QmlHarness h(900, 520);
+        Clipboard clipboard;
+        h.view.rootContext()->setContextProperty("clipboard", &clipboard);
+        QCOMPARE(Backend::appVersion(), QString("0.1.0.r1.gabc"));
+        h.backend.m_server = QVariantMap{{"version", "0.1.0.r0.gold"}, {"restartable", true}, {"updatable", true}};
+        QVERIFY2(h.load("import QtQuick\nimport QtQuick.Controls\nScrollView { contentWidth: availableWidth; ServerPane { width: parent.width - 48; x: 24; y: 24 } }"), qPrintable(h.warnings.join("\n")));
+        QCOMPARE(h.backend.serverUpdate(), QString("restart"));
+        QVERIFY(h.texts().contains("Restart the server to use it"));
+        QVERIFY(h.texts().contains("Restart server"));
+        h.shot("server-update-restart");
+        h.backend.setUpdating(QStringLiteral("Restarting the server…"));
+        QTRY_VERIFY(h.texts().contains("Restarting the server…"));
+        h.shot("server-update-restarting");
+        h.backend.setUpdating(QString());
+        QDir().mkpath(config.path() + "/switchboard");
+        QFile server(config.path() + "/switchboard/server");
+        QVERIFY(server.open(QIODevice::WriteOnly) && server.write("https://box.tail1234.ts.net\n") > 0);
+        server.close();
+        emit h.backend.serverChanged();
+        QCOMPARE(h.backend.serverUpdate(), QString("update"));
+        QTRY_VERIFY(h.texts().contains("Update server"));
+        h.shot("server-update-remote");
+        h.backend.m_server = QVariantMap{{"version", "0.1.0.r2.gnew"}};
+        emit h.backend.serverChanged();
+        QCOMPARE(h.backend.serverUpdate(), QString("app-older"));
+        QTRY_VERIFY(h.texts().contains("This app is older than the server"));
+        h.shot("server-update-app-older");
+        h.backend.m_server = QVariantMap{{"version", "0.1.0.r1.gabc"}};
+        emit h.backend.serverChanged();
+        QTRY_VERIFY(!h.texts().contains("This app is older"));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // Plain http to a mesh address goes only out of a mesh interface: here the route to
     // 10.255.255.1 is the LAN (or nothing), so nothing is sent, by any path.
     void plainHttpNeedsMeshRoute() {
