@@ -57,7 +57,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-001 · Choose where the server runs
 
-- **Behaviour:** On first launch the client asks where the control plane runs: on a server (connect to an address on the tailnet) or on this computer. The address is stored locally and can be changed later.
+- **Behaviour:** On first launch the client asks where the control plane runs: on a server (connect to an address on the user's tailnet or mesh) or on this computer. The address is stored locally and can be changed later. The address rules (SRV-009) apply.
 - **Acceptance:** a first run without a stored address shows the choice; entering a reachable address connects and shows that server's projects; the choice survives restarts; "Change server" returns to the choice.
 - **API / events / tools:** API: `GET /whoami`, `GET /health`.
 - **Desktop:** first-run screen; Settings → Server → Change server.
@@ -65,7 +65,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-002 · Set up a server or machine over SSH
 
-- **Behaviour:** From an SSH address, install what's missing, install the control plane (or a machine agent) as a user service, publish it on the tailnet, and connect, asking only for a sudo password or a Tailscale approval in the browser. Refuses while Tailscale Funnel is on.
+- **Behaviour:** From an SSH address and a chosen network (SRV-007), install what's missing, install the control plane (or a machine agent) as a user service, make it reachable on that network only, and connect, asking only for a sudo password or a Tailscale/Headscale approval in the browser (opened only from `login.tailscale.com` or the Headscale server given). Refuses while Tailscale Funnel is on.
 - **Acceptance:** progress shows step by step with clear failures and **Try again**; a sudo prompt and a browser approval are handled; at the end the client is connected.
 - **API / events / tools:** API: none (SSH + `scripts/setup-host.sh`).
 - **Desktop:** first run → On a server → Set it up; Settings → Machines → Set it up.
@@ -93,6 +93,30 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **API / events / tools:** API: `GET /whoami`, `PUT /server/update/{file}`, `POST /server/update`, `POST /server/restart`.
 - **Desktop:** sidebar banner; Settings → Server.
 - **Parity:** Desktop ✅ · Android ◐ (show the state and offer restart; a phone carries no server binary) · sbctl n/a
+
+### SRV-007 · Choose the server's network
+
+- **Behaviour:** Setting a server up, pick how other devices reach it: **Tailscale** (default; `tailscale serve`), **Headscale** (its login server; HTTPS with serve when it has certificates, else a listener on `tailscale0`), **Other mesh** (WireGuard, NetBird, ZeroTier, Nebula: the interface, checked by the server before installing), or **SSH tunnel** (loopback only; ends with the `ssh -N -L 7778:127.0.0.1:7777 <target>` command and `http://127.0.0.1:7778` filled in). Plain LAN and public proxies aren't offered. Existing servers keep their network unchanged.
+- **Acceptance:** each choice runs `setup-host.sh server <network> [arg]` with arguments from a closed set (an `https://` host, an interface name; nothing else reaches the remote command line); an interface that is a LAN card, a bridge, a container network, has a public address or carries the default route fails the setup with the server's reason; Headscale's sign-in link opens only from that server; at the end the client connects to the address the setup reported (no plain-http question for it), or shows the tunnel command.
+- **API / events / tools:** API: none (SSH + `scripts/setup-host.sh` + `switchboardd check-network`).
+- **Desktop:** first run → On a server → Network.
+- **Parity:** Desktop ✅ · Android n/a (no SSH setup; Welcome shows the network-kind hints of SRV-009) · sbctl n/a
+
+### SRV-008 · The server's network, read-only
+
+- **Behaviour:** Show how the server is reached: its kind (Local only, Tailscale, Headscale, WireGuard, NetBird, ZeroTier, Nebula, Mesh, Reverse proxy), its addresses (the main one first, each copyable), and its listeners: loopback, and each mesh listener with its addresses, the networks it accepts and, when down, why (waiting for the interface, or why it's unsafe). Nothing here can change the network: that happens only from the server's shell.
+- **Acceptance:** the section appears when `whoami` has `network` and is hidden otherwise; a down listener shows its error in red; no control changes the network.
+- **API / events / tools:** API: `GET /whoami` (`network`).
+- **Desktop:** Settings → Server → Network.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
+### SRV-009 · Server address rules (plain http only on the mesh)
+
+- **Behaviour:** An address typed without a scheme gets `https://` when it's a dotted name, `http://` for an IP, `localhost` or a dotless name. Plain `http` goes only to loopback, private, CGNAT or unique-local IP addresses, or to a name whose every resolved address is one of those, after a one-time "reached over plain http … Connect anyway?" question; never to a public address. A saved `http` name is checked again at every start.
+- **Acceptance:** `http://8.8.8.8` and an `http` name with any public address are refused with "Use https for …"; `http://10.8.0.1:7777` connects without a question; `http://box.wg:7777` resolving to `10.8.0.1` asks once, then connects on **Connect anyway**; `box.example.org` becomes `https://box.example.org`; a saved `http` name that now resolves publicly isn't contacted. See the [client contract](client-contract.md#choosing-the-server).
+- **API / events / tools:** API: `GET /health`.
+- **Desktop:** first run → I already have one running; Restore from a backup → On a server; Settings → Server → Change server.
+- **Parity:** Desktop ✅ · Android ☐ (ServerAddress.kt: the new default scheme, resolution, the question, no link-local) · sbctl n/a (`SB_ADDR` as given)
 
 ### SRV-006 · First-run gates
 
@@ -833,7 +857,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### MACH-002 · Add a machine
 
-- **Behaviour:** Name, labels, then set up over SSH (SRV-002) or show the one-time token and install command.
+- **Behaviour:** Name, labels, then set up over SSH (SRV-002) or show the one-time token and install command. On a server that isn't on Tailscale the SSH setup expects the machine on the mesh already (`setup-host.sh machine none`) and passes `plain_ok`; the install command carries `SB_PLAIN_OK=1` when the server's main address is a mesh listener's IP. On a Local only or SSH-tunnel server (`whoami.network.machines` false) the section says other computers can't join (and how an SSH tunnel would do it).
 - **Acceptance:** the token is shown exactly once and the new machine appears online after install.
 - **API / events / tools:** API: `POST /machines`.
 - **Desktop:** Settings → Machines → Add a machine.

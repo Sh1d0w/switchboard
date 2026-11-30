@@ -14,11 +14,11 @@ your remotes.
 
 ```mermaid
 flowchart LR
-  subgraph tailnet[Your tailnet]
+  subgraph tailnet[Your tailnet or mesh]
     app[Apps and sbctl]
   end
   subgraph host[Control plane host]
-    ts[tailscale serve<br/>HTTPS] --> d[switchboardd<br/>127.0.0.1:7777]
+    ts[tailscale serve, or a listener<br/>bound to the mesh interface] --> d[switchboardd<br/>127.0.0.1:7777]
     d --- keys[(vault.key + encrypted secrets)]
     gw[Model gateway<br/>adds the key]
     eg[Egress proxy<br/>policy + no private ranges]
@@ -32,27 +32,43 @@ flowchart LR
   app --> ts
   a -- gw.sock --> gw --> m[Model APIs]
   a -- egress.sock --> eg --> i[Public internet, per policy]
-  a -. no route .-> lan[LAN / tailnet / host]
+  a -. no route .-> lan[LAN / mesh / host]
 ```
 
 <!-- source: cmd/switchboardd/main.go:47-60; internal/core/net.go; internal/core/runtime.go:444-452 -->
 
 ## Who can reach the server
 
-- **The control plane listens on `127.0.0.1` only.** It refuses to start on any other
-  address. Other devices reach it through `tailscale serve`: HTTPS, tailnet only. Never use
-  Tailscale Funnel; the server setup refuses to continue while Funnel is on.
+- **The control plane listens on `127.0.0.1`**, and refuses to start on any other address
+  (`0.0.0.0`, `::`, a LAN address). Other devices reach it over a private mesh only: through
+  `tailscale serve` (HTTPS, tailnet only), or a **mesh interface listener** (`-listen-iface`)
+  for Headscale without certificates, WireGuard, NetBird, ZeroTier or Nebula; or through an
+  SSH tunnel. Never use Tailscale Funnel; the server setup refuses to continue while Funnel is
+  on. A plain LAN without a VPN and any proxy facing the LAN or internet are not supported.
+  See [Choose the server's network](../how-to/networks.md).
+- **A mesh listener can carry nothing but the mesh.** It's refused unless the interface is a
+  WireGuard or tun/tap device (never loopback, a bridge or bridge port, a veth or other
+  container network, or hardware), has no public address and routes no internet addresses in
+  any routing table (no default route, as a full-tunnel VPN or exit node would add). It binds
+  the interface's own addresses with `SO_BINDTODEVICE`, so a container on Docker's bridge
+  (SearXNG, image builds) sending to the mesh address is refused by the kernel, and it closes,
+  before reading a byte, any connection from outside the interface's own networks (plus
+  `-allow-cidr`: private, CGNAT or unique-local only, overlapping no other interface). It's
+  checked again every 30 seconds: one that goes away is waited for, one re-created or
+  readdressed is bound again, one that turns unsafe is closed with its connections.
 - **No accounts or tokens.** Everything that reaches the server may use and manage it. Your
-  tailnet membership is the lock, so keep the tailnet to your own devices (or use Tailscale
-  ACLs).
+  mesh membership is the lock, so keep the tailnet or mesh to your own devices (or use its
+  ACLs). The network is changed only from the server's shell, never through the API.
 - **Web pages in your browser can't use it.** No cookies, no CORS. The server answers only
-  requests addressed to its own names (loopback, its public URL, `*.ts.net`, IP literals), so
-  DNS rebinding gets nothing. It refuses changes (anything but GET/HEAD) whose `Origin` isn't
-  its own or whose `Sec-Fetch-Site` is `cross-site` or `same-site`.
+  requests addressed to its own names (loopback, its public URLs, its mesh listeners'
+  addresses; with today's flags also `*.ts.net` and IP literals), so DNS rebinding gets
+  nothing, and `X-Forwarded-*` headers are ignored. It refuses changes (anything but GET/HEAD)
+  whose `Origin` isn't its own (including `Origin: null`) or whose `Sec-Fetch-Site` is
+  `cross-site` or `same-site`.
 - **Machines and containers listen on nothing** but private unix sockets. Containers
   publish no ports. Machines dial the control plane; nothing dials them.
 
-<!-- source: cmd/switchboardd/main.go:56-60; internal/api/machines.go:140-160 (HostGuard); internal/api/api.go:708-728 (guard); scripts/setup-host.sh:124-130 -->
+<!-- source: cmd/switchboardd/network.go (netFlags.network); internal/listen/check.go (Check, ParseAllow, CheckAllow); internal/listen/mesh.go (Mesh, filtered); internal/listen/sys_linux.go (ReadSystem, bindToDevice); internal/api/network.go (Network.HostGuard, ownOrigin); internal/api/api.go (API.guard); scripts/setup-host.sh (Funnel check) -->
 
 ## Containing an agent
 
@@ -60,7 +76,7 @@ flowchart LR
 |---|---|
 | **No network** | `--network none`. The only ways out are the three sockets. |
 | **Model gateway** (`gw.sock`) | Forwards only the provider's inference and model-list routes, for the chat's own model, with a short allowlist of headers and query parameters. Drops every credential the container sent and adds the real key on the host. Outside "Full internet" projects, vendor beta headers (which can switch on server-side tools such as web fetch) are dropped. |
-| **Egress proxy** (`egress.sock`) | Enforces the project's network policy. Resolves the name, then dials, and refuses loopback, private, link-local, CGNAT/tailnet and reserved ranges, and this computer's own addresses and networks, in every mode. |
+| **Egress proxy** (`egress.sock`) | Enforces the project's network policy. Resolves the name, then dials, and refuses loopback, private, link-local, CGNAT/tailnet and reserved ranges, this computer's own addresses and networks, and every network a mesh listener has had (and its `-allow-cidr` ranges), in every mode. |
 | **Container** | Your uid (not root), all capabilities dropped, `no-new-privileges`, memory, CPU and process limits, `--init`. |
 | **Read-only config** | The agent's config, role prompt and memory are written by the host into a host-only folder and mounted read-only. Every other place OpenCode would read config, commands, skills or instructions from (in `/work` and the home) is covered by a read-only stand-in, so a planted file can't change the agent's permissions. The folders holding them are mount points (they can't be moved away and replaced), and the runner checks every config path is the one mounted (device and inode) before each start of OpenCode, refusing to start it otherwise. Mounts the agent could have pointed elsewhere with a link (the home's config folders, the mirrors) are made by the host after the chat's previous container is gone and checked inside the new container right after its start; the mirrors' parent is never mounted read-write. In ask mode, OpenCode's formatters and language servers (which run the repositories' programs unasked) are off. |
 | **Guarded branches** | The server records the project base `sb/main` and each chat's published tip. A base or branch changed from inside a container is put back, with a warning in the coordinator's chat. |
@@ -208,7 +224,8 @@ on click. Links that carry credentials are refused, and redirects aren't followe
 
 A machine token (`sbm_…`) works only on `/machine/v1/`, and only for the chats placed on that
 machine. Only its hash is stored. Machines need HTTPS (or loopback/tailnet) to the control
-plane, and everything exchanged is validated on both sides.
+plane, or plain http to a mesh listener's IP address when the server's install command says
+so (`SB_PLAIN_OK=1`, never to a name), and everything exchanged is validated on both sides.
 
 <!-- source: internal/core/machineapi.go; internal/store/machines.go -->
 

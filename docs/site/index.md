@@ -12,7 +12,7 @@ model, local or hosted. Every chat runs in its own Docker container with its own
 Each project has a coordinator that hands work to agents running in parallel, and
 projects keep memory, artifacts and todos that survive switching models.
 
-Everything runs on machines you own, reachable only on your tailnet (or this computer).
+Everything runs on machines you own, reachable only on your private mesh (Tailscale, Headscale, WireGuard and friends) or this computer.
 
 ```mermaid
 flowchart LR
@@ -45,7 +45,7 @@ flowchart LR
   code work, each in its own container and branch, and report back.
 - **Isolation by default.** Containers have no network of their own. They reach models only
   through a gateway that adds the key, and the internet only through a proxy that enforces
-  your policy and always blocks your LAN and tailnet.
+  your policy and always blocks your LAN and mesh.
 - **You stay in charge of what leaves.** Agents can't push or open pull requests unless your
   own message allowed it, or you approve the exact commit.
 - **Memory that lasts.** Project rules and facts live on the server as markdown with git

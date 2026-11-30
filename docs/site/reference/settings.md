@@ -27,6 +27,15 @@ These apply to every project on the server. They are stored in the server's data
 | Web search (mode, your own instance's address and sign-in, a proxy) | built-in SearXNG | Settings → Web search | `PUT /api/v1/websearch` |
 | Connected tool servers (remote MCP servers: name, address, sign-in, timeout) | none | Settings → Connections → Connected tools | `POST`/`PATCH /api/v1/mcp/servers…`, `sbctl mcp add` |
 
+**The server's network is not a setting you can change here.** How other devices reach the
+server (Tailscale, Headscale, a mesh listener, local only) is set only from the server's shell:
+`setup-host.sh server [network]` or the service's flags (`-public-url`, `-listen-iface`,
+`-allow-cidr`, `-network`; see [environment](./environment.md#switchboardd)). **Settings →
+Server → Network** shows it read-only from `GET /api/v1/whoami` (`network`): the kind, the
+addresses (the first is the main one) and each listener with its addresses, the networks it
+accepts connections from, and why it's down when it is. See
+[Choose the server's network](../how-to/networks.md).
+
 <!-- source: internal/api/api.go:63-75, internal/api/api.go:249-277, internal/api/api.go:512-526, internal/api/api.go:609-649, clients/desktop/src/ModelsPane.qml:47-225, clients/desktop/src/ModelsPane.qml:228-287, clients/desktop/src/ChatSettingsPane.qml:55-99 -->
 
 ### Model providers
@@ -161,7 +170,7 @@ These live on your computer, not on the server, so each app keeps its own. They'
 | Show every tool call and thought (debug view) | off | Settings → Chat | `chat/showDetails` |
 | Collapsed projects in the sidebar | none collapsed | Sidebar, the arrow next to a project | `sidebar/collapsed` |
 | To-do panel open (in a wide window) | open | Chat, the to-do panel's toggle | `ui/todoPanel/open` |
-| Which server the app talks to | this computer (`http://127.0.0.1:7777`) | Welcome screen, or Settings → Server → Change server | files in `~/.config/switchboard` (see [data directory](./data-directory.md)) |
+| Which server the app talks to | this computer (`http://127.0.0.1:7777`) | Welcome screen, or Settings → Server → Change server | files in `~/.config/switchboard` (see [data directory](./data-directory.md)); plain `http` only to this computer or a mesh address (see [client contract](./client-contract.md#choosing-the-server)) |
 
 The debug view is for debugging agents. When it's off, a chat shows what the agent is doing as one live line per run of steps, then a short summary, and agents it started appear as cards with their progress.
 
@@ -267,7 +276,7 @@ Chats of the project run only on machines that have all of these labels. With no
 | `restricted` | Allowlist | Only the hosts in `allow`: exact names, `*.example.com` wildcards and `@presets`. |
 | `none` | No network | Nothing. The model still works, through its own channel. |
 
-In every mode, private, loopback, link-local, tailnet (CGNAT, `100.64.0.0/10`) and reserved addresses are refused, as are this computer's own addresses and networks.
+In every mode, private, loopback, link-local, tailnet (CGNAT, `100.64.0.0/10`) and reserved addresses are refused, as are this computer's own addresses and networks and every network the server's mesh listeners have had (with their `-allow-cidr` ranges).
 
 Presets you can put in the allowlist:
 

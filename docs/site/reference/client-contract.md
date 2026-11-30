@@ -17,22 +17,50 @@ The first time it runs, the desktop shows **Where should Switchboard run?** and 
 
 | Option | What it does | Desktop only? |
 |---|---|---|
-| **On a server** → **Set it up** | Sets up a control plane over SSH with your own keys (`hostSetup.setupServer("user@host")`), then connects to the URL it reports. | Yes (needs `ssh`) |
+| **On a server** → **Set it up** | Picks the **network** (Tailscale, Headscale + its login server, Other mesh + the interface, SSH tunnel), sets up a control plane over SSH with your own keys (`hostSetup.setupServer("user@host", network, arg)`), then connects to the URL it reports (for an SSH tunnel it shows the `ssh -N -L 7778:127.0.0.1:7777 <target>` command and fills `http://127.0.0.1:7778` instead). | Yes (needs `ssh`) |
 | **On a server** → **I already have one running** | Asks for the server's address and connects (`connectTo`). | No: this is what a mobile client needs |
 | **On this computer** → **Start it here** | Probes `http://127.0.0.1:7777/api/v1/health`; if nothing answers, runs `systemctl --user enable --now switchboardd.service` and polls health every 0.5 s, 20 times. | Yes |
 
-<!-- source: clients/desktop/src/Welcome.qml:7-46, 86-217; clients/desktop/src/backend.cpp:146-216 -->
+<!-- source: clients/desktop/src/Welcome.qml; clients/desktop/src/hostsetup.cpp (setupServer, networkArgs); clients/desktop/src/backend.cpp (runHere, startLocalThen) -->
 
-When you enter an address, the desktop normalises and checks it before saving anything:
+When you enter an address, the client normalises and checks it before saving anything. The
+server has no accounts, and the client sends it everything, so **plain `http` never goes to an
+address a network in between could read**: only to this computer or a mesh (WireGuard and the
+like encrypt it). A mobile client must apply the same rules.
 
 1. Trim spaces and remove trailing slashes.
-2. With no `://`, add `https://` when the host ends in `.ts.net`, otherwise `http://`.
-3. The URL must be valid, `http` or `https`, and have a host. Otherwise: "Enter the server's address, e.g. https://box.your-tailnet.ts.net".
-4. Plain `http` is only allowed for a local address: `localhost`, a name ending in `.local`, `.lan`, `.home.arpa` or `.ts.net`, a name with no dot, or an IP that is loopback, private, link-local or in `100.64.0.0/10` (the tailnet range). Anything else must be `https`: "Use https for a server outside your network (tailscale serve provides it)."
-5. `GET <url>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
-6. On success the URL is saved and the app restarts on it.
+2. With no `://`: add `http://` when the host is an IP address, `localhost` or a name with no
+   dot; otherwise (a dotted name) `https://`. (Before the network modes, every name but a
+   `.ts.net` one got `http://`; now dotted names default to `https`.)
+3. The URL must be valid, `http` or `https`, have a host, and no path, user info, query or
+   fragment. Otherwise: "Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777".
+4. **Plain `http`** is allowed only to:
+   - `localhost`, or an IP address that is loopback, private (`10/8`, `172.16/12`,
+     `192.168/16`), CGNAT (`100.64.0.0/10`) or unique-local (`fc00::/7`), IPv4-mapped forms
+     included. Link-local addresses are **not** allowed any more;
+   - a **name** only when **every** address it resolves to is one of those (and at least one
+     resolves). Resolve it (asynchronously) before connecting; one public address refuses it.
+     The first time, ask: "&lt;name&gt; is reached over plain http. That's safe only on a mesh that
+     encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect
+     anyway?" and go on only when the user confirms (the desktop shows it under the address
+     with **Connect anyway**). The name suffixes `.local`, `.lan`, `.home.arpa` and `.ts.net`
+     no longer pass on their own.
 
-<!-- source: clients/desktop/src/backend.cpp:235-277 -->
+   Anything else: "Use https for &lt;host&gt;: plain http goes only to this computer or a mesh
+   (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), and that isn't one of its addresses."
+   A name that doesn't resolve: "Couldn't find &lt;host&gt;: &lt;error&gt;".
+5. `GET <url>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
+6. On success the URL is saved and the app restarts on it. An address the setup itself
+   reported is used without the plain-http question.
+7. **At every start**, a saved `http://` name is resolved and checked again (rule 4) before
+   anything is sent to it; while it fails, the client shows the error as its connection
+   error and tries again 1.5 s later. (The check and the connection resolve separately, so a
+   name that changes in between isn't caught; the mesh's own DNS is trusted for that.)
+
+The same check guards the restore flow's calls to a server not chosen yet (`requestAt`): they
+carry storage credentials and the backup key.
+
+<!-- source: clients/desktop/src/serveraddress.h (normalize, check, meshIp, allMesh); clients/desktop/src/backend.cpp (checkPlain, connectTo, probeAndSave, requestAt, refresh) -->
 
 Where the choice is stored: the desktop keeps it in files, not in its settings store. `$XDG_CONFIG_HOME/switchboard/server` (default `~/.config/switchboard/server`) holds the URL; an empty file named `local` in the same folder means "this computer" (`http://127.0.0.1:7777`). A legacy `server-token` file is deleted whenever the choice changes. The environment variable `SB_ADDR` overrides both (development). **Settings → Server → Change server** (asks once more) deletes all three files and restarts into the first-run screen. A mobile client keeps the same single value in its own preferences.
 
@@ -53,9 +81,43 @@ Until the client is connected and has at least one provider and one project, the
 | Call | Answer |
 |---|---|
 | `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "time": "<RFC 3339>"}` |
-| `GET /api/v1/whoami` | `{"version", "arch", "updatable", "restartable", "url"}`: the server's build, its CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, and its public URL |
+| `GET /api/v1/whoami` | `{"version", "arch", "updatable", "restartable", "url", "network"}`: the server's build, its CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below) |
 
-<!-- source: internal/api/api.go:51-61; internal/api/update.go:55-58 -->
+`network` is read-only (the network changes only from the server's shell, never through the
+API). Show it in the client's server screen (desktop: **Settings → Server → Network**):
+
+```json
+"network": {
+  "kind": "wireguard",
+  "primary": "http://10.8.0.1:7777",
+  "urls": ["http://10.8.0.1:7777"],
+  "machines": true,
+  "listeners": [
+    {"kind": "loopback", "addresses": ["127.0.0.1:7777"], "up": true},
+    {"kind": "interface", "interface": "wg0", "port": 7777, "addresses": ["10.8.0.1:7777"],
+     "sources": ["10.8.0.0/24"], "up": true, "error": ""}
+  ]
+}
+```
+
+- `kind`: the `-network` label the setup gave (`local`, `tailscale`, `headscale`, `wireguard`,
+  `netbird`, `zerotier`, `nebula`, …; show an unknown one as it is), or inferred: `tailscale`
+  (main URL on `*.ts.net`), `local` (no public URL, or a loopback one), `mesh` (a mesh
+  listener, no label), `proxy` (anything else: a reverse proxy bound to the mesh). Desktop
+  names: Local only, Tailscale, Headscale, WireGuard, NetBird, ZeroTier, Nebula, Mesh, Reverse
+  proxy.
+- `urls`: every public URL, the main one (`primary`) first.
+- `machines`: `false` when the main URL is a loopback address, so other computers can't
+  join: say so where machines are added ("This server is reachable on its own computer only,
+  so other computers can't join it…").
+- `listeners`: the loopback one, then each mesh listener with its current addresses, the
+  networks it accepts connections from, whether it's up, and why not (`error`, for example
+  "waiting for the interface (it isn't there or has no address)" or "wg0 carries the default
+  route: …"). Show the error in red.
+
+Servers older than the network modes answer without `network`: hide the section.
+
+<!-- source: internal/api/api.go (whoami); internal/api/network.go (Network.Summary); internal/listen/status.go; internal/api/update.go:55-58; clients/desktop/src/ServerPane.qml -->
 
 Versions look like `0.1.0.r<commits>.g<commit>` (plus `.dirty`). A higher `r` number is newer. The desktop compares its own version with the server's:
 
@@ -83,7 +145,7 @@ What the desktop offers (`serverUpdate`):
 
 ### No tokens, on purpose
 
-The API has no accounts, passwords or tokens. The server listens on `127.0.0.1:7777` by default; other devices reach it only through `tailscale serve`, which publishes it on your tailnet over HTTPS. Everything that can reach it is one of your own devices, so everything that reaches it may use and manage it. Agents can't reach it: their containers have no network, and their egress proxy refuses local and tailnet addresses.
+The API has no accounts, passwords or tokens. The server listens on `127.0.0.1:7777` by default; other devices reach it only over the user's private mesh: through `tailscale serve` (HTTPS, tailnet only), or a listener bound to a mesh interface (Headscale without certificates, WireGuard, NetBird, ZeroTier, Nebula: plain `http` to the server's mesh address, which the mesh encrypts), or an SSH tunnel to its loopback port. Everything that can reach it is one of your own devices, so everything that reaches it may use and manage it. Agents can't reach it: their containers have no network, and their egress proxy refuses local, tailnet and mesh addresses. A mobile client doesn't open SSH tunnels.
 
 So a client sends no `Authorization` header. The one exception is not a client concern: pool machines use an `sbm_` token on `/machine/v1/`.
 
@@ -93,12 +155,12 @@ So a client sends no `Authorization` header. The one exception is not a client c
 
 Two checks protect the API from web pages open in a browser on the same device or tailnet:
 
-1. **Host allowlist** (`HostGuard`). The `Host` header (port removed, brackets removed, lower-cased) must be `localhost`, an IP address literal, the host of the server's public URL, or a name ending in `.ts.net`. Anything else gets HTTP 421 "unknown host". This stops DNS rebinding.
-2. **Requests from web pages** (`guard`). A request that changes something (any method other than `GET` and `HEAD`) is refused with HTTP 403 `{"error": "requests from web pages aren't accepted"}` when it carries an `Origin` header that isn't the server's own public URL (compared case-insensitively, trailing `/` ignored), or `Sec-Fetch-Site: cross-site` or `same-site`.
+1. **Host allowlist** (`HostGuard`). The `Host` header (port removed, brackets removed, lower-cased) must be `localhost`, the host of one of the server's public URLs, or, on a server started with today's flags only, any IP address literal or a name ending in `.ts.net`. On a server with the newer network flags (`-listen-iface`, `-allow-cidr`, `-network`, more than one `-public-url`) the list is strict instead: `localhost`, loopback addresses, the public URLs' hosts and the mesh listeners' current addresses; no `*.ts.net`, no other IP. Anything else gets HTTP 421 "unknown host". This stops DNS rebinding. `X-Forwarded-*` headers are ignored.
+2. **Requests from web pages** (`guard`). A request that changes something (any method other than `GET` and `HEAD`) is refused with HTTP 403 `{"error": "requests from web pages aren't accepted"}` when it carries an `Origin` header that isn't one of the server's own public URLs (or, with the newer flags, a mesh listener's `http://<address>:<port>`; compared case-insensitively, trailing `/` ignored; `Origin: null` is refused), or `Sec-Fetch-Site: cross-site` or `same-site`.
 
 What this means for a mobile client:
 
-- **Must:** connect with the server's real name or IP so the `Host` header passes (your HTTP library does this when you use the URL as given).
+- **Must:** connect with the server's real name or IP, as one of its URLs in `whoami.network.urls` gives it, so the `Host` header passes (your HTTP library does this when you use the URL as given). A mesh name the server doesn't list gets 421 on a server with the newer flags: use its mesh IP address.
 - **Must not:** send an `Origin` header on writes, unless it is exactly the server's public URL. Must not send `Sec-Fetch-Site: cross-site` or `same-site`. A native HTTP stack (OkHttp, `HttpURLConnection`) sends neither. A WebView calling the API from page JavaScript would, and its writes would be refused: call the API from native code.
 - `Sec-Fetch-Site: same-origin` or `none` is accepted.
 
@@ -391,7 +453,7 @@ curl -s -X POST $S/api/v1/inbox/ib_1a2b3c4d5e/answer -H 'Content-Type: applicati
 | Usage | `GET /usage?days=` (1 to 366, default 30) | Settings → Usage |
 | Archive retention | `GET /settings/retention` → `{days}`, `PUT /settings/retention` `{days}` | Section 4 |
 | Git connections | `GET /connections`, `POST /connections/github` `{name}` → `{url}`, `POST /connections/github/token` `{name, token}`, `POST /connections/gitlab` `{base_url, token}`, `PATCH /connections/{id}` `{name}` and/or `{token}`, `GET /connections/{id}/repos?q=`, `DELETE /connections/{id}` | GitHub App setup finishes in the browser; several named accounts; a token connection shows its expiry (`expires` absent: never) and offers Replace token |
-| Machines | `GET /machines`, `POST /machines` `{name, labels, capacity}` → `{machine, token, install, server}`, `PATCH /machines/{id}` `{name, labels, capacity, state}`, `DELETE /machines/{id}`, `?force=1`, `GET /machines/{id}/usage` (503 when not available) | |
+| Machines | `GET /machines`, `POST /machines` `{name, labels, capacity}` → `{machine, token, install, server, plain_ok}`, `PATCH /machines/{id}` `{name, labels, capacity, state}`, `DELETE /machines/{id}`, `?force=1`, `GET /machines/{id}/usage` (503 when not available) | |
 
 <!-- source: internal/api/api.go:51-658; internal/api/artifacts.go:15-104; internal/api/machines.go:20-108; internal/api/update.go:162-188; clients/desktop/src/backend.cpp:610-641, 826-861, 972-982, 1080-1154; clients/desktop/src/ChangesView.qml:5-46; clients/desktop/src/MemoryView.qml:23-83; clients/desktop/src/ProjectDialog.qml; clients/desktop/src/ModelsPane.qml:36-45, 99-225; clients/desktop/src/UsagePane.qml:16-18; clients/desktop/src/GitConnections.qml:23, 210, 257, 379; clients/desktop/src/MachinesPane.qml:23-59, 159-166; internal/api/skills.go:10-79; internal/core/cleanup.go:205 -->
 

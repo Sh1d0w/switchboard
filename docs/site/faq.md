@@ -9,9 +9,23 @@ tags: [faq]
 
 ### Do I need accounts or an API token to use the server?
 
-No. The server listens on `127.0.0.1` and is published on your tailnet with `tailscale
-serve`. Anything that reaches it may use it, so keep your tailnet to your own devices. See
-[Security model](concepts/security-model.md).
+No. The server listens on `127.0.0.1` and is reached over your private mesh only (Tailscale's
+`tailscale serve`, or a listener on your Headscale, WireGuard, NetBird, ZeroTier or Nebula
+interface), or an SSH tunnel. Anything that reaches it may use it, so keep the mesh to your own
+devices. See [Security model](concepts/security-model.md).
+
+### Do I need Tailscale?
+
+No. Tailscale is the default because the setup can do everything for you, but you can pick
+Headscale, a WireGuard, NetBird, ZeroTier or Nebula mesh you already run, or just an SSH
+tunnel. See [Choose the server's network](how-to/networks.md).
+
+### Can I put it on my home LAN, or behind a public reverse proxy?
+
+No, on purpose. With no accounts, whoever reaches the server controls it: on a plain LAN that's
+every device on the Wi-Fi (and anyone who can read its traffic), and behind a public proxy
+it's anyone. The server refuses to listen anywhere but loopback and a mesh interface. A reverse
+proxy is fine when it is itself bound to your mesh only.
 
 ### Can agents see my API keys or Git tokens?
 
@@ -96,7 +110,7 @@ every model reads. Or edit `MEMORY.md` in the Memory tab (Ctrl+Shift+M).
 
 ### Can I run Switchboard without a GPU?
 
-Yes. Use a vendor's API, or a model server elsewhere on your tailnet. Memory search by
+Yes. Use a vendor's API, or a model server elsewhere on your mesh. Memory search by
 keywords needs no model; search by meaning needs an embedding model, which can be small.
 
 ### Can chats run on macOS or arm64 machines?

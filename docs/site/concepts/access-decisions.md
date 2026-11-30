@@ -18,22 +18,29 @@ the permission it should need once accounts are added. Use it as the checklist f
 
 ## Who can reach the server today
 
-- `switchboardd` listens on **loopback only**. It is reached from other devices through
-  `tailscale serve`, so in practice "anyone who can reach the server" means **any device on your
-  tailnet** (and anything running on the server's own machine).
-  <!-- source: cmd/switchboardd/main.go, docs/site/getting-started/install.md -->
+- `switchboardd` listens on **loopback**, plus, when it's set up for one, on a **mesh
+  interface** (WireGuard, NetBird, ZeroTier, Nebula, or `tailscale0` under Headscale) that it
+  checks can carry nothing but the mesh. It is reached from other devices through
+  `tailscale serve` or that mesh listener, so in practice "anyone who can reach the server"
+  means **any device on your tailnet or mesh** (and anything running on the server's own
+  machine). Never a plain LAN or the internet: see
+  [Choose the server's network](../how-to/networks.md).
+  <!-- source: cmd/switchboardd/network.go, internal/listen/check.go, docs/site/how-to/networks.md -->
 - Requests from web pages are refused (an `Origin` / `Sec-Fetch-Site` check on every
   state-changing request), so a website you visit can't drive the API.
-- `HostGuard` accepts IP literals and the server's own names, which blocks DNS-rebinding tricks.
-  <!-- source: internal/api/api.go, internal/api/machines.go -->
+- `HostGuard` accepts the server's own names and addresses only, which blocks DNS-rebinding
+  tricks (with today's flags also any IP literal and `*.ts.net`; with the newer network flags,
+  an explicit list).
+  <!-- source: internal/api/network.go, internal/api/api.go -->
 - **Agents cannot reach the API at all.** Their containers run with `--network none` and the
-  egress proxy refuses loopback, private and tailnet addresses. So everything below is about
-  *people and devices* on your tailnet, not about prompt-injected agents.
+  egress proxy refuses loopback, private, tailnet and mesh addresses (a mesh listener's
+  networks included). So everything below is about *people and devices* on your mesh, not
+  about prompt-injected agents.
 - **Machines** (remote runners) are the one exception: they authenticate with a per-machine
   token.
 
-So the open surface is "devices on your tailnet". That's acceptable for one person's tailnet
-and is exactly what accounts must close before Switchboard is shared.
+So the open surface is "devices on your tailnet or mesh". That's acceptable for one person's
+mesh and is exactly what accounts must close before Switchboard is shared.
 
 ## Decision log
 
@@ -57,6 +64,10 @@ Each entry is an explicit owner decision. Accounts work should revisit every one
 | 2026-11-29 | **The advisor is set by any caller**, server-wide or per project (including off). A consultation sends the chat's record (task, the user's messages, steps, the workspace's uncommitted changes, with project secrets masked) to the advisor model's provider, and the project pays for it. | Consistent with the no-tokens model; the choice of model already decides where a chat's work goes. |
 | 2026-11-30 | **Agents may read the bootstrap script and propose a new one; the approval card, with the diff, is the gate.** Any chat may propose (no turn grant needed), including chats that can't push; a chat an automation started can't. The image is built from the script only on the user's approval, and the script is saved only if that build succeeds and the script and the build secrets' names are still what the agent saw. A chat an automation started, and its agents, can't propose. Agents see the names of the build secrets, not their values, and the build log they read has secrets masked as a safety net (each line of a multi-line secret, base64 and URL-encoded forms), which is not a guarantee: a value transformed some other way isn't caught. A script containing a secret's value, or invisible characters, is refused. | The owner's choice: it removes copying the script between the chat and Project settings. The build runs as root with the build secrets, so the user must approve exactly what runs. |
 | 2026-11-30 | **Spend can be raised by any caller through reasoning effort and OpenRouter's service tier**: a chat's effort (`PATCH /threads/{id}`), a project's default effort, and a provider's service tier (`PATCH /providers/{id}`, e.g. Priority, which costs more) are open like the rest of the settings. The tier is never agent-settable: the gateway refuses an OpenRouter request that names `service_tier` itself and adds the provider's, and refuses an Anthropic request that names `service_tier` or `speed` (Priority Tier, fast mode). Nor is the effort of the agent's own steps: the gateway sets the chosen one, or takes out an effort the agent sent when none is chosen (requests without tools, such as titles and summaries, are left as they are). **Agents choose a sub-agent's effort** (`spawn_agent` `effort`), gated only by the prompt (pass it only when the user asks), like its model. Provider renames are open too (names are unique). | Consistent with the no-tokens model; effort and tier are the user's cost/quality dial, and an agent's choice of effort is no wider than its existing choice of model. Proposed: Maintainer for a project's default effort, Admin for the tier. |
+| 2026-11-30 | **Networks beyond Tailscale, still keyless.** The server can be reached over Headscale or a mesh interface listener (WireGuard, NetBird, ZeroTier, Nebula) as well as `tailscale serve`, or over an SSH tunnel or a reverse proxy bound to the mesh. No device keys or tokens were added: **a mesh listener is open to every device on that mesh**, like a tailnet. The listener refuses any interface that isn't a WireGuard or tun/tap device, has a public address, routes the internet (any table) or is a bridge or container network; it is bound to the device and takes connections from the interface's own networks (and `-allow-cidr`) only. A plain LAN without a VPN, any internet- or LAN-facing proxy, mDNS and automatic failover between meshes are **not supported**. | "Not tied to Tailscale"; "security is the top priority: no external actor can ever reach the server or the mesh". |
+| 2026-11-30 | **The network is changed only from the server's shell** (the setup script, the service's flags), never through the API. `whoami` shows it read-only. | A caller who could change it could open the server to anyone. Proposed: keep it so even with accounts. |
+| 2026-11-30 | **Machines join a mesh listener over plain http** (the mesh encrypts it) when the install command says so (`SB_PLAIN_OK=1`, added only when the server's main address is a mesh listener's IP; a name is never allowed in the clear). | Meshes without serve certificates need it; WireGuard-family meshes encrypt every packet. |
+| 2026-11-30 | **Apps may connect over plain http to a name** when every address it resolves to is loopback, private, CGNAT or unique-local, after a one-time warning; dotted names default to https, and plain http never goes to a public address. | Mesh DNS names (MagicDNS, ZeroTier, NetBird) without certificates; the name's owner decides where it points. |
 | 2026-11-28 | **Closed: the approval card shows the staged commit's diff.** It was a gap: you approved "commit X" by its id while the Changes panel showed the mirror as it is now, which an agent could move or rewrite after asking. Now the card's **Show changes** reads the staged commit's own diff on the host, from the stage repository a verified bundle filled, and the Changes panel only shows objects a fetch re-hashed. | What you read is what approving publishes. |
 | 2026-11-30 | **Android dictation uses the microphone (`RECORD_AUDIO`)**, asked on the first tap of the composer's mic and used only while dictating; it stops when the user is done, cancels, switches chat or leaves the app. Audio goes to the device's speech recogniser, never to the Switchboard server; when on-device recognition has no installed language, the system's default recogniser is used, which may send audio to its provider (e.g. Google). | The owner asked for dictation. A possible later setting: "On-device only". |
 
@@ -89,6 +100,7 @@ never returned** (they're write-only), but their *names* are.
 | A project's chats, events, artifacts, memory, skills, changes, reviews, automations, and a push or PR approval's staged diff (`GET /inbox/{id}/diff`) | Viewer of that project |
 | Usage and costs | Viewer (own projects); Admin (all) |
 | Server settings, providers (no keys), machines, connections and connected tool servers (no tokens or keys), backup status | Admin |
+| The server's network (`GET /whoami` → `network`: kind, addresses, listeners and the networks they accept) | Admin (it maps the mesh); the version and URL stay open for connecting |
 | The event stream (`GET /api/v1/stream`) | Filtered per user to the projects they can view |
 
 ### Acting as "the user"

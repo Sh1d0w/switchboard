@@ -20,28 +20,66 @@ make status                                # running? which chat containers are 
 ## The server
 
 - **`switchboardd listens on loopback only`**: You passed `-addr` with a non-loopback address. That's refused on purpose. Keep
-  `127.0.0.1:7777` and put `tailscale serve --bg 7777` in front for other devices.
+  `127.0.0.1:7777`, and for other devices put `tailscale serve --bg 7777` in front or add a mesh listener
+  (`-listen-iface wg0`). See [Choose the server's network](how-to/networks.md).
+
+- **`… isn't a mesh (VPN) interface`**, **`… is a bridge or a container network`**, **`… is the loopback interface`**: `-listen-iface`
+  (or `setup-host.sh server mesh <if>`) named a LAN card, Docker's bridge, a veth or loopback. Name the mesh's own interface
+  (`wg0`, `wt0`, `zt…`, `nebula1`, `tailscale0`): `ip -br link` lists them.
+
+- **`… has a public address`**: The interface has an address outside the private, CGNAT and unique-local ranges, so it's reachable
+  from outside the mesh. Remove that address, or use another interface.
+
+- **`… carries the default route`** / **`… routes internet addresses`**: The interface is a way to the internet (a full-tunnel VPN, an
+  exit node, `AllowedIPs = 0.0.0.0/0`), in some routing table (`ip route show table all dev <if>`). A mesh listener is refused there,
+  and closed if it happens while running (Settings → Server shows why); it comes back by itself once the route is gone.
+
+- **`waiting for the interface`** (Settings → Server, a mesh listener): The interface isn't there or has no address yet (the mesh
+  isn't up). The server keeps serving on loopback and binds it as soon as it appears.
+
+- **Peers can't connect to a mesh listener, but the server is up**: The listener takes connections only from the interface's own
+  network. An interface with a `/32` address (common with WireGuard and Tailscale) covers only itself: add the peers' network with
+  `-allow-cidr 10.8.0.0/24` (a private, CGNAT or unique-local range). The log says `refused a connection on <if> from <address>`.
+
+- **`-allow-cidr … overlaps … which isn't a mesh interface`**: The range covers a LAN or Docker network too; narrow it to the mesh's.
+
+- **Setup stops at "Unknown network"**: `setup-host.sh` takes `tailscale`, `headscale https://<host>`, `mesh <interface> [<cidr>]` or
+  `local` after `server` (`tailscale` or `none` after `machine`).
 
 - **`runtime dir "…" is too long for unix sockets`**: The socket path must stay under about 100 characters. Pass a shorter `-run` directory.
 
-- **`-public-url must be a base URL like https://box.tailnet.ts.net`**: Give only the scheme and host, no path.
+- **`-public-url "…" must be a base URL like https://box.tailnet.ts.net`**: Give only the scheme and host (and port), no path, user, query or fragment.
 
 - **Setup stops at "Tailscale Funnel is on here"**: Funnel would put Switchboard on the internet. Run `tailscale funnel reset` on the server,
   then **Try again**.
 
 - **Setup stops at "tailscale serve didn't work"**: HTTPS certificates must be on for your tailnet (Tailscale admin console → DNS → HTTPS
-  Certificates), and MagicDNS must be on so the machine has a tailnet name.
+  Certificates), and MagicDNS must be on so the machine has a tailnet name. With Headscale, the setup uses a listener on
+  `tailscale0` instead when the server has no certificates.
+
+- **Headscale: the setup waits at "Sign this computer into …"**: Approve the node on your Headscale server
+  (`headscale nodes register --user <user> --key <key>` from the page it opened), then it carries on.
 
 - **`Docker doesn't answer`**: `sudo systemctl status docker`. After the setup adds you to the `docker` group, a new
   login may be needed; the setup works around it for the service.
 
-<!-- source: cmd/switchboardd/main.go:56-83; scripts/setup-host.sh:84-100,120-176 -->
+<!-- source: cmd/switchboardd/network.go; internal/listen/check.go; internal/listen/mesh.go; scripts/setup-host.sh -->
 
 ## The app
 
 - **The app can't connect**: Check the address in **Settings → Server**. From another computer, the server must be on
-  your tailnet (`https://<server>.<tailnet>.ts.net`). On the server itself:
-  `curl -s http://127.0.0.1:7777/api/v1/health`.
+  your tailnet or mesh (`https://<server>.<tailnet>.ts.net`, or its mesh address like `http://10.8.0.1:7777`). On the server
+  itself: `curl -s http://127.0.0.1:7777/api/v1/health`.
+
+- **`Use https for …: plain http goes only to this computer or a mesh`**: The address is plain `http` to a public address, or to a
+  name with a public address. Use the server's mesh address (or `https`). An address typed without `http://` gets `https://` when it's a
+  name with a dot.
+
+- **`… is reached over plain http … Connect anyway?`**: Shown once for an `http://` name whose addresses are all on your mesh.
+  Press **Connect anyway** if it's your mesh's name for the server.
+
+- **`unknown host` (HTTP 421)**: The request named the server by a name it doesn't know (DNS rebinding protection). Use one of its
+  addresses from Settings → Server (on a server with mesh flags, `*.ts.net` names other than its own aren't accepted).
 
 - **The sidebar says "Update the server to this version"**: The server is older than the app. Press it; chats keep running. See
   [Update the server and app](how-to/update.md).
@@ -190,7 +228,14 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 ## Machines
 
 - **A machine stays offline**: On the machine: `systemctl --user status` for the agent's service and its log. It needs to
-  reach the control plane's public URL over HTTPS.
+  reach the control plane's public URL over HTTPS, or over plain http to its mesh address (with `SB_PLAIN_OK=1` in its env file).
+
+- **`SB_SERVER must be https …, or http to a mesh address`**: The machine was given a plain-http address the agent won't send
+  its token to: a name, a public address, or a mesh address without `SB_PLAIN_OK=1`. Use the install command from **Add a
+  machine** as shown (it includes `SB_PLAIN_OK=1` when the server's main address is a mesh listener's).
+
+- **Settings → Machines says this server is reachable on its own computer only**: It's a Local only or SSH-tunnel server. See
+  [Add machines](how-to/add-machines.md#before-you-start).
 
 - **`Machines in the pool are x86-64 for now`**: Pool machines must be x86-64 Linux.
 
