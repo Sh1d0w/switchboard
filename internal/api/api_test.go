@@ -198,13 +198,17 @@ func TestSkillsAPI(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &out)
 		return out
 	}
-	if l := list(); len(l) == 0 || l[0]["name"] != "bootstrap" || l[0]["source"] != "system" {
-		t.Fatalf("list: %v", l)
+	sysSkills := list()
+	if len(sysSkills) == 0 || sysSkills[0]["name"] != "bootstrap" || sysSkills[0]["source"] != "system" {
+		t.Fatalf("list: %v", sysSkills)
+	}
+	if !hasSkill(sysSkills, "code-review", "system") {
+		t.Errorf("no built-in code-review skill: %v", sysSkills)
 	}
 	if code, _ := do(t, h, "PUT", base+"/bootstrap", "", `{"description":"Ours","body":"Our way."}`); code != 200 {
 		t.Fatalf("save: %d", code)
 	}
-	if l := list(); len(l) != 2 || l[0]["source"] != "project" || l[0]["overrides"] != true || l[1]["shadowed"] != true {
+	if l := list(); len(l) != len(sysSkills)+1 || l[0]["source"] != "project" || l[0]["overrides"] != true || l[1]["shadowed"] != true {
 		t.Errorf("override: %v", l)
 	}
 	if code, s := do(t, h, "GET", base+"/bootstrap", "", ""); code != 200 || s["body"] != "Our way.\n" || s["updated_by"] != "user" {
@@ -244,4 +248,13 @@ func TestSkillsAPI(t *testing.T) {
 	if code, _ := do(t, h, "GET", base+"/nope", "", ""); code != 404 {
 		t.Errorf("missing skill: %d", code)
 	}
+}
+
+func hasSkill(l []map[string]any, name, source string) bool {
+	for _, s := range l {
+		if s["name"] == name && s["source"] == source {
+			return true
+		}
+	}
+	return false
 }

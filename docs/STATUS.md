@@ -358,7 +358,7 @@ Instructions for a kind of task, used by any agent of a project and run by the u
   `description` (one line, at most 200 characters) and optional `arguments` (a one-line hint);
   the instructions follow, at most 32 KB.
 - **Where:** system skills are embedded in the binary (`internal/core/skills/*.md`, read-only;
-  `bootstrap` so far). Project skills are files on the control plane,
+  `bootstrap` and `code-review`). Project skills are files on the control plane,
   `projects/<id>/skills/<name>.md`, in their own git repository (history, authors), at most
   100 a project; one with a system skill's name replaces it. They are never read from the
   repositories, and the directory is never mounted into a container.
