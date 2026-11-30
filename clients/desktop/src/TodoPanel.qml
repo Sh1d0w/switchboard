@@ -141,7 +141,8 @@ Item {
                 textFormat: Text.PlainText
                 width: Math.min(implicitWidth, 220)
                 visible: text !== ""
-                text: panel.current ? panel.current.content : panel.allDone ? qsTr("All done") : ""
+                // (titles for chat ids, not links: the whole pill toggles the plan)
+                text: panel.current ? (markdown.revision, markdown.chatTitled(panel.current.content)) : panel.allDone ? qsTr("All done") : ""
                 color: Ui.text
                 font.pixelSize: Ui.fontSmall + 1
                 elide: Text.ElideRight
@@ -306,9 +307,13 @@ Item {
                 Text {
                     id: label
                     x: 42; y: 7
+                    objectName: "todoLabel"
                     width: row.width - x - 16
-                    textFormat: Text.PlainText
-                    text: row.content
+                    // a chat's id (as agents write them) shows as a link to it, by its title
+                    textFormat: Text.StyledText
+                    text: (markdown.revision, markdown.chatLinked(row.content))
+                    linkColor: Ui.accent
+                    onLinkActivated: (link) => backend.openLink(link)
                     wrapMode: Text.Wrap
                     maximumLineCount: 3
                     elide: Text.ElideRight
@@ -318,6 +323,7 @@ Item {
                     font.weight: row.active ? Font.DemiBold : Font.Normal
                     font.strikeout: row.dropped
                     Behavior on color { ColorAnimation { duration: Ui.normal } }
+                    HoverHandler { cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 }
             }
         }
