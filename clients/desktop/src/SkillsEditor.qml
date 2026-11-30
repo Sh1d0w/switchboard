@@ -294,7 +294,7 @@ Item {
                     width: parent.width
                     padding: 16
                     topPadding: 6
-                    text: (theme.accent, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
+                    text: (theme.accent, markdown.revision, markdown.render(se.open ? se.open.body : "", Ui.fontBody))
                     textFormat: TextEdit.RichText
                     color: Ui.text
                     font.pixelSize: Ui.fontBody

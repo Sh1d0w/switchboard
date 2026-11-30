@@ -954,6 +954,93 @@ private slots:
         QVERIFY(md.renderCached("see `t1b35c7a398`", 14).contains("Android SDK"));
     }
 
+    // Plain text (a todo) with known chats' ids as links showing their titles (chatLinked,
+    // StyledText) or just the titles (chatTitled): the rest escaped, unknown ids, paths,
+    // branches, flags and file names left as written, and titles escaped too.
+    void markdownChatLinkedPlain() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString todo = "t07cb27175a: fix <a> & b\nthen t0000000000, sb/t07cb27175a, t07cb27175a.json, --thread=t07cb27175a, xt07cb27175a";
+        QCOMPARE(md.chatTitled(todo), todo); // (no titles yet: nothing to swap)
+        QCOMPARE(md.chatLinked("a < b"), QString("a &lt; b"));
+        md.setChatTitles({{"t07cb27175a", "Fix chat <follow> & co"}});
+        const QString linked = md.chatLinked(todo);
+        QCOMPARE(linked.count("href=\"chat:"), 1);
+        QVERIFY2(linked.startsWith("<a href=\"chat:t07cb27175a\">Fix chat &lt;follow&gt; &amp; co</a>: fix &lt;a&gt; &amp; b<br>then t0000000000, "),
+                 qPrintable(linked));
+        QCOMPARE(md.chatLinked("a    b c"), QString("a&nbsp;&nbsp;&nbsp; b c")); // (StyledText would collapse the run)
+        QVERIFY(linked.endsWith("sb/t07cb27175a, t07cb27175a.json, --thread=t07cb27175a, xt07cb27175a"));
+        QCOMPARE(md.chatTitled(todo), QString("Fix chat <follow> & co: fix <a> & b\nthen t0000000000, sb/t07cb27175a, t07cb27175a.json, "
+                                              "--thread=t07cb27175a, xt07cb27175a"));
+        QCOMPARE(md.chatTitled("t07cb27175a and t07cb27175a"), QString("Fix chat <follow> & co and Fix chat <follow> & co"));
+    }
+
+    // Text rendered before the titles arrive is re-rendered with them: revision goes up, and
+    // what QML binds on (render, renderCached, chatLinked) now shows the title.
+    void markdownRevisionRebindsTitles() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        const QString text = "the implementer (t07cb27175a) is building";
+        QVERIFY(md.renderCached(text, 14).contains("(t07cb27175a)"));
+        const int before = md.revision();
+        md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+        QVERIFY(md.revision() > before);
+        QVERIFY(md.renderCached(text, 14).contains("Fix chat follow"));
+        QVERIFY(md.render(text, 14).contains("href=\"chat:t07cb27175a\""));
+        QVERIFY(md.chatLinked(text).contains(">Fix chat follow<"));
+    }
+
+    // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
+    // title arrives), the collapsed pill its title as text; clicking the link opens the chat.
+    void todoPanelLinksChatTitles() {
+        QmlHarness h(420, 360);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_threads.insert("t07cb27175a", QVariantMap{{"id", "t07cb27175a"}, {"project_id", "pj"}, {"title", "Fix chat follow"}});
+        h.backend.m_threads.insert("t450fc98361", QVariantMap{{"id", "t450fc98361"}, {"project_id", "pj"}, {"title", "Markdown links"}});
+        h.backend.m_todos = {QVariantMap{{"id", "1"}, {"content", "t07cb27175a: context cap PR #25 — awaiting review"}, {"status", "in_progress"}},
+                             QVariantMap{{"id", "2"}, {"content", "t450fc98361: markdownLinksChatIds fixes"}, {"status", "pending"}},
+                             QVariantMap{{"id", "3"}, {"content", "Check sb/t07cb27175a and t0000000000 by hand"}, {"status", "completed"}}};
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
+                        "  TodoPanel { id: open; objectName: \"open\"; x: 10; y: 10; roomy: true; openPref: true }\n"
+                        "  TodoPanel { objectName: \"pill\"; x: 10; y: 300; roomy: true; openPref: false } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto labels = [&] { return itemsNamed(qobject_cast<QQuickItem *>(h.find("open")), "todoLabel"); };
+        QTRY_COMPARE(labels().size(), 3);
+        QVERIFY(h.texts().contains("t07cb27175a: context cap")); // before the titles: the ids as written
+        h.shot("todo-panel-before");
+
+        md->setChatTitles(h.backend.chatTitles()); // (main.cpp does this on threadsChanged)
+        QTRY_VERIFY(h.texts().contains("Fix chat follow</a>: context cap PR #25"));
+        QVERIFY(h.texts().contains("Markdown links</a>: markdownLinksChatIds fixes"));
+        QVERIFY(h.texts().contains("Check sb/t07cb27175a and t0000000000 by hand")); // (a branch, an unknown chat)
+        QVERIFY2(h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("Fix chat follow: context cap PR #25"),
+                 qPrintable(h.texts(qobject_cast<QQuickItem *>(h.find("pill")))));
+        QVERIFY(!h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("href"));
+        h.shot("todo-panel-after");
+
+        // a real click on the title opens that chat
+        QQuickItem *label = nullptr;
+        for (QQuickItem *l : labels())
+            if (l->property("text").toString().contains("chat:t450fc98361"))
+                label = l;
+        QVERIFY(label);
+        QPointF on(-1, -1);
+        for (qreal x = 0; x < label->width() && on.x() < 0; x += 2) {
+            QString link;
+            QMetaObject::invokeMethod(label, "linkAt", Q_RETURN_ARG(QString, link), Q_ARG(qreal, x), Q_ARG(qreal, 8)); // (the first line)
+            if (link == "chat:t450fc98361")
+                on = {x, 8};
+        }
+        QVERIFY(on.x() >= 0);
+        const QPoint at = label->mapToScene(on).toPoint();
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(h.backend.threadId(), QString("t450fc98361"));
+        QVERIFY2(h.warnings.filter("TodoPanel").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     void chatLinksOpenKnownChats() {
         Backend b("http://127.0.0.1:1");
         b.m_threads.insert("t1b35c7a398", QVariantMap{{"id", "t1b35c7a398"}, {"project_id", "pj"}, {"title", "Fix Android JDK setup"}});
