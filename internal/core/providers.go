@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"switchboard/internal/store"
 )
@@ -69,6 +70,43 @@ func providerRequest(ctx context.Context, pv *store.Provider, method, path strin
 		return b, &httpError{Status: resp.StatusCode, Msg: fmt.Sprintf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(tail(string(b), 300))))}
 	}
 	return b, nil
+}
+
+// ProviderName is a provider's name as given (trimmed), or why it can't be one. Names are
+// unique too (the store refuses a taken one).
+func ProviderName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("a name is required")
+	}
+	if strings.IndexFunc(name, unicode.IsControl) >= 0 || strings.Contains(name, "`") {
+		return "", fmt.Errorf("a name is one line of text, without backticks") // (it reaches agents' instructions)
+	}
+	if n := len([]rune(name)); n > 60 {
+		return "", fmt.Errorf("a name is at most 60 characters (this one has %d)", n)
+	}
+	return name, nil
+}
+
+// Service tiers a provider's requests may name: OpenRouter's, except ultrafast (select
+// OpenAI models only). "" sends none (the workspace's default).
+var serviceTiers = map[string]bool{"": true, "default": true, "flex": true, "priority": true}
+
+// CheckServiceTier: the tier exists, and the provider is OpenRouter (no other kind has one).
+func CheckServiceTier(pv *store.Provider, tier string) error {
+	if pv.Kind != KindOpenRouter {
+		return fmt.Errorf("only OpenRouter connections have a service tier")
+	}
+	if !serviceTiers[tier] {
+		return fmt.Errorf("service_tier must be \"\" (OpenRouter's default), \"default\", \"flex\" or \"priority\"")
+	}
+	return nil
+}
+
+// ProviderModels lists a provider's models as stored (none when it fails).
+func (e *Engine) ProviderModels(providerID string) []store.Model {
+	ms, _ := e.providerModels(providerID)
+	return ms
 }
 
 // RefreshModels reads the provider's model list and syncs the model table.

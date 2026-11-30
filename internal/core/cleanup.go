@@ -293,6 +293,7 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 	}
 	for _, c := range all {
 		e.locks.Delete("fallback:" + c.ID)
+		forgetNotices(c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
 	return ids, late, "", nil

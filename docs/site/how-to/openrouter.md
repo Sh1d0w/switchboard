@@ -71,6 +71,32 @@ choose agents from).
 - A rate limit, including one OpenRouter reports in the middle of a streamed answer, shows
   the usual notice, and moves the chat to the project's fallback model if you set one.
 
+## Service tier
+
+<!-- source: internal/core/shape.go, internal/core/providers.go (CheckServiceTier), internal/core/usage.go (tierRefused) -->
+
+The provider's card in **Settings → Models** has a **Service tier** for all its requests:
+
+- **OpenRouter default**: nothing is sent; your workspace's default applies.
+- **Standard** (`default`).
+- **Flex**: cheaper; may be slower, or refused when OpenRouter is busy.
+- **Priority**: faster, costs more; falls back to the standard endpoints when it can't.
+
+Switchboard's gateway adds it to every chat completion of that provider. Agents can't choose
+a tier: a request that names `service_tier` itself is refused. When OpenRouter refuses a
+request sent with a tier (HTTP 403), the chat says so, at most once a minute: that the
+workspace doesn't allow the tier when OpenRouter's error says so (set it back to OpenRouter
+default, or switch the chat's model), otherwise OpenRouter's own error, with the tier as a
+possible cause.
+API: `PATCH /api/v1/providers/{id}` `{"service_tier": "flex"}`.
+
+Reasoning effort (the model picker's effort row, a project's default effort) reaches OpenRouter
+as `reasoning.effort` on the agent's steps (requests with tools), replacing a
+`reasoning.max_tokens` or `reasoning_effort` the agent sent; with none chosen, an effort the
+agent sent is taken out, so the model's default holds. The levels each model
+takes come from OpenRouter's catalog (`reasoning.supported_efforts`); a model the catalog gives
+no levels for has no effort row.
+
 ## What a chat can send OpenRouter
 
 <!-- source: internal/core/request.go:199-260, internal/core/request.go:105-160 -->

@@ -103,16 +103,22 @@ type CatalogModel struct {
 	Tools       bool    `json:"tools"`
 	Vision      bool    `json:"vision"`
 	Reasoning   bool    `json:"reasoning"`
-	Created     int64   `json:"created,omitempty"`
-	Usable      bool    `json:"usable"`
-	Reason      string  `json:"reason,omitempty"`
-	Enabled     bool    `json:"enabled"`
+	// Efforts: the reasoning effort levels it takes, low to high (reasoning.supported_efforts);
+	// DefaultEffort: OpenRouter's default for it ("" unknown)
+	Efforts       []string `json:"efforts"`
+	DefaultEffort string   `json:"default_effort,omitempty"`
+	Created       int64    `json:"created,omitempty"`
+	Usable        bool     `json:"usable"`
+	Reason        string   `json:"reason,omitempty"`
+	Enabled       bool     `json:"enabled"`
 }
 
 func (m CatalogModel) caps() store.Caps {
 	tools, vision, reason := m.Tools, m.Vision, m.Reasoning
+	efforts := append([]string{}, m.Efforts...) // (non-nil: the catalog said)
 	return store.Caps{Tools: &tools, Vision: &vision, Reason: &reason, Context: m.Context, Label: m.Name,
-		PriceIn: m.PriceIn, PriceOut: m.PriceOut, PriceCached: m.PriceCached, Priced: true}
+		PriceIn: m.PriceIn, PriceOut: m.PriceOut, PriceCached: m.PriceCached, Priced: true,
+		Efforts: efforts, DefaultEffort: m.DefaultEffort}
 }
 
 type cachedCatalog struct {
@@ -171,6 +177,10 @@ func parseOpenRouterModels(b []byte) ([]CatalogModel, error) {
 				ContextLength int `json:"context_length"`
 			} `json:"top_provider"`
 			Endpoints []string `json:"endpoints"`
+			Reasoning struct {
+				Efforts []string `json:"supported_efforts"`
+				Default string   `json:"default_effort"`
+			} `json:"reasoning"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -198,6 +208,17 @@ func parseOpenRouterModels(b []byte) ([]CatalogModel, error) {
 		m.Tools = contains(d.Supported, "tools")
 		m.Reasoning = contains(d.Supported, "reasoning") || contains(d.Supported, "include_reasoning")
 		m.Vision = contains(d.Architecture.Input, "image")
+		// effort levels: those OpenRouter lists (high to low there, with "none", which turns
+		// reasoning off and isn't offered), in Switchboard's order; none listed: no choice
+		m.Efforts = []string{}
+		for _, l := range effortLevels {
+			if contains(d.Reasoning.Efforts, l) {
+				m.Efforts = append(m.Efforts, l)
+			}
+		}
+		if contains(m.Efforts, d.Reasoning.Default) {
+			m.DefaultEffort = d.Reasoning.Default
+		}
 		switch {
 		case len(d.Endpoints) > 0 && !contains(d.Endpoints, "/api/v1/chat/completions"):
 			m.Reason = "Batch only: it can't answer a live chat"
@@ -471,6 +492,18 @@ func validCode(s string) bool {
 // key, with the sign-in's verifier (its nonce is used up either way), and stores it: on
 // providerID (reconnecting), or as a new provider. The code is never logged or echoed.
 func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, nonce, code, providerID, name string) (*store.Provider, error) {
+	// A name the user gave must be free: said before the sign-in is used up.
+	name = cleanLabel(name, 60)
+	if providerID == "" && name != "" {
+		if free, err := e.st.FreeProviderName(name); err != nil {
+			return nil, err
+		} else if free != name {
+			return nil, &store.ErrNameTaken{Name: name}
+		}
+	}
+	if name == "" {
+		name = "OpenRouter"
+	}
 	orAuths.Lock()
 	a, ok := orAuths.m[nonce]
 	delete(orAuths.m, nonce)
@@ -505,10 +538,16 @@ func (e *Engine) CompleteOpenRouterAuth(ctx context.Context, nonce, code, provid
 		}
 		return e.st.Provider(pv.ID)
 	}
-	if strings.TrimSpace(name) == "" {
-		name = "OpenRouter"
+	pv, err = e.st.CreateProvider(name, KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
+	if taken := (*store.ErrNameTaken)(nil); errors.As(err, &taken) {
+		// (the default name, or one taken meanwhile: the key is minted, so keep it under the
+		// next free name rather than lose it)
+		if name, err = e.st.FreeProviderName(name); err != nil {
+			return nil, err
+		}
+		pv, err = e.st.CreateProvider(name, KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
 	}
-	return e.st.CreateProvider(cleanLabel(name, 60), KindOpenRouter, kinds[KindOpenRouter].baseURL, key)
+	return pv, err
 }
 
 // exchangeOpenRouterCode is POST /auth/keys: the code and its verifier for a user key.
