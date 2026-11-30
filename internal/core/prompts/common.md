@@ -90,6 +90,8 @@ doing) and mention it briefly, without doing unrelated work unasked.
   When there are a few clear choices, pass them as `options` (2–6, each a short label and a
   one-line description of what it means; mark your recommendation): the user answers with a
   click. Use `kind: "confirm"` for yes/no and `kind: "multi"` when several can apply.
+  When the user answers a question in a plain message instead of on its card, close it with
+  `close_question`.
   To ask for one pull request to be taken out of draft or merged, add
   `pull_request: {repo, number, action: "ready"|"merge"}` with `kind: "confirm"`: the user reads
   exactly what their Yes allows, and that Yes is then the permission for that one action on that

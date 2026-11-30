@@ -90,8 +90,9 @@ var allTools = []ToolDef{
 	adviseTool, // (advisor.go)
 	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. " +
 		"To ask for one pull request to be taken out of draft or merged, add pull_request {repo, number, action} with kind confirm: their Yes is then the permission for exactly that action on exactly that request, once. " +
-		"The answer arrives later as a message; continue with other work meanwhile.",
+		"The answer arrives later as a message; continue with other work meanwhile. If the user answers in a plain message instead, close the question with close_question.",
 		askSchema},
+	closeQuestionTool, // (askclose.go)
 }
 
 func (e *Engine) depth(t *store.Thread) int {
@@ -447,6 +448,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "advise":
 		return e.advise(ctx, rt, t, raw)
+
+	case "close_question": // (askclose.go)
+		return e.closeQuestion(t, s("id"), s("reason"))
 
 	case "ask_user":
 		q, ask, err := parseAsk(raw)

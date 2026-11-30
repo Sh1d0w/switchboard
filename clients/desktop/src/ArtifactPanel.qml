@@ -135,7 +135,7 @@ Rectangle {
             TextEdit {
                 width: parent.width
                 padding: 18
-                text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
+                text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
                 font.pixelSize: Ui.fontBody
