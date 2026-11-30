@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"regexp"
 	"strings"
@@ -13,10 +12,21 @@ import (
 	"switchboard/internal/store"
 )
 
-// An export: chats as readable transcripts in a zip, for looking into what a model did
-// (local models above all). Each chat is chats/<project>/<date>-<title>-<id>/transcript.md,
-// and manifest.json lists them. The events are written as the store has them: secrets were
-// masked when they were recorded, and nothing else is changed.
+// An export: every chat's full record as JSON Lines in a zip, for looking into what a model
+// did (local models above all). Each chat is chats/<project>/<date>-<title>-<id>/events.jsonl,
+// and manifest.json lists them. Each line is one JSON object whose "record" says what it is:
+//
+//   - "chat" (the first line): the chat's metadata (ExportEntry, without the path);
+//   - "event": one stored event as the store holds it: id, ts, type and payload (the same as
+//     GET /threads/{id}/events), every type, in id order;
+//   - "usage": one model request as the gateway metered it: id (the usage row), ts, model_id
+//     and the tokens and cost, merged in by time (after the events of the same millisecond).
+//
+// The events are written as the store has them: secrets were masked when they were recorded,
+// and nothing else is changed.
+
+// ExportFormat is the manifest's format: 2 is events.jsonl (1 was transcript.md).
+const ExportFormat = 2
 
 // ExportManifest is the zip's manifest.json.
 type ExportManifest struct {
@@ -45,7 +55,29 @@ type ExportEntry struct {
 	Created    int64    `json:"created"`
 	LastActive int64    `json:"last_active"`
 	Events     int      `json:"events"`
-	Path       string   `json:"path"`
+	Requests   int      `json:"requests"`
+	Path       string   `json:"path,omitempty"`
+}
+
+// exportEvent and exportUsage are events.jsonl's "event" and "usage" lines. A payload that
+// isn't valid JSON (it shouldn't happen) is written as a string, in payload_raw.
+type exportEvent struct {
+	Record     string          `json:"record"`
+	ID         int64           `json:"id"`
+	TS         int64           `json:"ts"`
+	Type       string          `json:"type"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	PayloadRaw *string         `json:"payload_raw,omitempty"`
+}
+
+type exportUsage struct {
+	Record string `json:"record"`
+	store.ExportUsage
+}
+
+type exportChat struct {
+	Record string `json:"record"`
+	ExportEntry
 }
 
 const exportPageSize = 5000
@@ -64,7 +96,7 @@ func (e *Engine) Export(w io.Writer, f store.ExportFilter) error {
 		}
 	}
 	zw := zip.NewWriter(w)
-	m := ExportManifest{Format: 1, Server: Build, Created: time.Now().UnixMilli(), Filter: f, Chats: []ExportEntry{},
+	m := ExportManifest{Format: ExportFormat, Server: Build, Created: time.Now().UnixMilli(), Filter: f, Chats: []ExportEntry{},
 		Redacted: "Secret values of each project were masked (•••) when the events were recorded; nothing else is removed."}
 	for _, c := range chats {
 		project := names[c.ProjectID]
@@ -75,17 +107,18 @@ func (e *Engine) Export(w io.Writer, f store.ExportFilter) error {
 		c.Title, c.Role = e.maskText(c.ProjectID, c.Title), e.maskText(c.ProjectID, c.Role)
 		project = e.maskText(c.ProjectID, project)
 		dir := "chats/" + fileSlug(project, 40) + "/" + time.UnixMilli(c.Created).UTC().Format("2006-01-02") + "-" + fileSlug(c.Title, 50) + "-" + c.ID
-		path := dir + "/transcript.md"
-		fw, err := zw.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Deflate, Modified: time.UnixMilli(c.LastActive)})
+		entry := ExportEntry{ID: c.ID, ProjectID: c.ProjectID, Project: project, ParentID: c.ParentID, Kind: c.Kind,
+			Role: c.Role, Title: c.Title, ModelID: c.ModelID, Models: c.Models, Effort: c.Effort, Status: c.Status,
+			Archived: c.Archived, Created: c.Created, LastActive: c.LastActive, Events: c.Events, Requests: c.Requests}
+		fw, err := zw.CreateHeader(&zip.FileHeader{Name: dir + "/events.jsonl", Method: zip.Deflate, Modified: time.UnixMilli(c.LastActive)})
 		if err != nil {
 			return err
 		}
-		if err := e.writeTranscript(fw, c, project); err != nil {
+		if err := e.writeEvents(fw, entry); err != nil {
 			return err
 		}
-		m.Chats = append(m.Chats, ExportEntry{ID: c.ID, ProjectID: c.ProjectID, Project: project, ParentID: c.ParentID, Kind: c.Kind,
-			Role: c.Role, Title: c.Title, ModelID: c.ModelID, Models: c.Models, Effort: c.Effort, Status: c.Status,
-			Archived: c.Archived, Created: c.Created, LastActive: c.LastActive, Events: c.Events, Path: path})
+		entry.Path = dir + "/events.jsonl"
+		m.Chats = append(m.Chats, entry)
 	}
 	fw, err := zw.Create("manifest.json")
 	if err != nil {
@@ -99,42 +132,47 @@ func (e *Engine) Export(w io.Writer, f store.ExportFilter) error {
 	return zw.Close()
 }
 
-func (e *Engine) writeTranscript(w io.Writer, c store.ExportChat, project string) error {
+// writeEvents writes a chat's events.jsonl: its metadata, then its events and model requests
+// in time order, one page of each at a time.
+func (e *Engine) writeEvents(w io.Writer, c ExportEntry) error {
 	var b bytes.Buffer
-	title := c.Title
-	if title == "" {
-		title = c.Role
-	}
-	if title == "" {
-		title = c.ID
-	}
-	fmt.Fprintf(&b, "# %s\n\n", oneLineMD(title))
-	row := func(k, v string) {
-		if v != "" {
-			fmt.Fprintf(&b, "- **%s:** %s\n", k, v)
-		}
-	}
-	kind := c.Kind
-	if c.Role != "" {
-		kind += ", " + c.Role
-	}
-	row("Chat", "`"+c.ID+"` ("+kind+")")
-	row("Project", project+" (`"+c.ProjectID+"`)")
-	if c.ParentID != "" {
-		row("Started by", "`"+c.ParentID+"`")
-	}
-	row("Model", "`"+c.ModelID+"`")
-	if len(c.Models) > 1 || (len(c.Models) == 1 && c.Models[0] != c.ModelID) {
-		row("Models used", "`"+strings.Join(c.Models, "`, `")+"`")
-	}
-	row("Effort", c.Effort)
-	row("Created", stamp(c.Created))
-	row("Last active", stamp(c.LastActive))
-	row("Status", c.Status)
-	row("Events", fmt.Sprint(c.Events))
-	b.WriteString("\n---\n")
-	if _, err := w.Write(b.Bytes()); err != nil {
+	enc := json.NewEncoder(&b) // (one line per Encode)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(exportChat{Record: "chat", ExportEntry: c}); err != nil {
 		return err
+	}
+	var usage []store.ExportUsage
+	var usageAfter int64
+	usageDone := false
+	// nextUsage is the chat's next model request, paging them in as needed (nil after the last).
+	nextUsage := func() (*store.ExportUsage, error) {
+		if len(usage) == 0 && !usageDone {
+			var err error
+			if usage, err = e.st.ThreadUsageAfter(c.ID, usageAfter, exportPageSize); err != nil {
+				return nil, err
+			}
+			usageDone = len(usage) < exportPageSize
+			if len(usage) > 0 {
+				usageAfter = usage[len(usage)-1].ID
+			}
+		}
+		if len(usage) == 0 {
+			return nil, nil
+		}
+		return &usage[0], nil
+	}
+	// flushUsage writes the requests made before ts (all of them when ts is -1).
+	flushUsage := func(ts int64) error {
+		for {
+			u, err := nextUsage()
+			if err != nil || u == nil || (ts >= 0 && u.TS >= ts) {
+				return err
+			}
+			if err := enc.Encode(exportUsage{Record: "usage", ExportUsage: *u}); err != nil {
+				return err
+			}
+			usage = usage[1:]
+		}
 	}
 	var since int64
 	for {
@@ -142,139 +180,33 @@ func (e *Engine) writeTranscript(w io.Writer, c store.ExportChat, project string
 		if err != nil {
 			return err
 		}
-		b.Reset()
 		for _, ev := range evs {
-			renderEvent(&b, ev)
+			if err := flushUsage(ev.TS); err != nil {
+				return err
+			}
+			line := exportEvent{Record: "event", ID: ev.ID, TS: ev.TS, Type: ev.Type, Payload: ev.Payload}
+			if !json.Valid(ev.Payload) {
+				raw := string(ev.Payload)
+				line.Payload, line.PayloadRaw = nil, &raw
+			}
+			if err := enc.Encode(line); err != nil {
+				return err
+			}
 			since = ev.ID
+		}
+		if len(evs) < exportPageSize {
+			if err := flushUsage(-1); err != nil {
+				return err
+			}
 		}
 		if _, err := w.Write(b.Bytes()); err != nil {
 			return err
 		}
+		b.Reset()
 		if len(evs) < exportPageSize {
 			return nil
 		}
 	}
-}
-
-// renderEvent writes one stored event as Markdown (nothing for kinds that say nothing about
-// what the model did).
-func renderEvent(b *bytes.Buffer, ev store.Event) {
-	var p map[string]any
-	_ = json.Unmarshal(ev.Payload, &p)
-	s := func(k string) string {
-		switch v := p[k].(type) {
-		case string:
-			return v
-		case nil:
-			return ""
-		default:
-			j, _ := json.Marshal(v)
-			return string(j)
-		}
-	}
-	at := stamp(ev.TS)
-	head := func(who string) { fmt.Fprintf(b, "\n### %s · %s\n\n", who, at) }
-	note := func(text string) { fmt.Fprintf(b, "\n> %s · %s\n", text, at) }
-	switch ev.Type {
-	case "user_message":
-		head("User")
-		b.WriteString(strings.TrimSpace(s("text")) + "\n")
-	case "assistant_text":
-		head("Assistant")
-		b.WriteString(strings.TrimSpace(s("text")) + "\n")
-	case "reasoning":
-		fmt.Fprintf(b, "\n<details><summary>Reasoning · %s</summary>\n\n%s\n</details>\n", at, fenced(s("text"), "text"))
-	case "tool_call":
-		status := s("status")
-		mark := "✓"
-		if status == "failed" {
-			mark = "✗"
-		}
-		fmt.Fprintf(b, "\n<details><summary>%s Tool: %s (%s, %s) · %s</summary>\n\n", mark, htmlEsc(oneLineMD(s("title"))), htmlEsc(s("kind")), htmlEsc(status), at)
-		b.WriteString("Input:\n\n" + fenced(prettyJSON(s("input")), "json"))
-		if out := s("output"); out != "" {
-			b.WriteString("\nOutput:\n\n" + fenced(out, "text"))
-		}
-		b.WriteString("</details>\n")
-	case "agent_message":
-		head(fmt.Sprintf("Message %s → %s (%s)", s("from"), s("to"), s("kind")))
-		b.WriteString(strings.TrimSpace(s("text")) + "\n")
-	case "error":
-		note("**Error:** " + oneLineMD(s("message")))
-	case "warning":
-		note("**Warning:** " + oneLineMD(s("message")))
-	case "rate_limited":
-		note(fmt.Sprintf("**Rate limited** by %s (retry after %s s)", s("provider"), s("retry_after")))
-	case "egress_blocked":
-		note(fmt.Sprintf("**Network blocked:** %s (%s)", s("host"), s("reason")))
-	case "handoff":
-		note(fmt.Sprintf("**Model changed:** `%s` → `%s` %s", s("from"), s("to"), oneLineMD(s("reason"))))
-	case "context_compacted":
-		note(fmt.Sprintf("**Context compacted** (was %s tokens, limit %s)", s("from"), s("limit")))
-		if sum := s("summary"); sum != "" {
-			fmt.Fprintf(b, "\n<details><summary>Summary</summary>\n\n%s\n</details>\n", fenced(sum, "text"))
-		}
-	case "run_started":
-		note("Turn started")
-	case "run_finished":
-		line := "Turn finished"
-		if r := s("stop_reason"); r != "" {
-			line += ": " + r
-		}
-		if u := s("usage"); u != "" && u != "null" {
-			line += " · usage `" + u + "`"
-		}
-		note(line)
-	case "subagent_started":
-		note(fmt.Sprintf("Started agent `%s` (%s) on `%s`", s("child"), s("role"), s("model")))
-	case "subagent_finished":
-		note(fmt.Sprintf("Agent `%s` (%s) reported", s("child"), s("role")))
-	case "advice":
-		head("Advisor (" + s("model") + ")")
-		b.WriteString("Question: " + strings.TrimSpace(s("question")) + "\n\n" + strings.TrimSpace(s("advice")) + "\n")
-	}
-}
-
-func stamp(ms int64) string {
-	if ms <= 0 {
-		return ""
-	}
-	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05Z")
-}
-
-// fenced puts text in a code block whose fence no run of backticks inside it can close.
-func fenced(text, lang string) string {
-	n, run := 3, 0
-	for _, r := range text {
-		if r == '`' {
-			run++
-			if run >= n {
-				n = run + 1
-			}
-		} else {
-			run = 0
-		}
-	}
-	f := strings.Repeat("`", n)
-	return f + lang + "\n" + strings.TrimRight(text, "\n") + "\n" + f + "\n"
-}
-
-func prettyJSON(s string) string {
-	var v any
-	if json.Unmarshal([]byte(s), &v) != nil {
-		return s
-	}
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return s
-	}
-	return string(b)
-}
-
-func oneLineMD(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-func htmlEsc(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 var slugBad = regexp.MustCompile(`[^a-z0-9]+`)
