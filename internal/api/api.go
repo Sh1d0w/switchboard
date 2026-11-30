@@ -1042,11 +1042,6 @@ func (a *API) createProvider(w http.ResponseWriter, r *http.Request) error {
 	if req.Name, err = core.ProviderName(req.Name); err != nil {
 		return err
 	}
-	if free, err := a.st.FreeProviderName(req.Name); err != nil {
-		return err
-	} else if free != req.Name {
-		return &store.ErrNameTaken{Name: req.Name}
-	}
 	kind, base, err := core.NormalizeProvider(req.Kind, strings.TrimSpace(req.BaseURL), strings.TrimSpace(req.APIKey))
 	if err != nil {
 		return err

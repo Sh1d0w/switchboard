@@ -238,54 +238,78 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// uniqueProviderNames runs once: provider names became unique (case aside), so a name used
-// twice gets " (2)", " (3)"… by creation order, skipping names already taken.
+// uniqueProviderNames runs once, in one transaction: provider names became unique (case
+// aside), so a name used twice gets " (2)", " (3)"… by creation order, skipping names taken.
 func uniqueProviderNames(db *sql.DB) error {
 	var done string
 	if db.QueryRow(`SELECT value FROM settings WHERE key='provider_names_unique'`).Scan(&done) == nil {
 		return nil
 	}
-	rows, err := db.Query(`SELECT id,name FROM providers ORDER BY created, id`)
+	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
-	type row struct{ id, name string }
-	var all []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.name); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, r)
+	defer tx.Rollback()
+	all, err := loadProviderNames(tx)
+	if err != nil {
+		return err
 	}
-	rows.Close()
-	taken := map[string]bool{}
-	for _, r := range all {
-		taken[strings.ToLower(strings.TrimSpace(r.name))] = true
-	}
-	seen := map[string]bool{}
-	for _, r := range all {
-		k := strings.ToLower(strings.TrimSpace(r.name))
-		if !seen[k] {
-			seen[k] = true
+	for i, r := range all {
+		if !all[:i].taken(r.name, "") {
 			continue
 		}
-		name := nextFreeName(strings.TrimSpace(r.name), taken)
-		taken[strings.ToLower(name)], seen[strings.ToLower(name)] = true, true
-		if _, err := db.Exec(`UPDATE providers SET name=? WHERE id=?`, name, r.id); err != nil {
+		name := all.free(strings.TrimSpace(r.name))
+		all[i].name = name
+		if _, err := tx.Exec(`UPDATE providers SET name=? WHERE id=?`, name, r.id); err != nil {
 			return err
 		}
 	}
-	_, err = db.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('provider_names_unique','1')`)
-	return err
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('provider_names_unique','1')`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// nextFreeName is "name (2)", "name (3)"…, the first that taken (lowercase names) lacks.
-func nextFreeName(name string, taken map[string]bool) string {
+// providerNames are the providers' ids and names, by creation order. Names compare with
+// strings.EqualFold (Unicode case folding; SQLite's lower() only knows ASCII).
+type providerNames []struct{ id, name string }
+
+func loadProviderNames(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) (providerNames, error) {
+	rows, err := q.Query(`SELECT id,name FROM providers ORDER BY created, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out providerNames
+	for rows.Next() {
+		var r struct{ id, name string }
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// taken: a provider other than except has that name, case aside.
+func (ns providerNames) taken(name, except string) bool {
+	for _, n := range ns {
+		if n.id != except && strings.EqualFold(strings.TrimSpace(n.name), strings.TrimSpace(name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// free is name, or the first of "name (2)", "name (3)"… no provider has.
+func (ns providerNames) free(name string) string {
+	if !ns.taken(name, "") {
+		return name
+	}
 	for i := 2; ; i++ {
-		n := fmt.Sprintf("%s (%d)", name, i)
-		if !taken[strings.ToLower(n)] {
+		if n := fmt.Sprintf("%s (%d)", name, i); !ns.taken(n, "") {
 			return n
 		}
 	}
@@ -347,25 +371,17 @@ func (e *ErrNameTaken) Is(err error) bool { return err == ErrConflict }
 
 // nameTaken: a provider other than id is named name (case aside). Callers hold s.mu.
 func (s *Store) nameTaken(name, id string) (bool, error) {
-	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM providers WHERE lower(trim(name))=lower(?) AND id!=?`, strings.TrimSpace(name), id).Scan(&n)
-	return n > 0, err
+	ns, err := loadProviderNames(s.db)
+	return err == nil && ns.taken(name, id), err
 }
 
 // FreeProviderName is name, or "name (2)", "name (3)"… when it's taken.
 func (s *Store) FreeProviderName(name string) (string, error) {
-	ps, err := s.Providers()
+	ns, err := loadProviderNames(s.db)
 	if err != nil {
 		return "", err
 	}
-	taken := map[string]bool{}
-	for _, p := range ps {
-		taken[strings.ToLower(strings.TrimSpace(p.Name))] = true
-	}
-	if !taken[strings.ToLower(name)] {
-		return name, nil
-	}
-	return nextFreeName(name, taken), nil
+	return ns.free(strings.TrimSpace(name)), nil
 }
 
 type Caps struct {

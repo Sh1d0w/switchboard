@@ -405,6 +405,22 @@ func TestOpenRouterConnect(t *testing.T) {
 	if _, err := e.CompleteOpenRouterAuth(ctx, state5, "a b\n", "", ""); err == nil {
 		t.Error("a malformed code was sent")
 	}
+	// a second account: the default name takes the next free one (the minted key is kept);
+	// a taken name the user gave is refused before the code is used
+	status, reply = 200, `{"key":"sk-or-v1-third"}`
+	_, state6, _, _ := e.StartOpenRouterAuth("http://localhost:51423/callback")
+	if pv2, err := e.CompleteOpenRouterAuth(ctx, state6, "code-6", "", ""); err != nil || pv2.Name != "OpenRouter (2)" {
+		t.Errorf("second account: %+v %v", pv2, err)
+	}
+	_, state7, _, _ := e.StartOpenRouterAuth("http://localhost:51423/callback")
+	if _, err := e.CompleteOpenRouterAuth(ctx, state7, "code-7", "", "openrouter"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("a taken name: %v", err)
+	}
+	mu.Lock()
+	if got["code"] != "code-6" {
+		t.Errorf("the code for a taken name went out: %v", got["code"])
+	}
+	mu.Unlock()
 }
 
 // A pasted OpenRouter key is checked (its model list is public, so it can't tell).
