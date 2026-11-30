@@ -194,9 +194,18 @@ Changes a pull request's (GitHub) or merge request's (GitLab) state on one of th
 
 **Refused:** `ready`, `closed` and `open` outside a turn the user asked for it: their own message (a top-level chat), or the pull request permission they gave with it (passed on to an agent by its coordinator). `draft` is always allowed.
 
+`ready` is also allowed by the user's own **Yes** to a question the agent asked about that very request (`ask_user` with `pull_request`, see below): that permission covers that one request, in that one chat, for the turn the answer starts, and is spent the first time it is used. The refusal says how to ask for it.
+
 ### `switchboard_read_issue`, `switchboard_list_issues`, `switchboard_create_issue`, `switchboard_comment_issue`, `switchboard_set_issue_state`, `switchboard_set_issue_labels`, `switchboard_read_pull_request`, `switchboard_list_pull_requests`, `switchboard_comment_pull_request`, `switchboard_merge_pull_request`
 
 Tools that operate on the repositories this chat works on (GitHub and GitLab): read issues and PRs/MRs, list them, create issues, comment, add/remove labels, close/reopen issues, and merge a PR/MR. `merge_pull_request` is irreversible and takes an optional `sha` (expected head commit; the merge is refused if the branch moved).
+
+**A draft is never merged behind your back.** GitHub and GitLab both answer a bare `405` when asked to merge a draft, which says nothing. `merge_pull_request` reads the request's draft state first and:
+
+- takes it out of draft and then merges it when the merge is already allowed for this turn (the pull request permission, or your own **Yes** to an `ask_user` question with `pull_request` `action: "merge"` about that request) — the result says it did: `PR #20 was a draft: marked it ready for review, then merged it (merge): <url>`;
+- refuses otherwise with what to do: `PR #20 in app is a draft, and a draft cannot be merged (<url>). Take it out of draft first (set_pull_request_state state: "ready"), which is the user's call.` followed by the `ask_user` call that asks for it.
+
+A request that is already merged, or closed, says so instead of failing in the API. If taking it out of draft worked but the merge then failed, the error says so, so the agent knows the request is ready for review now.
 
 **Returns** `Report delivered. Your task is complete; end your turn now.`
 
@@ -622,12 +631,20 @@ Asks you a question only you can answer. The question goes to your inbox and sho
 | `kind` | string, one of `choice`, `multi`, `confirm`, `text` | no | `choice`: pick one option; `multi`: pick any number; `confirm`: yes or no; `text`: a free answer. Default: `choice` when options are given, else `text`. |
 | `options` | array (2 to 6 items) | no | For `choice` and `multi`: each item has `label` (string, required, a few words), `description` (string, one line) and `recommended` (boolean, at most one). |
 | `allow_other` | boolean | no | Let the user answer in their own words too (default true). |
+| `pull_request` | object | no | Only with `kind: "confirm"`: `repo` (string, optional if the project has one), `number` (integer, required), `action` (`ready` or `merge`, required). The question is then asking for permission for that one action on that one request. |
 
 **Returns** `Question sent to the user (<id>). Their answer will arrive as a message; continue with anything that doesn't depend on it.`
 
+**Asking for a pull request action (`pull_request`).** An agent may open its own draft pull request, but taking one out of draft and merging it are yours. With `pull_request`, the question itself asks for that permission, and Switchboard appends to the question you read the one sentence that says what your Yes allows:
+
+- `action: "ready"` → *Answering Yes lets this agent mark pull request #20 in app ready for review (out of draft). Nothing else: it does not merge it, and no other request, no push.*
+- `action: "merge"` → *Answering Yes lets this agent take pull request #20 in app out of draft and merge it. Nothing else: no other request, no push.*
+
+(`merge request` on GitLab.) Answering exactly **Yes** — the apps' Yes button on a confirm question — permits exactly that: that action, that repository, that number, in that chat, for the turn your answer starts, and only until it is used once. Anything else you answer (`No`, or your own words, even "yes, go ahead" typed instead of clicked) permits nothing; the agent still gets your answer and can act on anything it is allowed to do anyway. The permission never becomes a push permission, never reaches another request, and is dropped when it is passed on to another agent. The repository and number are checked against the chat's repositories when the question is asked, so what you read is what is granted.
+
 **Rules.** `choice` and `multi` need 2 to 6 options with distinct labels. Labels can't contain `;`, because it separates several picks in a `multi` answer. Labels are cut to 80 characters and descriptions to 300. Only the first `recommended` option counts.
 
-<!-- source: internal/core/tools.go:80-81, internal/core/tools.go:332-343, internal/core/ask.go:11-133, internal/core/tools.go:561-586 -->
+<!-- source: internal/core/tools.go:80-81, internal/core/tools.go:332-343, internal/core/ask.go:11-133, internal/core/askgrant.go, internal/core/tools.go:561-586 -->
 
 ### `switchboard_review_reply`
 
