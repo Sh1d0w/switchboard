@@ -27,7 +27,11 @@ otherwise, that's how every agent's code work lands.
    under **Self-review**. It tells its coordinator the link.
    - A draft of the agent's own branch needs **no permission**.
    - Pushing that branch while its request is open needs none either.
-   - Making it ready for review, and merging it, stay yours.
+   - Making it ready for review, and merging it, stay yours: an agent does them when you ask
+     (`set_pull_request_state` with `ready`, `merge_pull_request`). Ready for review, closing and
+     reopening work only in a turn you asked for it: your own message, or the pull request
+     permission you give with it (a coordinator passes it on to the agent). Back to draft needs no
+     one's say.
 4. **It reports, and stays.** Its report reaches the coordinator, but an agent with a request
    open isn't archived or marked done. It waits, idle, and its container stops when idle as
    usual.

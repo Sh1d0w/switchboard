@@ -642,14 +642,25 @@ Payloads vary by type and aren't a stable contract yet; read them from the strea
 | --- | --- | --- |
 | `GET` | `/api/v1/connections` | Connected GitHub and GitLab accounts |
 | `POST` | `/api/v1/connections/gitlab` | Connect GitLab with a personal access token |
-| `POST` | `/api/v1/connections/github` | Start connecting GitHub; answers a URL to open in a browser |
+| `POST` | `/api/v1/connections/github` | Start connecting GitHub with a new GitHub App (`{name}`); answers a URL to open in a browser |
+| `POST` | `/api/v1/connections/github/token` | Connect a GitHub account with a personal access token (`{name, token}`) |
+| `PATCH` | `/api/v1/connections/{id}` | Rename a connection (`{name}`) and/or replace its token (`{token}`) |
 | `GET` | `/api/v1/connections/{id}/repos` | Repositories a connection can reach (`?q=` filters) |
 | `DELETE` | `/api/v1/connections/{id}` | Forget a connection |
 | `GET` | `/connect/github/start` | Browser page: sends you to GitHub to create the app |
 | `GET` | `/connect/github/callback` | Browser page: GitHub returns here; the app is saved |
 | `GET` | `/connect/github/installed` | Browser page: GitHub returns here after you install the app |
 
-A **connection** is `{id, kind, name, base_url, account, created, ready, detail, settings}`. `kind` is `github` or `gitlab`. For GitHub, `detail` says what's left to do (choose repositories) and `settings` links to the app's page on GitHub. Tokens and keys are never returned.
+A **connection** is `{id, kind, name, base_url, account, created, ready, detail, settings, auth, expires, expiry, error}`. `kind` is `github` or `gitlab`. Tokens and keys are never returned.
+
+- `name` is unique among connections (case-insensitive, at most 60 characters); a taken one is refused with `409`. Several GitHub accounts can be connected, each by its name.
+- `auth` (GitHub): `app` (a GitHub App: `detail` links to choosing its repositories, `settings` to the app's page) or `pat` (a personal access token: `detail` links to GitHub's token settings).
+- `expires` (a token): unix seconds when it expires; absent when it never does. `expiry`: `soon` (within 7 days), `expired`, or absent.
+- `ready` is false, with `error` saying why, when a GitHub App isn't installed anywhere, or when GitHub rejects a token (revoked, expired, or a classic token without the `repo` scope). A token is checked with GitHub at most once a minute (at most 5 seconds each; a rate limit or an unreachable GitHub doesn't count against it).
+
+`POST /api/v1/connections/github/token` takes `{"name": "Work", "token": "github_pat_..."}`. The token is checked with GitHub (its account and expiry; a classic token needs the `repo` scope) and answers `201` with the connection. A fine-grained token needs, on the repositories it's for: Contents read and write, Pull requests read and write, Issues read and write, Commit statuses read.
+
+`PATCH /api/v1/connections/{id}` takes `{"name": "Personal"}`, `{"token": "..."}` or both, and answers `200` with the connection. A new token is checked first and must be the same account's (GitHub or GitLab); a GitHub App connection has no token to replace. The name and the token change together or not at all.
 
 `POST /api/v1/connections/gitlab` takes `{"base_url": "https://gitlab.com", "token": "glpat-..."}`. `base_url` defaults to `https://gitlab.com` and must be `https`. The token is checked against GitLab before it's saved. It answers `201` with the connection.
 

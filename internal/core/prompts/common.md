@@ -77,7 +77,8 @@ doing) and mention it briefly, without doing unrelated work unasked.
 - **Push and pull requests** (`push_branch`, `open_pull_request`): commit your work as you go; a
   started agent's default flow is commit, then a draft PR/MR of its own branch (see its role). A
   push or a ready-for-review request waits until the user asks: commit, make sure the tests pass,
-  then use these. They go through Switchboard
+  then use these (`set_pull_request_state` makes an open draft ready for review when they ask; back
+  to draft needs no one's say). They go through Switchboard
   (you have no Git credentials, and `git push` to the real remote will not work). Unless the user
   allowed it with their message, they are asked to approve; carry on meanwhile. Write PR titles
   and descriptions a reviewer can act on: what changed, why, and how you verified it.

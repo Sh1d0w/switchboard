@@ -630,8 +630,8 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 	}
 	c, err := e.st.Connection(r.Conn)
 	if err != nil {
-		if c = e.connectionForHost(u.Host); c == nil {
-			return nil, "", fmt.Errorf("no Git connection for %s; connect it in Settings → Git", u.Host)
+		if c, err = e.connectionForHost(u.Host); err != nil {
+			return nil, "", err
 		}
 	}
 	if !connectionServes(c, u.Host) {
@@ -642,6 +642,16 @@ func (e *Engine) hostToken(ctx context.Context, r store.Repo) (*store.Connection
 		var sec githubSecret
 		if err := json.Unmarshal(c.Secret, &sec); err != nil {
 			return nil, "", err
+		}
+		if sec.isPAT() {
+			if sec.Expires != 0 && sec.Expires <= time.Now().Unix() {
+				name := c.Name
+				if name == "" {
+					name = DefaultConnName(c.Kind)
+				}
+				return nil, "", fmt.Errorf("the GitHub token of the %q connection has expired: replace it in Settings → Git connections", name)
+			}
+			return c, sec.Token, nil
 		}
 		owner, repo, ok := githubOwnerRepo(r.URL)
 		if !ok {
