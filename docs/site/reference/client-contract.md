@@ -66,7 +66,7 @@ like encrypt it). A mobile client must apply the same rules.
    `NetworkCapabilities` has `TRANSPORT_VPN`, and the request must be bound to that network
    (`Network.openConnection`, or OkHttp's `socketFactory(network.socketFactory)`); without such a
    VPN network, refuse. When the check fails: "Not sending anything to &lt;host&gt; over plain
-   http: &lt;why&gt;. Is the mesh up on this computer?"; treat it as disconnected, stop the stream,
+   http: &lt;why&gt;. Is the mesh up on this computer?" (Android: "…on this phone?"); treat it as disconnected, stop the stream,
    and check the address again (resolve, route) before the next reconnect. This is what stops a
    LAN that uses the same range from receiving the requests while the mesh is down.
 7. `GET <dial>/api/v1/health` with a 10 s timeout. HTTP 401 means an older, token-based server ("That server runs an older Switchboard: set it up again from here"). Any other error or a status other than 200: "Couldn't reach …".
