@@ -11,6 +11,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -353,11 +354,7 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 	default:
 		return "", "", ""
 	}
-	word := map[string]string{"merge_request": "merge request"}[pr.Kind]
-	if word == "" {
-		word = "pull request"
-	}
-	head := fmt.Sprintf("Your %s #%d (%s, %s → %s) ", word, pr.Number, pr.Repo, pr.Branch, pr.Base)
+	head := fmt.Sprintf("Your %s #%d (%s, %s → %s) ", prWord(pr), pr.Number, pr.Repo, pr.Branch, pr.Base)
 	switch reason {
 	case "merged":
 		news = head + "was merged."
@@ -441,9 +438,20 @@ func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.Pull
 
 // tellParentMerged tells the helper's coordinator that its request was merged, and to tick the
 // item tracking it (its todo list is its own: Switchboard can't tick it); false when the
-// message couldn't be left. Without a coordinator there's no one to tell.
+// message couldn't be left. Without a coordinator (none, deleted, or itself finished) there's
+// no one to tell: waking a finished chat would bring it back.
 func (e *Engine) tellParentMerged(t *store.Thread, pr *store.PullRequest) bool {
 	if t.ParentID == "" {
+		return true
+	}
+	parent, err := e.st.Thread(t.ParentID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	if parent.DoneBy != "" || doneRequestOf(parent) != nil {
 		return true
 	}
 	msg := fmt.Sprintf("[Switchboard] The %s #%d of your agent %s (%s) was merged: %s\n"+
