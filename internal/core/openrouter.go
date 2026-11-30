@@ -352,7 +352,7 @@ func (e *Engine) SetEnabledModels(ctx context.Context, providerID string, ids []
 }
 
 // modelInUse says what uses a model ("" when nothing does): the default advisor, a project's
-// default, fallback or advisor, or a chat that isn't archived.
+// default, agent, fallback or advisor, or a chat that isn't archived.
 func (e *Engine) modelInUse(modelID string) string {
 	if e.AdvisorModel() == modelID {
 		return "the server's default advisor"
@@ -364,6 +364,9 @@ func (e *Engine) modelInUse(modelID string) string {
 		}
 		if p.FallbackModel == modelID {
 			return "project " + p.Name + " (its fallback model)"
+		}
+		if p.DefaultAgentModel == modelID {
+			return "project " + p.Name + " (its agent model)"
 		}
 		if p.Advisor == modelID {
 			return "project " + p.Name + " (its advisor)"

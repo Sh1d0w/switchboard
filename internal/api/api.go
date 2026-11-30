@@ -1090,6 +1090,8 @@ type projectReq struct {
 	Advisor *string `json:"advisor"`
 	// its chats' reasoning effort when they set none (for models that take it); "" the model's
 	DefaultEffort *string `json:"default_effort"`
+	// the model agents start on when none is named; "" the model of the chat that starts them
+	DefaultAgentModel *string `json:"default_agent_model"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -1151,6 +1153,19 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			}
 		}
 		p.FallbackModel = *req.FallbackModel
+	}
+	if req.DefaultAgentModel != nil {
+		v := strings.TrimSpace(*req.DefaultAgentModel)
+		if v != "" {
+			m, err := st.Model(v)
+			if err != nil {
+				return fmt.Errorf("unknown agent model %q", v)
+			}
+			if m.Caps.Tools != nil && !*m.Caps.Tools {
+				return fmt.Errorf("%s can't use tools, so it can't run agents", m.Name)
+			}
+		}
+		p.DefaultAgentModel = v
 	}
 	if req.Advisor != nil {
 		v := strings.TrimSpace(*req.Advisor)

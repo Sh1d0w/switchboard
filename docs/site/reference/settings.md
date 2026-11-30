@@ -195,6 +195,7 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Network | `network` | `open` | Network & tools → Network | `--network open\|restricted\|none` |
 | Allowlist | `allow` | none | Network & tools → Allowlist (presets and other hosts) | `--allow host,*.host,@npm` |
 | Default model | `default_model` | the first model that can use tools | Models → Default model | `--model ID` |
+| Agent model | `default_agent_model` | empty (the model of the chat that starts them) | Models → Agent model | `--agent-model ID` |
 | Fallback model | `fallback_model` | empty (wait and retry) | Models → When rate-limited | `--fallback-model ID` |
 | Default effort | `default_effort` | empty (the model's default) | Models → Default effort | none (`PATCH /api/v1/projects/{id}`) |
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
@@ -301,9 +302,11 @@ sbctl project set pj_abc --network restricted --allow @npm,@github,api.example.c
 
 <!-- source: internal/core/net.go:21-38, internal/core/net.go:40-80, internal/api/api.go:816-823, clients/desktop/src/ProjectDialog.qml -->
 
-### Default model and fallback model
+### Default model, agent model and fallback model
 
 New chats use the default model unless you pick another. When you create a project without one, Switchboard picks the first model that can use tools (or whose tool support isn't known yet).
+
+The agent model is the one agents start on: every agent the coordinator (or another agent) starts runs on it, unless the user names a model in their message (in words or with an @-mention). It wins over memory rules that name a model for a kind of work. Leave it empty and agents run on the model of the chat that starts them. A model that has since been removed, or can't use tools, is skipped the same way.
 
 The fallback model is used when a chat's provider keeps limiting requests: a wait of a minute or more, or rate limits in three separate 20-second spells within two minutes. The chat then switches to the fallback model and carries on. With no fallback model, the chat waits and retries.
 

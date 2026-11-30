@@ -303,7 +303,7 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	out := r.Replace(common + "\n" + prompt(kind))
 	for _, d := range e.toolsFor(t) { // an agent that can start helpers knows what it can give them
 		if d.Name == "spawn_agent" {
-			out = strings.TrimRight(out, "\n") + e.helperModelsSection(t.ModelID) + "\n"
+			out = strings.TrimRight(out, "\n") + e.helperModelsSection(t) + "\n"
 		}
 	}
 	out = strings.TrimRight(out, "\n") + e.advisorSection(t) + "\n" // (only when it has one)
