@@ -602,11 +602,12 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			Text        string             `json:"text"`
 			Grant       store.Grant        `json:"grant"`
 			Attachments []store.Attachment `json:"attachments"` // sha and name; the rest is the server's
+			Mentions    []core.Mention     `json:"mentions"`    // models picked with @ (mentions.go)
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
-		return ok(w, a.e.PostUserMessage(r.PathValue("id"), req.Text, req.Grant, req.Attachments))
+		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
 	})
 	// A file removed from the message being written: gone from the server at once.
 	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
@@ -1277,11 +1278,12 @@ func (a *API) putSecret(w http.ResponseWriter, r *http.Request) error {
 
 func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Title   string      `json:"title"`
-		ModelID string      `json:"model_id"`
-		Kind    string      `json:"kind"` // orchestrator | chat
-		Text    string      `json:"text"` // optional first message
-		Grant   store.Grant `json:"grant"`
+		Title    string         `json:"title"`
+		ModelID  string         `json:"model_id"`
+		Kind     string         `json:"kind"` // orchestrator | chat
+		Text     string         `json:"text"` // optional first message
+		Grant    store.Grant    `json:"grant"`
+		Mentions []core.Mention `json:"mentions"` // the first message's
 	}
 	if err := decode(r, &req); err != nil {
 		return err
@@ -1306,12 +1308,18 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 		req.Title = map[string]string{"orchestrator": "Orchestrator", "chat": "New chat"}[req.Kind]
 	}
 	t := &store.Thread{ProjectID: p.ID, Kind: req.Kind, Title: req.Title, ModelID: req.ModelID}
+	// (no chat is made for a bad first message; one that mentions a model starts on it)
+	if switchTo, err := a.e.CheckMentions(t, req.Text, req.Mentions); err != nil {
+		return err
+	} else if switchTo != "" {
+		t.ModelID = switchTo
+	}
 	if err := a.st.CreateThread(t); err != nil {
 		return err
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)
 	if strings.TrimSpace(req.Text) != "" {
-		if err := a.e.PostUserMessage(t.ID, req.Text, req.Grant, nil); err != nil {
+		if err := a.e.PostUserMessageWith(t.ID, req.Text, req.Grant, nil, req.Mentions); err != nil {
 			return err
 		}
 	}

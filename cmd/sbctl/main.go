@@ -55,11 +55,14 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
-  sbctl send <chat-id> <message> [--wait] [--allow push,pr]
+  sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
                                                      --wait: follow until it and its agents finish
                                                        (chat new: only with a message)
                                                      --allow: your message permits pushing (push),
                                                        opening a PR (pr), or both (push,pr)
+                                                     --mention: @mention that model (repeatable): the
+                                                       coordinator runs the work on it, any other chat
+                                                       switches to it; the server adds the @token
   sbctl chats <project-id>                           tree of chats and agents
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -225,8 +228,10 @@ func run(cmd string, args []string) error {
 		wait := fs.Bool("wait", false, "")
 		var allow multi
 		fs.Var(&allow, "allow", "")
+		var mention multi
+		fs.Var(&mention, "mention", "")
 		pos := parse(fs, args)
-		if err := need(pos, 2, "send <chat-id> <message> [--wait] [--allow push,pr]"); err != nil {
+		if err := need(pos, 2, "send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]..."); err != nil {
 			return err
 		}
 		grant, err := grantOf(allow.String())
@@ -239,7 +244,12 @@ func run(cmd string, args []string) error {
 		}
 		pid := t["project_id"].(string)
 		since := lastEventID(pid)
-		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]any{"text": strings.Join(pos[1:], " "), "grant": grant}, nil); err != nil {
+		// a mention without its token: the server writes "@<label>" and appends it
+		mentions := []map[string]string{}
+		for _, id := range mention {
+			mentions = append(mentions, map[string]string{"model_id": id})
+		}
+		if err := call("POST", "/threads/"+pos[0]+"/messages", map[string]any{"text": strings.Join(pos[1:], " "), "grant": grant, "mentions": mentions}, nil); err != nil {
 			return err
 		}
 		if *wait {
