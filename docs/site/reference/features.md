@@ -668,9 +668,19 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### GIT-001 · Connect GitHub
 
-- **Behaviour:** Create a private GitHub App in the browser, install it, and see the connection turn ready.
-- **Acceptance:** the steps advance on their own once the app is installed, and repositories become pickable.
-- **API / events / tools:** API: `POST /connections/github` (returns the browser URL), `GET /connections`, `/connect/github/*`; events: `connection`.
+- **Behaviour:** Several GitHub accounts can be connected, each with its own name (required, unique whatever the case, at most 60 characters), e.g. "Work" and "Personal". **Add GitHub account** asks for the name and how the account signs in, then guides through it; every step has **Back** and **Cancel**:
+  - **GitHub App (recommended):** create a private GitHub App in the browser, install it, and see the connection turn ready. It asks for Contents, Pull requests and Issues (read & write) and Metadata, Checks and Commit statuses (read).
+  - **Fine-grained token:** create a token on GitHub with Contents, Pull requests and Issues (read & write) and Commit statuses (read; Metadata comes by itself), and paste it. Fine-grained tokens have no Checks permission, so results from check runs show as unknown.
+
+  Each account's row shows its name, GitHub login, how it signs in and its repository count, with **Rename** (in place), **Replace token** (token accounts only: paste a new token for the same GitHub account; the connection and the projects that use it stay as they are), a link to its page on GitHub, and **Disconnect** (GIT-003). A token that expires within 7 days, has expired or is no longer accepted is flagged on its row, and the GitHub tile says **Needs attention** with the account's name instead of counting it as connected. The name shows wherever a repository's account does (the repository picker, a project's repositories).
+- **Acceptance:**
+  - the app steps advance on their own once the app is installed, and repositories become pickable;
+  - a name that is empty, too long or taken can't be continued with; when the server finds it taken after all (409), the form goes back to the name with the name and the token kept;
+  - the form is emptied, and a pasted token forgotten, only once the server has accepted; a refused token stays in its field with the server's error shown;
+  - **Replace token** sends the new token once however often it's submitted; a refusal (a wrong token, another account's token) shows under the field, which keeps what was pasted; on success the list reloads and the field is emptied, as it is on Cancel;
+  - what's typed in a rename or a replacement survives the list reloading (coming back from the browser);
+  - an app account has no **Replace token**.
+- **API / events / tools:** API: `POST /connections/github` `{name}` (returns the browser URL), `POST /connections/github/token` `{name, token}`, `PATCH /connections/{id}` `{name}` and/or `{token}` (409 for a taken name), `GET /connections` (each with `name`, `auth` `pat`|`app`, `ready`, `error`, `expires`, `expiry` `""`|`soon`|`expired`), `/connect/github/*`; events: `connection`.
 - **Desktop:** Settings → Connections → GitHub.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
@@ -684,7 +694,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### GIT-003 · Remove a connection
 
-- **Behaviour:** Delete a GitHub or GitLab connection; the server also drops what it cached for it (repository lists, installations).
+- **Behaviour:** Delete a GitHub or GitLab connection; the server also drops what it cached for it (repository lists, installations). The projects that use it lose their access to its repositories, so a token that expired is replaced (GIT-001), not removed and added again.
 - **Acceptance:** the connection disappears from the list on every client.
 - **API / events / tools:** API: `DELETE /connections/{id}`.
 - **Desktop:** Settings → Connections.

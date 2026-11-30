@@ -224,8 +224,10 @@ void Backend::requestAt(const QString &baseUrl, const QString &method, const QSt
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     req.setTransferTimeout(120000);
     QByteArray data;
-    if (body.isValid() && !body.isNull())
-        data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
+    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
+    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
+    if (plain.isValid() && !plain.isNull())
+        data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
     QNetworkReply *r = m_net.sendCustomRequest(req, method.toUtf8(), data);
     connect(r, &QNetworkReply::finished, this, [r, reply]() mutable {
         r->deleteLater();
@@ -400,8 +402,10 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     // (a test search or restart may download SearXNG first)
     req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
     QByteArray data;
-    if (body.isValid() && !body.isNull())
-        data = QJsonDocument::fromVariant(body).toJson(QJsonDocument::Compact);
+    // (a JS object can arrive still wrapped, e.g. from a function called outside a binding)
+    const QVariant plain = body.metaType() == QMetaType::fromType<QJSValue>() ? body.value<QJSValue>().toVariant() : body;
+    if (plain.isValid() && !plain.isNull())
+        data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
     connect(reply, &QNetworkReply::finished, this, [this, reply, cb] {
         reply->deleteLater();
@@ -1533,10 +1537,17 @@ void Backend::loadConnections() {
     });
 }
 
-void Backend::connectGitHub() {
-    call("POST", "/connections/github", {}, [this](const QString &err, const QVariant &data) {
+void Backend::connectGitHub(const QString &name, const QJSValue &callback) {
+    QVariantMap body;
+    if (!name.trimmed().isEmpty())
+        body.insert("name", name.trimmed());
+    QJSValue fn = callback;
+    callStatus("POST", "/connections/github", body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable())
+            fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err)});
         if (!err.isEmpty()) {
-            emit toast(err);
+            if (!fn.isCallable())
+                emit toast(err);
             return;
         }
         // Our own setup page on the daemon, which hands over to github.com.

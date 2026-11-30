@@ -57,6 +57,22 @@ QtObject {
     function isImage(mime) {
         return ["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].indexOf(String(mime).split(";")[0].trim()) >= 0
     }
+    // A Git connection as shown in chips and badges: its name, then the account. Connections
+    // saved before names existed are called "GitHub"/"GitLab" (or have no name).
+    function connKindName(kind) { return kind === "github" ? "GitHub" : kind === "gitlab" ? "GitLab" : "Git" }
+    function connLabel(c) {
+        if (!c) return ""
+        const name = (c.name || "").trim() || connKindName(c.kind)
+        return c.account && name !== c.account ? name + " · " + c.account : name
+    }
+    // A token's expiry: { state: "" | "soon" | "expired", days }. The server says which
+    // (expiry: "soon" is 7 days or fewer); `expires` is unix seconds, 0 or absent for never.
+    function tokenExpiry(c, now) {
+        if (!c) return { state: "", days: 0 }
+        const at = Number(c.expires || 0) * 1000
+        const days = at > 0 ? Math.ceil((at - (now || Date.now())) / 86400000) : 0
+        return { state: c.expiry === "soon" || c.expiry === "expired" ? c.expiry : "", days: days }
+    }
     // Image sizes (sha -> [w, h]) seen this session: an image shown again (a chat reopened, a
     // row scrolled back into view) takes its room at once, before it decodes, for images whose
     // events don't carry their size (older ones). Read at creation only: not bound.
