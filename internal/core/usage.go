@@ -50,6 +50,8 @@ var creditNotices sync.Map // thread id -> time.Time
 // creditsRefused tells the chat OpenRouter refused a request for lack of credits (402), at
 // most once a minute: the account is out of credits, or the reply's max_tokens asks for
 // more than what is left.
+var tierNotices sync.Map // chat id → when it was last told its tier was refused
+
 func (e *Engine) creditsRefused(t *store.Thread, pv *store.Provider) {
 	now := time.Now()
 	if last, ok := creditNotices.Load(t.ID); ok && now.Sub(last.(time.Time)) < time.Minute {
@@ -59,6 +61,18 @@ func (e *Engine) creditsRefused(t *store.Thread, pv *store.Provider) {
 	e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " refused a request for lack of credits: " +
 		"the account is out of credits, or the reply may cost more than what is left. Add credits (or raise the key's limit) " +
 		"on openrouter.ai, or switch this chat to another model."}, false)
+}
+
+// tierRefused: OpenRouter refused a request sent with the provider's service tier (403),
+// most likely because the account's workspace doesn't allow that tier. Once a minute a chat.
+func (e *Engine) tierRefused(t *store.Thread, pv *store.Provider, tier string) {
+	now := time.Now()
+	if last, ok := tierNotices.Load(t.ID); ok && now.Sub(last.(time.Time)) < time.Minute {
+		return
+	}
+	tierNotices.Store(t.ID, now)
+	e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " refused a request (HTTP 403) sent with the \"" + tier + "\" service tier. " +
+		"If the account's workspace doesn't allow that tier, set the service tier back to OpenRouter's default in Settings → Models (" + pv.Name + "), or switch this chat to another model."}, false)
 }
 
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {

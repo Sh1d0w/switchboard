@@ -164,6 +164,9 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE mcp_servers ADD COLUMN global_on INTEGER NOT NULL DEFAULT 0`, ""},
 	// OpenRouter's service tier for a provider's requests ("": OpenRouter's own default)
 	{`ALTER TABLE providers ADD COLUMN service_tier TEXT NOT NULL DEFAULT ''`, ""},
+	// reasoning effort: a chat's own ("" none) and a project's default for its chats
+	{`ALTER TABLE threads ADD COLUMN effort TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE projects ADD COLUMN default_effort TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -383,6 +386,21 @@ type Caps struct {
 	// Priced: the prices come from the vendor's catalog (OpenRouter) and follow it on every
 	// refresh, rather than being set by the user.
 	Priced bool `json:"priced,omitempty"`
+	// Efforts: the reasoning effort levels the model takes, low to high (a subset of
+	// minimal low medium high xhigh max); none: no choice. DefaultEffort: the vendor's
+	// default, "" when it doesn't say. A listing that knows sets Efforts non-nil, even empty.
+	Efforts       []string `json:"efforts,omitempty"`
+	DefaultEffort string   `json:"default_effort,omitempty"`
+}
+
+// HasEffort: the model takes that effort level.
+func (c Caps) HasEffort(level string) bool {
+	for _, l := range c.Efforts {
+		if l == level {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultContext is assumed when neither the endpoint nor the user gives a model's context
@@ -547,6 +565,9 @@ func (s *Store) SyncModels(providerID string, names []string, initial map[string
 		if in.Label != "" {
 			c.Label = in.Label
 		}
+		if in.Efforts != nil { // (the vendor said: even none)
+			c.Efforts, c.DefaultEffort = in.Efforts, in.DefaultEffort
+		}
 		if in.Priced { // the vendor's catalog prices follow the vendor
 			c.PriceIn, c.PriceOut, c.PriceCached, c.Priced = in.PriceIn, in.PriceOut, in.PriceCached, true
 		}
@@ -658,21 +679,24 @@ type Project struct {
 	FallbackModel string `json:"fallback_model"`
 	// Advisor: the model its chats consult for a second opinion: "" the server's default,
 	// "off" none, or a model id (advisor.go).
-	Advisor     string   `json:"advisor"`
-	Allow       []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
-	Image       string   `json:"image"`
-	ImageHash   string   `json:"image_hash"`
-	BuildStatus string   `json:"build_status"`
-	BuildLog    string   `json:"build_log,omitempty"`
-	Created     int64    `json:"created"`
+	Advisor string `json:"advisor"`
+	// DefaultEffort: the reasoning effort its chats use when they set none ("": the model's
+	// default), for models that take that level.
+	DefaultEffort string   `json:"default_effort"`
+	Allow         []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
+	Image         string   `json:"image"`
+	ImageHash     string   `json:"image_hash"`
+	BuildStatus   string   `json:"build_status"`
+	BuildLog      string   `json:"build_log,omitempty"`
+	Created       int64    `json:"created"`
 }
 
-const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor`
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor,default_effort`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var env, repos, allow, labels string
-	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor, &p.DefaultEffort); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &p.MachineLabels)
@@ -713,8 +737,8 @@ func (s *Store) CreateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor)
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort)
 	return err
 }
 
@@ -725,8 +749,8 @@ func (s *Store) UpdateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=? WHERE id=?`,
-		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.ID)
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=?,default_effort=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort, p.ID)
 	return err
 }
 
@@ -854,15 +878,18 @@ type Thread struct {
 	Automation string `json:"automation,omitempty"`
 	// Repos: the only repositories its workspace checks out (an automation's choice); nil: all.
 	Repos []string `json:"repos,omitempty"`
+	// Effort: the reasoning effort chosen for this chat ("": none; the project's default
+	// applies). Always a level its model takes.
+	Effort string `json:"effort"`
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos,effort`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
 	var repos string
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos, &t.Effort)
 	t.Role = CleanRole(t.Role) // (stored as an agent wrote it, before roles were cleaned)
 	t.Archived = archived == 1
 	if repos != "" {
@@ -889,8 +916,8 @@ func (s *Store) CreateThread(t *Thread) error {
 		b, _ := json.Marshal(t.Repos)
 		repos = string(b)
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos, t.Effort)
 	return err
 }
 
@@ -997,7 +1024,7 @@ func (s *Store) updateArchived(q string, args ...any) (bool, error) {
 
 func (s *Store) SetThreadField(id, field, value string) error {
 	switch field {
-	case "model_id", "title", "session_id", "branch":
+	case "model_id", "title", "session_id", "branch", "effort":
 	default:
 		return fmt.Errorf("bad field %q", field)
 	}

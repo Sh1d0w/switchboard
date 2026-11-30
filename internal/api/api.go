@@ -558,11 +558,25 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 			ModelID  *string `json:"model_id"`
 			Title    *string `json:"title"`
 			Archived *bool   `json:"archived"`
+			Effort   *string `json:"effort"` // a level the chat's (new) model takes; "" clears
 		}
 		if err := decode(r, &req); err != nil {
 			return err
 		}
 		id := r.PathValue("id")
+		if req.Effort != nil { // checked against the model it will have, before anything changes
+			model := ""
+			if req.ModelID != nil {
+				model = *req.ModelID
+			} else if t, err := a.st.Thread(id); err == nil {
+				model = t.ModelID
+			} else {
+				return err
+			}
+			if err := a.e.CheckEffort(model, *req.Effort); err != nil {
+				return err
+			}
+		}
 		if req.Title != nil {
 			if err := a.st.SetThreadField(id, "title", strings.TrimSpace(*req.Title)); err != nil {
 				return err
@@ -570,6 +584,11 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 		}
 		if req.ModelID != nil {
 			if err := a.e.SetModel(id, *req.ModelID); err != nil {
+				return err
+			}
+		}
+		if req.Effort != nil {
+			if err := a.e.SetEffort(id, *req.Effort); err != nil {
 				return err
 			}
 		}
@@ -1065,6 +1084,8 @@ type projectReq struct {
 	FallbackModel *string   `json:"fallback_model"`
 	// the advisor its chats consult: "" the server's default, "off" none, or a model id
 	Advisor *string `json:"advisor"`
+	// its chats' reasoning effort when they set none (for models that take it); "" the model's
+	DefaultEffort *string `json:"default_effort"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -1135,6 +1156,12 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			}
 		}
 		p.Advisor = v
+	}
+	if req.DefaultEffort != nil {
+		if err := core.ValidEffortLevel(*req.DefaultEffort); err != nil {
+			return err
+		}
+		p.DefaultEffort = *req.DefaultEffort
 	}
 	if p.Name == "" {
 		return fmt.Errorf("name is required")

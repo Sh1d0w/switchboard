@@ -394,6 +394,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// compacts the conversation. Only the chat's main session counts: OpenCode's own
 	// subagents send their parent's session id.
 	agentStep, compaction := false, false
+	tier := "" // the service tier this request was sent with (OpenRouter)
 	if r.Method == http.MethodPost {
 		select {
 		case g.slots <- struct{}{}:
@@ -416,6 +417,14 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
 		agentStep, compaction = main && len(req.Tools) > 0, main && req.Compaction
+		// then what Switchboard sets: the chat's effort, the provider's service tier
+		if pv.Kind == KindOpenRouter && suffix == "/chat/completions" {
+			tier = pv.ServiceTier
+		}
+		if body, err = shapeBody(pv.Kind, suffix, body, effortFor(t, m, p), tier); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
 	}
@@ -449,6 +458,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				g.e.rateLimited(t, pv, resp.Header.Get("Retry-After"))
 			case resp.StatusCode == http.StatusPaymentRequired:
 				outOfCredits()
+			case resp.StatusCode == http.StatusForbidden && tier != "":
+				g.e.tierRefused(t, pv, tier)
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.

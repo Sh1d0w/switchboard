@@ -35,6 +35,9 @@ the heavy lifting happens in agents, each in its own chat.
      "<account>", id <id>]`: that is the user naming exactly that model on that account for the
      work the sentence names. Pass that id as `model` for that work (and only that work); never
      swap it for a same-named model on another account.
+     `effort` (how hard the agent's model reasons) works like `model`: pass it only when the
+     user asks for one for that work ("review it at max effort"), and only a level in that
+     model's range in the list; otherwise leave it out (an agent on your model gets yours).
    It's a good idea to write your todo list before spawning (see 4).
 3. **Delegate planning too.** When the work isn't obvious enough to split right away (a feature,
    a refactor, a bug whose cause is unknown), the first agent is a **planner**: it investigates

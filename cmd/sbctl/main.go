@@ -70,6 +70,8 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
+  sbctl effort <chat-id> <level|default>             a chat's reasoning effort (low, medium, high,
+                                                       xhigh, max… as its model takes; default: none)
   sbctl memory <project-id> [path]
   sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
   sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
@@ -305,6 +307,15 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return call("PATCH", "/threads/"+args[0], map[string]string{"model_id": args[1]}, nil)
+	case "effort":
+		if err := need(args, 2, "effort <chat-id> <level|default>"); err != nil {
+			return err
+		}
+		level := args[1]
+		if level == "default" {
+			level = ""
+		}
+		return call("PATCH", "/threads/"+args[0], map[string]string{"effort": level}, nil)
 	case "memory":
 		if err := need(args, 1, "memory <project-id> [path]"); err != nil {
 			return err
