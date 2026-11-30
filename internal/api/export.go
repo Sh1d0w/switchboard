@@ -63,11 +63,16 @@ func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 			for _, m := range c.Models {
 				bump(&models, m)
 			}
-			if (len(f.Projects) == 0 || slices.Contains(f.Projects, c.ProjectID)) &&
-				(len(f.Models) == 0 || slices.ContainsFunc(c.Models, func(m string) bool { return slices.Contains(f.Models, m) })) {
-				chats++
-				events += c.Events
+		}
+		picked := all
+		if len(f.Projects) > 0 || len(f.Models) > 0 { // (the export's own query: the counts can't drift from it)
+			if picked, err = a.st.ExportChats(f); err != nil {
+				return err
 			}
+		}
+		for _, c := range picked {
+			chats++
+			events += c.Events
 		}
 		writeJSON(w, 200, map[string]any{"chats": chats, "events": events, "projects": projects, "models": models})
 		return nil
@@ -84,8 +89,11 @@ func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		w.Header().Set("Cache-Control", "no-store")
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) // (a big export takes a while)
 		w.WriteHeader(200)
-		if err := a.e.Export(w, f); err != nil { // (past the header: the zip just ends unfinished)
+		if err := a.e.Export(w, f); err != nil {
+			// Past the header the status can't change: the connection is cut instead, so the
+			// client sees a failed download, not a short zip it would keep.
 			log.Printf("export: %v", err)
+			panic(http.ErrAbortHandler)
 		}
 		return nil
 	})

@@ -41,6 +41,8 @@ ColumnLayout {
     }
     function load() { refresh.restart() }
     function toggle(list, id) { return list.includes(id) ? list.filter(x => x !== id) : list.concat([id]) }
+    // the chips: what's active in the range, and what's picked though it isn't (it still filters)
+    function offered(list, picked) { return list.concat(picked.filter(id => !list.some(x => x.id === id)).map(id => ({ id: id, chats: 0 }))) }
     function projectName(id) { return (backend.projects.find(p => p.id === id) || { name: id }).name }
     function fileName() {
         const r = range(), d = (ms) => new Date(ms).toLocaleDateString(Qt.locale("C"), "yyyyMMdd")
@@ -116,7 +118,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 6
             Repeater {
-                model: pane.preview.projects
+                model: pane.offered(pane.preview.projects, pane.projects)
                 Chip {
                     required property var modelData
                     readonly property bool on: pane.projects.includes(modelData.id)
@@ -132,7 +134,7 @@ ColumnLayout {
                 }
             }
             Text {
-                visible: pane.loaded && pane.preview.projects.length === 0
+                visible: pane.loaded && pane.preview.projects.length === 0 && pane.projects.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
@@ -146,7 +148,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 6
             Repeater {
-                model: pane.preview.models
+                model: pane.offered(pane.preview.models, pane.models)
                 Chip {
                     required property var modelData
                     readonly property bool on: pane.models.includes(modelData.id)
@@ -162,7 +164,7 @@ ColumnLayout {
                 }
             }
             Text {
-                visible: pane.loaded && pane.preview.models.length === 0
+                visible: pane.loaded && pane.preview.models.length === 0 && pane.models.length === 0
                 textFormat: Text.PlainText
                 text: qsTr("No chats in this range.")
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1

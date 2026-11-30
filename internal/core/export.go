@@ -28,11 +28,24 @@ type ExportManifest struct {
 	Redacted string             `json:"redacted"`
 }
 
-// ExportEntry is one chat in the manifest.
+// ExportEntry is one chat in the manifest: what says what it was, not where it ran.
 type ExportEntry struct {
-	store.ExportChat
-	Project string `json:"project"`
-	Path    string `json:"path"`
+	ID         string   `json:"id"`
+	ProjectID  string   `json:"project_id"`
+	Project    string   `json:"project"`
+	ParentID   string   `json:"parent_id,omitempty"`
+	Kind       string   `json:"kind"`
+	Role       string   `json:"role,omitempty"`
+	Title      string   `json:"title"`
+	ModelID    string   `json:"model_id"`
+	Models     []string `json:"models"`
+	Effort     string   `json:"effort,omitempty"`
+	Status     string   `json:"status"`
+	Archived   bool     `json:"archived"`
+	Created    int64    `json:"created"`
+	LastActive int64    `json:"last_active"`
+	Events     int      `json:"events"`
+	Path       string   `json:"path"`
 }
 
 const exportPageSize = 5000
@@ -58,16 +71,21 @@ func (e *Engine) Export(w io.Writer, f store.ExportFilter) error {
 		if project == "" {
 			project = c.ProjectID
 		}
+		// (titles are written by models, from what they saw: masked like the events were)
+		c.Title, c.Role = e.maskText(c.ProjectID, c.Title), e.maskText(c.ProjectID, c.Role)
+		project = e.maskText(c.ProjectID, project)
 		dir := "chats/" + fileSlug(project, 40) + "/" + time.UnixMilli(c.Created).UTC().Format("2006-01-02") + "-" + fileSlug(c.Title, 50) + "-" + c.ID
 		path := dir + "/transcript.md"
-		fw, err := zw.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Deflate, Modified: time.UnixMilli(c.Updated)})
+		fw, err := zw.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Deflate, Modified: time.UnixMilli(c.LastActive)})
 		if err != nil {
 			return err
 		}
 		if err := e.writeTranscript(fw, c, project); err != nil {
 			return err
 		}
-		m.Chats = append(m.Chats, ExportEntry{ExportChat: c, Project: project, Path: path})
+		m.Chats = append(m.Chats, ExportEntry{ID: c.ID, ProjectID: c.ProjectID, Project: project, ParentID: c.ParentID, Kind: c.Kind,
+			Role: c.Role, Title: c.Title, ModelID: c.ModelID, Models: c.Models, Effort: c.Effort, Status: c.Status,
+			Archived: c.Archived, Created: c.Created, LastActive: c.LastActive, Events: c.Events, Path: path})
 	}
 	fw, err := zw.Create("manifest.json")
 	if err != nil {
@@ -111,7 +129,7 @@ func (e *Engine) writeTranscript(w io.Writer, c store.ExportChat, project string
 	}
 	row("Effort", c.Effort)
 	row("Created", stamp(c.Created))
-	row("Last active", stamp(c.Updated))
+	row("Last active", stamp(c.LastActive))
 	row("Status", c.Status)
 	row("Events", fmt.Sprint(c.Events))
 	b.WriteString("\n---\n")

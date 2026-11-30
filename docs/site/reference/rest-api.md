@@ -585,18 +585,18 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 | `GET` | `/api/v1/export/preview` | What an export with these filters holds, and what there is to filter by |
 | `GET` | `/api/v1/export` | The chats as a zip of Markdown transcripts, streamed |
 
-Both take `?from=` and `?to=` (unix milliseconds, both required; `400` when `from` is after `to`), and the repeatable `?project=` (project ids) and `?model=` (model ids). With none of a kind, all count. A chat is in the export when it was made before `to` and was last active after `from`. A model matches when it's the chat's model now or the chat made a request with it.
+Both take `?from=` and `?to=` (unix milliseconds, both required; `400` when `from` is after `to`), and the repeatable `?project=` (project ids) and `?model=` (model ids). With none of a kind, all count. A chat is in the export when it was made before `to` and was last active (its newest event, or its own last change) after `from`. A model matches when it's the chat's model now or the chat made a request with it.
 
-The preview answers `{chats, events, projects: [{id, chats}], models: [{id, chats}]}`. `chats` and `events` count what the export holds. `projects` and `models` list everything active in the range, whatever the filters, so a client can offer them as choices.
+The preview answers `{chats, events, projects: [{id, chats}], models: [{id, chats}]}`. `chats` and `events` count what the export holds (`events`: the ones its transcripts show). `projects` and `models` list everything active in the range, whatever the filters, so a client can offer them as choices.
 
 The export answers `application/zip` (`Content-Disposition: attachment; filename="switchboard-export-<from>-<to>.zip"`):
 
 ```
-manifest.json                                         # format, server build, filter, chats (with their models, event counts and paths)
+manifest.json                                         # format, server build, filter, chats (id, project, title, models, created, last_active, events, path)
 chats/<project>/<yyyy-mm-dd>-<title>-<chat-id>/transcript.md
 ```
 
-A transcript has the user's messages, the assistant's text, reasoning and tool calls (input and output, in `<details>` blocks), agent messages, errors and warnings, model changes, compactions, and when each turn started and finished. Times are UTC. The events are written as stored: secret values were masked when they were recorded, and nothing else is removed. Tool input and output are as clipped as the chat shows them.
+A transcript has the user's messages, the assistant's text, reasoning and tool calls (input and output, in `<details>` blocks), agent messages, errors and warnings, model changes, compactions, and when each turn started and finished. Times are UTC. The events are written as stored: secret values were masked when they were recorded, and nothing else is removed. Chat titles (in headings, the manifest and paths) are masked with the project's current secrets. If the export fails after the answer has begun, the connection is cut, so a client never takes a short zip for a whole one. Tool input and output are as clipped as the chat shows them.
 
 <!-- source: internal/api/export.go, internal/core/export.go, internal/store/export.go -->
 
