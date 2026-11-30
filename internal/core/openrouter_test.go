@@ -179,7 +179,9 @@ func TestOpenRouterGateway(t *testing.T) {
 	if up.Header.Get("X-OpenRouter-Title") != "Switchboard" || up.Header.Get("X-Title") != "Switchboard" || up.Header.Get("Http-Referer") != "" {
 		t.Errorf("attribution: %v", up.Header)
 	}
-	if upBody != body {
+	// as sent, but for the effort OpenCode chose: none is set for the chat, so the model's
+	// default holds
+	if upBody != strings.Replace(body, `"reasoning":{"effort":"high"},`, "", 1) {
 		t.Errorf("the body changed: %s", upBody)
 	}
 	// usage: input without cache reads and writes; the cost OpenRouter charged

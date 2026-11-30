@@ -7,17 +7,23 @@ import (
 	"strings"
 )
 
-// shapeBody adds what Switchboard sets for a chat to one of its inference requests (POST,
-// after the gateway checked the body): the reasoning effort, and OpenRouter's service tier
-// from the provider. Anthropic: output_config.effort; OpenRouter: reasoning.effort (without
-// reasoning.max_tokens, which OpenRouter takes instead of an effort) and service_tier.
-// Other fields stay as they are, in their order; with nothing to add, or on any other
-// route (count_tokens), the body is returned untouched. The agent never chooses either:
-// the gateway's check refuses an OpenRouter request that names service_tier itself.
-func shapeBody(kind, suffix string, body []byte, effort, tier string) ([]byte, error) {
+// shapeBody makes an inference request (POST, after the gateway checked the body) carry what
+// Switchboard sets for the chat, and only that:
+//
+//   - the reasoning effort, on the agent's own steps (step: a request with tools that isn't a
+//     compaction); titles and summaries keep whatever they asked for. Anthropic:
+//     output_config.effort; OpenRouter: reasoning.effort, without reasoning.max_tokens (which
+//     OpenRouter takes instead of an effort) or a top-level reasoning_effort. With no effort
+//     chosen, an effort the agent sent itself is taken out, so the model's default holds.
+//   - OpenRouter's service tier from the provider, on every chat completion.
+//
+// Other fields stay as they are, in their order; when nothing changes, or on any other route
+// (count_tokens), the body is returned untouched. The agent never chooses the tier: the
+// gateway's check refuses a request that names service_tier itself.
+func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string) ([]byte, error) {
 	switch {
-	case kind == KindAnthropic && suffix == "/messages" && effort != "":
-	case kind == KindOpenRouter && suffix == "/chat/completions" && (effort != "" || tier != ""):
+	case kind == KindAnthropic && suffix == "/messages" && step:
+	case kind == KindOpenRouter && suffix == "/chat/completions" && (step || tier != ""):
 	default:
 		return body, nil
 	}
@@ -25,32 +31,41 @@ func shapeBody(kind, suffix string, body []byte, effort, tier string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
+	s := &shaper{fields: fields}
 	if kind == KindAnthropic {
-		fields, err = mergeField(fields, "output_config", func(o map[string]json.RawMessage) {
-			o["effort"], _ = json.Marshal(effort)
+		s.edit("output_config", func(o fieldMap) {
+			if effort != "" {
+				s.set(o, "effort", effort)
+			} else {
+				s.drop(o, "effort")
+			}
 		})
 	} else {
-		if effort != "" {
-			fields, err = mergeField(fields, "reasoning", func(o map[string]json.RawMessage) {
-				o["effort"], _ = json.Marshal(effort)
-				delete(o, "max_tokens")
+		if step {
+			s.edit("reasoning", func(o fieldMap) {
+				if effort == "" {
+					s.drop(o, "effort")
+					return
+				}
+				s.set(o, "effort", effort)
+				s.drop(o, "max_tokens")
 				if string(o["enabled"]) == "false" { // (an effort turns it on)
-					delete(o, "enabled")
+					s.drop(o, "enabled")
 				}
 			})
+			s.dropTop("reasoning_effort")
 		}
-		if err == nil && tier != "" {
-			v, _ := json.Marshal(tier)
-			fields = setField(fields, "service_tier", v)
+		if tier != "" {
+			s.setTop("service_tier", tier)
 		}
 	}
-	if err != nil {
-		return nil, err
+	if !s.changed {
+		return body, nil
 	}
 	var b bytes.Buffer
 	b.Grow(len(body) + 64)
 	b.WriteByte('{')
-	for i, f := range fields {
+	for i, f := range s.fields {
 		if i > 0 {
 			b.WriteByte(',')
 		}
@@ -66,6 +81,84 @@ func shapeBody(kind, suffix string, body []byte, effort, tier string) ([]byte, e
 type bodyField struct {
 	key string
 	raw json.RawMessage
+}
+
+type fieldMap = map[string]json.RawMessage
+
+// shaper edits a request's top-level fields (in their order; keys matched in any case and
+// written back in one spelling, so the vendor never sees two), noting whether anything
+// changed.
+type shaper struct {
+	fields  []bodyField
+	changed bool
+}
+
+func (s *shaper) set(o fieldMap, k, v string) {
+	if b, _ := json.Marshal(v); string(o[k]) != string(b) {
+		o[k], s.changed = b, true
+	}
+}
+
+func (s *shaper) drop(o fieldMap, k string) {
+	if _, ok := o[k]; ok {
+		delete(o, k)
+		s.changed = true
+	}
+}
+
+func (s *shaper) find(key string) int {
+	for i, f := range s.fields {
+		if strings.EqualFold(f.key, key) {
+			return i
+		}
+	}
+	return -1
+}
+
+// edit changes the object under key (missing or not an object: an empty one); it's written
+// back only when edit changed it, and removed when it's left empty.
+func (s *shaper) edit(key string, edit func(fieldMap)) {
+	i, o := s.find(key), fieldMap{}
+	if i >= 0 && (json.Unmarshal(s.fields[i].raw, &o) != nil || o == nil) {
+		o = fieldMap{}
+	}
+	was := s.changed
+	s.changed = false
+	edit(o)
+	changed := s.changed
+	s.changed = was || changed
+	switch {
+	case !changed:
+	case len(o) == 0 && i >= 0:
+		s.fields = append(s.fields[:i], s.fields[i+1:]...)
+	case len(o) > 0:
+		v, _ := json.Marshal(o)
+		s.put(i, key, v)
+	}
+}
+
+func (s *shaper) setTop(key, v string) {
+	b, _ := json.Marshal(v)
+	if i := s.find(key); i < 0 || string(s.fields[i].raw) != string(b) || s.fields[i].key != key {
+		s.put(i, key, b)
+		s.changed = true
+	}
+}
+
+func (s *shaper) dropTop(key string) {
+	if i := s.find(key); i >= 0 {
+		s.fields = append(s.fields[:i], s.fields[i+1:]...)
+		s.changed = true
+	}
+}
+
+// put replaces field i (in place, as key) or, with i < 0, appends it.
+func (s *shaper) put(i int, key string, v json.RawMessage) {
+	if i < 0 {
+		s.fields = append(s.fields, bodyField{key, v})
+		return
+	}
+	s.fields[i] = bodyField{key, v}
 }
 
 // topLevel reads a JSON object's fields in order, values untouched.
@@ -88,34 +181,4 @@ func topLevel(body []byte) ([]bodyField, error) {
 		out = append(out, bodyField{key, raw})
 	}
 	return out, nil
-}
-
-// mergeField edits the object under key (any case: it is written back as key, so the vendor
-// never sees two spellings), making one when it's missing or not an object.
-func mergeField(fields []bodyField, key string, edit func(map[string]json.RawMessage)) ([]bodyField, error) {
-	o := map[string]json.RawMessage{}
-	for _, f := range fields {
-		if strings.EqualFold(f.key, key) {
-			if json.Unmarshal(f.raw, &o) != nil || o == nil {
-				o = map[string]json.RawMessage{}
-			}
-		}
-	}
-	edit(o)
-	v, err := json.Marshal(o)
-	if err != nil {
-		return nil, err
-	}
-	return setField(fields, key, v), nil
-}
-
-// setField replaces key's value (any case) in place, or appends it.
-func setField(fields []bodyField, key string, v json.RawMessage) []bodyField {
-	for i, f := range fields {
-		if strings.EqualFold(f.key, key) {
-			fields[i] = bodyField{key, v}
-			return fields
-		}
-	}
-	return append(fields, bodyField{key, v})
 }

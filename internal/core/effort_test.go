@@ -194,14 +194,24 @@ func TestGatewayEffortAndTier(t *testing.T) {
 		gw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
 		return rec.Code
 	}
-	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"max_tokens":4000}}`); code != 200 {
+	tools := `"tools":[{"type":"function","function":{"name":"bash","parameters":{}}}]`
+	last := func() string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.body[len(f.body)-1]
+	}
+	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],` + tools + `,"reasoning":{"max_tokens":4000}}`); code != 200 {
 		t.Fatalf("%d", code)
 	}
-	f.mu.Lock()
-	up := f.body[len(f.body)-1]
-	f.mu.Unlock()
-	if up != `{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"effort":"xhigh"},"service_tier":"flex"}` {
+	if up := last(); up != `{"model":"anthropic/claude-opus-5.5","messages":[],`+tools+`,"reasoning":{"effort":"xhigh"},"service_tier":"flex"}` {
 		t.Errorf("upstream body: %s", up)
+	}
+	// a side request (no tools: a title, a summary) keeps its reasoning; the tier still goes
+	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"enabled":false}}`); code != 200 {
+		t.Fatalf("%d", code)
+	}
+	if up := last(); up != `{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"enabled":false},"service_tier":"flex"}` {
+		t.Errorf("side request: %s", up)
 	}
 	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],"service_tier":"priority"}`); code != http.StatusForbidden {
 		t.Errorf("the agent's own tier: %d", code)
@@ -220,8 +230,8 @@ func TestGatewayEffortAndTier(t *testing.T) {
 	_ = e.st.CreateThread(th2)
 	rec := httptest.NewRecorder()
 	newGateway(e, th2.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"anthropic/claude-opus-5.5","messages":[]}`)))
-	if rec.Code != 403 {
-		t.Fatalf("%d", rec.Code)
+	if rec.Code != 403 || !strings.Contains(rec.Body.String(), "service tier not allowed") {
+		t.Fatalf("%d %s (the error passes on whole)", rec.Code, rec.Body)
 	}
 	evs, _ := e.st.Events("", th2.ID, 0, 10)
 	if len(evs) != 1 || evs[0].Type != "warning" || !strings.Contains(string(evs[0].Payload), `\"priority\" service tier`) {
@@ -255,18 +265,87 @@ func TestGatewayAnthropicEffort(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
-	body := `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"format":{"type":"json_schema"}},"messages":[]}`
+	tools := `"tools":[{"name":"bash","input_schema":{"type":"object"}}]`
+	body := `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"format":{"type":"json_schema"}},` + tools + `,"messages":[]}`
 	send("/v1/messages", body) // the project's default
-	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"effort":"low","format":{"type":"json_schema"}},"messages":[]}` {
+	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"effort":"low","format":{"type":"json_schema"}},`+tools+`,"messages":[]}` {
 		t.Errorf("messages: %s", got)
 	}
 	_ = e.SetEffort(th.ID, "max") // the chat's own wins
-	send("/v1/messages", `{"model":"claude-opus-5-5","messages":[]}`)
-	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5","messages":[],"output_config":{"effort":"max"}}` {
+	send("/v1/messages", `{"model":"claude-opus-5-5",`+tools+`,"messages":[]}`)
+	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5",`+tools+`,"messages":[],"output_config":{"effort":"max"}}` {
 		t.Errorf("messages: %s", got)
+	}
+	// none chosen: the agent's own effort is taken out, so "Default" is the model's
+	_ = e.SetEffort(th.ID, "")
+	p.DefaultEffort = ""
+	_ = e.st.UpdateProject(p)
+	send("/v1/messages", `{"model":"claude-opus-5-5",`+tools+`,"output_config":{"effort":"xhigh"},"messages":[]}`)
+	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5",`+tools+`,"messages":[]}` {
+		t.Errorf("default: %s", got)
+	}
+	// a request without tools (a title) is left as it is
+	title := `{"model":"claude-opus-5-5","output_config":{"effort":"low"},"messages":[]}`
+	send("/v1/messages", title)
+	if got := bodies["/v1/messages"]; got != title {
+		t.Errorf("title: %s", got)
 	}
 	send("/v1/messages/count_tokens", body)
 	if got := bodies["/v1/messages/count_tokens"]; got != body {
 		t.Errorf("count_tokens changed: %s", got)
+	}
+	// what costs more per request isn't the agent's to set
+	for _, b := range []string{`{"model":"claude-opus-5-5","service_tier":"priority","messages":[]}`, `{"model":"claude-opus-5-5","Speed":"fast","messages":[]}`} {
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/messages", strings.NewReader(b)))
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", b, rec.Code)
+		}
+	}
+}
+
+// A deleted chat's notice times go with it.
+func TestNoticesForgottenOnDelete(t *testing.T) {
+	e := newTestEngine(t)
+	installFakeDocker(t)
+	p := &store.Project{Name: "p"}
+	_ = e.st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	_ = e.st.CreateThread(th)
+	pv := &store.Provider{Name: "OR"}
+	e.creditsRefused(th, pv)
+	e.tierRefused(th, pv, "flex", nil)
+	if err := e.DeleteChat(th.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, c := creditNotices.Load(th.ID)
+	_, tr := tierNotices.Load(th.ID)
+	if c || tr {
+		t.Errorf("kept: credits %v, tier %v", c, tr)
+	}
+}
+
+// Models stored before effort levels were read get them at the next start, once.
+func TestRefreshEffortsOnce(t *testing.T) {
+	e := newTestEngine(t)
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"data":[{"id":"claude-opus-5-5","type":"model","display_name":"Claude Opus 5.5","created_at":"2026-09-01T00:00:00Z","lifecycle":"active","max_input_tokens":1000000,"max_tokens":128000,`+
+			`"capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":false},"max":{"supported":true}}}}],"has_more":false}`)
+	}))
+	t.Cleanup(srv.Close)
+	pv, _ := e.st.CreateProvider("Work", KindAnthropic, srv.URL+"/v1", "k")
+	_ = e.st.SyncModels(pv.ID, []string{"claude-opus-5-5"}, nil)                     // (as stored before)
+	_, _ = e.st.CreateProvider("local", KindCompatible, "http://127.0.0.1:1/v1", "") // (not listed: unreachable, it would fail)
+	e.RefreshEffortsOnce(context.Background())
+	m, _ := e.st.Model(pv.ID + "/claude-opus-5-5")
+	if strings.Join(m.Caps.Efforts, ",") != "low,medium,high,max" || calls != 1 {
+		t.Errorf("efforts %v, %d calls", m.Caps.Efforts, calls)
+	}
+	e.RefreshEffortsOnce(context.Background())
+	if calls != 1 {
+		t.Errorf("listed again: %d calls", calls)
 	}
 }

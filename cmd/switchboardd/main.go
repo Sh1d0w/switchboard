@@ -133,7 +133,8 @@ func main() {
 	go eng.SampleMachines(ctx)
 	// backups run only once the user turned them on
 	go eng.RunBackups(ctx)
-	go func() { // build the base image early so the first chat starts fast
+	go eng.RefreshEffortsOnce(ctx) // models stored before effort levels were read get them
+	go func() {                    // build the base image early so the first chat starts fast
 		bctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		defer cancel()
 		if _, _, err := eng.EnsureBaseImage(bctx, func(s string) { log.Print(strings.TrimSpace(tailLines(s, 3))) }); err != nil {

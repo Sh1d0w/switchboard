@@ -1,8 +1,11 @@
 package core
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"strings"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -79,4 +82,35 @@ func (e *Engine) SetEffort(threadID, level string) error {
 		e.Emit(t.ProjectID, t.ID, "thread", t, false)
 	}
 	return nil
+}
+
+// RefreshEffortsOnce lists the models of Anthropic and OpenRouter providers again, once, so
+// models stored before effort levels were read get them without a manual refresh. A failure
+// is only logged; the flag is set once every provider answered (else the next start tries
+// again).
+func (e *Engine) RefreshEffortsOnce(ctx context.Context) {
+	const flag = "efforts_listed"
+	if e.st.Setting(flag) != "" {
+		return
+	}
+	pvs, err := e.st.Providers()
+	if err != nil {
+		log.Printf("effort levels: %v", err)
+		return
+	}
+	ok := true
+	for _, pv := range pvs {
+		if pv.Kind != KindAnthropic && pv.Kind != KindOpenRouter {
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, time.Minute)
+		if _, err := e.RefreshModels(rctx, pv.ID); err != nil {
+			log.Printf("effort levels for %s: %v", pv.Name, err)
+			ok = false
+		}
+		cancel()
+	}
+	if ok {
+		_ = e.st.SetSetting(flag, "1")
+	}
 }
