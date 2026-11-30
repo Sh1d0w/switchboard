@@ -21,13 +21,23 @@ Rectangle {
     property real panY: 0
     readonly property real maxZoom: 6
 
+    // the keys go to the viewer while it shows (a focused composer would keep Left/Right),
+    // and back to whatever had them before
+    property Item returnFocus: null
     function show(list, at) {
         items = list || []
         index = Math.max(0, Math.min(at || 0, count - 1))
         resetZoom()
+        if (!shown) returnFocus = box.Window.activeFocusItem
         shown = true
+        box.forceActiveFocus()
     }
-    function hide() { shown = false }
+    function hide() {
+        if (!shown) return
+        shown = false
+        if (returnFocus && box.activeFocus) returnFocus.forceActiveFocus()
+        returnFocus = null
+    }
     function next() { if (index < count - 1) { index++; resetZoom() } }
     function prev() { if (index > 0) { index--; resetZoom() } }
     function resetZoom() { zoom = 1; panX = 0; panY = 0 }
@@ -224,9 +234,8 @@ Rectangle {
         }
     }
 
-    // (only while it shows: the composer keeps its arrow keys otherwise)
-    Shortcut { sequence: "Left"; context: Qt.WindowShortcut; enabled: box.shown && box.count > 1; onActivated: box.prev() }
-    Shortcut { sequence: "Right"; context: Qt.WindowShortcut; enabled: box.shown && box.count > 1; onActivated: box.next() }
+    Keys.onLeftPressed: box.prev()
+    Keys.onRightPressed: box.next()
 
     // a round button over the dark backdrop (white, whatever the theme)
     component RoundButton: Rectangle {

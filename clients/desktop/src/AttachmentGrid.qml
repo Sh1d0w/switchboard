@@ -56,7 +56,7 @@ Column {
                         radius: 14
                         source: cell.url
                         decodeWidth: grid.single ? 2 * grid.thumb : 400
-                        onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0)) Ui.imageSize(cellBox.modelData.sha, implicitWidth, implicitHeight)
+                        onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0)) Ui.imageSize(cellBox.modelData.sha, pictureWidth, pictureHeight)
                     }
                     Spinner { anchors.centerIn: parent; size: 16; running: pic.status === Image.Loading }
                     Text {
