@@ -1553,6 +1553,22 @@ func (s *Store) PutConnection(c *Connection) error {
 	return err
 }
 
+// UpdateConnection changes an existing connection's name, account and secret; ErrNotFound when
+// it's gone (unlike PutConnection, it never brings a deleted one back).
+func (s *Store) UpdateConnection(c *Connection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE connections SET name=?, account=?, secret=? WHERE id=?`,
+		c.Name, c.Account, s.seal("connections.secret", string(c.Secret)), c.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) Connection(id string) (*Connection, error) {
 	var c Connection
 	var sec string

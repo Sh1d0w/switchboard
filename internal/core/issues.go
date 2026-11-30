@@ -6,6 +6,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -96,7 +97,11 @@ func (e *Engine) issueTool(ctx context.Context, t *store.Thread, name string, a 
 	}
 	switch c.Kind {
 	case "github":
-		return e.issueGitHub(ctx, p, r, token, name, a, s, n)
+		out, err := e.issueGitHub(ctx, p, r, token, name, a, s, n)
+		if statusOf(err) == 403 {
+			err = fmt.Errorf("%w%s", err, githubIssuesHint(c))
+		}
+		return out, err
 	case "gitlab":
 		return e.issueGitLab(ctx, p, r, c.BaseURL, token, name, a, s, n)
 	}
@@ -391,12 +396,12 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			return "", fmt.Errorf("number is required")
 		}
 		var iss struct {
-			IID   int    `json:"iid"`
-			Title string `json:"title"`
-			State string `json:"state"`
+			IID         int    `json:"iid"`
+			Title       string `json:"title"`
+			State       string `json:"state"`
 			Description string `json:"description"`
-			WebURL string `json:"web_url"`
-			Labels []struct {
+			WebURL      string `json:"web_url"`
+			Labels      []struct {
 				Name string `json:"name"`
 			} `json:"labels"`
 		}
@@ -466,9 +471,9 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			q.Set("labels", ls)
 		}
 		var list []struct {
-			IID   int    `json:"iid"`
-			Title string `json:"title"`
-			State string `json:"state"`
+			IID    int    `json:"iid"`
+			Title  string `json:"title"`
+			State  string `json:"state"`
 			WebURL string `json:"web_url"`
 			Labels []struct {
 				Name string `json:"name"`
@@ -505,8 +510,8 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			bodyIn["labels"] = strings.Join(ls, ",")
 		}
 		var iss struct {
-			IID   int    `json:"iid"`
-			Title string `json:"title"`
+			IID    int    `json:"iid"`
+			Title  string `json:"title"`
 			WebURL string `json:"web_url"`
 		}
 		if err := httpJSON(ctx, "POST", base+"/issues", h, bodyIn, &iss); err != nil {
@@ -519,13 +524,13 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			return "", fmt.Errorf("number is required")
 		}
 		var mr struct {
-			IID   int    `json:"iid"`
-			Title string `json:"title"`
-			State string `json:"state"`
-			WebURL string `json:"web_url"`
+			IID          int    `json:"iid"`
+			Title        string `json:"title"`
+			State        string `json:"state"`
+			WebURL       string `json:"web_url"`
 			SourceBranch string `json:"source_branch"`
 			TargetBranch string `json:"target_branch"`
-			SHA   string `json:"sha"`
+			SHA          string `json:"sha"`
 		}
 		if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/merge_requests/%d", base, num), h, nil, &mr); err != nil {
 			return "", err
@@ -585,10 +590,10 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 		}
 		q := url.Values{"state": {state}, "per_page": {"100"}}
 		var list []struct {
-			IID   int    `json:"iid"`
-			Title string `json:"title"`
-			State string `json:"state"`
-			WebURL string `json:"web_url"`
+			IID          int    `json:"iid"`
+			Title        string `json:"title"`
+			State        string `json:"state"`
+			WebURL       string `json:"web_url"`
 			SourceBranch string `json:"source_branch"`
 			TargetBranch string `json:"target_branch"`
 		}
@@ -608,4 +613,16 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 		return strings.Join(lines, "\n"), nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+// githubIssuesHint explains a 403 from the issues API: GitHub Apps created before the
+// Issues permission was asked for must be granted it on the app's settings page (and the
+// owner must accept the new permission on the installation); tokens need it added.
+func githubIssuesHint(c *store.Connection) string {
+	var sec githubSecret
+	_ = json.Unmarshal(c.Secret, &sec)
+	if sec.isPAT() {
+		return " (the token needs the Issues read/write permission: edit it at https://github.com/settings/personal-access-tokens)"
+	}
+	return fmt.Sprintf(" (the GitHub App may lack the Issues permission: grant Issues read/write at https://github.com/settings/apps/%s/permissions, then accept the new permission on the installation)", sec.Slug)
 }

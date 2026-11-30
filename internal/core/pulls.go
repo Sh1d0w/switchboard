@@ -501,8 +501,9 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 		st.State = "merged"
 	}
 	st.Conflict = pr.MergeableState == "dirty" || (pr.Mergeable != nil && !*pr.Mergeable && pr.MergeableState != "unknown")
-	// checks: check runs (Actions and apps) and commit statuses; without the app permission
-	// to read them, unknown
+	// checks: check runs (Actions and apps) and commit statuses; without permission to read
+	// check runs (fine-grained tokens have none: GitHub answers 403) a green result can't be
+	// trusted, so it shows unknown; failing statuses still show.
 	st.Checks = "unknown"
 	var runs struct {
 		Total int `json:"total_count"`
@@ -549,6 +550,9 @@ func githubPRStatus(ctx context.Context, cloneURL, token string, number, seenRev
 			st.Checks = "none"
 		default:
 			st.Checks = "passing"
+		}
+		if runsErr != nil && st.Checks != "failing" {
+			st.Checks, st.Failing = "unknown", nil
 		}
 	}
 	// reviews: each reviewer's latest decision, and how many reviews and comments there are

@@ -352,6 +352,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** agent cards show "Agent · role · provider · model · $in/$out/M" ("Agent" alone for the default role).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`models --resolve`)
 
+### HELP-010 · The loop guard: a turn going round in circles is stopped
+
+- **Behaviour:** Switchboard watches each turn's tool calls. When the latest 20 are at most 3 different calls (the same tool, input and result), the agent is looping: it's told so with the next tool result, naming the calls. When the chat has an advisor (ADV-002), the control plane consults it itself (situation `stuck`, with the calls; it counts toward the turn's 6 consultations) and the warning carries its advice, unless the agent got out of the loop while the advisor answered; otherwise it's a plain warning to change course or report what blocks it. If the next 20 calls after the warning go round in a loop again, Switchboard ends the turn (a cancel, not Stop: the workspace, branch and mail stay; sent again every 20 calls should the turn go on), says why in the chat, and tells the coordinator, which decides what next; a new message starts the agent again. An agent that moves on (a window of mostly different calls) gets a fresh warning should it loop again later. A turn is also ended at 2000 counted tool calls, loop or not. Calls that wait on purpose (`wait_for_*`, `sleep N`, `--watch`, `watch`), and the check right after each, don't count at all.
+- **Acceptance:** an A, B, A, B loop with the same results is warned at the 20th call and stopped 20 calls after the warning; the same command with a new result each time, varied work, waiting calls and the check after them aren't a loop, nor do they count toward the limit; an agent that takes the warning and waits isn't stopped; replaying the transcript of the agent that once looped for seven hours warns it at call 410 and stops it at 446; with an advisor the warning carries its advice and an advice card shows in the chat, and the grace counts from the advice; the coordinator gets one note (no "ended its turn without reporting" on top); a new turn starts afresh; the 2000th call ends the turn.
+- **API / events / tools:** the runner's `/interject` (the warning); events: `error` ("Switchboard stopped this turn: …"), `advice`; the cancel command to the runner.
+- **Desktop:** the stop note in the agent's chat; the advisor card when consulted.
+- **Parity:** server-side.
+
 ---
 
 ## PLAN: todos and the plan panel

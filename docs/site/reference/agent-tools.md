@@ -60,7 +60,7 @@ How the list is filtered:
 
 - `report` is offered only to agents.
 - `accept` is offered only to the main chat, once it runs lean. (A main chat from before lean chats keeps its checkout, and doesn't get `accept`, until its container next starts.)
-- `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Agents can't start agents: an agent that needs another agent, say on a different model, asks its coordinator, which starts it and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
+- `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Agents can't start agents: an agent that needs another agent, say on a different model, asks its coordinator, which starts it (on that model only when your instructions allow it) and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
 - `artifact_delete` is never offered to an agent.
 - The automation tools are offered only to the main chat and plain chats, never to a chat an automation started (even one you later write in).
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
@@ -76,7 +76,7 @@ Other limits are checked when the tool runs. They are covered under each tool be
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
 - **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask.
-- **Main chat**: never reads code or runs commands itself. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
+- **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
 - **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
 - **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
 
@@ -92,7 +92,7 @@ Starts an agent with its own container and git branch to do one self-contained t
 |---|---|---|---|
 | `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `agent` if empty. Kept as one line of at most 40 letters, digits, spaces and `_ . -` (anything else becomes `-`): it appears in other agents' messages and lists. |
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
-| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. |
+| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. An exact id is taken as is; a name is matched against the models that call tools, and an ambiguous, too vague or unknown name is refused with the candidates, never substituted (see [Choose a model for an agent](../how-to/helper-model.md)). |
 
 **Returns** `Started agent <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known; ` (<role>)` is left out for the default role, `agent`)
 
@@ -169,6 +169,22 @@ An agent's final action: delivers its result to the chat that started it. Agents
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
+
+### `switchboard_set_pull_request_state`
+
+Changes a pull request's (GitHub) or merge request's (GitLab) state on one of the chat's repositories.
+
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `repo` | string | no | Repository name; optional if the project has one. |
+| `number` | integer | yes | The PR/MR number. |
+| `state` | `ready`, `draft`, `closed`, `open` | yes | Ready for review, back to draft, closed without merging, or reopened. |
+
+- **GitHub:** draft and ready go through GraphQL (`markPullRequestReadyForReview`, `convertPullRequestToDraft`, by the request's node id), close and reopen through REST.
+- **GitLab:** a draft is its title's `Draft:` prefix (other draft prefixes are recognised when it's made ready); close and reopen are state events.
+- A merged request, or one already in that state, says so; ready or draft on a closed one asks to reopen it first.
+
+**Refused:** `ready`, `closed` and `open` outside a turn the user asked for it: their own message (a top-level chat), or the pull request permission they gave with it (passed on to an agent by its coordinator). `draft` is always allowed.
 
 ### `switchboard_read_issue`, `switchboard_list_issues`, `switchboard_create_issue`, `switchboard_comment_issue`, `switchboard_set_issue_state`, `switchboard_set_issue_labels`, `switchboard_read_pull_request`, `switchboard_list_pull_requests`, `switchboard_comment_pull_request`, `switchboard_merge_pull_request`
 
