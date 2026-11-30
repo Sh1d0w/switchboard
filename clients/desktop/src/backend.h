@@ -272,6 +272,13 @@ public:
     // Downloads a blob to the local cache and calls back with its
     // file:// URL. Used for video, which Qt Multimedia fetches outside QML's network guard.
     Q_INVOKABLE void fetchBlob(const QString &sha, const QString &name, const QJSValue &callback);
+    // Saves an API answer to a file (a file:// URL or a path) as it arrives: path is under
+    // /api/v1. progress(bytes) as it goes; done(error, filePath) at the end ("" error when
+    // saved). Nothing is left behind when it fails or is cancelled. One at a time.
+    Q_INVOKABLE void download(const QString &path, const QString &file, const QJSValue &progress, const QJSValue &done);
+    Q_INVOKABLE void cancelDownload();
+    // Opens the folder a file is in (a file:// URL or a path).
+    Q_INVOKABLE void showInFolder(const QString &file);
     // Web and mail links open in the browser; artifact:<id> links (what agents write for an
     // artifact) open it in the side panel.
     Q_INVOKABLE bool openLink(const QString &url);
@@ -501,5 +508,6 @@ private:
     int m_historyGeneration = 0;
     QJSEngine *m_engine = nullptr;
     QHash<int, QPointer<QNetworkReply>> m_uploads; // attachment uploads, by handle
+    QPointer<QNetworkReply> m_download; // the download() under way, if any
     int m_uploadSeq = 0;
 };

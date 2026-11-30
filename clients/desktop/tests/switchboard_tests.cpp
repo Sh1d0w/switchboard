@@ -11,6 +11,7 @@
 #include "chatmodel.h"
 #include "clipboard.h"
 #include "highlighter.h"
+#include "translator.h"
 #include "diffmodel.h"
 #include "hostsetup.h"
 #include "iconprovider.h"
@@ -132,6 +133,7 @@ struct MockGitHost {
     struct Req {
         QString method, path;
         QJsonObject body;
+        QString query; // (after the ?)
     };
     QTcpServer server;
     QJsonArray conns;
@@ -182,7 +184,7 @@ private:
         sock->readAll();
         const QList<QByteArray> first = all.left(all.indexOf('\r')).split(' ');
         Req req{QString::fromLatin1(first.value(0)), QString::fromUtf8(first.value(1)).section('?', 0, 0).mid(7), // (without /api/v1)
-                QJsonDocument::fromJson(all.mid(head + 4, length)).object()};
+                QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1)};
         log << req;
         int status = 200;
         const QByteArray body = answer(req, status);
@@ -4729,6 +4731,129 @@ Rectangle {
         }
     }
 
+    // Settings → Export: the preview asks for the range, projects and models picked (none: all
+    // of them) and offers the ones active in the range as chips; a custom range is whole local
+    // days, in either order; the export streams to the file picked, and a refusal leaves no
+    // file and shows the server's reason. Pictures (SB_SHOTS) in both looks.
+    void exportPane() {
+        MockGitHost host;
+        QByteArray zip = "PK\x03\x04";
+        zip += QByteArray(300000, 'z'); // (arrives in pieces)
+        bool refuse = false;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path == "/export/preview") {
+                out = R"({"chats":3,"events":1284,"projects":[{"id":"p1","chats":2},{"id":"p2","chats":1}],)"
+                      R"("models":[{"id":"pv_2/qwen3-coder-30b","chats":2},{"id":"pv_1/claude-opus-5-5","chats":1},{"id":"pv_2/gpt-oss-20b","chats":1}]})";
+                return true;
+            }
+            if (r.path == "/export") {
+                if (refuse) {
+                    status = 400;
+                    out = R"({"error":"from is after to"})";
+                } else
+                    out = zip;
+                return true;
+            }
+            return false;
+        };
+        QTemporaryDir out;
+        Translator translator(out.path() + "/language"); // (none: English, with its plurals: "3 chats")
+        QCoreApplication::installTranslator(&translator);
+        auto removeTranslator = qScopeGuard([&] { QCoreApplication::removeTranslator(&translator); });
+        HostSetup hostSetup;
+        for (const QString look : {"dark", "light"}) {
+            AppHarness h(host.url(), look, 1100, 860);
+            h.view.rootContext()->setContextProperty("hostSetup", &hostSetup);
+            h.backend.m_projects = {QVariantMap{{"id", "p1"}, {"name", "Switchboard"}}, QVariantMap{{"id", "p2"}, {"name", "Website"}}};
+            QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised;"
+                            " Material.foreground: Ui.strong; Settings { objectName: \"settings\" } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QObject *settings = h.find("settings");
+            QVERIFY(settings);
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 8));
+            QObject *pane = h.find("exportPane");
+            QVERIFY(pane);
+            QTRY_COMPARE_WITH_TIMEOUT(pane->property("loaded").toBool(), true, 5000);
+            auto lastQuery = [&] {
+                QString q;
+                for (const auto &r : host.log)
+                    if (r.path == "/export/preview")
+                        q = r.query;
+                return q;
+            };
+            // the last 7 days, everything
+            const QStringList q = lastQuery().split('&');
+            QCOMPARE(q.size(), 2);
+            const qint64 from = q[0].section('=', 1).toLongLong(), to = q[1].section('=', 1).toLongLong();
+            QVERIFY(q[0].startsWith("from=") && q[1].startsWith("to="));
+            QVERIFY(qAbs(to - QDateTime::currentMSecsSinceEpoch()) < 10000);
+            QCOMPARE(to - from, qint64(7) * 86400000);
+            QTRY_VERIFY2(h.texts().contains("3 chats · 1284 events"), qPrintable(h.texts()));
+            QVERIFY(h.texts().contains("Switchboard  2") && h.texts().contains("Website  1"));
+            QVERIFY(h.texts().contains("qwen3-coder-30b  2"));
+            QVERIFY(h.showing("exportButton")->isEnabled());
+
+            // a model picked: only its chats
+            pane->setProperty("models", QVariantList{"pv_2/qwen3-coder-30b"});
+            QTRY_VERIFY(lastQuery().endsWith("&model=pv_2%2Fqwen3-coder-30b"));
+            pane->setProperty("projects", QVariantList{"p1"});
+            QTRY_VERIFY(lastQuery().endsWith("&project=p1&model=pv_2%2Fqwen3-coder-30b"));
+            h.shot("export-" + look);
+
+            // a custom range: whole local days, given backwards
+            pane->setProperty("preset", "custom");
+            pane->setProperty("fromDay", QDateTime(QDate(2026, 11, 20), QTime(15, 0)));
+            pane->setProperty("toDay", QDateTime(QDate(2026, 11, 3), QTime(9, 0)));
+            const QString want = QString("from=%1&to=%2").arg(QDateTime(QDate(2026, 11, 3), QTime(0, 0)).toMSecsSinceEpoch())
+                                     .arg(QDateTime(QDate(2026, 11, 21), QTime(0, 0)).toMSecsSinceEpoch() - 1);
+            QTRY_VERIFY2(lastQuery().startsWith(want), qPrintable(lastQuery()));
+            QVariant name;
+            QMetaObject::invokeMethod(pane, "fileName", Q_RETURN_ARG(QVariant, name));
+            QCOMPARE(name.toString(), QString("switchboard-export-20261103-20261120.zip"));
+            QVERIFY(h.showing("exportFrom") && h.showing("exportTo"));
+            // its calendar goes back in time
+            QQuickItem *fromBtn = h.showing("exportFrom");
+            h.click(fromBtn);
+            QObject *cal = nullptr;
+            for (QObject *o : fromBtn->findChildren<QObject *>())
+                if (o->objectName() == "calendar") cal = o;
+            QVERIFY(cal);
+            QTRY_VERIFY(cal->property("opened").toBool());
+            QVERIFY(cal->property("allowPast").toBool());
+            QQuickItem *days = nullptr; // (all six weeks show)
+            for (QQuickItem *g : cal->property("contentItem").value<QQuickItem *>()->findChildren<QQuickItem *>())
+                if (QByteArray(g->metaObject()->className()).startsWith("MonthGrid"))
+                    days = g;
+            QVERIFY(days);
+            QTRY_VERIFY(days->height() >= 180);
+            h.shot("export-custom-" + look);
+            QMetaObject::invokeMethod(cal, "close");
+
+            // the export: streamed to the file
+            const QString file = out.path() + "/export-" + look + ".zip";
+            QMetaObject::invokeMethod(pane, "exportTo", Q_ARG(QVariant, QUrl::fromLocalFile(file).toString()));
+            QTRY_COMPARE_WITH_TIMEOUT(pane->property("saved").toString(), file, 5000);
+            QVERIFY(!pane->property("busy").toBool());
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QCOMPARE(f.readAll(), zip);
+            QVERIFY(pane->property("bytes").toDouble() == zip.size());
+            QCOMPARE(host.log.last().path, QString("/export"));
+            QVERIFY(host.log.last().query.startsWith(want));
+            QVERIFY(h.texts().contains("Saved " + file));
+            h.shot("export-saved-" + look);
+
+            // refused: the reason, and no file
+            refuse = true;
+            const QString bad = out.path() + "/refused-" + look + ".zip";
+            QMetaObject::invokeMethod(pane, "exportTo", Q_ARG(QVariant, bad));
+            QTRY_COMPARE_WITH_TIMEOUT(pane->property("err").toString(), QString("from is after to"), 5000);
+            QVERIFY(!QFile::exists(bad));
+            refuse = false;
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+    }
+
     // Opt-in pictures of Settings in states a live server rarely shows (SB_SHOTS: the folder):
     // a machine being edited and one being removed, a model's prices open, no usage, backups
     // set up with stored ones, and a running web search with an update. Nothing is sent.
@@ -5064,7 +5189,7 @@ Rectangle {
         QVERIFY(QTest::qWaitForWindowExposed(&view));
         QObject *settings = root->findChild<QObject *>("settings");
         QVERIFY(settings);
-        const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 8;
+        const int tabs = qEnvironmentVariableIntValue("SB_SHOT_TABS") > 0 ? qEnvironmentVariableIntValue("SB_SHOT_TABS") : 9;
         const QStringList only = qEnvironmentVariable("SB_SHOT_ONLY").split(',', Qt::SkipEmptyParts); // e.g. "2,7"
         for (int i = 0; i < tabs; ++i) {
             if (!only.isEmpty() && !only.contains(QString::number(i)))
