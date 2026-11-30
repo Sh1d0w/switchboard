@@ -21,7 +21,7 @@ type Mesh struct {
 	allow []netip.Prefix
 	serve func(net.Listener) // hands a listener to the HTTP server
 	read  func() (System, error)
-	bind  func(name string, ap netip.AddrPort) (net.Listener, error)
+	bind  func(index int, ap netip.AddrPort) (net.Listener, error)
 
 	mu          sync.Mutex
 	state       map[string]*ifState
@@ -55,8 +55,8 @@ func NewMesh(specs []Spec, allow []netip.Prefix, serve func(net.Listener)) *Mesh
 	return m
 }
 
-func bindDevice(name string, ap netip.AddrPort) (net.Listener, error) {
-	lc := net.ListenConfig{Control: bindToDevice(name)}
+func bindDevice(index int, ap netip.AddrPort) (net.Listener, error) {
+	lc := net.ListenConfig{Control: BindToIndex(index)}
 	return lc.Listen(context.Background(), "tcp", ap.String())
 }
 
@@ -75,7 +75,7 @@ func Precheck(specs []Spec, allow []netip.Prefix) error {
 		return err
 	}
 	for _, s := range specs {
-		if _, err := Check(sys, s.Iface); err != nil && !errors.Is(err, ErrAbsent) {
+		if _, err := Check(sys, s.Iface, s.AllowTap); err != nil && !errors.Is(err, ErrAbsent) {
 			return err
 		}
 	}
@@ -123,7 +123,7 @@ func (m *Mesh) reconcile(startup bool) error {
 	}
 	for _, s := range m.specs {
 		st := m.state[s.Iface]
-		ifc, err := Check(sys, s.Iface)
+		ifc, err := Check(sys, s.Iface, s.AllowTap)
 		if err != nil {
 			if startup && !errors.Is(err, ErrAbsent) {
 				return err
@@ -150,7 +150,7 @@ func (m *Mesh) reconcile(startup bool) error {
 		m.down(s.Iface, nil)
 		var lns []*filtered
 		for _, a := range addrs {
-			ln, err := m.bind(s.Iface, netip.AddrPortFrom(a, uint16(s.Port)))
+			ln, err := m.bind(ifc.Index, netip.AddrPortFrom(a, uint16(s.Port)))
 			if err != nil {
 				for _, l := range lns {
 					l.Close()

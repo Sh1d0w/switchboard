@@ -25,7 +25,7 @@ func testSystem() System {
 			{Name: "veth12ab", Index: 4, BridgePort: true},
 			{Name: "wg0", Index: 5, Kind: "wireguard", Prefixes: pfx("10.8.0.1/24")},
 			{Name: "tailscale0", Index: 6, Kind: "tun", Prefixes: pfx("100.101.102.103/32", "fd7a:115c:a1e0::1/128", "fe80::2/64")},
-			{Name: "ztabc", Index: 7, Kind: "tun", Prefixes: pfx("10.147.17.4/24")},
+			{Name: "ztabc", Index: 7, Kind: "tun", Tap: true, Prefixes: pfx("10.147.17.4/24")},
 			{Name: "pub0", Index: 8, Kind: "wireguard", Prefixes: pfx("10.9.0.1/24", "203.0.113.7/24")},
 			{Name: "gw0", Index: 9, Kind: "wireguard", Prefixes: pfx("10.66.0.2/32")},
 			{Name: "def1", Index: 10, Kind: "tun", Prefixes: pfx("10.70.0.2/24")},
@@ -51,7 +51,7 @@ func TestCheckInterfaces(t *testing.T) {
 	for name, want := range map[string]string{
 		"wg0":        "",
 		"tailscale0": "",
-		"ztabc":      "",
+		"ztabc":      "tap device",
 		"lo":         "loopback",
 		"eth0":       "isn't a mesh",
 		"docker0":    "bridge or a container",
@@ -68,7 +68,7 @@ func TestCheckInterfaces(t *testing.T) {
 		"usbtun":     "isn't a mesh",
 		"nope":       "not there",
 	} {
-		_, err := Check(sys, name)
+		_, err := Check(sys, name, false)
 		switch {
 		case want == "" && err != nil:
 			t.Errorf("%s: refused: %v", name, err)
@@ -76,16 +76,20 @@ func TestCheckInterfaces(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, want)
 		}
 	}
+	// a tap (ZeroTier) only when allowed
+	if _, err := Check(sys, "ztabc", true); err != nil {
+		t.Errorf("ztabc with -allow-tap: %v", err)
+	}
 	// a route nobody can attribute makes every interface unsafe
 	sys.OpaqueRoutes = true
-	if _, err := Check(sys, "wg0"); err == nil || errors.Is(err, ErrAbsent) {
+	if _, err := Check(sys, "wg0", false); err == nil || errors.Is(err, ErrAbsent) {
 		t.Errorf("opaque routes: %v", err)
 	}
 }
 
 func TestBindAddrsAndSources(t *testing.T) {
 	sys := testSystem()
-	ts, _ := Check(sys, "tailscale0")
+	ts, _ := Check(sys, "tailscale0", false)
 	if got := BindAddrs(ts); len(got) != 2 || got[0].String() != "100.101.102.103" || got[1].String() != "fd7a:115c:a1e0::1" {
 		t.Errorf("bind addrs (no link-local): %v", got)
 	}
@@ -93,7 +97,7 @@ func TestBindAddrsAndSources(t *testing.T) {
 	if got := Sources(ts, nil); len(got) != 2 || got[0].String() != "100.101.102.103/32" {
 		t.Errorf("sources: %v", got)
 	}
-	wg, _ := Check(sys, "wg0")
+	wg, _ := Check(sys, "wg0", false)
 	if got := Sources(wg, pfx("10.9.9.0/24")); len(got) != 2 || got[0].String() != "10.8.0.0/24" || got[1].String() != "10.9.9.0/24" {
 		t.Errorf("sources: %v", got)
 	}
@@ -144,4 +148,29 @@ func TestParseSpec(t *testing.T) {
 
 func itoa(n int) string {
 	return netip.AddrPortFrom(netip.IPv4Unspecified(), uint16(n)).String()[len("0.0.0.0:"):]
+}
+
+// Plain http to the server goes only through a mesh interface that passes Check: never out of
+// a LAN that uses the same range (the mesh being down), nor through a full-tunnel VPN.
+func TestRouteIface(t *testing.T) {
+	sys := testSystem()
+	ip := netip.MustParseAddr("10.8.0.1")
+	if ifc, err := routeIface(sys, ip, 5); err != nil || ifc.Name != "wg0" {
+		t.Errorf("through wg0: %v %v", ifc.Name, err)
+	}
+	if ifc, err := routeIface(sys, netip.MustParseAddr("10.147.17.1"), 7); err != nil || ifc.Name != "ztabc" {
+		t.Errorf("through ZeroTier's tap: %v %v", ifc.Name, err)
+	}
+	for idx, want := range map[int]string{
+		2:  "not a mesh",     // the mesh is down: the LAN (same range) would take it
+		3:  "not a mesh",     // docker0
+		9:  "default route",  // a full-tunnel VPN
+		12: "not a mesh",     // a dummy
+		13: "has no address", // a WireGuard device with no address
+		99: "went away",      // gone
+	} {
+		if _, err := routeIface(sys, ip, idx); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("through %d: %v, want %q", idx, err, want)
+		}
+	}
 }

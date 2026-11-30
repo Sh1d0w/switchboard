@@ -111,7 +111,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if err := secureServer(a.Server, a.PlainOK); err != nil {
 		return err
 	}
-	a.client = &http.Client{Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second}}
+	a.client = &http.Client{Transport: serverTransport(a.Server)}
 	a.chats, a.queues, a.seen = map[string]*chat{}, map[string][]core.MachineCommand{}, map[string]time.Time{}
 	a.starting = map[string]int{}
 	a.boot = randomID()

@@ -197,11 +197,35 @@ func (a *API) ownOrigin(o string) bool {
 
 // machineCreated: what POST /machines answers. The install command allows plain http
 // (SB_PLAIN_OK=1) only when the primary URL is a mesh listener's address; plain_ok tells
-// clients that set the machine up themselves (the desktop over SSH) to pass it on.
+// clients that set the machine up themselves (the desktop over SSH) to pass it on. Over plain
+// http to a mesh address the command first checks that the route to it goes out of a mesh
+// interface (WireGuard or tun/tap) and binds curl to it, so a LAN that uses the same range
+// can't serve the installer.
 func machineCreated(a *API, m any, token string) map[string]any {
-	install, plain := "curl -fsSL "+a.base+"/machine/install.sh | sh -s -- "+a.base, a.net != nil && a.net.plainOK()
-	if plain {
-		install = "curl -fsSL " + a.base + "/machine/install.sh | SB_PLAIN_OK=1 sh -s -- " + a.base
+	plain := a.net != nil && a.net.plainOK()
+	fetch := "curl -fsSL " + a.base + "/machine/install.sh"
+	if ip, ok := plainMeshIP(a.base); ok {
+		fetch = "d=$(ip route get " + ip.String() + " | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p;q'); " +
+			"{ [ -e /sys/class/net/$d/tun_flags ] || grep -qx DEVTYPE=wireguard /sys/class/net/$d/uevent 2>/dev/null || " +
+			"{ echo \"The route to " + ip.String() + " isn't through a mesh interface: is the mesh up on this computer?\" >&2; false; }; } && " +
+			"curl -fsSL --interface \"if!$d\" " + a.base + "/machine/install.sh"
 	}
-	return map[string]any{"machine": m, "token": token, "install": install, "server": a.base, "plain_ok": plain}
+	run := "sh -s -- "
+	if plain {
+		run = "SB_PLAIN_OK=1 sh -s -- "
+	}
+	return map[string]any{"machine": m, "token": token, "install": fetch + " | " + run + a.base, "server": a.base, "plain_ok": plain}
+}
+
+// plainMeshIP: the base URL is plain http to an IP address that isn't loopback.
+func plainMeshIP(base string) (netip.Addr, bool) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" {
+		return netip.Addr{}, false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil || ip.Unmap().IsLoopback() {
+		return netip.Addr{}, false
+	}
+	return ip, true
 }

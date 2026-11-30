@@ -1,6 +1,7 @@
 package listen
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -21,9 +22,9 @@ func (f *fakeNet) mesh(t *testing.T, specs []Spec, allow []netip.Prefix) (*Mesh,
 	served := make(chan net.Listener, 16)
 	m := NewMesh(specs, allow, func(l net.Listener) { served <- l })
 	m.read = func() (System, error) { f.mu.Lock(); defer f.mu.Unlock(); return f.sys, nil }
-	m.bind = func(name string, ap netip.AddrPort) (net.Listener, error) {
+	m.bind = func(index int, ap netip.AddrPort) (net.Listener, error) {
 		f.mu.Lock()
-		f.binds = append(f.binds, name+"="+ap.String())
+		f.binds = append(f.binds, fmt.Sprint(index)+"="+ap.String())
 		f.mu.Unlock()
 		return net.Listen("tcp", "127.0.0.1:0")
 	}
@@ -34,7 +35,7 @@ func (f *fakeNet) mesh(t *testing.T, specs []Spec, allow []netip.Prefix) (*Mesh,
 func TestMeshStartRefusesUnsafe(t *testing.T) {
 	for _, name := range []string{"eth0", "docker0", "lo", "pub0", "gw0"} {
 		f := &fakeNet{sys: testSystem()}
-		m, _ := f.mesh(t, []Spec{{name, 7777}}, nil)
+		m, _ := f.mesh(t, []Spec{{Iface: name, Port: 7777}}, nil)
 		if err := m.Start(); err == nil {
 			t.Errorf("%s: started", name)
 		}
@@ -44,7 +45,7 @@ func TestMeshStartRefusesUnsafe(t *testing.T) {
 	}
 	// -allow-cidr over Docker's network
 	f := &fakeNet{sys: testSystem()}
-	m, _ := f.mesh(t, []Spec{{"wg0", 7777}}, pfx("172.17.0.0/16"))
+	m, _ := f.mesh(t, []Spec{{Iface: "wg0", Port: 7777}}, pfx("172.17.0.0/16"))
 	if err := m.Start(); err == nil {
 		t.Error("an -allow-cidr over docker0 started")
 	}
@@ -55,7 +56,7 @@ func TestMeshLifecycle(t *testing.T) {
 	full := sys.Ifaces
 	sys.Ifaces = full[:4] // wg0 isn't up yet
 	f := &fakeNet{sys: sys}
-	m, served := f.mesh(t, []Spec{{"wg0", 7777}}, nil)
+	m, served := f.mesh(t, []Spec{{Iface: "wg0", Port: 7777}}, nil)
 	if err := m.Start(); err != nil {
 		t.Fatalf("an absent interface should be waited for: %v", err)
 	}

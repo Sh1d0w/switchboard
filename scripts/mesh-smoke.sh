@@ -13,13 +13,17 @@ if [ "${1:-}" != --inside ]; then
   S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
   mkdir -p "$S/fakebin"
   (cd "$ROOT" && go build -o "$S/switchboardd" ./cmd/switchboardd && go test -c -o "$S/fakebin/docker" ./internal/core) || exit 1
-  QUICK=$([ -n "${FULL:-}" ] || echo 1) unshare -rnm --propagation private bash "$0" --inside "$S" "$S/switchboardd" | tee "$S/out"
+  QUICK=$([ -n "${FULL:-}" ] || echo 1) unshare -rnm --propagation private bash "$0" --inside "$S" "$S/switchboardd" "$ROOT" | tee "$S/out"
   fails=0
   expect() { grep -qF -- "$1" "$S/out" || { echo "FAILED: expected \"$1\""; fails=$((fails + 1)); }; }
   [ "$(grep -c -- '-> exit 1:' "$S/out")" = 12 ] || { echo "FAILED: not every unsafe start was refused"; fails=$((fails + 1)); }
   for l in "peer 10.8.0.2 -> mesh IP: 200" "outside wg0's prefix, via the tunnel): 000" "[fd00:8::1] (IPv6): 200" "(outside, IPv6): 000" \
            "(weak host model): 000" "container on docker0 -> mesh IP: 000" "(rebinding): 421" "box.tail1.ts.net: 421" \
-           "X-Forwarded-Host mesh IP: 421" "Origin: null: 403" "Origin: https://evil.example: 403" "SB_PLAIN_OK=1 sh -s --"; do
+           "X-Forwarded-Host mesh IP: 421" "Origin: null: 403" "Origin: https://evil.example: 403" "SB_PLAIN_OK=1 sh -s --" \
+           "mesh up, agent dial: reached http://10.8.0.1:17790 (plain http through wgp)" "mesh up, installer: wgp" "mesh up, install command fetch: fetched" \
+           "mesh down, LAN on the same range, agent dial: the route to 10.8.0.1 goes through u1, not a mesh" \
+           "mesh down, LAN on the same range, installer: refused" "mesh down, LAN on the same range, install command fetch: refused" \
+           "mesh back up, agent dial: reached"; do
     expect "$l"
   done
   if [ -n "${FULL:-}" ]; then
@@ -28,7 +32,7 @@ if [ "${1:-}" != --inside ]; then
   [ $fails = 0 ] && echo "mesh smoke: all passed" || { echo "mesh smoke: $fails failed"; exit 1; }
   exit 0
 fi
-S=$2 BIN=$3 PORT=17790
+S=$2 BIN=$3 ROOT=$4 PORT=17790
 mount -t sysfs sysfs /sys || { echo "can't mount sysfs"; exit 1; }
 ip link set lo up
 spawn_ns() { unshare -n sleep 600 >/dev/null 2>&1 & echo $!; }
@@ -95,7 +99,27 @@ echo "peer POST Origin: null: $(code inpeer curl -X POST -H 'Origin: null' -d '{
 echo "peer POST Origin: https://evil.example: $(code inpeer curl -X POST -H 'Origin: https://evil.example' -d '{"name":"x"}' http://10.8.0.1:$PORT/api/v1/projects)"
 echo "peer POST Origin: http://10.8.0.1:$PORT: $(code inpeer curl -X POST -H "Origin: http://10.8.0.1:$PORT" -d '{"name":"p1"}' http://10.8.0.1:$PORT/api/v1/projects)"
 echo "peer POST, no Origin (an app): $(code inpeer curl -X POST -d '{"name":"p2"}' http://10.8.0.1:$PORT/api/v1/projects)"
-echo "install command: $(inpeer curl -s -X POST -d '{"name":"m1"}' http://10.8.0.1:$PORT/api/v1/machines | sed -n 's/.*"install":"\([^"]*\)".*/\1/p')"
+INSTALL="$(inpeer curl -s -X POST -d '{"name":"m1"}' http://10.8.0.1:$PORT/api/v1/machines | python3 -c 'import json,sys; print(json.load(sys.stdin)["install"])')"
+echo "install command: $INSTALL"
+# A machine (the peer namespace, with its own sysfs) reaching the server over plain http: the
+# agent's dial, the installer's and the install command's checks; then the mesh goes down and
+# the LAN (the underlay) routes the same range: all refuse.
+sed -n '/^mesh_dev() {/,/^}/p' "$ROOT/internal/api/assets/install-machine.sh" > "$S/mesh_dev.sh"
+printf '%s\n' "$INSTALL" | sed 's/ | SB_PLAIN_OK=1 sh -s -- .*/ >\/dev\/null \&\& echo fetched || echo refused/' > "$S/fetch.sh"
+asmachine() { nsenter -t $PEER -n unshare -m --propagation private sh -c 'mount -t sysfs sysfs /sys && "$@"' sh "$@"; }
+machine_checks() {
+  echo "$1, agent dial: $(asmachine env SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
+  echo "$1, installer: $(asmachine sh -c ". '$S/mesh_dev.sh'; mesh_dev 10.8.0.1 || echo refused" 2>&1)"
+  echo "$1, install command fetch: $(asmachine sh "$S/fetch.sh" 2>/dev/null | tail -1)"
+}
+machine_checks "mesh up"
+inpeer ip link set wgp down
+inpeer ip route add 10.8.0.0/24 via 198.18.0.1 dev u1
+machine_checks "mesh down, LAN on the same range"
+inpeer ip route del 10.8.0.0/24 via 198.18.0.1 dev u1
+inpeer ip link set wgp up
+inpeer ip -6 addr add fd00:8::2/64 dev wgp nodad 2>/dev/null
+echo "mesh back up, agent dial: $(asmachine env SB_SERVER=http://10.8.0.1:$PORT SB_PLAIN_OK=1 "$BIN" machine check 2>&1 | tail -1)"
 echo "whoami network: $(inpeer curl -s http://10.8.0.1:$PORT/api/v1/whoami | sed -n 's/.*"network":\({.*}\),"restartable.*/\1/p')"
 grep "refused a connection" "$DATA/log" | cut -c21-
 if [ "${QUICK:-}" = "" ]; then

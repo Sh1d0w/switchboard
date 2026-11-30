@@ -24,11 +24,12 @@ func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 // netFlags: how the server is reached. They're only ever set from the server's shell (the
 // setup script, the unit's flags), never through the API.
 type netFlags struct {
-	addr   string
-	public listFlag
-	kind   string
-	ifaces listFlag // -listen-iface
-	allows listFlag // -allow-cidr
+	addr     string
+	public   listFlag
+	kind     string
+	ifaces   listFlag // -listen-iface
+	allows   listFlag // -allow-cidr
+	allowTap bool     // -allow-tap
 
 	specs []listen.Spec
 	allow []netip.Prefix
@@ -41,6 +42,7 @@ func (f *netFlags) register(fs *flag.FlagSet) {
 	fs.Var(&f.public, "public-url", "an address other devices and browsers use, e.g. https://box.tailnet.ts.net; repeatable, the first is the primary one (default http://<addr>)")
 	fs.Var(&f.ifaces, "listen-iface", "also listen on this mesh (VPN) interface's own addresses, e.g. wg0 or wg0:7777 (repeatable; Linux; never a LAN, Docker or internet-facing interface)")
 	fs.Var(&f.allows, "allow-cidr", "with -listen-iface: also accept connections from this private network, e.g. 10.8.0.0/24 when the interface has a /32 address (repeatable)")
+	fs.BoolVar(&f.allowTap, "allow-tap", false, "with -listen-iface: accept a tap device (ZeroTier's are); only for a private ZeroTier network of your own devices (a VM's tap looks the same)")
 	fs.StringVar(&f.kind, "network", "", "the kind of network, as setup chose it (local, tailscale, headscale, wireguard, netbird, zerotier, nebula, …); only shown in Settings")
 }
 
@@ -56,7 +58,7 @@ func (f *netFlags) network() (*api.Network, error) {
 	if f.kind != "" && !kindRe.MatchString(f.kind) {
 		return nil, fmt.Errorf("-network %q: a word like tailscale or wireguard", f.kind)
 	}
-	n := &api.Network{Kind: f.kind, Loopback: f.addr, Strict: f.kind != "" || len(f.public) > 1 || len(f.ifaces) > 0 || len(f.allows) > 0}
+	n := &api.Network{Kind: f.kind, Loopback: f.addr, Strict: f.kind != "" || len(f.public) > 1 || len(f.ifaces) > 0 || len(f.allows) > 0 || f.allowTap}
 	lport, _ := strconv.Atoi(port)
 	f.specs, f.allow = nil, nil
 	seen := map[string]bool{}
@@ -69,6 +71,7 @@ func (f *netFlags) network() (*api.Network, error) {
 			return nil, fmt.Errorf("-listen-iface %s is given twice", sp.Iface)
 		}
 		seen[sp.Iface] = true
+		sp.AllowTap = f.allowTap
 		f.specs = append(f.specs, sp)
 	}
 	for _, s := range f.allows {
@@ -78,8 +81,8 @@ func (f *netFlags) network() (*api.Network, error) {
 		}
 		f.allow = append(f.allow, p)
 	}
-	if len(f.allow) > 0 && len(f.specs) == 0 {
-		return nil, errors.New("-allow-cidr is for -listen-iface (the sources a mesh listener accepts)")
+	if (len(f.allow) > 0 || f.allowTap) && len(f.specs) == 0 {
+		return nil, errors.New("-allow-cidr and -allow-tap are for -listen-iface")
 	}
 	for _, p := range f.public {
 		u, err := url.Parse(p)
@@ -116,7 +119,7 @@ func checkNetwork(args []string) error {
 		return err
 	}
 	for _, sp := range nf.specs {
-		ifc, err := listen.Check(sys, sp.Iface)
+		ifc, err := listen.Check(sys, sp.Iface, sp.AllowTap)
 		if errors.Is(err, listen.ErrAbsent) {
 			return fmt.Errorf("%s isn't there or has no address yet: bring the mesh up first", sp.Iface)
 		} else if err != nil {

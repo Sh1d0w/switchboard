@@ -111,6 +111,20 @@ pkg_install() { # git, curl…
 # the commit count in a version (0.1.0.r142.g1e276b0 → 142), 0 without one
 build_number() { n="$(printf '%s' "$1" | tr '.' '\n' | sed -n 's/^r\([0-9][0-9]*\)$/\1/p' | head -1)"; echo "${n:-0}"; }
 
+# the interface the route to an address goes out of, when it's a mesh one: WireGuard or
+# tun/tap, not hardware, a bridge or a bridge port, without the default route (the same check
+# as the machine installer's; the agent checks fully before every connection)
+mesh_dev() {
+  command -v ip >/dev/null 2>&1 || return 1
+  dev="$(ip route get "$1" 2>/dev/null | head -1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')"
+  d="/sys/class/net/$dev"
+  [ -n "$dev" ] && [ -d "$d" ] || return 1
+  if [ -e "$d/device" ] || [ -e "$d/bridge" ] || [ -e "$d/brport" ]; then return 1; fi
+  [ -e "$d/tun_flags" ] || grep -qx 'DEVTYPE=wireguard' "$d/uevent" 2>/dev/null || return 1
+  if ip route show table all dev "$dev" 2>/dev/null | grep -qE '^(default|0\.0\.0\.0/0|::/0) '; then return 1; fi
+  printf '%s\n' "$dev"
+}
+
 # ---- this computer ----
 step os run "Checking the system"
 valid_net || fail os "Unknown network for $MODE: $NET $NETARG (see the top of setup-host.sh)."
@@ -171,13 +185,22 @@ if uses_tailscale; then
   step tailscale ok "On the $( [ "$NET" = headscale ] && echo "Headscale network" || echo tailnet) as ${NAME:-this computer}"
 elif [ "$NET" = mesh ]; then
   step tailscale run "The mesh ($NETARG)"
+  # ZeroTier's interfaces are taps (as a VM's are), accepted only for a private network: on a
+  # public one anyone may join, and every member could use the server
+  TAP=""
+  case "$NETARG" in zt*)
+    command -v zerotier-cli >/dev/null || fail tailscale "zerotier-cli isn't installed, so $NETARG can't be checked."
+    ZT="$(as_root zerotier-cli listnetworks 2>/dev/null | awk -v d="$NETARG" '$8 == d { print $7 }')"
+    [ "$ZT" = PRIVATE ] || fail tailscale "$NETARG isn't on a private ZeroTier network (it's ${ZT:-unknown}): anyone could join a public one and use the server."
+    TAP="-allow-tap" ;;
+  esac
   # the server itself says whether it may listen there, and where
   [ -x "$HERE/switchboardd" ] || fail tailscale "switchboardd isn't next to this script."
-  CHECK="$("$HERE/switchboardd" check-network -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
+  CHECK="$("$HERE/switchboardd" check-network -listen-iface "$NETARG" ${NETCIDR:+-allow-cidr "$NETCIDR"} $TAP 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
   MESHURL="$(printf '%s\n' "$CHECK" | sed -n 's/^url=//p' | head -1)"
   SOURCES="$(printf '%s\n' "$CHECK" | sed -n 's/^sources=//p' | head -1)"
   [ -n "$MESHURL" ] || fail tailscale "$NETARG has no address yet: bring the mesh up first."
-  step tailscale ok "$NETARG ($(mesh_kind "$NETARG")), connections from $SOURCES"
+  step tailscale ok "$NETARG ($(mesh_kind "$NETARG")): open to every device in $SOURCES. These must all be your own devices."
 else
   step tailscale skip "$( [ "$NET" = local ] && echo "This computer only: reach it over an SSH tunnel" || echo "On your network already")"
 fi
@@ -208,7 +231,7 @@ if [ "$MODE" = server ]; then
         CHECK="$("$HERE/switchboardd" check-network $FLAGS 2>&1)" || fail tailscale "$(printf '%s' "$CHECK" | tail -1)"
       fi ;;
     mesh)
-      URL="$MESHURL" FLAGS="-listen-iface $NETARG ${NETCIDR:+-allow-cidr $NETCIDR }-public-url $URL -network $(mesh_kind "$NETARG")" ;;
+      URL="$MESHURL" FLAGS="-listen-iface $NETARG ${NETCIDR:+-allow-cidr $NETCIDR }${TAP:+$TAP }-public-url $URL -network $(mesh_kind "$NETARG")" ;;
     local)
       URL="http://127.0.0.1:7777" FLAGS="-network local" ;;
   esac
@@ -281,12 +304,29 @@ fi
 if [ "$MODE" = machine ]; then
   step agent run "Installing the machine agent"
   [ -n "${SERVER:-}" ] && [ -n "${TOKEN:-}" ] || fail agent "The server's address and the machine token are needed."
-  curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh" || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
+  SERVER="${SERVER%/}"
+  # https to a name, or http to this computer or a mesh IP address; nothing else reaches curl
+  # or a shell
+  case "$SERVER" in *"
+"*) fail agent "That isn't a server address." ;; esac
+  printf '%s' "$SERVER" | grep -Eq '^https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(:[0-9]{1,5})?$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\]|(10|100|172|192)\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]{1,5})?$' ||
+    fail agent "That isn't a server address this computer may use: $SERVER (https, or http to the server's mesh address)."
+  # plain http to a mesh address: only out of a mesh interface, curl bound to it
+  VIA=""
+  case "$SERVER" in
+    http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
+    *)
+      IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
+      DEV="$(mesh_dev "$IP")" || fail agent "The route to $IP doesn't go through a mesh interface: join this computer to the server's mesh first (it won't send the token over a LAN)."
+      VIA="if!$DEV" ;;
+  esac
+  if [ -n "$VIA" ]; then curl -fsSL --interface "$VIA" "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"
+  else curl -fsSL "$SERVER/machine/install.sh" -o "$TMP/sb-machine.sh"; fi || fail agent "Couldn't reach $SERVER from here (is this computer on the same network?)."
   # the token goes in the environment, never on a command line; plain http to the server's
   # mesh address only when the server said so (SB_PLAIN_OK)
   [ "${PLAIN_OK:-}" = 1 ] && export SB_PLAIN_OK=1
-  export SB_TOKEN="$TOKEN" SB_SG="$SG"
-  if [ -n "$SG" ]; then sg docker -c "sh '$TMP/sb-machine.sh' '$SERVER'" >"$TMP/sb-machine.log" 2>&1
+  export SB_TOKEN="$TOKEN" SB_SG="$SG" SB_INSTALLER="$TMP/sb-machine.sh" SB_SERVER_URL="$SERVER"
+  if [ -n "$SG" ]; then sg docker -c 'sh "$SB_INSTALLER" "$SB_SERVER_URL"' >"$TMP/sb-machine.log" 2>&1
   else sh "$TMP/sb-machine.sh" "$SERVER" >"$TMP/sb-machine.log" 2>&1; fi || { tail -3 "$TMP/sb-machine.log" | sed 's/^/  /'; fail agent "The agent's installer failed."; }
   step agent ok "Connected to $SERVER"
 fi

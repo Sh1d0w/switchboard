@@ -23,6 +23,7 @@ type Iface struct {
 	// Kind is "wireguard" or "tun" (tun/tap: Tailscale, ZeroTier, Nebula, userspace WireGuard);
 	// anything else ("") is never listened on.
 	Kind       string
+	Tap        bool // a tun/tap device in tap mode: a virtual Ethernet port (ZeroTier, a VM's tap)
 	Physical   bool // backed by hardware (a NIC or Wi-Fi)
 	Bridge     bool // a bridge (docker0, br-…, virbr0)
 	BridgePort bool // enslaved to a bridge: it reaches whatever the bridge reaches
@@ -43,10 +44,12 @@ type System struct {
 // for it.
 var ErrAbsent = errors.New("not there")
 
-// Spec is one -listen-iface flag: the interface's name and the port.
+// Spec is one -listen-iface flag: the interface's name and the port. AllowTap (-allow-tap)
+// accepts a tap device (ZeroTier's are), which is otherwise refused: a VM's tap looks the same.
 type Spec struct {
-	Iface string
-	Port  int
+	Iface    string
+	Port     int
+	AllowTap bool
 }
 
 // ParseSpec reads "wg0" or "wg0:7777" (defaultPort when none is given).
@@ -62,7 +65,7 @@ func ParseSpec(s string, defaultPort int) (Spec, error) {
 	if !validName(name) {
 		return Spec{}, fmt.Errorf("-listen-iface %q: not an interface name", s)
 	}
-	return Spec{name, port}, nil
+	return Spec{Iface: name, Port: port}, nil
 }
 
 // validName: what Linux allows in an interface name (at most 15 bytes, no '/', no spaces), and
@@ -119,9 +122,14 @@ func containerName(n string) bool {
 	return false
 }
 
-// Check finds the interface and says whether it's safe to listen on: ErrAbsent when it isn't
-// there or has no address yet, another error when it must never be listened on.
-func Check(sys System, name string) (Iface, error) {
+// Check finds the interface and says whether it's safe to listen on (or to send to the server
+// through): ErrAbsent when it isn't there or has no address yet, another error when it must
+// never be. A tap device passes only with allowTap.
+//
+// It can't tell a mesh of your own devices from a shared one (a split-tunnel company or
+// commercial VPN with a private subnet, a public ZeroTier network): every device on it can
+// reach the server, so it must be yours.
+func Check(sys System, name string, allowTap bool) (Iface, error) {
 	var ifc *Iface
 	for i := range sys.Ifaces {
 		if sys.Ifaces[i].Name == name {
@@ -138,6 +146,8 @@ func Check(sys System, name string) (Iface, error) {
 		return *ifc, fmt.Errorf("%s is a bridge or a container network: containers and the LAN could reach the server through it", name)
 	case ifc.Physical || ifc.Kind != "wireguard" && ifc.Kind != "tun":
 		return *ifc, fmt.Errorf("%s isn't a mesh (VPN) interface: Switchboard listens only on WireGuard and tun/tap devices (Tailscale, Headscale, NetBird, ZeroTier, Nebula), never on a LAN or the internet", name)
+	case ifc.Tap && !allowTap:
+		return *ifc, fmt.Errorf("%s is a tap device (a virtual Ethernet port, like a VM's): it's accepted only with -allow-tap, for a ZeroTier network that is private and yours", name)
 	}
 	for _, p := range ifc.Prefixes {
 		if a := p.Addr().Unmap(); !isLinkLocal(a) && !inMesh(netip.PrefixFrom(a, a.BitLen())) {
@@ -221,4 +231,37 @@ func CheckAllow(sys System, allow []netip.Prefix, meshIfaces []string) error {
 		}
 	}
 	return nil
+}
+
+// MeshRoute is the interface this computer sends to ip through, refused unless it passes
+// Check (taps allowed: ZeroTier): plain http to a mesh address must never leave through a LAN
+// that happens to use the same range, or go anywhere while the mesh is down. Dial through it
+// with BindToIndex(its Index).
+func MeshRoute(ip netip.Addr) (Iface, error) {
+	idx, err := routeGet(ip)
+	if err != nil {
+		return Iface{}, err
+	}
+	sys, err := ReadSystem()
+	if err != nil {
+		return Iface{}, err
+	}
+	return routeIface(sys, ip, idx)
+}
+
+func routeIface(sys System, ip netip.Addr, idx int) (Iface, error) {
+	for _, ifc := range sys.Ifaces {
+		if ifc.Index != idx {
+			continue
+		}
+		got, err := Check(sys, ifc.Name, true)
+		if errors.Is(err, ErrAbsent) {
+			err = fmt.Errorf("%s has no address", ifc.Name)
+		}
+		if err != nil {
+			return Iface{}, fmt.Errorf("the route to %s goes through %s, not a mesh this computer can trust: %w (is the mesh up?)", ip, ifc.Name, err)
+		}
+		return got, nil
+	}
+	return Iface{}, fmt.Errorf("the route to %s goes through an interface that went away", ip)
 }
