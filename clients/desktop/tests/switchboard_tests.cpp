@@ -2948,6 +2948,9 @@ private slots:
         // the pictures arrived from the server
         QTRY_VERIFY_WITH_TIMEOUT(host.count("GET", "/blobs/" + QString(64, 'c')) > 0, 3000);
         QTest::qWait(300);
+        // a picture's shape is remembered once it has loaded (its next showing reserves its room)
+        const QString shape = "((s) => s[0] > 0 ? s[1] / s[0] : 0)(Ui.imageSize(\"" + QString(64, 'c') + "\"))";
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(gallery, shape).toDouble(), 1000.0 / 1600.0, 3000);
         // a click opens the viewer on the three pictures, at the one clicked
         QSignalSpy opened(gallery, SIGNAL(openImage(QVariant,int)));
         const QPointF at = g[1]->mapToScene({g[1]->width() / 2, g[1]->height() / 2});
@@ -2972,9 +2975,15 @@ private slots:
             blobs.insert(QString(64, QChar('a' + i)), pngOf(1200, 800, colors[i], QString::number(i + 1)));
         serveBlobs(host, blobs);
         AppHarness h(host.url(), "dark", 1000, 760);
-        QVERIFY2(h.load("Rectangle { color: Ui.bg; Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
+        // (a composer with the keys, as in the app: its arrow keys mustn't keep the viewer's)
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; TextArea { objectName: \"composer\"; width: 300; height: 40; text: \"draft\"; focus: true }"
+                        " Lightbox { objectName: \"lightbox\" } }"), qPrintable(h.warnings.join("\n")));
         QObject *box = h.find("lightbox");
         QVERIFY(box);
+        auto *composer = qobject_cast<QQuickItem *>(h.find("composer"));
+        QVERIFY(composer);
+        composer->forceActiveFocus();
+        QTRY_VERIFY(composer->hasActiveFocus());
         QVariantList items;
         for (int i = 0; i < 3; i++)
             items << QVariantMap{{"sha", QString(64, QChar('a' + i))}, {"name", QString("0%1-step.png").arg(i + 1)}, {"mime", "image/png"},
@@ -2990,6 +2999,7 @@ private slots:
         QCOMPARE(shown("lightboxName"), QString("01-step.png"));
         h.shot("lightbox-first");
 
+        QVERIFY(qobject_cast<QQuickItem *>(box)->hasActiveFocus()); // the keys are the viewer's now
         QTest::keyClick(&h.view, Qt::Key_Left); // (the first: stays)
         QCOMPARE(box->property("index").toInt(), 0);
         QTest::keyClick(&h.view, Qt::Key_Right);
@@ -3031,6 +3041,8 @@ private slots:
         // the close button, and the dark background, close it
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(30, 140));
         QTRY_VERIFY(!box->property("shown").toBool());
+        QVERIFY(composer->hasActiveFocus()); // and back to the composer
+        QCOMPARE(composer->property("cursorPosition").toInt(), 0); // (whose caret the arrows never moved)
         QMetaObject::invokeMethod(box, "show", Q_ARG(QVariant, items), Q_ARG(QVariant, 1));
         QCOMPARE(box->property("index").toInt(), 1);
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, h.showing("lightboxClose")->mapToScene({20, 20}).toPoint());
