@@ -385,6 +385,14 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		}
 	}
 	out := strings.Join(parts, "\n\n---\n\n")
+	for _, m := range mails { // the user wrote: their message may answer a question still open
+		if m.Kind == "user" || m.Kind == "relay" {
+			if note := e.openQuestionNote(m.ThreadID); note != "" {
+				out += "\n\n" + note
+			}
+			break
+		}
+	}
 	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
 		out = "[Switchboard] The user's message:\n" + out
 	}

@@ -324,6 +324,7 @@ func (e *Engine) completeDone(ctx context.Context, id string, mark int64) bool {
 		return false // brought back as it was freed: it starts fresh from its branch
 	}
 	t.DoneBy, t.Disk = req.By, diskFreed
+	e.closeOpenQuestions(t.ID) // no one waits for their answer now (askclose.go)
 	if !working(t) {
 		e.setStatus(t, "done")
 	}
