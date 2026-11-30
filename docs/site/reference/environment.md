@@ -209,7 +209,9 @@ Docker-like bridge with a container namespace, a LAN neighbour and unsafe interf
 that unsafe starts are refused, who can connect (IPv4 and IPv6), the `Host` and `Origin` checks
 and the install command, and fails if any of it doesn't hold. `FULL=1` also turns the interface
 unsafe, safe again and re-creates it (about 95 s more). Needs `ip`, `wg`, `unshare`,
-`nsenter`, `curl`, `ss` and the WireGuard kernel module.
+`nsenter`, `curl`, `ss`, `python3` and the WireGuard kernel module. Keep `TMPDIR` short (the
+default `/tmp` is fine): the server's runtime folder goes under it, and unix socket paths are
+limited to about 100 characters.
 
 ```bash
 scripts/mesh-smoke.sh
@@ -282,7 +284,7 @@ curl -fsSL https://box.your-tailnet.ts.net/machine/install.sh | sh -s -- https:/
 The installer:
 
 - refuses an address with a newline or a leading `-`, then accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
-- for plain `http` to anything but loopback, runs `sbmesh`, the server's interface check in shell: `ip route get <address>` must leave through a WireGuard or tun/tap device (not hardware, a bridge or a bridge port) with no address and no route in any table (`ip -o route show table all`, IPv4 and IPv6) outside the private, CGNAT and unique-local ranges, and no nexthop-object routes on the computer; it then downloads with `curl --noproxy '*' --interface 'if!<it>'` (curl 7.24 or newer); otherwise it stops before sending the token. The same `sbmesh` line is in `setup-host.sh` and opens the server's install command,
+- for plain `http` to anything but loopback, runs `sbmesh`, the server's interface check in shell: `ip route get <address>` must leave through a WireGuard or tun/tap device (not hardware, a bridge or a bridge port; a plain name, not one of Docker's, Podman's, libvirt's or Kubernetes' interfaces) that has an address other than link-local, no address and no route in any table (`ip -o route show table all`, IPv4 and IPv6) outside the private, CGNAT and unique-local ranges; the route dump must succeed and list the device, every unicast route in it must name its device (an `ip` that hides multipath nexthops, like busybox's, refuses), and no nexthop-object routes may exist; it then downloads with `curl --noproxy '*' --interface 'if!<it>'` (curl 7.24 or newer); otherwise it stops before sending the token. The same `sbmesh` line is in `setup-host.sh` and opens the server's install command,
 - reads the token from `SB_TOKEN`, or asks for it,
 - downloads `switchboardd` into `~/.local/bin`,
 - writes `SB_SERVER` and `SB_TOKEN` (and `SB_PLAIN_OK=1` when it was used) to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),
