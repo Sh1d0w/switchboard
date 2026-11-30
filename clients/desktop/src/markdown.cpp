@@ -413,6 +413,48 @@ QString Markdown::render(const QString &markdown, int px) const {
     return doc.toHtml();
 }
 
+// A chat's id as agents write it: t + 10 hex digits, not within a longer word, a path, a
+// branch (sb/t…), a flag (--thread=t…) or a file name (t….json).
+static const QRegularExpression &chatIdPattern() {
+    static const QRegularExpression id(QStringLiteral("(?<![\\w/.=-])t[0-9a-f]{10}(?![\\w/=-]|\\.\\w)"));
+    return id;
+}
+
+// `plain` with each known chat's id replaced: escaped text and links (StyledText), or titles.
+static QString swapChatIds(const QString &plain, const QHash<QString, QString> &titles, const QString &accent, bool links) {
+    QString out;
+    qsizetype at = 0;
+    const auto text = [&](QStringView s) {
+        if (!links)
+            out += s;
+        else
+            out += s.toString().toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>"));
+    };
+    if (!titles.isEmpty())
+        for (auto it = chatIdPattern().globalMatch(plain); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            const QString title = titles.value(m.captured()).simplified();
+            if (title.isEmpty())
+                continue;
+            text(QStringView(plain).mid(at, m.capturedStart() - at));
+            if (links)
+                out += QStringLiteral("<a href=\"chat:%1\"><font color=\"%2\">%3</font></a>").arg(m.captured(), accent, title.toHtmlEscaped());
+            else
+                out += title;
+            at = m.capturedEnd();
+        }
+    text(QStringView(plain).mid(at));
+    return out;
+}
+
+QString Markdown::chatLinked(const QString &plain) const {
+    return swapChatIds(plain, m_chatTitles, QColor(m_theme->accent()).name(), true);
+}
+
+QString Markdown::chatTitled(const QString &plain) const {
+    return swapChatIds(plain, m_chatTitles, {}, false);
+}
+
 // A known chat's id in prose becomes a link to it, showing its title in the accent colour.
 // In inline code only when the code is the id alone (`t1b35c7a398`, as agents often write it;
 // not a command line or a file name around it). Not in code blocks, in links, or within a
@@ -420,7 +462,7 @@ QString Markdown::render(const QString &markdown, int px) const {
 void Markdown::linkChats(QTextDocument &doc, int px) const {
     if (m_chatTitles.isEmpty())
         return;
-    static const QRegularExpression id(QStringLiteral("(?<![\\w/.=-])t[0-9a-f]{10}(?![\\w/=-]|\\.\\w)"));
+    const QRegularExpression &id = chatIdPattern();
     QList<QPair<QTextCursor, QString>> hits;
     for (QTextCursor c = doc.find(id, 0, QTextDocument::FindCaseSensitively); !c.isNull(); c = doc.find(id, c, QTextDocument::FindCaseSensitively)) {
         const QString title = m_chatTitles.value(c.selectedText());

@@ -169,7 +169,7 @@ Item {
                         wrapMode: Text.Wrap
                         color: Ui.text
                         font.pixelSize: Ui.fontBody
-                        text: box.preview ? (theme.accent, markdown.render(area.text.trim() || qsTr("Nothing to preview"), Ui.fontBody)) : ""
+                        text: box.preview ? (theme.accent, markdown.revision, markdown.render(area.text.trim() || qsTr("Nothing to preview"), Ui.fontBody)) : ""
                         onLinkActivated: (link) => backend.openLink(link)
                         LinkCursor {}
                     }
