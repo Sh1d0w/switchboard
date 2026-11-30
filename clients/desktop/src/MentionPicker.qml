@@ -34,9 +34,14 @@ Item {
     readonly property int at: q.at
     readonly property string query: q.query || ""
     property int dismissedAt: -1 // the @ Esc closed the list for
+    // the @ typed in this editing session: only that one opens the list (not an "@word" a draft,
+    // a restored message or an undo brings back)
+    property int armedAt: -1
+    function reset() { armedAt = -1; dismissedAt = -1 }
     readonly property var rows: at >= 0 ? tracker.rows(backend.models, backend.providers, query, 50) : []
     readonly property bool hasUsable: rows.some(r => r.usable)
-    readonly property bool shown: at >= 0 && dismissedAt !== at && input.activeFocus && !locked && input.preeditText === ""
+    readonly property bool shown: at >= 0 && at === armedAt && dismissedAt !== at && input.activeFocus && !locked && input.preeditText === ""
+                                  && (rows.length > 0 || !/\s/.test(query)) // (nothing matching words with spaces: just text)
     readonly property string current: backend.thread.model_id || ""
 
     // the next row that can be chosen from i on, going step (-1 when none can)
@@ -48,8 +53,16 @@ Item {
         }
         return -1
     }
+    // the highlighted row, by model: kept when the rows change for other reasons (the models
+    // reloaded); the first one again when the query changes
+    property string selectedId: ""
+    property string rowsQuery: ""
     onShownChanged: if (shown) list.currentIndex = usableFrom(0, 1)
-    onRowsChanged: list.currentIndex = usableFrom(0, 1)
+    onRowsChanged: {
+        const keep = query === rowsQuery ? rows.findIndex(r => r.id === selectedId && r.usable) : -1
+        rowsQuery = query
+        list.currentIndex = keep >= 0 ? keep : usableFrom(0, 1)
+    }
     onQChanged: {
         // a space typed with nothing matching: it was just an at sign
         // (q's own fields: the properties made from it may not have caught up yet)
@@ -58,7 +71,10 @@ Item {
     // the @ Esc closed it for is gone: an @ typed there again opens it
     Connections {
         target: mp.input
-        function onTextChanged() { if (mp.dismissedAt >= 0 && mp.input.text.charAt(mp.dismissedAt) !== "@") mp.dismissedAt = -1 }
+        function onTextChanged() {
+            if (mp.dismissedAt >= 0 && mp.input.text.charAt(mp.dismissedAt) !== "@") mp.dismissedAt = -1
+            if (mp.input.text === "") mp.reset() // (sent, or cleared)
+        }
     }
 
     function choose(r) {
@@ -74,18 +90,15 @@ Item {
 
     // Called by the composer's key handler: true when the list took the key.
     function handleKey(e) {
+        if (e.text === "@" && !locked) armedAt = Math.min(input.selectionStart, input.selectionEnd) // (where it goes)
         if (!shown) return false
         switch (e.key) {
         case Qt.Key_Up:
-            if (hasUsable) list.currentIndex = usableFrom(list.currentIndex - 1, -1)
-            e.accepted = true
-            return true
         case Qt.Key_Down:
-            if (hasUsable) list.currentIndex = usableFrom(list.currentIndex + 1, 1)
-            e.accepted = true
-            return true
         case Qt.Key_Tab:
-            if (hasUsable) choose(rows[list.currentIndex])
+            if (!hasUsable) return false // (nothing to choose: the keys work as usual)
+            if (e.key === Qt.Key_Tab) choose(rows[list.currentIndex])
+            else list.currentIndex = usableFrom(list.currentIndex + (e.key === Qt.Key_Up ? -1 : 1), e.key === Qt.Key_Up ? -1 : 1)
             e.accepted = true
             return true
         case Qt.Key_Return:
@@ -149,6 +162,7 @@ Item {
             ListView {
                 id: list
                 objectName: "mentionList"
+                onCurrentIndexChanged: mp.selectedId = mp.rows[currentIndex] ? mp.rows[currentIndex].id : ""
                 x: 6
                 y: head.y + head.height + 4
                 width: parent.width - 12

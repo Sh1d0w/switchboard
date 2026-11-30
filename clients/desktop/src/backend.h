@@ -258,6 +258,8 @@ public:
     // a chat's own title (its role when untitled; "" when unknown), for lists within a project
     Q_INVOKABLE QString chatTitle(const QString &threadId) const;
     QHash<QString, QString> chatTitles() const; // every chat the app knows: id -> chatTitle (links in prose)
+    // whether the app knows this chat (false once it's deleted)
+    Q_INVOKABLE bool knowsThread(const QString &threadId) const { return m_threads.contains(threadId); }
     // the top-level chat a chat belongs to (itself when it has no known parent)
     Q_INVOKABLE QString rootChat(const QString &threadId) const;
     // the project's main chat: its earliest top-level orchestrator ("" when it has none yet)
@@ -327,7 +329,8 @@ signals:
     void artifactChanged();
     void artifactSaved(int version);
     void artifactSaveFailed(const QString &error, int latestVersion);
-    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments, const QVariantList &mentions);
+    // threadId: the chat it was sent to (perhaps not the open one any more)
+    void messageFailed(const QString &text, const QString &error, const QVariantList &attachments, const QVariantList &mentions, const QString &threadId);
     void buildLogChanged();
     void connectionsChanged();
     void backupChanged();

@@ -27,6 +27,15 @@ int wholeAt(const QString &text, const QString &token, int from = 0) {
     return -1;
 }
 
+// a place after an edit: -1 when the edit is in [s, e)
+int moved(const Mentions::Edit &ed, int s, int e) {
+    if (e <= ed.start)
+        return s; // before the edit: stays
+    if (s >= ed.oldEnd)
+        return s + ed.delta; // after it: moves with the text
+    return -1;
+}
+
 } // namespace
 
 Mentions::Mentions(QObject *parent) : QSyntaxHighlighter(parent) {}
@@ -87,7 +96,7 @@ void Mentions::setMentions(const QVariantList &given) {
         std::sort(next.begin(), next.end(), [](const QVariant &a, const QVariant &b) { return startOf(a) < startOf(b); });
     }
     changed(next);
-    rehighlight();
+    scheduleRehighlight();
 }
 
 void Mentions::setKnown(const QStringList &k) {
@@ -95,7 +104,7 @@ void Mentions::setKnown(const QStringList &k) {
         return;
     m_known = k;
     emit lookChanged();
-    rehighlight();
+    scheduleRehighlight();
 }
 
 void Mentions::setCheckKnown(bool on) {
@@ -103,7 +112,7 @@ void Mentions::setCheckKnown(bool on) {
         return;
     m_checkKnown = on;
     emit lookChanged();
-    rehighlight();
+    scheduleRehighlight();
 }
 
 void Mentions::setColor(QColor &slot, const QColor &c) {
@@ -111,7 +120,7 @@ void Mentions::setColor(QColor &slot, const QColor &c) {
         return;
     slot = c;
     emit lookChanged();
-    rehighlight();
+    scheduleRehighlight();
 }
 
 void Mentions::changed(const QVariantList &tokens) {
@@ -143,8 +152,9 @@ void Mentions::add(const QString &modelId, const QString &text, int start) {
 void Mentions::clear() {
     m_stash.clear();
     m_pending.clear();
+    m_dropped.clear();
     changed({});
-    rehighlight();
+    scheduleRehighlight();
 }
 
 void Mentions::contentsChange(int position, int removed, int /*added*/) {
@@ -173,7 +183,7 @@ void Mentions::contentsChange(int position, int removed, int /*added*/) {
         m_stashText.clear();
         changed(back);
         if (!back.isEmpty())
-            QTimer::singleShot(0, this, [this] { rehighlight(); });
+            scheduleRehighlight();
         return;
     }
     m_stash.clear();
@@ -183,13 +193,67 @@ void Mentions::contentsChange(int position, int removed, int /*added*/) {
         m_pending.clear();
         return;
     }
-    if (m_tokens.isEmpty())
+    if (m_tokens.isEmpty() && m_dropped.isEmpty())
         return;
-    const QVariantList next = follow(was, now, hint, m_tokens);
-    const bool dropped = next.size() < m_tokens.size();
+    const Edit ed = editOf(was, now, hint);
+    QVariantList next;
+    QVariantList dropped; // this edit's
+    for (const auto &v : m_tokens) {
+        QVariantMap t = v.toMap();
+        const QString text = t.value("text").toString();
+        const int s = moved(ed, t.value("start").toInt(), t.value("start").toInt() + int(text.size()));
+        if (s >= 0 && holds(now, text, s)) {
+            t.insert("start", s);
+            next << t;
+        } else {
+            dropped << t; // (at its place before the edit: an undo puts the text back there)
+        }
+    }
+    // Tokens dropped earlier come back when an edit makes them whole again where they were
+    // (undo, redo): the history moves with edits around it.
+    QVariantList history;
+    for (const auto &v : m_dropped) {
+        QVariantMap t = v.toMap();
+        const QString text = t.value("text").toString();
+        const int was = t.value("start").toInt();
+        const int s = moved(ed, was, was + int(text.size()));
+        if (s >= 0)
+            t.insert("start", s);
+        // (the token's own text put back where it was is an insertion at its start, which would
+        // otherwise move it along: that place first)
+        int at = t.value("start").toInt();
+        if (ed.start == was && holds(now, text, was))
+            at = was;
+        const int end = at + int(text.size());
+        const bool free = std::none_of(next.begin(), next.end(), [&](const QVariant &o) {
+            return at < startOf(o) + int(textOf(o).size()) && startOf(o) < end;
+        });
+        if (holds(now, text, at) && free) {
+            t.insert("start", at);
+            next << t;
+        } else {
+            history << t;
+        }
+    }
+    history += dropped;
+    while (history.size() > 20)
+        history.removeFirst();
+    m_dropped = history;
+    std::sort(next.begin(), next.end(), [](const QVariant &a, const QVariant &b) { return startOf(a) < startOf(b); });
+    const bool changedSet = next.size() != m_tokens.size() || !dropped.isEmpty();
     changed(next);
-    if (dropped) // (the edit's own block is coloured again anyway; a token beside it may not be)
-        QTimer::singleShot(0, this, [this] { rehighlight(); });
+    if (changedSet) // (the edit's own block is coloured again anyway; a token beside it may not be)
+        scheduleRehighlight();
+}
+
+void Mentions::scheduleRehighlight() {
+    if (m_rehighlightQueued)
+        return;
+    m_rehighlightQueued = true;
+    QTimer::singleShot(0, this, [this] {
+        m_rehighlightQueued = false;
+        rehighlight();
+    });
 }
 
 void Mentions::highlightBlock(const QString &text) {
@@ -256,8 +320,9 @@ QVariantMap Mentions::queryAt(const QString &text, int cursor) {
     return {{"at", at}, {"query", query}};
 }
 
-QString Mentions::tokenFor(const QString &label, const QString &account, bool collides) {
-    return QLatin1Char('@') + label + (collides && !account.isEmpty() ? QStringLiteral(" · ") + account : QString());
+QString Mentions::tokenFor(const QString &label, const QString &account, bool collides, const QString &name) {
+    return QLatin1Char('@') + label + (name.isEmpty() ? QString() : QStringLiteral(" (") + name + QLatin1Char(')'))
+         + (collides && !account.isEmpty() ? QStringLiteral(" · ") + account : QString());
 }
 
 QString Mentions::labelOf(const QVariantMap &model) {
@@ -306,7 +371,7 @@ QVariantList Mentions::locate(const QString &text, const QVariantList &mentions)
     return out;
 }
 
-QVariantList Mentions::follow(const QString &oldText, const QString &newText, int hint, const QVariantList &tokens) {
+Mentions::Edit Mentions::editOf(const QString &oldText, const QString &newText, int hint) {
     const int oldLen = int(oldText.size()), newLen = int(newText.size());
     int prefix = 0;
     const int most = std::min(oldLen, newLen);
@@ -319,23 +384,19 @@ QVariantList Mentions::follow(const QString &oldText, const QString &newText, in
     const int room = std::min(oldLen, newLen) - start;
     while (suffix < room && oldText.at(oldLen - 1 - suffix) == newText.at(newLen - 1 - suffix))
         ++suffix;
-    const int oldEnd = oldLen - suffix, delta = newLen - oldLen;
+    return {start, oldLen - suffix, newLen - oldLen};
+}
+
+QVariantList Mentions::follow(const QString &oldText, const QString &newText, int hint, const QVariantList &tokens) {
     const bool same = oldText == newText;
+    const Edit ed = editOf(oldText, newText, hint);
     QVariantList out;
     for (const auto &v : tokens) {
         QVariantMap t = v.toMap();
         const QString text = t.value("text").toString();
         int s = t.value("start").toInt();
-        const int e = s + int(text.size());
-        if (!same) {
-            if (e <= start) {
-                // before the edit: stays
-            } else if (s >= oldEnd) {
-                s += delta; // after it: moves with the text
-            } else {
-                continue; // the edit is in it
-            }
-        }
+        if (!same && (s = moved(ed, s, s + int(text.size()))) < 0)
+            continue; // the edit is in it
         if (!holds(newText, text, s))
             continue;
         t.insert("start", s);
@@ -389,10 +450,14 @@ QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &p
     QStringList words = query.toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     words.removeAll(QStringLiteral("·"));
     // which accounts have a model of each label: a label on two of them gets the account in its token
+    // and how many models of one account share a label: those get their name in it too
     QHash<QString, QSet<QString>> accountsOf;
+    QHash<QString, int> inAccount; // provider id + "\n" + label -> models
     for (const auto &v : models) {
         const QVariantMap m = v.toMap();
-        accountsOf[labelOf(m).toLower()].insert(m.value("provider_id").toString());
+        const QString label = labelOf(m).toLower(), pid = m.value("provider_id").toString();
+        accountsOf[label].insert(pid);
+        ++inAccount[pid + QLatin1Char('\n') + label];
     }
     QVariantList out;
     for (const auto &pv : providers) {
@@ -414,7 +479,9 @@ QVariantList Mentions::rowsFor(const QVariantList &models, const QVariantList &p
             else if (tools.isValid() && !tools.isNull() && !tools.toBool())
                 reason = tr("can't use tools");
             out << QVariantMap{{"id", m.value("id")}, {"provider_id", pid}, {"provider", account}, {"kind", p.value("kind")},
-                               {"label", label}, {"name", name}, {"token", tokenFor(label, account, accountsOf.value(label.toLower()).size() > 1)},
+                               {"label", label}, {"name", name},
+                               {"token", tokenFor(label, account, accountsOf.value(label.toLower()).size() > 1,
+                                                  inAccount.value(pid + QLatin1Char('\n') + label.toLower()) > 1 ? name : QString())},
                                {"usable", reason.isEmpty()}, {"reason", reason}};
             if (out.size() >= cap)
                 return out;

@@ -64,15 +64,22 @@ public:
     void setGoneUnderline(const QColor &c) { setColor(m_goneUnderline, c); }
 
     // ---- pure helpers ----
+    // An edit that made one text another: old[start, oldEnd) became new[start, oldEnd + delta).
+    struct Edit {
+        int start, oldEnd, delta;
+    };
+    static Edit editOf(const QString &oldText, const QString &newText, int hint);
     // The @ the cursor is typing a mention after: {at, query} (at -1: none). An @ opens one at
     // the start of the text, after a space or one of ( [ " ' — not after a letter or digit
     // (an address), not inside a `code span` on its line or a ``` fence, and not more than
     // 40 characters back; the query (from after the @ to the cursor) may hold spaces, not a
     // line break.
     static QVariantMap queryAt(const QString &text, int cursor);
-    // The token for a model: "@" + its label, plus " · " + its account when another account
-    // has a model of the same label.
-    static QString tokenFor(const QString &label, const QString &account, bool collides);
+    // The token for a model: "@" + its label; then " (" + its name + ")" when another model
+    // of the same account has that label (name: its id within the account, always unique
+    // there); then " · " + its account when another account has a model of that label.
+    // Labels compare case-insensitively.
+    static QString tokenFor(const QString &label, const QString &account, bool collides, const QString &name = QString());
     // A model's label as tokens show it: the vendor's name (without OpenRouter's
     // "Vendor: " prefix), else its name.
     static QString labelOf(const QVariantMap &model);
@@ -121,6 +128,7 @@ protected:
 private:
     void contentsChange(int position, int removed, int added);
     void setColor(QColor &slot, const QColor &c);
+    void scheduleRehighlight(); // (once per pass of the event loop, however many changes)
     void changed(const QVariantList &tokens);
     bool isGone(const QString &modelId) const;
 
@@ -130,6 +138,8 @@ private:
     QVariantList m_tokens;
     QVariantList m_stash;   // the tokens of a text being replaced whole
     QVariantList m_pending; // mentions given that aren't in the text (yet)
+    QVariantList m_dropped; // tokens an edit broke, where they were (undo brings them back)
+    bool m_rehighlightQueued = false;
     QString m_stashText;
     QStringList m_known;
     bool m_checkKnown = false;
