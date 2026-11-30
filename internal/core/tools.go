@@ -134,6 +134,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !automationToolsFor(t) { // the coordinator and the user's own chats only
 				continue
 			}
+		case "project_bootstrap_save": // someone must be there to approve it
+			if !e.bootstrapSaveFor(t) {
+				continue
+			}
 		case "web_search": // off, or a project without network: no tool
 			if !e.webSearchAllowed(t) {
 				continue
@@ -398,6 +402,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "automation_list", "automation_save", "automation_pause", "automation_delete":
 		return e.automationTool(t, name, a)
+	case "project_bootstrap", "project_bootstrap_save":
+		return e.bootstrapTool(t, name, a)
 	case "skill":
 		return e.skillTool(t, s("name"))
 	case "skill_save":
@@ -835,6 +841,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool
 	}
 	if a["action"] == "automation_save" { // an agent's automation, saved only as the user approved it
 		e.resolveAutomationApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "bootstrap_save" { // an agent's bootstrap script, saved and built as the user approved it
+		e.resolveBootstrapApproval(it, approved, a)
 		return nil
 	}
 	if a["action"] == "mcp_call" { // a connected tool's call, run exactly as asked (mcp.go)

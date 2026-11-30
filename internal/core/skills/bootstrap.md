@@ -1,24 +1,29 @@
 ---
 name: bootstrap
-description: Analyse the project's repositories and write the bootstrap script (Project settings → Bootstrap script) that installs the tools they need
+description: Analyse the project's repositories, write the bootstrap script that installs the tools they need, and propose it for Project settings → Bootstrap script
 arguments: optional notes, e.g. "only the api repo" or "tests need Postgres 16"
 ---
 
 # Write the project's bootstrap script
 
-The goal: one bash script the user pastes into **Project settings → Bootstrap script**.
-Switchboard runs it once to build this project's image, and every chat of the project then
-starts from that image. You never apply it yourself; the user reviews and pastes it. Notes the
-user added after `/bootstrap` come first.
+The goal: one bash script for **Project settings → Bootstrap script**. Switchboard runs it
+once to build this project's image, and every chat of the project then starts from that image.
+You propose it with `switchboard_project_bootstrap_save`; the user sees it as a diff against
+the current script and approves it; the image is then built from it, and it's saved once that
+build succeeds (a script that fails to build is never saved). Read the
+current script, its build state and the end of its last build log first with
+`switchboard_project_bootstrap` (when the user asks you to fix a failing build, start from that
+log). Notes the user added after `/bootstrap` come first.
 
 ## 0. Who does the work
 
 If you are the project's orchestrator (its lead), or `/work` has no repositories: don't
 analyse anything yourself. Start one agent with `switchboard_spawn_agent` (role `bootstrap`)
 with this task: "Load the `bootstrap` skill with `switchboard_skill` and follow it: write this
-project's bootstrap script. Report the whole script, unshortened, with your notes." Add the
-user's notes. When it reports, give the user its script and notes exactly as reported (never
-shorten or retype the script), then stop.
+project's bootstrap script, propose it with `switchboard_project_bootstrap_save`, and report
+what it installs and what you verified." Add the user's notes. When it reports, tell the user
+in a few lines what it proposed and that its approval card is waiting (in that agent's chat and
+in Needs you), then stop.
 
 Otherwise do it yourself, starting with a todo list: investigate, write, verify, deliver.
 
@@ -201,20 +206,20 @@ what you can, and say exactly what you checked:
 
 4. Read the script once more as root would run it: absolute paths, nothing that depends on your
    HOME or the repositories, no step that fails on a second run.
-5. After the user rebuilds the image, a new chat can confirm each tool's version as the agent
-   user (`go version`…). Offer that.
+5. Once the image is rebuilt, a new chat can confirm each tool's version as the agent user
+   (`go version`…). Offer that.
 
 ## 6. Deliver
 
-Your reply:
-
-1. The **whole script in one fenced `bash` code block**, nothing elided and no placeholders,
-   ready to paste into Project settings → Bootstrap script (it replaces the current script).
-2. A short list: what it installs, which version, and why (the file that asks for it).
-3. What the user should add: build secrets (name and purpose), environment variables for
-   chats, private registries, services the tests need and how to start them.
-4. What you verified and what you couldn't, honestly ("package names checked, not installed").
-
-Also save the script as an artifact (`switchboard_artifact_create`, kind `code`, title
-"Bootstrap script") and mention it. An agent reports all of this, script in full, with
-`switchboard_report`.
+1. Propose the **whole script** with `switchboard_project_bootstrap_save` (`script`: nothing
+   elided and no placeholders, it replaces the current script; `reason`: one line; `notes`:
+   what the user must add in Project settings themselves: build secrets with their names and
+   purpose, environment variables for chats, private registries, services the tests need and
+   how to start them). The user approves it from a card that shows the diff.
+2. Your reply (an agent: your `switchboard_report`): a short list of what it installs, which
+   version, and why (the file that asks for it); the same notes; and what you verified and
+   what you couldn't, honestly ("package names checked, not installed"). Don't repeat the
+   whole script: the card shows it.
+3. When the image build fails, you get a message with the end of its log: the script was not
+   saved, so fix it and propose it again. If it was declined, ask what to change. Once it's
+   saved (a note says the image is ready), offer the version check of step 5.

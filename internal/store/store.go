@@ -601,6 +601,51 @@ func (s *Store) UpdateProject(p *Project) error {
 	return err
 }
 
+// SetProjectBuild records a project's image build (image, its hash, status, log) without
+// touching the rest of the row: a build can take minutes, and the project may change meanwhile.
+func (s *Store) SetProjectBuild(p *Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE projects SET image=?,image_hash=?,build_status=?,build_log=? WHERE id=?`, p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.ID)
+	return err
+}
+
+// SetProjectBootstrap sets the bootstrap script, and the image built for it, only while ok
+// accepts the current script (ErrConflict otherwise).
+func (s *Store) SetProjectBootstrap(id, script, image, imageHash string, ok func(cur string) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cur string
+	if err := s.db.QueryRow(`SELECT bootstrap FROM projects WHERE id=?`, id).Scan(&cur); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if !ok(cur) {
+		return ErrConflict
+	}
+	_, err := s.db.Exec(`UPDATE projects SET bootstrap=?,image=?,image_hash=?,build_status='ready' WHERE id=?`, script, image, imageHash, id)
+	return err
+}
+
+// PendingInboxItems are a chat's unanswered inbox items whose body has action.
+func (s *Store) PendingInboxItems(threadID, action string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM inbox WHERE thread_id=? AND answered=0 AND json_valid(body) AND json_extract(body,'$.action')=?`, threadID, action)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 func nonNilRepos(r []Repo) []Repo {
 	if r == nil {
 		return []Repo{}

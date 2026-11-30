@@ -885,6 +885,17 @@ func render(e event, live bool) {
 			}
 			break
 		}
+		if s("action") == "bootstrap_save" { // an agent's bootstrap script: the diff against the current one
+			verb := map[string]string{"create": "set", "edit": "change", "clear": "remove"}[s("op")]
+			fmt.Printf("%s   %s? wants to %s the bootstrap script (%s) — read it, then sbctl approve %s (or deny)%s\n", who, amber, verb, visible(s("reason")), s("id"), reset)
+			if names, _ := p["build_secrets"].([]any); len(names) > 0 {
+				fmt.Printf("%s     %sit runs as root and can read the build secrets: %v%s\n", who, dim, names, reset)
+			}
+			for _, l := range strings.Split(strings.TrimRight(visible(s("diff")), "\n"), "\n") {
+				fmt.Printf("%s     %s│ %s%s\n", who, dim, l, reset)
+			}
+			break
+		}
 		if s("action") == "mcp_call" { // a connected tool's call: its exact arguments, one line
 			args, _ := json.Marshal(p["args"])
 			line := visible(string(args))
