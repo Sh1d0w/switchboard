@@ -52,6 +52,7 @@ Item {
             font.pixelSize: Ui.fontBody + 1
             text: (theme.accent, markdown.render(rr.text, Ui.fontBody + 1))
             onLinkActivated: (link) => backend.openLink(link)
+            LinkCursor {}
         }
     }
 }

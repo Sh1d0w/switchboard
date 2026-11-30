@@ -83,8 +83,7 @@ Item {
                         selectByMouse: true
                         selectionColor: Ui.selection
                         onLinkActivated: (link) => backend.openLink(link)
-                        // a link (a web page, an artifact, a chat named by its id) looks clickable
-                        HoverHandler { cursorShape: parent.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor }
+                        LinkCursor {}
                     }
                 }
                 Component {
