@@ -63,13 +63,14 @@ WebEngineView {
     onSourceChanged: Qt.callLater(reload)
     onKindChanged: Qt.callLater(reload)
     function pushTheme() {
-        if (!themedPage)
+        // While loading, the new document may not exist yet and the push would be lost: it
+        // waits for LoadSucceeded. And a push counts only once the page took it (the script
+        // answers true when it found the page's theme), so one that missed is tried again.
+        if (!themedPage || loading)
             return
         const js = preview.themeScript(theme)
-        if (js !== pushedTheme) {
-            pushedTheme = js
-            runJavaScript(js)
-        }
+        if (js !== pushedTheme)
+            runJavaScript(js, function(took) { if (took === true && preview.themeScript(theme) === js) view.pushedTheme = js })
     }
     Connections {
         target: theme

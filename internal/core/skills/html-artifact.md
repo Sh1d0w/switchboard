@@ -18,7 +18,6 @@ Allowed:
 - Inline `<style>` and inline `<script>` (your own code, in the page).
 - Images, fonts and audio as `data:` URIs (base64), inline `<svg>`, and `<canvas>` (2D).
 - `requestAnimationFrame`, timers, pointer, touch and keyboard events, CSS animations.
-- `sessionStorage` and IndexedDB, in memory only: gone when the page reloads.
 
 Blocked (the call fails or is ignored; don't use it, and never let it stop the page):
 - **Anything over the network**: no `<script src>`, CDN libraries, web fonts, `<img src="https:…">`,
@@ -26,8 +25,9 @@ Blocked (the call fails or is ignored; don't use it, and never let it stop the p
 - **`eval`, `new Function`, string timers (`setTimeout("…")`)**: blocked by the policy on both
   apps. Libraries that compile templates at run time won't work.
 - **WebGL** (`getContext("webgl")` returns null): use the 2D canvas.
-- **`localStorage`** is null: code that touches it unguarded throws and stops the whole script.
-  Don't use it; if you must, wrap it: `try { … } catch (e) {}`.
+- **Storage**: `localStorage`, `sessionStorage` and IndexedDB are missing or blocked on at least
+  one app (code that touches them unguarded throws and stops the whole script). Don't use
+  them: keep state in variables. If you must, wrap every call: `try { … } catch (e) {}`.
 - `alert`, `confirm`, `prompt` are cancelled; forms never submit (`form-action 'none'`): handle
   `submit` with `preventDefault()` and show the result in the page.
 - Links don't navigate: the app only offers an http(s) link to the user, who decides.
@@ -40,7 +40,7 @@ Size: an artifact is at most 2 MB, and every update rewrites all of it (tokens).
 ## 2. Follow the app's theme (opt in)
 
 A page that doesn't opt in is shown on a white background with its own look, as written.
-Add this tag to the page's `<head>` to opt in:
+Add this tag to the page's `<head>` to opt in (the name is what counts; write `content="app"`):
 
 ```html
 <meta name="switchboard-theme" content="app">
@@ -139,7 +139,7 @@ frame rate, and draw with the theme palette (`readTheme` above).
 
 ## 5. Before you save it
 
-- Search your page for `http`, `src=`, `import`, `localStorage`, `eval`, `new Function`, `webgl`:
+- Search your page for `http`, `src=`, `import`, `localStorage`, `sessionStorage`, `indexedDB`, `eval`, `new Function`, `webgl`:
   each must be gone or harmless.
 - Check it works without the theme (fallbacks) and with it, light and dark.
 - Give it a clear title. Tell the user in one line what it does and how to use it (click to
