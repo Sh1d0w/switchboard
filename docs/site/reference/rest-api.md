@@ -583,20 +583,28 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/api/v1/export/preview` | What an export with these filters holds, and what there is to filter by |
-| `GET` | `/api/v1/export` | The chats as a zip of Markdown transcripts, streamed |
+| `GET` | `/api/v1/export` | The chats as a zip of JSON Lines files (one per chat), streamed |
 
 Both take `?from=` and `?to=` (unix milliseconds, both required; `400` when `from` is after `to`), and the repeatable `?project=` (project ids) and `?model=` (model ids). With none of a kind, all count. A chat is in the export when it was made before `to` and was last active (its newest event, or its own last change) after `from`. A model matches when it's the chat's model now or the chat made a request with it.
 
-The preview answers `{chats, events, projects: [{id, chats}], models: [{id, chats}]}`. `chats` and `events` count what the export holds (`events`: the ones its transcripts show). `projects` and `models` list everything active in the range, whatever the filters, so a client can offer them as choices.
+The preview answers `{chats, events, requests, projects: [{id, chats}], models: [{id, chats}]}`. `chats`, `events` and `requests` (metered model requests) count what the export holds. `projects` and `models` list everything active in the range, whatever the filters, so a client can offer them as choices.
 
 The export answers `application/zip` (`Content-Disposition: attachment; filename="switchboard-export-<from>-<to>.zip"`):
 
 ```
-manifest.json                                         # format, server build, filter, chats (id, project, title, models, created, last_active, events, path)
-chats/<project>/<yyyy-mm-dd>-<title>-<chat-id>/transcript.md
+manifest.json                                         # format (2), server build, filter, chats (id, project, title, models, created, last_active, events, requests, path)
+chats/<project>/<yyyy-mm-dd>-<title>-<chat-id>/events.jsonl
 ```
 
-A transcript has the user's messages, the assistant's text, reasoning and tool calls (input and output, in `<details>` blocks), agent messages, errors and warnings, model changes, compactions, and when each turn started and finished. Times are UTC. The events are written as stored: secret values were masked when they were recorded, and nothing else is removed. Chat titles (in headings, the manifest and paths) are masked with the project's current secrets. If the export fails after the answer has begun, the connection is cut, so a client never takes a short zip for a whole one. Tool input and output are as clipped as the chat shows them.
+`events.jsonl` is [JSON Lines](https://jsonlines.org/): one JSON object per line, whose `record` says what it is.
+
+| `record` | Fields |
+| --- | --- |
+| `chat` | The first line: `id`, `project_id`, `project`, `parent_id`, `kind`, `role`, `title`, `model_id`, `models` (every model it used), `effort`, `status`, `archived`, `created`, `last_active`, `events`, `requests` |
+| `event` | One stored event, as [`GET /threads/{id}/events`](#events-and-the-stream) gives it: `id`, `ts`, `type`, `payload`. Every type the chat has, in id order: messages, assistant text, `reasoning`, `tool_call` (input, output, status), `agent_message`, `handoff` (model changes), `context_compacted` (with its summary), `run_started` / `run_finished` (stop reason, usage), `error`, `warning`, `rate_limited`, `egress_blocked`, `advice`, todos, status changes and the rest. A payload that isn't valid JSON is given as a string in `payload_raw` instead |
+| `usage` | One model request as the gateway metered it: `id`, `ts`, `model_id`, `input`, `output`, `cached`, `cache_write`, `cost` (as in [usage](#usage)) |
+
+Lines are in time order: the `usage` lines are merged into the events by `ts`, after the events of the same millisecond. Times are unix milliseconds. Only stored events are there (streaming deltas the server never stores aren't). The events are written as stored: secret values were masked when they were recorded, and nothing else is removed. Chat titles (in the `chat` line, the manifest and paths) are masked with the project's current secrets. If the export fails after the answer has begun, the connection is cut, so a client never takes a short zip for a whole one. Tool input and output are as clipped as the chat shows them.
 
 <!-- source: internal/api/export.go, internal/core/export.go, internal/store/export.go -->
 
