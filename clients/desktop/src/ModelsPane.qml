@@ -88,6 +88,20 @@ ColumnLayout {
     }
     onRenamingChanged: if (renaming && !backend.providers.some(p => p.id === renaming)) closeRename()
 
+    // ---- which providers show their models: none when the page opens, so a long list stays
+    // short; kept here (not in the cards, rebuilt on every reload) so a test or refresh keeps
+    // the provider open. A provider with a model's prices open shows them anyway. ----
+    property var expanded: ({})
+    function isOpen(id) { return !!expanded[id] || (!!priceModel && priceModel.provider_id === id) }
+    function setOpen(id, open) {
+        const e = Object.assign({}, expanded)
+        if (open) e[id] = true
+        else delete e[id]
+        expanded = e
+        if (!open && priceModel && priceModel.provider_id === id) priceFor = ""
+    }
+    onActiveChanged: if (active) expanded = ({})
+
     function ctxText(n) { return n >= 1e6 ? (n / 1e6).toLocaleString(Qt.locale(), 'f', 1) + "M" : Math.round(n / 1000) + "k" }
 
     property var memSearch: ({})
@@ -137,9 +151,49 @@ ColumnLayout {
                     title: card.modelData.name
                     subtitle: card.modelData.kind === "openai-compatible" ? card.modelData.base_url : qsTr("%1 API").arg(card.info.name)
                     mono: card.modelData.kind === "openai-compatible"
-                    leadingWidth: 34
-                    leading: IconTile { icon: card.info.icon }
+                    leadingWidth: 56
+                    leading: Item { // the chevron and the tile: either shows or hides the models
+                        id: disclose
+                        objectName: "providerDisclose"
+                        width: 56; height: 34
+                        readonly property bool open: pane.isOpen(card.modelData.id)
+                        activeFocusOnTab: true
+                        Accessible.role: Accessible.Button
+                        Accessible.name: open ? qsTr("Hide models") : qsTr("Show models")
+                        Keys.onSpacePressed: pane.setOpen(card.modelData.id, !open)
+                        Keys.onReturnPressed: pane.setOpen(card.modelData.id, !open)
+                        Rectangle { // (its focus ring)
+                            anchors.fill: parent; anchors.margins: -2
+                            radius: Ui.smallRadius + 2
+                            color: "transparent"; border.width: 2; border.color: Ui.accent
+                            visible: disclose.activeFocus
+                        }
+                        Rectangle {
+                            width: 20; height: 34
+                            radius: Ui.smallRadius
+                            color: discloseHover.hovered ? Ui.selection : "transparent"
+                            Behavior on color { ColorAnimation { duration: Ui.fast } }
+                            Icon {
+                                anchors.centerIn: parent
+                                name: "chevron-right"; size: 16
+                                color: discloseHover.hovered ? Ui.strong : Ui.muted
+                                rotation: disclose.open ? 90 : 0
+                                Behavior on rotation { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                            }
+                        }
+                        IconTile { x: 22; icon: card.info.icon }
+                        HoverHandler { id: discloseHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: pane.setOpen(card.modelData.id, !disclose.open) }
+                        ToolTip.visible: discloseHover.hovered
+                        ToolTip.text: Accessible.name
+                        ToolTip.delay: 500
+                    }
                     badges: [
+                        Chip { // how many models, seen while they're hidden
+                            objectName: "providerModelCount"
+                            text: card.models.length === 1 ? qsTr("1 model") : qsTr("%1 models").arg(card.models.length)
+                            tint: Ui.muted
+                        },
                         Chip {
                             icon: card.modelData.has_key ? "key-round" : ""
                             text: card.modelData.has_key ? qsTr("key set") : qsTr("no key")
@@ -154,7 +208,7 @@ ColumnLayout {
                             icon: "list-checks"
                             quiet: true
                             implicitHeight: 28
-                            onClicked: orModels.show(card.modelData.id)
+                            onClicked: { pane.setOpen(card.modelData.id, true); orModels.show(card.modelData.id) }
                         },
                         IconButton { objectName: "renameProvider"; icon: "pencil"; tip: qsTr("Rename"); active: provRow.editing; onClicked: provRow.editing ? pane.closeRename() : pane.startRename(card.modelData) },
                         IconButton { icon: "refresh-cw"; tip: qsTr("Refresh models"); onClicked: backend.request("POST", "/providers/" + card.modelData.id + "/refresh", null, () => backend.refresh()) },
@@ -165,7 +219,7 @@ ColumnLayout {
                     ColumnLayout {
                         visible: provRow.editing
                         Layout.fillWidth: true
-                        Layout.leftMargin: 48 // (under the name)
+                        Layout.leftMargin: 70 // (under the name)
                         spacing: 4
                         RowLayout {
                             Layout.fillWidth: true
@@ -217,7 +271,7 @@ ColumnLayout {
                         visible: card.modelData.kind === "openrouter"
                         readonly property var tier: pane.tiers.find(t => t.key === (card.modelData.service_tier || "")) || pane.tiers[0]
                         Layout.fillWidth: true
-                        Layout.leftMargin: 48 // (under the name)
+                        Layout.leftMargin: 70 // (under the name)
                         spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -247,8 +301,8 @@ ColumnLayout {
                     }
                 }
 
-                Repeater { // its models
-                    model: card.models
+                Repeater { // its models, while the provider is open
+                    model: pane.isOpen(card.modelData.id) ? card.models : []
                     delegate: SettingsListRow {
                         id: mrow
                         required property var modelData
@@ -259,11 +313,12 @@ ColumnLayout {
                         title: card.modelData.kind === "openrouter" && modelData.caps.label ? modelData.caps.label.split(": ").pop() : modelData.name
                         subtitle: title !== modelData.name ? modelData.name : ""
                         mono: true
-                        leadingWidth: 34
+                        leadingWidth: 56
                         leading: Item {
-                            width: 34; height: 16
-                            Rectangle { // tested: a light like the provider's
-                                anchors.centerIn: parent
+                            width: 56; height: 16
+                            Rectangle { // tested: a light like the provider's (under its tile)
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: 22 + 17 - width / 2
                                 width: 6; height: 6; radius: 3
                                 color: mrow.modelData.tested ? Ui.ok : Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
                             }
@@ -308,6 +363,7 @@ ColumnLayout {
 
                         Loader { // its prices and context size, open in place (made only when opened)
                             active: pane.priceFor === mrow.modelData.id
+                            visible: active // (a closed one would still pad the row)
                             Layout.fillWidth: true
                             sourceComponent: Component {
                         Rectangle {
@@ -367,9 +423,9 @@ ColumnLayout {
                     }
                 }
                 Text { // a provider with no models yet
-                    visible: card.models.length === 0
+                    visible: card.models.length === 0 && pane.isOpen(card.modelData.id)
                     Layout.fillWidth: true
-                    Layout.leftMargin: 64
+                    Layout.leftMargin: 86
                     Layout.bottomMargin: 14
                     textFormat: Text.PlainText
                     text: card.modelData.kind === "openrouter" ? qsTr("No models chosen yet.") : qsTr("No models found yet: refresh once the server is up.")
@@ -562,7 +618,11 @@ ColumnLayout {
                                                                 api_key: (compat ? pkeyOpt.text : pkey.text).trim() }, (e, r) => {
                             pane.busy = false
                             pane.err = e || (r && r.warning) || ""
-                            if (!e) { pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""; backend.refresh() }
+                            if (!e) {
+                                pname.text = ""; purl.text = ""; pkey.text = ""; pkeyOpt.text = ""
+                                if (r && r.provider && r.provider.id) pane.setOpen(r.provider.id, true) // (shows what it found)
+                                backend.refresh()
+                            }
                         })
                     }
                 }
@@ -571,7 +631,7 @@ ColumnLayout {
                 objectName: "openRouterConnect"
                 visible: pane.kind === "openrouter"
                 Layout.fillWidth: true
-                onChooseModels: (id) => orModels.show(id)
+                onChooseModels: (id) => { pane.setOpen(id, true); orModels.show(id) }
             }
         }
     }
