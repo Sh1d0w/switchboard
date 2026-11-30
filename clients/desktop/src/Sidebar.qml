@@ -248,7 +248,9 @@ Rectangle {
                     Layout.fillWidth: true
                     text: r.title
                     textFormat: Text.PlainText
-                    color: current ? Ui.strong : Ui.text
+                    // every project's name at full strength: the open one stands out by its
+                    // row, its monogram and its weight, not by dimming the others
+                    color: Ui.strong
                     font.pixelSize: Ui.fontBody
                     font.weight: current || r.unread ? Font.DemiBold : Font.Normal
                     elide: Text.ElideRight

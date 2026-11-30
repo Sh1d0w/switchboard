@@ -2427,6 +2427,34 @@ private slots:
         h.shot("sidebar-queued");
     }
 
+    // Several projects in the sidebar (pictures with SB_SHOTS): the open one, one with an unread
+    // main chat, an idle one and a stopped one; every project's name reads at full strength.
+    void sidebarProjectNames() {
+        AppHarness h("http://127.0.0.1:1", "dark", 300, 420);
+        Backend &b = h.backend;
+        auto chat = [&](const char *id, const char *pid, const char *parent, const char *title, const char *status, int pending, bool unread, qint64 created) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", parent[0] ? "sub" : "orchestrator"},
+                                               {"role", "implementer"}, {"title", title}, {"status", status}, {"pending", pending}, {"unread", unread},
+                                               {"created", created}, {"branch", ""}});
+        };
+        chat("mq", "pq", "", "QualiBooth", "idle", 0, true, 1);
+        chat("ms", "ps", "", "Switchboard", "running", 0, false, 2);
+        chat("hs", "ps", "ms", "Fix server-update banner", "idle", 1, false, 3);
+        chat("mp", "pp", "", "Personal", "stopped", 0, false, 4);
+        chat("mh", "ph", "", "Horeca", "idle", 0, false, 5);
+        b.m_projects = {QVariantMap{{"id", "pq"}, {"name", "QualiBooth"}}, QVariantMap{{"id", "ps"}, {"name", "Switchboard"}},
+                        QVariantMap{{"id", "pp"}, {"name", "Personal"}}, QVariantMap{{"id", "ph"}, {"name", "Horeca"}}};
+        b.m_projectId = "ps";
+        b.m_threadId = "hs";
+        for (const char *p : {"pq", "pp", "ph"})
+            b.m_collapsed.insert(p);
+        b.m_collapsed.remove("ps");
+        b.rebuildTree();
+        QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        QTRY_VERIFY(h.texts().contains("Horeca"));
+        h.shot("sidebar-project-names");
+    }
+
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
     // helper and another top-level chat; the pane tells the main chat from the others.
     void sidebarAndChatPaneLoad() {
