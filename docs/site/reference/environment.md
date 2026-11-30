@@ -282,7 +282,7 @@ curl -fsSL https://box.your-tailnet.ts.net/machine/install.sh | sh -s -- https:/
 The installer:
 
 - refuses an address with a newline or a leading `-`, then accepts the server only over `https`, or `http` to loopback or a Tailscale/Headscale address, or, with `SB_PLAIN_OK=1`, `http` to a private or unique-local IP address (a mesh listener), so the token doesn't travel in the clear,
-- for plain `http` to anything but loopback, checks that `ip route get <address>` leaves through a mesh interface (WireGuard or tun/tap, not hardware or a bridge, no default route) and downloads with `curl --interface "if!<it>"`; otherwise it stops before sending the token,
+- for plain `http` to anything but loopback, runs `sbmesh`, the server's interface check in shell: `ip route get <address>` must leave through a WireGuard or tun/tap device (not hardware, a bridge or a bridge port) with no address and no route in any table (`ip -o route show table all`, IPv4 and IPv6) outside the private, CGNAT and unique-local ranges, and no nexthop-object routes on the computer; it then downloads with `curl --noproxy '*' --interface 'if!<it>'` (curl 7.24 or newer); otherwise it stops before sending the token. The same `sbmesh` line is in `setup-host.sh` and opens the server's install command,
 - reads the token from `SB_TOKEN`, or asks for it,
 - downloads `switchboardd` into `~/.local/bin`,
 - writes `SB_SERVER` and `SB_TOKEN` (and `SB_PLAIN_OK=1` when it was used) to `$XDG_CONFIG_HOME/switchboard-machine/env` (mode `0600`),
