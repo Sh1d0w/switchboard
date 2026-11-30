@@ -371,6 +371,16 @@ func (e *Engine) resolveForChat(parent *store.Thread, query string) (string, err
 	return m.ID, nil
 }
 
+// CanSpawn: the chat can start agents (its prompt lists the models it can give them).
+func (e *Engine) CanSpawn(t *store.Thread) bool {
+	for _, d := range e.toolsFor(t) {
+		if d.Name == "spawn_agent" {
+			return true
+		}
+	}
+	return false
+}
+
 // modelLabel is a model's short label ("Opus 5.5"), or its id when it's gone.
 func (e *Engine) modelLabel(id string) string {
 	m, err := e.st.Model(id)

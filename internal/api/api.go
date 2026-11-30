@@ -1264,7 +1264,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	permission, advisor := p.Permission, p.Advisor
+	permission, advisor, agentModel := p.Permission, p.Advisor, p.DefaultAgentModel
 	before := p.Repos
 	if err := req.apply(p, a.st); err != nil {
 		return err
@@ -1284,6 +1284,8 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	// their current turn
 	if p.Permission != permission || p.Advisor != advisor {
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
+	} else if p.DefaultAgentModel != agentModel { // (those that start agents: their models list names it)
+		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID && a.e.CanSpawn(t) })
 	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container
 		go func() {
