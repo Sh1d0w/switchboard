@@ -971,8 +971,13 @@ Item {
                 active: mime.startsWith("image/")
                 visible: active
                 sourceComponent: Rectangle {
-                    width: Math.min(img.implicitWidth > 0 ? img.implicitWidth : 480, msg.colW, 640)
-                    height: img.status === Image.Ready ? width * img.implicitHeight / Math.max(1, img.implicitWidth) : 160
+                    // its room from the start (its size from the event, or from an earlier showing),
+                    // so the transcript doesn't jump when it loads
+                    readonly property var known: msg.meta.w > 0 ? [msg.meta.w, msg.meta.h] : Ui.imageSize(msg.meta.sha)
+                    readonly property real natW: img.status === Image.Ready ? img.implicitWidth : known[0]
+                    readonly property real natH: img.status === Image.Ready ? img.implicitHeight : known[1]
+                    width: Math.min(natW > 0 ? natW : 480, msg.colW, 640)
+                    height: natW > 0 ? width * natH / natW : 160
                     radius: Ui.radius
                     color: Ui.surface
                     clip: true
@@ -986,6 +991,7 @@ Item {
                         asynchronous: true
                         opacity: status === Image.Ready ? 1 : 0
                         Behavior on opacity { NumberAnimation { duration: Ui.slow } }
+                        onStatusChanged: if (status === Image.Ready && mime !== "image/svg+xml") Ui.imageSize(msg.meta.sha, implicitWidth, implicitHeight)
                     }
                     Spinner { anchors.centerIn: parent; running: img.status === Image.Loading }
                     HoverHandler { cursorShape: Qt.PointingHandCursor }

@@ -1078,6 +1078,8 @@ type Attachment struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Size int64  `json:"size"`
+	W    int    `json:"w,omitempty"` // an image's size in pixels, for the apps to make room before it loads
+	H    int    `json:"h,omitempty"`
 }
 
 func attachmentsJSON(a []Attachment) string {
@@ -1549,6 +1551,22 @@ func (s *Store) PutConnection(c *Connection) error {
 	  ON CONFLICT(id) DO UPDATE SET name=excluded.name, account=excluded.account, secret=excluded.secret`,
 		c.ID, c.Kind, c.Name, c.BaseURL, c.Account, s.seal("connections.secret", string(c.Secret)), c.Created)
 	return err
+}
+
+// UpdateConnection changes an existing connection's name, account and secret; ErrNotFound when
+// it's gone (unlike PutConnection, it never brings a deleted one back).
+func (s *Store) UpdateConnection(c *Connection) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE connections SET name=?, account=?, secret=? WHERE id=?`,
+		c.Name, c.Account, s.seal("connections.secret", string(c.Secret)), c.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) Connection(id string) (*Connection, error) {

@@ -722,6 +722,20 @@ QString Backend::chatTitle(const QString &threadId) const {
     return t.value("title").toString().isEmpty() ? t.value("role").toString() : t.value("title").toString();
 }
 
+QHash<QString, QString> Backend::chatTitles() const {
+    QHash<QString, QString> out;
+    out.reserve(m_threads.size());
+    for (auto it = m_threads.cbegin(); it != m_threads.cend(); ++it) {
+        const QString title = it.value().toMap().value("title").toString().simplified();
+        const QString role = it.value().toMap().value("role").toString();
+        // an untitled agent by its role, as its card names it ("Agent", "Agent · reviewer")
+        out.insert(it.key(), !title.isEmpty()                                     ? title
+                             : role.isEmpty() || role == "agent" || role == "helper" ? tr("Agent")
+                                                                                  : tr("Agent · %1").arg(role));
+    }
+    return out;
+}
+
 QString Backend::rootChat(const QString &threadId) const {
     QString cur = threadId;
     for (int depth = 0; depth < 64; ++depth) { // (a cycle can't hang it)
@@ -1920,8 +1934,9 @@ void Backend::fetchBlob(const QString &sha, const QString &name, const QJSValue 
     });
 }
 
-// Links in agent-written text: only web and mail links leave the app, without credentials
-// in them (they disguise where a link goes) and without a prefilled mail.
+// Links in agent-written text: an artifact or a chat opens in the app; only web and mail links
+// leave it, without credentials in them (they disguise where a link goes) and without a
+// prefilled mail.
 bool Backend::openLink(const QString &url) {
     if (url.startsWith(QLatin1String("artifact:"), Qt::CaseInsensitive)) {
         const QString id = artifactLinkId(url);
@@ -1930,6 +1945,15 @@ bool Backend::openLink(const QString &url) {
             return false;
         }
         openArtifact(id, 0, true);
+        return true;
+    }
+    if (url.startsWith(QLatin1String("chat:"), Qt::CaseInsensitive)) { // a chat named in agent text (Markdown::linkChats)
+        const QString id = url.mid(5).trimmed().toLower();
+        if (!m_threads.contains(id)) {
+            emit toast(tr("That chat is gone"));
+            return false;
+        }
+        selectThread(id);
         return true;
     }
     QUrl u(url);

@@ -73,7 +73,14 @@ QtObject {
         const days = at > 0 ? Math.ceil((at - (now || Date.now())) / 86400000) : 0
         return { state: c.expiry === "soon" || c.expiry === "expired" ? c.expiry : "", days: days }
     }
-
+    // Image sizes (sha -> [w, h]) seen this session: an image shown again (a chat reopened, a
+    // row scrolled back into view) takes its room at once, before it decodes, for images whose
+    // events don't carry their size (older ones). Read at creation only: not bound.
+    property var imageSizes: ({})
+    function imageSize(sha, w, h) { // [w, h] known for it (0, 0 if not); w and h, when given, are remembered
+        if (w > 0 && h > 0 && sha) imageSizes[sha] = [w, h]
+        return imageSizes[sha] || [0, 0]
+    }
     // An agent's role as shown. Chats started without a role are "agent" ("helper" in older
     // data); their card and header then say just "Agent", not "Agent · agent".
     function roleName(role) { return role === "helper" ? "agent" : (role || "") }

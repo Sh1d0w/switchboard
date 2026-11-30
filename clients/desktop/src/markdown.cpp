@@ -5,6 +5,7 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QList>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -25,6 +26,18 @@ void Markdown::themeChanged() {
     m_prose.clear();
     m_code.clear();
     m_cacheChars = 0;
+    ++m_revision;
+    emit changed();
+}
+
+void Markdown::setChatTitles(const QHash<QString, QString> &titles) {
+    if (titles == m_chatTitles)
+        return;
+    m_chatTitles = titles;
+    m_prose.clear(); // (rendered with the old titles; code blocks don't link chats)
+    m_cacheChars = 0;
+    for (const QString &v : std::as_const(m_code))
+        m_cacheChars += v.capacity();
     ++m_revision;
     emit changed();
 }
@@ -394,5 +407,55 @@ QString Markdown::render(const QString &markdown, int px) const {
         cur.setPosition(it->first + 1, QTextCursor::KeepAnchor);
         cur.insertText(QStringLiteral("▣ ") + (name.isEmpty() ? QObject::tr("image") : name), lf);
     }
+    linkChats(doc, px);
     return doc.toHtml();
+}
+
+// A known chat's id in prose becomes a link to it, showing its title in the accent colour.
+// In inline code only when the code is the id alone (`t1b35c7a398`, as agents often write it;
+// not a command line or a file name around it). Not in code blocks, in links, or within a
+// longer word, path, branch or file name (sb/t352ba40e61, t352ba40e61.json stay as written).
+void Markdown::linkChats(QTextDocument &doc, int px) const {
+    if (m_chatTitles.isEmpty())
+        return;
+    static const QRegularExpression id(QStringLiteral("(?<![\\w/.=-])t[0-9a-f]{10}(?![\\w/=-]|\\.\\w)"));
+    QList<QPair<QTextCursor, QString>> hits;
+    for (QTextCursor c = doc.find(id, 0, QTextDocument::FindCaseSensitively); !c.isNull(); c = doc.find(id, c, QTextDocument::FindCaseSensitively)) {
+        const QString title = m_chatTitles.value(c.selectedText());
+        if (title.isEmpty() || isCodeBlock(c.block()))
+            continue;
+        QTextCursor inside(c.document());
+        inside.setPosition(c.selectionStart() + 1); // (the format of the id's first character)
+        const QTextCharFormat f = inside.charFormat();
+        if (f.isAnchor())
+            continue;
+        if (f.fontFixedPitch() || f.font().fixedPitch()) { // inline code: only the id alone
+            bool alone = false;
+            for (auto it = c.block().begin(); !it.atEnd(); ++it)
+                if (const QTextFragment fr = it.fragment(); fr.contains(c.selectionStart()))
+                    alone = fr.text().trimmed() == c.selectedText();
+            if (!alone)
+                continue;
+        }
+        hits.append({c, title});
+    }
+    if (hits.isEmpty())
+        return;
+    for (auto &[c, title] : hits) { // (cursors follow the edits before them)
+        QTextCursor inside(c.document());
+        inside.setPosition(c.selectionStart() + 1);
+        QTextCharFormat lf = inside.charFormat(); // (keeps bold, a heading's size)
+        if (lf.fontFixedPitch() || lf.font().fixedPitch()) { // out of the code chip: prose
+            QFont prose;
+            prose.setPixelSize(px);
+            lf.setFont(prose);
+            lf.clearBackground();
+        }
+        lf.setFontWeight(qMax(lf.fontWeight(), int(QFont::Medium)));
+        lf.setForeground(QColor(m_theme->accent()));
+        lf.setFontUnderline(false); // (as the other links: the colour says it's one)
+        lf.setAnchor(true);
+        lf.setAnchorHref(QStringLiteral("chat:") + c.selectedText());
+        c.insertText(title.simplified(), lf);
+    }
 }

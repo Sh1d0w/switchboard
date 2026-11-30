@@ -122,3 +122,32 @@ func TestInterjectedAttachments(t *testing.T) {
 		t.Fatalf("interjection: %s", rec.Body)
 	}
 }
+
+// The apps make room for an image before it loads (the transcript doesn't jump when it
+// does): its size in pixels comes with the user's attachment and with an agent's media.
+func TestImageSizesForTheApps(t *testing.T) {
+	e := newTestEngine(t)
+	th := chatOn(t, e, KindOpenAI, "https://api.openai.com/v1", "k")
+	img, err := e.UploadAttachment(th.ID, "shot.png", pngOf(1280, 720))
+	if err != nil || img.W != 1280 || img.H != 720 {
+		t.Fatalf("upload: %+v %v", img, err)
+	}
+	doc, _ := e.UploadAttachment(th.ID, "notes.txt", []byte("hello"))
+	atts, err := e.resolveAttachments(th.ID, []store.Attachment{{SHA: img.SHA}, {SHA: doc.SHA}})
+	if err != nil || atts[0].W != 1280 || atts[0].H != 720 || atts[1].W != 0 {
+		t.Fatalf("resolved: %+v %v", atts, err)
+	}
+	if b, _ := json.Marshal(atts[1]); strings.Contains(string(b), `"w"`) {
+		t.Errorf("a file that isn't an image carries a size: %s", b)
+	}
+	blob, err := e.PutBlob(th.ProjectID, "chart.png", pngOf(300, 200))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.showMedia(th, blob, "")
+	evs, _ := e.st.RecentEvents(th.ID, []string{"media"}, 1)
+	var p struct{ W, H int }
+	if len(evs) != 1 || json.Unmarshal(evs[0].Payload, &p) != nil || p.W != 300 || p.H != 200 {
+		t.Errorf("media: %d events, %+v", len(evs), p)
+	}
+}
