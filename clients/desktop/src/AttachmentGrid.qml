@@ -1,73 +1,102 @@
 import QtQuick
 
-// The files of a message in the transcript: images as a tidy grid (click for full size),
-// other files as cards (click to open or save). Aligned to the right, like the bubble (or to
-// the left, for an agent's files: alignLeft).
+// The files of a message in the transcript: images as a tidy grid (click for full size, the
+// viewer then steps through this message's pictures), other files as cards (click to open or
+// save). Aligned to the right, like the bubble (or to the left, for an agent's files: alignLeft).
+// labelled: each picture carries its caption under it (an agent's description of it), at most
+// two to a row so the text stays readable. A lone picture is a thumbnail, 240 px on its long side.
 Column {
     id: grid
     property var items: []
     property real maxWidth: 480
     property bool alignLeft: false
-    signal openImage(string url)
+    property bool labelled: false
+    signal openImage(var items, int index) // (the pictures, and the one clicked)
     spacing: 6
 
     readonly property var images: items.filter((a) => Ui.isImage(a.mime))
     readonly property var others: items.filter((a) => !Ui.isImage(a.mime))
-    readonly property int cols: images.length <= 1 ? 1 : images.length === 2 || images.length === 4 ? 2 : 3
-    readonly property real tile: images.length === 1 ? Math.min(300, maxWidth)
-                                                      : Math.min(cols === 2 ? 160 : 124, (maxWidth - (cols - 1) * 6) / cols)
+    readonly property bool single: images.length === 1
+    readonly property int cols: images.length <= 1 ? 1 : labelled || images.length === 2 || images.length === 4 ? 2 : 3
+    readonly property real thumb: Math.min(240, maxWidth) // a lone picture's long side
+    readonly property real tile: single ? thumb : Math.min(cols === 2 ? 160 : 124, (maxWidth - (cols - 1) * 6) / cols)
 
     Grid {
         anchors.right: grid.alignLeft ? undefined : parent.right
         visible: grid.images.length > 0
         columns: grid.cols
         spacing: 6
+        verticalItemAlignment: Grid.AlignTop // (uneven captions don't stagger the tiles)
         Repeater {
             model: grid.images
-            delegate: Rectangle {
-                id: cell
+            delegate: Column {
+                id: cellBox
                 required property var modelData
-                readonly property string url: backend.blobUrl(modelData.sha)
-                width: grid.tile
-                // one image keeps its shape (within reason); several are squares. The shape is
-                // known before it loads (its size comes with the attachment, or from an earlier
-                // showing), so the row doesn't change height when it does.
-                readonly property var known: modelData.w > 0 ? [modelData.w, modelData.h] : Ui.imageSize(modelData.sha)
-                readonly property real aspect: pic.aspect > 0 ? pic.aspect : known[0] > 0 ? known[1] / known[0] : 0.66
-                height: grid.images.length === 1 ? Math.max(90, Math.min(340, width * aspect)) : width
-                radius: 14
-                color: Ui.surface
-                border.color: Ui.line
-                RoundedImage {
-                    id: pic
-                    anchors.fill: parent
+                required property int index
+                readonly property string caption: grid.labelled ? (modelData.caption || "") : ""
+                spacing: 4
+                Rectangle {
+                    id: cell
+                    objectName: "attachmentTile"
+                    readonly property string url: backend.blobUrl(cellBox.modelData.sha)
+                    // a lone picture keeps its shape (within reason, the rest cropped) inside a
+                    // thumb x thumb box; several are squares. The shape is known before it loads
+                    // (its size comes with the attachment, or from an earlier showing), so the
+                    // row doesn't change height when it does.
+                    readonly property var known: cellBox.modelData.w > 0 ? [cellBox.modelData.w, cellBox.modelData.h] : Ui.imageSize(cellBox.modelData.sha)
+                    readonly property real aspect: Math.max(0.4, Math.min(3, known[0] > 0 ? known[1] / known[0] : pic.aspect > 0 ? pic.aspect : 0.66))
+                    width: grid.single ? (aspect > 1 ? grid.thumb / aspect : grid.thumb) : grid.tile
+                    height: grid.single ? (aspect > 1 ? grid.thumb : grid.thumb * aspect) : width
                     radius: 14
-                    source: cell.url
-                    decodeWidth: grid.images.length === 1 ? 900 : 400
+                    color: Ui.surface
+                    border.color: Ui.line
+                    RoundedImage {
+                        id: pic
+                        anchors.fill: parent
+                        radius: 14
+                        source: cell.url
+                        decodeWidth: grid.single ? 2 * grid.thumb : 400
+                        onStatusChanged: if (status === Image.Ready && !(cellBox.modelData.w > 0)) Ui.imageSize(cellBox.modelData.sha, implicitWidth, implicitHeight)
+                    }
+                    Spinner { anchors.centerIn: parent; size: 16; running: pic.status === Image.Loading }
+                    Text {
+                        textFormat: Text.PlainText
+                        anchors.centerIn: parent
+                        visible: pic.status === Image.Error
+                        text: cellBox.modelData.name
+                        width: parent.width - 16
+                        elide: Text.ElideMiddle
+                        horizontalAlignment: Text.AlignHCenter
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                    }
+                    Rectangle { // hover wash
+                        anchors.fill: parent
+                        radius: 14
+                        color: "white"
+                        opacity: cellHover.hovered ? 0.07 : 0
+                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                    }
+                    scale: cellTap.pressed ? 0.98 : 1
+                    Behavior on scale { NumberAnimation { duration: Ui.fast } }
+                    HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { id: cellTap; onTapped: grid.openImage(grid.images, cellBox.index) }
                 }
-                Spinner { anchors.centerIn: parent; size: 16; running: pic.status === Image.Loading }
-                Text {
+                Text { // what the agent said this picture shows
+                    objectName: "attachmentCaption"
+                    visible: cellBox.caption !== ""
                     textFormat: Text.PlainText
-                    anchors.centerIn: parent
-                    visible: pic.status === Image.Error
-                    text: cell.modelData.name
-                    width: parent.width - 16
-                    elide: Text.ElideMiddle
-                    horizontalAlignment: Text.AlignHCenter
+                    text: cellBox.caption
+                    // a lone thumbnail may be narrow (a tall picture): its caption gets the
+                    // thumbnail's full box at least
+                    width: grid.single ? Math.max(cell.width, Math.min(grid.maxWidth, 2 * grid.thumb)) : cell.width
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    horizontalAlignment: grid.alignLeft ? Text.AlignLeft : Text.AlignRight
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                 }
-                Rectangle { // hover wash
-                    anchors.fill: parent
-                    radius: 14
-                    color: "white"
-                    opacity: cellHover.hovered ? 0.07 : 0
-                    Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                }
-                scale: cellTap.pressed ? 0.98 : 1
-                Behavior on scale { NumberAnimation { duration: Ui.fast } }
-                HoverHandler { id: cellHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { id: cellTap; onTapped: grid.openImage(cell.url) }
             }
         }
     }

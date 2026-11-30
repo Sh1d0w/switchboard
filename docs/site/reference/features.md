@@ -248,7 +248,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-005 · Media from agents
 
-- **Behaviour:** Files an agent attaches: images inline (tap for full size), videos play in place (loaded on demand), other files as cards that open only when inert (image, PDF, text), else are saved. An image takes its room before it loads (its size in pixels comes with the event, and an image shown before keeps the size seen), so the transcript doesn't jump when it does; the same for pictures you attach.
+- **Behaviour:** Files an agent attaches: images as a thumbnail (240 px on its long side) with the caption under it (tap for the viewer), videos play in place (loaded on demand), other files as cards that open only when inert (image, PDF, text), else are saved. An image takes its room before it loads (its size in pixels comes with the event, and an image shown before keeps the size seen), so the transcript doesn't jump when it does; the same for pictures you attach.
 - **Acceptance:** images show inline, videos load only on tap, and a non-inert file is saved rather than opened; a `media` event for an image carries `w` and `h`, as does an image attachment (`w`, `h` on `attachments[]`), and its row has its final height before the image decodes.
 - **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (`w`, `h` for images); tools: `attach`.
 - **Desktop:** transcript.
@@ -293,7 +293,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-011 · An agent's files in the main chat
 
-- **Behaviour:** Screenshots and other files an agent attaches also appear in the main chat (the top-level chat it belongs to), under the agent's name: "Screenshots from <agent>" over a grid of pictures (tap for full size) and file cards; the heading opens the agent's chat. The agent is told so and names them in its report; the coordinator points to them.
+- **Behaviour:** Screenshots and other files an agent attaches also appear in the main chat (the top-level chat it belongs to), under the agent's name: "Screenshots from <agent>" over a grid of pictures, at most two to a row, each with its caption under it (tap for the viewer: prev/next through those pictures, "2 / 5", the caption, zoom), and file cards; the heading opens the agent's chat. The agent is told so and names them in its report; the coordinator points to them.
 - **Acceptance:** an agent's `attach` puts a `media` event with `from`, `role` and `title` in the main chat; consecutive files from one agent share a row (live, a step streamed between two files can split them, which a reload merges); the files stay while the main chat refers to them, even after the agent is deleted.
 - **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (with `from`); tools: `attach`.
 - **Desktop:** the main chat's transcript.

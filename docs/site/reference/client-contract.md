@@ -521,10 +521,11 @@ The desktop uploads with a 10 min timeout and reports progress from the upload's
 
 | What | How the desktop shows it |
 |---|---|
-| Pictures (`png`, `jpeg`, `gif`, `webp`, `bmp`) in a user message | A grid above the bubble: one picture keeps its shape (300 px wide at most, 90 to 340 px tall); 2 or 4 pictures in 2 columns of 160 px; otherwise 3 columns of 124 px. Tap opens the full picture in a lightbox. |
-| Pictures in a `media` event | Any `image/*` type, SVG included: inline, up to 640 px wide (rasters decoded at 1600 px), tap for the lightbox. |
+| Pictures (`png`, `jpeg`, `gif`, `webp`, `bmp`) in a user message | A grid above the bubble, no names under the tiles: one picture is a thumbnail 240 px on its long side (its shape kept, height/width clamped to 0.4–3, the rest cropped); 2 or 4 pictures in 2 columns of 160 px; otherwise 3 columns of 124 px. Tap opens the viewer. |
+| Pictures in a `media` event | The same grid with one picture (a 240 px thumbnail) and the event's `caption` under it, up to 3 lines; tap opens the viewer. SVG is a file chip. |
+| The viewer | Opens on the pictures of the row tapped (not every picture in the chat), at the one tapped: "2 / 5" at the top, prev/next buttons and Left/Right (they stop at the ends), the name and full caption at the bottom (the name only for a user's upload). Wheel or pinch zooms (1–6×), double-click toggles 2.5×, drag pans when zoomed; stepping resets the zoom. Only a click on the dark background, the close button or Esc closes it. |
 | Video in a `media` event | A 16:9 box with a play button; nothing is fetched until the user taps it (section 1). |
-| An agent's files in the main chat (`media` with `from`) | The user-message grid (pictures `png`, `jpeg`, `gif`, `webp`, `bmp`; tap for the lightbox) and file chips for everything else, SVG and video included: in the main chat they open as files. The agent's own chat shows the same files inline, as above. |
+| An agent's files in the main chat (`media` with `from`) | The user-message grid (pictures `png`, `jpeg`, `gif`, `webp`, `bmp`; tap for the viewer), at most 2 columns, each picture with its `caption` under it (up to 3 lines); file chips for everything else, SVG and video included, with `name: caption` lines under them: in the main chat they open as files. The agent's own chat shows each file as its own row, as above. |
 | Any other file (and SVG in a user message) | A file chip (type badge, name, size). Tap: download once to the cache and open it if inert, else save it and show its folder with "Saved as NAME". |
 
 The download cache is `<cache dir>/attachments` (owner-only permissions). Files are named `<sha>-<name>` with the name reduced to `A-Z a-z 0-9 . _ -` and its last 80 characters. A file used again is touched; files neither modified nor read for 14 days are deleted at start-up.
