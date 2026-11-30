@@ -37,6 +37,9 @@ func (e *Engine) topChat(t *store.Thread) *store.Thread {
 // helper's screenshots where they talk to the coordinator. It says where the file is shown.
 func (e *Engine) showMedia(t *store.Thread, blob *store.Blob, caption string) string {
 	media := map[string]any{"sha": blob.SHA, "mime": blob.Mime, "name": blob.Name, "size": blob.Size, "caption": caption}
+	if w, h := e.imageSize(blob.SHA); w > 0 { // (room for it before it loads: the transcript doesn't jump)
+		media["w"], media["h"] = w, h
+	}
 	e.Emit(t.ProjectID, t.ID, "media", media, false)
 	top := e.topChat(t)
 	if top.ID == t.ID {

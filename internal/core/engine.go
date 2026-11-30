@@ -119,6 +119,9 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 		return nil, err
 	}
 	e.initRepoPolicy()
+	if err := e.NumberDuplicateConnNames(); err != nil {
+		log.Printf("connections: numbering duplicate names: %v", err)
+	}
 	return e, nil
 }
 

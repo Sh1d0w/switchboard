@@ -187,17 +187,3 @@ func TestNotesWaitForATurn(t *testing.T) {
 		t.Errorf("the note didn't go with the turn: %q", out)
 	}
 }
-
-func TestSelfHosted(t *testing.T) {
-	for u, want := range map[string]bool{
-		"http://localhost:8000/v1": true, "http://neptune.tailedb457.ts.net:8000/v1": true, "http://192.168.1.5:8000/v1": true,
-		"http://100.101.102.103:8000/v1": true, "http://gpu-box:8000/v1": true, "https://api.together.xyz/v1": false,
-	} {
-		if got := selfHosted(&store.Provider{Kind: "openai-compatible", BaseURL: u}); got != want {
-			t.Errorf("%s: %v", u, got)
-		}
-	}
-	if selfHosted(&store.Provider{Kind: "anthropic", BaseURL: "http://localhost"}) {
-		t.Error("a vendor's kind")
-	}
-}

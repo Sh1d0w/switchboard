@@ -11,6 +11,7 @@
 #include "highlighter.h"
 
 class Theme;
+class QTextDocument;
 
 // Renders agent markdown (GitHub flavour) to styled rich text for QML Text/TextEdit:
 // comfortable line height, paragraph and list spacing, heading sizes, tinted inline code,
@@ -51,12 +52,19 @@ public:
     Q_INVOKABLE QString highlight(const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
     qsizetype cachedChars() const { return m_cacheChars; } // memory the caches hold, in QChars (tests)
 
+    // The chats the app knows, id -> title. A chat's id in prose (t + 10 hex digits, as agents
+    // write them) renders as a link to it showing its title (href "chat:<id>"). A change of
+    // titles re-renders (changed()).
+    void setChatTitles(const QHash<QString, QString> &titles);
+
 private:
     Theme *m_theme;
     Highlight::Palette m_palette;
     // rendered segments by a digest of what they were made from; cleared with the theme
     mutable QHash<QByteArray, QString> m_prose, m_code;
     mutable qsizetype m_cacheChars = 0;
+    QHash<QString, QString> m_chatTitles;
+    void linkChats(QTextDocument &doc, int px) const;
     QString cached(QHash<QByteArray, QString> &cache, std::initializer_list<QStringView> key, const std::function<QString()> &make,
                    bool keep) const;
     int m_revision = 0;

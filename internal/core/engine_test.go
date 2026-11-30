@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,6 +130,15 @@ func TestTitles(t *testing.T) {
 	}
 	if got := fallbackTitle("agent", "In the repo /work/x (a. b):\nScreenshot the app"); got != "Screenshot the app" {
 		t.Errorf("fallback preamble line: %q", got)
+	}
+	if got := fallbackTitle("frontend", "Repo: /work/switchboard (desktop, Qt6 QML, clients/desktop). Add a Replace token button.\nMore"); got != "Add a Replace token button" {
+		t.Errorf("fallback Repo: preamble: %q", got)
+	}
+	if got := fallbackTitle("agent", "In reports, show the date"); got != "In reports, show the date" {
+		t.Errorf("not a preamble: %q", got)
+	}
+	if got := fallbackTitle("agent", "Repo: /work/x\nFix the login bug"); got != "Fix the login bug" {
+		t.Errorf("fallback Repo: line: %q", got)
 	}
 	for in, want := range map[string]string{
 		"\"Add rate limiting tests\"\n": "Add rate limiting tests",
@@ -345,4 +356,37 @@ func TestHelpersCannotStartHelpers(t *testing.T) {
 	if _, err := e.Spawn(helper, "reviewer", "review it", ""); err == nil {
 		t.Error("a helper started a helper")
 	}
+}
+
+// An agent's title comes from its own model, a self-hosted one too (it used to keep the
+// fallback, so agents on a local model showed "Repo: /work/…").
+func TestAutoTitleOnSelfHostedModel(t *testing.T) {
+	e := newTestEngine(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"<think>hmm</think>Replace token button"}}],"usage":{"prompt_tokens":90,"completion_tokens":5}}`))
+	}))
+	defer srv.Close()
+	pv, err := e.st.CreateProvider("local", "openai-compatible", srv.URL+"/v1", "") // (127.0.0.1: self-hosted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.SyncModels(pv.ID, []string{"small"}, nil)
+	p := &store.Project{Name: "demo", DefaultModel: pv.ID + "/small"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	task := "Repo: /work/switchboard (desktop). Add a Replace token button to each GitHub row."
+	th := &store.Thread{ProjectID: p.ID, Kind: "sub", Role: "frontend", ModelID: pv.ID + "/small", Title: fallbackTitle("frontend", task)}
+	if err := e.st.CreateThread(th); err != nil {
+		t.Fatal(err)
+	}
+	e.autoTitle(th, task)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cur, _ := e.st.Thread(th.ID); cur.Title == "Replace token button" {
+			return
+		}
+	}
+	cur, _ := e.st.Thread(th.ID)
+	t.Fatalf("title: %q", cur.Title)
 }

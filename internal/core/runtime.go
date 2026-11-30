@@ -54,6 +54,7 @@ type threadRT struct {
 
 	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
 	advisor  advisorState // this turn's consultations and reminders (advisor.go)
+	loop     loopState    // this turn's tool calls, watched for a loop (loopguard.go)
 	spoke    bool         // the agent wrote to the user in this turn (spawn_agent reminds a coordinator that hasn't)
 	// toldParent: in this turn the agent wrote to the agent that started it (endedSilently)
 	toldParent bool

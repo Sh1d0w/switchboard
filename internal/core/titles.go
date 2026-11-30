@@ -3,8 +3,6 @@ package core
 import (
 	"context"
 	"log"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -47,14 +45,25 @@ func fallbackTitle(role, task string) string {
 	return plainTitle(clip(t, 60))
 }
 
-// skipPreamble drops a leading context sentence such as "In the repo /work/x (Go daemon).",
-// which every delegated task starts with and which says nothing about the task itself.
+// skipPreamble drops a leading context sentence such as "In the repo /work/x (Go daemon)." or
+// "Repo: /work/x (desktop).", which delegated tasks start with and which says nothing about
+// the task itself.
 func skipPreamble(ln string) string {
-	if !strings.HasPrefix(strings.ToLower(ln), "in the repo") {
+	lower, start := strings.ToLower(ln), -1
+	for _, p := range []string{"in the repo", "in repo ", "repo:", "repos:", "repository:", "repositories:"} {
+		if strings.HasPrefix(lower, p) {
+			start = len(p)
+			break
+		}
+	}
+	if start < 0 {
 		return ln
 	}
 	depth := 0
 	for i, r := range ln {
+		if i < start {
+			continue
+		}
 		switch r {
 		case '(':
 			depth++
@@ -100,7 +109,8 @@ func cleanTitle(s string) string {
 }
 
 // autoTitle asks the chat's own model for a short title for a helper's task, in the
-// background. Failures keep the fallback title.
+// background, self-hosted ones too (a short request: with room for parallel requests on the
+// model server it doesn't evict another chat's cached prompt). Failures keep the fallback title.
 func (e *Engine) autoTitle(t *store.Thread, task string) {
 	e.goBG(func() {
 		ctx, cancel := context.WithTimeout(e.bgCtx, 90*time.Second)
@@ -110,8 +120,8 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 			return
 		}
 		pv, err := e.st.Provider(m.ProviderID)
-		if err != nil || selfHosted(pv) {
-			return // (the request would evict a chat's cached prompt on the same GPU; the fallback title stays)
+		if err != nil {
+			return
 		}
 		ans, used, err := complete(ctx, pv, m.Name,
 			"You write short titles for tasks. Name the task's main topic (what is to be done), ignoring context such as which repository or project it is in. Reply with only the title: 2 to 6 words, sentence case, no quotes, no final full stop. Examples: Screenshot the app; Fix Latest pill; Fix Agents panel race.",
@@ -159,24 +169,4 @@ func (e *Engine) SetArchived(threadID string, archived bool) error {
 	t.Archived, t.Disk, t.DoneBy = archived, "", ""
 	e.Emit(t.ProjectID, t.ID, "thread", t, false)
 	return nil
-}
-
-// selfHosted: a model server on this computer, the LAN or the tailnet (one GPU that every
-// chat shares, with a small prompt cache), as opposed to a vendor's or a hosted API.
-func selfHosted(pv *store.Provider) bool {
-	if pv.Kind != "openai-compatible" {
-		return false
-	}
-	u, err := url.Parse(pv.BaseURL)
-	if err != nil {
-		return false
-	}
-	h := strings.ToLower(u.Hostname())
-	if h == "localhost" || strings.HasSuffix(h, ".ts.net") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || !strings.Contains(h, ".") {
-		return true
-	}
-	if ip := net.ParseIP(h); ip != nil {
-		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || (ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&0xc0 == 64) // (tailnet 100.64/10)
-	}
-	return false
 }
