@@ -176,9 +176,9 @@ Run `make help` to list the targets.
 
 `make app` doesn't pass `ADDR` on. If you run the server on another address, start the app with `SB_ADDR`.
 
-Every binary gets its version from `scripts/version.sh`: the `VERSION` file plus `.r<commits>.g<commit>` (and `.dirty` with uncommitted changes).
+Every binary gets its version from `scripts/version.sh`: the `VERSION` file plus `.r<commits>.g<commit>` (the commit's first 7 characters, and `.dirty` with uncommitted changes). It fails without the full git history (a shallow clone, a tarball); `SB_VERSION` set in the environment is used as the version instead, for builds without git; it must have its `.r<commits>` part (like `0.1.0.r57.g1e276b0`), as the Android build requires too.
 
-<!-- source: Makefile:1-14, Makefile:24-35, Makefile:55-57, Makefile:70-74, scripts/version.sh:1-11 -->
+<!-- source: Makefile:1-16, Makefile:24-37, Makefile:58-60, Makefile:65-66, Makefile:77-79, scripts/version.sh:1-35 -->
 
 ### scripts/smoke.sh
 

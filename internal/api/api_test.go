@@ -58,6 +58,18 @@ func TestHostGuard(t *testing.T) {
 	}
 }
 
+// /health and /whoami carry the build and the client API level (apps of another repository,
+// Android, compare the level: the build's commit count is this repository's alone).
+func TestVersionsInHealthAndWhoami(t *testing.T) {
+	h := newTestAPI(t)
+	for _, p := range []string{"/api/v1/health", "/api/v1/whoami"} {
+		code, r := do(t, h, "GET", p, "", "")
+		if code != 200 || r["version"] != core.Build || r["api"] != float64(core.APIVersion) {
+			t.Errorf("%s: %d %v, want version %q and api %d", p, code, r, core.Build, core.APIVersion)
+		}
+	}
+}
+
 // The GitHub App manifest names only pages this server serves, and switches webhooks off.
 func TestGitHubManifestRoutes(t *testing.T) {
 	const base = "https://box.example.ts.net"

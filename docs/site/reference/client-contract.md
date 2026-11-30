@@ -109,8 +109,8 @@ Until the client is connected and has at least one provider and one project, the
 
 | Call | Answer |
 |---|---|
-| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "time": "<RFC 3339>"}` |
-| `GET /api/v1/whoami` | `{"version", "arch", "updatable", "restartable", "url", "network"}`: the server's build, its CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below) |
+| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "api": <n>, "time": "<RFC 3339>"}` |
+| `GET /api/v1/whoami` | `{"version", "api", "arch", "updatable", "restartable", "url", "network"}`: the server's build, its CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below). `api` is the client API level (`core.APIVersion`, an integer; missing from servers older than it) |
 
 `network` is read-only (the network changes only from the server's shell, never through the
 API). Show it in the client's server screen (desktop: **Settings → Server → Network**):
@@ -148,7 +148,7 @@ Servers older than the network modes answer without `network`: hide the section.
 
 <!-- source: internal/api/api.go (whoami); internal/api/network.go (Network.Summary); internal/listen/status.go; internal/api/update.go:55-58; clients/desktop/src/ServerPane.qml -->
 
-Versions look like `0.1.0.r<commits>.g<commit>` (plus `.dirty`). A higher `r` number is newer. The desktop compares its own version with the server's:
+Versions look like `0.1.0.r<commits>.g<commit>` (plus `.dirty`); the commit is always 7 characters. A higher `r` number is newer, within one repository. The desktop (built from the same repository as the server it carries) compares its own version with the server's:
 
 - Either one empty or `dev`: no comparison.
 - Equal: `same`.
@@ -169,6 +169,8 @@ What the desktop offers (`serverUpdate`):
 
 - **Update server** uploads the server binaries the desktop carries for the server's `arch` (`PUT /server/update/switchboardd`, then `PUT /server/update/sbctl`, raw bytes, 10 min timeout), sends `POST /server/update {"version": "<app version>"}`, then polls `/health` once a second, up to 90 times, until it reports that version. A client that doesn't carry server binaries has nothing to upload.
 - **Restart server** sends `POST /server/restart`, waits 1.5 s, then polls `/health` once a second, up to 60 times.
+
+The Android app is built from its own repository, so its `r` number says nothing about the server's. It compares the client API level instead: its own (`SERVER_API` in `core`) with the server's `api`. Either missing (an older server): no comparison. Equal: `same` ("Compatible with this server"). The app's lower: `app-older` (the same "This app is older than the server" notice, in the sidebar and Settings → Server). The app's higher: `server-older`.
 
 <!-- source: clients/desktop/src/backend.cpp:358-491; clients/desktop/src/backend.h:103-115; clients/desktop/src/ServerPane.qml:81-114; clients/desktop/src/Sidebar.qml:95-115; scripts/version.sh; internal/api/update.go:162-188 -->
 
