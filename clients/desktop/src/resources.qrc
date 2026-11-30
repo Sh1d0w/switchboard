@@ -28,6 +28,7 @@
         <file>SoftShadowFallback.qml</file>
         <file>SkillChip.qml</file>
         <file>SkillApproval.qml</file>
+        <file>BootstrapApproval.qml</file>
         <file>SandboxView.qml</file>
         <file>ChatPane.qml</file>
         <file>MessageDelegate.qml</file>

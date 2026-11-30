@@ -565,7 +565,7 @@ Popup {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
                                     wrapMode: Text.Wrap
-                                    text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You paste the result here.")
+                                    text: qsTr("Let an agent write it: it reads the repositories (docs, CI, version pins, build files), writes a pinned, checked script and verifies what it can. You approve it from a card in the chat, and it's saved here.")
                                     color: Ui.text
                                     font.pixelSize: Ui.fontSmall + 1
                                     lineHeight: 1.1
