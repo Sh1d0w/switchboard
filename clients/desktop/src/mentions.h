@@ -1,0 +1,147 @@
+#pragma once
+
+#include <QColor>
+#include <QPointer>
+#include <QQuickTextDocument>
+#include <QSyntaxHighlighter>
+#include <QVariantList>
+#include <QVariantMap>
+
+class QTextDocument;
+
+// @model mentions in a text box: the tokens a message carries ("@Claude Opus 5.5", or
+// "@Claude Opus 5.5 · Work" when two accounts have a model of that name), where they are,
+// and their look. The text stays plain: the tokens are coloured by this highlighter on the
+// box's document, never written into it as markup.
+//
+//   Mentions { id: mentions; document: input.textDocument; known: backend.models.map(m => m.id) }
+//
+// In the composer it follows the document's edits: a token moves with the text around it;
+// any edit inside one (or one that runs into it, as a letter typed straight after it) makes
+// it plain text again and drops it. Backspace and Delete take a token out whole
+// (deleteRange). In the transcript it is given the message's mentions (no places: setMentions
+// finds them, longest first) and only colours them.
+//
+// A mention: {model_id, text, start}. The helpers below are pure (and static: the tests call
+// them directly); the Q_INVOKABLE ones are their QML face.
+class Mentions : public QSyntaxHighlighter {
+    Q_OBJECT
+    Q_PROPERTY(QQuickTextDocument *document READ quickDocument WRITE setQuickDocument NOTIFY documentChanged)
+    Q_PROPERTY(QVariantList mentions READ mentions WRITE setMentions NOTIFY mentionsChanged)
+    // the models that still exist: a token for any other is drawn as gone
+    Q_PROPERTY(QStringList known READ known WRITE setKnown NOTIFY lookChanged)
+    Q_PROPERTY(bool checkKnown READ checkKnown WRITE setCheckKnown NOTIFY lookChanged) // (off until the models are loaded)
+    Q_PROPERTY(QColor tint READ tint WRITE setTint NOTIFY lookChanged)
+    Q_PROPERTY(QColor fill READ fill WRITE setFill NOTIFY lookChanged)
+    Q_PROPERTY(QColor goneTint READ goneTint WRITE setGoneTint NOTIFY lookChanged)
+    Q_PROPERTY(QColor goneFill READ goneFill WRITE setGoneFill NOTIFY lookChanged)
+    // a gone token gets a wavy underline in this colour (the composer: it won't send); none when transparent
+    Q_PROPERTY(QColor goneUnderline READ goneUnderline WRITE setGoneUnderline NOTIFY lookChanged)
+
+public:
+    explicit Mentions(QObject *parent = nullptr);
+
+    QQuickTextDocument *quickDocument() const { return m_quick; }
+    void setQuickDocument(QQuickTextDocument *doc);
+    void setTextDocument(QTextDocument *doc); // (the tests: a plain document)
+    QVariantList mentions() const { return m_tokens; }
+    // Places the given mentions in the text: ones with a start that still holds there keep
+    // it; the rest are found by their text (every place, longest first). Unplaceable: dropped.
+    void setMentions(const QVariantList &mentions);
+    QStringList known() const { return m_known; }
+    void setKnown(const QStringList &k);
+    bool checkKnown() const { return m_checkKnown; }
+    void setCheckKnown(bool on);
+    QColor tint() const { return m_tint; }
+    void setTint(const QColor &c) { setColor(m_tint, c); }
+    QColor fill() const { return m_fill; }
+    void setFill(const QColor &c) { setColor(m_fill, c); }
+    QColor goneTint() const { return m_goneTint; }
+    void setGoneTint(const QColor &c) { setColor(m_goneTint, c); }
+    QColor goneFill() const { return m_goneFill; }
+    void setGoneFill(const QColor &c) { setColor(m_goneFill, c); }
+    QColor goneUnderline() const { return m_goneUnderline; }
+    void setGoneUnderline(const QColor &c) { setColor(m_goneUnderline, c); }
+
+    // ---- pure helpers ----
+    // An edit that made one text another: old[start, oldEnd) became new[start, oldEnd + delta).
+    struct Edit {
+        int start, oldEnd, delta;
+    };
+    static Edit editOf(const QString &oldText, const QString &newText, int hint);
+    // The @ the cursor is typing a mention after: {at, query} (at -1: none). An @ opens one at
+    // the start of the text, after a space or one of ( [ " ' — not after a letter or digit
+    // (an address), not inside a `code span` on its line or a ``` fence, and not more than
+    // 40 characters back; the query (from after the @ to the cursor) may hold spaces, not a
+    // line break.
+    static QVariantMap queryAt(const QString &text, int cursor);
+    // The token for a model: "@" + its label; then " (" + its name + ")" when another model
+    // of the same account has that label (name: its id within the account, always unique
+    // there); then " · " + its account when another account has a model of that label.
+    // Labels compare case-insensitively.
+    static QString tokenFor(const QString &label, const QString &account, bool collides, const QString &name = QString());
+    // A model's label as tokens show it: the vendor's name (without OpenRouter's
+    // "Vendor: " prefix), else its name.
+    static QString labelOf(const QVariantMap &model);
+    // Whether a token of length len at start is whole in text: the same characters, and not
+    // run into a letter or digit after it ("@Opus 5" isn't whole in "@Opus 5.5").
+    static bool holds(const QString &text, const QString &token, int start);
+    // Every place each mention's text is whole in text, longest first and never overlapping:
+    // [{model_id, text, start}], by start.
+    static QVariantList locate(const QString &text, const QVariantList &mentions);
+    // The mentions after an edit that made oldText newText (the edit starting at or after
+    // hint, -1: anywhere): ones before it stay, ones after it move with it, ones it touched
+    // are dropped, and so is any that no longer holds.
+    static QVariantList follow(const QString &oldText, const QString &newText, int hint, const QVariantList &tokens);
+    // What Backspace (backward) or Delete removes when it touches a token: {start, end} (start
+    // -1 when it touches none: the key works as usual). A selection grows to the whole tokens
+    // it overlaps.
+    static QVariantMap deleteRangeFor(const QVariantList &tokens, int cursor, int selStart, int selEnd, bool backward);
+    // What a message sends: [{model_id, text}] for the tokens whole in text, each text once.
+    static QVariantList payloadFor(const QString &text, const QVariantList &tokens);
+    // The mention picker's rows: the models whose label, name or account has every word of
+    // the query, grouped by account in the accounts' order, at most cap:
+    // [{id, provider_id, provider, kind, label, name, token, usable, reason, current}].
+    static QVariantList rowsFor(const QVariantList &models, const QVariantList &providers, const QString &query, int cap = 50);
+
+    // ---- for QML ----
+    Q_INVOKABLE QVariantMap query(const QString &text, int cursor) const; // queryAt, none on a token's own @
+    Q_INVOKABLE QVariantMap deleteRange(int cursor, int selStart, int selEnd, bool backward) const {
+        return deleteRangeFor(m_tokens, cursor, selStart, selEnd, backward);
+    }
+    Q_INVOKABLE QVariantList payload(const QString &text) const { return payloadFor(text, m_tokens); }
+    Q_INVOKABLE QVariantList rows(const QVariantList &models, const QVariantList &providers, const QString &query, int cap = 50) const {
+        return rowsFor(models, providers, query, cap);
+    }
+    // a token just put into the text at start
+    Q_INVOKABLE void add(const QString &modelId, const QString &text, int start);
+    Q_INVOKABLE void clear();
+
+signals:
+    void documentChanged();
+    void mentionsChanged();
+    void lookChanged();
+
+protected:
+    void highlightBlock(const QString &text) override;
+
+private:
+    void contentsChange(int position, int removed, int added);
+    void setColor(QColor &slot, const QColor &c);
+    void scheduleRehighlight(); // (once per pass of the event loop, however many changes)
+    void changed(const QVariantList &tokens);
+    bool isGone(const QString &modelId) const;
+
+    QPointer<QQuickTextDocument> m_quick;
+    QPointer<QTextDocument> m_doc;
+    QString m_text; // the document's text as the tokens' places know it
+    QVariantList m_tokens;
+    QVariantList m_stash;   // the tokens of a text being replaced whole
+    QVariantList m_pending; // mentions given that aren't in the text (yet)
+    QVariantList m_dropped; // tokens an edit broke, where they were (undo brings them back)
+    bool m_rehighlightQueued = false;
+    QString m_stashText;
+    QStringList m_known;
+    bool m_checkKnown = false;
+    QColor m_tint{"#7aa2f7"}, m_fill{0x7a, 0xa2, 0xf7, 40}, m_goneTint{"#a9b1d6"}, m_goneFill{Qt::transparent}, m_goneUnderline{Qt::transparent};
+};

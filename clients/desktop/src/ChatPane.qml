@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
+import Switchboard
 
 // The open chat: header, live todos, the transcript, and the composer.
 Rectangle {
@@ -16,7 +17,9 @@ Rectangle {
     property bool inspectorOpen: false
     property bool pullsOpen: false // the side panel shows the Pull requests tab
     property alias composer: input
-    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
+    readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
+    property alias mentions: tokens // the composer's @model tokens
+    readonly property bool mentionListOpen: mentionPicker.shown
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
@@ -24,6 +27,14 @@ Rectangle {
     readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
     readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
+    // the reasoning effort its requests ask for: the chat's own, else the project's default when
+    // the chat's model has that level ("": the model's default)
+    readonly property string effort: {
+        if (t.effort) return t.effort
+        const d = backend.project.default_effort || ""
+        const efforts = ((backend.models, backend.modelInfo(t.model_id || "")).caps || {}).efforts || []
+        return d !== "" && efforts.indexOf(d) >= 0 ? d : ""
+    }
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
     // the composer offers the permission as chips; it is only given when the user clicks
@@ -46,7 +57,37 @@ Rectangle {
         })
     }
     Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
-    Connections { target: backend; function onThreadSelected() { pane.resetGrants() } }
+    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); pane.swapDraft() } }
+
+    // Each chat keeps the message being written in it, with its @model tokens (as its files
+    // are kept by AttachmentStrip): leaving a chat keeps its draft, coming back brings it back.
+    property var drafts: ({}) // chat id -> {text, mentions}
+    property string draftChat: ""
+    function swapDraft() {
+        if (backend.threadId === draftChat) return
+        if (draftChat !== "" && backend.knowsThread(draftChat)) { // (a chat just deleted keeps nothing)
+            // (a copy: what the property gives reads the tokens as they are when used)
+            if (input.text.trim() !== "") drafts[draftChat] = { text: input.text, mentions: tokens.mentions.map(m => ({ model_id: m.model_id, text: m.text, start: m.start })) }
+            else delete drafts[draftChat]
+        }
+        draftChat = backend.threadId
+        const d = drafts[draftChat]
+        tokens.clear() // (the last chat's tokens don't come along)
+        input.text = d ? d.text : ""
+        if (d) tokens.mentions = d.mentions
+        input.cursorPosition = input.length
+        mentionPicker.reset() // (an "@word" in the draft doesn't open the list)
+    }
+    // deleted chats' drafts go with them
+    Connections {
+        target: backend
+        function onThreadsChanged() {
+            for (const id of Object.keys(pane.drafts))
+                if (!backend.knowsThread(id)) delete pane.drafts[id]
+        }
+    }
+    // a token whose model is gone: the message can't go until it's replaced
+    readonly property bool goneMention: backend.models.length > 0 && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
 
     ColumnLayout {
         anchors.fill: parent
@@ -169,13 +210,20 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        Text {
+                            objectName: "modelChipText"
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")) + (pane.effort ? " · " + Ui.effortName(pane.effort).toLowerCase() : "")
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
                     ToolTip.visible: mHover.hovered
-                    ToolTip.text: qsTr("Switch model (Ctrl+K)")
+                    ToolTip.text: qsTr("Switch model or reasoning effort (Ctrl+K)")
                     ToolTip.delay: 500
                 }
                 PrimaryButton {
@@ -578,8 +626,29 @@ Rectangle {
                         selectionColor: Ui.selection
                         leftPadding: 0
                         rightPadding: 0
+                        // the @model tokens in it: where they are, their look, and taking one out whole
+                        Mentions {
+                            id: tokens
+                            document: input.textDocument
+                            known: backend.models.map(m => m.id)
+                            checkKnown: backend.models.length > 0 // (not before they're loaded)
+                            tint: Ui.accent
+                            fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
+                            goneTint: Ui.bad
+                            goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
+                        }
                         Keys.onPressed: (e) => {
                             if (skillPicker.handleKey(e)) return // "/" opens the project's skills
+                            if (mentionPicker.handleKey(e)) return // "@" opens the models
+                            if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !input.readOnly) { // a token goes whole
+                                const r = tokens.deleteRange(input.cursorPosition, input.selectionStart, input.selectionEnd, e.key === Qt.Key_Backspace)
+                                if (r.start >= 0) {
+                                    input.remove(r.start, r.end)
+                                    input.cursorPosition = r.start
+                                    e.accepted = true
+                                    return
+                                }
+                            }
                             if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
                                 e.accepted = true
                                 return
@@ -631,7 +700,8 @@ Rectangle {
                         implicitHeight: keys.implicitHeight
                         clip: true
                         readonly property string note: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
-                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send") : ""
+                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
+                                                     : pane.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
                         Row {
                             id: keys
                             anchors.verticalCenter: parent.verticalCenter
@@ -657,12 +727,12 @@ Rectangle {
                             visible: parent.note !== ""
                             text: parent.note
                             elide: Text.ElideRight
-                            color: strip.failed > 0 ? Ui.bad : Ui.muted
+                            color: strip.failed > 0 || pane.goneMention ? Ui.bad : Ui.muted
                             font.pixelSize: Ui.fontSmall - 1
                         }
                     }
                     SendButton {
-                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0
+                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0 && !pane.goneMention
                         working: pane.working
                         onSend: pane.send()
                         onStop: backend.stop(true)
@@ -677,6 +747,17 @@ Rectangle {
         id: skillPicker
         input: input
         card: card
+        locked: pane.sendQueued
+        anchors.fill: parent
+    }
+
+    // The models above the composer while an @mention is typed (MentionPicker.qml).
+    MentionPicker {
+        id: mentionPicker
+        input: input
+        card: card
+        tracker: tokens
+        coordinator: pane.isLean
         locked: pane.sendQueued
         anchors.fill: parent
     }
@@ -696,10 +777,23 @@ Rectangle {
     Connections {
         target: backend
         function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
-        // A failed send gives the text and files back instead of losing them.
-        function onMessageFailed(text, error, attachments) {
-            if (input.text.trim() === "") input.text = text
-            if (attachments && attachments.length > 0 && strip.count === 0) strip.restore(attachments)
+        // A failed send gives the text, its mentions and files back instead of losing them.
+        // Into the chat it was sent to: when that isn't the open one any more, its draft (when it
+        // has none) and its files; never into another chat.
+        function onMessageFailed(text, error, attachments, mentions, chat) {
+            const files = attachments && attachments.length > 0
+            if (chat && chat !== backend.threadId) {
+                if (!pane.drafts[chat] && backend.knowsThread(chat)) pane.drafts[chat] = { text: text, mentions: mentions || [] }
+                if (files && strip.countFor(chat) === 0) strip.restoreTo(attachments, chat)
+                return
+            }
+            if (input.text.trim() === "") {
+                input.text = text
+                tokens.mentions = mentions || []
+                input.cursorPosition = input.length
+                mentionPicker.reset()
+            }
+            if (files && strip.count === 0) strip.restore(attachments)
         }
     }
 
@@ -720,9 +814,14 @@ Rectangle {
             sendQueued = true
             return
         }
+        if (goneMention) { // (the note under the text says why)
+            sendQueued = false
+            return
+        }
         sendQueued = false
-        backend.sendMessage(text, grantPush, grantPR, strip.refs())
+        backend.sendMessage(text, grantPush, grantPR, strip.refs(), tokens.payload(text))
         input.text = ""
+        tokens.clear()
         strip.clear()
         resetGrants()
         list.atEnd = true; list.latestPinned = true

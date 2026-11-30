@@ -110,4 +110,15 @@ QtObject {
                   none: { text: qsTr("No checks"), icon: "circle-dashed", tint: muted } })[checks]
             || { text: qsTr("Checks unknown"), icon: "circle-help", tint: muted }
     }
+
+    // A model provider's kind as an icon (Settings → Models, the mention picker).
+    function providerIcon(kind) {
+        return ({ anthropic: "sparkles", openai: "bot", google: "shapes", openrouter: "route" })[kind] || "server"
+    }
+    // Reasoning effort levels, lowest first (a model's caps.efforts is a subset), and their names.
+    readonly property var effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"]
+    function effortName(level) {
+        return ({ minimal: qsTr("Minimal"), low: qsTr("Low"), medium: qsTr("Medium"), high: qsTr("High"),
+                  xhigh: qsTr("Extra high"), max: qsTr("Max") })[level] || level
+    }
 }

@@ -37,6 +37,8 @@ Popup {
     property string modelChoice: ""
     property string fallbackChoice: ""
     property bool modelsTouched: false
+    // the reasoning effort its chats start at ("": each model's own default)
+    property string effortChoice: ""
     function modelIndex() {
         const i = backend.models.findIndex(m => m.id === modelChoice)
         return i >= 0 ? i : backend.models.findIndex(m => m.caps.tools !== false)
@@ -91,6 +93,8 @@ Popup {
         model.currentIndex = modelIndex() // (none set: the first model that can use tools)
         fallbackChoice = src.fallback_model || ""
         fallback.currentIndex = fallbackIndex()
+        effortChoice = src.default_effort || ""
+        effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
         modelsTouched = false
         // the advisor: the server's default, off, or a model of its own
         advisorChoice = src.advisor || ""
@@ -140,6 +144,7 @@ Popup {
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
             advisor: advisorChoice,
+            default_effort: effortChoice,
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
         }
     }
@@ -170,7 +175,7 @@ Popup {
         general: differs(["name", "repos"]),
         image: differs(["bootstrap"]),
         environment: differs(["start_hook", "env"]),
-        models: differs(["default_model", "fallback_model", "advisor"]),
+        models: differs(["default_model", "default_effort", "fallback_model", "advisor"]),
         permissions: differs(["permission"]),
         network: differs(["network", "allow"]),
         machines: differs(["machine_labels"])
@@ -742,6 +747,23 @@ Popup {
                                 model: backend.models.map(m => backend.modelLabel(m.id))
                                 onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
                                 onActivated: (i) => { dlg.modelChoice = backend.models[i].id; dlg.modelsTouched = true }
+                            }
+                        }
+                        SettingRow {
+                            divider: true
+                            title: qsTr("Default effort")
+                            description: qsTr("How hard its chats' models reason, for models with effort levels.")
+                            hint: qsTr("A chat can set its own in the model picker (Ctrl+K). A model without this level uses its own default; more effort is slower and costs more.")
+                            controlWidth: 300
+                            Select {
+                                id: effortSel
+                                objectName: "defaultEffort"
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                readonly property var keys: [""].concat(Ui.effortLevels)
+                                model: [qsTr("Model's default")].concat(Ui.effortLevels.map(l => Ui.effortName(l)))
+                                onActivated: (i) => dlg.effortChoice = keys[i]
                             }
                         }
                         SettingRow {

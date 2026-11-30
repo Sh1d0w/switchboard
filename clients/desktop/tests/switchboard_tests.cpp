@@ -20,6 +20,7 @@
 #include <QElapsedTimer>
 #include "backend.h"
 #include "markdown.h"
+#include "mentions.h"
 #include "netguard.h"
 #include "prefs.h"
 #include "previewsandbox.h"
@@ -134,6 +135,8 @@ struct MockGitHost {
     int delayMs = 0;    // PATCH and POST answer this late
     int failStatus = 0; // PATCH and POST are refused with this status and failError
     QString failError;
+    // answers a request first when it returns true (other APIs than Git connections)
+    std::function<bool(const Req &, int &status, QByteArray &body)> custom;
 
     MockGitHost() {
         server.listen(QHostAddress::LocalHost);
@@ -190,6 +193,8 @@ private:
             send();
     }
     QByteArray answer(const Req &req, int &status) {
+        if (QByteArray out; custom && custom(req, status, out))
+            return out;
         auto json = [](const QJsonValue &v) { return v.isArray() ? QJsonDocument(v.toArray()).toJson() : QJsonDocument(v.toObject()).toJson(); };
         if (req.method == "GET") {
             if (req.path == "/connections")
@@ -309,10 +314,162 @@ static QString segmentSummary(const QList<Markdown::Segment> &segments) {
     return out.join(" | ");
 }
 
+// Two Anthropic accounts with a model of the same name, and OpenRouter with an embedding model
+// and one without tools (the mention picker's tests).
+static QVariantList twoAccounts() {
+    auto m = [](const char *pid, const char *name, const char *label, QVariant tools = true) {
+        QVariantMap caps{{"label", label}};
+        if (tools.isValid()) caps.insert("tools", tools);
+        return QVariantMap{{"id", QString(pid) + "/" + name}, {"provider_id", pid}, {"name", name}, {"caps", caps}};
+    };
+    return {m("pv_w", "claude-opus-5-5", "Claude Opus 5.5"), m("pv_w", "claude-haiku-5", "Claude Haiku 5"),
+            m("pv_p", "claude-opus-5-5", "Claude Opus 5.5"), m("pv_p", "claude-sonnet-5", "Claude Sonnet 5"),
+            m("pv_o", "openai/gpt-6", "OpenAI: GPT-6"), m("pv_o", "qwen/qwen3-embedding", "Qwen: Qwen3 Embedding", QVariant()),
+            m("pv_o", "acme/chatty", "Acme: Chatty", false)};
+}
+static QVariantList twoAccountProviders() {
+    return {QVariantMap{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}},
+            QVariantMap{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}},
+            QVariantMap{{"id", "pv_o"}, {"name", "OpenRouter"}, {"kind", "openrouter"}}};
+}
+
+// Omarchy-style palettes for pictures in both looks.
+static QByteArray paletteToml(const QString &look) {
+    if (look == "light")
+        return "accent = \"#1e66f5\"\nbackground = \"#eff1f5\"\nlighter_background = \"#dce0e8\"\ndark_background = \"#e3e4e8\"\nselection = \"#ccd0da\"\n"
+               "muted = \"#acb0be\"\nforeground = \"#4c4f69\"\nbright_foreground = \"#4c4f69\"\ndark_foreground = \"#9ca0b0\"\nred = \"#d20f39\"\n"
+               "green = \"#40a02b\"\nyellow = \"#df8e1d\"\ncyan = \"#179299\"\nmagenta = \"#ea76cb\"\n";
+    return "accent = \"#7aa2f7\"\nbackground = \"#1a1b26\"\nlighter_background = \"#24283b\"\ndark_background = \"#16161e\"\nselection = \"#283457\"\n"
+           "muted = \"#414868\"\nforeground = \"#a9b1d6\"\nbright_foreground = \"#c0caf5\"\ndark_foreground = \"#565f89\"\nred = \"#f7768e\"\n"
+           "green = \"#9ece6a\"\nyellow = \"#e0af68\"\ncyan = \"#7dcfff\"\nmagenta = \"#bb9af7\"\n";
+}
+
+// The app's views against a server (a MockGitHost, or nothing at 127.0.0.1:1), in a look
+// ("dark" or "light"), with everything QML reaches: the chat pane, Settings panes, dialogs.
+struct AppHarness {
+    QTemporaryDir themeDir;
+    std::unique_ptr<Theme> theme;
+    std::unique_ptr<Markdown> md;
+    PreviewSandbox preview;
+    Clipboard clipboard;
+    Schedule schedule;
+    Backend backend;
+    QQuickView view; // (last: it goes first)
+    QStringList warnings;
+    AppHarness(const QString &server, const QString &look = "dark", int w = 1000, int h = 720) : backend(server) {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        QDir(themeDir.path()).mkpath("theme");
+        QFile colors(themeDir.path() + "/theme/colors.toml");
+        if (colors.open(QIODevice::WriteOnly))
+            colors.write(paletteToml(look));
+        colors.close();
+        theme = std::make_unique<Theme>(themeDir.path());
+        md = std::make_unique<Markdown>(theme.get());
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
+            for (const auto &x : ws)
+                warnings << x.toString();
+        });
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", theme.get()}, {"backend", &backend}, {"markdown", md.get()}, {"preview", &preview}, {"clipboard", &clipboard}, {"schedule", &schedule}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.resize(w, h);
+    }
+    bool load(const QByteArray &qml) {
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nimport QtQuick.Controls\nimport QtQuick.Controls.Material\n" + qml, QUrl("qrc:/appharness.qml"));
+        QObject *o = c.create(view.rootContext());
+        if (!o) {
+            warnings << c.errorString();
+            return false;
+        }
+        view.setContent(QUrl("qrc:/appharness.qml"), nullptr, o);
+        view.show();
+        view.requestActivate();
+        return QTest::qWaitForWindowExposed(&view);
+    }
+    QObject *find(const QString &name) const { return view.rootObject()->findChild<QObject *>(name); }
+    QQuickItem *showing(const QString &name) const {
+        for (QQuickItem *i : itemsNamed(view.contentItem(), name))
+            if (i->isVisible())
+                return i;
+        return nullptr;
+    }
+    QString texts() const {
+        QStringList out;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems())
+                if (c->isVisible()) {
+                    if (c->inherits("QQuickText") || c->inherits("QQuickTextEdit"))
+                        out << c->property("text").toString();
+                    walk(c);
+                }
+        };
+        walk(view.contentItem());
+        return out.join("\n");
+    }
+    // js in a component's own scope: its properties and the ids inside it
+    QVariant eval(QObject *component, const QString &js) {
+        QObject *child = component->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
+        QQmlExpression e(qmlContext(child ? child : component), component, js);
+        const QVariant v = e.evaluate();
+        if (e.hasError())
+            warnings << e.error().toString();
+        return v;
+    }
+    void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
+        for (const QChar c : text) {
+            QTest::keyClick(&view, c.toLatin1());
+            QTest::qWait(2);
+        }
+    }
+    void key(Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+        QTest::keyClick(&view, k, mods);
+        QTest::qWait(2);
+    }
+    void click(QQuickItem *item) {
+        QTest::qWait(50);
+        const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+    }
+    void shot(const QString &name) {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(450); // (animations settle)
+        view.grabWindow().save(dir + "/" + name + ".png");
+    }
+    // what QML warned about, less what a server that isn't there causes
+    QStringList bad() const {
+        QStringList out;
+        for (const QString &w : warnings)
+            if (!w.contains("Connection refused") && !w.contains("setBackend"))
+                out << w;
+        return out;
+    }
+};
+
 class SwitchboardTests : public QObject {
     Q_OBJECT
 
 public:
+    // Two Anthropic accounts (Work, Personal) with Claude Opus 5.5 on each, and OpenRouter; a
+    // coordinator and a plain chat in one project.
+    static void stubMentionModels(Backend &b) {
+        b.m_providers = twoAccountProviders();
+        QVariantList models = twoAccounts();
+        QVariantMap opus = models[0].toMap(), caps = opus.value("caps").toMap();
+        caps.insert("efforts", QVariantList{"low", "medium", "high", "xhigh", "max"});
+        caps.insert("default_effort", "high");
+        caps.insert("context", 1000000);
+        caps.insert("reasoning", true);
+        opus.insert("caps", caps);
+        models[0] = opus;
+        b.m_models = models;
+    }
     // A project with two top-level chats and their helpers, and the requests they opened
     // (the newest first, as GET /projects/{id}/pulls lists them); the open chat is "Fix login".
     static void stubPulls(Backend &b) {
@@ -349,6 +506,12 @@ public:
     }
 
 private slots:
+    // The QML types the app registers (main.cpp): once, for every test.
+    void initTestCase() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
+    }
+
     // The setup script's progress lines, and nothing else, become checklist updates.
     void versionsCompareByCommitCount() {
         QCOMPARE(Backend::compareVersions("0.1.0.r56.g1e276b0", "0.1.0.r56.g1e276b0"), QString("same"));
@@ -4891,6 +5054,977 @@ Rectangle {
         QTRY_VERIFY(!backend.historyLoading());
         QVERIFY(backend.m_history.isEmpty());
         backend.setShowDetails(false);
+    }
+
+    // ===== @model mentions, effort, providers (MENTIONS-TESTS) =====
+
+
+    // Where "@" opens the mention picker: at the start, after a space or an opening bracket or
+    // quote; not in an address, a code span or a fence; the query may hold spaces.
+    void mentionTriggerRules() {
+        auto at = [](const QString &text, int cursor = -1) { return Mentions::queryAt(text, cursor < 0 ? int(text.size()) : cursor).value("at").toInt(); };
+        auto q = [](const QString &text) { return Mentions::queryAt(text, int(text.size())).value("query").toString(); };
+        QCOMPARE(at("@"), 0);
+        QCOMPARE(at("ask @op"), 4);
+        QCOMPARE(q("ask @op"), QString("op"));
+        QCOMPARE(at("(@op"), 1);
+        QCOMPARE(at("[@op"), 1);
+        QCOMPARE(at("\"@op"), 1);
+        QCOMPARE(at("'@op"), 1);
+        QCOMPARE(at("mail me@host"), -1);   // after a letter: an address
+        QCOMPARE(at("v2@x"), -1);           // after a digit
+        QCOMPARE(at("run `a @op"), -1);     // in a code span
+        QCOMPARE(at("run `a` @op"), 6 + 2); // after one
+        QCOMPARE(at("```\ncode @op"), -1);  // in a fence
+        QCOMPARE(at("```\ncode\n```\n@op"), 13);
+        QCOMPARE(at("@claude opus 5"), 0);  // spaces in the query
+        QCOMPARE(q("hi @claude opus 5"), QString("claude opus 5"));
+        QCOMPARE(at("@a\nb"), -1);          // a new line closes it
+        QCOMPARE(at("@ x"), -1);            // "@ " is just an at sign
+        QCOMPARE(at("@" + QString(40, 'a')), 0);
+        QCOMPARE(at("@" + QString(41, 'a')), -1); // too far back
+        QCOMPARE(at("ask @op now", 7), 4);  // the cursor, not the end
+        QCOMPARE(at("ask @op now", 3), -1);
+    }
+
+    // A token is "@label", with " · account" only when another account has that label; the
+    // label is the vendor's name without OpenRouter's "Vendor: ".
+    void mentionTokenText() {
+        QCOMPARE(Mentions::tokenFor("Claude Opus 5.5", "Work", false), QString("@Claude Opus 5.5"));
+        QCOMPARE(Mentions::tokenFor("Claude Opus 5.5", "Work", true), QString("@Claude Opus 5.5 · Work"));
+        QCOMPARE(Mentions::labelOf({{"name", "claude-opus-5-5"}, {"caps", QVariantMap{{"label", "Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
+        QCOMPARE(Mentions::labelOf({{"name", "anthropic/claude-opus-5.5"}, {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}}}}), QString("Claude Opus 5.5"));
+        QCOMPARE(Mentions::labelOf({{"name", "qwen3-coder"}, {"caps", QVariantMap{}}}), QString("qwen3-coder"));
+        QVERIFY(Mentions::holds("@Opus 5 now", "@Opus 5", 0));
+        QVERIFY(Mentions::holds("@Opus 5.", "@Opus 5", 0));     // a full stop after it
+        QVERIFY(!Mentions::holds("@Opus 5.5", "@Opus 5", 0));   // another model's name
+        QVERIFY(!Mentions::holds("@Opus 5x", "@Opus 5", 0));
+        QVERIFY(!Mentions::holds("a@Opus 5", "@Opus 5", 1));
+    }
+
+    // The picker's rows: grouped by account in the accounts' order, filtered on every word of
+    // the query (label, name, account), what can't run an agent dimmed with why.
+    void mentionPickerRows() {
+        const QVariantList models = twoAccounts(), providers = twoAccountProviders();
+        QVariantList rows = Mentions::rowsFor(models, providers, "");
+        QCOMPARE(rows.size(), 7);
+        QStringList groups, tokens;
+        for (const auto &r : rows) { groups << r.toMap().value("provider").toString(); tokens << r.toMap().value("token").toString(); }
+        QCOMPARE(groups, QStringList({"Work", "Work", "Personal", "Personal", "OpenRouter", "OpenRouter", "OpenRouter"}));
+        QCOMPARE(tokens[0], QString("@Claude Opus 5.5 · Work"));   // on two accounts: the account says which
+        QCOMPARE(tokens[1], QString("@Claude Haiku 5"));           // on one: the label alone
+        QCOMPARE(tokens[2], QString("@Claude Opus 5.5 · Personal"));
+        QCOMPARE(tokens[4], QString("@GPT-6"));
+        QCOMPARE(rows[5].toMap().value("usable").toBool(), false);
+        QCOMPARE(rows[5].toMap().value("reason").toString(), QString("embedding model"));
+        QCOMPARE(rows[6].toMap().value("reason").toString(), QString("can't use tools"));
+        QVERIFY(rows[0].toMap().value("usable").toBool());
+        // filtering: every word, anywhere in label, name and account
+        rows = Mentions::rowsFor(models, providers, "opus per");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0].toMap().value("id").toString(), QString("pv_p/claude-opus-5-5"));
+        rows = Mentions::rowsFor(models, providers, "Opus 5.5 · Work"); // (the token typed out)
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(Mentions::rowsFor(models, providers, "gpt").size(), 1);
+        QCOMPARE(Mentions::rowsFor(models, providers, "openrouter").size(), 3);
+        QCOMPARE(Mentions::rowsFor(models, providers, "nothing like it").size(), 0);
+        QCOMPARE(Mentions::rowsFor(models, providers, "", 3).size(), 3); // the cap
+        // one account with two models of a label (vendors stripped): their names tell them apart,
+        // and another account having it adds the account as well
+        QVariantList same = models;
+        same << QVariantMap{{"id", "pv_o/amazon/claude-opus-5.5"}, {"provider_id", "pv_o"}, {"name", "amazon/claude-opus-5.5"},
+                            {"caps", QVariantMap{{"label", "Amazon: Claude Opus 5.5"}, {"tools", true}}}}
+             << QVariantMap{{"id", "pv_o/anthropic/claude-opus-5.5"}, {"provider_id", "pv_o"}, {"name", "anthropic/claude-opus-5.5"},
+                            {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}, {"tools", true}}}}
+             << QVariantMap{{"id", "pv_o/x/gizmo"}, {"provider_id", "pv_o"}, {"name", "x/gizmo"}, {"caps", QVariantMap{{"label", "X: Gizmo"}}}}
+             << QVariantMap{{"id", "pv_o/y/gizmo"}, {"provider_id", "pv_o"}, {"name", "y/gizmo"}, {"caps", QVariantMap{{"label", "Y: gizmo"}}}};
+        QHash<QString, QString> tokenOf;
+        for (const auto &r : Mentions::rowsFor(same, providers, ""))
+            tokenOf.insert(r.toMap().value("id").toString(), r.toMap().value("token").toString());
+        QCOMPARE(tokenOf["pv_o/amazon/claude-opus-5.5"], QString("@Claude Opus 5.5 (amazon/claude-opus-5.5) · OpenRouter"));
+        QCOMPARE(tokenOf["pv_o/anthropic/claude-opus-5.5"], QString("@Claude Opus 5.5 (anthropic/claude-opus-5.5) · OpenRouter"));
+        QCOMPARE(tokenOf["pv_w/claude-opus-5-5"], QString("@Claude Opus 5.5 · Work")); // (alone on its account)
+        QCOMPARE(tokenOf["pv_o/x/gizmo"], QString("@Gizmo (x/gizmo)"));            // (case aside)
+        QCOMPARE(tokenOf["pv_o/y/gizmo"], QString("@gizmo (y/gizmo)"));
+    }
+
+    // Tokens follow the text they're in (a plain document, edited as typing does): edits
+    // before move them, edits inside or run into them drop them; Backspace and Delete take
+    // one out whole; what's sent is each whole token's text once.
+    void mentionTokensFollowEdits() {
+        QTextDocument doc;
+        doc.documentLayout(); // (a document reports its edits once it has a layout, as a text box's has)
+        Mentions m;
+        m.setTextDocument(&doc);
+        QTextCursor c(&doc);
+        c.insertText("ask @Claude Opus 5.5 to look");
+        m.add("pv_w/claude-opus-5-5", "@Claude Opus 5.5", 4);
+        QCOMPARE(m.mentions().size(), 1);
+        auto start = [&] { return m.mentions().value(0).toMap().value("start").toInt(); };
+        c.setPosition(0);
+        c.insertText("please "); // before: it moves
+        QCOMPARE(start(), 11);
+        c.setPosition(int(doc.toPlainText().size()));
+        c.insertText(" and @"); // after: it stays
+        QCOMPARE(start(), 11);
+        QCOMPARE(m.query(doc.toPlainText(), int(doc.toPlainText().size())).value("at").toInt(), int(doc.toPlainText().size()) - 1);
+        QCOMPARE(m.query(doc.toPlainText(), 14).value("at").toInt(), -1); // (in the token: no picker)
+        // atomic delete: Backspace at its end or inside, Delete at its start
+        QCOMPARE(m.deleteRange(11 + 16, 27, 27, true).value("start").toInt(), 11);
+        QCOMPARE(m.deleteRange(11 + 16, 27, 27, true).value("end").toInt(), 27);
+        QCOMPARE(m.deleteRange(15, 15, 15, true).value("start").toInt(), 11);
+        QCOMPARE(m.deleteRange(11, 11, 11, false).value("end").toInt(), 27);
+        QCOMPARE(m.deleteRange(11, 11, 11, true).value("start").toInt(), -1); // before it: as usual
+        QCOMPARE(m.deleteRange(28, 28, 28, true).value("start").toInt(), -1); // the space after it
+        QCOMPARE(m.deleteRange(0, 2, 13, true).value("end").toInt(), 27);     // a selection into it: grows
+        QCOMPARE(Mentions::payloadFor(doc.toPlainText(), m.mentions()),
+                 QVariantList({QVariantMap{{"model_id", "pv_w/claude-opus-5-5"}, {"text", "@Claude Opus 5.5"}}}));
+        // a letter typed straight after it: plain text again
+        c.setPosition(27);
+        c.insertText("x");
+        QVERIFY(m.mentions().isEmpty());
+        QVERIFY(Mentions::payloadFor(doc.toPlainText(), m.mentions()).isEmpty());
+        c.deletePreviousChar();
+        // an edit inside one drops it too
+        m.add("pv_w/claude-opus-5-5", "@Claude Opus 5.5", 11);
+        QCOMPARE(m.mentions().size(), 1);
+        c.setPosition(18);
+        c.insertText("!");
+        QVERIFY(m.mentions().isEmpty());
+        c.deletePreviousChar();
+        // "@" typed just before a token's own @ (the texts alone would say after it)
+        m.add("pv_w/claude-opus-5-5", "@Claude Opus 5.5", 11);
+        c.setPosition(11);
+        c.insertText("@ ");
+        QCOMPARE(start(), 13);
+        // the whole text replaced (a skill put in front): found again in the new text
+        doc.setPlainText("/review " + doc.toPlainText());
+        QCOMPARE(start(), 21);
+        // undo brings a token an edit broke back, as a token (at its place), and so does redo
+        doc.setPlainText("ask @Claude Opus 5.5 now");
+        doc.clearUndoRedoStacks();
+        m.clear();
+        m.add("pv_w/claude-opus-5-5", "@Claude Opus 5.5", 4);
+        c.setPosition(10);
+        c.insertText("Z"); // inside it: plain text
+        QVERIFY(m.mentions().isEmpty());
+        doc.undo();
+        QCOMPARE(m.mentions().size(), 1);
+        QCOMPARE(start(), 4);
+        c.setPosition(4);
+        c.setPosition(20, QTextCursor::KeepAnchor);
+        c.removeSelectedText(); // taken out whole (as Backspace does)
+        QVERIFY(m.mentions().isEmpty());
+        c.setPosition(0);
+        c.insertText("so "); // (an edit before it: the place moves)
+        doc.undo();
+        doc.undo(); // the token's text back where it was
+        QCOMPARE(doc.toPlainText(), QString("ask @Claude Opus 5.5 now"));
+        QCOMPARE(m.mentions().size(), 1);
+        QCOMPARE(start(), 4);
+        // given without places (a failed send, the transcript): found by their text, longest first
+        Mentions t;
+        QTextDocument d2;
+        d2.documentLayout();
+        d2.setPlainText("@Opus 5 and @Opus 5.5 · Work, @Opus 5");
+        t.setTextDocument(&d2);
+        t.setMentions({QVariantMap{{"model_id", "a"}, {"text", "@Opus 5"}}, QVariantMap{{"model_id", "b"}, {"text", "@Opus 5.5 · Work"}}});
+        QStringList placed;
+        for (const auto &v : t.mentions()) placed << v.toMap().value("model_id").toString() + ":" + v.toMap().value("start").toString();
+        QCOMPARE(placed, QStringList({"a:0", "b:12", "a:30"}));
+    }
+
+    // The composer's @ picker against a stand-in server: it opens where an @ starts a mention
+    // (not in an address or code), filters on words with spaces, puts the token in with Enter
+    // (the account only where the label collides), takes a token out whole with Backspace,
+    // sends the mentions with the message and gets them back when the send fails.
+    void mentionComposer() {
+        MockGitHost host;
+        int failSends = 0;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "POST" && req.path == "/threads/t1/messages") {
+                if (failSends > 0) {
+                    --failSends;
+                    status = 400;
+                    body = R"({"error":"the mentioned model GPT-6 is no longer available"})";
+                } else {
+                    body = "{}";
+                }
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url());
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Spike"},
+                                                    {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        QVERIFY(pane);
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QObject *tokens = pane->property("mentions").value<QObject *>();
+        QVERIFY(input && tokens);
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        auto open = [&] { return pane->property("mentionListOpen").toBool(); };
+        auto text = [&] { return input->property("text").toString(); };
+        auto reset = [&] { input->setProperty("text", ""); QMetaObject::invokeMethod(tokens, "clear"); };
+        auto rows = [&] { return h.find("mentionList")->property("count").toInt(); };
+        auto mentions = [&] { return tokens->property("mentions").toList(); };
+
+        // where it opens, and where it doesn't
+        h.type("mail me@op");
+        QVERIFY(!open());
+        reset();
+        h.type("run `x @op");
+        QVERIFY(!open());
+        reset();
+        h.type("ask @");
+        QTRY_VERIFY(open());
+        QCOMPARE(rows(), 7); // every model, by account
+        h.shot("mention-picker-dark");
+        h.type("opus per"); // words, with a space
+        QTRY_COMPARE(rows(), 1);
+        h.shot("mention-picker-filtered");
+        h.key(Qt::Key_Return); // puts the token in (doesn't send)
+        QCOMPARE(text(), QString("ask @Claude Opus 5.5 · Personal "));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("model_id").toString(), QString("pv_p/claude-opus-5-5"));
+        QVERIFY(!open());
+        QCOMPARE(host.count("POST", "/threads/t1/messages"), 0);
+        h.type("to review");
+        QCOMPARE(mentions().size(), 1);
+        h.shot("mention-token-composer");
+        // Backspace at its end takes it out whole
+        input->setProperty("cursorPosition", 4 + int(QString("@Claude Opus 5.5 · Personal").size()));
+        h.key(Qt::Key_Backspace);
+        QCOMPARE(text(), QString("ask  to review"));
+        QVERIFY(mentions().isEmpty());
+        // a label on one account only: no account in the token
+        reset();
+        h.type("@haiku");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Tab);
+        QCOMPARE(text(), QString("@Claude Haiku 5 "));
+        // a letter typed into it: plain text again, not sent as a mention
+        input->setProperty("cursorPosition", 3);
+        h.type("x");
+        QVERIFY(mentions().isEmpty());
+        // Esc closes it for that @; a space with nothing matching closes it too
+        reset();
+        h.type("@cl");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Escape);
+        QVERIFY(!open());
+        h.type("au");
+        QVERIFY(!open());
+        reset();
+        h.type("@zzz");
+        QTRY_VERIFY(open());
+        QCOMPARE(rows(), 0);
+        h.type(" ");
+        QVERIFY(!open());
+        // a model that can't run an agent is shown, dimmed, and Enter doesn't take it (it sends)
+        reset();
+        h.type("@embedding");
+        QTRY_COMPARE(rows(), 1);
+        QVERIFY(!h.eval(pane, "mentionPicker.hasUsable").toBool());
+
+        // sent with the message: [{model_id, text}]
+        reset();
+        h.type("@haiku");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return);
+        h.type("check it");
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QJsonObject body;
+        for (const auto &r : host.log)
+            if (r.path == "/threads/t1/messages") body = r.body;
+        QCOMPARE(body["text"].toString(), QString("@Claude Haiku 5 check it"));
+        QCOMPARE(QJsonDocument(body["mentions"].toArray()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"([{"model_id":"pv_w/claude-haiku-5","text":"@Claude Haiku 5"}])"));
+        QCOMPARE(text(), QString());
+        QVERIFY(mentions().isEmpty());
+
+        // a failed send gives the text back with its mentions, in place
+        failSends = 1;
+        h.type("then @gpt");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return);
+        h.type("too");
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 2);
+        QTRY_COMPARE(text(), QString("then @GPT-6 too"));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("model_id").toString(), QString("pv_o/openai/gpt-6"));
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 5);
+
+        // the whole text set at once (a skill put in front, as Main.qml's compose does): it moves
+        input->setProperty("text", "/review " + text());
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 13);
+
+        // each chat keeps its own draft, tokens included
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Other"},
+                                                    {"model_id", "pv_w/claude-haiku-5"}});
+        auto openChat = [&](const char *id) { h.backend.m_threadId = id; emit h.backend.threadSelected(); emit h.backend.threadChanged(); QTest::qWait(5); };
+        openChat("t2");
+        QCOMPARE(text(), QString());
+        QVERIFY(mentions().isEmpty());
+        h.type("other @haiku");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return);
+        openChat("t1");
+        QCOMPARE(text(), QString("/review then @GPT-6 too"));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("model_id").toString(), QString("pv_o/openai/gpt-6"));
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 13);
+        openChat("t2");
+        QCOMPARE(text(), QString("other @Claude Haiku 5 "));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 6);
+        openChat("t1");
+
+        // the model went away meanwhile: the token stays, drawn as gone
+        QVariantList left;
+        for (const auto &m : h.backend.m_models)
+            if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
+        h.backend.m_models = left;
+        emit h.backend.modelsChanged();
+        QVERIFY(!tokens->property("known").toStringList().contains("pv_o/openai/gpt-6"));
+        h.shot("mention-token-gone");
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // Pictures of the picker in the light look too, in a coordinator (its hint differs).
+    void mentionPickerLight() {
+        AppHarness h("http://127.0.0.1:1", "light");
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t0", QVariantMap{{"id", "t0"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}, {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t0";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        h.type("start a reviewer on @");
+        QTRY_VERIFY(pane->property("mentionListOpen").toBool());
+        QTRY_VERIFY(h.texts().contains("The coordinator starts an agent on each model you mention")); // (once it fades in)
+        h.shot("mention-picker-light");
+        h.type("opus wo");
+        QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 1);
+        h.key(Qt::Key_Return);
+        h.type("to check the diff");
+        h.shot("mention-token-composer-light");
+        // a short window: the list fits in the room above the composer
+        h.view.resize(1000, 430);
+        input->setProperty("text", "");
+        h.type("@");
+        QTRY_VERIFY(pane->property("mentionListOpen").toBool());
+        QTest::qWait(300);
+        QQuickItem *panel = qobject_cast<QQuickItem *>(h.find("mentionPanel"));
+        QVERIFY(panel);
+        QVERIFY2(panel->mapToScene(QPointF(0, 0)).y() >= 0, "the picker runs off the top");
+        h.shot("mention-picker-short");
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // In the transcript, a message's @model tokens (its mentions' snapshot) are coloured in
+    // its bubble, a removed model's muted; the text stays plain (markup is shown as typed).
+    // A change of effort is a one-line notice.
+    void mentionTranscript() {
+        ChatModel m;
+        const QVariantList mentions{QVariantMap{{"model_id", "pv_p/claude-opus-5-5"}, {"text", "@Claude Opus 5.5 · Personal"}, {"label", "Claude Opus 5.5"},
+                                                {"provider_id", "pv_p"}, {"provider", "Personal"}},
+                                    QVariantMap{{"model_id", "pv_x/gone"}, {"text", "@Old Model"}, {"label", "Old Model"}, {"provider_id", "pv_x"}, {"provider", "Lab"}}};
+        m.apply(ev(1, "user_message", {{"text", "Have @Claude Opus 5.5 · Personal and @Old Model review <b>this</b>"}, {"mentions", mentions}}));
+        QCOMPARE(m.items()[0].meta.value("mentions").toList(), mentions);
+        m.apply(ev(2, "effort", {{"from", ""}, {"to", "high"}, {"model_id", "pv_w/claude-opus-5-5"}}));
+        m.apply(ev(3, "effort", {{"from", "high"}, {"to", "xhigh"}, {"model_id", "pv_w/claude-opus-5-5"}}));
+        m.apply(ev(4, "effort", {{"from", "xhigh"}, {"to", ""}, {"model_id", "pv_w/claude-opus-5-5"}}));
+        QCOMPARE(m.items()[1].title, QString("Effort set to high"));
+        QCOMPARE(m.items()[2].title, QString("Effort set to extra high"));
+        QCOMPARE(m.items()[3].title, QString("Effort set to the default"));
+        QCOMPARE(m.items()[1].meta.value("icon").toString(), QString("effort"));
+        // (the lean history the app caches keeps them)
+        QCOMPARE(Backend::leanEvent(ev(1, "user_message", {{"text", "x"}, {"mentions", mentions}})).value("payload").toMap().value("mentions").toList(), mentions);
+
+        for (const QString look : {"dark", "light"}) {
+            AppHarness h("http://127.0.0.1:1", look, 760, 260);
+            stubMentionModels(h.backend);
+            h.backend.m_chat.apply(ev(1, "user_message", {{"text", "Have @Claude Opus 5.5 · Personal and @Old Model review <b>this</b>"}, {"mentions", mentions}}));
+            h.backend.m_chat.apply(ev(2, "effort", {{"from", ""}, {"to", "high"}, {"model_id", "pv_w/claude-opus-5-5"}}));
+            QVERIFY2(h.load("Rectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.topMargin: 20; model: backend.chat; delegate: MessageDelegate { columnWidth: 720 } } }"),
+                     qPrintable(h.warnings.join("\n")));
+            QQuickItem *bubble = nullptr;
+            QTRY_VERIFY((bubble = h.showing("userText")));
+            QCOMPARE(bubble->property("textFormat").toInt(), 0); // PlainText: "<b>" shows as typed
+            QVERIFY(h.texts().contains("<b>this</b>"));
+            QVERIFY(h.texts().contains("Effort set to high"));
+            QObject *styled = bubble->parentItem()->findChild<QObject *>("userMentions"); // (in a delegate: through the bubble)
+            QVERIFY(styled);
+            QStringList placed;
+            for (const auto &v : styled->property("mentions").toList())
+                placed << v.toMap().value("text").toString() + "@" + v.toMap().value("start").toString();
+            QCOMPARE(placed, QStringList({"@Claude Opus 5.5 · Personal@5", "@Old Model@37"}));
+            QVERIFY(!styled->property("known").toStringList().contains("pv_x/gone")); // (drawn muted)
+            h.shot("mention-bubble-" + look);
+            QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        }
+    }
+
+    // The model picker shows an effort row for the highlighted model only when it has levels;
+    // ← and → choose one (else they move in the filter); Enter sends the model and the level
+    // in one PATCH, or the level alone for the chat's own model. The chat's model chip says
+    // the effort in effect: its own, else the project's default when the model has it.
+    void effortInModelPicker() {
+        MockGitHost host;
+        QList<QJsonObject> patches;
+        QJsonObject thread{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-haiku-5"}, {"effort", ""}};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "PATCH" && req.path == "/threads/t1") {
+                patches << req.body;
+                for (const QString &k : req.body.keys())
+                    thread[k] = req.body[k];
+                body = QJsonDocument(thread).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 1000, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", thread.toVariantMap());
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_project = {{"id", "p"}, {"name", "Demo"}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        emit h.backend.threadSelected();
+        emit h.backend.threadChanged();
+        QObject *mp = h.find("mp");
+        auto chip = [&] { return h.showing("modelChipText")->property("text").toString(); };
+        auto effortShown = [&] { return h.showing("effortRow") != nullptr; };
+        QCOMPARE(chip(), QString("Work · claude-haiku-5"));
+
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-haiku-5"));
+        QVERIFY(!effortShown()); // haiku has no levels
+        h.key(Qt::Key_Up); // Opus (Work): it has
+        QCOMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-opus-5-5"));
+        QTRY_VERIFY(effortShown());
+        QCOMPARE(mp->property("effort").toString(), QString());
+        QVERIFY(h.texts().contains("Changing it re-reads the conversation once."));
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Right);
+        QCOMPARE(mp->property("effort").toString(), QString("high"));
+        h.key(Qt::Key_Right);
+        h.key(Qt::Key_Left);
+        QCOMPARE(mp->property("effort").toString(), QString("high"));
+        h.shot("model-picker-effort");
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(QJsonDocument(patches[0]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"high","model_id":"pv_w/claude-opus-5-5"})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · high"));
+
+        // the chat's own model: only the level changes
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QCOMPARE(mp->property("effort").toString(), QString("high")); // (starts at the chat's)
+        h.key(Qt::Key_Left);
+        h.key(Qt::Key_Return);
+        QTRY_COMPARE(patches.size(), 2);
+        QCOMPARE(QJsonDocument(patches[1]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"medium"})"));
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · medium"));
+
+        // a model without levels: ← and → move in the filter
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.type("sonnet");
+        QTRY_COMPARE(mp->property("highlightedId").toString(), QString("pv_p/claude-sonnet-5"));
+        QVERIFY(!effortShown());
+        QObject *filter = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "sonnet") filter = i;
+        QVERIFY(filter);
+        const int at = filter->property("cursorPosition").toInt();
+        h.key(Qt::Key_Left);
+        QCOMPARE(filter->property("cursorPosition").toInt(), at - 1);
+        QMetaObject::invokeMethod(mp, "close");
+
+        // a filter typed for a model with levels: ← moves in it, Alt+← changes the level
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.type("opus-5-5");
+        QTRY_COMPARE(mp->property("targetId").toString(), QString("pv_w/claude-opus-5-5"));
+        QVERIFY(effortShown());
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "opus-5-5") filter = i;
+        const QString was = mp->property("effort").toString();
+        const int end = filter->property("cursorPosition").toInt();
+        h.key(Qt::Key_Left);
+        QCOMPARE(filter->property("cursorPosition").toInt(), end - 1);
+        QCOMPARE(mp->property("effort").toString(), was);
+        h.key(Qt::Key_Left, Qt::AltModifier);
+        QVERIFY(mp->property("effort").toString() != was);
+        QMetaObject::invokeMethod(mp, "close");
+
+        // no level of its own: the project's default, when the model has it
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-opus-5-5"}, {"effort", ""}});
+        h.backend.m_project.insert("default_effort", "max");
+        emit h.backend.projectChanged();
+        emit h.backend.threadChanged();
+        QTRY_COMPARE(chip(), QString("Work · claude-opus-5-5 · max"));
+        h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-haiku-5"}, {"effort", ""}});
+        emit h.backend.threadChanged();
+        QTRY_COMPARE(chip(), QString("Work · claude-haiku-5")); // (haiku hasn't that level)
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // Project settings: "Default effort" by the default model, saved with the form.
+    void projectDefaultEffort() {
+        AppHarness h("http://127.0.0.1:1", "dark", 1100, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_project = {{"id", "pj"}, {"name", "Demo"}, {"default_model", "pv_w/claude-opus-5-5"}, {"default_effort", "high"}};
+        h.backend.m_projectId = "pj";
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pd = h.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        pd->setProperty("section", "models");
+        QObject *sel = h.find("defaultEffort");
+        QVERIFY(sel);
+        QCOMPARE(sel->property("currentIndex").toInt(), 4); // Model's default, Minimal, Low, Medium, High
+        QCOMPARE(sel->property("displayText").toString(), QString("High"));
+        QVariant body;
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString("high"));
+        QVERIFY(!pd->property("dirty").toBool());
+        h.shot("project-default-effort");
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 6));
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString("max"));
+        QVERIFY(pd->property("dirty").toBool());
+        QVERIFY(pd->property("marks").toMap().value("models").toBool());
+        QMetaObject::invokeMethod(sel, "activated", Q_ARG(int, 0));
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, body));
+        QCOMPARE(body.toMap().value("default_effort").toString(), QString()); // the model's own
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // Settings → Models: every provider can be renamed (a taken name is caught before sending,
+    // the server's refusal shown under the field); OpenRouter's card has its service tier.
+    void providerRenameAndTier() {
+        MockGitHost host;
+        QJsonArray providers{QJsonObject{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}, {"has_key", true}, {"service_tier", ""}},
+                             QJsonObject{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}, {"has_key", true}, {"service_tier", ""}},
+                             QJsonObject{{"id", "pv_o"}, {"name", "OpenRouter"}, {"kind", "openrouter"}, {"has_key", true}, {"service_tier", "flex"}}};
+        QList<QPair<QString, QJsonObject>> patches;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/providers") {
+                body = QJsonDocument(providers).toJson();
+                return true;
+            }
+            if (req.method == "GET" && req.path == "/models") {
+                body = QJsonDocument(QJsonArray::fromVariantList(twoAccounts())).toJson();
+                return true;
+            }
+            if (req.method == "PATCH" && req.path.startsWith("/providers/")) {
+                patches << qMakePair(req.path, req.body);
+                if (req.body["name"].toString() == "Clash") {
+                    status = 409;
+                    body = R"({"error":"a connection named Clash already exists"})";
+                    return true;
+                }
+                for (int i = 0; i < providers.size(); ++i) {
+                    QJsonObject p = providers[i].toObject();
+                    if ("/providers/" + p["id"].toString() != req.path) continue;
+                    for (const QString &k : req.body.keys()) p[k] = req.body[k];
+                    providers[i] = p;
+                    body = QJsonDocument(QJsonObject{{"provider", p}, {"models", QJsonArray()}}).toJson();
+                }
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_providers = providers.toVariantList();
+        h.backend.m_models = twoAccounts();
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        // the service tier: OpenRouter's card only, showing what's saved
+        QList<QQuickItem *> tiers;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "serviceTier"))
+            if (i->isVisible()) tiers << i;
+        QCOMPARE(tiers.size(), 1);
+        QCOMPARE(tiers[0]->property("currentIndex").toInt(), 2);
+        QCOMPARE(tiers[0]->property("displayText").toString(), QString("Flex"));
+        QVERIFY(h.texts().contains("Cheaper, may be slower or refused when busy."));
+        // rename: the OpenRouter account's pencil (the last), the editor in place
+        QList<QQuickItem *> pencils = itemsNamed(h.view.contentItem(), "renameProvider");
+        QCOMPARE(pencils.size(), 3); // every provider
+        h.click(pencils.last());
+        QTRY_COMPARE(mp->property("renaming").toString(), QString("pv_o"));
+        QQuickItem *field = h.showing("providerRenameField");
+        QVERIFY(field);
+        QCOMPARE(field->property("text").toString(), QString("OpenRouter"));
+        field->setProperty("text", "work"); // another's name (case aside): caught here
+        QVERIFY(!h.showing("providerRenameSave")->isEnabled());
+        QVERIFY(h.texts().contains("Another provider is already called that."));
+        field->setProperty("text", "OpenRouter (team)");
+        QVERIFY(h.showing("providerRenameSave")->isEnabled());
+        h.shot("openrouter-card-tier-rename");
+        // the server refuses: its word under the field, which keeps what was typed
+        field->setProperty("text", "Clash");
+        h.click(h.showing("providerRenameSave"));
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(patches[0].first, QString("/providers/pv_o"));
+        QTRY_VERIFY(h.showing("providerRenameError"));
+        QCOMPARE(h.showing("providerRenameError")->property("text").toString(), QString("a connection named Clash already exists"));
+        QCOMPARE(h.showing("providerRenameField")->property("text").toString(), QString("Clash"));
+        h.shot("provider-rename-error");
+        // accepted: the editor closes, the list shows the new name
+        h.showing("providerRenameField")->setProperty("text", "Team router");
+        QMetaObject::invokeMethod(mp, "rename", Q_ARG(QVariant, h.backend.m_providers[2]), Q_ARG(QVariant, "Team router"));
+        QTRY_COMPARE(patches.size(), 2);
+        QCOMPARE(QJsonDocument(patches[1].second).toJson(QJsonDocument::Compact), QByteArray(R"({"name":"Team router"})"));
+        QTRY_COMPARE(mp->property("renaming").toString(), QString());
+        QTRY_VERIFY(h.texts().contains("Team router"));
+        // the tier
+        QQuickItem *tier = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *i : itemsNamed(h.view.contentItem(), "serviceTier")) if (i->isVisible()) tier = i; return tier != nullptr; }());
+        QMetaObject::invokeMethod(tier, "activated", Q_ARG(int, 3));
+        QTRY_COMPARE(patches.size(), 3);
+        QCOMPARE(patches[2].first, QString("/providers/pv_o"));
+        QCOMPARE(QJsonDocument(patches[2].second).toJson(QJsonDocument::Compact), QByteArray(R"({"service_tier":"priority"})"));
+        // another app changed one: the `provider` event reloads the list
+        const int asked = host.count("GET", "/providers");
+        h.backend.handleEvent({{"id", 0}, {"type", "provider"}, {"payload", providers[0].toObject().toVariantMap()}});
+        QTRY_COMPARE(host.count("GET", "/providers"), asked + 1);
+        QStringList bad;
+        for (const QString &w : h.bad())
+            if (!w.contains("/events")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Opt-in, against a real (scratch) server: SB_LIVE_SERVER is its address, with two
+    // self-hosted providers "Lab A" and "Lab B" serving qwen3-coder each, and a project
+    // whose main chat is open. Mentions, a refused send, rename and the project's effort,
+    // all through the real API. (Run it against a server with a fake docker.)
+    void mentionsLive() {
+        const QString url = qEnvironmentVariable("SB_LIVE_SERVER");
+        if (url.isEmpty())
+            QSKIP("set SB_LIVE_SERVER to a scratch server");
+        AppHarness h(url, "dark", 1100, 760);
+        QString toasts;
+        QObject::connect(&h.backend, &Backend::toast, [&](const QString &m) { toasts += m + "\n"; });
+        h.backend.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!h.backend.m_threadId.isEmpty() && h.backend.m_models.size() >= 4 && h.backend.m_providers.size() >= 2, 10000);
+        QString labA, labB;
+        for (const auto &p : h.backend.m_providers) {
+            if (p.toMap().value("name") == "Lab A") labA = p.toMap().value("id").toString();
+            if (p.toMap().value("name") == "Lab B") labB = p.toMap().value("id").toString();
+        }
+        QVERIFY(!labA.isEmpty() && !labB.isEmpty());
+        // the main chat on Lab A's qwen
+        bool done = false;
+        h.backend.call("PATCH", "/threads/" + h.backend.m_threadId, QVariantMap{{"model_id", labA + "/qwen3-coder"}}, [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QObject *tokens = pane->property("mentions").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        h.type("@qwen");
+        QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 2);
+        QVERIFY(h.texts().contains("LAB A") && h.texts().contains("LAB B"));
+        h.shot("live-mention-picker");
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Return);
+        QCOMPARE(input->property("text").toString(), QString("@qwen3-coder · Lab B "));
+        const QString ask = "review plan " + QString::number(QDateTime::currentSecsSinceEpoch() % 100000); // (this run's)
+        h.type(ask);
+        h.key(Qt::Key_Return); // sent: the coordinator gets it
+        QTRY_COMPARE(input->property("text").toString(), QString());
+        QQuickItem *bubble = nullptr;
+        auto newest = [&] { // (the chat may hold earlier runs' messages)
+            bubble = nullptr;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "userText"))
+                if (i->isVisible() && i->property("text").toString() == "@qwen3-coder · Lab B " + ask) bubble = i;
+            return bubble != nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(newest(), 5000);
+        QObject *styled = bubble->parentItem()->findChild<QObject *>("userMentions");
+        QTRY_COMPARE(styled->property("mentions").toList().size(), 1);
+        QCOMPARE(styled->property("mentions").toList()[0].toMap().value("model_id").toString(), labB + "/qwen3-coder");
+        h.shot("live-mention-sent");
+
+        // its account removed meanwhile (another device): the send is refused, the text kept
+        h.type("then @gpt");
+        QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 1);
+        h.key(Qt::Key_Return);
+        h.type("checks it");
+        done = false;
+        h.backend.call("DELETE", "/providers/" + labB, {}, [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        h.key(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(toasts.isEmpty() == false || input->property("text").toString() != "", 5000);
+        QTRY_COMPARE(input->property("text").toString(), QString("then @gpt-oss-120b checks it"));
+        QCOMPARE(tokens->property("mentions").toList().size(), 1);
+        h.backend.refresh(); // (the models now: the token is drawn gone)
+        QTRY_VERIFY(!tokens->property("known").toStringList().contains(labB + "/gpt-oss-120b"));
+        h.shot("live-mention-refused");
+
+        // effort on a model without levels: no row, and the server refuses one
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QVERIFY(h.showing("effortBox") == nullptr);
+        QMetaObject::invokeMethod(mp, "close");
+        toasts.clear();
+        h.backend.setEffort("high");
+        QTRY_VERIFY(!toasts.isEmpty());
+        qInfo("server on an effort for a model without levels: %s", qPrintable(toasts.trimmed()));
+
+        // rename through Settings → Models: a name taken on the server (not yet in this list)
+        // comes back as its error; then a free one
+        AppHarness s(url, "dark", 900, 700);
+        s.backend.refresh();
+        QTRY_VERIFY(s.backend.m_providers.size() >= 1);
+        QVERIFY(s.load("Rectangle { color: Ui.bg; Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"));
+        done = false;
+        s.backend.call("POST", "/providers", QVariantMap{{"name", "Lab C"}, {"kind", "openai-compatible"}, {"base_url", "http://127.0.0.1:7793/v1"}, {"api_key", ""}},
+                       [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        QObject *pane2 = s.find("mp");
+        QVariantMap a;
+        for (const auto &p : s.backend.m_providers)
+            if (p.toMap().value("id") == labA) a = p.toMap();
+        pane2->setProperty("renaming", labA);
+        QTRY_VERIFY(s.showing("providerRenameField"));
+        s.showing("providerRenameField")->setProperty("text", "Lab C");
+        s.click(s.showing("providerRenameSave"));
+        QTRY_VERIFY_WITH_TIMEOUT(s.showing("providerRenameError") != nullptr, 5000);
+        qInfo("server on a taken name: %s", qPrintable(s.showing("providerRenameError")->property("text").toString()));
+        s.shot("live-provider-rename-taken");
+        QMetaObject::invokeMethod(pane2, "rename", Q_ARG(QVariant, a), Q_ARG(QVariant, "Lab A team"));
+        QTRY_COMPARE_WITH_TIMEOUT(pane2->property("renaming").toString(), QString(), 5000);
+        QTRY_VERIFY(s.texts().contains("Lab A team"));
+        QVariant got;
+        done = false;
+        s.backend.call("GET", "/providers", {}, [&](const QString &, const QVariant &d) { got = d; done = true; });
+        QTRY_VERIFY(done);
+        QVERIFY(QJsonDocument::fromVariant(got).toJson().contains("\"Lab A team\""));
+
+        // the project's default effort, saved with the form
+        AppHarness d(url, "dark", 1100, 760);
+        d.backend.refresh();
+        QTRY_VERIFY(!d.backend.m_project.isEmpty() && !d.backend.m_models.isEmpty());
+        QVERIFY(d.load("Item { ProjectDialog { objectName: \"pd\" } }"));
+        QObject *pd = d.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(d.find("defaultEffort"), "activated", Q_ARG(int, 6));
+        QVariant draft;
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, draft));
+        QCOMPARE(draft.toMap().value("default_effort").toString(), QString("max"));
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_VERIFY_WITH_TIMEOUT(!pd->property("saving").toBool(), 5000);
+        QCOMPARE(pd->property("err").toString(), QString());
+        done = false;
+        d.backend.call("GET", "/projects/" + d.backend.m_projectId, {}, [&](const QString &, const QVariant &v) { got = v; done = true; });
+        QTRY_VERIFY(done);
+        QCOMPARE(got.toMap().value("project").toMap().value("default_effort").toString(), QString("max"));
+    }
+
+    // The review's composer cases: a failed send lands in the chat it was sent to, never the
+    // open one; "@word" text that wasn't typed now (a draft, a restore) opens no list and
+    // leaves Up and Down alone, nor does a query with spaces that matches nothing; the
+    // highlighted model survives the models reloading; a mention of a model that's gone
+    // holds the message back; drafts of deleted chats go.
+    void mentionComposerReview() {
+        MockGitHost host;
+        host.delayMs = 300; // (time to change chats before the answer)
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "POST" && req.path == "/threads/t1/messages") {
+                status = 400;
+                body = R"({"error":"mention one model to switch this chat to"})";
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url());
+        stubMentionModels(h.backend);
+        for (const char *id : {"t1", "t2"})
+            h.backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", id},
+                                                      {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QObject *tokens = pane->property("mentions").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        auto open = [&] { return pane->property("mentionListOpen").toBool(); };
+        auto text = [&] { return input->property("text").toString(); };
+        auto openChat = [&](const char *id) { h.backend.m_threadId = id; emit h.backend.threadSelected(); emit h.backend.threadChanged(); QTest::qWait(5); };
+        auto mentions = [&] { return tokens->property("mentions").toList(); };
+
+        // a failed send, answered after the user moved to another chat
+        h.type("@haiku");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.type("and @gpt");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.key(Qt::Key_Return); // sent
+        QCOMPARE(text(), QString());
+        openChat("t2");
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QTest::qWait(500); // (the refusal arrives)
+        QCOMPARE(text(), QString());      // not into this chat
+        QVERIFY(mentions().isEmpty());
+        openChat("t1");                    // but back in its own
+        QCOMPARE(text(), QString("@Claude Haiku 5 and @GPT-6"));
+        QCOMPARE(mentions().size(), 2);
+        // ("@word" there now wasn't typed: no list, Up and Down move in the text)
+        QVERIFY(!open());
+        input->setProperty("text", "");
+
+        // text with an @ set at once (not typed): no list
+        input->setProperty("text", "hi @cla");
+        input->setProperty("cursorPosition", 7);
+        QTest::qWait(20);
+        QVERIFY(!open());
+        input->setProperty("text", "");
+        // a query with spaces matching nothing: no list, and Up/Down aren't taken
+        h.type("line one");
+        h.key(Qt::Key_Return, Qt::ShiftModifier);
+        h.type("@zz yy");
+        QTest::qWait(20);
+        QVERIFY(!open());
+        const int before = input->property("cursorPosition").toInt();
+        h.key(Qt::Key_Up);
+        QVERIFY(input->property("cursorPosition").toInt() < before);
+        input->setProperty("text", "");
+
+        // the highlighted model, kept when the models reload
+        h.type("@");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Down);
+        QObject *picker = h.find("mentionList");
+        const int idx = picker->property("currentIndex").toInt();
+        QCOMPARE(idx, 2);
+        h.backend.m_models = QVariantList(h.backend.m_models); // (the same models, loaded again)
+        emit h.backend.modelsChanged();
+        QTest::qWait(20);
+        QCOMPARE(picker->property("currentIndex").toInt(), idx);
+        h.type("c"); // a new query: the first again
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        h.key(Qt::Key_Escape);
+        input->setProperty("text", "");
+
+        // a mention of a model that's gone holds the message back, with a note
+        h.type("@gpt");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.type("go");
+        QVariantList left;
+        for (const auto &m : h.backend.m_models)
+            if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
+        h.backend.m_models = left;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(pane->property("goneMention").toBool());
+        QVERIFY(h.texts().contains("A mentioned model is gone: replace it to send"));
+        const int posts = host.count("POST", "/threads/t1/messages");
+        h.key(Qt::Key_Return);
+        QTest::qWait(400);
+        QCOMPARE(host.count("POST", "/threads/t1/messages"), posts);
+        QCOMPARE(text(), QString("@GPT-6 go"));
+        h.shot("mention-gone-blocks-send");
+
+        // drafts of deleted chats go (and a chat deleted while open keeps none)
+        openChat("t2");
+        h.type("draft for t2");
+        openChat("t1");
+        QVERIFY(h.eval(pane, "drafts.t2 !== undefined").toBool());
+        h.backend.m_threads.remove("t2");
+        emit h.backend.threadsChanged();
+        QVERIFY(h.eval(pane, "drafts.t2 === undefined").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The model picker's effort row stays with the model chosen by keyboard while the mouse
+    // travels over other rows to reach it; a click on a level sets only the effort.
+    void effortRowIgnoresHover() {
+        MockGitHost host;
+        QList<QJsonObject> patches;
+        QJsonObject thread{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-opus-5-5"}, {"effort", ""}};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "PATCH" && req.path == "/threads/t1") {
+                patches << req.body;
+                for (const QString &k : req.body.keys()) thread[k] = req.body[k];
+                body = QJsonDocument(thread).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 1000, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", thread.toVariantMap());
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QTest::qWait(300);
+        QQuickItem *box = h.showing("effortBox");
+        QVERIFY(box && h.showing("effortRow"));
+        const qreal boxY = box->mapToScene(QPointF(0, 0)).y();
+        // the mouse down the list, over haiku (no levels) and others
+        QQuickItem *haiku = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickText") && i->property("text").toString() == "claude-haiku-5" && i->isVisible()) haiku = i;
+        QVERIFY(haiku);
+        const QPoint over = haiku->mapToScene(QPointF(haiku->width() / 2, haiku->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, over);
+        QTRY_COMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-haiku-5"));
+        QCOMPARE(mp->property("targetId").toString(), QString("pv_w/claude-opus-5-5")); // the row didn't follow
+        QVERIFY(h.showing("effortRow"));
+        QCOMPARE(box->mapToScene(QPointF(0, 0)).y(), boxY); // nothing moved
+        // on to the level, and a click: only the effort changes, on the chat's model
+        QQuickItem *high = nullptr;
+        for (QQuickItem *i : itemsNamed(h.showing("effortRow"), ""))
+            if (i->inherits("QQuickText") && i->property("text").toString() == "High") high = i;
+        QVERIFY(high);
+        const QPoint at = high->mapToScene(QPointF(high->width() / 2, high->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, QPoint(at.x(), (over.y() + at.y()) / 2));
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(QJsonDocument(patches[0]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"high"})"));
+        // and a model with none, chosen by keyboard: the room stays, saying so
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.key(Qt::Key_Down);
+        QTRY_COMPARE(mp->property("targetId").toString(), QString("pv_w/claude-haiku-5"));
+        QVERIFY(!h.showing("effortRow"));
+        QVERIFY(h.texts().contains("This model has no effort levels to choose from."));
+        h.shot("model-picker-effort-none");
     }
 };
 

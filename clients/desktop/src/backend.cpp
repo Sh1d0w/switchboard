@@ -1393,15 +1393,32 @@ void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen
 
 // ---------- actions ----------
 
-void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments) {
-    if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
-        return;
+QVariantMap Backend::messageBody(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions) {
     QVariantMap body{{"text", text}, {"grant", QVariantMap{{"push", push}, {"pr", pr}}}};
     if (!attachments.isEmpty())
         body.insert("attachments", attachments);
-    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text, attachments](const QString &err, const QVariant &) {
+    QVariantList sent; // [{model_id, text}] only, and only tokens the text holds
+    for (const auto &v : mentions) {
+        const QVariantMap m = v.toMap();
+        const QString token = m.value("text").toString();
+        if (!token.startsWith(QLatin1Char('@')) || !text.contains(token) || m.value("model_id").toString().isEmpty())
+            continue;
+        sent << QVariantMap{{"model_id", m.value("model_id")}, {"text", token}};
+    }
+    if (!sent.isEmpty())
+        body.insert("mentions", sent);
+    return body;
+}
+
+void Backend::sendMessage(const QString &text, bool push, bool pr, const QVariantList &attachments, const QVariantList &mentions) {
+    if (m_threadId.isEmpty() || (text.trimmed().isEmpty() && attachments.isEmpty()))
+        return;
+    const QVariantMap body = messageBody(text, push, pr, attachments, mentions);
+    const QVariantList sent = body.value("mentions").toList();
+    const QString tid = m_threadId;
+    call("POST", "/threads/" + tid + "/messages", body, [this, text, attachments, sent, tid](const QString &err, const QVariant &) {
         if (!err.isEmpty())
-            emit messageFailed(text, err, attachments);
+            emit messageFailed(text, err, attachments, sent, tid);
     });
 }
 
@@ -1777,10 +1794,17 @@ void Backend::stop(bool tree) {
     });
 }
 
-void Backend::setModel(const QString &modelId) {
+void Backend::setModel(const QString &modelId, const QVariant &effort) {
     if (m_threadId.isEmpty())
         return;
-    call("PATCH", "/threads/" + m_threadId, QVariantMap{{"model_id", modelId}}, [this](const QString &err, const QVariant &data) {
+    QVariantMap body;
+    if (!modelId.isEmpty())
+        body.insert("model_id", modelId);
+    if (effort.isValid() && !effort.isNull())
+        body.insert("effort", effort.toString());
+    if (body.isEmpty())
+        return;
+    call("PATCH", "/threads/" + m_threadId, body, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty()) {
             emit toast(err);
             return;
@@ -1788,11 +1812,14 @@ void Backend::setModel(const QString &modelId) {
         const QVariantMap t = data.toMap();
         QVariantMap cur = m_threads.value(t.value("id").toString()).toMap();
         cur.insert("model_id", t.value("model_id"));
+        cur.insert("effort", t.value("effort").toString()); // (kept, or cleared when the new model hasn't the level)
         m_threads.insert(t.value("id").toString(), cur);
         scheduleTree();
         emit threadChanged();
     });
 }
+
+void Backend::setEffort(const QString &effort) { setModel(QString(), effort); }
 
 void Backend::answer(const QString &inboxId, const QString &text) {
     call("POST", "/inbox/" + inboxId + "/answer", QVariantMap{{"text", text}}, [this, inboxId](const QString &err, const QVariant &) {
@@ -2076,6 +2103,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         emit reviewEvent(tid, type);
     if (type == "machines") {
         loadMachines();
+        return;
+    }
+    if (type == "provider") { // a provider renamed or its service tier changed (here or in another app)
+        loadModels();
         return;
     }
     if (type == "advisor") { // another app changed the server's default advisor

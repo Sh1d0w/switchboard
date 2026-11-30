@@ -23,6 +23,7 @@
         <file>MemoryTidyCard.qml</file>
         <file>SkillsEditor.qml</file>
         <file>SkillPicker.qml</file>
+        <file>MentionPicker.qml</file>
         <file>SoftShadow.qml</file>
         <file>SoftShadowNative.qml</file>
         <file>SoftShadowFallback.qml</file>
