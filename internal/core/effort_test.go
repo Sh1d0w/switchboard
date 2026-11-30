@@ -1,0 +1,230 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"switchboard/internal/store"
+)
+
+func TestAnthropicEfforts(t *testing.T) {
+	var c anthropic.EffortCapability
+	if err := json.Unmarshal([]byte(`{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":false},"max":{"supported":true}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(anthropicEfforts(c), ","); got != "low,medium,high,max" {
+		t.Errorf("levels: %s", got)
+	}
+	var none anthropic.EffortCapability
+	_ = json.Unmarshal([]byte(`{"supported":false,"low":{"supported":true}}`), &none)
+	if got := anthropicEfforts(none); got == nil || len(got) != 0 {
+		t.Errorf("unsupported: %#v", got)
+	}
+}
+
+// effortSetup: Opus (low…max), Haiku (low, high) and a model without efforts, one project.
+func effortSetup(t *testing.T) (*Engine, *store.Provider, *store.Project) {
+	t.Helper()
+	e := newTestEngine(t)
+	installFakeDocker(t)
+	yes := true
+	pv, _ := e.st.CreateProvider("Work", KindAnthropic, "http://127.0.0.1:1/v1", "k")
+	_ = e.st.SyncModels(pv.ID, []string{"opus", "haiku", "plain"}, map[string]store.Caps{
+		"opus":  {Tools: &yes, Label: "Opus", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+		"haiku": {Tools: &yes, Label: "Haiku", Efforts: []string{"low", "high"}},
+		"plain": {Tools: &yes, Label: "Plain", Efforts: []string{}},
+	})
+	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/opus"}
+	_ = e.st.CreateProject(p)
+	return e, pv, p
+}
+
+// Refreshing a model list copies the efforts the vendor reports, even none, and keeps what
+// it knew when the vendor says nothing about them.
+func TestSyncModelsCopiesEfforts(t *testing.T) {
+	e, pv, _ := effortSetup(t)
+	_ = e.st.SyncModels(pv.ID, []string{"opus", "haiku", "plain"}, map[string]store.Caps{
+		"opus":  {Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+		"haiku": {Efforts: []string{}},
+		"plain": {}, // (said nothing)
+	})
+	for id, want := range map[string]string{"opus": "low,high/high", "haiku": "/", "plain": "/"} {
+		m, _ := e.st.Model(pv.ID + "/" + id)
+		if got := strings.Join(m.Caps.Efforts, ",") + "/" + m.Caps.DefaultEffort; got != want {
+			t.Errorf("%s: %s, want %s", id, got, want)
+		}
+	}
+}
+
+// A chat's effort: a level its model takes; the change is in the chat (effort, thread);
+// the project's default applies only to models that take it; a model switch keeps the
+// effort when the new model takes it and clears it otherwise.
+func TestChatEffort(t *testing.T) {
+	e, pv, p := effortSetup(t)
+	opus, haiku, plain := pv.ID+"/opus", pv.ID+"/haiku", pv.ID+"/plain"
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: opus}
+	_ = e.st.CreateThread(th)
+
+	if err := e.SetEffort(th.ID, "minimal"); err == nil || err.Error() != `Opus takes effort low, medium, high, xhigh, max, not "minimal"` {
+		t.Errorf("a level Opus lacks: %v", err)
+	}
+	if err := e.SetEffort(th.ID, "high"); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := e.st.Events("", th.ID, 0, 100)
+	var types []string
+	var eff map[string]string
+	for _, ev := range evs {
+		types = append(types, ev.Type)
+		if ev.Type == "effort" {
+			_ = json.Unmarshal(ev.Payload, &eff)
+		}
+	}
+	if strings.Join(types, ",") != "effort,thread" || eff["from"] != "" || eff["to"] != "high" || eff["model_id"] != opus {
+		t.Errorf("events %v, effort %v", types, eff)
+	}
+
+	m, _ := e.st.Model(haiku)
+	p.DefaultEffort = "medium"
+	if got := effortFor(&store.Thread{}, m, p); got != "" {
+		t.Errorf("project default Haiku can't take: %q", got)
+	}
+	p.DefaultEffort = "low"
+	if got := effortFor(&store.Thread{}, m, p); got != "low" {
+		t.Errorf("project default: %q", got)
+	}
+	if got := effortFor(&store.Thread{Effort: "high"}, m, p); got != "high" {
+		t.Errorf("the chat's own over the project's: %q", got)
+	}
+
+	if err := e.SetModel(th.ID, haiku); err != nil { // Haiku takes high: kept
+		t.Fatal(err)
+	}
+	if cur, _ := e.st.Thread(th.ID); cur.Effort != "high" {
+		t.Errorf("kept: %q", cur.Effort)
+	}
+	if err := e.SetModel(th.ID, plain); err != nil { // no efforts: cleared, and the chat hears it
+		t.Fatal(err)
+	}
+	if cur, _ := e.st.Thread(th.ID); cur.Effort != "" {
+		t.Errorf("not cleared: %q", cur.Effort)
+	}
+	evs, _ = e.st.Events("", th.ID, 0, 100)
+	if last := evs[len(evs)-1]; last.Type != "thread" || !strings.Contains(string(last.Payload), `"effort":""`) {
+		t.Errorf("last event %s %s", last.Type, last.Payload)
+	}
+	if err := e.SetEffort(th.ID, "low"); err == nil || !strings.Contains(err.Error(), "has no effort levels") {
+		t.Errorf("a model without levels: %v", err)
+	}
+	if err := e.SetEffort(th.ID, ""); err != nil {
+		t.Errorf("clearing: %v", err)
+	}
+}
+
+// spawn_agent's effort is checked against the agent's model; left out, an agent on its
+// parent's model takes the parent's, one on another model none.
+func TestSpawnEffort(t *testing.T) {
+	e, pv, p := effortSetup(t)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", ModelID: pv.ID + "/opus", Effort: "xhigh"}
+	_ = e.st.CreateThread(lead)
+	call := func(args string) (string, error) {
+		return e.callTool(context.Background(), nil, lead, "spawn_agent", json.RawMessage(args))
+	}
+	if _, err := call(`{"role":"a","task":"t","model":"Haiku","effort":"max"}`); err == nil || !strings.Contains(err.Error(), "Haiku takes effort low, high") {
+		t.Errorf("a level Haiku lacks: %v", err)
+	}
+	if _, err := call(`{"role":"a","task":"t","model":"Haiku","effort":"low"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(`{"role":"b","task":"t"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(`{"role":"c","task":"t","model":"Haiku"}`); err != nil {
+		t.Fatal(err)
+	}
+	kids, _ := e.st.Children(lead.ID)
+	got := map[string]string{}
+	for _, k := range kids {
+		got[k.Role] = k.Effort
+	}
+	if got["a"] != "low" || got["b"] != "xhigh" || got["c"] != "" {
+		t.Errorf("efforts: %v", got)
+	}
+	evs, _ := e.st.Events("", lead.ID, 0, 100)
+	n := 0
+	for _, ev := range evs {
+		if ev.Type == "subagent_started" && strings.Contains(string(ev.Payload), `"effort":"low"`) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Error("subagent_started lacks the effort")
+	}
+	// the agents' list shows each model's range
+	if sec := e.helperModelsSection(lead.ModelID); !strings.Contains(sec, "- Haiku · effort low–high") || !strings.Contains(sec, "effort low–max") {
+		t.Errorf("list:\n%s", sec)
+	}
+}
+
+// The gateway sends the chat's effort and the provider's service tier to OpenRouter; an
+// agent can't name a tier itself, and a refused tier says so in the chat.
+func TestGatewayEffortAndTier(t *testing.T) {
+	e := newTestEngine(t)
+	f := &fakeOR{}
+	srv := f.serve(t)
+	pv, _ := e.st.CreateProvider("OpenRouter", KindOpenRouter, srv.URL+"/api/v1", "sk-or-real")
+	if _, err := e.SetEnabledModels(context.Background(), pv.ID, []string{"anthropic/claude-opus-5.5"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.st.SetProviderTier(pv.ID, "flex")
+	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/anthropic/claude-opus-5.5"}
+	_ = e.st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: p.DefaultModel, Effort: "xhigh"}
+	_ = e.st.CreateThread(th)
+	gw := newGateway(e, th.ID)
+	send := func(body string) int {
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body)))
+		return rec.Code
+	}
+	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"max_tokens":4000}}`); code != 200 {
+		t.Fatalf("%d", code)
+	}
+	f.mu.Lock()
+	up := f.body[len(f.body)-1]
+	f.mu.Unlock()
+	if up != `{"model":"anthropic/claude-opus-5.5","messages":[],"reasoning":{"effort":"xhigh"},"service_tier":"flex"}` {
+		t.Errorf("upstream body: %s", up)
+	}
+	if code := send(`{"model":"anthropic/claude-opus-5.5","messages":[],"service_tier":"priority"}`); code != http.StatusForbidden {
+		t.Errorf("the agent's own tier: %d", code)
+	}
+
+	// a tier the workspace doesn't allow: 403, told in the chat
+	refuse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		http.Error(w, `{"error":{"message":"service tier not allowed"}}`, http.StatusForbidden)
+	}))
+	t.Cleanup(refuse.Close)
+	pv2, _ := e.st.CreateProvider("OpenRouter Team", KindOpenRouter, refuse.URL+"/api/v1", "k")
+	_ = e.st.SyncModels(pv2.ID, []string{"anthropic/claude-opus-5.5"}, nil)
+	_ = e.st.SetProviderTier(pv2.ID, "priority")
+	th2 := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: pv2.ID + "/anthropic/claude-opus-5.5"}
+	_ = e.st.CreateThread(th2)
+	rec := httptest.NewRecorder()
+	newGateway(e, th2.ID).ServeHTTP(rec, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"anthropic/claude-opus-5.5","messages":[]}`)))
+	if rec.Code != 403 {
+		t.Fatalf("%d", rec.Code)
+	}
+	evs, _ := e.st.Events("", th2.ID, 0, 10)
+	if len(evs) != 1 || evs[0].Type != "warning" || !strings.Contains(string(evs[0].Payload), `\"priority\" service tier`) {
+		t.Errorf("events: %+v", evs)
+	}
+}

@@ -182,7 +182,8 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 			}
 			vision, thinking := m.Capabilities.ImageInput.Supported, m.Capabilities.Thinking.Supported
 			names = append(names, m.ID)
-			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: cleanLabel(m.DisplayName, 80)}
+			caps[m.ID] = store.Caps{Tools: &yes, Vision: &vision, Reason: &thinking, Context: int(m.MaxInputTokens), Label: cleanLabel(m.DisplayName, 80),
+				Efforts: anthropicEfforts(m.Capabilities.Effort)} // (the list doesn't say the default: it differs by model)
 		}
 		if err := iter.Err(); err != nil {
 			return nil, nil, err
@@ -243,6 +244,38 @@ func listModels(ctx context.Context, pv *store.Provider) ([]string, map[string]s
 		}
 	}
 	return names, caps, nil
+}
+
+// anthropicEfforts are the effort levels a model's listing says it takes, low to high
+// (empty, not nil: it said).
+func anthropicEfforts(c anthropic.EffortCapability) []string {
+	out := []string{}
+	if !c.Supported {
+		return out
+	}
+	for _, l := range []struct {
+		name string
+		ok   bool
+	}{{"low", c.Low.Supported}, {"medium", c.Medium.Supported}, {"high", c.High.Supported}, {"xhigh", c.Xhigh.Supported}, {"max", c.Max.Supported}} {
+		if l.ok {
+			out = append(out, l.name)
+		}
+	}
+	return out
+}
+
+// effortLevels are the reasoning effort levels Switchboard offers, low to high.
+var effortLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+
+// effortRange is a model's efforts for people and agents ("low–max"), "" when it has none.
+func effortRange(c store.Caps) string {
+	switch len(c.Efforts) {
+	case 0:
+		return ""
+	case 1:
+		return c.Efforts[0]
+	}
+	return c.Efforts[0] + "–" + c.Efforts[len(c.Efforts)-1]
 }
 
 // OpenAI's list includes embedding, audio, image, search and research models; keep the ones

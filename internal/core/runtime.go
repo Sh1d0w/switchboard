@@ -1188,7 +1188,8 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := e.st.Model(modelID); err != nil {
+	nm, err := e.st.Model(modelID)
+	if err != nil {
 		return fmt.Errorf("unknown model %q", modelID)
 	}
 	if t.ModelID == modelID {
@@ -1213,6 +1214,12 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 	}
 	_ = e.st.SetThreadField(t.ID, "session_id", "")
 	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
+	if t.Effort != "" && !nm.Caps.HasEffort(t.Effort) { // the chat's effort goes with a model that can't take it
+		_ = e.st.SetThreadField(t.ID, "effort", "")
+		if nt, err := e.st.Thread(t.ID); err == nil {
+			e.Emit(nt.ProjectID, nt.ID, "thread", nt, false)
+		}
+	}
 	if rt != nil {
 		rt.push(Command{Type: "restart", Preface: brief})
 	} else if brief != "" {
