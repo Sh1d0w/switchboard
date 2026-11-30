@@ -2,7 +2,8 @@ package core
 
 // Editing a pull request's title/description and uploading images for its markdown, from the
 // control plane (tokens never enter containers). Restricted to the chat's repositories, like
-// the issue tools. Draft/ready state, base branch and merge are deliberately not reachable here.
+// the issue tools. Draft/ready state is set_pull_request_state's (prstate.go); the base branch
+// is deliberately not reachable.
 
 import (
 	"bytes"
