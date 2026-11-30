@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 
@@ -248,5 +249,18 @@ func TestMachineInstallPlainOK(t *testing.T) {
 	n := &Network{PublicURLs: []string{"https://box.tail1234.ts.net"}}
 	if got := machineCreated(&API{base: n.Primary(), net: n}, nil, "sbm_x")["install"]; got != "curl -fsSL https://box.tail1234.ts.net/machine/install.sh | sh -s -- https://box.tail1234.ts.net" {
 		t.Errorf("install: %v", got)
+	}
+}
+
+// The install command, the machine installer and setup-host.sh carry the same mesh check.
+func TestMeshCheckShared(t *testing.T) {
+	for _, f := range []string{"assets/install-machine.sh", "../../scripts/setup-host.sh"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "\n"+meshCheckSh+"\n") {
+			t.Errorf("%s doesn't carry meshCheckSh as it is", f)
+		}
 	}
 }

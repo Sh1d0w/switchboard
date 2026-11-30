@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -82,14 +81,7 @@ func main() {
 		}
 		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) { _ = srv.Serve(l) })
 		nw.Mesh = mesh
-		core.DenyNets(mesh.Denied)         // agents may not reach the mesh
-		core.DenyOwn(func() []netip.Addr { // nor, as a private git host, the server itself
-			var out []netip.Addr
-			for _, ap := range mesh.Addrs() {
-				out = append(out, ap.Addr())
-			}
-			return out
-		})
+		core.DenyNets(mesh.Denied) // agents may not reach the mesh
 	}
 	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
 	if err != nil {

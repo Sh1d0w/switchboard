@@ -9,26 +9,29 @@ import (
 	"sync/atomic"
 )
 
-var (
-	deniedNets atomic.Pointer[func() []netip.Prefix]
-	ownAddrs   atomic.Pointer[func() []netip.Addr]
-)
+var deniedNets atomic.Pointer[func() []netip.Prefix]
 
 // DenyNets adds networks agents may never reach through their proxy, a public repository
 // address or connected tools: the server's mesh listeners' networks (the server answers there,
 // and every device on the mesh can manage it). A repository on a host listed in "Private git
-// hosts" is the user's own choice and may be on the mesh: only the server's own listener
-// addresses are refused for it (DenyOwn). Set once at startup.
+// hosts" is the user's own choice and may be on the mesh, but never this computer itself
+// (notTheServer). Set once at startup.
 func DenyNets(f func() []netip.Prefix) { deniedNets.Store(&f) }
 
-// DenyOwn: the server's own mesh listener addresses, refused even for a private git host.
-func DenyOwn(f func() []netip.Addr) { ownAddrs.Store(&f) }
-
-func ownAddr(a netip.Addr) bool {
+// thisComputer: loopback, unspecified, or one of this computer's own addresses (its tailnet
+// and mesh addresses, where the server answers, included), in every network mode
+func thisComputer(a netip.Addr) bool {
 	a = a.Unmap()
-	if f := ownAddrs.Load(); f != nil {
-		for _, o := range (*f)() {
-			if o == a {
+	if a.IsLoopback() || a.IsUnspecified() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return true // can't tell: refuse
+	}
+	for _, x := range addrs {
+		if n, ok := x.(*net.IPNet); ok {
+			if b, ok := netip.AddrFromSlice(n.IP); ok && b.Unmap() == a {
 				return true
 			}
 		}
@@ -36,23 +39,33 @@ func ownAddr(a netip.Addr) bool {
 	return false
 }
 
-// notTheServer: a private git host must not be this server's own mesh address (literal, or
-// what the name resolves to; not resolved for the static check).
-func notTheServer(ctx context.Context, host string, resolve bool) string {
+// notTheServer: a private git host must not be this computer (the server) by address or by
+// what its name resolves to. resolve: look the name up (not for the static check); strict: a
+// failed lookup refuses.
+func notTheServer(ctx context.Context, host string, resolve, strict bool) string {
 	h := strings.Trim(host, "[]")
 	if a, err := netip.ParseAddr(h); err == nil {
-		if ownAddr(a) {
-			return host + " is this server's own address"
+		if thisComputer(a) {
+			return host + " is this computer's own address (the server)"
 		}
 		return ""
 	}
-	if !resolve || ownAddrs.Load() == nil {
+	if strings.EqualFold(strings.TrimSuffix(h, "."), "localhost") {
+		return host + " is this computer (the server)"
+	}
+	if !resolve {
 		return ""
 	}
-	addrs, _ := net.DefaultResolver.LookupNetIP(ctx, "ip", h)
+	addrs, err := lookupIP(ctx, h)
+	if err != nil || len(addrs) == 0 {
+		if strict {
+			return fmt.Sprintf("couldn't resolve %s to check it isn't this computer", host)
+		}
+		return ""
+	}
 	for _, a := range addrs {
-		if ownAddr(a) {
-			return fmt.Sprintf("%s resolves to %s, this server's own address", host, a)
+		if thisComputer(a) {
+			return fmt.Sprintf("%s resolves to %s, this computer's own address (the server)", host, a)
 		}
 	}
 	return ""
