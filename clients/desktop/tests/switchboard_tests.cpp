@@ -5474,6 +5474,98 @@ Rectangle {
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
+    // Settings → Models: every provider can be renamed (a taken name is caught before sending,
+    // the server's refusal shown under the field); OpenRouter's card has its service tier.
+    void providerRenameAndTier() {
+        MockGitHost host;
+        QJsonArray providers{QJsonObject{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}, {"has_key", true}, {"service_tier", ""}},
+                             QJsonObject{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}, {"has_key", true}, {"service_tier", ""}},
+                             QJsonObject{{"id", "pv_o"}, {"name", "OpenRouter"}, {"kind", "openrouter"}, {"has_key", true}, {"service_tier", "flex"}}};
+        QList<QPair<QString, QJsonObject>> patches;
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "GET" && req.path == "/providers") {
+                body = QJsonDocument(providers).toJson();
+                return true;
+            }
+            if (req.method == "GET" && req.path == "/models") {
+                body = QJsonDocument(QJsonArray::fromVariantList(twoAccounts())).toJson();
+                return true;
+            }
+            if (req.method == "PATCH" && req.path.startsWith("/providers/")) {
+                patches << qMakePair(req.path, req.body);
+                if (req.body["name"].toString() == "Clash") {
+                    status = 409;
+                    body = R"({"error":"a connection named Clash already exists"})";
+                    return true;
+                }
+                for (int i = 0; i < providers.size(); ++i) {
+                    QJsonObject p = providers[i].toObject();
+                    if ("/providers/" + p["id"].toString() != req.path) continue;
+                    for (const QString &k : req.body.keys()) p[k] = req.body[k];
+                    providers[i] = p;
+                    body = QJsonDocument(QJsonObject{{"provider", p}, {"models", QJsonArray()}}).toJson();
+                }
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 900, 760);
+        h.backend.m_providers = providers.toVariantList();
+        h.backend.m_models = twoAccounts();
+        QVERIFY2(h.load("Rectangle { color: Ui.bg; Material.theme: Material.Dark; Material.accent: theme.accent; Material.background: Ui.raised; Material.foreground: Ui.strong;"
+                        " Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        // the service tier: OpenRouter's card only, showing what's saved
+        QList<QQuickItem *> tiers;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), "serviceTier"))
+            if (i->isVisible()) tiers << i;
+        QCOMPARE(tiers.size(), 1);
+        QCOMPARE(tiers[0]->property("currentIndex").toInt(), 2);
+        QCOMPARE(tiers[0]->property("displayText").toString(), QString("Flex"));
+        QVERIFY(h.texts().contains("Cheaper, may be slower or refused when busy."));
+        // rename: the OpenRouter account's pencil (the last), the editor in place
+        QList<QQuickItem *> pencils = itemsNamed(h.view.contentItem(), "renameProvider");
+        QCOMPARE(pencils.size(), 3); // every provider
+        h.click(pencils.last());
+        QTRY_COMPARE(mp->property("renaming").toString(), QString("pv_o"));
+        QQuickItem *field = h.showing("providerRenameField");
+        QVERIFY(field);
+        QCOMPARE(field->property("text").toString(), QString("OpenRouter"));
+        field->setProperty("text", "work"); // another's name (case aside): caught here
+        QVERIFY(!h.showing("providerRenameSave")->isEnabled());
+        QVERIFY(h.texts().contains("Another provider is already called that."));
+        field->setProperty("text", "OpenRouter (team)");
+        QVERIFY(h.showing("providerRenameSave")->isEnabled());
+        h.shot("openrouter-card-tier-rename");
+        // the server refuses: its word under the field, which keeps what was typed
+        field->setProperty("text", "Clash");
+        h.click(h.showing("providerRenameSave"));
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(patches[0].first, QString("/providers/pv_o"));
+        QTRY_VERIFY(h.showing("providerRenameError"));
+        QCOMPARE(h.showing("providerRenameError")->property("text").toString(), QString("a connection named Clash already exists"));
+        QCOMPARE(h.showing("providerRenameField")->property("text").toString(), QString("Clash"));
+        h.shot("provider-rename-error");
+        // accepted: the editor closes, the list shows the new name
+        h.showing("providerRenameField")->setProperty("text", "Team router");
+        QMetaObject::invokeMethod(mp, "rename", Q_ARG(QVariant, h.backend.m_providers[2]), Q_ARG(QVariant, "Team router"));
+        QTRY_COMPARE(patches.size(), 2);
+        QCOMPARE(QJsonDocument(patches[1].second).toJson(QJsonDocument::Compact), QByteArray(R"({"name":"Team router"})"));
+        QTRY_COMPARE(mp->property("renaming").toString(), QString());
+        QTRY_VERIFY(h.texts().contains("Team router"));
+        // the tier
+        QQuickItem *tier = nullptr;
+        QTRY_VERIFY([&] { for (QQuickItem *i : itemsNamed(h.view.contentItem(), "serviceTier")) if (i->isVisible()) tier = i; return tier != nullptr; }());
+        QMetaObject::invokeMethod(tier, "activated", Q_ARG(int, 3));
+        QTRY_COMPARE(patches.size(), 3);
+        QCOMPARE(patches[2].first, QString("/providers/pv_o"));
+        QCOMPARE(QJsonDocument(patches[2].second).toJson(QJsonDocument::Compact), QByteArray(R"({"service_tier":"priority"})"));
+        QStringList bad;
+        for (const QString &w : h.bad())
+            if (!w.contains("/events")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
 };
 
 QTEST_MAIN(SwitchboardTests)

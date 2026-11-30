@@ -31,7 +31,7 @@ ColumnLayout {
 
     function connectAccount(reconnect) {
         err = ""
-        backend.connectOpenRouter(reconnect && provider ? provider.id : "", "OpenRouter", (e, r) => {
+        backend.connectOpenRouter(reconnect && provider ? provider.id : "", freeName("OpenRouter"), (e, r) => {
             if (e && e !== "cancelled") { orc.err = e; return }
             if (e) return
             if (r && r.warning) orc.err = r.warning
@@ -58,7 +58,15 @@ ColumnLayout {
         if (provider)
             backend.request("PATCH", "/providers/" + provider.id, { api_key: key }, done)
         else
-            backend.request("POST", "/providers", { name: "OpenRouter", kind: "openrouter", api_key: key }, done)
+            backend.request("POST", "/providers", { name: freeName("OpenRouter"), kind: "openrouter", api_key: key }, done)
+    }
+    // provider names are unique: a new account takes "OpenRouter", else "OpenRouter 2", …
+    function freeName(base) {
+        const taken = backend.providers.map(p => (p.name || "").trim().toLowerCase())
+        for (let n = 1; ; n++) {
+            const name = n === 1 ? base : base + " " + n
+            if (taken.indexOf(name.toLowerCase()) < 0) return name
+        }
     }
     function money(v) { return "$" + Number(v || 0).toLocaleString(Qt.locale(), 'f', 2) }
 
