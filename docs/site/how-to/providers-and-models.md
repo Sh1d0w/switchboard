@@ -43,6 +43,12 @@ from its catalog): see [Connect OpenRouter](openrouter.md).
 The provider appears as a card with its models. Use ↻ to re-read the model list, and the
 trash icon to remove it.
 
+Each provider has a name of its own (one line, at most 60 characters), unique whatever the
+case: two Anthropic accounts can be **Work** and **Personal**. **Rename** on the card changes it
+in place; the name shows wherever a model's account does (the model picker, @mentions, the
+agents' model list). A server that had two providers with the same name renamed the later ones
+"Name (2)", "Name (3)" once, by creation order. API: `PATCH /api/v1/providers/{id}` `{"name"}`.
+
 <!-- source: clients/desktop/src/ModelsPane.qml:47-375 -->
 
 ## Add one from the terminal
@@ -119,6 +125,23 @@ structured tool history and the prompt cache don't carry over, so for a big chan
 mid-task, an agent on the other model is often better.
 
 From the terminal: `sbctl model <chat-id> <model-id>`.
+
+Typing `@` in the composer and picking a model does the same in any chat but the project's
+main chat (where a mention means "run that work on this model"; see
+[Choose a model for an agent](helper-model.md#pick-the-exact-model-with-)).
+
+### Reasoning effort
+
+For a model that takes effort levels (`caps.efforts`: Anthropic's model list and OpenRouter's
+catalog say which), the picker has an effort row: **Default** and the levels, low to high. The
+chip then shows "Opus 5.5 · high". It applies from the chat's next model request and re-reads
+the conversation once. Switching to a model that doesn't take the chat's effort clears it.
+**Project settings → Default effort** sets one for chats that have none, used only with models
+that take that level. Switchboard's gateway adds it to each request (Anthropic:
+`output_config.effort`; OpenRouter: `reasoning.effort`); without one, nothing is sent and the
+vendor's default holds.
+
+From the terminal: `sbctl effort <chat-id> <level|default>`.
 
 <!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); cmd/sbctl/main.go:235-239 -->
 

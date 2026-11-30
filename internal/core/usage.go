@@ -1,8 +1,11 @@
 package core
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -44,8 +47,15 @@ func (e *Engine) Usage(days int) ([]store.Usage, error) {
 // the notice at most once a minute per chat), and moves the chat to its project's fallback
 // model when the limit isn't passing: a wait of a minute or more, or limits in three
 // separate 20-second spells within two minutes.
-// creditNotices: when each chat was last told its OpenRouter credits ran short.
-var creditNotices sync.Map // thread id -> time.Time
+// creditNotices and tierNotices: when each chat was last told its OpenRouter credits ran
+// short, or that a request sent with its provider's service tier was refused.
+var creditNotices, tierNotices sync.Map // thread id -> time.Time
+
+// forgetNotices drops a deleted chat's notice times.
+func forgetNotices(threadID string) {
+	creditNotices.Delete(threadID)
+	tierNotices.Delete(threadID)
+}
 
 // creditsRefused tells the chat OpenRouter refused a request for lack of credits (402), at
 // most once a minute: the account is out of credits, or the reply's max_tokens asks for
@@ -59,6 +69,36 @@ func (e *Engine) creditsRefused(t *store.Thread, pv *store.Provider) {
 	e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": pv.Name + " refused a request for lack of credits: " +
 		"the account is out of credits, or the reply may cost more than what is left. Add credits (or raise the key's limit) " +
 		"on openrouter.ai, or switch this chat to another model."}, false)
+}
+
+// tierRefused: OpenRouter refused (403) a request sent with the provider's service tier. Its
+// error (body, the start of it) says whether the tier was why; otherwise the tier is only
+// named as a possible cause. Once a minute a chat.
+func (e *Engine) tierRefused(t *store.Thread, pv *store.Provider, tier string, body []byte) {
+	now := time.Now()
+	if last, ok := tierNotices.Load(t.ID); ok && now.Sub(last.(time.Time)) < time.Minute {
+		return
+	}
+	tierNotices.Store(t.ID, now)
+	e.Emit(t.ProjectID, t.ID, "warning", map[string]string{"message": tierRefusalNotice(pv.Name, tier, body)}, false)
+}
+
+func tierRefusalNotice(provider, tier string, body []byte) string {
+	if strings.Contains(strings.ToLower(string(body)), "tier") {
+		return fmt.Sprintf("%s refused the %q service tier (HTTP 403): the account's workspace doesn't allow it. "+
+			"Set the service tier back to OpenRouter's default in Settings → Models (%s), or switch this chat to another model.", provider, tier, provider)
+	}
+	msg := ""
+	var e struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error.Message != "" {
+		msg = ": " + oneLineText(e.Error.Message, 200)
+	}
+	return fmt.Sprintf("%s refused a request (HTTP 403)%s. The provider's %q service tier may be the cause, if its workspace doesn't allow it "+
+		"(Settings → Models, %s).", provider, msg, tier, provider)
 }
 
 func (e *Engine) rateLimited(t *store.Thread, pv *store.Provider, retryAfter string) {

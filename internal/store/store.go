@@ -162,6 +162,11 @@ var migrations = []struct{ add, then string }{
 	// keep them (their rows say on), the others don't get them (mcp.go)
 	{`ALTER TABLE mcp_servers ADD COLUMN project_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE mcp_servers ADD COLUMN global_on INTEGER NOT NULL DEFAULT 0`, ""},
+	// OpenRouter's service tier for a provider's requests ("": OpenRouter's own default)
+	{`ALTER TABLE providers ADD COLUMN service_tier TEXT NOT NULL DEFAULT ''`, ""},
+	// reasoning effort: a chat's own ("" none) and a project's default for its chats
+	{`ALTER TABLE threads ADD COLUMN effort TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE projects ADD COLUMN default_effort TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -227,7 +232,87 @@ func Open(path string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if err := uniqueProviderNames(db); err != nil {
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+// uniqueProviderNames runs once, in one transaction: provider names became unique (case
+// aside), so a name used twice gets " (2)", " (3)"… by creation order, skipping names taken.
+func uniqueProviderNames(db *sql.DB) error {
+	var done string
+	if db.QueryRow(`SELECT value FROM settings WHERE key='provider_names_unique'`).Scan(&done) == nil {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	all, err := loadProviderNames(tx)
+	if err != nil {
+		return err
+	}
+	for i, r := range all {
+		if !all[:i].taken(r.name, "") {
+			continue
+		}
+		name := all.free(strings.TrimSpace(r.name))
+		all[i].name = name
+		if _, err := tx.Exec(`UPDATE providers SET name=? WHERE id=?`, name, r.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('provider_names_unique','1')`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// providerNames are the providers' ids and names, by creation order. Names compare with
+// strings.EqualFold (Unicode case folding; SQLite's lower() only knows ASCII).
+type providerNames []struct{ id, name string }
+
+func loadProviderNames(q interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) (providerNames, error) {
+	rows, err := q.Query(`SELECT id,name FROM providers ORDER BY created, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out providerNames
+	for rows.Next() {
+		var r struct{ id, name string }
+		if err := rows.Scan(&r.id, &r.name); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// taken: a provider other than except has that name, case aside.
+func (ns providerNames) taken(name, except string) bool {
+	for _, n := range ns {
+		if n.id != except && strings.EqualFold(strings.TrimSpace(n.name), strings.TrimSpace(name)) {
+			return true
+		}
+	}
+	return false
+}
+
+// free is name, or the first of "name (2)", "name (3)"… no provider has.
+func (ns providerNames) free(name string) string {
+	if !ns.taken(name, "") {
+		return name
+	}
+	for i := 2; ; i++ {
+		if n := fmt.Sprintf("%s (%d)", name, i); !ns.taken(n, "") {
+			return n
+		}
+	}
 }
 
 // migrate applies one migration and its follow-up in a single transaction.
@@ -265,12 +350,38 @@ func now() int64 { return time.Now().UnixMilli() }
 
 type Provider struct {
 	ID      string `json:"id"`
-	Name    string `json:"name"`
+	Name    string `json:"name"` // unique among providers, case aside
 	Kind    string `json:"kind"` // openai-compatible | anthropic | openai | google
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"-"`
 	HasKey  bool   `json:"has_key"`
 	Created int64  `json:"created"`
+	// ServiceTier: OpenRouter's service_tier sent with every request ("" sends none: the
+	// workspace's default). Set by the user only; agents can't choose it.
+	ServiceTier string `json:"service_tier"`
+}
+
+// ErrNameTaken: another provider has that name. It reads as a conflict (409).
+type ErrNameTaken struct{ Name string }
+
+func (e *ErrNameTaken) Error() string {
+	return fmt.Sprintf("a connection named %q already exists", e.Name)
+}
+func (e *ErrNameTaken) Is(err error) bool { return err == ErrConflict }
+
+// nameTaken: a provider other than id is named name (case aside). Callers hold s.mu.
+func (s *Store) nameTaken(name, id string) (bool, error) {
+	ns, err := loadProviderNames(s.db)
+	return err == nil && ns.taken(name, id), err
+}
+
+// FreeProviderName is name, or "name (2)", "name (3)"… when it's taken.
+func (s *Store) FreeProviderName(name string) (string, error) {
+	ns, err := loadProviderNames(s.db)
+	if err != nil {
+		return "", err
+	}
+	return ns.free(strings.TrimSpace(name)), nil
 }
 
 type Caps struct {
@@ -291,6 +402,21 @@ type Caps struct {
 	// Priced: the prices come from the vendor's catalog (OpenRouter) and follow it on every
 	// refresh, rather than being set by the user.
 	Priced bool `json:"priced,omitempty"`
+	// Efforts: the reasoning effort levels the model takes, low to high (a subset of
+	// minimal low medium high xhigh max); none: no choice. DefaultEffort: the vendor's
+	// default, "" when it doesn't say. A listing that knows sets Efforts non-nil, even empty.
+	Efforts       []string `json:"efforts,omitempty"`
+	DefaultEffort string   `json:"default_effort"`
+}
+
+// HasEffort: the model takes that effort level.
+func (c Caps) HasEffort(level string) bool {
+	for _, l := range c.Efforts {
+		if l == level {
+			return true
+		}
+	}
+	return false
 }
 
 // DefaultContext is assumed when neither the endpoint nor the user gives a model's context
@@ -320,6 +446,12 @@ type Model struct {
 func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if taken, err := s.nameTaken(name, ""); err != nil {
+		return nil, err
+	} else if taken {
+		return nil, &ErrNameTaken{name}
+	}
 	p := &Provider{ID: NewID("pv_"), Name: name, Kind: kind, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
 	_, err := s.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`, p.ID, p.Name, p.Kind, p.BaseURL, s.seal("providers.api_key", p.APIKey), p.Created)
 	p.HasKey = key != ""
@@ -327,7 +459,7 @@ func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, erro
 }
 
 func (s *Store) Providers() ([]Provider, error) {
-	rows, err := s.db.Query(`SELECT id,name,kind,base_url,api_key,created FROM providers ORDER BY created`)
+	rows, err := s.db.Query(`SELECT id,name,kind,base_url,api_key,created,service_tier FROM providers ORDER BY created`)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +467,7 @@ func (s *Store) Providers() ([]Provider, error) {
 	var out []Provider
 	for rows.Next() {
 		var p Provider
-		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created, &p.ServiceTier); err != nil {
 			return nil, err
 		}
 		if p.APIKey, err = s.unseal("providers.api_key", p.APIKey); err != nil {
@@ -349,7 +481,7 @@ func (s *Store) Providers() ([]Provider, error) {
 
 func (s *Store) Provider(id string) (*Provider, error) {
 	var p Provider
-	err := s.db.QueryRow(`SELECT id,name,kind,base_url,api_key,created FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created)
+	err := s.db.QueryRow(`SELECT id,name,kind,base_url,api_key,created,service_tier FROM providers WHERE id=?`, id).Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created, &p.ServiceTier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -365,6 +497,37 @@ func (s *Store) SetProviderKey(id, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, s.seal("providers.api_key", key), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RenameProvider gives a provider a new name, refused when another has it (case aside).
+func (s *Store) RenameProvider(id, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.TrimSpace(name)
+	if taken, err := s.nameTaken(name, id); err != nil {
+		return err
+	} else if taken {
+		return &ErrNameTaken{name}
+	}
+	return s.updateProvider(`UPDATE providers SET name=? WHERE id=?`, name, id)
+}
+
+// SetProviderTier records the service tier sent with the provider's requests ("": none).
+func (s *Store) SetProviderTier(id, tier string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updateProvider(`UPDATE providers SET service_tier=? WHERE id=?`, tier, id)
+}
+
+func (s *Store) updateProvider(q string, args ...any) error {
+	res, err := s.db.Exec(q, args...)
 	if err != nil {
 		return err
 	}
@@ -417,6 +580,9 @@ func (s *Store) SyncModels(providerID string, names []string, initial map[string
 		}
 		if in.Label != "" {
 			c.Label = in.Label
+		}
+		if in.Efforts != nil { // (the vendor said: even none)
+			c.Efforts, c.DefaultEffort = in.Efforts, in.DefaultEffort
 		}
 		if in.Priced { // the vendor's catalog prices follow the vendor
 			c.PriceIn, c.PriceOut, c.PriceCached, c.Priced = in.PriceIn, in.PriceOut, in.PriceCached, true
@@ -529,21 +695,24 @@ type Project struct {
 	FallbackModel string `json:"fallback_model"`
 	// Advisor: the model its chats consult for a second opinion: "" the server's default,
 	// "off" none, or a model id (advisor.go).
-	Advisor     string   `json:"advisor"`
-	Allow       []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
-	Image       string   `json:"image"`
-	ImageHash   string   `json:"image_hash"`
-	BuildStatus string   `json:"build_status"`
-	BuildLog    string   `json:"build_log,omitempty"`
-	Created     int64    `json:"created"`
+	Advisor string `json:"advisor"`
+	// DefaultEffort: the reasoning effort its chats use when they set none ("": the model's
+	// default), for models that take that level.
+	DefaultEffort string   `json:"default_effort"`
+	Allow         []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
+	Image         string   `json:"image"`
+	ImageHash     string   `json:"image_hash"`
+	BuildStatus   string   `json:"build_status"`
+	BuildLog      string   `json:"build_log,omitempty"`
+	Created       int64    `json:"created"`
 }
 
-const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor`
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor,default_effort`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var env, repos, allow, labels string
-	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor, &p.DefaultEffort); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &p.MachineLabels)
@@ -584,8 +753,8 @@ func (s *Store) CreateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor)
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort)
 	return err
 }
 
@@ -596,9 +765,54 @@ func (s *Store) UpdateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=? WHERE id=?`,
-		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.ID)
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=?,default_effort=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort, p.ID)
 	return err
+}
+
+// SetProjectBuild records a project's image build (image, its hash, status, log) without
+// touching the rest of the row: a build can take minutes, and the project may change meanwhile.
+func (s *Store) SetProjectBuild(p *Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE projects SET image=?,image_hash=?,build_status=?,build_log=? WHERE id=?`, p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.ID)
+	return err
+}
+
+// SetProjectBootstrap sets the bootstrap script, and the image built for it, only while ok
+// accepts the current script (ErrConflict otherwise).
+func (s *Store) SetProjectBootstrap(id, script, image, imageHash string, ok func(cur string) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cur string
+	if err := s.db.QueryRow(`SELECT bootstrap FROM projects WHERE id=?`, id).Scan(&cur); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if !ok(cur) {
+		return ErrConflict
+	}
+	_, err := s.db.Exec(`UPDATE projects SET bootstrap=?,image=?,image_hash=?,build_status='ready' WHERE id=?`, script, image, imageHash, id)
+	return err
+}
+
+// PendingInboxItems are a chat's unanswered inbox items whose body has action.
+func (s *Store) PendingInboxItems(threadID, action string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT id FROM inbox WHERE thread_id=? AND answered=0 AND json_valid(body) AND json_extract(body,'$.action')=?`, threadID, action)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func nonNilRepos(r []Repo) []Repo {
@@ -725,15 +939,18 @@ type Thread struct {
 	Automation string `json:"automation,omitempty"`
 	// Repos: the only repositories its workspace checks out (an automation's choice); nil: all.
 	Repos []string `json:"repos,omitempty"`
+	// Effort: the reasoning effort chosen for this chat ("": none; the project's default
+	// applies). Always a level its model takes.
+	Effort string `json:"effort"`
 }
 
-const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos`
+const threadCols = `id,project_id,parent_id,kind,role,title,model_id,status,branch,session_id,created,updated,archived,machine_id,done_by,disk,automation,repos,effort`
 
 func scanThread(sc interface{ Scan(...any) error }) (*Thread, error) {
 	var t Thread
 	var archived int
 	var repos string
-	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos)
+	err := sc.Scan(&t.ID, &t.ProjectID, &t.ParentID, &t.Kind, &t.Role, &t.Title, &t.ModelID, &t.Status, &t.Branch, &t.SessionID, &t.Created, &t.Updated, &archived, &t.MachineID, &t.DoneBy, &t.Disk, &t.Automation, &repos, &t.Effort)
 	t.Role = CleanRole(t.Role) // (stored as an agent wrote it, before roles were cleaned)
 	t.Archived = archived == 1
 	if repos != "" {
@@ -760,8 +977,8 @@ func (s *Store) CreateThread(t *Thread) error {
 		b, _ := json.Marshal(t.Repos)
 		repos = string(b)
 	}
-	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos)
+	_, err := s.db.Exec(`INSERT INTO threads(`+threadCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.ProjectID, t.ParentID, t.Kind, t.Role, t.Title, t.ModelID, t.Status, t.Branch, t.SessionID, t.Created, t.Updated, b2i(t.Archived), t.MachineID, t.DoneBy, t.Disk, t.Automation, repos, t.Effort)
 	return err
 }
 
@@ -868,7 +1085,7 @@ func (s *Store) updateArchived(q string, args ...any) (bool, error) {
 
 func (s *Store) SetThreadField(id, field, value string) error {
 	switch field {
-	case "model_id", "title", "session_id", "branch":
+	case "model_id", "title", "session_id", "branch", "effort":
 	default:
 		return fmt.Errorf("bad field %q", field)
 	}

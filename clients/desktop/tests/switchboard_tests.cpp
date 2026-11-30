@@ -2863,6 +2863,61 @@ private slots:
         QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
+    // An agent's bootstrap script: the diff (or the whole script), the build secrets it can
+    // read, Save and rebuild only once all of it was read, and how it ended.
+    void bootstrapApprovalCardStates() {
+        QmlHarness h(720, 520);
+        QVERIFY(h.load("import QtQuick\nRectangle { color: Ui.bg; BootstrapApproval { objectName: \"card\"; x: 20; y: 20; width: parent.width - 40 } }"));
+        QObject *card = h.find("card");
+        QVERIFY(card);
+        card->setProperty("meta", QVariantMap{{"id", "ib_1"}, {"action", "bootstrap_save"}, {"op", "edit"}, {"reason", "Add ripgrep for the search tests"},
+                                              {"script", "apt-get update\napt-get install -y jq ripgrep\nrg --version\n"},
+                                              {"diff", "@@ -1,2 +1,3 @@\n apt-get update\n-apt-get install -y jq\n+apt-get install -y jq ripgrep\n+rg --version\n"},
+                                              {"notes", "Add JAVA_HOME=/opt/jdk to the environment variables"},
+                                              {"build_secrets", QVariantList{"NPM_TOKEN"}}});
+        card->setProperty("pending", true);
+        QTest::qWait(50);
+        QString t = h.texts();
+        for (const char *want : {"The agent wants to change the bootstrap script", "Add ripgrep for the search tests", "+ apt-get install -y jq ripgrep", "- apt-get install -y jq",
+                                 "@@ -1,2 +1,3 @@", "can read the build secrets NPM_TOKEN", "Notes: Add JAVA_HOME", "Save and rebuild", "Decline", "Changes", "Whole script"})
+            QVERIFY2(t.contains(want), want);
+        QVERIFY(card->property("read").toBool()); // short: nothing folded
+        h.shot("bootstrap-approval");
+        card->setProperty("whole", true);
+        QTest::qWait(20);
+        t = h.texts();
+        QVERIFY(t.contains("rg --version") && !t.contains("@@"));
+        card->setProperty("whole", false);
+        // a long script folds, and can't be saved until read
+        QString longDiff = "@@ -0,0 +1,80 @@\n";
+        for (int i = 0; i < 80; ++i)
+            longDiff += QString("+echo %1\n").arg(i);
+        QVariantMap m = card->property("meta").toMap();
+        m.insert("diff", longDiff);
+        card->setProperty("meta", m);
+        QTest::qWait(20);
+        QVERIFY(!card->property("read").toBool());
+        QVERIFY(h.texts().contains("Read it all first"));
+        card->setProperty("expanded", true);
+        QTest::qWait(20);
+        QVERIFY(card->property("read").toBool());
+        card->setProperty("pending", false);
+        for (const auto &[status, outcome, words] : std::initializer_list<std::tuple<const char *, const char *, const char *>>{
+                 {"approved", "building", "building the image"}, {"approved", "saved", "Saved · the image is built"},
+                 {"approved", "build_failed", "the image didn't build"}, {"declined", "declined", "Declined"},
+                 {"approved", "stale", "Not saved: the script changed after the agent proposed this"}, {"declined", "replaced", "Replaced by a newer proposal"}}) {
+            QVariantMap mm = card->property("meta").toMap();
+            mm.insert("outcome", outcome);
+            card->setProperty("meta", mm);
+            card->setProperty("status", status);
+            QTest::qWait(20);
+            t = h.texts();
+            QVERIFY2(t.contains(words), words);
+            QVERIFY(!t.contains("Save and rebuild"));
+        }
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // A project's Connected tools: the servers on everywhere with a switch each, its own with
     // Add, Sign in and Remove, the ones off everywhere it may switch on; the counts, what they
     // cost its agents' instructions, the line for its Network section, and what no network

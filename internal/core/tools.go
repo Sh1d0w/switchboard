@@ -36,7 +36,8 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 
 var allTools = []ToolDef{
 	{"spawn_agent", "Start an agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
-		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'); leave out to give the agent your own model")}, "role", "task")},
+		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'), or the id in a model the user mentioned ([model \"…\" on account \"…\", id \"…\"] in the user's own message); leave out to give the agent your own model"),
+			"effort": map[string]any{"type": "string", "enum": effortLevels, "description": "Optional: the agent's reasoning effort, only when the user asked for one; a level its model takes (\"Models you can give agents\" lists them). Left out: yours when it runs your model, else its model's default"}}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
@@ -134,6 +135,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !automationToolsFor(t) { // the coordinator and the user's own chats only
 				continue
 			}
+		case "project_bootstrap_save": // someone must be there to approve it
+			if !e.bootstrapSaveFor(t) {
+				continue
+			}
 		case "web_search": // off, or a project without network: no tool
 			if !e.webSearchAllowed(t) {
 				continue
@@ -177,7 +182,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	}
 	switch name {
 	case "spawn_agent":
-		child, err := e.spawn(t, s("role"), s("task"), s("model"), e.passOn(t))
+		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil)
 		if err != nil {
 			return "", err
 		}
@@ -398,6 +403,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "automation_list", "automation_save", "automation_pause", "automation_delete":
 		return e.automationTool(t, name, a)
+	case "project_bootstrap", "project_bootstrap_save":
+		return e.bootstrapTool(t, name, a)
 	case "skill":
 		return e.skillTool(t, s("name"))
 	case "skill_save":
@@ -683,13 +690,15 @@ func (e *Engine) spawn(parent *store.Thread, role, task, modelID string, grant s
 // spawnWith is spawn; made, when given, runs once the helper exists and before anything
 // can start it (a memory tidy records itself there).
 func (e *Engine) spawnWith(parent *store.Thread, role, task, modelID string, grant store.Grant, made func(*store.Thread)) (*store.Thread, error) {
-	return e.spawnPrepared(parent, role, task, modelID, grant, nil, made)
+	return e.spawnPrepared(parent, role, task, modelID, "", grant, nil, made)
 }
 
 // spawnPrepared is spawnWith; prep, when given, completes the helper before it's stored
 // (an automation's run: its title, automation and repositories are written with it, so
 // nothing can start it without them).
-func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
+// effort is the agent's reasoning effort: a level its model takes, or "" for its parent's
+// when it runs the parent's model (else its model's default).
+func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort string, grant store.Grant, prep, made func(*store.Thread)) (*store.Thread, error) {
 	if task == "" {
 		return nil, fmt.Errorf("task is required")
 	}
@@ -712,12 +721,19 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 	if modelID, err = e.spawnModel(parent, modelID); err != nil {
 		return nil, err
 	}
+	if effort != "" {
+		if err := e.CheckEffort(modelID, effort); err != nil {
+			return nil, err
+		}
+	} else if modelID == parent.ModelID {
+		effort = parent.Effort
+	}
 	if role = store.CleanRole(role); role == "" {
 		role = "agent"
 	}
 	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
 	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,
-		Repos: parent.Repos}
+		Repos: parent.Repos, Effort: effort}
 	if prep != nil {
 		prep(child)
 	}
@@ -736,7 +752,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID string,
 		price = modelPrice(*m) // the helper card shows it
 	}
 	e.Emit(parent.ProjectID, parent.ID, "subagent_started", map[string]any{"child": child.ID, "role": role, "title": child.Title, "model": modelID, "task": task,
-		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price}, false)
+		"grant": map[string]bool{"push": grant.Push, "pr": grant.PR}, "price": price, "effort": effort}, false)
 	e.Emit(child.ProjectID, child.ID, "agent_message", map[string]string{"from": parent.ID, "to": child.ID, "text": task, "kind": "task"}, false)
 	// the task is the parent agent's words: framed like any message from an agent
 	if err := e.st.PutMail(&store.Mail{ThreadID: child.ID, FromThread: parent.ID, Kind: "task", Body: task, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
@@ -835,6 +851,10 @@ func (e *Engine) resolveApproval(it *store.InboxItem, answer string, always bool
 	}
 	if a["action"] == "automation_save" { // an agent's automation, saved only as the user approved it
 		e.resolveAutomationApproval(it, approved, a)
+		return nil
+	}
+	if a["action"] == "bootstrap_save" { // an agent's bootstrap script, saved and built as the user approved it
+		e.resolveBootstrapApproval(it, approved, a)
 		return nil
 	}
 	if a["action"] == "mcp_call" { // a connected tool's call, run exactly as asked (mcp.go)
