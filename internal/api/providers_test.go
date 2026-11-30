@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"switchboard/internal/core"
@@ -43,5 +44,63 @@ func TestProviderKeysStayWithTheirVendor(t *testing.T) {
 	local, _ := st.CreateProvider("local", core.KindCompatible, "http://127.0.0.1:1/v1", "")
 	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+local.ID, "", `{"api_key":"k2"}`); code != 200 {
 		t.Errorf("self-hosted key: %d %v", code, out)
+	}
+}
+
+// PATCH /providers/{id} renames (unique, case aside), sets OpenRouter's service tier (no
+// other kind has one) and checks everything before changing anything.
+func TestPatchProvider(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := core.New(core.Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	h := New(e, "http://127.0.0.1:7777", nil)
+	or, _ := st.CreateProvider("OpenRouter", core.KindOpenRouter, "https://openrouter.ai/api/v1", "k")
+	an, _ := st.CreateProvider("Anthropic", core.KindAnthropic, "https://api.anthropic.com/v1", "k")
+
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+an.ID, "", `{}`); code != 400 {
+		t.Errorf("nothing to change: %d %v", code, out)
+	}
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+an.ID, "", `{"name":"  Work  "}`); code != 200 || out["provider"].(map[string]any)["name"] != "Work" {
+		t.Errorf("rename: %d %v", code, out)
+	}
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"name":"work"}`); code != 409 || out["error"] != `a connection named "work" already exists` {
+		t.Errorf("a taken name: %d %v", code, out)
+	}
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"name":"   "}`); code != 400 {
+		t.Errorf("an empty name: %d %v", code, out)
+	}
+	long := strings.Repeat("x", 61)
+	if code, _ := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"name":"`+long+`"}`); code != 400 {
+		t.Errorf("a long name: %d", code)
+	}
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+an.ID, "", `{"service_tier":"flex"}`); code != 400 {
+		t.Errorf("a tier for Anthropic: %d %v", code, out)
+	}
+	if code, out := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"service_tier":"ultrafast"}`); code != 400 {
+		t.Errorf("a tier v1 doesn't offer: %d %v", code, out)
+	}
+	// a bad tier with a good name changes neither
+	if code, _ := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"name":"Team","service_tier":"fast"}`); code != 400 {
+		t.Errorf("bad tier with a name: %d", code)
+	}
+	if p, _ := st.Provider(or.ID); p.Name != "OpenRouter" {
+		t.Errorf("renamed despite the bad tier: %q", p.Name)
+	}
+	for _, tier := range []string{"priority", "default", "flex", ""} {
+		code, out := do(t, h, "PATCH", "/api/v1/providers/"+or.ID, "", `{"service_tier":"`+tier+`"}`)
+		if code != 200 || out["provider"].(map[string]any)["service_tier"] != tier {
+			t.Errorf("tier %q: %d %v", tier, code, out)
+		}
+	}
+	if code, out := do(t, h, "POST", "/api/v1/providers", "", `{"name":"WORK","kind":"openai-compatible","base_url":"http://127.0.0.1:1/v1"}`); code != 409 {
+		t.Errorf("a new provider with a taken name: %d %v", code, out)
 	}
 }
