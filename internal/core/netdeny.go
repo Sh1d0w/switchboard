@@ -43,14 +43,14 @@ func thisComputer(a netip.Addr) bool {
 // what its name resolves to. resolve: look the name up (not for the static check); strict: a
 // failed lookup refuses.
 func notTheServer(ctx context.Context, host string, resolve, strict bool) string {
-	h := strings.Trim(host, "[]")
+	h := strings.Trim(strings.TrimSuffix(host, "."), "[]") // ("127.0.0.1." is 127.0.0.1 to a resolver)
 	if a, err := netip.ParseAddr(h); err == nil {
 		if thisComputer(a) {
 			return host + " is this computer's own address (the server)"
 		}
 		return ""
 	}
-	if strings.EqualFold(strings.TrimSuffix(h, "."), "localhost") {
+	if strings.EqualFold(h, "localhost") {
 		return host + " is this computer (the server)"
 	}
 	if !resolve {

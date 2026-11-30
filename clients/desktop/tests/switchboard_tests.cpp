@@ -765,6 +765,32 @@ private slots:
             QCOMPARE(lost.count(), 1);
             QVERIFY(!c.m_baseChecked && !c.m_connected);
         }
+        // disconnected, a reply still open: the 1 s check (uncached) still drops it
+        {
+            QTcpServer silent;
+            QVERIFY(silent.listen(QHostAddress::LocalHost));
+            Backend c("http://10.255.255.1:7777");
+            QVERIFY(c.m_meshTimer.isActive());
+            c.m_baseChecked = true;
+            QSignalSpy lost(&c, &Backend::meshLost);
+            QNetworkReply *open = c.m_net.get(QNetworkRequest(QUrl(QString("http://127.0.0.1:%1/api/v1/stream").arg(silent.serverPort()))));
+            QSignalSpy done(open, &QNetworkReply::finished);
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 3000);
+            QCOMPARE(open->error(), QNetworkReply::OperationCanceledError);
+            QVERIFY(lost.count() >= 1);
+        }
+        // QML's managers (made by the factory) drop theirs when told
+        {
+            QTcpServer silent;
+            QVERIFY(silent.listen(QHostAddress::LocalHost));
+            GuardedNetworkFactory f([] { return QUrl("http://127.0.0.1:1"); });
+            QObject owner;
+            QNetworkAccessManager *m = f.create(&owner);
+            QNetworkReply *open = static_cast<GuardedNetworkAccessManager *>(m)->QNetworkAccessManager::get(QNetworkRequest(QUrl(QString("http://127.0.0.1:%1/x").arg(silent.serverPort()))));
+            QSignalSpy done(open, &QNetworkReply::finished);
+            f.dropAll();
+            QTRY_COMPARE(done.count(), 1);
+        }
         // the QML guard too
         GuardedNetworkAccessManager g(QUrl("http://10.255.255.1:7777"));
         QCOMPARE(g.proxy().type(), QNetworkProxy::NoProxy);

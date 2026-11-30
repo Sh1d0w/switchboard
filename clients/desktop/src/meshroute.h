@@ -202,7 +202,7 @@ inline QString meshDevice(int idx) {
 
 // "" when plain http to ip stays on this computer or goes out through a mesh interface;
 // otherwise why it would not. (Answers are kept for a second: it runs before every request.)
-inline QString viaMesh(const QHostAddress &raw) {
+inline QString viaMesh(const QHostAddress &raw, bool fresh = false) {
     const QHostAddress ip = unmapped(raw);
     if (ip.isLoopback())
         return {};
@@ -211,7 +211,7 @@ inline QString viaMesh(const QHostAddress &raw) {
     static QHash<QString, QPair<qint64, QString>> cache;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     QMutexLocker l(&lock);
-    if (auto it = cache.constFind(ip.toString()); it != cache.constEnd() && now - it->first < 1000)
+    if (auto it = cache.constFind(ip.toString()); !fresh && it != cache.constEnd() && now - it->first < 1000)
         return it->second;
     const QString why = meshDevice(routeOif(ip));
     cache.insert(ip.toString(), {now, why});

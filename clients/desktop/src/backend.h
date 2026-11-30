@@ -180,6 +180,10 @@ public:
     // whether a request may go to the server now (the address checked, and plain http to a
     // mesh address still routed through a mesh interface); err: why not
     bool serverOk(QString *err);
+    // aborts every open request to the server and forgets kept-alive connections (the app's
+    // and QML's): plain http to a mesh address whose route may no longer be the mesh
+    void dropServerConnections();
+    bool plainMeshBase() const; // plain http to a name or a mesh address
     Q_INVOKABLE void useThisMachine(); // forget the chosen server, restart on the local one
     Q_INVOKABLE void chooseServer();   // forget the choice: the first-launch screen asks again
     void setEngine(QJSEngine *engine) { m_engine = engine; }
