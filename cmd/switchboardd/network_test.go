@@ -60,3 +60,25 @@ func TestNetFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestNetFlagsMesh(t *testing.T) {
+	nf, err := parseNet(t, "-listen-iface", "wg0", "-listen-iface", "wt0:8080", "-allow-cidr", "10.8.0.0/24", "-public-url", "http://10.8.0.1:7777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := nf.network()
+	if !n.Strict || len(nf.specs) != 2 || nf.specs[0].Port != 7777 || nf.specs[1].Port != 8080 || nf.allow[0].String() != "10.8.0.0/24" {
+		t.Errorf("%+v %+v %v", n, nf.specs, nf.allow)
+	}
+	for _, args := range [][]string{
+		{"-listen-iface", "wg0", "-listen-iface", "wg0:8080"}, // twice
+		{"-allow-cidr", "10.8.0.0/24"},                        // without a listener
+		{"-listen-iface", "wg0", "-allow-cidr", "0.0.0.0/0"},
+		{"-listen-iface", "wg0", "-allow-cidr", "8.8.8.0/24"},
+		{"-listen-iface", "wg0;id"},
+	} {
+		if _, err := parseNet(t, args...); err == nil {
+			t.Errorf("%v: accepted", args)
+		}
+	}
+}

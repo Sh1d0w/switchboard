@@ -5,9 +5,14 @@
 set -eu
 SERVER="${1:?usage: sh install.sh <server-url>}"
 SERVER="${SERVER%/}"
-# https, or http to this computer or a Tailscale address (100.64.0.0/10, encrypted by WireGuard)
-if ! printf '%s' "$SERVER" | grep -Eiq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
-  echo "The server must be https (tailscale serve gives one), not $SERVER: the token would travel in the clear." >&2; exit 1
+# https, or http to this computer or a Tailscale/Headscale address (100.64.0.0/10, encrypted
+# by WireGuard); with SB_PLAIN_OK=1 (the server's command adds it when its address is a mesh
+# listener's) also http to a private or unique-local IP address on the mesh. Never to a name.
+PLAIN=""
+if [ "${SB_PLAIN_OK:-}" = 1 ] && printf '%s' "$SERVER" | grep -Eiq '^http://(10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]{1,3}\.[0-9]{1,3}(:[0-9]+)?$|^http://\[f[cd][0-9a-f]{0,2}:[0-9a-f:]*\](:[0-9]+)?$'; then
+  PLAIN=1
+elif ! printf '%s' "$SERVER" | grep -Eiq '^https://[^/]+$|^http://(127\.0\.0\.1|localhost|\[::1\]|\[fd7a:115c:a1e0:[0-9a-f:]*\]|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3})(:[0-9]+)?$'; then
+  echo "The server must be https, or http to its mesh address, not $SERVER: the token would travel in the clear." >&2; exit 1
 fi
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ;;
@@ -33,7 +38,7 @@ echo "Downloading the agent from $SERVER …"
 curl -fsSL -H "Authorization: Bearer $TOKEN" "$SERVER/machine/v1/binary" -o "$BIN/switchboardd.new"
 chmod 755 "$BIN/switchboardd.new"
 mv "$BIN/switchboardd.new" "$BIN/switchboardd"
-( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env" )
+( umask 077; printf 'SB_SERVER=%s\nSB_TOKEN=%s\n' "$SERVER" "$TOKEN" > "$CONF/env"; [ -z "$PLAIN" ] || echo SB_PLAIN_OK=1 >> "$CONF/env" )
 # just added to the docker group (SB_SG is sg's path): run through sg until the next login
 RUN="$BIN/switchboardd machine"
 [ -z "${SB_SG:-}" ] || RUN="$SB_SG docker -c 'exec $BIN/switchboardd machine'"
