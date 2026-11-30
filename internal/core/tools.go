@@ -88,7 +88,9 @@ var allTools = []ToolDef{
 	mcpToolsDef, // connected tools (mcp.go)
 	mcpCallDef,
 	adviseTool, // (advisor.go)
-	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. The answer arrives later as a message; continue with other work meanwhile.",
+	{"ask_user", "Ask the user a question that only they can answer. When there are a few clear choices, give them as options (each with a one-line description; mark your recommendation): the user picks with a click. Use kind confirm for yes/no and multi when several can apply. " +
+		"To ask for one pull request to be taken out of draft or merged, add pull_request {repo, number, action} with kind confirm: their Yes is then the permission for exactly that action on exactly that request, once. " +
+		"The answer arrives later as a message; continue with other work meanwhile.",
 		askSchema},
 }
 
@@ -451,6 +453,18 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
+		if ask.PR != nil { // a question for one pull request's sake: name it as the user will read it
+			_, r, err := e.issueRepoFor(t, ask.PR.Repo)
+			if err != nil {
+				return "", err
+			}
+			ask.PR.Repo = r.Name
+			kind := ""
+			if c, err := e.st.Connection(r.Conn); err == nil {
+				kind = c.Kind
+			}
+			q = strings.TrimRight(q, "\n") + "\n\n" + askPRLine(ask.PR, kind)
+		}
 		askJSON, _ := json.Marshal(ask)
 		it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "question", Body: q, Ask: askJSON}
 		if err := e.st.PutInbox(it); err != nil {
@@ -806,11 +820,13 @@ func (e *Engine) AnswerInbox(id, answer string) error {
 // AnswerInboxAlways is AnswerInbox; always, with an approved connected-tool call, also sets
 // that tool to Allow in the project.
 func (e *Engine) AnswerInboxAlways(id, answer string, always bool) error {
+	var asked Ask
 	it, err := e.st.AnswerInbox(id, answer, func(it *store.InboxItem, answer string) (string, error) {
 		var ask Ask
 		if it.Kind != "question" || len(it.Ask) == 0 || json.Unmarshal(it.Ask, &ask) != nil {
 			return answer, nil
 		}
+		asked = ask
 		return ask.answer(answer)
 	})
 	if err != nil {
@@ -829,7 +845,10 @@ func (e *Engine) AnswerInboxAlways(id, answer string, always bool) error {
 
 	e.Emit(it.ProjectID, it.ThreadID, "answer", map[string]string{"id": it.ID, "question": it.Body, "text": answer}, false)
 	_ = e.SetArchived(it.ThreadID, false) // it has work again
-	if err := e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "answer", Body: "Q: " + it.Body + "\nA: " + answer}); err != nil {
+	// A Yes to a question about one pull request permits that action on that request alone,
+	// for the turn this answer starts and once (askgrant.go).
+	if err := e.st.PutMail(&store.Mail{ThreadID: it.ThreadID, FromThread: "user", Kind: "answer",
+		Body: "Q: " + it.Body + "\nA: " + answer, Grant: store.Grant{Ask: askedPRGrant(it, asked, answer)}}); err != nil {
 		return err
 	}
 	e.wake(it.ThreadID)

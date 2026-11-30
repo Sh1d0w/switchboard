@@ -34,7 +34,8 @@ var issueToolDefs = []ToolDef{
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
 	{"comment_pull_request", "Comment on a pull request (GitHub) or merge request (GitLab) on one of your repositories.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "body": str("Comment text (markdown)")}, "number", "body")},
-	{"merge_pull_request", "Merge a pull request (GitHub) or merge request (GitLab) on one of your repositories. Irreversible: use only when asked. Optional sha: the expected head commit; the merge is refused if the branch moved.",
+	{"merge_pull_request", "Merge a pull request (GitHub) or merge request (GitLab) on one of your repositories. Irreversible: use only when asked. Optional sha: the expected head commit; the merge is refused if the branch moved. " +
+		"A draft cannot be merged: it is taken out of draft first when the user allowed the merge (their message, or their Yes to an ask_user question with pull_request action \"merge\"), and refused with that advice otherwise.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "method": map[string]any{"type": "string", "enum": []string{"merge", "squash", "rebase"}, "description": "Merge method (default merge)"}, "sha": str("Optional: expected head SHA; the merge is refused if the branch moved")}, "number")},
 }
 
@@ -97,20 +98,57 @@ func (e *Engine) issueTool(ctx context.Context, t *store.Thread, name string, a 
 	}
 	switch c.Kind {
 	case "github":
-		out, err := e.issueGitHub(ctx, p, r, token, name, a, s, n)
+		out, err := e.issueGitHub(ctx, t, p, r, token, name, a, s, n)
 		if statusOf(err) == 403 {
 			err = fmt.Errorf("%w%s", err, githubIssuesHint(c))
 		}
 		return out, err
 	case "gitlab":
-		return e.issueGitLab(ctx, p, r, c.BaseURL, token, name, a, s, n)
+		return e.issueGitLab(ctx, t, p, r, c.BaseURL, token, name, a, s, n)
 	}
 	return "", fmt.Errorf("unsupported connection %q", c.Kind)
 }
 
+// prMergeDraftAllowed: may this chat take a request out of draft so that it can be merged?
+// The turn's pull request permission does, and so does the user's Yes to this agent's own
+// question about merging this very request — which is spent here (askgrant.go).
+func (e *Engine) prMergeDraftAllowed(t *store.Thread, repo string, num int) bool {
+	return e.prTurnAllowed(t) || e.st.UseAskGrant(t.ID, repo, num, "merge")
+}
+
+// mergeDraftErr: a draft is never merged behind the user's back. GitHub and GitLab both
+// answer a bare 405 for it, which says nothing: this says what to do instead.
+func mergeDraftErr(repo string, num int, word, url string) error {
+	return fmt.Errorf("%s #%d in %s is a draft, and a draft cannot be merged (%s). Take it out of draft first (set_pull_request_state state: \"ready\"), which is the user's call.%s",
+		word, num, repo, url, askPRHint(repo, num, "merge"))
+}
+
+// mergeable: what a request's own state already rules out, said plainly.
+func mergeable(repo string, num int, word string, merged, closed bool, url string) error {
+	switch {
+	case merged:
+		return fmt.Errorf("%s #%d in %s is already merged: nothing to do (%s)", word, num, repo, url)
+	case closed:
+		return fmt.Errorf("%s #%d in %s is closed, so it cannot be merged; reopening it is the user's call (set_pull_request_state state: \"open\") (%s)", word, num, repo, url)
+	}
+	return nil
+}
+
+// afterReady: a merge that failed after the request was taken out of draft leaves it ready
+// for review, not merged — the agent is told, so it doesn't think nothing happened.
+func afterReady(readied bool, num int, word string, err error) error {
+	if statusOf(err) == 405 { // the host's answer to an unmergeable request, which says nothing by itself
+		err = fmt.Errorf("%w (the host refuses to merge it: it may still be a draft, or blocked by its checks or a conflict; read_pull_request shows its state)", err)
+	}
+	if !readied {
+		return err
+	}
+	return fmt.Errorf("%s #%d was taken out of draft (it is ready for review now) but the merge failed: %w", word, num, err)
+}
+
 // ---------- GitHub ----------
 
-func (e *Engine) issueGitHub(ctx context.Context, p *store.Project, r store.Repo, token, name string, a map[string]any, s func(string) string, n func(string) int) (string, error) {
+func (e *Engine) issueGitHub(ctx context.Context, t *store.Thread, p *store.Project, r store.Repo, token, name string, a map[string]any, s func(string) string, n func(string) int) (string, error) {
 	owner, repo, ok := githubOwnerRepo(r.URL)
 	if !ok {
 		return "", fmt.Errorf("not a GitHub repository URL: %s", r.URL)
@@ -273,6 +311,7 @@ func (e *Engine) issueGitHub(ctx context.Context, p *store.Project, r store.Repo
 			Title   string `json:"title"`
 			State   string `json:"state"`
 			Merged  bool   `json:"merged"`
+			Draft   bool   `json:"draft"` // a draft cannot be merged: GitHub answers 405 (mergeDraft)
 			HTMLURL string `json:"html_url"`
 			Head    struct {
 				Ref string `json:"ref"`
@@ -290,6 +329,8 @@ func (e *Engine) issueGitHub(ctx context.Context, p *store.Project, r store.Repo
 			state := pr.State
 			if pr.Merged {
 				state = "merged"
+			} else if pr.Draft {
+				state += " (draft)"
 			}
 			return fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", pr.Number, pr.Title, state, pr.Head.Ref, pr.Head.SHA, pr.Base.Ref, pr.HTMLURL), nil
 		case "comment_pull_request":
@@ -317,15 +358,32 @@ func (e *Engine) issueGitHub(ctx context.Context, p *store.Project, r store.Repo
 			if sha := s("sha"); sha != "" && sha != pr.Head.SHA {
 				return "", fmt.Errorf("expected head %s but branch is at %s; refusing to merge", sha, pr.Head.SHA)
 			}
+			if err := mergeable(r.Name, num, "PR", pr.Merged, pr.State == "closed", pr.HTMLURL); err != nil {
+				return "", err
+			}
+			readied := false
+			if pr.Draft { // GitHub refuses a draft with a bare 405: say so, or take it out of draft
+				if !e.prMergeDraftAllowed(t, r.Name, num) {
+					return "", mergeDraftErr(r.Name, num, "PR", pr.HTMLURL)
+				}
+				if _, err := githubSetPRState(ctx, base, h, num, "ready"); err != nil {
+					return "", fmt.Errorf("PR #%d is a draft and taking it out of draft to merge it failed: %w", num, err)
+				}
+				readied = true
+			}
 			var m struct {
 				Message string `json:"message"`
 				Merged  bool   `json:"merged"`
 			}
 			if err := httpJSON(ctx, "PUT", fmt.Sprintf("%s/pulls/%d/merge", base, num), h, map[string]any{"merge_method": method, "sha": pr.Head.SHA}, &m); err != nil {
-				return "", err
+				return "", afterReady(readied, num, "PR", err)
 			}
 			if !m.Merged {
-				return "", fmt.Errorf("GitHub did not merge PR #%d: %s", num, m.Message)
+				return "", afterReady(readied, num, "PR", fmt.Errorf("GitHub did not merge PR #%d: %s", num, m.Message))
+			}
+			e.st.UseAskGrant(t.ID, r.Name, num, "merge") // one Yes, one merge
+			if readied {
+				return fmt.Sprintf("PR #%d was a draft: marked it ready for review, then merged it (%s): %s", num, method, pr.HTMLURL), nil
 			}
 			return fmt.Sprintf("Merged PR #%d (%s): %s", num, method, pr.HTMLURL), nil
 		}
@@ -372,7 +430,7 @@ func (e *Engine) issueGitHub(ctx context.Context, p *store.Project, r store.Repo
 
 // ---------- GitLab ----------
 
-func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo, baseURL, token, name string, a map[string]any, s func(string) string, n func(string) int) (string, error) {
+func (e *Engine) issueGitLab(ctx context.Context, t *store.Thread, p *store.Project, r store.Repo, baseURL, token, name string, a map[string]any, s func(string) string, n func(string) int) (string, error) {
 	path, err := gitlabProjectPath(baseURL, r.URL)
 	if err != nil {
 		return "", err
@@ -531,13 +589,22 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			SourceBranch string `json:"source_branch"`
 			TargetBranch string `json:"target_branch"`
 			SHA          string `json:"sha"`
+			// a draft is never merged: GitLab answers 405 for it, as GitHub does. It shows
+			// in any of three ways, old and new (gitlabDraftPrefix, prstate.go).
+			Draft bool `json:"draft"`
+			WIP   bool `json:"work_in_progress"`
 		}
 		if err := httpJSON(ctx, "GET", fmt.Sprintf("%s/merge_requests/%d", base, num), h, nil, &mr); err != nil {
 			return "", err
 		}
+		draft := mr.Draft || mr.WIP || gitlabDraftPrefix.MatchString(mr.Title)
 		switch name {
 		case "read_pull_request":
-			return fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", mr.IID, mr.Title, mr.State, mr.SourceBranch, mr.SHA, mr.TargetBranch, mr.WebURL), nil
+			state := mr.State
+			if draft && state == "opened" {
+				state += " (draft)"
+			}
+			return fmt.Sprintf("#%d %s\nstate: %s\nhead: %s (%s) → base: %s\nurl: %s", mr.IID, mr.Title, state, mr.SourceBranch, mr.SHA, mr.TargetBranch, mr.WebURL), nil
 		case "comment_pull_request":
 			body := s("body")
 			if body == "" {
@@ -569,11 +636,28 @@ func (e *Engine) issueGitLab(ctx context.Context, p *store.Project, r store.Repo
 			if sha := s("sha"); sha != "" && sha != mr.SHA {
 				return "", fmt.Errorf("expected head %s but branch is at %s; refusing to merge", sha, mr.SHA)
 			}
+			if err := mergeable(r.Name, num, "MR", mr.State == "merged", mr.State == "closed", mr.WebURL); err != nil {
+				return "", err
+			}
+			readied := false
+			if draft {
+				if !e.prMergeDraftAllowed(t, r.Name, num) {
+					return "", mergeDraftErr(r.Name, num, "MR", mr.WebURL)
+				}
+				if _, err := gitlabSetMRState(ctx, base, h, num, "ready"); err != nil {
+					return "", fmt.Errorf("MR !%d is a draft and taking it out of draft to merge it failed: %w", num, err)
+				}
+				readied = true
+			}
 			var res struct {
 				ID int `json:"id"`
 			}
 			if err := httpJSON(ctx, "PUT", fmt.Sprintf("%s/merge_requests/%d/merge", base, num), h, map[string]any{"merge_method": gtm}, &res); err != nil {
-				return "", err
+				return "", afterReady(readied, num, "MR", err)
+			}
+			e.st.UseAskGrant(t.ID, r.Name, num, "merge") // one Yes, one merge
+			if readied {
+				return fmt.Sprintf("MR !%d was a draft: took it out of draft, then merged it (%s): %s", num, gtm, mr.WebURL), nil
 			}
 			return fmt.Sprintf("Merged MR #%d (%s): %s", num, gtm, mr.WebURL), nil
 		}
