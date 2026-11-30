@@ -24,20 +24,26 @@ fi
 # is down, or when a LAN uses the same range, whoever answers for that address would get the
 # token and could serve the agent's binary. The agent checks this again before every
 # connection. Loopback (an SSH tunnel) needs no check.
-sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); s=/sys/class/net/$d; r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -n "$d" ] && [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -q nhid && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -E " dev $d( |\$)" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) ' | grep -qvE "^($r)( |\$)" && ! ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p' | grep -qvE "^($a)\$" && echo "$d"; }
-VIA=""
+sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); case "$d" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*|docker*|br-*|veth*|virbr*|cni*|podman*|flannel*|cali*|kube*|vnet*|lxc*|lxd*) return 1 ;; esac; s=/sys/class/net/$d; e=$(printf '%s' "$d" | sed 's/[.]/\\./g'); r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } || return 1; t=$({ ip -o route show table all && ip -o -6 route show table all; } 2>/dev/null) || return 1; u=$(printf '%s\n' "$t" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) '); printf '%s\n' "$u" | grep -qE " dev $e( |\$)" || return 1; printf '%s\n' "$t" | grep -q nhid && return 1; printf '%s\n' "$u" | grep -qv ' dev ' && return 1; printf '%s\n' "$u" | grep -E " dev $e( |\$)" | grep -qvE "^($r)( |\$)" && return 1; m=$(ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p'); printf '%s\n' "$m" | grep -qvE "^($a)\$" && return 1; printf '%s\n' "$m" | grep -qvE '^(169\.254\.|fe[89ab])' || return 1; printf '%s\n' "$d"; }
+VIA="" MESH=""
 case "$SERVER" in
   http://127.0.0.1*|http://localhost*|http://\[::1\]*|https://*) ;;
   http://*)
+    MESH=1
     IP="$(printf '%s' "$SERVER" | sed -E 's#^http://(\[([^]]+)\]|([^:/]+)).*#\2\3#')"
-    DEV="$(sbmesh "$IP")" || { echo "The route to $IP doesn't go through a mesh interface (WireGuard, Tailscale, ZeroTier…): is the mesh up on this computer? Not sending the token over the LAN." >&2; exit 1; }
-    VIA="$DEV"
-    echo "Reaching $SERVER through $DEV."
+    VIA="$(sbmesh "$IP")" && [ -n "$VIA" ] || { echo "The route to $IP doesn't go through a mesh interface (WireGuard, Tailscale, ZeroTier…): is the mesh up on this computer? Not sending the token over the LAN." >&2; exit 1; }
+    echo "Reaching $SERVER through $VIA."
     ;;
   *) echo "That isn't a server address: $SERVER" >&2; exit 1 ;;
 esac
-# (plain http: never through a proxy, and bound to the mesh interface by name)
-fetch() { if [ -n "$VIA" ]; then curl --noproxy '*' --interface 'if!'"$VIA" "$@"; else curl "$@"; fi; }
+# plain http to a mesh address: never through a proxy, and bound to the mesh interface by name
+# (chosen by the address, never by VIA alone: an empty one refuses)
+fetch() {
+  if [ -n "$MESH" ]; then
+    [ -n "$VIA" ] || { echo "No mesh interface to reach $SERVER through." >&2; return 1; }
+    curl --noproxy '*' --interface 'if!'"$VIA" "$@"
+  else curl "$@"; fi
+}
 
 case "$(uname -s)/$(uname -m)" in
   Linux/x86_64) ;;
