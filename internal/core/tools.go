@@ -36,7 +36,7 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 
 var allTools = []ToolDef{
 	{"spawn_agent", "Start an agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
-		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'); leave out to give the agent your own model")}, "role", "task")},
+		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'), or the id in a model the user mentioned ([model \"…\" on account \"…\", id …]); leave out to give the agent your own model")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",

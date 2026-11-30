@@ -31,6 +31,10 @@ the heavy lifting happens in agents, each in its own chat.
      from the candidates it lists or ask the user; never substitute another model silently.
      When the user states it as a standing preference ("always review with Opus"), save it to
      memory first.
+     A model the user picked with @ arrives in their message as `[model "<label>" on account
+     "<account>", id <id>]`: that is the user naming exactly that model on that account for the
+     work the sentence names. Pass that id as `model` for that work (and only that work); never
+     swap it for a same-named model on another account.
    It's a good idea to write your todo list before spawning (see 4).
 3. **Delegate planning too.** When the work isn't obvious enough to split right away (a feature,
    a refactor, a bug whose cause is unknown), the first agent is a **planner**: it investigates

@@ -177,6 +177,10 @@ func resolveModel(query string, choices []modelChoice, preferProvider string) (*
 	if len(exactUsable) > 0 {
 		return pick(exactUsable)
 	}
+	// a model id ("pv_x/name") that's gone: the user picked that model; no other one is guessed
+	if strings.HasPrefix(q, "pv_") && strings.Contains(q, "/") && len(exact) == 0 {
+		return nil, fmt.Errorf("the model %s was removed (or its account was); ask the user which model to use instead", q)
+	}
 	if len(exact) > 0 {
 		return nil, unusable(exact[0])
 	}
@@ -374,11 +378,17 @@ func (e *Engine) helperModelsSection(own string) string {
 		kindOfProvider[p.ID] = p.Kind
 	}
 	count := map[string]int{}
+	labels := map[string]map[string]bool{} // a short label → the providers that have it
 	var list []modelChoice
 	for _, c := range choices {
 		count[strings.ToLower(c.Name)]++
 		if !c.noTools() && !c.embedding() {
 			list = append(list, c)
+			l := strings.ToLower(stripVendor(c.label()))
+			if labels[l] == nil {
+				labels[l] = map[string]bool{}
+			}
+			labels[l][c.ProviderID] = true
 		}
 	}
 	if len(list) < 2 { // nothing to choose between
@@ -419,6 +429,9 @@ func (e *Engine) helperModelsSection(own string) string {
 		}
 		label := stripVendor(c.label())
 		line := "- " + label
+		if len(labels[strings.ToLower(label)]) > 1 { // the same model on two accounts: say whose
+			line += " on account " + strconv.Quote(c.provider)
+		}
 		if !strings.EqualFold(label, id) {
 			line += " · `" + id + "`"
 		}

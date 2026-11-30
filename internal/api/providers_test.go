@@ -104,3 +104,36 @@ func TestPatchProvider(t *testing.T) {
 		t.Errorf("a new provider with a taken name: %d %v", code, out)
 	}
 }
+
+// A new chat's first message may mention a model: a plain chat starts on it; a bad mention
+// makes no chat at all.
+func TestNewChatWithAMention(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // (the message wakes the chat: no Docker to reach)
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	e, err := core.New(core.Config{DataDir: dir, RunDir: filepath.Join(dir, "run"), UID: os.Getuid(), GID: os.Getgid()}, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.Close)
+	h := New(e, "http://127.0.0.1:7777", nil)
+	pv, _ := st.CreateProvider("Work", core.KindCompatible, "http://127.0.0.1:1/v1", "")
+	_ = st.SyncModels(pv.ID, []string{"a", "b"}, nil)
+	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/a"}
+	_ = st.CreateProject(p)
+	code, out := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/threads", "", `{"kind":"chat","text":"@b hi","mentions":[{"model_id":"`+pv.ID+`/b","text":"@b"}]}`)
+	if code != 201 || out["model_id"] != pv.ID+"/b" {
+		t.Errorf("new chat: %d %v", code, out)
+	}
+	before, _ := st.Threads(p.ID)
+	if code, out := do(t, h, "POST", "/api/v1/projects/"+p.ID+"/threads", "", `{"kind":"chat","text":"@c hi","mentions":[{"model_id":"`+pv.ID+`/c","text":"@c"}]}`); code != 400 {
+		t.Errorf("a gone model: %d %v", code, out)
+	}
+	if after, _ := st.Threads(p.ID); len(after) != len(before) {
+		t.Error("a chat was made for the refused message")
+	}
+}
