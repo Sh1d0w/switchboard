@@ -22,6 +22,34 @@ Any model set up in **Settings → Models** can be named. Agents that can start 
 short **Models you can give agents** list in their instructions (name, id, vision,
 reasoning, context, price; at most 12, their own first).
 
+## Pick the exact model with @
+
+Type `@` in the composer and pick a model from the list (grouped by account). In the main
+chat, *"review it with @Claude Opus 5.5 · Work"* starts the reviewer on exactly that model on
+the **Work** account: the coordinator gets the model's id with your message, so a model of the
+same name on another account is never picked instead. The ` · Work` part is added only when
+another account has a model with that label.
+
+In any other chat (a plain chat, or an agent's chat you're talking to), a mention **switches
+that chat** to the model before your message reaches it, like picking it with Ctrl+K. Mention
+one model there; two are refused.
+
+From the command line: `sbctl send <chat> "review it with" --mention <model-id>` (the server
+writes the `@` token and appends it). A mentioned model that has been removed since is refused
+("no longer available"); pick another.
+
+## Reasoning effort
+
+Models that let you choose how hard they think (Anthropic's, many on OpenRouter) show an
+effort row in the model picker: **Default**, then the levels the model takes (low, medium,
+high, xhigh, max…). The chip then reads "Opus 5.5 · high". A project's **Default effort**
+(project settings) applies to chats that set none, when their model takes that level.
+Changing it re-reads the conversation once (the provider's prompt cache doesn't carry over).
+
+Agents get their parent's effort when they run the parent's model, and their model's default
+otherwise. Ask for one and the coordinator passes it: *"review it on Opus 5.5 at max
+effort"*. The **Models you can give agents** list shows each model's range ("effort low–max").
+
 ## How a name is resolved
 
 `spawn_agent(model=…)` takes an exact id or a name, and only considers models that call
@@ -47,6 +75,10 @@ Rules that keep it predictable:
   you. It never substitutes another model.
 - A model known not to call tools, or an embedding model, named exactly, is refused with the
   reason.
+- A model id that no longer exists (a removed model or account) is refused as removed: the
+  agent asks you rather than guessing by its words.
+- The list in the agents' instructions says whose account a model is on (`on account "Work"`)
+  when two accounts have the same model.
 
 ```mermaid
 flowchart TD

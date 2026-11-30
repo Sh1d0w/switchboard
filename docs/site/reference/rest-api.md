@@ -95,7 +95,7 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 | `POST` | `/api/v1/providers` | Add a provider and list its models |
 | `DELETE` | `/api/v1/providers/{id}` | Remove a provider |
 | `POST` | `/api/v1/providers/{id}/refresh` | List the provider's models again; answers the models |
-| `PATCH` | `/api/v1/providers/{id}` | Replace the provider's key: `{"api_key"}` |
+| `PATCH` | `/api/v1/providers/{id}` | Rename it, set its service tier (OpenRouter) or replace its key: any of `{"name", "service_tier", "api_key"}` |
 | `GET` | `/api/v1/providers/{id}/catalog` | OpenRouter: its whole catalog (`?fresh=1` reloads it) |
 | `PUT` | `/api/v1/providers/{id}/models` | OpenRouter: the catalog models to use, `{"enabled": [ids]}` |
 | `GET` | `/api/v1/providers/{id}/account` | OpenRouter: the key's label, spend and limit |
@@ -107,23 +107,29 @@ A few routes use other codes; they're listed with the route. A path that doesn't
 | `PATCH` | `/api/v1/models/{id...}` | Set a model's prices and context size |
 | `POST` | `/api/v1/models/test` | Check that a model answers |
 
-A **provider** is `{id, name, kind, base_url, has_key, created}`. The API key is never returned; `has_key` says whether one is set.
+A **provider** is `{id, name, kind, base_url, has_key, created, service_tier}`. The API key is never returned; `has_key` says whether one is set. `name` is unique among providers, whatever the case (a server that had two with the same name renamed the later ones "Name (2)", "Name (3)"… once, by creation order). `service_tier` is OpenRouter's tier sent with every request of the provider (`""` for the others, and for OpenRouter's own default).
 
 `POST /api/v1/providers` takes `{"name", "kind", "base_url", "api_key"}`:
 
-- `name` is required.
+- `name` is required: 1 to 60 characters after trimming, one line, no backticks, and not the name of another provider in any case (`409` "a connection named "X" already exists").
 - `kind` is `openai-compatible` (the default), `anthropic`, `openai`, `google` or `openrouter`.
 - `base_url` must be `http` or `https`. You can leave it out for the vendor kinds, which then use the vendor's own URL. For those kinds it must end in `/v1` (`/v1beta` for Google), and `api_key` is required. OpenRouter's address is fixed: any other `base_url` is refused, and its key is checked with OpenRouter (`GET /key`) before it's saved. An OpenRouter provider starts with no models: choose them with `PUT …/models`.
 
 It answers `201` with `{"provider": {...}, "models": [...]}`. If the provider was saved but its models couldn't be listed, the answer also has a `warning`.
 
-A **model** is `{id, provider_id, name, caps, tested}`. Its `id` is `<provider id>/<model name>`, which contains a slash: that's why the `PATCH` path ends in `{id...}`. `caps` may hold `tools`, `vision`, `context`, `reasoning`, `note`, `price_in`, `price_out`, `price_cached` and `context_user` (each left out when unset).
+A **model** is `{id, provider_id, name, caps, tested}`. Its `id` is `<provider id>/<model name>`, which contains a slash: that's why the `PATCH` path ends in `{id...}`. `caps` may hold `tools`, `vision`, `context`, `reasoning`, `note`, `price_in`, `price_out`, `price_cached`, `context_user`, `label`, `priced`, `efforts` and `default_effort` (each left out when unset). `efforts` are the reasoning effort levels the model takes, low to high (a subset of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`; absent: no effort choice), from Anthropic's model list (`capabilities.effort`) and OpenRouter's catalog (`reasoning.supported_efforts`); `default_effort` is the vendor's default (OpenRouter says it; Anthropic's list doesn't, so it's absent there).
 
 `PATCH /api/v1/models/{id...}` takes any of `price_in`, `price_out`, `price_cached` (USD per million tokens, 0 to 10000) and `context` (4096 to 10,000,000 tokens, or 0 to use what the endpoint reports). Everything is checked before anything is saved. Changing the context size reloads running chats on that provider.
 
 `POST /api/v1/models/test` takes `{"id": "<model id>"}` and answers the updated model, with the result in `caps.note`.
 
-`PATCH /api/v1/providers/{id}` takes `{"api_key"}`. For a vendor kind the provider must be at the vendor's own address (the key goes nowhere else); an OpenRouter key is checked first. It answers `{"provider", "models"}`.
+`PATCH /api/v1/providers/{id}` takes any of `{"name", "service_tier", "api_key"}`, at least one; all are checked before any is applied:
+
+- `name`: as for a new provider (`400` for an empty, too long or multi-line name, `409` for a taken one).
+- `service_tier`: OpenRouter providers only (`400` for any other kind): `""` (OpenRouter's own or the workspace's default: nothing is sent), `"default"`, `"flex"` (cheaper, may be slower or refused when OpenRouter is busy) or `"priority"` (faster, costs more; falls back to the default endpoints). Anything else is `400`. The gateway adds it to each of the provider's chat completions; agents can't choose it (a request that names `service_tier` itself is refused). A request OpenRouter refuses with `403` while a tier was sent puts a `warning` in the chat.
+- `api_key`: for a vendor kind the provider must be at the vendor's own address (the key goes nowhere else); an OpenRouter key is checked first; the models are listed again.
+
+It answers `{"provider", "models"}` and sends the transient `provider` event.
 
 **OpenRouter.** `GET …/catalog` answers `[{id, name, description, context, price_in, price_out, price_cached, variable_price, tools, vision, reasoning, created, usable, reason, enabled}]` (prices in USD per million tokens; `usable` is false, with a `reason`, for models without tool calling, batch-only ones and ones that don't write text). `PUT …/models` refuses unknown or unusable ids and turning off a model still in use (a project's default or fallback, a chat that isn't archived), and answers the provider's models; `caps.label` is OpenRouter's name and `caps.priced` marks prices that follow OpenRouter. `GET …/account` answers `{label, usage, limit, limit_remaining, free_tier}`.
 
@@ -162,6 +168,7 @@ A **project** has these fields:
 | `default_model` | Model id for new chats |
 | `fallback_model` | Model chats switch to when their provider keeps limiting requests (`""`: wait) |
 | `advisor` | The model its agents and plain chats consult (`""`: the server's default, `"off"`: none, or a model id) |
+| `default_effort` | The reasoning effort its chats use when they set none, for models that take that level (`""`: the model's default). Any of `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `network` | `open`, `restricted` or `none` |
 | `allow` | For `restricted`: domains, `*.` wildcards or `@presets` |
 | `permission` | `auto` (the container is the sandbox) or `ask` (commands and edits wait for you) |
@@ -235,7 +242,7 @@ curl -s -X PUT $SB/api/v1/projects/<project id>/secrets/NPM_TOKEN \
 | `GET` | `/api/v1/projects/{id}/threads` | One project's chats |
 | `POST` | `/api/v1/projects/{id}/threads` | Start a chat, optionally with a first message |
 | `GET` | `/api/v1/threads/{id}` | A chat, its to-do list and its live stats |
-| `PATCH` | `/api/v1/threads/{id}` | Rename, switch model, archive or bring back |
+| `PATCH` | `/api/v1/threads/{id}` | Rename, switch model, set the reasoning effort, archive or bring back |
 | `DELETE` | `/api/v1/threads/{id}` | Delete a chat and everything it made |
 | `POST` | `/api/v1/threads/{id}/messages` | Send a message |
 | `POST` | `/api/v1/threads/{id}/stop` | Stop a chat (`?tree=1`: and all its agents) |
@@ -257,12 +264,13 @@ A **thread** (chat) object:
 | `done_by` | Who marked it done: `user` or an agent's chat id; empty when not done |
 | `disk` | For an archived chat: `""`, `done:...`/`discard:...` (waiting for a turn to end), `kept` or `freed` |
 | `pending` | Messages not yet delivered (filled in by the API) |
+| `effort` | The chat's reasoning effort, `""` when none is set (the project's `default_effort` then applies to models that take it, else the model's own default) |
 
-`POST /api/v1/projects/{id}/threads` takes `{"title", "model_id", "kind", "text", "grant"}`. `kind` is `chat` (the default) or `orchestrator`; agents (`sub`) are started by other chats, not through this route. `model_id` defaults to the project's default model. With `text`, the first message is sent at once, with `grant`. It answers `201` with the thread.
+`POST /api/v1/projects/{id}/threads` takes `{"title", "model_id", "kind", "text", "grant", "mentions"}`. `kind` is `chat` (the default) or `orchestrator`; agents (`sub`) are started by other chats, not through this route. `model_id` defaults to the project's default model. With `text`, the first message is sent at once, with `grant` and `mentions` (as for a message, below; checked before the chat is made, so a refused mention makes no chat; a plain chat whose first message mentions a model starts on it). It answers `201` with the thread.
 
 `GET /api/v1/threads/{id}` answers `{"thread": {...}, "todos": [...], "stats": {...}}`. `stats` is there only while the server has live numbers for the chat: `{model, context, limit, known, output, tps, ttft_ms, compactions}`.
 
-`PATCH /api/v1/threads/{id}` takes any of `{"title": "...", "model_id": "...", "archived": true}` and answers the updated thread. Switching model keeps the workspace; the agent restarts with a short handoff from the recent transcript. Bringing a chat back (`"archived": false`) also clears its done mark.
+`PATCH /api/v1/threads/{id}` takes any of `{"title": "...", "model_id": "...", "effort": "...", "archived": true}` and answers the updated thread. Switching model keeps the workspace; the agent restarts with a short handoff from the recent transcript. The chat's effort stays when the new model takes it and is cleared otherwise (the rate-limit fallback too). `effort` is a level of the chat's model's `caps.efforts`, or `""` to clear it; with `model_id` in the same request it's checked against the new model, before either changes, and applied after the switch. A change emits `effort` and `thread`, and takes effect with the next model request (it re-reads the conversation once: the vendor's prompt cache doesn't carry over). Bringing a chat back (`"archived": false`) also clears its done mark.
 
 `POST /api/v1/threads/{id}/messages` takes:
 
@@ -270,12 +278,14 @@ A **thread** (chat) object:
 {
   "text": "Fix the login bug and open a PR",
   "grant": {"push": true, "pr": true},
-  "attachments": [{"sha": "<sha from the upload>", "name": "screenshot.png"}]
+  "attachments": [{"sha": "<sha from the upload>", "name": "screenshot.png"}],
+  "mentions": [{"model_id": "pv_1a2b/claude-opus-5-5", "text": "@Claude Opus 5.5 · Work"}]
 }
 ```
 
 - `grant` gives the agent permission to push its branch (`push`) and open a pull request (`pr`). It lasts for the turn your message starts, and two hours at most; a message that waited longer than two hours before a turn took it carries no grant. A message sent to the main chat passes its grant on to agents the main chat starts or messages during that turn.
 - `attachments` are files you uploaded to this chat first (see [Attachments](#attachments)).
+- `mentions` are models picked with `@` in the composer: `model_id` and `text`, the token exactly as it is in `text`, starting with `@`. At most 10, `text` at most 120 characters; a model that's gone (or can't run an agent) is `400` "the mentioned model … is no longer available"; the same `text` for two models is `400`; a mention whose `text` isn't in the message any more is dropped. A mention without `text` (sbctl) has the server write the token, `@<label>` plus ` · <account>` when another account has a model with that label, and append it to the message. In the **coordinator** (the project's main chat) each mention names the exact model and account to run that work on: the agent reads each token as `[model "<label>" on account "<account>", id <model id>]` and is told to pass the id as `spawn_agent`'s `model`. In **any other chat** a mention switches the chat to that model first (as `PATCH model_id` does: `handoff`), and the agent reads `[switched to model "<label>" on account "<account>"]`; more than one model is `400` "mention one model to switch this chat to". The transcript keeps the text as typed: `user_message` carries a `mentions` snapshot (see [Events](events.md)).
 - A message with no text and no attachments is refused.
 - Text that starts with `/name` runs the project's skill of that name (see [Skills](#skills)): the agent gets your message plus the skill's instructions, while the transcript keeps what you typed, and the `user_message` event carries `"skill": "name"`. A `/word` that names no skill is sent as typed.
 - Sending a message brings an archived chat back and wakes a stopped one. If the chat is an agent, the main chat also gets a copy of your words (never the grant).
