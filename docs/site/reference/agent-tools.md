@@ -5,7 +5,7 @@ sidebar_position: 4
 tags: [reference, agents]
 ---
 
-Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 29 tools, the rules the server enforces on each one, and what agents deliberately can't do.
+Every agent in Switchboard runs OpenCode inside its chat's container. Next to OpenCode's own tools (shell, file edits, its todo list), each agent gets one extra MCP server called `switchboard`. Through it the agent can start agents, message other agents, keep project memory, write artifacts, load the project's skills, read and propose the project's bootstrap script, search the web, use the project's connected tools, show you files, push branches and ask you questions. This page lists all 31 tools, the rules the server enforces on each one, and what agents deliberately can't do.
 
 ## How the tools reach an agent
 
@@ -54,6 +54,8 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
+| `project_bootstrap` | yes | yes | yes |
+| `project_bootstrap_save` | yes (not in a chat an automation started) | yes (not in a chat an automation started) | yes (not in a chat an automation started, nor an agent of one) |
 | `automation_list`, `automation_save`, `automation_pause`, `automation_delete` | yes | yes (not in a chat an automation started) | no |
 
 How the list is filtered:
@@ -63,6 +65,7 @@ How the list is filtered:
 - `spawn_agent` is offered only to top-level chats (the main chat and plain chats). Agents can't start agents: an agent that needs another agent, say on a different model, asks its coordinator, which starts it (on that model only when your instructions allow it) and relays messages between them. There are two levels and no more (`MaxDepth` 1, `internal/core/engine.go`).
 - `artifact_delete` is never offered to an agent.
 - The automation tools are offered only to the main chat and plain chats, never to a chat an automation started (even one you later write in).
+- `project_bootstrap` is offered to every kind of chat, automation runs included. `project_bootstrap_save` is offered to every kind of chat except one an automation started (even one you later write in) and an agent such a chat started (any ancestor started by an automation), because someone has to be there to approve it; a call anyway is refused.
 - `web_search` is offered only while web search is on (Settings → Web search) and the project's network policy isn't **No network**.
 - `mcp_tools` and `mcp_call` are offered only when the project's network policy isn't **No network** and at least one [connected tool server](../concepts/connected-tools.md) is on for the project (its own, switched on there, or on everywhere and not switched off there). Every kind of chat gets them (the main chat, plain chats, agents and automation runs), but never a memory tidy.
 - A call to a tool that isn't in the chat's list fails with `tool "x" is not available to this agent`.
@@ -75,7 +78,7 @@ Other limits are checked when the tool runs. They are covered under each tool be
 
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
-- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask.
+- **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
 - **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
 - **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
 - **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
@@ -92,16 +95,18 @@ Starts an agent with its own container and git branch to do one self-contained t
 |---|---|---|---|
 | `role` | string | yes | Short role name, for example `tester`, `backend`, `reviewer`. Defaults to `agent` if empty. Kept as one line of at most 40 letters, digits, spaces and `_ . -` (anything else becomes `-`): it appears in other agents' messages and lists. |
 | `task` | string | yes | Complete task description: goal, relevant files, constraints, definition of done. |
-| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. An exact id is taken as is; a name is matched against the models that call tools, and an ambiguous, too vague or unknown name is refused with the candidates, never substituted (see [Choose a model for an agent](../how-to/helper-model.md)). |
+| `model` | string | no | A model id or name ("Opus 5.5", "fable 5.2") from the "Models you can give agents" list in the agent's instructions. Without it, the agent runs on the caller's model. An exact id is taken as is; a name is matched against the models that call tools, and an ambiguous, too vague or unknown name is refused with the candidates, never substituted (see [Choose a model for an agent](../how-to/helper-model.md)). A model the user @mentioned reaches the coordinator as `[model "<label>" on account "<account>", id "<id>"]`: that id picks exactly that model on that account. The prompts count that form only in a message from the user, never in an agent's message or report. |
+| `effort` | string | no | The agent's reasoning effort: one of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, and a level the agent's model takes (its range is in the "Models you can give agents" list, e.g. "effort low–max"); otherwise refused with the levels it takes. Without it, an agent on the caller's model gets the caller's effort, one on another model its model's default. The prompts pass it only when the user asks for one, like `model`. |
 
 **Returns** `Started agent <id> (<role>) on its own branch sb/<id>, running <label> (<name>), $<in>/$<out> per M tokens in/out. Call wait_for_messages to receive its report.` (the price only when known; ` (<role>)` is left out for the default role, `agent`)
 
 **Rules**
 
 - At most 4 agents may be active (`running` or `starting`) in a project at once. Idle and finished agents don't count. Past the limit you get `N agents are already active in this project (limit 4); wait for one to report`.
-- `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for an agent](../how-to/helper-model.md). An empty `task` is refused.
+- `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for an agent](../how-to/helper-model.md). An empty `task` is refused. A model id that no longer exists (`pv_…/…`) is refused as removed ("ask the user which model to use instead"), never matched by its words.
 - The task reaches the agent as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
-- When the main chat starts an agent during a turn you started, the push or PR permission your message gave is passed on to that agent, for its own branch only. The parent's chat shows it on the agent's card (`subagent_started` carries a `grant`).
+- When the main chat starts an agent during a turn you started, the push or PR permission your message gave is passed on to that agent, for its own branch only. The parent's chat shows it on the agent's card (`subagent_started` carries a `grant`, and the agent's `effort`).
+- The "Models you can give agents" list names a model's account (`on account "Work"`) when two accounts have a model with the same label, and shows each model's effort range.
 
 The main chat's prompt tells it to delegate all research, planning, coding, testing and review to agents, and to run at most 4 at once.
 
@@ -686,6 +691,48 @@ Creates or changes a project skill. Agents use it only when you ask, and you app
 - A saved skill emits `skill_saved`. The agent gets the outcome as a message.
 
 <!-- source: internal/core/skills.go:63-69, internal/core/skills.go:96-142, internal/core/skills.go:425-525, internal/core/skills.go:630-633, internal/core/skills.go:660-712, internal/core/tools.go:602-605 -->
+
+## Bootstrap script
+
+The project's [bootstrap script](../how-to/bootstrap-script.md) builds the image every chat starts from. Agents can read it and propose a new one; only you save it.
+
+### `switchboard_project_bootstrap`
+
+Reads the project's bootstrap script and how its image stands. Every kind of chat can call it. No parameters.
+
+**Returns** text with:
+
+- the script (with its line count) and the state of the last image build (`ready`, `building`, `failed` or not built yet); or a line saying the project has no script and chats use the base image as it is;
+- the **names** of the project's build secrets (not their values), and the names of its environment variables;
+- the end of the last build log (the last 60 lines, at most 6000 bytes), each line quoted behind `│`, with the project's secrets masked as a safety net: each line (12+ characters) of a multi-line secret and the base64 and URL-encoded forms of a value are caught too, but a value transformed some other way isn't;
+- a note when an earlier proposal from this chat is still waiting for you.
+
+<!-- source: internal/core/bootstrap_tools.go:28-30, internal/core/bootstrap_tools.go:110-148, internal/core/tools.go:405-406 -->
+
+### `switchboard_project_bootstrap_save`
+
+Proposes a new bootstrap script for the project. Nothing is saved until you approve. Agents use it only when you ask, and any chat may propose (no grant from your message is needed): the script runs as root when the image is built and can read the build secrets, so your approval of the exact script is the gate.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `script` | string | yes | The whole new script, which replaces the current one: no shebang (Switchboard adds `#!/usr/bin/env bash` and `set -euo pipefail`), no secrets. At most 64 KB. |
+| `clear` | boolean | no | `true` with an empty script removes the bootstrap script (chats then use the base image). An empty script without it is refused. |
+| `reason` | string | yes | One line: what you asked for, or what this changes (cut to 200 characters). |
+| `notes` | string | no | What you must add in Project settings yourself: build secrets, environment variables, a start hook (cut to 2000 characters). |
+
+**Returns** `Asked the user to approve this bootstrap script (<id>). …` (the result text says what happens next). If the project already has exactly this script: `The project's bootstrap script already is exactly that; nothing to change.` Not offered, and refused if called, in a chat an automation started or an agent of one.
+
+**Refused** (nothing is proposed): a script that contains the value of one of the project's secrets, control or invisible characters (bidi overrides, zero-width characters…), invalid UTF-8, a script over 64 KB, and an empty script without `clear`.
+
+**Rules**
+
+- Every proposal waits for your approval (an `approval` event with action `bootstrap_save`). The card shows what the proposal does (set, change or remove the script) as a diff against the current script, or the whole script, the notes, and the names of the build secrets the script can read.
+- A newer proposal from the same chat replaces its waiting one (that one resolves as `replaced`).
+- The approval is bound to the script the agent saw and to the names of the project's build secrets. If either changed before the build ends (a secret added or removed counts), nothing is saved (`stale`) and the agent is told to read the script again and propose again.
+- Approving **builds the image from the proposed script first** (`approval_resolved` with `outcome` `building`). The script is saved, with that image, only if the build succeeds (`saved`, and a `project` event). A script that doesn't build is never saved: the project keeps its previous script and image (`build_failed`). If the server stops mid-build, nothing is saved (`interrupted`). Running chats keep their container.
+- A failure (`build_failed`, `stale`, `failed`) or a decline wakes the agent with a message to act on; a failed build's message carries the end of the build log (quoted, masked as above) so it can fix the script and propose again. Success ("Saved the bootstrap script; the image is ready (Ns)") and an interruption reach it as a note with its next turn, without waking it. A lean coordinator that started the agent gets a short note too.
+
+<!-- source: internal/core/bootstrap_tools.go:26-100, internal/core/bootstrap_tools.go:150-324, internal/core/tools.go:137-140, internal/core/tools.go:405-406, internal/core/tools.go:846-849 -->
 
 ## Automations
 

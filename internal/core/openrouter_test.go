@@ -16,14 +16,17 @@ import (
 	"switchboard/internal/store"
 )
 
-// A slice of OpenRouter's GET /models, as it answers (prices are USD per token, as strings).
+// A slice of OpenRouter's GET /models, as it answers (prices are USD per token, as strings;
+// the reasoning objects as the real list had them on 2026-11-30: efforts high to low, "none"
+// among them, and no list at all for some reasoning models).
 const openRouterModelsJSON = `{"data":[
  {"id":"anthropic/claude-opus-5.5","name":"Anthropic: Claude Opus 5.5","created":1790000000,"context_length":1000000,
   "architecture":{"input_modalities":["text","image","file"],"output_modalities":["text"]},
   "pricing":{"prompt":"0.000004","completion":"0.00002","input_cache_read":"0.0000004","input_cache_write":"0.000005","web_search":"0.01"},
   "top_provider":{"context_length":1000000,"max_completion_tokens":128000},
   "supported_parameters":["include_reasoning","max_tokens","reasoning","tool_choice","tools"],
-  "endpoints":["/api/v1/chat/completions","/api/v1/responses"]},
+  "endpoints":["/api/v1/chat/completions","/api/v1/responses"],
+  "reasoning":{"mandatory":true,"supported_efforts":["max","xhigh","high","medium","low"],"default_effort":"high"}},
  {"id":"anthropic/claude-opus-5.5:batch","name":"Anthropic: Claude Opus 5.5 (batch)","context_length":1000000,
   "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
   "pricing":{"prompt":"0.000002","completion":"0.00001"},"supported_parameters":["tools"],"endpoints":["/api/v1/batches"]},
@@ -32,14 +35,15 @@ const openRouterModelsJSON = `{"data":[
   "pricing":{"prompt":"0","completion":"0"},"supported_parameters":["max_tokens","temperature"]},
  {"id":"openrouter/auto","name":"Auto Router","context_length":2000000,
   "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
-  "pricing":{"prompt":"-1","completion":"-1"},"supported_parameters":["tools","reasoning"]},
+  "pricing":{"prompt":"-1","completion":"-1"},"supported_parameters":["tools","reasoning"],"reasoning":{"mandatory":false,"default_enabled":true}},
  {"id":"vendor/painter","name":"Vendor: Painter","context_length":8192,
   "architecture":{"input_modalities":["text"],"output_modalities":["image"]},
   "pricing":{"prompt":"0.000001","completion":"0.00004","overrides":[{"min_prompt_tokens":1000,"prompt":"0.000002"}]},
   "supported_parameters":["tools"]},
  {"id":"openai/gpt-sol","name":"OpenAI: GPT Sol","context_length":400000,
   "architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
-  "pricing":{"prompt":"0.000002","completion":"0.00001"},"supported_parameters":["tools","reasoning"]}
+  "pricing":{"prompt":"0.000002","completion":"0.00001"},"supported_parameters":["tools","reasoning"],
+  "reasoning":{"mandatory":false,"supported_efforts":["xhigh","high","medium","low","minimal","none"],"default_effort":"medium"}}
 ]}`
 
 func TestParseOpenRouterModels(t *testing.T) {
@@ -62,6 +66,16 @@ func TestParseOpenRouterModels(t *testing.T) {
 	c := opus.caps()
 	if !*c.Tools || !*c.Vision || !*c.Reason || c.Context != 1000000 || c.PriceIn != 4 || c.PriceOut != 20 || !c.Priced || c.Label != opus.Name {
 		t.Errorf("caps: %+v", c)
+	}
+	// effort levels low to high, "none" left out; a reasoning model without a list has none
+	if strings.Join(c.Efforts, ",") != "low,medium,high,xhigh,max" || c.DefaultEffort != "high" {
+		t.Errorf("opus efforts: %v %q", c.Efforts, c.DefaultEffort)
+	}
+	if m := by["openai/gpt-sol"]; strings.Join(m.Efforts, ",") != "minimal,low,medium,high,xhigh" || m.DefaultEffort != "medium" {
+		t.Errorf("gpt efforts: %v %q", m.Efforts, m.DefaultEffort)
+	}
+	if c := by["openrouter/auto"].caps(); c.Efforts == nil || len(c.Efforts) != 0 || c.DefaultEffort != "" {
+		t.Errorf("no list: %#v %q", c.Efforts, c.DefaultEffort)
 	}
 	for id, reason := range map[string]string{
 		"anthropic/claude-opus-5.5:batch": "Batch only",
@@ -165,7 +179,9 @@ func TestOpenRouterGateway(t *testing.T) {
 	if up.Header.Get("X-OpenRouter-Title") != "Switchboard" || up.Header.Get("X-Title") != "Switchboard" || up.Header.Get("Http-Referer") != "" {
 		t.Errorf("attribution: %v", up.Header)
 	}
-	if upBody != body {
+	// as sent, but for the effort OpenCode chose: none is set for the chat, so the model's
+	// default holds
+	if upBody != strings.Replace(body, `"reasoning":{"effort":"high"},`, "", 1) {
 		t.Errorf("the body changed: %s", upBody)
 	}
 	// usage: input without cache reads and writes; the cost OpenRouter charged
@@ -391,6 +407,22 @@ func TestOpenRouterConnect(t *testing.T) {
 	if _, err := e.CompleteOpenRouterAuth(ctx, state5, "a b\n", "", ""); err == nil {
 		t.Error("a malformed code was sent")
 	}
+	// a second account: the default name takes the next free one (the minted key is kept);
+	// a taken name the user gave is refused before the code is used
+	status, reply = 200, `{"key":"sk-or-v1-third"}`
+	_, state6, _, _ := e.StartOpenRouterAuth("http://localhost:51423/callback")
+	if pv2, err := e.CompleteOpenRouterAuth(ctx, state6, "code-6", "", ""); err != nil || pv2.Name != "OpenRouter (2)" {
+		t.Errorf("second account: %+v %v", pv2, err)
+	}
+	_, state7, _, _ := e.StartOpenRouterAuth("http://localhost:51423/callback")
+	if _, err := e.CompleteOpenRouterAuth(ctx, state7, "code-7", "", "openrouter"); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("a taken name: %v", err)
+	}
+	mu.Lock()
+	if got["code"] != "code-6" {
+		t.Errorf("the code for a taken name went out: %v", got["code"])
+	}
+	mu.Unlock()
 }
 
 // A pasted OpenRouter key is checked (its model list is public, so it can't tell).

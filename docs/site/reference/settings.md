@@ -40,6 +40,16 @@ sbctl provider add claude --kind anthropic --key sk-ant-...
 
 <!-- source: internal/core/kinds.go:34-39, internal/store/vault.go:16-19, clients/desktop/src/ModelsPane.qml:17-24 -->
 
+Per provider (Settings → Models, on its card; `PATCH /api/v1/providers/{id}`):
+
+| Setting | API field | Default | Allowed values |
+|---|---|---|---|
+| Name | `name` | (required) | 1 to 60 characters, one line, no backticks; unique among providers whatever the case. **Rename** on the card. |
+| Service tier (OpenRouter only) | `service_tier` | `""` (OpenRouter's default: nothing sent) | `""`, `default` (Standard), `flex` (cheaper, may be slower or refused when busy), `priority` (faster, costs more). Sent with each of the provider's requests by the gateway; agents can't set it. |
+| Key | `api_key` | (vendor kinds: required) | Replaced in place; checked with OpenRouter first for an OpenRouter provider. |
+
+<!-- source: internal/api/api.go (PATCH /providers/{id}), internal/core/providers.go (ProviderName, CheckServiceTier), internal/store/store.go (RenameProvider, SetProviderTier) -->
+
 ### Memory search
 
 Agents always search project memory by keywords. Pick an embedding model to also search by meaning. Any provider that serves embeddings works. Switchboard tests the model with one embedding before it saves the choice. When you switch models, the vectors made by the old model are dropped and memory is embedded again in the background. Settings → Models shows how many memory passages are embedded so far.
@@ -177,6 +187,7 @@ Open **Project settings** from the gear in the project chat's header (Ctrl+,); *
 | Allowlist | `allow` | none | Network & tools → Allowlist (presets and other hosts) | `--allow host,*.host,@npm` |
 | Default model | `default_model` | the first model that can use tools | Models → Default model | `--model ID` |
 | Fallback model | `fallback_model` | empty (wait and retry) | Models → When rate-limited | `--fallback-model ID` |
+| Default effort | `default_effort` | empty (the model's default) | Models → Default effort | none (`PATCH /api/v1/projects/{id}`) |
 | Advisor | `advisor` | empty (the server's default) | Models → Advisor | `--advisor <model>\|off\|default` |
 | Automations | separate routes | none | Automations (Ctrl+Shift+T); project settings → Automations lists the project's | `sbctl automation add` |
 | Connected tools: which servers, its own servers, and each tool's policy | separate routes (`PUT`/`DELETE /api/v1/projects/{id}/mcp/{server}`, `POST /api/v1/mcp/servers` with `scope`) | the servers on everywhere | Network & tools → Connected tools (applies at once) | `sbctl project mcp on`, `off`, `policy`; `sbctl mcp add --scope` |
@@ -199,9 +210,9 @@ A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters
 
 Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
 
-For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script, which you paste here.
+For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script and propose it: you approve it from a card that shows what changes, and then the image is built from it and the script is saved only if the build succeeds. You can also just ask an agent in any chat to set or fix the script. Agents can read the script, the image's state and the end of the last build log, see the build secrets' names but not their values, and the log they read has secrets masked as a safety net, not a guarantee.
 
-<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml, internal/core/skills/bootstrap.md -->
+<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml, internal/core/skills/bootstrap.md, internal/core/bootstrap_tools.go -->
 
 ### Start hook
 
@@ -289,6 +300,12 @@ The fallback model is used when a chat's provider keeps limiting requests: a wai
 
 <!-- source: internal/api/api.go:874-881, internal/core/usage.go:39-70, clients/desktop/src/ProjectDialog.qml -->
 
+### Default effort
+
+The reasoning effort the project's chats use when they set none of their own: one of `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or empty for the model's own default. It applies only to chats whose model takes that level (a model's `caps.efforts`); others send no effort. A chat's own effort (the model picker's effort row) wins over it.
+
+<!-- source: internal/core/effort.go (effortFor), internal/api/api.go (projectReq.DefaultEffort) -->
+
 ### Automations
 
 Scheduled runs are now [automations](../concepts/automations.md): an agent started with instructions on a timetable (once, hourly, daily, weekdays, weekly, monthly or cron, in a time zone), under the main chat or as a chat of its own, on all of the project's repositories or a subset, with its own notify and after-the-run settings and user-only push and PR toggles. They're managed in the Automations screen (Ctrl+Shift+T); project settings → Automations lists the project's (timetable, next run, paused) and opens each one there.
@@ -359,7 +376,7 @@ A new context size reaches running chats on that provider at once. When neither 
 
 Prices are only used for the cost column in Settings → Usage. Cache writes are priced as input.
 
-The capability flags (`tools`, `vision`, `reasoning`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test. Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
+The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test. Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
 
 ```bash
 curl -X PATCH http://127.0.0.1:7777/api/v1/models/pv_abc/qwen3-coder \
@@ -392,11 +409,12 @@ sbctl machine drain mc_abc
 
 | Setting | API field | Default | Where in the app | CLI |
 |---|---|---|---|---|
-| Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K) | `sbctl model <chat-id> <model-id>` |
+| Model | `model_id` | the project's default model | Chat header → Switch model (Ctrl+K); an @mention in any chat but the project's main chat | `sbctl model <chat-id> <model-id>` |
+| Reasoning effort | `effort` | empty (the project's default effort when the model takes it, else the model's) | Model picker → effort row | `sbctl effort <chat-id> <level\|default>` |
 | Title | `title` | `New chat` (`Orchestrator` for a main chat); agents get one made from their task | not in the app | `sbctl chat new --title T` |
 | Archived | `archived` | `false` | Sidebar → Archive / Restore from archive; an agent's header → Archive | none |
 
-Send these to `PATCH /api/v1/threads/{id}`. Switching models keeps the workspace. The agent session restarts with a handoff brief made from the recent transcript.
+Send these to `PATCH /api/v1/threads/{id}`. Switching models keeps the workspace. The agent session restarts with a handoff brief made from the recent transcript. The effort must be a level of the chat's model (checked against the new model when both come in one request); a switch to a model that doesn't take it clears it. A new effort applies from the next model request and re-reads the conversation once.
 
 <!-- source: internal/api/api.go:404-435, internal/api/api.go:964-998, internal/core/titles.go:57-59, internal/core/runtime.go:1034-1053, cmd/sbctl/main.go:49, clients/desktop/src/backend.cpp:827, clients/desktop/src/backend.cpp:1138-1142, clients/desktop/src/ChatPane.qml:129-139, clients/desktop/src/Sidebar.qml:322 -->
 

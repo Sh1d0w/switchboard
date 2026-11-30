@@ -228,6 +228,13 @@ func (r *modelRequest) check(kind, model string, openNetwork bool) error {
 	if r.Model != "" && r.Model != model {
 		return fmt.Errorf("this chat uses %s, not %s", model, r.Model)
 	}
+	if kind == KindAnthropic { // what costs more per request is the user's to choose (Switchboard sets it)
+		for _, k := range r.Keys {
+			if lk := strings.ToLower(k); lk == "service_tier" || lk == "speed" {
+				return fmt.Errorf("%q is set by Switchboard, not the agent", k)
+			}
+		}
+	}
 	if kind == KindOpenRouter {
 		// Only what a chat needs, on every network: OpenRouter's routing (provider, models,
 		// route, preset, transforms) could reach other models, and its plugins (web search,

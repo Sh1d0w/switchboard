@@ -122,11 +122,14 @@ sbctl — Switchboard from the terminal
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
-  sbctl send <chat-id> <message> [--wait] [--allow push,pr]
+  sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
                                                      --wait: follow until it and its agents finish
                                                        (chat new: only with a message)
                                                      --allow: your message permits pushing (push),
                                                        opening a PR (pr), or both (push,pr)
+                                                     --mention: @mention that model (repeatable): the
+                                                       coordinator runs the work on it, any other chat
+                                                       switches to it; the server adds the @token
   sbctl chats <project-id>                           tree of chats and agents
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
@@ -134,6 +137,8 @@ sbctl — Switchboard from the terminal
   sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
+  sbctl effort <chat-id> <level|default>             a chat's reasoning effort (low, medium, high,
+                                                       xhigh, max… as its model takes; default: none)
   sbctl memory <project-id> [path]
   sbctl memory tidy <project-id> [--wait]            tidy memory now: merge duplicates, drop stale facts
   sbctl memory revert <project-id> <commit>...       undo memory commits (newest first) with a new one
@@ -507,7 +512,7 @@ CHAT=$(sbctl chat new "$PROJ" "Write a README for calc")
 <!-- source: cmd/sbctl/main.go:207-232, cmd/sbctl/main.go:879-959, cmd/sbctl/main.go:999-1006, internal/api/api.go:445-455, internal/core/tools.go:365-375 -->
 
 ```text
-sbctl send <chat-id> <message> [--wait] [--allow push,pr]
+sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
 ```
 
 This posts your message with `POST /api/v1/threads/{id}/messages`. First it looks the chat up
@@ -523,6 +528,12 @@ with `GET /api/v1/threads/{id}` to find its project, and notes the project's lat
   these two words count (any case, comma-separated, or `--allow` given twice); anything else is an error and nothing is
   sent, so a typo can't send your message without the permission you meant.
   <!-- source: cmd/sbctl/main.go:106-120 -->
+- `--mention <model-id>` (repeatable) @mentions that model, as picking it with `@` in the
+  app does. The server writes the token (`@<label>`, plus ` · <account>` when another account
+  has a model with that label) and appends it to your message. In the project's main chat it
+  names the exact model and account for the work; in any other chat it switches the chat to
+  that model first, and two different models are refused. A model id that's gone is refused
+  ("no longer available").
 
 **Why grants:** an agent never pushes or opens a PR just because it decided to. You give that
 permission with your message, and it lasts only for the turn that message starts, on the chat's
@@ -536,6 +547,7 @@ push waits in your inbox as an approval.
 sbctl send "$CHAT" --wait "Run the tests and fix what fails"
 sbctl send "$MAIN" --wait --allow push "Push your branch now."
 sbctl send "$CHAT" --allow push,pr "Looks good. Push it and open a PR."
+sbctl send "$MAIN" "Review the PR with" --mention "$WORK_OPUS"   # "… with @Claude Opus 5.5 · Work"
 ```
 
 ### sbctl chats
@@ -616,6 +628,24 @@ This switches a chat to another model with `PATCH /api/v1/threads/{id}` (`model_
 
 ```sh
 sbctl model "$CHAT" "$OTHER_MODEL"
+```
+
+### sbctl effort
+
+<!-- source: cmd/sbctl/main.go (case "effort"), internal/api/api.go (PATCH /threads/{id}), internal/core/effort.go -->
+
+```text
+sbctl effort <chat-id> <level|default>
+```
+
+This sets a chat's reasoning effort with `PATCH /api/v1/threads/{id}` (`effort`): a level its
+model takes (`sbctl models` shows `caps.efforts`), or `default` to clear it (the project's
+default effort then applies, else the model's own). A level the model doesn't take is refused
+with the ones it does.
+
+```sh
+sbctl effort "$CHAT" high
+sbctl effort "$CHAT" default
 ```
 
 ### sbctl rm
@@ -709,6 +739,13 @@ These answer an approval with `POST /api/v1/inbox/{id}/answer`, sending the text
 
 Denying a push throws away the staged commit. A skill is saved only if you approve it. In
 `log` and `watch`, the request shows the skill's full text, so you can read it before you decide.
+
+An agent's bootstrap script proposal is approved the same way. In `log` and `watch`, the request
+shows what it does (set, change or remove the script), its reason, the names of the build
+secrets the script can read, and the diff against the current script, so you can read it before
+you decide. Approving builds the image from it first and saves the script only if the build
+succeeds; nothing is saved if the script or the build secrets' names changed after the agent
+read them.
 
 ```sh
 APPROVAL=$(sbctl inbox | awk '/approval/ {print $1; exit}')
@@ -1218,7 +1255,7 @@ prefix. Events not listed here aren't printed.
 | `memory_write` | `✎ memory` with the path and reason |
 | `artifact`, `artifacts_deleted` | `▤ artifact ...`, `▤ deleted N artifact(s) ...` |
 | `media` | `▣ attached` with name, type and size; an agent's file in the main chat adds `by <agent id> (<role>)` |
-| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. For a connected tool's call: `? wants to call SERVER TOOL with ARGS — sbctl approve ID [--always] (or deny)`, the arguments as one line of JSON, at most 300 characters. |
+| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. For a bootstrap script: `? wants to set|change|remove the bootstrap script (REASON) — read it, then sbctl approve ID (or deny)`, the names of the build secrets it can read, then the diff, each line after `│`. `approval_resolved` for it shows how the build went: `… building the image`, then `saved`, or why it wasn't saved. Invisible and control characters are removed first, so what you read is what's there. For a connected tool's call: `? wants to call SERVER TOOL with ARGS — sbctl approve ID [--always] (or deny)`, the arguments as one line of JSON, at most 300 characters. |
 | `approval_resolved` | `✓ approved` or `✗ declined`; a connected tool's call adds how it ended (`· done`, `· failed`, `· stale`) |
 | `mcp_call` | `⌁ SERVER · TOOL · N ms`, plus the outcome when it isn't `ok`, and "ran without asking: this automation may" when an automation's switch let it run |
 | `pushed`, `pull_request` | `⇡ pushed BRANCH to REPO URL`, `⇡ pull request #N: URL` (or `merge request` on GitLab) |
