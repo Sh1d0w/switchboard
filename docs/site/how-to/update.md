@@ -26,7 +26,7 @@ make version
 switchboardd version
 ```
 
-<!-- source: scripts/version.sh; Makefile:13-14; cmd/switchboardd/main.go:33-36 -->
+<!-- source: scripts/version.sh; Makefile:12-16; cmd/switchboardd/main.go:33-36 -->
 
 ## 1. Update the app
 
