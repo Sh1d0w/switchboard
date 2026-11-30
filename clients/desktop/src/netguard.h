@@ -1,6 +1,10 @@
 #pragma once
 
+#include <QMutex>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QPointer>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QUrl>
 #include <functional>
@@ -21,6 +25,14 @@ public:
     explicit GuardedNetworkAccessManager(std::function<QUrl()> origin, QObject *parent = nullptr)
         : QNetworkAccessManager(parent), m_origin(std::move(origin)) {
         setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // the daemon only
+        setProxy(QNetworkProxy::NoProxy);                          // straight to it
+    }
+
+    // the mesh route was lost: abort what's open and forget kept-alive connections
+    void drop() {
+        for (QNetworkReply *r : findChildren<QNetworkReply *>())
+            r->abort();
+        clearConnectionCache();
     }
 
     bool allowed(const QUrl &url) const {
@@ -46,8 +58,22 @@ private:
 class GuardedNetworkFactory : public QQmlNetworkAccessManagerFactory {
 public:
     explicit GuardedNetworkFactory(std::function<QUrl()> origin) : m_origin(std::move(origin)) {}
-    QNetworkAccessManager *create(QObject *parent) override { return new GuardedNetworkAccessManager(m_origin, parent); }
+    QNetworkAccessManager *create(QObject *parent) override {
+        auto *m = new GuardedNetworkAccessManager(m_origin, parent);
+        QMutexLocker l(&m_lock);
+        m_made.append(m);
+        return m;
+    }
+    // drops every open connection of the managers made (each in its own thread)
+    void dropAll() {
+        QMutexLocker l(&m_lock);
+        for (const QPointer<GuardedNetworkAccessManager> &m : std::as_const(m_made))
+            if (m)
+                QMetaObject::invokeMethod(m.data(), &GuardedNetworkAccessManager::drop, Qt::QueuedConnection);
+    }
 
 private:
     std::function<QUrl()> m_origin;
+    QMutex m_lock;
+    QList<QPointer<GuardedNetworkAccessManager>> m_made;
 };

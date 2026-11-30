@@ -19,6 +19,7 @@
 #include <QHostInfo>
 #include <QJSEngine>
 #include <QJsonDocument>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
@@ -35,6 +36,17 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     // before anything is sent there
     m_baseChecked = ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Fine && !MeshRoute::needsMesh(QUrl(baseUrl));
     m_net.setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy); // requests go to the server only
+    m_net.setProxy(QNetworkProxy::NoProxy); // straight to the server: plain http never via a proxy
+    // plain http to a mesh address: while connected, the route is checked every second, so a
+    // mesh that goes down mid-connection drops the open connections instead of letting the
+    // kernel reroute them in the clear
+    m_meshTimer.setInterval(1000);
+    connect(&m_meshTimer, &QTimer::timeout, this, [this] {
+        if (QString err; m_connected && MeshRoute::needsMesh(QUrl(dialBase())))
+            serverOk(&err);
+    });
+    if (MeshRoute::needsMesh(QUrl(baseUrl)) || ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Resolve)
+        m_meshTimer.start();
     pruneCache();
     m_reconnect.setSingleShot(true);
     m_reconnect.setInterval(1500);
@@ -261,9 +273,13 @@ bool Backend::serverOk(QString *err) {
         return true;
     if (const QString why = meshProblem(QUrl(m_base).host(), ip); !why.isEmpty()) {
         // the mesh went down (or a LAN took the route): nothing more goes there until a
-        // reconnect has checked the address again
+        // reconnect has checked the address again, and nothing open goes on
         m_baseChecked = false;
         closeStream();
+        for (QNetworkReply *r : m_net.findChildren<QNetworkReply *>())
+            r->abort();
+        m_net.clearConnectionCache();
+        emit meshLost();
         setConnected(false);
         setError(why);
         m_reconnect.start();
@@ -743,7 +759,7 @@ void Backend::refresh() {
                 m_reconnect.start();
                 return;
             }
-            m_dial = dial;
+            setDial(dial);
             m_baseChecked = true;
             refresh();
         });

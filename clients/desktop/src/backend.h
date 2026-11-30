@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJSValue>
+#include <QMutex>
 #include <QNetworkAccessManager>
 #include <QHash>
 #include <QObject>
@@ -112,7 +113,7 @@ public:
     int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
     ChatModel *chat() { return &m_chat; }
-    QUrl origin() const { return QUrl(dialBase()); } // (where requests go: the checked IP for an http name)
+    QUrl origin() const { return QUrl(dialBase()); } // (where requests go: the checked IP for an http name; any thread)
 
     // Where the app connects: this machine's daemon, or a server chosen in Settings.
     struct Server {
@@ -166,7 +167,14 @@ public:
     void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
     void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
                 std::function<void(const QString &, const QVariant &)> reply);
-    QString dialBase() const { return m_dial.isEmpty() ? m_base : m_dial; }
+    QString dialBase() const {
+        QMutexLocker l(&m_dialLock); // (QML's image loader reads it from its own thread)
+        return m_dial.isEmpty() ? m_base : m_dial;
+    }
+    void setDial(const QString &dial) {
+        QMutexLocker l(&m_dialLock);
+        m_dial = dial;
+    }
     // a request to the server: the dial address, and the name it was typed as in Host
     QNetworkRequest serverRequest(const QUrl &url) const;
     // whether a request may go to the server now (the address checked, and plain http to a
@@ -321,6 +329,8 @@ public:
     static QVariantMap checkStagedDiff(const QVariant &data, const QString &commit);
 
 signals:
+    // plain http to the server lost its mesh route: every open connection to it is dropped
+    void meshLost();
     void connectedChanged();
     void serverChanged();
     void updatingChanged();
@@ -418,7 +428,9 @@ private:
     QNetworkAccessManager m_net;
     QString m_base;
     bool m_baseChecked = false; // its address passed checkPlain (again after each disconnect)
-    QString m_dial;              // the checked base URL requests go to ("": m_base)
+    QString m_dial;              // the checked base URL requests go to ("": m_base); m_dialLock
+    mutable QMutex m_dialLock;
+    QTimer m_meshTimer;          // plain http to a mesh address: the route checked every second
     bool m_connected = false;
     QString m_error;
     QVariantList m_projects;

@@ -16,6 +16,8 @@
 #include "iconprovider.h"
 #include "loopbackauth.h"
 #include <QNetworkInterface>
+#include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QTcpSocket>
 #include <QElapsedTimer>
 #include "backend.h"
@@ -742,8 +744,30 @@ private slots:
         QString got = "(none)";
         b.call("GET", "/projects", {}, [&](const QString &e, const QVariant &) { got = e; });
         QTRY_VERIFY(got.contains("Not sending anything"));
+        // never through a proxy (an http_proxy would see plain http in the clear)
+        QCOMPARE(b.m_net.proxy().type(), QNetworkProxy::NoProxy);
+        // the route lost while connected: open replies are aborted, kept-alive connections
+        // dropped, QML's managers told (a silent local server stands in for the open stream)
+        {
+            QTcpServer silent;
+            QVERIFY(silent.listen(QHostAddress::LocalHost));
+            Backend c("http://10.255.255.1:7777");
+            c.m_baseChecked = true;
+            c.m_connected = true;
+            QSignalSpy lost(&c, &Backend::meshLost);
+            QNetworkReply *open = c.m_net.get(QNetworkRequest(QUrl(QString("http://127.0.0.1:%1/api/v1/stream").arg(silent.serverPort()))));
+            QSignalSpy done(open, &QNetworkReply::finished);
+            QString err;
+            QVERIFY(!c.serverOk(&err));
+            QVERIFY(err.contains("Not sending anything"));
+            QTRY_COMPARE(done.count(), 1);
+            QCOMPARE(open->error(), QNetworkReply::OperationCanceledError);
+            QCOMPARE(lost.count(), 1);
+            QVERIFY(!c.m_baseChecked && !c.m_connected);
+        }
         // the QML guard too
         GuardedNetworkAccessManager g(QUrl("http://10.255.255.1:7777"));
+        QCOMPARE(g.proxy().type(), QNetworkProxy::NoProxy);
         QVERIFY(!g.allowed(QUrl("http://10.255.255.1:7777/api/v1/blobs/" + QString(64, 'a'))));
         // and connecting to it
         QJSEngine js;
