@@ -30,7 +30,7 @@ Rectangle {
         radius: Math.max(Ui.radius, 8)
         color: Ui.raised
         border.color: Ui.line
-        Text { id: title; textFormat: Text.PlainText; x: 24; y: 18; text: qsTr("Keyboard"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
+        Text { textFormat: Text.PlainText; x: 24; y: 18; text: qsTr("Keyboard"); color: Ui.strong; font.pixelSize: Ui.fontLarge; font.weight: Font.DemiBold }
         Flickable {
             id: list
             objectName: "helpList"
