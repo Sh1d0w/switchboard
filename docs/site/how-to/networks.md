@@ -131,6 +131,21 @@ nothing is sent, so a device on that LAN answering for the server's address gets
 secrets and no chance to serve the agent's binary. The app dials the address it checked, never
 resolving the name a second time.
 
+**When the checks refuse on purpose** (fail closed):
+
+- an **exit node** (Tailscale or Headscale) or any full-tunnel VPN on a computer puts a route
+  to the internet on that interface, so plain http to `100.x` or a mesh address through it is
+  refused there (on the server, its listener closes); turn the exit node off, or use https;
+- a computer whose routes use **nexthop objects** (`ip nexthop`) refuses every mesh interface,
+  because the interface a route leaves through can't be told;
+- a **machine agent on the server's own computer** pointed at the server's mesh address is
+  refused (that route is local, not the mesh): use `http://127.0.0.1:7777` there;
+- **proxies are never used** for the server: the app, the machine agent and the installer's
+  plain-http downloads go straight to it;
+- the installer's and the install command's downloads are bound to the interface with
+  `curl --interface 'if!<name>'`, which needs curl 7.24 or newer (any current distribution); an
+  older curl fails instead of sending.
+
 **Containers on the server can reach other mesh devices.** The control plane refuses the mesh
 for agents (their proxy, repositories, connected tools), but containers on Docker's bridge on
 the server (the built-in web search, image builds) are masqueraded by Docker and can open

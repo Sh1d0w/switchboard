@@ -123,8 +123,11 @@ func TestRepoPolicyHosts(t *testing.T) {
 		"tailnet.example.com": {"100.101.102.103"},
 		"git.corp.example":    {"10.1.2.3"},
 		"src.corp.example":    {"10.1.2.4"},
+		"ci.lab.example":      {"10.1.2.5"},
+		"buildbox":            {"10.1.2.6"},
+		"self.lab.example":    {"127.0.0.1"},
 	})
-	e := policyEngine(t, RepoPolicy{PrivateHosts: []string{"git.corp.example", "*.lab.example", "10.9.9.9", "fd00::9", "buildbox"}})
+	e := policyEngine(t, RepoPolicy{PrivateHosts: []string{"git.corp.example", "*.lab.example", "10.9.9.9", "fd00::9", "buildbox", "127.0.0.1"}})
 	ctx := context.Background()
 	type want struct{ static, lenient, strict string }
 	ok, out, bad := "ok", "outside", "refused"
@@ -152,7 +155,9 @@ func TestRepoPolicyHosts(t *testing.T) {
 		"https://nxdomain.example.com/a.git":    {ok, ok, bad}, // offline or a typo: refused when reached
 		"https://git.corp.example/a.git":        {ok, ok, ok},  // listed
 		"https://src.corp.example/a.git":        {ok, out, out},
-		"https://ci.lab.example/a.git":          {ok, ok, ok}, // *.lab.example
+		"https://ci.lab.example/a.git":          {ok, ok, ok},    // *.lab.example
+		"https://self.lab.example/a.git":        {ok, out, out},  // listed, but resolves to this computer
+		"https://127.0.0.1/x/a.git":             {out, out, out}, // listed, but this computer
 		"https://lab.example/a.git":             {ok, ok, bad},
 		"ssh://git@10.9.9.9/a.git":              {ok, ok, ok},
 		"git@[fd00::9]:a.git":                   {ok, ok, ok},
@@ -200,7 +205,7 @@ func TestRepoPolicyHosts(t *testing.T) {
 // allowed local path), no redirects, credential helpers or submodules, the host pinned to
 // the address checked, and none of the server user's SSH or git setup.
 func TestRemoteGitArgsAndEnv(t *testing.T) {
-	stubDNS(t, map[string][]string{"github.com": {"140.82.121.3"}, "v6.example.com": {"2606:4700::1111", "140.82.121.9"}})
+	stubDNS(t, map[string][]string{"github.com": {"140.82.121.3"}, "v6.example.com": {"2606:4700::1111", "140.82.121.9"}, "git.example.lan": {"10.0.0.3"}})
 	t.Setenv("SSH_AUTH_SOCK", "/run/user/1000/agent.sock")
 	t.Setenv("GIT_SSH_COMMAND", "ssh -i ~/.ssh/id_ed25519")
 	t.Setenv("GIT_SSH", "/usr/bin/ssh")

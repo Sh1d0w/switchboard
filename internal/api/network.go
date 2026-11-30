@@ -195,20 +195,26 @@ func (a *API) ownOrigin(o string) bool {
 	return a.net.ownOrigin(o)
 }
 
+// meshCheckSh defines sbmesh <ip>: the interface the route to ip goes out of, when it passes
+// the server's own interface check (internal/listen/check.go) in POSIX shell: a WireGuard or
+// tun/tap device, not hardware, a bridge or a bridge port, with no address and no route (in
+// any table) outside the private, CGNAT and unique-local ranges, and no nexthop-object routes
+// on the computer. The machine installer and setup-host.sh carry the same line (a test checks).
+const meshCheckSh = `sbmesh() { d=$(ip route get "$1" 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p;q'); s=/sys/class/net/$d; r='10\.[0-9.]+(/([89]|[12][0-9]|3[0-2]))?|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+(/(1[2-9]|2[0-9]|3[0-2]))?|192\.168\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9.]+(/(1[0-9]|2[0-9]|3[0-2]))?|169\.254\.[0-9.]+(/(1[6-9]|2[0-9]|3[0-2]))?|2(2[4-9]|3[0-9])\.[0-9.]+(/([4-9]|[12][0-9]|3[0-2]))?|f[cd][0-9a-f]*:[0-9a-f:]*(/([7-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?|fe[89ab][0-9a-f]*:[0-9a-f:]*(/(1[0-9]|[2-9][0-9]|1[01][0-9]|12[0-8]))?|ff[0-9a-f]*:[0-9a-f:]*(/([89]|[1-9][0-9]|1[01][0-9]|12[0-8]))?'; a='(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|169\.254\.)[0-9.]+|(f[cd]|fe[89ab])[0-9a-f]*:[0-9a-f:]*'; [ -n "$d" ] && [ -d "$s" ] && [ ! -e "$s/device" ] && [ ! -e "$s/bridge" ] && [ ! -e "$s/brport" ] && { [ -e "$s/tun_flags" ] || grep -qx DEVTYPE=wireguard "$s/uevent" 2>/dev/null; } && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -q nhid && ! { ip -o route show table all; ip -o -6 route show table all; } 2>/dev/null | grep -E " dev $d( |\$)" | grep -vE '^(local|broadcast|multicast|anycast|unreachable|prohibit|blackhole|throw|nat) ' | grep -qvE "^($r)( |\$)" && ! ip -o addr show dev "$d" 2>/dev/null | sed -n 's/.* inet6* \([^/ ]*\).*/\1/p' | grep -qvE "^($a)\$" && echo "$d"; }`
+
 // machineCreated: what POST /machines answers. The install command allows plain http
 // (SB_PLAIN_OK=1) only when the primary URL is a mesh listener's address; plain_ok tells
 // clients that set the machine up themselves (the desktop over SSH) to pass it on. Over plain
-// http to a mesh address the command first checks that the route to it goes out of a mesh
-// interface (WireGuard or tun/tap) and binds curl to it, so a LAN that uses the same range
-// can't serve the installer.
+// http to a mesh address the command first checks (sbmesh) that the route to it goes out of a
+// mesh interface and fetches install.sh bound to it, never through a proxy, so a LAN or a VPN
+// that uses the same range can't serve the installer.
 func machineCreated(a *API, m any, token string) map[string]any {
 	plain := a.net != nil && a.net.plainOK()
 	fetch := "curl -fsSL " + a.base + "/machine/install.sh"
 	if ip, ok := plainMeshIP(a.base); ok {
-		fetch = "d=$(ip route get " + ip.String() + " | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p;q'); " +
-			"{ [ -e /sys/class/net/$d/tun_flags ] || grep -qx DEVTYPE=wireguard /sys/class/net/$d/uevent 2>/dev/null || " +
-			"{ echo \"The route to " + ip.String() + " isn't through a mesh interface: is the mesh up on this computer?\" >&2; false; }; } && " +
-			"curl -fsSL --interface \"if!$d\" " + a.base + "/machine/install.sh"
+		fetch = meshCheckSh + "; { d=$(sbmesh " + ip.String() + ") || { echo \"The route to " + ip.String() +
+			" isn't through a mesh interface: is the mesh up on this computer?\" >&2; false; }; } && " +
+			"curl -fsSL --noproxy '*' --interface 'if!'\"$d\" " + a.base + "/machine/install.sh"
 	}
 	run := "sh -s -- "
 	if plain {
