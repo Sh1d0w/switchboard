@@ -1170,6 +1170,7 @@ func (e *Engine) Stop(threadID string, tree bool) error {
 	e.st.EndGrant(t.ID)
 	e.denyPermissions(t.ID)
 	e.declineMcpApprovals(t.ID) // its connected-tool calls waiting for the user (mcp.go)
+	e.closeOpenQuestions(t.ID)  // its questions to the user (askclose.go)
 	if rt := e.liveRuntime(t.ID); rt != nil {
 		rt.push(Command{Type: "cancel"})
 	}
