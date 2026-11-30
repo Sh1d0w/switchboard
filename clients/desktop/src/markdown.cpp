@@ -421,14 +421,15 @@ static const QRegularExpression &chatIdPattern() {
 }
 
 // `plain` with each known chat's id replaced: escaped text and links (StyledText), or titles.
-static QString swapChatIds(const QString &plain, const QHash<QString, QString> &titles, const QString &accent, bool links) {
+static QString swapChatIds(const QString &plain, const QHash<QString, QString> &titles, bool links) {
     QString out;
     qsizetype at = 0;
     const auto text = [&](QStringView s) {
         if (!links)
             out += s;
         else
-            out += s.toString().toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>"));
+            // (StyledText collapses runs of spaces: all but the last of a run kept as &nbsp;)
+            out += s.toString().toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>")).replace(QRegularExpression(QStringLiteral(" (?= )")), QStringLiteral("&nbsp;"));
     };
     if (!titles.isEmpty())
         for (auto it = chatIdPattern().globalMatch(plain); it.hasNext();) {
@@ -438,7 +439,7 @@ static QString swapChatIds(const QString &plain, const QHash<QString, QString> &
                 continue;
             text(QStringView(plain).mid(at, m.capturedStart() - at));
             if (links)
-                out += QStringLiteral("<a href=\"chat:%1\"><font color=\"%2\">%3</font></a>").arg(m.captured(), accent, title.toHtmlEscaped());
+                out += QStringLiteral("<a href=\"chat:%1\">%2</a>").arg(m.captured(), title.toHtmlEscaped()); // (coloured by the Text's linkColor)
             else
                 out += title;
             at = m.capturedEnd();
@@ -448,11 +449,11 @@ static QString swapChatIds(const QString &plain, const QHash<QString, QString> &
 }
 
 QString Markdown::chatLinked(const QString &plain) const {
-    return swapChatIds(plain, m_chatTitles, QColor(m_theme->accent()).name(), true);
+    return swapChatIds(plain, m_chatTitles, true);
 }
 
 QString Markdown::chatTitled(const QString &plain) const {
-    return swapChatIds(plain, m_chatTitles, {}, false);
+    return swapChatIds(plain, m_chatTitles, false);
 }
 
 // A known chat's id in prose becomes a link to it, showing its title in the accent colour.

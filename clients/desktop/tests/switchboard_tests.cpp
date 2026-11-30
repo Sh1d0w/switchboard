@@ -966,9 +966,9 @@ private slots:
         md.setChatTitles({{"t07cb27175a", "Fix chat <follow> & co"}});
         const QString linked = md.chatLinked(todo);
         QCOMPARE(linked.count("href=\"chat:"), 1);
-        QVERIFY2(linked.startsWith(QString("<a href=\"chat:t07cb27175a\"><font color=\"%1\">Fix chat &lt;follow&gt; &amp; co</font></a>: fix &lt;a&gt; &amp; b<br>then t0000000000, ")
-                                       .arg(QColor(theme.accent()).name())),
+        QVERIFY2(linked.startsWith("<a href=\"chat:t07cb27175a\">Fix chat &lt;follow&gt; &amp; co</a>: fix &lt;a&gt; &amp; b<br>then t0000000000, "),
                  qPrintable(linked));
+        QCOMPARE(md.chatLinked("a    b c"), QString("a&nbsp;&nbsp;&nbsp; b c")); // (StyledText would collapse the run)
         QVERIFY(linked.endsWith("sb/t07cb27175a, t07cb27175a.json, --thread=t07cb27175a, xt07cb27175a"));
         QCOMPARE(md.chatTitled(todo), QString("Fix chat <follow> & co: fix <a> & b\nthen t0000000000, sb/t07cb27175a, t07cb27175a.json, "
                                               "--thread=t07cb27175a, xt07cb27175a"));
@@ -1012,8 +1012,8 @@ private slots:
         h.shot("todo-panel-before");
 
         md->setChatTitles(h.backend.chatTitles()); // (main.cpp does this on threadsChanged)
-        QTRY_VERIFY(h.texts().contains("Fix chat follow</font></a>: context cap PR #25"));
-        QVERIFY(h.texts().contains("Markdown links</font></a>: markdownLinksChatIds fixes"));
+        QTRY_VERIFY(h.texts().contains("Fix chat follow</a>: context cap PR #25"));
+        QVERIFY(h.texts().contains("Markdown links</a>: markdownLinksChatIds fixes"));
         QVERIFY(h.texts().contains("Check sb/t07cb27175a and t0000000000 by hand")); // (a branch, an unknown chat)
         QVERIFY2(h.texts(qobject_cast<QQuickItem *>(h.find("pill"))).contains("Fix chat follow: context cap PR #25"),
                  qPrintable(h.texts(qobject_cast<QQuickItem *>(h.find("pill")))));
