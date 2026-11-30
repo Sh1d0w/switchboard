@@ -171,6 +171,7 @@ Item {
                         font.pixelSize: Ui.fontBody
                         text: box.preview ? (theme.accent, markdown.render(area.text.trim() || qsTr("Nothing to preview"), Ui.fontBody)) : ""
                         onLinkActivated: (link) => backend.openLink(link)
+                        LinkCursor {}
                     }
                 }
             }

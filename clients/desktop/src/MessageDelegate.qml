@@ -141,6 +141,7 @@ Item {
                         color: Ui.text
                         selectionColor: Ui.selection
                         onLinkActivated: (url) => backend.openLink(url)
+                        LinkCursor {}
                     }
                 }
                 Text {
@@ -264,18 +265,20 @@ Item {
             // a row under the answer is kept for it (always, so nothing moves on hover)
             readonly property bool inMargin: msg.colX >= 36
             implicitHeight: answer.implicitHeight + (inMargin ? 8 : 30)
-            RichMessage {
-                id: answer
-                width: parent.width
-                text: msg.text
-                streaming: msg.streaming
-                stateKey: msg.ts > 0 ? "assistant/" + msg.ts : ""
-            }
-            // Copy the whole answer (its markdown): shown on hover, beside its last line.
+            // Copy the whole answer (its markdown): shown on hover, beside its last line. The
+            // hover area holds the answer rather than lying over it, so the answer still gets
+            // the hover (its links' pointing hand).
             Item {
                 width: parent.width + 40
                 height: parent.height
                 HoverHandler { id: answerHover }
+                RichMessage {
+                    id: answer
+                    width: parent.width - 40
+                    text: msg.text
+                    streaming: msg.streaming
+                    stateKey: msg.ts > 0 ? "assistant/" + msg.ts : ""
+                }
             }
             CopyButton {
                 x: parent.inMargin ? parent.width + 6 : parent.width - width
@@ -759,6 +762,7 @@ Item {
                     elide: Text.ElideRight
                     textFormat: Text.RichText
                     onLinkActivated: (link) => backend.openLink(link)
+                    LinkCursor {}
                 }
             }
             TapHandler { onTapped: ac.open = !ac.open }
@@ -972,6 +976,7 @@ Item {
                     color: Ui.text
                     font.pixelSize: Ui.fontSmall + 1
                     onLinkActivated: (link) => backend.openLink(link)
+                    LinkCursor {}
                 }
             }
         }

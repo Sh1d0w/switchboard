@@ -154,6 +154,7 @@ Item {
                 font.pixelSize: Ui.fontBody
                 text: th.open ? th.md(th.comment.body || "") : ""
                 onLinkActivated: (link) => backend.openLink(link)
+                LinkCursor {}
             }
             ColumnLayout { // editing a draft
                 Layout.fillWidth: true
@@ -235,6 +236,7 @@ Item {
                             font.pixelSize: Ui.fontBody
                             text: th.md(modelData.body)
                             onLinkActivated: (link) => backend.openLink(link)
+                            LinkCursor {}
                         }
                     }
                 }
