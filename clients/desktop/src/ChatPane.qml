@@ -65,7 +65,7 @@ Rectangle {
     property string draftChat: ""
     function swapDraft() {
         if (backend.threadId === draftChat) return
-        if (draftChat !== "") {
+        if (draftChat !== "" && backend.knowsThread(draftChat)) { // (a chat just deleted keeps nothing)
             // (a copy: what the property gives reads the tokens as they are when used)
             if (input.text.trim() !== "") drafts[draftChat] = { text: input.text, mentions: tokens.mentions.map(m => ({ model_id: m.model_id, text: m.text, start: m.start })) }
             else delete drafts[draftChat]
@@ -76,7 +76,18 @@ Rectangle {
         input.text = d ? d.text : ""
         if (d) tokens.mentions = d.mentions
         input.cursorPosition = input.length
+        mentionPicker.reset() // (an "@word" in the draft doesn't open the list)
     }
+    // deleted chats' drafts go with them
+    Connections {
+        target: backend
+        function onThreadsChanged() {
+            for (const id of Object.keys(pane.drafts))
+                if (!backend.knowsThread(id)) delete pane.drafts[id]
+        }
+    }
+    // a token whose model is gone: the message can't go until it's replaced
+    readonly property bool goneMention: backend.models.length > 0 && tokens.mentions.some(m => !backend.models.some(x => x.id === m.model_id))
 
     ColumnLayout {
         anchors.fill: parent
@@ -624,7 +635,7 @@ Rectangle {
                             tint: Ui.accent
                             fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
                             goneTint: Ui.bad
-                            goneUnderline: Ui.bad // its model is gone: it won't send
+                            goneUnderline: Ui.bad // its model is gone: the message won't go until it's replaced (goneMention)
                         }
                         Keys.onPressed: (e) => {
                             if (skillPicker.handleKey(e)) return // "/" opens the project's skills
@@ -689,7 +700,8 @@ Rectangle {
                         implicitHeight: keys.implicitHeight
                         clip: true
                         readonly property string note: pane.sendQueued ? qsTr("Sending once the files are uploaded…")
-                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send") : ""
+                                                     : strip.failed > 0 ? qsTr("Remove the files that couldn't be attached to send")
+                                                     : pane.goneMention ? qsTr("A mentioned model is gone: replace it to send") : ""
                         Row {
                             id: keys
                             anchors.verticalCenter: parent.verticalCenter
@@ -715,12 +727,12 @@ Rectangle {
                             visible: parent.note !== ""
                             text: parent.note
                             elide: Text.ElideRight
-                            color: strip.failed > 0 ? Ui.bad : Ui.muted
+                            color: strip.failed > 0 || pane.goneMention ? Ui.bad : Ui.muted
                             font.pixelSize: Ui.fontSmall - 1
                         }
                     }
                     SendButton {
-                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0
+                        hasText: (input.text.trim() !== "" || strip.count > 0) && strip.failed === 0 && !pane.goneMention
                         working: pane.working
                         onSend: pane.send()
                         onStop: backend.stop(true)
@@ -766,13 +778,22 @@ Rectangle {
         target: backend
         function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
         // A failed send gives the text, its mentions and files back instead of losing them.
-        function onMessageFailed(text, error, attachments, mentions) {
+        // Into the chat it was sent to: when that isn't the open one any more, its draft (when it
+        // has none) and its files; never into another chat.
+        function onMessageFailed(text, error, attachments, mentions, chat) {
+            const files = attachments && attachments.length > 0
+            if (chat && chat !== backend.threadId) {
+                if (!pane.drafts[chat] && backend.knowsThread(chat)) pane.drafts[chat] = { text: text, mentions: mentions || [] }
+                if (files && strip.countFor(chat) === 0) strip.restoreTo(attachments, chat)
+                return
+            }
             if (input.text.trim() === "") {
                 input.text = text
                 tokens.mentions = mentions || []
                 input.cursorPosition = input.length
+                mentionPicker.reset()
             }
-            if (attachments && attachments.length > 0 && strip.count === 0) strip.restore(attachments)
+            if (files && strip.count === 0) strip.restore(attachments)
         }
     }
 
@@ -791,6 +812,10 @@ Rectangle {
         }
         if (strip.uploading > 0) {
             sendQueued = true
+            return
+        }
+        if (goneMention) { // (the note under the text says why)
+            sendQueued = false
             return
         }
         sendQueued = false

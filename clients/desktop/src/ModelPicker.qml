@@ -4,14 +4,15 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // Switch the chat's model: filter, arrow keys, Enter. Grouped by provider, with
-// what each model can do. A model with reasoning effort levels shows them under the list
-// (← and → choose, Default is the project's or the model's own); Enter or a click applies
-// the model and its level together.
+// what each model can do. Under the list, the reasoning effort for the model chosen by
+// keyboard (the chat's own on opening; hovering doesn't move it): ← and → choose a level
+// while the filter is empty (Alt+← / Alt+→ always), Default is the project's or the model's
+// own; Enter applies the model and its level together, a click on a level applies it.
 Popup {
     id: picker
     anchors.centerIn: Overlay.overlay
     width: 460
-    height: Math.min(580, list.contentHeight + 150 + (effortBox.visible ? effortBox.implicitHeight + 10 : 0))
+    height: Math.min(600, list.contentHeight + 150 + (effortBox.visible ? effortBox.implicitHeight + 10 : 0))
     modal: true
     padding: 0
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.45); Behavior on opacity { NumberAnimation { duration: Ui.normal } } }
@@ -27,12 +28,24 @@ Popup {
         .filter(m => (m.provider_id + " " + m.name + " " + backend.modelLabel(m.id)).toLowerCase().includes(filter.text.toLowerCase()))
         .map(m => Object.assign({ group: (backend.providers, backend.modelLabel(m.id).split(" · ")[0]) }, m))
 
-    onOpened: { filter.text = ""; filter.forceActiveFocus(); list.currentIndex = Math.max(0, rows.findIndex(r => r.id === current)); effort = effortFor(highlighted) }
+    onOpened: {
+        filter.text = ""
+        filter.forceActiveFocus()
+        list.currentIndex = Math.max(0, rows.findIndex(r => r.id === current))
+        targetId = highlightedId
+        effort = effortFor(target)
+    }
 
-    // ---- reasoning effort, for the highlighted model ----
     readonly property var highlighted: rows[list.currentIndex] || null
-    readonly property var efforts: (highlighted && highlighted.caps && highlighted.caps.efforts) || []
     readonly property string highlightedId: highlighted ? highlighted.id : ""
+    // ---- reasoning effort, for the model chosen by keyboard (not the one under the mouse:
+    // the row below the list must stay put while the mouse travels to it) ----
+    property string targetId: ""
+    function follow() { targetId = highlightedId } // (the keys moved the choice)
+    readonly property var target: (backend.models, backend.models.find(m => m.id === targetId) || null)
+    readonly property var efforts: (target && target.caps && target.caps.efforts) || []
+    // the row's room is kept whenever some model has levels, so nothing moves as the choice does
+    readonly property bool anyEfforts: backend.models.some(m => ((m.caps && m.caps.efforts) || []).length > 0)
     property string effort: "" // the level chosen for it ("": the default)
     // what a model starts at: the chat's level when it has it (as the server keeps it on a switch)
     function effortFor(r) {
@@ -40,7 +53,7 @@ Popup {
         const ef = (r && r.caps && r.caps.efforts) || []
         return cur !== "" && ef.indexOf(cur) >= 0 ? cur : ""
     }
-    onHighlightedIdChanged: effort = effortFor(highlighted)
+    onTargetIdChanged: effort = effortFor(target)
     function stepEffort(d) {
         const keys = [""].concat(efforts)
         effort = keys[Math.max(0, Math.min(keys.length - 1, keys.indexOf(effort) + d))]
@@ -53,11 +66,17 @@ Popup {
             Layout.fillWidth: true
             Layout.margins: 14
             placeholderText: qsTr("Switch model for this chat")
-            Keys.onDownPressed: list.incrementCurrentIndex()
-            Keys.onUpPressed: list.decrementCurrentIndex()
-            // ← and → choose the effort when the model has levels (else they move in the filter)
-            Keys.onLeftPressed: (e) => { if (picker.efforts.length > 0 && !(e.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) picker.stepEffort(-1); else e.accepted = false }
-            Keys.onRightPressed: (e) => { if (picker.efforts.length > 0 && !(e.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))) picker.stepEffort(1); else e.accepted = false }
+            Keys.onDownPressed: { list.incrementCurrentIndex(); picker.follow() }
+            Keys.onUpPressed: { list.decrementCurrentIndex(); picker.follow() }
+            onTextChanged: Qt.callLater(picker.follow) // (the list is filtered: its first row, or the same one)
+            // ← and → choose the effort while the filter is empty, Alt+← and Alt+→ always (else
+            // they move in the filter)
+            function effortKey(e) {
+                return picker.efforts.length > 0 && !(e.modifiers & (Qt.ShiftModifier | Qt.ControlModifier))
+                       && (text === "" || (e.modifiers & Qt.AltModifier))
+            }
+            Keys.onLeftPressed: (e) => { if (effortKey(e)) picker.stepEffort(-1); else e.accepted = false }
+            Keys.onRightPressed: (e) => { if (effortKey(e)) picker.stepEffort(1); else e.accepted = false }
             onAccepted: picker.choose(list.currentIndex)
         }
         ListView {
@@ -102,10 +121,10 @@ Popup {
                 TapHandler { onTapped: picker.choose(index) }
             }
         }
-        ColumnLayout { // the highlighted model's reasoning effort
+        ColumnLayout { // the chosen model's reasoning effort
             id: effortBox
             objectName: "effortBox"
-            visible: picker.efforts.length > 0
+            visible: picker.anyEfforts
             Layout.fillWidth: true
             Layout.leftMargin: 14
             Layout.rightMargin: 14
@@ -120,22 +139,33 @@ Popup {
                 Text {
                     Layout.fillWidth: true
                     textFormat: Text.PlainText
-                    text: picker.highlighted ? qsTr("for %1").arg(picker.highlighted.name) : ""
+                    text: picker.target ? qsTr("for %1").arg(picker.target.name) : ""
                     color: Ui.muted
                     font.pixelSize: Ui.fontSmall
                     elide: Text.ElideRight
                 }
-                KeyCap { icon: "arrow-left"; text: ""; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
-                KeyCap { icon: "arrow-right"; text: ""; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                KeyCap { visible: picker.efforts.length > 0; icon: "arrow-left"; text: ""; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
+                KeyCap { visible: picker.efforts.length > 0; icon: "arrow-right"; text: ""; tint: Ui.muted; pixelSize: Ui.fontSmall - 1 }
             }
             Segmented {
                 objectName: "effortRow"
+                visible: picker.efforts.length > 0
                 Layout.fillWidth: true
                 small: true
                 options: [{ key: "", label: qsTr("Default") }].concat(picker.efforts.map(l => ({ key: l, label: Ui.effortName(l) })))
                 current: picker.effort
                 repick: true
-                onPicked: (k) => { picker.effort = k; picker.choose(list.currentIndex) }
+                onPicked: (k) => { picker.effort = k; picker.chooseModel(picker.target) }
+            }
+            Text { // (in its room: nothing below moves)
+                visible: picker.efforts.length === 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: 24
+                verticalAlignment: Text.AlignVCenter
+                textFormat: Text.PlainText
+                text: qsTr("This model has no effort levels to choose from.")
+                color: Ui.muted
+                font.pixelSize: Ui.fontSmall
             }
             Text {
                 Layout.fillWidth: true
@@ -157,17 +187,20 @@ Popup {
         }
     }
 
-    function choose(i) {
-        const r = rows[i]
+    function choose(i) { chooseModel(rows[i] || null) }
+    // The level goes only with the model it was chosen for (another, clicked or under the
+    // mouse, switches with what the switch gives).
+    function chooseModel(r) {
         if (!r) return
         const levels = (r.caps && r.caps.efforts) || []
+        const chosen = r.id === targetId && levels.length > 0 ? effort : effortFor(r)
         if (r.id !== current) {
             // the level chosen, when it isn't what the switch gives anyway (the chat's own when the
             // new model has it, else the default): "" too, else the chat's own would carry over
-            if (levels.length > 0 && effort !== effortFor(r)) backend.setModel(r.id, effort)
+            if (chosen !== effortFor(r)) backend.setModel(r.id, chosen)
             else backend.setModel(r.id)
-        } else if (levels.length > 0 && effort !== (backend.thread.effort || "")) {
-            backend.setEffort(effort)
+        } else if (levels.length > 0 && chosen !== (backend.thread.effort || "")) {
+            backend.setEffort(chosen)
         }
         close()
     }

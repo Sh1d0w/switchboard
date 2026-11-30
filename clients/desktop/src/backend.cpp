@@ -1415,9 +1415,10 @@ void Backend::sendMessage(const QString &text, bool push, bool pr, const QVarian
         return;
     const QVariantMap body = messageBody(text, push, pr, attachments, mentions);
     const QVariantList sent = body.value("mentions").toList();
-    call("POST", "/threads/" + m_threadId + "/messages", body, [this, text, attachments, sent](const QString &err, const QVariant &) {
+    const QString tid = m_threadId;
+    call("POST", "/threads/" + tid + "/messages", body, [this, text, attachments, sent, tid](const QString &err, const QVariant &) {
         if (!err.isEmpty())
-            emit messageFailed(text, err, attachments, sent);
+            emit messageFailed(text, err, attachments, sent, tid);
     });
 }
 

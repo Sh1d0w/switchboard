@@ -123,11 +123,16 @@ Item {
         return out
     }
     // a message that failed to send gives its files back (already uploaded)
-    function restore(refs) {
+    // files given back (a send that failed), into a chat's list: the open one's by default
+    function countFor(chat) { return models[chat] ? models[chat].count : 0 }
+    function restore(refs) { restoreTo(refs, chatId) }
+    function restoreTo(refs, chat) {
+        if (!models[chat]) models[chat] = modelC.createObject(strip)
+        const into = models[chat]
         for (let i = 0; i < refs.length; i++) {
             const r = refs[i]
             const image = Ui.isImage(r.mime)
-            files.append({ uid: ++seq, url: image ? backend.blobUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
+            into.append({ uid: ++seq, url: image ? backend.blobUrl(r.sha) : "", name: r.name, size: r.size, mime: r.mime,
                            image: image, progress: 1, sha: r.sha, error: "", handle: 0 })
         }
         recount()

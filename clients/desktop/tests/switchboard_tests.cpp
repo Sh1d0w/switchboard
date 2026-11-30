@@ -5129,6 +5129,23 @@ Rectangle {
         QCOMPARE(Mentions::rowsFor(models, providers, "openrouter").size(), 3);
         QCOMPARE(Mentions::rowsFor(models, providers, "nothing like it").size(), 0);
         QCOMPARE(Mentions::rowsFor(models, providers, "", 3).size(), 3); // the cap
+        // one account with two models of a label (vendors stripped): their names tell them apart,
+        // and another account having it adds the account as well
+        QVariantList same = models;
+        same << QVariantMap{{"id", "pv_o/amazon/claude-opus-5.5"}, {"provider_id", "pv_o"}, {"name", "amazon/claude-opus-5.5"},
+                            {"caps", QVariantMap{{"label", "Amazon: Claude Opus 5.5"}, {"tools", true}}}}
+             << QVariantMap{{"id", "pv_o/anthropic/claude-opus-5.5"}, {"provider_id", "pv_o"}, {"name", "anthropic/claude-opus-5.5"},
+                            {"caps", QVariantMap{{"label", "Anthropic: Claude Opus 5.5"}, {"tools", true}}}}
+             << QVariantMap{{"id", "pv_o/x/gizmo"}, {"provider_id", "pv_o"}, {"name", "x/gizmo"}, {"caps", QVariantMap{{"label", "X: Gizmo"}}}}
+             << QVariantMap{{"id", "pv_o/y/gizmo"}, {"provider_id", "pv_o"}, {"name", "y/gizmo"}, {"caps", QVariantMap{{"label", "Y: gizmo"}}}};
+        QHash<QString, QString> tokenOf;
+        for (const auto &r : Mentions::rowsFor(same, providers, ""))
+            tokenOf.insert(r.toMap().value("id").toString(), r.toMap().value("token").toString());
+        QCOMPARE(tokenOf["pv_o/amazon/claude-opus-5.5"], QString("@Claude Opus 5.5 (amazon/claude-opus-5.5) · OpenRouter"));
+        QCOMPARE(tokenOf["pv_o/anthropic/claude-opus-5.5"], QString("@Claude Opus 5.5 (anthropic/claude-opus-5.5) · OpenRouter"));
+        QCOMPARE(tokenOf["pv_w/claude-opus-5-5"], QString("@Claude Opus 5.5 · Work")); // (alone on its account)
+        QCOMPARE(tokenOf["pv_o/x/gizmo"], QString("@Gizmo (x/gizmo)"));            // (case aside)
+        QCOMPARE(tokenOf["pv_o/y/gizmo"], QString("@gizmo (y/gizmo)"));
     }
 
     // Tokens follow the text they're in (a plain document, edited as typing does): edits
@@ -5183,6 +5200,28 @@ Rectangle {
         // the whole text replaced (a skill put in front): found again in the new text
         doc.setPlainText("/review " + doc.toPlainText());
         QCOMPARE(start(), 21);
+        // undo brings a token an edit broke back, as a token (at its place), and so does redo
+        doc.setPlainText("ask @Claude Opus 5.5 now");
+        doc.clearUndoRedoStacks();
+        m.clear();
+        m.add("pv_w/claude-opus-5-5", "@Claude Opus 5.5", 4);
+        c.setPosition(10);
+        c.insertText("Z"); // inside it: plain text
+        QVERIFY(m.mentions().isEmpty());
+        doc.undo();
+        QCOMPARE(m.mentions().size(), 1);
+        QCOMPARE(start(), 4);
+        c.setPosition(4);
+        c.setPosition(20, QTextCursor::KeepAnchor);
+        c.removeSelectedText(); // taken out whole (as Backspace does)
+        QVERIFY(m.mentions().isEmpty());
+        c.setPosition(0);
+        c.insertText("so "); // (an edit before it: the place moves)
+        doc.undo();
+        doc.undo(); // the token's text back where it was
+        QCOMPARE(doc.toPlainText(), QString("ask @Claude Opus 5.5 now"));
+        QCOMPARE(m.mentions().size(), 1);
+        QCOMPARE(start(), 4);
         // given without places (a failed send, the transcript): found by their text, longest first
         Mentions t;
         QTextDocument d2;
@@ -5378,7 +5417,7 @@ Rectangle {
         QMetaObject::invokeMethod(input, "forceActiveFocus");
         h.type("start a reviewer on @");
         QTRY_VERIFY(pane->property("mentionListOpen").toBool());
-        QVERIFY(h.texts().contains("The coordinator starts an agent on each model you mention"));
+        QTRY_VERIFY(h.texts().contains("The coordinator starts an agent on each model you mention")); // (once it fades in)
         h.shot("mention-picker-light");
         h.type("opus wo");
         QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 1);
@@ -5472,7 +5511,7 @@ Rectangle {
         emit h.backend.threadChanged();
         QObject *mp = h.find("mp");
         auto chip = [&] { return h.showing("modelChipText")->property("text").toString(); };
-        auto effortShown = [&] { return h.showing("effortBox") != nullptr; };
+        auto effortShown = [&] { return h.showing("effortRow") != nullptr; };
         QCOMPARE(chip(), QString("Work · claude-haiku-5"));
 
         QMetaObject::invokeMethod(mp, "open");
@@ -5520,6 +5559,23 @@ Rectangle {
         const int at = filter->property("cursorPosition").toInt();
         h.key(Qt::Key_Left);
         QCOMPARE(filter->property("cursorPosition").toInt(), at - 1);
+        QMetaObject::invokeMethod(mp, "close");
+
+        // a filter typed for a model with levels: ← moves in it, Alt+← changes the level
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.type("opus-5-5");
+        QTRY_COMPARE(mp->property("targetId").toString(), QString("pv_w/claude-opus-5-5"));
+        QVERIFY(effortShown());
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickTextInput") && i->property("text").toString() == "opus-5-5") filter = i;
+        const QString was = mp->property("effort").toString();
+        const int end = filter->property("cursorPosition").toInt();
+        h.key(Qt::Key_Left);
+        QCOMPARE(filter->property("cursorPosition").toInt(), end - 1);
+        QCOMPARE(mp->property("effort").toString(), was);
+        h.key(Qt::Key_Left, Qt::AltModifier);
+        QVERIFY(mp->property("effort").toString() != was);
         QMetaObject::invokeMethod(mp, "close");
 
         // no level of its own: the project's default, when the model has it
@@ -5790,6 +5846,185 @@ Rectangle {
         d.backend.call("GET", "/projects/" + d.backend.m_projectId, {}, [&](const QString &, const QVariant &v) { got = v; done = true; });
         QTRY_VERIFY(done);
         QCOMPARE(got.toMap().value("project").toMap().value("default_effort").toString(), QString("max"));
+    }
+
+    // The review's composer cases: a failed send lands in the chat it was sent to, never the
+    // open one; "@word" text that wasn't typed now (a draft, a restore) opens no list and
+    // leaves Up and Down alone, nor does a query with spaces that matches nothing; the
+    // highlighted model survives the models reloading; a mention of a model that's gone
+    // holds the message back; drafts of deleted chats go.
+    void mentionComposerReview() {
+        MockGitHost host;
+        host.delayMs = 300; // (time to change chats before the answer)
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.method == "POST" && req.path == "/threads/t1/messages") {
+                status = 400;
+                body = R"({"error":"mention one model to switch this chat to"})";
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url());
+        stubMentionModels(h.backend);
+        for (const char *id : {"t1", "t2"})
+            h.backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", id},
+                                                      {"model_id", "pv_w/claude-opus-5-5"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QObject *tokens = pane->property("mentions").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        auto open = [&] { return pane->property("mentionListOpen").toBool(); };
+        auto text = [&] { return input->property("text").toString(); };
+        auto openChat = [&](const char *id) { h.backend.m_threadId = id; emit h.backend.threadSelected(); emit h.backend.threadChanged(); QTest::qWait(5); };
+        auto mentions = [&] { return tokens->property("mentions").toList(); };
+
+        // a failed send, answered after the user moved to another chat
+        h.type("@haiku");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.type("and @gpt");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.key(Qt::Key_Return); // sent
+        QCOMPARE(text(), QString());
+        openChat("t2");
+        QTRY_COMPARE(host.count("POST", "/threads/t1/messages"), 1);
+        QTest::qWait(500); // (the refusal arrives)
+        QCOMPARE(text(), QString());      // not into this chat
+        QVERIFY(mentions().isEmpty());
+        openChat("t1");                    // but back in its own
+        QCOMPARE(text(), QString("@Claude Haiku 5 and @GPT-6"));
+        QCOMPARE(mentions().size(), 2);
+        // ("@word" there now wasn't typed: no list, Up and Down move in the text)
+        QVERIFY(!open());
+        input->setProperty("text", "");
+
+        // text with an @ set at once (not typed): no list
+        input->setProperty("text", "hi @cla");
+        input->setProperty("cursorPosition", 7);
+        QTest::qWait(20);
+        QVERIFY(!open());
+        input->setProperty("text", "");
+        // a query with spaces matching nothing: no list, and Up/Down aren't taken
+        h.type("line one");
+        h.key(Qt::Key_Return, Qt::ShiftModifier);
+        h.type("@zz yy");
+        QTest::qWait(20);
+        QVERIFY(!open());
+        const int before = input->property("cursorPosition").toInt();
+        h.key(Qt::Key_Up);
+        QVERIFY(input->property("cursorPosition").toInt() < before);
+        input->setProperty("text", "");
+
+        // the highlighted model, kept when the models reload
+        h.type("@");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Down);
+        QObject *picker = h.find("mentionList");
+        const int idx = picker->property("currentIndex").toInt();
+        QCOMPARE(idx, 2);
+        h.backend.m_models = QVariantList(h.backend.m_models); // (the same models, loaded again)
+        emit h.backend.modelsChanged();
+        QTest::qWait(20);
+        QCOMPARE(picker->property("currentIndex").toInt(), idx);
+        h.type("c"); // a new query: the first again
+        QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+        h.key(Qt::Key_Escape);
+        input->setProperty("text", "");
+
+        // a mention of a model that's gone holds the message back, with a note
+        h.type("@gpt");
+        QTRY_VERIFY(open());
+        h.key(Qt::Key_Return);
+        h.type("go");
+        QVariantList left;
+        for (const auto &m : h.backend.m_models)
+            if (m.toMap().value("id") != "pv_o/openai/gpt-6") left << m;
+        h.backend.m_models = left;
+        emit h.backend.modelsChanged();
+        QTRY_VERIFY(pane->property("goneMention").toBool());
+        QVERIFY(h.texts().contains("A mentioned model is gone: replace it to send"));
+        const int posts = host.count("POST", "/threads/t1/messages");
+        h.key(Qt::Key_Return);
+        QTest::qWait(400);
+        QCOMPARE(host.count("POST", "/threads/t1/messages"), posts);
+        QCOMPARE(text(), QString("@GPT-6 go"));
+        h.shot("mention-gone-blocks-send");
+
+        // drafts of deleted chats go (and a chat deleted while open keeps none)
+        openChat("t2");
+        h.type("draft for t2");
+        openChat("t1");
+        QVERIFY(h.eval(pane, "drafts.t2 !== undefined").toBool());
+        h.backend.m_threads.remove("t2");
+        emit h.backend.threadsChanged();
+        QVERIFY(h.eval(pane, "drafts.t2 === undefined").toBool());
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // The model picker's effort row stays with the model chosen by keyboard while the mouse
+    // travels over other rows to reach it; a click on a level sets only the effort.
+    void effortRowIgnoresHover() {
+        MockGitHost host;
+        QList<QJsonObject> patches;
+        QJsonObject thread{{"id", "t1"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"model_id", "pv_w/claude-opus-5-5"}, {"effort", ""}};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.method == "PATCH" && req.path == "/threads/t1") {
+                patches << req.body;
+                for (const QString &k : req.body.keys()) thread[k] = req.body[k];
+                body = QJsonDocument(thread).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 1000, 760);
+        stubMentionModels(h.backend);
+        h.backend.m_threads.insert("t1", thread.toVariantMap());
+        h.backend.m_threadId = "t1";
+        QVERIFY2(h.load("Item { ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QTest::qWait(300);
+        QQuickItem *box = h.showing("effortBox");
+        QVERIFY(box && h.showing("effortRow"));
+        const qreal boxY = box->mapToScene(QPointF(0, 0)).y();
+        // the mouse down the list, over haiku (no levels) and others
+        QQuickItem *haiku = nullptr;
+        for (QQuickItem *i : itemsNamed(h.view.contentItem(), ""))
+            if (i->inherits("QQuickText") && i->property("text").toString() == "claude-haiku-5" && i->isVisible()) haiku = i;
+        QVERIFY(haiku);
+        const QPoint over = haiku->mapToScene(QPointF(haiku->width() / 2, haiku->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, over);
+        QTRY_COMPARE(mp->property("highlightedId").toString(), QString("pv_w/claude-haiku-5"));
+        QCOMPARE(mp->property("targetId").toString(), QString("pv_w/claude-opus-5-5")); // the row didn't follow
+        QVERIFY(h.showing("effortRow"));
+        QCOMPARE(box->mapToScene(QPointF(0, 0)).y(), boxY); // nothing moved
+        // on to the level, and a click: only the effort changes, on the chat's model
+        QQuickItem *high = nullptr;
+        for (QQuickItem *i : itemsNamed(h.showing("effortRow"), ""))
+            if (i->inherits("QQuickText") && i->property("text").toString() == "High") high = i;
+        QVERIFY(high);
+        const QPoint at = high->mapToScene(QPointF(high->width() / 2, high->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, QPoint(at.x(), (over.y() + at.y()) / 2));
+        QTest::mouseMove(&h.view, at);
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_COMPARE(patches.size(), 1);
+        QCOMPARE(QJsonDocument(patches[0]).toJson(QJsonDocument::Compact), QByteArray(R"({"effort":"high"})"));
+        // and a model with none, chosen by keyboard: the room stays, saying so
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        h.key(Qt::Key_Down);
+        QTRY_COMPARE(mp->property("targetId").toString(), QString("pv_w/claude-haiku-5"));
+        QVERIFY(!h.showing("effortRow"));
+        QVERIFY(h.texts().contains("This model has no effort levels to choose from."));
+        h.shot("model-picker-effort-none");
     }
 };
 
