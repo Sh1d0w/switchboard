@@ -84,12 +84,16 @@ The provider's card in **Settings → Models** has a **Service tier** for all it
 
 Switchboard's gateway adds it to every chat completion of that provider. Agents can't choose
 a tier: a request that names `service_tier` itself is refused. When OpenRouter refuses a
-request sent with a tier (HTTP 403, usually a tier the workspace doesn't allow), the chat says
-so, at most once a minute: set the tier back to OpenRouter default, or switch the chat's model.
+request sent with a tier (HTTP 403), the chat says so, at most once a minute: that the
+workspace doesn't allow the tier when OpenRouter's error says so (set it back to OpenRouter
+default, or switch the chat's model), otherwise OpenRouter's own error, with the tier as a
+possible cause.
 API: `PATCH /api/v1/providers/{id}` `{"service_tier": "flex"}`.
 
 Reasoning effort (the model picker's effort row, a project's default effort) reaches OpenRouter
-as `reasoning.effort`, replacing a `reasoning.max_tokens` the agent sent. The levels each model
+as `reasoning.effort` on the agent's steps (requests with tools), replacing a
+`reasoning.max_tokens` or `reasoning_effort` the agent sent; with none chosen, an effort the
+agent sent is taken out, so the model's default holds. The levels each model
 takes come from OpenRouter's catalog (`reasoning.supported_efforts`); a model the catalog gives
 no levels for has no effort row.
 

@@ -417,11 +417,13 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
 		agentStep, compaction = main && len(req.Tools) > 0, main && req.Compaction
-		// then what Switchboard sets: the chat's effort, the provider's service tier
+		// then what Switchboard sets: the chat's effort on the agent's steps (requests with
+		// tools; not titles or summaries), the provider's service tier on all
 		if pv.Kind == KindOpenRouter && suffix == "/chat/completions" {
 			tier = pv.ServiceTier
 		}
-		if body, err = shapeBody(pv.Kind, suffix, body, effortFor(t, m, p), tier); err != nil {
+		step := len(req.Tools) > 0 && !req.Compaction
+		if body, err = shapeBody(pv.Kind, suffix, body, step, effortFor(t, m, p), tier); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -459,7 +461,13 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			case resp.StatusCode == http.StatusPaymentRequired:
 				outOfCredits()
 			case resp.StatusCode == http.StatusForbidden && tier != "":
-				g.e.tierRefused(t, pv, tier)
+				// (its error says whether the tier was the reason: read the start, pass it all on)
+				peek, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+				resp.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(peek), resp.Body), resp.Body}
+				g.e.tierRefused(t, pv, tier, peek)
 			case resp.StatusCode < 300 && r.Method == http.MethodPost:
 				// Usage straight from the vendor's response, for every request and the
 				// model it actually went to.
