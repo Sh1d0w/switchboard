@@ -75,6 +75,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("hostSetup", &hostSetup);
     engine.rootContext()->setContextProperty("markdown", &markdown);
+    // chat ids in agents' prose link to the chat, by its title (Markdown::linkChats)
+    QObject::connect(&backend, &Backend::threadsChanged, &markdown, [&] { markdown.setChatTitles(backend.chatTitles()); });
     engine.rootContext()->setContextProperty("preview", &preview);
     engine.rootContext()->setContextProperty("schedule", &schedule);
     engine.rootContext()->setContextProperty("clipboard", &clipboard);

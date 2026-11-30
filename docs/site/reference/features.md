@@ -224,9 +224,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-005 · Media from agents
 
-- **Behaviour:** Files an agent attaches: images inline (tap for full size), videos play in place (loaded on demand), other files as cards that open only when inert (image, PDF, text), else are saved.
-- **Acceptance:** images show inline, videos load only on tap, and a non-inert file is saved rather than opened.
-- **API / events / tools:** API: `GET /blobs/{sha}`; events: `media`; tools: `attach`.
+- **Behaviour:** Files an agent attaches: images inline (tap for full size), videos play in place (loaded on demand), other files as cards that open only when inert (image, PDF, text), else are saved. An image takes its room before it loads (its size in pixels comes with the event, and an image shown before keeps the size seen), so the transcript doesn't jump when it does; the same for pictures you attach.
+- **Acceptance:** images show inline, videos load only on tap, and a non-inert file is saved rather than opened; a `media` event for an image carries `w` and `h`, as does an image attachment (`w`, `h` on `attachments[]`), and its row has its final height before the image decodes.
+- **API / events / tools:** API: `GET /blobs/{sha}`; events: `media` (`w`, `h` for images); tools: `attach`.
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ◐ (prints the name)
 
@@ -246,8 +246,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### TRANS-008 · Working indicator and activity
 
-- **Behaviour:** While a chat works, a footer shows bouncing dots and what the agent is doing now (the latest step's stage, "Thinking", or "Working"). The view sticks to the bottom while you are near it, and offers a **Latest** pill when you've scrolled up.
-- **Acceptance:** the footer follows the latest step and disappears when the turn ends; scrolling up stops auto-scroll and shows Latest.
+- **Behaviour:** While a chat works, a footer shows bouncing dots and what the agent is doing now (the latest step's stage, "Thinking", or "Working"). The view follows the end while you are there: your message, the agent starting, its steps, its status and the dots all come into view as they arrive, also while the composer shrinks after a send. Only your own scrolling up (wheel, touchpad, drag, flick, scrollbar) leaves the end; then it offers a **Latest** pill. Opening a chat shows it at its end from the first frame (never its top first), without the dots growing and folding away while its history loads.
+- **Acceptance:** the footer follows the latest step and disappears when the turn ends; after a send, every frame stays at the end with no Latest pill (the view springing back into bounds isn't scrolling away); scrolling up stops auto-scroll and shows Latest, and new rows then leave the view where it is; an opened chat's first frame with content is at its end.
 - **API / events / tools:** events: `tool_progress`, `reasoning_delta`, `assistant_delta`, `run_finished`, `status`.
 - **Desktop:** under the transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
@@ -275,6 +275,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** the main chat's transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`▣ attached … by <agent>`)
 
+### TRANS-012 · Chats named by their id link to them
+
+- **Behaviour:** When an agent names a chat by its id in its prose (`t1b35c7a398`, or `` `t1b35c7a398` `` alone in inline code), the app shows the chat's title instead (an untitled agent as "Agent · role"), in the accent colour, as a link that keeps the emphasis around it: a click opens that chat. Ids in code blocks, in longer inline code (a command line), in links, in paths, branches or file names (`sb/t1b35c7a398`, `t1b35c7a398.json`), and ids the app doesn't know stay as written. In agents' answers a chat's new title shows in place; other rendered text (cards, artifacts, memory) shows it when next drawn.
+- **Acceptance:** a known id becomes a `chat:<id>` link showing the title, not underlined, out of the inline-code chip, bold kept; the cases above stay as written; `chat:` links open only chats the app knows (a gone one says so); a title change re-renders.
+- **API / events / tools:** links `chat:<id>` (in the app); events: `thread` (titles).
+- **Desktop:** the transcript's prose.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl n/a
+
 ---
 
 ## HELP: coordinator and agents
@@ -296,7 +304,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
     - An approval that was carried out ("approved and done") is a note: it goes with the coordinator's next turn rather than starting one.
     - So that nothing is left hanging, an agent whose turn ends before it reported, without a word to its coordinator, or whose start fails, makes Switchboard tell the coordinator (with the agent's last words), which then tells the user.
   - The coordinator can't run commands or edit files; it has no checkout.
-  - OpenCode's own session titles are off. Switchboard doesn't ask a self-hosted model for chat titles, since that request would evict a chat's cached prompt on the same GPU.
+  - OpenCode's own session titles are off: Switchboard names chats itself. An agent's title is written by its own model (self-hosted ones too: one short request, which with room for parallel requests on the model server doesn't evict another chat's cached prompt); until it arrives, and if it fails, the first line of the task that says what to do stands in ("In the repo …" and "Repo: …" preambles skipped).
   - The system prompt puts what changes as a project goes (skills, connected tools, memory, open todos) last.
   - OpenCode's session hints (`X-Session-Affinity`, `X-Session-Id`) reach the model server.
 - **Acceptance:** the chat model's `limit.input` is its window (the coordinator's at most 64k) and `compaction.reserved` is max(15% of it, the reply's room), so OpenCode compacts at 85%; the coordinator's permissions deny `edit` and `bash`; `agent.title.disable` is set; the preamble ends with the memory and open todos; `spawn_agent` tells a coordinator its agent's report starts a new turn.

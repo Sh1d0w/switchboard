@@ -719,7 +719,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         // helper, attributed to it (adjacent rows only: a streamed step between two files splits
         // them live, which a reload may merge)
         const QVariantMap file{{"sha", text("sha")}, {"name", text("name")}, {"mime", text("mime")},
-                               {"size", p.value("size")}, {"caption", text("caption")}};
+                               {"size", p.value("size")}, {"caption", text("caption")},
+                               {"w", p.value("w")}, {"h", p.value("h")}}; // (an image's size: its room before it loads)
         if (!m_items.isEmpty() && m_items.last().kind == "helperMedia" && m_items.last().meta.value("from") == text("from")) {
             const int row = m_items.size() - 1;
             QVariantList files = m_items[row].meta.value("items").toList();
