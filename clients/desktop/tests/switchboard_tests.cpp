@@ -5561,10 +5561,144 @@ Rectangle {
         QTRY_COMPARE(patches.size(), 3);
         QCOMPARE(patches[2].first, QString("/providers/pv_o"));
         QCOMPARE(QJsonDocument(patches[2].second).toJson(QJsonDocument::Compact), QByteArray(R"({"service_tier":"priority"})"));
+        // another app changed one: the `provider` event reloads the list
+        const int asked = host.count("GET", "/providers");
+        h.backend.handleEvent({{"id", 0}, {"type", "provider"}, {"payload", providers[0].toObject().toVariantMap()}});
+        QTRY_COMPARE(host.count("GET", "/providers"), asked + 1);
         QStringList bad;
         for (const QString &w : h.bad())
             if (!w.contains("/events")) bad << w;
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // Opt-in, against a real (scratch) server: SB_LIVE_SERVER is its address, with two
+    // self-hosted providers "Lab A" and "Lab B" serving qwen3-coder each, and a project
+    // whose main chat is open. Mentions, a refused send, rename and the project's effort,
+    // all through the real API. (Run it against a server with a fake docker.)
+    void mentionsLive() {
+        const QString url = qEnvironmentVariable("SB_LIVE_SERVER");
+        if (url.isEmpty())
+            QSKIP("set SB_LIVE_SERVER to a scratch server");
+        AppHarness h(url, "dark", 1100, 760);
+        QString toasts;
+        QObject::connect(&h.backend, &Backend::toast, [&](const QString &m) { toasts += m + "\n"; });
+        h.backend.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!h.backend.m_threadId.isEmpty() && h.backend.m_models.size() >= 4 && h.backend.m_providers.size() >= 2, 10000);
+        QString labA, labB;
+        for (const auto &p : h.backend.m_providers) {
+            if (p.toMap().value("name") == "Lab A") labA = p.toMap().value("id").toString();
+            if (p.toMap().value("name") == "Lab B") labB = p.toMap().value("id").toString();
+        }
+        QVERIFY(!labA.isEmpty() && !labB.isEmpty());
+        // the main chat on Lab A's qwen
+        bool done = false;
+        h.backend.call("PATCH", "/threads/" + h.backend.m_threadId, QVariantMap{{"model_id", labA + "/qwen3-coder"}}, [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } ModelPicker { objectName: \"mp\" } }"), qPrintable(h.warnings.join("\n")));
+        QObject *pane = h.find("pane");
+        emit h.backend.threadSelected();
+        QObject *input = pane->property("composer").value<QObject *>();
+        QObject *tokens = pane->property("mentions").value<QObject *>();
+        QMetaObject::invokeMethod(input, "forceActiveFocus");
+        h.type("@qwen");
+        QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 2);
+        QVERIFY(h.texts().contains("LAB A") && h.texts().contains("LAB B"));
+        h.shot("live-mention-picker");
+        h.key(Qt::Key_Down);
+        h.key(Qt::Key_Return);
+        QCOMPARE(input->property("text").toString(), QString("@qwen3-coder · Lab B "));
+        const QString ask = "review plan " + QString::number(QDateTime::currentSecsSinceEpoch() % 100000); // (this run's)
+        h.type(ask);
+        h.key(Qt::Key_Return); // sent: the coordinator gets it
+        QTRY_COMPARE(input->property("text").toString(), QString());
+        QQuickItem *bubble = nullptr;
+        auto newest = [&] { // (the chat may hold earlier runs' messages)
+            bubble = nullptr;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "userText"))
+                if (i->isVisible() && i->property("text").toString() == "@qwen3-coder · Lab B " + ask) bubble = i;
+            return bubble != nullptr;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(newest(), 5000);
+        QObject *styled = bubble->parentItem()->findChild<QObject *>("userMentions");
+        QTRY_COMPARE(styled->property("mentions").toList().size(), 1);
+        QCOMPARE(styled->property("mentions").toList()[0].toMap().value("model_id").toString(), labB + "/qwen3-coder");
+        h.shot("live-mention-sent");
+
+        // its account removed meanwhile (another device): the send is refused, the text kept
+        h.type("then @gpt");
+        QTRY_COMPARE(h.find("mentionList")->property("count").toInt(), 1);
+        h.key(Qt::Key_Return);
+        h.type("checks it");
+        done = false;
+        h.backend.call("DELETE", "/providers/" + labB, {}, [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        h.key(Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(toasts.isEmpty() == false || input->property("text").toString() != "", 5000);
+        QTRY_COMPARE(input->property("text").toString(), QString("then @gpt-oss-120b checks it"));
+        QCOMPARE(tokens->property("mentions").toList().size(), 1);
+        h.backend.refresh(); // (the models now: the token is drawn gone)
+        QTRY_VERIFY(!tokens->property("known").toStringList().contains(labB + "/gpt-oss-120b"));
+        h.shot("live-mention-refused");
+
+        // effort on a model without levels: no row, and the server refuses one
+        QObject *mp = h.find("mp");
+        QMetaObject::invokeMethod(mp, "open");
+        QTRY_VERIFY(mp->property("opened").toBool());
+        QVERIFY(h.showing("effortBox") == nullptr);
+        QMetaObject::invokeMethod(mp, "close");
+        toasts.clear();
+        h.backend.setEffort("high");
+        QTRY_VERIFY(!toasts.isEmpty());
+        qInfo("server on an effort for a model without levels: %s", qPrintable(toasts.trimmed()));
+
+        // rename through Settings → Models: a name taken on the server (not yet in this list)
+        // comes back as its error; then a free one
+        AppHarness s(url, "dark", 900, 700);
+        s.backend.refresh();
+        QTRY_VERIFY(s.backend.m_providers.size() >= 1);
+        QVERIFY(s.load("Rectangle { color: Ui.bg; Flickable { anchors.fill: parent; anchors.margins: 20; contentHeight: mp.implicitHeight; ModelsPane { id: mp; objectName: \"mp\"; width: parent.width } } }"));
+        done = false;
+        s.backend.call("POST", "/providers", QVariantMap{{"name", "Lab C"}, {"kind", "openai-compatible"}, {"base_url", "http://127.0.0.1:7793/v1"}, {"api_key", ""}},
+                       [&](const QString &, const QVariant &) { done = true; });
+        QTRY_VERIFY(done);
+        QObject *pane2 = s.find("mp");
+        QVariantMap a;
+        for (const auto &p : s.backend.m_providers)
+            if (p.toMap().value("id") == labA) a = p.toMap();
+        pane2->setProperty("renaming", labA);
+        QTRY_VERIFY(s.showing("providerRenameField"));
+        s.showing("providerRenameField")->setProperty("text", "Lab C");
+        s.click(s.showing("providerRenameSave"));
+        QTRY_VERIFY_WITH_TIMEOUT(s.showing("providerRenameError") != nullptr, 5000);
+        qInfo("server on a taken name: %s", qPrintable(s.showing("providerRenameError")->property("text").toString()));
+        s.shot("live-provider-rename-taken");
+        QMetaObject::invokeMethod(pane2, "rename", Q_ARG(QVariant, a), Q_ARG(QVariant, "Lab A team"));
+        QTRY_COMPARE_WITH_TIMEOUT(pane2->property("renaming").toString(), QString(), 5000);
+        QTRY_VERIFY(s.texts().contains("Lab A team"));
+        QVariant got;
+        done = false;
+        s.backend.call("GET", "/providers", {}, [&](const QString &, const QVariant &d) { got = d; done = true; });
+        QTRY_VERIFY(done);
+        QVERIFY(QJsonDocument::fromVariant(got).toJson().contains("\"Lab A team\""));
+
+        // the project's default effort, saved with the form
+        AppHarness d(url, "dark", 1100, 760);
+        d.backend.refresh();
+        QTRY_VERIFY(!d.backend.m_project.isEmpty() && !d.backend.m_models.isEmpty());
+        QVERIFY(d.load("Item { ProjectDialog { objectName: \"pd\" } }"));
+        QObject *pd = d.find("pd");
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QMetaObject::invokeMethod(d.find("defaultEffort"), "activated", Q_ARG(int, 6));
+        QVariant draft;
+        QMetaObject::invokeMethod(pd, "body", Q_RETURN_ARG(QVariant, draft));
+        QCOMPARE(draft.toMap().value("default_effort").toString(), QString("max"));
+        QMetaObject::invokeMethod(pd, "save");
+        QTRY_VERIFY_WITH_TIMEOUT(!pd->property("saving").toBool(), 5000);
+        QCOMPARE(pd->property("err").toString(), QString());
+        done = false;
+        d.backend.call("GET", "/projects/" + d.backend.m_projectId, {}, [&](const QString &, const QVariant &v) { got = v; done = true; });
+        QTRY_VERIFY(done);
+        QCOMPARE(got.toMap().value("project").toMap().value("default_effort").toString(), QString("max"));
     }
 };
 

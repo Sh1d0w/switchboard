@@ -2104,6 +2104,10 @@ void Backend::handleEvent(const QVariantMap &ev) {
         loadMachines();
         return;
     }
+    if (type == "provider") { // a provider renamed or its service tier changed (here or in another app)
+        loadModels();
+        return;
+    }
     if (type == "advisor") { // another app changed the server's default advisor
         emit advisorChanged(p.value("model").toString());
         return;
