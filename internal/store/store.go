@@ -1995,6 +1995,65 @@ func (s *Store) AnswerInbox(id, answer string, check ...func(*InboxItem, string)
 	return &it, err
 }
 
+// CloseQuestion closes an open question without an answer (the agent withdrew it, or its
+// chat ended): answered is set, answer stays empty, so clients show it's no longer waiting.
+// Conditional on it still being open, so a card click at the same moment can't race it:
+// when the click won, it returns the item as answered with ErrConflict.
+func (s *Store) CloseQuestion(id string) (*InboxItem, error) {
+	s.mu.Lock() // (AnswerInbox reads, then writes, under it)
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE inbox SET answer='', answered=? WHERE id=? AND kind='question' AND answered=0`, now(), id)
+	if err != nil {
+		return nil, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return nil, err
+	}
+	it, err := s.InboxItem(id)
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		if it.Kind != "question" {
+			return it, ErrNotFound
+		}
+		return it, ErrConflict
+	}
+	return it, nil
+}
+
+// OpenQuestions are the questions still waiting for an answer in the given chats, oldest first.
+func (s *Store) OpenQuestions(threadIDs ...string) ([]InboxItem, error) {
+	if len(threadIDs) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(threadIDs))
+	for i, id := range threadIDs {
+		args[i] = id
+	}
+	q := `SELECT id,project_id,thread_id,kind,body,answer,created,answered,ask FROM inbox WHERE kind='question' AND answered=0 AND thread_id IN (?` +
+		strings.Repeat(",?", len(threadIDs)-1) + `) ORDER BY created, id`
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InboxItem
+	for rows.Next() {
+		var it InboxItem
+		var ask string
+		if err := rows.Scan(&it.ID, &it.ProjectID, &it.ThreadID, &it.Kind, &it.Body, &it.Answer, &it.Created, &it.Answered, &ask); err != nil {
+			return nil, err
+		}
+		if ask != "" {
+			it.Ask = json.RawMessage(ask)
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 // InboxItem is one item, answered or not.
 func (s *Store) InboxItem(id string) (*InboxItem, error) {
 	var it InboxItem

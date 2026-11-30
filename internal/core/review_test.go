@@ -320,6 +320,15 @@ func TestReviewReplyTool(t *testing.T) {
 		t.Fatalf("reply mail: %+v", ms)
 	}
 	lm := takeAll(t, e, f.lead.ID)
+	// a background fail() may deliver a "couldn't run" notice to the lead after the drain; ignore it
+	filtered := lm[:0]
+	for _, m := range lm {
+		if strings.Contains(m.Body, "couldn't run") {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	lm = filtered
 	if len(lm) != 1 || !strings.Contains(lm[0].Body, "replied on a review comment") || strings.Contains(lm[0].Body, "constant") {
 		t.Fatalf("reply relay: %+v", lm)
 	}

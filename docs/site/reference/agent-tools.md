@@ -50,7 +50,7 @@ There are three kinds of chat. The **main chat** (kind `orchestrator`, no parent
 | `accept` | yes | no | no |
 | `web_search` | unless the network is off | unless the network is off | unless the network is off |
 | `mcp_tools`, `mcp_call` | when the project has a connected tool switched on and network access | the same | the same |
-| `ask_user` | yes | yes | yes |
+| `ask_user`, `close_question` | yes | yes | yes |
 | `advise` | no | when the project has an advisor | when the project has an advisor |
 | `skill`, `skill_save` | yes | yes | yes |
 | `review_reply` | listed (no branch: never reviewed) | yes | yes |
@@ -645,6 +645,25 @@ Asks you a question only you can answer. The question goes to your inbox and sho
 **Rules.** `choice` and `multi` need 2 to 6 options with distinct labels. Labels can't contain `;`, because it separates several picks in a `multi` answer. Labels are cut to 80 characters and descriptions to 300. Only the first `recommended` option counts.
 
 <!-- source: internal/core/tools.go:80-81, internal/core/tools.go:332-343, internal/core/ask.go:11-133, internal/core/askgrant.go, internal/core/tools.go:561-586 -->
+
+### `switchboard_close_question`
+
+Closes an open question without an answer: when you answered it in a plain chat message instead of on its card, or it no longer matters. Its card then shows **No longer waiting for an answer.** and it leaves **Needs you**.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The question's id (`ib_…`), as `ask_user` returned it. |
+| `reason` | string | no | One line, e.g. `answered in chat`. |
+
+An agent closes its own questions. A coordinator may also close a question asked by one of the agents it started (or theirs), once you answered it in the main chat; that agent gets a note saying so with its next messages. A memory tidy's question about one of your rules can't be closed: only you answer it.
+
+**Returns** `Closed question <id>; its card now says it's no longer waiting for an answer.` When you answered on the card first, it returns your answer instead (`The user already answered <id> on its card: …`). The server sends `inbox_resolved` with the id, so the apps reload the inbox.
+
+**Reminder.** While a question is open, every message you write to that chat (and, for a coordinator, to the main chat while one of its agents has a question open) reaches the agent with a line such as `[Switchboard] You still have an open question to the user (ib_…: "…"). If this message answers it or makes it moot, close it with switchboard_close_question.` (at most three).
+
+**Stopped or done.** When a chat is stopped or marked done, Switchboard closes its questions that are still open the same way (not a memory tidy's questions about rules).
+
+<!-- source: internal/core/askclose.go, internal/store/store.go (CloseQuestion, OpenQuestions), internal/core/ctl.go (formatMail) -->
 
 ### `switchboard_review_reply`
 

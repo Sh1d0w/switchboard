@@ -56,6 +56,15 @@ public:
     // write them) renders as a link to it showing its title (href "chat:<id>"). A change of
     // titles re-renders (changed()).
     void setChatTitles(const QHash<QString, QString> &titles);
+    // Plain text (a todo, a one-line label) as StyledText: escaped, each known chat's id a
+    // link to it showing its title (href "chat:<id>"; the Text's linkColor colours it), line
+    // breaks and runs of spaces kept. Ids the app doesn't
+    // know, and ids within a path, branch or file name, stay as written (as in render()).
+    // QML binds on `revision` too, so new titles re-render.
+    Q_INVOKABLE QString chatLinked(const QString &plain) const;
+    // The same as plain text with titles in place of ids, for labels that are already one
+    // tap target (no links in them).
+    Q_INVOKABLE QString chatTitled(const QString &plain) const;
 
 private:
     Theme *m_theme;

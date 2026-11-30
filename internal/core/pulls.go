@@ -11,6 +11,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -160,7 +161,8 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 		return
 	}
 	// a finished chat (by the user, or being freed) isn't told or woken any more, but its
-	// requests still show how they stand (ready, merged, closed) until they're no longer open
+	// requests still show how they stand (ready, merged, closed) until they're no longer open,
+	// and its coordinator still hears of a merge
 	finished := t.DoneBy != "" || doneRequestOf(t) != nil
 	p, err := e.st.Project(pr.ProjectID)
 	if err != nil {
@@ -225,11 +227,14 @@ func (e *Engine) checkPull(ctx context.Context, pr *store.PullRequest) {
 	}
 	newReviews := len(fresh) > 0 || (pr.ChangesRequested && !before.ChangesRequested)
 	news, key, reason := prNews(&before, pr, st, newReviews)
-	if news != "" && !finished {
+	if news != "" && (!finished || reason == "merged") {
 		var told bool
-		if reason == "merged" {
+		switch {
+		case reason == "merged" && finished: // (its coordinator still hears of it; the helper isn't woken)
+			told = e.tellParentMerged(t, pr)
+		case reason == "merged":
 			told = e.pullMerged(ctx, t, pr)
-		} else {
+		default:
 			told = e.tellAboutPull(t, pr, news, reason, fresh)
 		}
 		if !told {
@@ -349,11 +354,7 @@ func prNews(before, pr *store.PullRequest, st *prStatus, newReviews bool) (news,
 	default:
 		return "", "", ""
 	}
-	word := map[string]string{"merge_request": "merge request"}[pr.Kind]
-	if word == "" {
-		word = "pull request"
-	}
-	head := fmt.Sprintf("Your %s #%d (%s, %s → %s) ", word, pr.Number, pr.Repo, pr.Branch, pr.Base)
+	head := fmt.Sprintf("Your %s #%d (%s, %s → %s) ", prWord(pr), pr.Number, pr.Repo, pr.Branch, pr.Base)
 	switch reason {
 	case "merged":
 		news = head + "was merged."
@@ -422,17 +423,10 @@ func (e *Engine) tellAboutPull(t *store.Thread, pr *store.PullRequest, news, rea
 // Switchboard, not left to a turn) once none of its requests is still open; mid-turn, or with
 // unsaved work, it's told to wrap up and marked done when that turn ends (finishMerged).
 func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.PullRequest) bool {
-	word := map[string]string{"merge_request": "merge request"}[pr.Kind]
-	if word == "" {
-		word = "pull request"
+	if !e.tellParentMerged(t, pr) {
+		return false
 	}
-	if t.ParentID != "" {
-		msg := fmt.Sprintf("[Switchboard] The %s #%d of your agent %s (%s) was merged: %s", word, pr.Number, e.agentLabel(t.ID), pr.Repo, pr.URL)
-		if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: msg}); err != nil {
-			return false
-		}
-		e.wake(t.ParentID)
-	}
+	word := prWord(pr)
 	if others, err := e.st.OpenPullRequests(t.ID); err == nil && len(others) > 1 { // (this one's row still says open)
 		return true // another repository's request is still open
 	}
@@ -440,6 +434,41 @@ func (e *Engine) pullMerged(ctx context.Context, t *store.Thread, pr *store.Pull
 		e.tellAboutPull(t, pr, fmt.Sprintf("Your %s #%d was merged.", word, pr.Number), "merged", nil)
 	}
 	return true // (its coordinator knows; finishMerged marks it done when its turn ends)
+}
+
+// tellParentMerged tells the helper's coordinator that its request was merged, and to tick the
+// item tracking it (its todo list is its own: Switchboard can't tick it); false when the
+// message couldn't be left. Without a coordinator (none, deleted, or itself finished) there's
+// no one to tell: waking a finished chat would bring it back.
+func (e *Engine) tellParentMerged(t *store.Thread, pr *store.PullRequest) bool {
+	if t.ParentID == "" {
+		return true
+	}
+	parent, err := e.st.Thread(t.ParentID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	if parent.DoneBy != "" || doneRequestOf(parent) != nil {
+		return true
+	}
+	msg := fmt.Sprintf("[Switchboard] The %s #%d of your agent %s (%s) was merged: %s\n"+
+		"If your todo list tracks it, mark that item completed now (todowrite).",
+		prWord(pr), pr.Number, e.agentLabel(t.ID), pr.Repo, pr.URL)
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: msg}); err != nil {
+		return false
+	}
+	e.wake(t.ParentID)
+	return true
+}
+
+func prWord(pr *store.PullRequest) string {
+	if pr.Kind == "merge_request" {
+		return "merge request"
+	}
+	return "pull request"
 }
 
 // finishMerged marks a helper done when a turn ends and its work is in: it has a merged
