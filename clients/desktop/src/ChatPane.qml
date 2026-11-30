@@ -385,25 +385,38 @@ Rectangle {
                 const up = contentY < lastY
                 const springing = lastY + height > contentHeight + originY + bottomMargin + 1 // (it was past the end)
                 lastY = contentY
-                if (atBottom()) {
-                    atEnd = true
-                    latestPinned = true
-                } else if (up && !springing && (moving || vbar.pressed)) {
+                // The user's own step up comes first, however small: a touchpad scrolls in
+                // pixels, less in one step than atBottom()'s margin, so asking "still near the
+                // bottom?" first would swallow every step and stickToEnd would undo it — the
+                // chat couldn't be scrolled up by touchpad at all. (The view moving by itself
+                // isn't the user: springing back into bounds doesn't set `moving`.)
+                if (up && !springing && (moving || vbar.pressed)) {
                     atEnd = false
                     latestPinned = false
+                } else if (atBottom()) {
+                    atEnd = true
+                    latestPinned = true
                 }
             }
             onMovementEnded: {
                 if (atBottom()) { atEnd = true; latestPinned = true }
                 else if (atEnd) Qt.callLater(stickToEnd) // (what came while it moved is below)
             }
-            // One jump per event-loop pass, however many height changes come in it: callLater
-            // coalesces calls of the same function (a new arrow each time would not be).
             // (not while the user holds or flings it; it springing back doesn't wait)
             readonly property bool held: dragging || flicking || vbar.pressed
-            function stickToEnd() { if (atEnd && !held) positionViewAtEnd() }
-            onContentHeightChanged: if (atEnd && !held) Qt.callLater(stickToEnd)
-            onCountChanged: if (atEnd && !held) Qt.callLater(stickToEnd)
+            property bool sticking: false // (positionViewAtEnd lays out, which can grow it again)
+            function stickToEnd() {
+                if (!atEnd || held || sticking)
+                    return
+                sticking = true
+                positionViewAtEnd()
+                sticking = false
+            }
+            // At once, so no frame shows the gap (a row growing as its text wraps, the working
+            // dots coming in), and again on the next pass for the heights that follow it:
+            // callLater coalesces calls of the same function (a new arrow each time would not).
+            onContentHeightChanged: { stickToEnd(); Qt.callLater(stickToEnd) }
+            onCountChanged: { stickToEnd(); Qt.callLater(stickToEnd) }
             // the view itself changes size (the composer grows or shrinks as it's written in and
             // sent, a banner comes or goes): the end stays in sight
             onHeightChanged: if (atEnd && !held) positionViewAtEnd() // (at once: it animates, frame by frame)
