@@ -8,8 +8,9 @@ Item {
     property real columnWidth: 760
     height: active ? 40 : 0
     opacity: active ? 1 : 0
-    Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
-    Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+    property bool animated: true // false: changes show at once (a chat being opened)
+    Behavior on height { enabled: wi.animated; NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+    Behavior on opacity { enabled: wi.animated; NumberAnimation { duration: Ui.normal } }
     Row {
         x: (wi.width - Math.min(wi.columnWidth, wi.width - 48)) / 2
         anchors.verticalCenter: parent.verticalCenter

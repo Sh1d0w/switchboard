@@ -1078,6 +1078,8 @@ type Attachment struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Size int64  `json:"size"`
+	W    int    `json:"w,omitempty"` // an image's size in pixels, for the apps to make room before it loads
+	H    int    `json:"h,omitempty"`
 }
 
 func attachmentsJSON(a []Attachment) string {
