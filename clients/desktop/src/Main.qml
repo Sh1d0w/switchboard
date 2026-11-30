@@ -141,7 +141,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 onPickModel: picker.open()
-                onOpenImage: (url) => lightbox.show(url)
+                onOpenImage: (items, index) => lightbox.show(items, index)
                 onEditProject: projectDlg.openFor(true)
                 inspectorOpen: win.inspectorOpen
                 pullsOpen: win.inspectorOpen && inspector.tab === "pulls"

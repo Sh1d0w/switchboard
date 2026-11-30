@@ -9,7 +9,7 @@ import QtQuick.Shapes
 Item {
     id: strip
     property string chatId: "" // each chat keeps its own files, uploaded to it
-    signal openImage(string url)
+    signal openImage(var items, int index) // the waiting pictures (by url), and the one clicked
     readonly property int count: files ? files.count : 0
     property int uploading: 0 // still on their way to the server
     property int failed: 0
@@ -28,6 +28,19 @@ Item {
         if (!models[chatId]) models[chatId] = modelC.createObject(strip)
         files = models[chatId]
         recount()
+    }
+
+    // the viewer, on the waiting pictures, from the one at url
+    function openPictures(url) {
+        const pics = []
+        let at = 0
+        for (let i = 0; i < files.count; i++) {
+            const f = files.get(i)
+            if (!f.image || f.error !== "") continue
+            if (f.url === url) at = pics.length
+            pics.push({ url: f.url, name: f.name, mime: f.mime })
+        }
+        openImage(pics, at)
     }
 
     function indexIn(m, uid) {
@@ -234,7 +247,7 @@ Item {
                     Icon { anchors.centerIn: parent; name: "circle-alert"; size: 22; color: "white" }
                 }
                 HoverHandler { cursorShape: tile.error === "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler { enabled: tile.error === ""; onTapped: strip.openImage(tile.url) }
+                TapHandler { enabled: tile.error === ""; onTapped: strip.openPictures(tile.url) }
             }
 
             // ---- any other file: a card ----

@@ -21,7 +21,7 @@ Item {
     required property double ts // when it arrived (ms): identifies it for the session
     property real columnWidth: 720
     signal openThread(string id)
-    signal openImage(string url)
+    signal openImage(var items, int index) // a message's pictures, and the one to show
     signal markDone(string id, string title)
     property bool working: false // the chat's agent is running (the newest work row is live)
     readonly property bool isLast: ListView.view ? index === ListView.view.count - 1 : false
@@ -177,7 +177,7 @@ Item {
                         AttachmentGrid {
                             items: userRow.attachments
                             maxWidth: msg.colW * 0.82
-                            onOpenImage: (url) => msg.openImage(url)
+                            onOpenImage: (items, index) => msg.openImage(items, index)
                         }
                     }
                 }
@@ -989,36 +989,14 @@ Item {
             spacing: 6
             readonly property string url: backend.blobUrl(msg.meta.sha)
             readonly property string mime: msg.meta.mime || ""
-            Loader {
-                active: mime.startsWith("image/")
-                visible: active
-                sourceComponent: Rectangle {
-                    // its room from the start (its size from the event, or from an earlier showing),
-                    // so the transcript doesn't jump when it loads
-                    readonly property var known: msg.meta.w > 0 ? [msg.meta.w, msg.meta.h] : Ui.imageSize(msg.meta.sha)
-                    readonly property real natW: img.status === Image.Ready ? img.implicitWidth : known[0]
-                    readonly property real natH: img.status === Image.Ready ? img.implicitHeight : known[1]
-                    width: Math.min(natW > 0 ? natW : 480, msg.colW, 640)
-                    height: natW > 0 ? width * natH / natW : 160
-                    radius: Ui.radius
-                    color: Ui.surface
-                    clip: true
-                    Image {
-                        id: img
-                        anchors.fill: parent
-                        source: url
-                        // decode big raster screenshots at display size; vectors keep their own size
-                        sourceSize.width: mime === "image/svg+xml" ? 0 : 1600
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        opacity: status === Image.Ready ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration: Ui.slow } }
-                        onStatusChanged: if (status === Image.Ready && mime !== "image/svg+xml") Ui.imageSize(msg.meta.sha, implicitWidth, implicitHeight)
-                    }
-                    Spinner { anchors.centerIn: parent; running: img.status === Image.Loading }
-                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                    TapHandler { onTapped: msg.openImage(url) }
-                }
+            AttachmentGrid { // a picture: a thumbnail with its caption under it (click: full size)
+                visible: Ui.isImage(mime)
+                alignLeft: true
+                labelled: true
+                items: Ui.isImage(mime) ? [{ sha: msg.meta.sha, name: msg.title, mime: mime, size: msg.meta.size, caption: msg.text,
+                                    w: msg.meta.w, h: msg.meta.h }] : []
+                maxWidth: msg.colW
+                onOpenImage: (items, index) => msg.openImage(items, index)
             }
             Loader {
                 active: mime.startsWith("video/")
@@ -1056,8 +1034,8 @@ Item {
                     }
                 }
             }
-            Rectangle { // any other file: a chip that opens it
-                visible: !mime.startsWith("image/") && !mime.startsWith("video/")
+            Rectangle { // any other file (SVG too: it's markup, and an agent made it): a chip that opens it
+                visible: !Ui.isImage(mime) && !mime.startsWith("video/")
                 implicitWidth: fileRow.implicitWidth + 20
                 implicitHeight: 28
                 radius: Math.max(Ui.smallRadius, 6)
@@ -1073,9 +1051,9 @@ Item {
                 HoverHandler { id: fileHover; cursorShape: Qt.PointingHandCursor }
                 TapHandler { onTapped: backend.openBlob(msg.meta.sha, msg.title) }
             }
-            Text {
+            Text { // (a picture's caption is under its thumbnail)
                 textFormat: Text.PlainText
-                visible: msg.text !== ""
+                visible: msg.text !== "" && !Ui.isImage(mime)
                 text: msg.text
                 color: Ui.muted
                 font.pixelSize: Ui.fontSmall
@@ -1097,7 +1075,8 @@ Item {
             readonly property var info: (backend.helperRev, backend.helper(from))
             readonly property string who: info.title || msg.meta.title || msg.meta.role || from
             readonly property bool allPictures: files.every((f) => Ui.isImage(f.mime))
-            readonly property var captions: files.filter((f) => (f.caption || "") !== "")
+            // (a picture's caption is under it in the grid; other files' captions are listed)
+            readonly property var captions: files.filter((f) => (f.caption || "") !== "" && !Ui.isImage(f.mime))
             spacing: 8
             Row {
                 spacing: 7
@@ -1125,8 +1104,9 @@ Item {
             AttachmentGrid {
                 alignLeft: true
                 items: hm.files
+                labelled: true
                 maxWidth: Math.min(msg.colW, 520)
-                onOpenImage: (url) => msg.openImage(url)
+                onOpenImage: (items, index) => msg.openImage(items, index)
             }
             Repeater { // what the helper said about each file
                 model: hm.captions

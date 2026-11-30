@@ -25,8 +25,10 @@ shows progress). Hover one to remove it; removing deletes it from the server at 
 
 ![Files in the composer before sending](../assets/attachments-composer.png)
 
-Send with or without text. In the chat, images show as a grid (click for full size) and
-other files as cards (click to open or save), also after a restart.
+Send with or without text. In the chat, images show as a grid (one alone as a thumbnail) and
+other files as cards (click to open or save), also after a restart. Click a picture to see it
+full size: the viewer steps through that message's pictures (arrows or Left/Right), shows
+"2 / 5" and each picture's caption, and zooms with the wheel or a double-click.
 
 ![A sent message with an image, a pasted screenshot and three files](../assets/attachments-sent.png)
 
@@ -78,8 +80,8 @@ each up to 3.5 MB and 8000 pixels a side. Larger or extra images are still files
 An agent shows you a file it made with `switchboard_attach(path, caption)`; the path must be
 under `/work`. Agents keep such files in `/work/.scratch`, which isn't checked for unsaved work;
 an attached file elsewhere in `/work` doesn't hold the workspace either, since Switchboard
-keeps a copy. Images show inline (click for full size), videos play in place (they load
-when you click), and other files appear as cards.
+keeps a copy. Images show as thumbnails with their caption under them (click for the viewer),
+videos play in place (they load when you click), and other files appear as cards.
 
 For your safety the app opens only inert files directly (images, PDF, text). Anything else
 is saved and its folder shown, rather than opened.
