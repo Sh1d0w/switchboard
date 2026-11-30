@@ -5,7 +5,8 @@ import QtQuick.Effects
 // The chat's plan: a floating card beside the transcript. Collapses to a pill showing
 // progress and the current step; when the window is too narrow to sit beside the text it
 // starts as the pill and floats over the transcript when opened. Items animate in, out and
-// into place as the agent edits its list.
+// into place as the agent edits its list. A finished (completed or cancelled) item stays a
+// moment, then folds away behind an "N done · Show" row; the counts still include it.
 Item {
     id: panel
     // The chat's own todo list; without one, its helpers stand in as the plan.
@@ -28,12 +29,44 @@ Item {
     }
     onRoomyChanged: peek = false
 
+    // Finished items fold away `linger` ms after they were seen finishing; ones already finished
+    // when a chat's list first loads start folded (the client only knows when it saw the change).
+    property int linger: 5000
+    // show the finished items anyway, remembered on this computer
+    property bool showDone: String(backend.pref("todoPanel/showDone", false)) === "true"
+    function setShowDone(on) { showDone = on; backend.setPref("todoPanel/showDone", on) }
+    onShowDoneChanged: refresh()
+    property var doneAt: ({})          // id || content -> when seen finished (0: already finished on load)
+    property bool seeded: false         // the chat's list (or its team plan) has loaded
+    property bool seededTeam: false
+    property int hidden: 0              // finished rows folded away
+    property bool lingering: false      // some finished row is still waiting to fold
+    function isFinished(st) { return st === "completed" || st === "cancelled" }
+    function folded(status, k, now) { return isFinished(status) && !showDone && now - (doneAt[k] || 0) >= linger }
+    function refresh() {
+        const now = Date.now()
+        let n = 0, waiting = false
+        for (let j = 0; j < model.count; ++j) {
+            const r = model.get(j)
+            const k = r.id || r.content
+            const fin = isFinished(r.status)
+            const gone = folded(r.status, k, now)
+            if (gone) n++
+            else if (fin && !showDone) waiting = true
+            if (r.gone !== gone) model.setProperty(j, "gone", gone)
+        }
+        hidden = n
+        lingering = waiting
+    }
+    Timer { interval: 250; repeat: true; running: panel.lingering; onTriggered: panel.refresh() }
+
     // fades out before it hides
     opacity: items.length > 0 ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Ui.slow } }
-    // another chat's plan replaces this one outright rather than morphing into it
-    Connections { target: backend; function onThreadSelected() { model.clear(); panel.sync() } }
+    // another chat's plan replaces this one outright rather than morphing into it; its list
+    // loads afresh (later: `todos` still holds the old chat's list when this arrives)
+    Connections { target: backend; function onThreadSelected() { model.clear(); panel.doneAt = {}; panel.seeded = false; Qt.callLater(panel.sync) } }
     width: expanded ? 300 : pill.implicitWidth
     height: expanded ? card.height : pill.height
     Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
@@ -42,7 +75,17 @@ Item {
     ListModel { id: model }
     onItemsChanged: sync()
     function sync() {
-        const want = items.map(i => ({ id: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending") }))
+        const want = items.map(i => ({ id: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending"), gone: false }))
+        // the first list of a chat (or its first own list after its team plan) is history: what's
+        // finished in it starts folded; later finishes are stamped now and linger
+        const fresh = !seeded || seededTeam !== team
+        if (want.length) { if (fresh) doneAt = {}; seeded = true; seededTeam = team }
+        for (const w of want) {
+            const k = w.id || w.content
+            if (!isFinished(w.status)) delete doneAt[k]
+            else if (doneAt[k] === undefined) doneAt[k] = fresh ? 0 : Date.now()
+            w.gone = folded(w.status, k, Date.now()) // (so a row loaded finished is folded from the start)
+        }
         // first drop what's gone (so the rest don't animate as moved), then insert and order
         const counts = {}
         for (const w of want) counts[w.id || w.content] = (counts[w.id || w.content] || 0) + 1
@@ -68,6 +111,7 @@ Item {
         }
         if (model.count > want.length)
             model.remove(want.length, model.count - want.length)
+        refresh()
     }
 
     component Ring: Canvas {
@@ -222,7 +266,7 @@ Item {
             interactive: contentHeight > height
             boundsBehavior: Flickable.StopAtBounds
             model: model
-            spacing: 2
+            spacing: 0 // (the gap is inside each row, so folded rows leave none)
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             add: Transition {
                 ParallelAnimation {
@@ -244,86 +288,118 @@ Item {
                 property string id: ""
                 required property string content
                 required property string status
+                required property bool gone     // finished and folded away
                 readonly property bool active: status === "in_progress"
                 readonly property bool finished: status === "completed"
                 readonly property bool dropped: status === "cancelled"
                 width: ListView.view.width
-                height: label.implicitHeight + 14
+                height: gone ? 0 : body.height + 2
+                Behavior on height { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                visible: height > 0
+                clip: true
 
-                Rectangle { // the current step is lit
-                    anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 6
-                    radius: 8
-                    color: Ui.accentSoft
-                    opacity: row.active ? 1 : 0
+                Item {
+                    id: body
+                    width: row.width
+                    height: label.implicitHeight + 14
+                    opacity: row.gone ? 0 : 1
                     Behavior on opacity { NumberAnimation { duration: Ui.normal } }
-                }
-                Item { // status mark
-                    id: mark
-                    x: 16; y: 8
-                    width: 16; height: 16
-                    Rectangle { // pending / cancelled: a hollow circle
+
+                    Rectangle { // the current step is lit
                         anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
                         radius: 8
-                        color: "transparent"
-                        border.width: 1.5
-                        border.color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
-                        opacity: row.finished || row.active ? 0 : 1
-                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                        Rectangle { visible: row.dropped; anchors.centerIn: parent; width: 9; height: 1.5; rotation: -45; color: Ui.muted }
-                    }
-                    Rectangle { // in progress: a ring with a breathing core
-                        anchors.fill: parent
-                        radius: 8
-                        color: "transparent"
-                        border.width: 1.5
-                        border.color: Ui.accent
+                        color: Ui.accentSoft
                         opacity: row.active ? 1 : 0
-                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 6; height: 6; radius: 3
-                            color: Ui.accent
-                            SequentialAnimation on scale {
-                                running: row.active
-                                loops: Animation.Infinite
-                                NumberAnimation { from: 0.7; to: 1.25; duration: 700; easing.type: Easing.InOutSine }
-                                NumberAnimation { from: 1.25; to: 0.7; duration: 700; easing.type: Easing.InOutSine }
+                        Behavior on opacity { NumberAnimation { duration: Ui.normal } }
+                    }
+                    Item { // status mark
+                        id: mark
+                        x: 16; y: 8
+                        width: 16; height: 16
+                        Rectangle { // pending / cancelled: a hollow circle
+                            anchors.fill: parent
+                            radius: 8
+                            color: "transparent"
+                            border.width: 1.5
+                            border.color: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.6)
+                            opacity: row.finished || row.active ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                            Rectangle { visible: row.dropped; anchors.centerIn: parent; width: 9; height: 1.5; rotation: -45; color: Ui.muted }
+                        }
+                        Rectangle { // in progress: a ring with a breathing core
+                            anchors.fill: parent
+                            radius: 8
+                            color: "transparent"
+                            border.width: 1.5
+                            border.color: Ui.accent
+                            opacity: row.active ? 1 : 0
+                            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 6; height: 6; radius: 3
+                                color: Ui.accent
+                                SequentialAnimation on scale {
+                                    running: row.active
+                                    loops: Animation.Infinite
+                                    NumberAnimation { from: 0.7; to: 1.25; duration: 700; easing.type: Easing.InOutSine }
+                                    NumberAnimation { from: 1.25; to: 0.7; duration: 700; easing.type: Easing.InOutSine }
+                                }
                             }
                         }
+                        Rectangle { // done: a filled check that pops in
+                            anchors.fill: parent
+                            radius: 8
+                            color: Ui.ok
+                            scale: row.finished ? 1 : 0.4
+                            opacity: row.finished ? 1 : 0
+                            Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutBack; easing.overshoot: 2.2 } }
+                            Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                            Icon { anchors.centerIn: parent; name: "check"; size: 12; color: Ui.bg }
+                        }
                     }
-                    Rectangle { // done: a filled check that pops in
-                        anchors.fill: parent
-                        radius: 8
-                        color: Ui.ok
-                        scale: row.finished ? 1 : 0.4
-                        opacity: row.finished ? 1 : 0
-                        Behavior on scale { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutBack; easing.overshoot: 2.2 } }
-                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
-                        Icon { anchors.centerIn: parent; name: "check"; size: 12; color: Ui.bg }
+                    Text {
+                        id: label
+                        x: 42; y: 7
+                        objectName: "todoLabel"
+                        width: row.width - x - 16
+                        // a chat's id (as agents write them) shows as a link to it, by its title
+                        textFormat: Text.StyledText
+                        text: (markdown.revision, markdown.chatLinked(row.content))
+                        linkColor: Ui.accent
+                        onLinkActivated: (link) => backend.openLink(link)
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                        lineHeight: 1.1
+                        color: row.active ? Ui.strong : row.finished || row.dropped ? Ui.muted : Ui.text
+                        font.pixelSize: Ui.fontSmall + 1
+                        font.weight: row.active ? Font.DemiBold : Font.Normal
+                        font.strikeout: row.dropped
+                        Behavior on color { ColorAnimation { duration: Ui.normal } }
+                        HoverHandler { cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
                     }
                 }
+            }
+
+            // the finished items, folded away: one row to bring them back (or fold them again)
+            footer: Item {
+                width: ListView.view.width
+                readonly property bool shown: panel.hidden > 0 || (panel.showDone && panel.done > 0)
+                height: shown ? 30 : 0
+                visible: shown
                 Text {
-                    id: label
+                    id: doneToggle
+                    objectName: "todoDoneToggle"
                     x: 42; y: 7
-                    objectName: "todoLabel"
-                    width: row.width - x - 16
-                    // a chat's id (as agents write them) shows as a link to it, by its title
-                    textFormat: Text.StyledText
-                    text: (markdown.revision, markdown.chatLinked(row.content))
-                    linkColor: Ui.accent
-                    onLinkActivated: (link) => backend.openLink(link)
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
-                    lineHeight: 1.1
-                    color: row.active ? Ui.strong : row.finished || row.dropped ? Ui.muted : Ui.text
-                    font.pixelSize: Ui.fontSmall + 1
-                    font.weight: row.active ? Font.DemiBold : Font.Normal
-                    font.strikeout: row.dropped
-                    Behavior on color { ColorAnimation { duration: Ui.normal } }
-                    HoverHandler { cursorShape: label.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    textFormat: Text.PlainText
+                    text: panel.showDone ? qsTr("Hide done") : qsTr("%1 done · Show").arg(panel.hidden)
+                    color: tHover.hovered ? Ui.accent : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                    HoverHandler { id: tHover; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { onTapped: panel.setShowDone(!panel.showDone) }
                 }
             }
         }

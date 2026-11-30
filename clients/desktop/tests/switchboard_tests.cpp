@@ -1113,7 +1113,7 @@ private slots:
                              QVariantMap{{"id", "2"}, {"content", "t450fc98361: markdownLinksChatIds fixes"}, {"status", "pending"}},
                              QVariantMap{{"id", "3"}, {"content", "Check sb/t07cb27175a and t0000000000 by hand"}, {"status", "completed"}}};
         QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
-                        "  TodoPanel { id: open; objectName: \"open\"; x: 10; y: 10; roomy: true; openPref: true }\n"
+                        "  TodoPanel { id: open; objectName: \"open\"; x: 10; y: 10; roomy: true; openPref: true; showDone: true }\n"
                         "  TodoPanel { objectName: \"pill\"; x: 10; y: 300; roomy: true; openPref: false } }"),
                  qPrintable(h.warnings.join("\n")));
         auto labels = [&] { return itemsNamed(qobject_cast<QQuickItem *>(h.find("open")), "todoLabel"); };
@@ -1148,6 +1148,103 @@ private slots:
         QTest::mouseMove(&h.view, at);
         QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
         QTRY_COMPARE(h.backend.threadId(), QString("t450fc98361"));
+        QVERIFY2(h.warnings.filter("TodoPanel").isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
+    // Finished todos fold away: ones already finished when the list loads start folded, one
+    // finished while you watch lingers, then folds; "N done · Show" brings them back (and
+    // remembers it). The ring and "x of y done" count every item throughout.
+    void todoPanelHidesFinished() {
+        QmlHarness h(420, 360);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.setPref("todoPanel/showDone", false);
+        auto restore = qScopeGuard([&] { h.backend.setPref("todoPanel/showDone", false); });
+        const auto todo = [](const QString &id, const QString &content, const QString &status) {
+            return QVariantMap{{"id", id}, {"content", content}, {"status", status}};
+        };
+        h.backend.m_todos = {todo("1", "Read the plan", "completed"), todo("2", "Dropped idea", "cancelled"),
+                             todo("3", "Build the panel", "in_progress"), todo("4", "Write the tests", "pending")};
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n"
+                        "  TodoPanel { objectName: \"panel\"; x: 10; y: 10; roomy: true; openPref: true; linger: 1500 } }"),
+                 qPrintable(h.warnings.join("\n")));
+        auto *panel = qobject_cast<QQuickItem *>(h.find("panel"));
+        QVERIFY(panel);
+        auto label = [&](const QString &text) -> QQuickItem * {
+            for (QQuickItem *l : itemsNamed(panel, "todoLabel"))
+                if (l->property("text").toString() == text)
+                    return l;
+            return nullptr;
+        };
+        auto shown = [&](const QString &text) { // its row is open (not folded) and visible
+            QQuickItem *l = label(text);
+            return l && l->isVisible() && l->parentItem()->parentItem()->height() > 0;
+        };
+        auto toggle = [&] { return qobject_cast<QQuickItem *>(panel->findChild<QObject *>("todoDoneToggle")); };
+
+        // loaded finished: folded at once (no linger), behind "2 done · Show"
+        QTRY_VERIFY(label("Build the panel"));
+        QVERIFY(!shown("Read the plan"));
+        QVERIFY(!shown("Dropped idea"));
+        QVERIFY(shown("Build the panel") && shown("Write the tests"));
+        QTRY_VERIFY(toggle() && toggle()->isVisible());
+        QCOMPARE(toggle()->property("text").toString(), QString("2 done · Show"));
+        QVERIFY(h.texts(panel).contains("2 of 4 done"));
+        QCOMPARE(panel->property("done").toInt(), 2);
+        h.shot("todo-panel-collapsed");
+
+        // finished while watched: stays a moment, then folds
+        h.backend.m_todos[2] = todo("3", "Build the panel", "completed");
+        h.backend.m_todos[3] = todo("4", "Write the tests", "in_progress");
+        emit h.backend.todosChanged();
+        QVERIFY(shown("Build the panel"));
+        QVERIFY(h.texts(panel).contains("3 of 4 done"));
+        QTest::qWait(100);
+        QVERIFY(shown("Build the panel")); // (still lingering)
+        h.shot("todo-panel-lingering");
+        QTRY_VERIFY(!shown("Build the panel"));
+        QCOMPARE(toggle()->property("text").toString(), QString("3 done · Show"));
+        QVERIFY(h.texts(panel).contains("3 of 4 done"));
+        QVERIFY(shown("Write the tests"));
+
+        // Show brings them all back and is remembered; Hide folds them again
+        QTest::qWait(500); // (the row has folded: the toggle sits right under the rest)
+        const QPoint at = toggle()->mapToScene(QPointF(toggle()->width() / 2, toggle()->height() / 2)).toPoint();
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QTRY_VERIFY(shown("Read the plan") && shown("Dropped idea") && shown("Build the panel"));
+        QCOMPARE(h.backend.pref("todoPanel/showDone").toString(), QString("true"));
+        QCOMPARE(toggle()->property("text").toString(), QString("Hide done"));
+        QVERIFY(h.texts(panel).contains("3 of 4 done"));
+        h.shot("todo-panel-show-done");
+        QTest::qWait(500); // (the rows have opened: the toggle sits below them)
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, toggle()->mapToScene(QPointF(toggle()->width() / 2, toggle()->height() / 2)).toPoint());
+        QTRY_VERIFY(!shown("Read the plan") && !shown("Build the panel"));
+        QCOMPARE(h.backend.pref("todoPanel/showDone").toString(), QString("false"));
+
+        // an item taken back up opens again
+        h.backend.m_todos[2] = todo("3", "Build the panel", "in_progress");
+        emit h.backend.todosChanged();
+        QTRY_VERIFY(shown("Build the panel"));
+        QCOMPARE(toggle()->property("text").toString(), QString("2 done · Show"));
+
+        // another chat and back: what's finished starts folded, no linger replayed
+        h.backend.m_todos[2] = todo("3", "Build the panel", "completed");
+        h.backend.m_todos[3] = todo("4", "Write the tests", "completed");
+        emit h.backend.threadSelected();
+        emit h.backend.todosChanged();
+        // (the old chat's rows are still sliding out: look at the new ones, made folded)
+        auto foldedRow = [&](const QString &text) {
+            for (QQuickItem *l : itemsNamed(panel, "todoLabel"))
+                if (l->property("text").toString() == text && l->parentItem()->parentItem()->property("gone").toBool()
+                    && l->parentItem()->parentItem()->height() == 0 && !l->isVisible())
+                    return true;
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(foldedRow("Write the tests") && foldedRow("Build the panel"), 150); // (well inside the linger)
+        QCOMPARE(toggle()->property("text").toString(), QString("4 done · Show"));
+        QVERIFY(h.texts(panel).contains("All 4 done"));
+        h.shot("todo-panel-all-done");
         QVERIFY2(h.warnings.filter("TodoPanel").isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
