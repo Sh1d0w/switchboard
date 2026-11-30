@@ -6324,6 +6324,7 @@ Rectangle {
         PreviewSandbox preview;
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("preview", &preview);
+        auto unload = qScopeGuard([&] { h.view.setSource(QUrl()); }); // (before `md` goes: the rows use it)
         h.view.setSource(QUrl("qrc:/ChatPane.qml")); QVERIFY(h.view.status() == QQuickView::Ready);
         h.view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&h.view));
