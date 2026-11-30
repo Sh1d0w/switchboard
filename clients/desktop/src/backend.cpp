@@ -42,10 +42,22 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     // kernel reroute them in the clear
     m_meshTimer.setInterval(1000);
     connect(&m_meshTimer, &QTimer::timeout, this, [this] {
-        if (QString err; m_connected && MeshRoute::needsMesh(QUrl(dialBase())))
-            serverOk(&err);
+        QHostAddress ip;
+        if (!MeshRoute::needsMesh(QUrl(dialBase()), &ip))
+            return;
+        if (!m_connected && m_net.findChildren<QNetworkReply *>().isEmpty())
+            return; // (nothing open)
+        if (const QString why = MeshRoute::viaMesh(ip, true); !why.isEmpty()) { // (not cached)
+            m_baseChecked = false;
+            if (m_connected)
+                setConnected(false); // (which drops them)
+            else
+                dropServerConnections();
+            setError(tr("Not sending anything to %1 over plain http: %2. Is the mesh up on this computer?").arg(QUrl(m_base).host(), why));
+            m_reconnect.start();
+        }
     });
-    if (MeshRoute::needsMesh(QUrl(baseUrl)) || ServerAddress::check(QUrl(baseUrl)) == ServerAddress::Plain::Resolve)
+    if (plainMeshBase())
         m_meshTimer.start();
     pruneCache();
     m_reconnect.setSingleShot(true);
@@ -263,6 +275,18 @@ QNetworkRequest Backend::serverRequest(const QUrl &url) const {
     return req;
 }
 
+bool Backend::plainMeshBase() const {
+    return MeshRoute::needsMesh(QUrl(m_base)) || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Resolve;
+}
+
+void Backend::dropServerConnections() {
+    closeStream();
+    for (QNetworkReply *r : m_net.findChildren<QNetworkReply *>())
+        r->abort();
+    m_net.clearConnectionCache();
+    emit meshLost();
+}
+
 bool Backend::serverOk(QString *err) {
     if (!m_baseChecked) {
         *err = m_error.isEmpty() ? tr("Not connected yet.") : m_error;
@@ -275,12 +299,10 @@ bool Backend::serverOk(QString *err) {
         // the mesh went down (or a LAN took the route): nothing more goes there until a
         // reconnect has checked the address again, and nothing open goes on
         m_baseChecked = false;
-        closeStream();
-        for (QNetworkReply *r : m_net.findChildren<QNetworkReply *>())
-            r->abort();
-        m_net.clearConnectionCache();
-        emit meshLost();
-        setConnected(false);
+        if (m_connected)
+            setConnected(false); // (which drops them)
+        else
+            dropServerConnections();
         setError(why);
         m_reconnect.start();
         *err = why;
@@ -478,9 +500,12 @@ void Backend::setConnected(bool c) {
     if (c == m_connected)
         return;
     m_connected = c;
-    // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting
-    if (!c && (MeshRoute::needsMesh(QUrl(m_base)) || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Resolve))
+    // plain http to a name or a mesh address: checked again (resolved, routed) on reconnecting,
+    // and nothing left open meanwhile (the route may move to a LAN while disconnected)
+    if (!c && plainMeshBase()) {
         m_baseChecked = false;
+        dropServerConnections();
+    }
     emit connectedChanged();
     if (c)
         setError({});
