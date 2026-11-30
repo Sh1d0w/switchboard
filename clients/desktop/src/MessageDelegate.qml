@@ -987,7 +987,6 @@ Item {
         id: mediaC
         Column {
             spacing: 6
-            readonly property string url: backend.blobUrl(msg.meta.sha)
             readonly property string mime: msg.meta.mime || ""
             AttachmentGrid { // a picture: a thumbnail with its caption under it (click: full size)
                 visible: Ui.isImage(mime)
