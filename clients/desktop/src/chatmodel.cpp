@@ -205,6 +205,13 @@ static QString prKey(const QString &owner, const QString &repo, int number) {
 // what a pr_status event says about the request, copied onto its cards
 static const char *const kPrStatus[] = {"state", "draft", "checks", "conflict", "reviews", "changes_requested", "checked", "title", "url"};
 
+// a reasoning effort level as the transcript names it ("Effort set to high")
+static QString effortName(const QString &level) {
+    if (level == QLatin1String("xhigh"))
+        return ChatModel::tr("extra high");
+    return level; // minimal, low, medium, high, max
+}
+
 static QString oneLine(const QString &s, int n) {
     QString t = s.simplified();
     return t.size() > n ? t.left(n) + QStringLiteral("…") : t;
@@ -609,6 +616,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                 it.meta.insert(k, p.value(k));
         if (!text("skill").isEmpty()) // "/name …": the server added the skill's instructions
             it.meta.insert("skill", text("skill"));
+        if (!p.value("mentions").toList().isEmpty()) // [{model_id, text, label, provider_id, provider}]: its @model tokens
+            it.meta.insert("mentions", p.value("mentions"));
     } else if (type == "review_reply") { // the agent answered a review comment (ReviewCard)
         it.kind = "reviewreply";
         it.key = text("reply");
@@ -838,6 +847,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = text("warning");
         it.meta = {{"icon", "warning"}};
+    } else if (type == "effort") { // the user changed the chat's reasoning effort
+        it.kind = "system";
+        it.title = text("to").isEmpty() ? tr("Effort set to the default") : tr("Effort set to %1").arg(effortName(text("to")));
+        it.meta = {{"icon", "effort"}};
     } else if (type == "handoff") {
         it.kind = "system";
         it.title = text("reason") == "rate_limited"

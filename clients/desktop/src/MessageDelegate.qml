@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtMultimedia
+import Switchboard
 
 // One transcript row. Each kind has its own look; all share the column width so
 // the conversation reads as one calm column.
@@ -159,6 +160,7 @@ Item {
         Item {
             id: userRow
             readonly property string skill: msg.meta.skill || "" // sent as /name: the skill ran with it
+            readonly property var mentions: (msg.meta && msg.meta.mentions) || [] // its @model tokens: [{model_id, text, …}]
             // files sent with it: [{sha, name, mime, size}]
             readonly property var attachments: (msg.meta && msg.meta.attachments) || []
             implicitHeight: userCol.height + 6
@@ -201,8 +203,10 @@ Item {
                     SkillChip { id: skillChip; x: 14; y: 9; name: userRow.skill; visible: name !== "" }
                     TextEdit {
                         id: userText
+                        objectName: "userText"
                         x: 16; y: skillChip.visible ? skillChip.height + 15 : 10
                         width: parent.width - 32
+                        textFormat: TextEdit.PlainText // (what the user typed, never markup)
                         text: msg.text
                         color: Ui.strong
                         font.pixelSize: Ui.fontBody
@@ -210,6 +214,17 @@ Item {
                         readOnly: true
                         selectByMouse: true
                         selectionColor: Ui.selection
+                    }
+                    Mentions { // its @model tokens, coloured (a removed model's muted); idle for a message without any
+                        objectName: "userMentions"
+                        document: userRow.mentions.length > 0 ? userText.textDocument : null
+                        mentions: userRow.mentions
+                        known: userRow.mentions.length > 0 ? backend.models.map(m => m.id) : []
+                        checkKnown: backend.models.length > 0
+                        tint: Ui.accent
+                        fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.16)
+                        goneTint: Ui.muted
+                        goneFill: Qt.rgba(Ui.muted.r, Ui.muted.g, Ui.muted.b, 0.14)
                     }
                 }
                 Row { // it reached the busy agent with a tool result (live only: not stored)
@@ -762,7 +777,8 @@ Item {
                 Item { // the line's icon, or a small dot
                     implicitWidth: 13; implicitHeight: 13
                     readonly property string iconName: ({ spawn: "plus", done: "check", memory: "pencil", handoff: "arrow-left-right",
-                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug" })[msg.meta.icon] || ""
+                                                          answer: "corner-down-left", warning: "triangle-alert", delete: "trash-2", relay: "split", skill: "wand-sparkles", plug: "plug",
+                                                          effort: "gauge" })[msg.meta.icon] || ""
                     readonly property color tint: msg.meta.icon === "done" ? Ui.ok : msg.meta.icon === "warning" ? Ui.warn : Ui.accent
                     Icon { anchors.centerIn: parent; visible: parent.iconName !== ""; name: parent.iconName; size: 13; color: parent.tint }
                     Rectangle { anchors.centerIn: parent; visible: parent.iconName === ""; width: 4; height: 4; radius: 2; color: parent.tint }

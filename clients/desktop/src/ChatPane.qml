@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
+import Switchboard
 
 // The open chat: header, live todos, the transcript, and the composer.
 Rectangle {
@@ -16,7 +17,9 @@ Rectangle {
     property bool inspectorOpen: false
     property bool pullsOpen: false // the side panel shows the Pull requests tab
     property alias composer: input
-    readonly property bool skillListOpen: skillPicker.shown // Esc closes it, nothing else
+    readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
+    property alias mentions: tokens // the composer's @model tokens
+    readonly property bool mentionListOpen: mentionPicker.shown
     readonly property var t: backend.thread
     readonly property bool isHelper: (t.parent_id || "") !== ""
     // the project's main chat (the lean coordinator: no checkout, no branch); another top-level
@@ -24,6 +27,14 @@ Rectangle {
     readonly property bool isMain: (backend.thread, !isHelper && (t.id || "") !== "" && t.id === backend.mainChat(t.project_id || ""))
     readonly property bool isLean: !isHelper && t.kind === "orchestrator" // a coordinator (core leanChat): no checkout
     readonly property bool working: t.status === "running" || t.status === "starting"
+    // the reasoning effort its requests ask for: the chat's own, else the project's default when
+    // the chat's model has that level ("": the model's default)
+    readonly property string effort: {
+        if (t.effort) return t.effort
+        const d = backend.project.default_effort || ""
+        const efforts = ((backend.models, backend.modelInfo(t.model_id || "")).caps || {}).efforts || []
+        return d !== "" && efforts.indexOf(d) >= 0 ? d : ""
+    }
 
     // Permission carried by the message itself. When the text mentions pushing or a PR/MR,
     // the composer offers the permission as chips; it is only given when the user clicks
@@ -169,13 +180,20 @@ Rectangle {
                         anchors.centerIn: parent
                         spacing: 7
                         Rectangle { width: 6; height: 6; radius: 3; color: Ui.ok; anchors.verticalCenter: parent.verticalCenter }
-                        Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")); color: Ui.strong; font.pixelSize: Ui.fontSmall + 1 }
+                        Text {
+                            objectName: "modelChipText"
+                            textFormat: Text.PlainText
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: (backend.models, backend.providers, backend.modelLabel(pane.t.model_id || "")) + (pane.effort ? " · " + Ui.effortName(pane.effort).toLowerCase() : "")
+                            color: Ui.strong
+                            font.pixelSize: Ui.fontSmall + 1
+                        }
                         Icon { anchors.verticalCenter: parent.verticalCenter; name: "chevron-down"; size: 14; color: mHover.hovered ? Ui.strong : Ui.muted }
                     }
                     HoverHandler { id: mHover; cursorShape: Qt.PointingHandCursor }
                     TapHandler { onTapped: pane.pickModel() }
                     ToolTip.visible: mHover.hovered
-                    ToolTip.text: qsTr("Switch model (Ctrl+K)")
+                    ToolTip.text: qsTr("Switch model or reasoning effort (Ctrl+K)")
                     ToolTip.delay: 500
                 }
                 PrimaryButton {
@@ -578,8 +596,29 @@ Rectangle {
                         selectionColor: Ui.selection
                         leftPadding: 0
                         rightPadding: 0
+                        // the @model tokens in it: where they are, their look, and taking one out whole
+                        Mentions {
+                            id: tokens
+                            document: input.textDocument
+                            known: backend.models.map(m => m.id)
+                            checkKnown: backend.models.length > 0 // (not before they're loaded)
+                            tint: Ui.accent
+                            fill: Qt.rgba(Ui.accent.r, Ui.accent.g, Ui.accent.b, 0.18)
+                            goneTint: Ui.bad
+                            goneUnderline: Ui.bad // its model is gone: it won't send
+                        }
                         Keys.onPressed: (e) => {
                             if (skillPicker.handleKey(e)) return // "/" opens the project's skills
+                            if (mentionPicker.handleKey(e)) return // "@" opens the models
+                            if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Delete) && !input.readOnly) { // a token goes whole
+                                const r = tokens.deleteRange(input.cursorPosition, input.selectionStart, input.selectionEnd, e.key === Qt.Key_Backspace)
+                                if (r.start >= 0) {
+                                    input.remove(r.start, r.end)
+                                    input.cursorPosition = r.start
+                                    e.accepted = true
+                                    return
+                                }
+                            }
                             if (e.matches(StandardKey.Paste) && strip.paste()) { // an image or files: attach them
                                 e.accepted = true
                                 return
@@ -681,6 +720,17 @@ Rectangle {
         anchors.fill: parent
     }
 
+    // The models above the composer while an @mention is typed (MentionPicker.qml).
+    MentionPicker {
+        id: mentionPicker
+        input: input
+        card: card
+        tracker: tokens
+        coordinator: pane.isLean
+        locked: pane.sendQueued
+        anchors.fill: parent
+    }
+
     // The plan floats at the transcript's top right: beside the text when there's room,
     // a pill that opens over it when there isn't.
     TodoPanel {
@@ -696,9 +746,13 @@ Rectangle {
     Connections {
         target: backend
         function onThreadSelected() { pane.sendQueued = false } // a waiting send stays with its chat
-        // A failed send gives the text and files back instead of losing them.
-        function onMessageFailed(text, error, attachments) {
-            if (input.text.trim() === "") input.text = text
+        // A failed send gives the text, its mentions and files back instead of losing them.
+        function onMessageFailed(text, error, attachments, mentions) {
+            if (input.text.trim() === "") {
+                input.text = text
+                tokens.mentions = mentions || []
+                input.cursorPosition = input.length
+            }
             if (attachments && attachments.length > 0 && strip.count === 0) strip.restore(attachments)
         }
     }
@@ -721,8 +775,9 @@ Rectangle {
             return
         }
         sendQueued = false
-        backend.sendMessage(text, grantPush, grantPR, strip.refs())
+        backend.sendMessage(text, grantPush, grantPR, strip.refs(), tokens.payload(text))
         input.text = ""
+        tokens.clear()
         strip.clear()
         resetGrants()
         list.atEnd = true; list.latestPinned = true
