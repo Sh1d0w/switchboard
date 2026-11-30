@@ -2,7 +2,8 @@
 // events. There are no accounts or client tokens: the server listens on 127.0.0.1 and is
 // reached from other devices through the user's mesh (tailscale serve, or a listener on a
 // mesh interface), and everything that reaches it may use it. HostGuard refuses unknown host
-// names (DNS rebinding) and guard refuses changes sent by web pages. Pool machines are the exception: their /machine/ routes need the machine's token.
+// names (DNS rebinding) and guard refuses changes sent by web pages. Pool machines are the
+// exception: their /machine/ routes need the machine's token.
 package api
 
 import (
