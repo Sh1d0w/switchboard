@@ -199,9 +199,9 @@ A repository name may use letters, digits, `.`, `_` and `-`, up to 64 characters
 
 Runs once, as root, to build the project's Docker image on top of Switchboard's base image. Every chat reuses the image until the script, the names of its build secrets or the base image change. Saving a new script starts a rebuild in the background; running chats keep their container. Project settings → Image shows how the image stands (ready with its hash, building, failed, or not built yet) with the build log behind **Show log** (open by itself while a build runs or after one failed); **Rebuild** (or `sbctl project build <id> --force`) builds it again on request.
 
-For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script, which you paste here.
+For a project with repositories, Project settings → Image also offers **Ask the agent**. It starts a message with `/bootstrap` in the project's chat: the built-in `bootstrap` skill has an agent read the repositories and write a pinned, checked script and propose it: you approve it from a card that shows what changes, and then the image is built from it and the script is saved only if the build succeeds. You can also just ask an agent in any chat to set or fix the script. Agents can read the script, the image's state and the end of the last build log, see the build secrets' names but not their values, and the log they read has secrets masked as a safety net, not a guarantee.
 
-<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml, internal/core/skills/bootstrap.md -->
+<!-- source: internal/core/images.go:90-150, internal/api/api.go:928-934, clients/desktop/src/ProjectDialog.qml, internal/core/skills/bootstrap.md, internal/core/bootstrap_tools.go -->
 
 ### Start hook
 

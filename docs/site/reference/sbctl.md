@@ -710,6 +710,13 @@ These answer an approval with `POST /api/v1/inbox/{id}/answer`, sending the text
 Denying a push throws away the staged commit. A skill is saved only if you approve it. In
 `log` and `watch`, the request shows the skill's full text, so you can read it before you decide.
 
+An agent's bootstrap script proposal is approved the same way. In `log` and `watch`, the request
+shows what it does (set, change or remove the script), its reason, the names of the build
+secrets the script can read, and the diff against the current script, so you can read it before
+you decide. Approving builds the image from it first and saves the script only if the build
+succeeds; nothing is saved if the script or the build secrets' names changed after the agent
+read them.
+
 ```sh
 APPROVAL=$(sbctl inbox | awk '/approval/ {print $1; exit}')
 sbctl approve "$APPROVAL"
@@ -1218,7 +1225,7 @@ prefix. Events not listed here aren't printed.
 | `memory_write` | `✎ memory` with the path and reason |
 | `artifact`, `artifacts_deleted` | `▤ artifact ...`, `▤ deleted N artifact(s) ...` |
 | `media` | `▣ attached` with name, type and size; an agent's file in the main chat adds `by <agent id> (<role>)` |
-| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. Invisible and control characters are removed first, so what you read is what's there. For a connected tool's call: `? wants to call SERVER TOOL with ARGS — sbctl approve ID [--always] (or deny)`, the arguments as one line of JSON, at most 300 characters. |
+| `approval` | `? wants to push REPO — sbctl approve ID (or deny)` (or `open a PR for`, or `run:` a command). For a skill: `? wants to save the skill /NAME (description) — read it, then sbctl approve ID (or deny)`, then the skill's text, each line after `│`. For a bootstrap script: `? wants to set|change|remove the bootstrap script (REASON) — read it, then sbctl approve ID (or deny)`, the names of the build secrets it can read, then the diff, each line after `│`. `approval_resolved` for it shows how the build went: `… building the image`, then `saved`, or why it wasn't saved. Invisible and control characters are removed first, so what you read is what's there. For a connected tool's call: `? wants to call SERVER TOOL with ARGS — sbctl approve ID [--always] (or deny)`, the arguments as one line of JSON, at most 300 characters. |
 | `approval_resolved` | `✓ approved` or `✗ declined`; a connected tool's call adds how it ended (`· done`, `· failed`, `· stale`) |
 | `mcp_call` | `⌁ SERVER · TOOL · N ms`, plus the outcome when it isn't `ok`, and "ran without asking: this automation may" when an automation's switch let it run |
 | `pushed`, `pull_request` | `⇡ pushed BRANCH to REPO URL`, `⇡ pull request #N: URL` (or `merge request` on GitLab) |

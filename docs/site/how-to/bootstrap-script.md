@@ -139,7 +139,7 @@ activation in the hook), see the Unity recipe in `docs/recipes/unity.md`.
 
 > The `bootstrap` skill ships with Switchboard. See [Skills](../concepts/skills.md).
 
-<!-- source: internal/core/skills/bootstrap.md; clients/desktop/src/ProjectDialog.qml; docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills/bootstrap.md; internal/core/bootstrap_tools.go; clients/desktop/src/ProjectDialog.qml, clients/desktop/src/BootstrapApproval.qml; docs/STATUS.md "Skills" -->
 
 Send `/bootstrap` in the project's chat, optionally with notes (`/bootstrap only the api repo`
 or `/bootstrap tests need Postgres 16`), or press **Ask the agent** next to the bootstrap
@@ -151,10 +151,34 @@ script in project settings.
 - It writes a **pinned, checksum-verified, idempotent** script for the base image.
 - It checks what it can without root: the script's syntax, each download and its checksum
   in a scratch folder, each tool's version, and Debian package names.
-- It delivers **one bash block** plus an artifact, with a list of what it installs, what it
-  verified and what it couldn't.
+- It **proposes the whole script** with `switchboard_project_bootstrap_save`, and tells you
+  what it installs, what it verified and what it couldn't.
 
-You review it, paste it into **Bootstrap script** and press **Rebuild**. The agent never
-applies it itself.
+You don't paste anything. An **approval card** appears in the chat (and under **Needs you**,
+and in `sbctl watch`). It shows the script as a diff against the current one (or the whole
+script), the agent's notes about what you must add yourself (build secrets, environment
+variables), and a warning: the script runs as root when the image is built and can read the
+build secrets (not shown for a removal). A long diff (more than 12 lines) must be opened with **Read all** before **Save and rebuild** turns on.
+
+- **Save and rebuild** builds the image from the proposed script first, in the background, and
+  saves the script only if the build succeeds. The card follows along ("building the image",
+  then "Saved"). If the image **doesn't build**, the script is never saved: the project keeps
+  its previous script and image, and the agent gets the end of the build log (masked as a
+  safety net) as a message, fixes the script and proposes again, so you only approve the next
+  card. If the server stops mid-build, nothing is saved.
+- **Decline** saves nothing, and the agent asks what to change.
+- Nothing is saved if the script in Project settings, or the set of build secrets' names, changed after the agent read it: the card
+  says so, and the agent reads it again and proposes again.
+- A newer proposal from the same chat replaces its waiting one.
+
+### Ask for a fix or a change
+
+You don't need `/bootstrap` to change an existing script. In any chat of the project, ask:
+"the image build failed, fix the bootstrap script" or "add Postgres 16 client tools to the
+bootstrap script". The agent reads the script, its build state and the end of the last build
+log with `switchboard_project_bootstrap`, then proposes the change the same way. It sees the
+build secrets' names, not their values, and the build log it reads has the project's secrets
+masked as a safety net (not a guarantee: a value transformed some other way isn't caught). Chats an [automation](../concepts/automations.md) started, and the agents they start,
+can read the script but can't propose a change.
 
 ![The skill picker offering /bootstrap](../assets/skills-picker.png)

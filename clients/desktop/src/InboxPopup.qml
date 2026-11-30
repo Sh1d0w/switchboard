@@ -46,9 +46,11 @@ Sheet {
                 // an automation: an agent's proposal to approve, or one that couldn't start
                 readonly property bool auto: !!req && (req.action === "automation_save" || req.action === "automation_failed" || req.action === "automations_paused")
                 readonly property bool notice: auto && req.action !== "automation_save"
+                // a bootstrap script: read (as a diff) and answered in its chat
+                readonly property bool boot: !!req && req.action === "bootstrap_save"
                 Text {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto && !col.mcp // a question's text is in its card
+                    visible: modelData.kind === "approval" && !(req && req.action === "skill_save") && !col.auto && !col.mcp && !col.boot // a question's text is in its card
                     wrapMode: Text.Wrap
                     color: Ui.strong
                     font.pixelSize: Ui.fontBody
@@ -170,10 +172,35 @@ Sheet {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save") && !col.auto && !col.mcp
+                    visible: modelData.kind === "approval" && !(col.req && col.req.action === "skill_save") && !col.auto && !col.mcp && !col.boot
                     spacing: 8
                     PrimaryButton { text: qsTr("Approve"); onClicked: backend.answer(modelData.id, "approve") }
                     PrimaryButton { text: qsTr("Deny"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
+                }
+                Text {
+                    visible: col.boot
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText // the agent's words
+                    wrapMode: Text.Wrap
+                    color: Ui.strong; font.pixelSize: Ui.fontBody
+                    text: col.boot ? qsTr("Approve a new bootstrap script for %1").arg(col.req.project || "") : ""
+                }
+                Text {
+                    visible: col.boot && !!col.req.reason
+                    Layout.fillWidth: true
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
+                    text: col.boot ? qsTr("Why: %1").arg(col.req.reason || "") : ""
+                }
+                RowLayout {
+                    visible: col.boot
+                    spacing: 8
+                    PrimaryButton { // the diff is read in the chat's card before approving
+                        text: qsTr("Open in chat")
+                        onClicked: { backend.selectProject(modelData.project_id); backend.selectThread(modelData.thread_id); dlg.close() }
+                    }
+                    PrimaryButton { text: qsTr("Decline"); quiet: true; onClicked: backend.answer(modelData.id, "deny") }
                 }
                 AskCard {
                     Layout.fillWidth: true
