@@ -117,7 +117,8 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 	}
 	return fmt.Errorf("Your change touches the user interface (%s%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
 		"when there's no display: QT_QPA_PLATFORM=offscreen, xvfb-run), take a screenshot of the changed screen, look at it, "+
-		"attach it (switchboard_attach) and put it in your pull request (upload_image, then update_pull_request). Then report again. "+
+		"and attach it (switchboard_attach): that's enough; put it in your pull request too when upload_image works for the "+
+		"repository (then update_pull_request). Then report again. "+
 		"If you really can't, call report again with not_shown saying exactly why (the error output, the missing tool): your "+
 		"coordinator gets that with your report", strings.Join(ui, ", "), more)
 }
