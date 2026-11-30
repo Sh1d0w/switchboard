@@ -390,7 +390,7 @@ type Caps struct {
 	// minimal low medium high xhigh max); none: no choice. DefaultEffort: the vendor's
 	// default, "" when it doesn't say. A listing that knows sets Efforts non-nil, even empty.
 	Efforts       []string `json:"efforts,omitempty"`
-	DefaultEffort string   `json:"default_effort,omitempty"`
+	DefaultEffort string   `json:"default_effort"`
 }
 
 // HasEffort: the model takes that effort level.

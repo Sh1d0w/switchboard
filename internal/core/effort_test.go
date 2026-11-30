@@ -228,3 +228,45 @@ func TestGatewayEffortAndTier(t *testing.T) {
 		t.Errorf("events: %+v", evs)
 	}
 }
+
+// Anthropic: the chat's effort reaches /messages as output_config.effort (other keys kept);
+// count_tokens goes through byte for byte.
+func TestGatewayAnthropicEffort(t *testing.T) {
+	e := newTestEngine(t)
+	var bodies = map[string]string{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies[r.URL.Path] = string(b)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(srv.Close)
+	pv, _ := e.st.CreateProvider("Work", KindAnthropic, srv.URL+"/v1", "sk-real")
+	_ = e.st.SyncModels(pv.ID, []string{"claude-opus-5-5"}, map[string]store.Caps{"claude-opus-5-5": {Efforts: []string{"low", "medium", "high", "xhigh", "max"}}})
+	p := &store.Project{Name: "p", DefaultModel: pv.ID + "/claude-opus-5-5", DefaultEffort: "low"}
+	_ = e.st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: p.DefaultModel}
+	_ = e.st.CreateThread(th)
+	gw := newGateway(e, th.ID)
+	send := func(path, body string) {
+		rec := httptest.NewRecorder()
+		gw.ServeHTTP(rec, httptest.NewRequest("POST", path, strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	body := `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"format":{"type":"json_schema"}},"messages":[]}`
+	send("/v1/messages", body) // the project's default
+	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5","thinking":{"type":"adaptive"},"output_config":{"effort":"low","format":{"type":"json_schema"}},"messages":[]}` {
+		t.Errorf("messages: %s", got)
+	}
+	_ = e.SetEffort(th.ID, "max") // the chat's own wins
+	send("/v1/messages", `{"model":"claude-opus-5-5","messages":[]}`)
+	if got := bodies["/v1/messages"]; got != `{"model":"claude-opus-5-5","messages":[],"output_config":{"effort":"max"}}` {
+		t.Errorf("messages: %s", got)
+	}
+	send("/v1/messages/count_tokens", body)
+	if got := bodies["/v1/messages/count_tokens"]; got != body {
+		t.Errorf("count_tokens changed: %s", got)
+	}
+}
