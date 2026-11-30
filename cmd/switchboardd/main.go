@@ -21,6 +21,7 @@ import (
 
 	"switchboard/internal/api"
 	"switchboard/internal/core"
+	"switchboard/internal/listen"
 	"switchboard/internal/machine"
 	"switchboard/internal/store"
 )
@@ -37,6 +38,13 @@ func main() {
 		}
 		if err := run(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "switchboardd "+os.Args[1]+":", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "check-network" { // the setup script asks before installing
+		if err := checkNetwork(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
@@ -64,6 +72,16 @@ func main() {
 	nw, err := nf.network()
 	if err != nil {
 		log.Fatal(err)
+	}
+	var srv *http.Server
+	var mesh *listen.Mesh
+	if len(nf.specs) > 0 { // mesh listeners: refused now if unsafe, before anything starts
+		if err := listen.Precheck(nf.specs, nf.allow); err != nil {
+			log.Fatal(err)
+		}
+		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) { _ = srv.Serve(l) })
+		nw.Mesh = mesh
+		core.DenyNets(mesh.Denied) // agents may not reach the mesh
 	}
 	unlock, err := core.LockDataDir(*data) // (before a restore is put in place)
 	if err != nil {
@@ -140,10 +158,16 @@ func main() {
 	// what's installed now in its place.
 	var restarting atomic.Bool
 	restart := func() { restarting.Store(true); stop() }
-	srv := &http.Server{Handler: nw.HostGuard(api.NewWithNetwork(eng, nw, restart)), ReadHeaderTimeout: 10 * time.Second}
+	srv = &http.Server{Handler: nw.HostGuard(api.NewWithNetwork(eng, nw, restart)), ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if mesh != nil {
+		if err := mesh.Start(); err != nil {
+			log.Fatal(err)
+		}
+		go mesh.Run(ctx) // checks the interfaces again every 30 seconds
 	}
 	stopped := make(chan struct{})
 	go func() {
@@ -207,7 +231,7 @@ func runMachine() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	a := &machine.Agent{Server: os.Getenv("SB_SERVER"), Token: os.Getenv("SB_TOKEN"), DataDir: *data, RunDir: *run}
+	a := &machine.Agent{Server: os.Getenv("SB_SERVER"), Token: os.Getenv("SB_TOKEN"), DataDir: *data, RunDir: *run, PlainOK: os.Getenv("SB_PLAIN_OK") == "1"}
 	if err := a.Run(ctx); errors.Is(err, machine.ErrRemoved) {
 		log.Print(err)
 		os.Exit(3) // the service doesn't restart on 3

@@ -38,6 +38,7 @@ type Agent struct {
 	Token   string
 	DataDir string // repositories, chat workspaces
 	RunDir  string // sockets, secrets (tmpfs, short path)
+	PlainOK bool   // SB_PLAIN_OK=1: http to a private (mesh) IP address is fine
 
 	client    *http.Client
 	images    *core.ImageBuilder
@@ -70,9 +71,14 @@ var (
 func validID(s string) bool { return idRe.MatchString(s) }
 
 // SecureServer refuses a control plane reached in the clear: the token, chats' secrets and
-// the self-update binary travel this way. https, or http to this computer or a Tailscale
-// address (WireGuard encrypts those).
-func SecureServer(raw string) error {
+// the self-update binary travel this way. https, or http to this computer or a Tailscale or
+// Headscale address (WireGuard encrypts those).
+func SecureServer(raw string) error { return secureServer(raw, false) }
+
+// secureServer: with plainOK (SB_PLAIN_OK=1, which the server's install command adds only
+// when its address is a mesh listener's), also http to a private or unique-local IP address:
+// the mesh encrypts it. Never to a name, which could resolve anywhere.
+func secureServer(raw string, plainOK bool) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("SB_SERVER %q isn't a URL", raw)
@@ -80,11 +86,16 @@ func SecureServer(raw string) error {
 	if u.Scheme == "https" {
 		return nil
 	}
-	if a, err := netip.ParseAddr(u.Hostname()); u.Scheme == "http" && err == nil &&
-		(a.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(a) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a)) {
-		return nil
+	if a, err := netip.ParseAddr(u.Hostname()); u.Scheme == "http" && err == nil && a.Zone() == "" {
+		a = a.Unmap()
+		if a.IsLoopback() || netip.MustParsePrefix("100.64.0.0/10").Contains(a) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a) {
+			return nil
+		}
+		if plainOK && (a.IsPrivate() && !a.IsLinkLocalUnicast()) {
+			return nil
+		}
 	}
-	return fmt.Errorf("SB_SERVER must be https (e.g. https://box.tailnet.ts.net, via tailscale serve): %s would send the machine's token and chats' secrets in the clear", raw)
+	return fmt.Errorf("SB_SERVER must be https (e.g. https://box.tailnet.ts.net, via tailscale serve), or http to a mesh address: %s would send the machine's token and chats' secrets in the clear", raw)
 }
 
 func validName(s string) bool {
@@ -97,7 +108,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.Server == "" || !strings.HasPrefix(a.Token, "sbm_") {
 		return fmt.Errorf("set SB_SERVER and SB_TOKEN (a machine token from Settings > Machines)")
 	}
-	if err := SecureServer(a.Server); err != nil {
+	if err := secureServer(a.Server, a.PlainOK); err != nil {
 		return err
 	}
 	a.client = &http.Client{Transport: &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second}}
