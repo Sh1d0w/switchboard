@@ -2,10 +2,17 @@ QT += core gui network qml quick quickcontrols2 multimedia webenginequick svg
 
 CONFIG += c++17 release
 # this build's version (the server it carries is the same one), in version.h: rewritten only
-# when it changes, so what includes it is rebuilt then
-SB_VERSION = $$system($$PWD/../../scripts/version.sh)
-VERSION_LINE = "$${LITERAL_HASH}define SB_VERSION \"$$SB_VERSION\""
-!equals(VERSION_LINE, $$cat($$OUT_PWD/version.h, lines)): write_file($$OUT_PWD/version.h, VERSION_LINE)
+# when it changes, so what includes it is rebuilt then. Written now (qmake stops here when
+# scripts/version.sh fails, with its hint) and again by every make, before anything compiles:
+# version.h is a target of its own that always runs, so a build that doesn't rerun qmake (an
+# IDE's) still picks up a new commit.
+!system($$shell_quote($$PWD/bin/version-h) $$shell_quote($$OUT_PWD/version.h)): \
+    error("scripts/version.sh failed: no version for this build (see its message above)")
+version_h.target = version.h
+version_h.commands = $$shell_quote($$PWD/bin/version-h) $$shell_quote($$OUT_PWD/version.h)
+version_h.depends = FORCE
+QMAKE_EXTRA_TARGETS += version_h
+PRE_TARGETDEPS += version.h
 INCLUDEPATH += $$OUT_PWD
 TARGET = switchboard
 TEMPLATE = app

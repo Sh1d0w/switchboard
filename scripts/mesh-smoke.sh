@@ -12,6 +12,8 @@ if [ "${1:-}" != --inside ]; then
   ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
   S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
   mkdir -p "$S/fakebin"
+  # an unstamped "dev" build on purpose: it lives in this temporary directory only, and "dev"
+  # matches any build (core.SameBuild), so the test machines it starts are let in
   (cd "$ROOT" && go build -o "$S/switchboardd" ./cmd/switchboardd && go test -c -o "$S/fakebin/docker" ./internal/core) || exit 1
   QUICK=$([ -n "${FULL:-}" ] || echo 1) unshare -rnm --propagation private bash "$0" --inside "$S" "$S/switchboardd" "$ROOT" | tee "$S/out"
   fails=0
