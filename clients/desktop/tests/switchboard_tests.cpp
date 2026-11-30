@@ -1030,6 +1030,76 @@ private slots:
         QVERIFY(md.chatLinked(text).contains(">Fix chat follow<"));
     }
 
+    // The keyboard help (F1, Ctrl+/) fits the window: descriptions wrap inside the card, the card
+    // is no taller than the window, its list scrolls under a fixed title, and a click inside the
+    // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
+    void helpOverlayFitsWindow() {
+        const QList<QSize> sizes{QSize(1200, 900), QSize(720, 640), QSize(600, 420)};
+        const QByteArray qml = "import QtQuick\nRectangle { color: Ui.bg\n"
+                               "  HelpOverlay { objectName: \"help\"; Component.onCompleted: toggle() } }";
+        // the pictures first, so they exist even when a check below fails
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS"))
+            for (const QSize sz : sizes) {
+                QmlHarness h(sz.width(), sz.height());
+                QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
+                QTRY_COMPARE(qobject_cast<QQuickItem *>(h.find("help"))->opacity(), 1.0);
+                h.shot(QString("help-%1x%2").arg(sz.width()).arg(sz.height()));
+            }
+        for (const QSize sz : sizes) {
+            const QString tag = QString("%1x%2").arg(sz.width()).arg(sz.height());
+            QmlHarness h(sz.width(), sz.height());
+            QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
+            auto *help = qobject_cast<QQuickItem *>(h.find("help"));
+            QVERIFY(help);
+            QTRY_COMPARE(help->opacity(), 1.0);
+            auto *card = qobject_cast<QQuickItem *>(h.find("helpCard"));
+            auto *list = qobject_cast<QQuickItem *>(h.find("helpList"));
+            QVERIFY2(card && list, qPrintable(tag));
+
+            // the card lies inside the window
+            const QRectF c = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+            QVERIFY2(c.left() >= 0 && c.top() >= 0 && c.right() <= sz.width() && c.bottom() <= sz.height(),
+                     qPrintable(tag + QString(": card %1,%2 %3x%4").arg(c.x()).arg(c.y()).arg(c.width()).arg(c.height())));
+            QVERIFY2(card->width() <= 560, qPrintable(tag));
+
+            // every description wraps within its own width and stays inside the card's padding
+            const auto descs = itemsNamed(card, "helpDesc");
+            QCOMPARE(descs.size(), 27); // (every row of the model)
+            for (QQuickItem *d : descs) {
+                const QString t = d->property("text").toString();
+                QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
+                         qPrintable(tag + ": not wrapped: " + t));
+                const QRectF r = d->mapRectToItem(card, QRectF(0, 0, d->width(), d->height()));
+                QVERIFY2(r.left() >= 24 - 0.5 && r.right() <= card->width() - 24 + 0.5,
+                         qPrintable(tag + QString(": outside the card (%1..%2 of %3): ").arg(r.left()).arg(r.right()).arg(card->width()) + t));
+            }
+
+            // the list scrolls when the window is short; the wheel moves it
+            const qreal contentH = list->property("contentHeight").toReal();
+            if (sz.height() <= 640) {
+                QVERIFY2(contentH > list->height(), qPrintable(tag + ": expected the list to scroll"));
+                const QPointF mid = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+                QWheelEvent wheel(mid, h.view.mapToGlobal(mid), QPoint(), QPoint(0, -240), Qt::NoButton,
+                                  Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(&h.view, &wheel);
+                QTRY_VERIFY2(list->property("contentY").toReal() > 0, qPrintable(tag + ": the wheel didn't scroll"));
+                h.shot("help-" + tag + "-scrolled");
+            } else {
+                QVERIFY2(contentH <= list->height() + 0.5, qPrintable(tag + ": expected everything to show"));
+            }
+
+            // a click inside the card (on the list, and on the title) leaves it open
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, 10)).toPoint());
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, card->mapToScene(QPointF(card->width() / 2, 20)).toPoint());
+            QTest::qWait(400);
+            QVERIFY2(help->opacity() == 1.0, qPrintable(tag + ": a click inside the card closed the help"));
+            // one outside closes it
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(5, 5));
+            QTRY_COMPARE(help->opacity(), 0.0);
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
+    }
+
     // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
     // title arrives), the collapsed pill its title as text; clicking the link opens the chat.
     void todoPanelLinksChatTitles() {
