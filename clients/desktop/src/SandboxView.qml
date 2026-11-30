@@ -5,14 +5,20 @@ import QtWebEngine
 // network, no local files, no storage, no popups, no permissions. A page can't open
 // anything by itself: a link it navigates to is only offered (linkRequested), and the
 // user decides in the app's own UI.
+//
+// An HTML page that asks for the app's theme (<meta name="switchboard-theme" content="app">)
+// gets its colours as CSS variables (PreviewSandbox::themed) and the theme's background; a
+// theme change is pushed into the open page, one way, without reloading it, so a running
+// page (a game) keeps its state. Other pages keep their own look, on white.
 WebEngineView {
     id: view
     property string kind: "html"   // html | mermaid
     property string source: ""
+    readonly property bool themedPage: kind === "html" && preview.optsIn(source)
     signal linkRequested(string url)
 
     profile: preview.profile
-    backgroundColor: kind === "mermaid" ? Ui.bg : "white"
+    backgroundColor: kind === "mermaid" || themedPage ? Ui.bg : "white"
     settings.localContentCanAccessRemoteUrls: false
     settings.localContentCanAccessFileUrls: false
     settings.localStorageEnabled: false
@@ -31,7 +37,7 @@ WebEngineView {
 
     function page() {
         if (kind !== "mermaid")
-            return source
+            return themedPage ? preview.themed(source, theme) : source
         const c = (x) => x.toString()
         return "<!doctype html><meta charset=utf-8><style>html,body{margin:0;background:" + c(Ui.bg) + ";color:" + c(Ui.text) + ";font-family:sans-serif}"
             + "#d{padding:20px}#d pre{margin:0;text-align:center}#d svg{height:auto}"
@@ -47,11 +53,35 @@ WebEngineView {
     }
 
     property url pageUrl
-    function reload() { pageUrl = preview.page(page(), kind); url = pageUrl }
+    property string pushedTheme: "" // the theme the page has (baked in, or pushed last)
+    function reload() {
+        pushedTheme = themedPage ? preview.themeScript(theme) : ""
+        pageUrl = preview.page(page(), kind)
+        url = pageUrl
+    }
     // source and kind are set together on creation: render once
     onSourceChanged: Qt.callLater(reload)
     onKindChanged: Qt.callLater(reload)
-    Connections { target: theme; function onChanged() { if (view.kind === "mermaid") Qt.callLater(view.reload) } }
+    function pushTheme() {
+        if (!themedPage)
+            return
+        const js = preview.themeScript(theme)
+        if (js !== pushedTheme) {
+            pushedTheme = js
+            runJavaScript(js)
+        }
+    }
+    Connections {
+        target: theme
+        function onChanged() {
+            if (view.kind === "mermaid")
+                Qt.callLater(view.reload)
+            else
+                Qt.callLater(view.pushTheme)
+        }
+    }
+    // (a theme change while the page was loading reaches it once it has loaded)
+    onLoadingChanged: (info) => { if (info.status === WebEngineLoadingInfo.LoadSucceededStatus) pushTheme() }
 
     onNavigationRequested: (request) => {
         if (request.url.toString() === view.pageUrl.toString() && request.navigationType !== WebEngineNavigationRequest.LinkClickedNavigation)

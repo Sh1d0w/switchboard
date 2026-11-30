@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -39,8 +39,10 @@ or suppress findings. Then run `make test` and report what you changed.
 
 ## System skills and project skills
 
-- **System skills** ship inside Switchboard and are read-only. There's one so far:
-  [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap).
+- **System skills** ship inside Switchboard and are read-only:
+  [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap), and
+  `html-artifact` (how to write an interactive HTML artifact that works in the apps' sandbox
+  and follows the app's theme; see [Artifacts](artifacts.md#themed-html-pages)).
 - **Project skills** are yours: files on the control plane,
   `projects/<id>/skills/<name>.md`, in their own git repository (history and authors), at
   most 100 per project. A project skill with a system skill's name replaces it; deleting it
