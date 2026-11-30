@@ -1221,7 +1221,10 @@ func (s *Store) RecentEvents(threadID string, types []string, n int) ([]Event, e
 			return nil, err
 		}
 		e.Payload = json.RawMessage(p)
-		out = append([]Event{e}, out...)
+		out = append(out, e)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 { // (oldest first)
+		out[i], out[j] = out[j], out[i]
 	}
 	return out, rows.Err()
 }
