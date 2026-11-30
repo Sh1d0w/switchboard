@@ -198,6 +198,24 @@ SMOKE_MACHINE=1 scripts/smoke.sh http://gpu-box:8000/v1
 
 <!-- source: scripts/smoke.sh:1-20, scripts/smoke.sh:55-70 -->
 
+### scripts/mesh-smoke.sh
+
+Checks mesh interface listeners (`-listen-iface`) for real, without root and without touching
+this computer's network: it builds `switchboardd` (and a fake `docker`), then runs in a private
+user, network and mount namespace (`unshare -rnm`) with a WireGuard mesh to a peer namespace, a
+Docker-like bridge with a container namespace, a LAN neighbour and unsafe interfaces. It checks
+that unsafe starts are refused, who can connect (IPv4 and IPv6), the `Host` and `Origin` checks
+and the install command, and fails if any of it doesn't hold. `FULL=1` also turns the interface
+unsafe, safe again and re-creates it (about 95 s more). Needs `ip`, `wg`, `unshare`,
+`nsenter`, `curl`, `ss` and the WireGuard kernel module.
+
+```bash
+scripts/mesh-smoke.sh
+FULL=1 scripts/mesh-smoke.sh
+```
+
+<!-- source: scripts/mesh-smoke.sh -->
+
 ## Systemd services
 
 Switchboard runs as **user** services (`systemctl --user`), never as root. There are three ways one gets installed.
