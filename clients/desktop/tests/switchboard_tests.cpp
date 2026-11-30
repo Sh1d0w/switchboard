@@ -5270,6 +5270,32 @@ Rectangle {
         QCOMPARE(mentions()[0].toMap().value("model_id").toString(), QString("pv_o/openai/gpt-6"));
         QCOMPARE(mentions()[0].toMap().value("start").toInt(), 5);
 
+        // the whole text set at once (a skill put in front, as Main.qml's compose does): it moves
+        input->setProperty("text", "/review " + text());
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 13);
+
+        // each chat keeps its own draft, tokens included
+        h.backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"project_id", "p"}, {"kind", "chat"}, {"status", "idle"}, {"title", "Other"},
+                                                    {"model_id", "pv_w/claude-haiku-5"}});
+        auto openChat = [&](const char *id) { h.backend.m_threadId = id; emit h.backend.threadSelected(); emit h.backend.threadChanged(); QTest::qWait(5); };
+        openChat("t2");
+        QCOMPARE(text(), QString());
+        QVERIFY(mentions().isEmpty());
+        h.type("other @haiku");
+        QTRY_COMPARE(rows(), 1);
+        h.key(Qt::Key_Return);
+        openChat("t1");
+        QCOMPARE(text(), QString("/review then @GPT-6 too"));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("model_id").toString(), QString("pv_o/openai/gpt-6"));
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 13);
+        openChat("t2");
+        QCOMPARE(text(), QString("other @Claude Haiku 5 "));
+        QCOMPARE(mentions().size(), 1);
+        QCOMPARE(mentions()[0].toMap().value("start").toInt(), 6);
+        openChat("t1");
+
         // the model went away meanwhile: the token stays, drawn as gone
         QVariantList left;
         for (const auto &m : h.backend.m_models)
@@ -5304,6 +5330,16 @@ Rectangle {
         h.key(Qt::Key_Return);
         h.type("to check the diff");
         h.shot("mention-token-composer-light");
+        // a short window: the list fits in the room above the composer
+        h.view.resize(1000, 430);
+        input->setProperty("text", "");
+        h.type("@");
+        QTRY_VERIFY(pane->property("mentionListOpen").toBool());
+        QTest::qWait(300);
+        QQuickItem *panel = qobject_cast<QQuickItem *>(h.find("mentionPanel"));
+        QVERIFY(panel);
+        QVERIFY2(panel->mapToScene(QPointF(0, 0)).y() >= 0, "the picker runs off the top");
+        h.shot("mention-picker-short");
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 

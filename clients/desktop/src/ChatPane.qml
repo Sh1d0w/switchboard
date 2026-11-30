@@ -57,7 +57,26 @@ Rectangle {
         })
     }
     Connections { target: backend; function onThreadSelected() { pane.doneBlock = null; pane.doneErr = "" } }
-    Connections { target: backend; function onThreadSelected() { pane.resetGrants() } }
+    Connections { target: backend; function onThreadSelected() { pane.resetGrants(); pane.swapDraft() } }
+
+    // Each chat keeps the message being written in it, with its @model tokens (as its files
+    // are kept by AttachmentStrip): leaving a chat keeps its draft, coming back brings it back.
+    property var drafts: ({}) // chat id -> {text, mentions}
+    property string draftChat: ""
+    function swapDraft() {
+        if (backend.threadId === draftChat) return
+        if (draftChat !== "") {
+            // (a copy: what the property gives reads the tokens as they are when used)
+            if (input.text.trim() !== "") drafts[draftChat] = { text: input.text, mentions: tokens.mentions.map(m => ({ model_id: m.model_id, text: m.text, start: m.start })) }
+            else delete drafts[draftChat]
+        }
+        draftChat = backend.threadId
+        const d = drafts[draftChat]
+        tokens.clear() // (the last chat's tokens don't come along)
+        input.text = d ? d.text : ""
+        if (d) tokens.mentions = d.mentions
+        input.cursorPosition = input.length
+    }
 
     ColumnLayout {
         anchors.fill: parent
