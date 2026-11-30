@@ -89,12 +89,15 @@ QString Theme::readAccent(const QString &path) {
     return "#FFD60A";
 }
 
-// Black or white, whichever reads on the accent (WCAG relative luminance).
+// Black or white, whichever reads on the accent (WCAG relative luminance). The plain
+// contrast tie is at 0.179, but black on a mid-tone blue (a Tokyo Night or Tailwind
+// blue) is technically legible yet looks dull and hard to read at small sizes, so white is
+// kept until the accent is clearly light: yellows, greens and pastels still get black.
 QString Theme::accentForeground() const {
     const QColor c(m_accent);
     auto linear = [](double v) { return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4); };
     const double luminance = .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
-    return luminance > .179 ? "black" : "white";
+    return luminance > .3 ? "black" : "white";
 }
 
 void Theme::reload() {
