@@ -807,6 +807,16 @@ Kinds: `markdown`, `plan` (rendered as markdown), `code` (monospace source), `ht
 
 <!-- source: clients/desktop/src/ModelPicker.qml:1-100; clients/desktop/src/ChatPane.qml:111-131; clients/desktop/src/backend.cpp:1139-1154, 1326-1342 -->
 
+### Reasoning effort, service tier and provider names
+
+- **Effort in the model picker.** For the selected or highlighted model with `caps.efforts` (low to high; absent: no row), an effort row shows **Default** plus each level. Picking one sends `PATCH /threads/{id}` `{effort}` (`""` for Default); picking a model and a level together sends both in one request (the server checks the level against the new model). The note says: "Changing it re-reads the conversation once." The model chip shows "Opus 5.5 · high" while `thread.effort` is set. The server keeps the effort across a model switch when the new model takes it, and clears it otherwise (a `thread` event says so).
+- **The `effort` event** adds a one-line notice: "Effort set to high", or "Effort back to default" when `to` is empty.
+- **Project settings:** a **Default effort** select near the default model: Default (`""`) and the six levels (`PATCH /projects/{id}` `{default_effort}`); it applies to chats without their own effort whose model takes that level.
+- **Settings → Models, an OpenRouter provider's card:** **Service tier**: OpenRouter default (`""`), Standard (`default`), Flex ("cheaper, may be slower or refused when busy", `flex`), Priority ("faster, costs more", `priority`), sent as `PATCH /providers/{id}` `{service_tier}`. Agents can't choose it.
+- **Every provider card: Rename** in place (`PATCH /providers/{id}` `{name}`): 1 to 60 characters, unique whatever the case; a `409` keeps the field open with the server's error. Other clients hear the transient `provider` event and reload names (model picker groups, mention rows, tokens' account part).
+
+<!-- source: internal/api/api.go (PATCH /providers/{id}, PATCH /threads/{id}); internal/core/effort.go; internal/core/providers.go -->
+
 ### Context gauge
 
 Shown in the chat header when the open chat's stats have a `limit`. Stats come from `GET /threads/{id}` (`stats`) and live `chat_stats` events for the open chat.
@@ -917,6 +927,30 @@ A project has **skills**: named instructions an agent loads when a task matches 
 **The Skills tab** (side panel, Ctrl+Shift+K) lists the project's skills and the built-ins. A skill opens to read its instructions, with **Use in the chat**, **Delete** for a project skill (asks "Delete?", or "Delete? The built-in returns" when it replaces one), and **Copy to project** for a built-in (or **Edit the project's copy** when one exists). **New skill** and editing show fields for the name (1 to 40 lower-case letters, digits and dashes; not one the project already has), the description (200 characters at most), arguments and instructions; Ctrl+S saves with the `base_version` it started from.
 
 <!-- source: internal/api/skills.go:10-79; internal/core/skills.go:52-61, 440-490, 520-521, 553, 604-625, 676-694; clients/desktop/src/SkillPicker.qml:1-303; clients/desktop/src/SkillChip.qml:1-40; clients/desktop/src/SkillApproval.qml:1-153; clients/desktop/src/SkillsEditor.qml:1-428; clients/desktop/src/ChatPane.qml:17, 436, 529-537; clients/desktop/src/Main.qml:28-45, 83, 93, 101-104; clients/desktop/src/MessageDelegate.qml:50, 59-86, 859-868; clients/desktop/src/InboxPopup.qml:42-71; clients/desktop/src/Inspector.qml:9-12, 39, 74, 165; clients/desktop/src/ProjectDialog.qml; clients/desktop/src/chatmodel.cpp:411-412, 458-462; clients/desktop/src/backend.cpp:1543-1544 -->
+
+### @model mentions in the composer
+
+A message can name the exact model (and so the account) with `@`. In the coordinator a mention means "start an agent on exactly this model and account" for the work the sentence names; in any other chat (a plain chat, an agent's chat) it switches that chat to the model before the message is delivered, like the model picker.
+
+**When the picker opens.** A typed `@` opens it at the start of the text, after whitespace, or after `(`, `[`, `"` or `'`. Not after a letter or digit (so `me@example.com` doesn't), not inside a backtick code span on the current line, not inside a code fence (an odd number of ```` ``` ```` before the cursor), and not during IME composition.
+
+**Query and closing.** The query is the text from `@` to the cursor: at most 40 characters, and it may contain spaces. The picker closes on a newline, when the cursor leaves the token, on Esc (dismissed for that `@`: it stays closed while that `@` is edited), or when a typed space leaves no matches.
+
+**The list.** Models grouped by account (provider name and its kind's icon), filtered on the model's label, name and the account's words; models that can't run an agent (`caps.tools` false, embedding models: the same check as `spawn_agent`) are dimmed with the reason and can't be picked; at most about 50 rows. Styled like the skill picker.
+
+**Keys.** ↑/↓ move, Enter or Tab insert the highlighted model, Esc closes. While the list is open and has matches, Enter inserts instead of sending.
+
+**The token.** Inserting writes `@<label>` (the model's `caps.label`, or its name), plus ` · <account>` only when a model with the same label exists on another account, then a space. Tokens are shown styled (an accent, chip-like highlight) while the text stays plain text.
+
+**Tokens are atomic.** Backspace or Delete touching a token removes all of it. Any other edit that breaks a token turns it into plain text and drops it from the message's mentions. The mentions are kept with each chat's draft, sent with the message (`mentions: [{model_id, text}]`, `text` exactly as in the message), and restored with the text when a send fails. A token whose model has disappeared (refresh, removed account) is underlined red; sending it would get `400` "the mentioned model … is no longer available".
+
+**No overlap with `/`.** The skill picker fires only on `^/word$`, so `/skill @model …` works.
+
+**In the transcript.** The user's bubble styles the tokens from the event's `mentions` snapshot (`text`, `label`, `provider`); a token whose model is gone is muted.
+
+**Server side** (for reference): at most 10 mentions, tokens up to 120 characters; a chat other than the coordinator takes one model at most (`400` "mention one model to switch this chat to"); a mention whose token isn't in the text is dropped. See [the REST API](rest-api.md#chats-and-messages).
+
+<!-- source: internal/core/mentions.go; internal/core/runtime.go (PostUserMessageWith); .claude/specs/model-mentions-effort-tier.md -->
 
 ### Preferences kept on the device
 

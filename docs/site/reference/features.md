@@ -424,6 +424,15 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** model chip; Ctrl+K.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`model`)
 
+### COMP-006 · Mention a model with @
+
+- **Status:** `in progress` (server done; desktop and Android being built)
+- **Behaviour:** Typing `@` (at the start, after whitespace or `(`, `[`, `"`, `'`; not after a letter or digit, in a code span or fence, or during IME composition) opens a picker of models grouped by account, filtered by label, name and account words; models that can't run an agent are dimmed with the reason. Picking inserts the atomic token `@<label>` (plus ` · <account>` when another account has that label). In the **coordinator** a mention starts that work on exactly that model and account: the agent reads `[model "<label>" on account "<account>", id <id>]` and passes the id to `spawn_agent`. In **any other chat** a mention switches the chat to that model before the message is delivered (as the model picker does). The transcript keeps the text as typed and styles the tokens from a snapshot, so they render after the model is gone. Trigger rules and atomic tokens: [client contract](client-contract.md#model-mentions-in-the-composer).
+- **Acceptance:** an email address doesn't open the picker; Enter inserts while the list has matches; Backspace on a token removes it whole, other edits that break it drop the mention; mentions survive a failed send with the draft; a gone model's token is underlined red and refused with "no longer available"; two models in a plain chat are refused ("mention one model to switch this chat to") and nothing is sent; in a plain chat the next line is "Switched model"; in the coordinator the agent card shows the mentioned account's model; the bubble shows styled tokens, muted when the model is gone.
+- **API / events / tools:** API: `POST /threads/{id}/messages` and `POST /projects/{id}/threads` (`mentions: [{model_id, text}]`); events: `user_message` (`mentions: [{model_id, text, label, provider_id, provider}]`), `handoff`; tools: `spawn_agent` (`model` = the mentioned id).
+- **Desktop:** composer picker (being built).
+- **Parity:** Desktop ☐ · Android ☐ (planned) · sbctl ✅ (`send --mention <model-id>`; the server writes the token)
+
 
 ---
 
@@ -661,6 +670,33 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **API / events / tools:** API: `POST /api/v1/openrouter/auth`, `DELETE /api/v1/openrouter/auth/{state}`, `POST /api/v1/openrouter/connect`, `GET /api/v1/providers/{id}/catalog`, `PUT /api/v1/providers/{id}/models`, `GET /api/v1/providers/{id}/account`, `PATCH /api/v1/providers/{id}`; events: `warning` (credits), `rate_limited`.
 - **Desktop:** Settings → Models → Add a provider → OpenRouter (Connect, Paste a key, Choose models, Reconnect, Replace key); the provider card's **Choose models**.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`provider add --kind openrouter`, `provider enable`; no browser sign-in)
+
+### MODEL-006 · Reasoning effort
+
+- **Status:** `in progress` (server done; desktop and Android being built)
+- **Behaviour:** Models list the effort levels they take (`caps.efforts`, low to high, from Anthropic's model list and OpenRouter's catalog; `caps.default_effort` when the vendor says). A chat may set one (the model picker's effort row: Default plus the levels; the chip reads "Opus 5.5 · high"); a project's **Default effort** applies to chats without one whose model takes it; otherwise nothing is sent (the model's default). The gateway adds it to each inference request (Anthropic `output_config.effort`, OpenRouter `reasoning.effort`). A model switch keeps the effort when the new model takes it, else clears it (the rate-limit fallback too). `spawn_agent` takes `effort` (checked; left out, an agent on its parent's model gets the parent's), passed only when the user asks. Changing it re-reads the conversation once.
+- **Acceptance:** a level the model doesn't take is refused with the levels it does; a request with both `model_id` and `effort` is checked against the new model and changes nothing when refused; the chat shows "Effort set to high"; switching to a model without that level clears the chip; the agents' model list shows "effort low–max"; the agent card's `subagent_started` carries the effort.
+- **API / events / tools:** API: `GET /models` (`caps.efforts`, `caps.default_effort`), `PATCH /threads/{id}` (`effort`), `PATCH /projects/{id}` (`default_effort`); events: `effort` (`from`, `to`, `model_id`), `thread` (`effort`), `subagent_started` (`effort`); tools: `spawn_agent` (`effort`).
+- **Desktop:** model picker effort row; Project settings → Models → Default effort (being built).
+- **Parity:** Desktop ☐ · Android ☐ (planned) · sbctl ✅ (`effort <chat-id> <level|default>`)
+
+### MODEL-007 · OpenRouter service tier
+
+- **Status:** `in progress` (server done; desktop and Android being built)
+- **Behaviour:** An OpenRouter provider has a **Service tier**: OpenRouter default (nothing sent), Standard (`default`), Flex (cheaper, may be slower or refused when busy), Priority (faster, costs more). The gateway sends it as `service_tier` with every chat completion of that provider; agents can't choose it (a request naming `service_tier` is refused). A 403 on a request sent with a tier puts a warning in the chat, at most once a minute. See [Connect OpenRouter](../how-to/openrouter.md#service-tier).
+- **Acceptance:** only OpenRouter providers accept a tier (others: 400); `ultrafast` and unknown values are refused; the setting shows on the provider card after a reload; a refused tier's warning tells the user where to change it.
+- **API / events / tools:** API: `PATCH /providers/{id}` (`service_tier`), `GET /providers` (`service_tier`); events: `provider` (transient), `warning`.
+- **Desktop:** Settings → Models → the OpenRouter card (being built).
+- **Parity:** Desktop ☐ · Android ☐ (planned) · sbctl ☐ (API only)
+
+### MODEL-008 · Rename a provider; unique names
+
+- **Status:** `in progress` (server done; desktop and Android being built)
+- **Behaviour:** Providers have unique names, whatever the case (1 to 60 characters, one line), so two accounts of one vendor can be told apart ("Work", "Personal"): in the model picker, @mentions and the agents' model list (which names the account when two have the same model). **Rename** on every provider card. A new provider or OpenRouter sign-in with a taken name is refused (a defaulted "OpenRouter" takes "OpenRouter (2)"); a server that had duplicates renamed them once, by creation order.
+- **Acceptance:** a taken name is refused with 409 "a connection named "X" already exists" and the field keeps what was typed; other clients show the new name after the `provider` event.
+- **API / events / tools:** API: `PATCH /providers/{id}` (`name`), `POST /providers`, `POST /openrouter/connect` (`name`); events: `provider` (transient).
+- **Desktop:** Settings → Models → provider card → Rename (being built).
+- **Parity:** Desktop ☐ · Android ☐ (planned) · sbctl ☐ (API only)
 
 ---
 
