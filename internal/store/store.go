@@ -171,6 +171,8 @@ var migrations = []struct{ add, then string }{
 	// that carries it, and on the turn that answer starts
 	{`ALTER TABLE mailbox ADD COLUMN grant_ask TEXT NOT NULL DEFAULT ''`, ""},
 	{`ALTER TABLE grants ADD COLUMN ask TEXT NOT NULL DEFAULT ''`, ""},
+	// the model agents start on unless one is named ("": the model of the chat that starts them)
+	{`ALTER TABLE projects ADD COLUMN default_agent_model TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -702,21 +704,24 @@ type Project struct {
 	Advisor string `json:"advisor"`
 	// DefaultEffort: the reasoning effort its chats use when they set none ("": the model's
 	// default), for models that take that level.
-	DefaultEffort string   `json:"default_effort"`
-	Allow         []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
-	Image         string   `json:"image"`
-	ImageHash     string   `json:"image_hash"`
-	BuildStatus   string   `json:"build_status"`
-	BuildLog      string   `json:"build_log,omitempty"`
-	Created       int64    `json:"created"`
+	DefaultEffort string `json:"default_effort"`
+	// DefaultAgentModel: the model agents start on when spawn_agent names none ("": the
+	// model of the chat that starts them).
+	DefaultAgentModel string   `json:"default_agent_model"`
+	Allow             []string `json:"allow"` // restricted: domains, *.wildcards, or @presets
+	Image             string   `json:"image"`
+	ImageHash         string   `json:"image_hash"`
+	BuildStatus       string   `json:"build_status"`
+	BuildLog          string   `json:"build_log,omitempty"`
+	Created           int64    `json:"created"`
 }
 
-const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor,default_effort`
+const projectCols = `id,name,repos,bootstrap,start_hook,env,default_model,network,allow,image,image_hash,build_status,build_log,created,permission,machine_labels,fallback_model,advisor,default_effort,default_agent_model`
 
 func scanProject(sc interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var env, repos, allow, labels string
-	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor, &p.DefaultEffort); err != nil {
+	if err := sc.Scan(&p.ID, &p.Name, &repos, &p.Bootstrap, &p.StartHook, &env, &p.DefaultModel, &p.Network, &allow, &p.Image, &p.ImageHash, &p.BuildStatus, &p.BuildLog, &p.Created, &p.Permission, &labels, &p.FallbackModel, &p.Advisor, &p.DefaultEffort, &p.DefaultAgentModel); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &p.MachineLabels)
@@ -757,8 +762,8 @@ func (s *Store) CreateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort)
+	_, err := s.db.Exec(`INSERT INTO projects(`+projectCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		p.ID, p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Created, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort, p.DefaultAgentModel)
 	return err
 }
 
@@ -769,8 +774,8 @@ func (s *Store) UpdateProject(p *Project) error {
 	repos, _ := json.Marshal(nonNilRepos(p.Repos))
 	allow, _ := json.Marshal(nonNilStrings(p.Allow))
 	labels, _ := json.Marshal(nonNilStrings(p.MachineLabels))
-	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=?,default_effort=? WHERE id=?`,
-		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort, p.ID)
+	_, err := s.db.Exec(`UPDATE projects SET name=?,repos=?,bootstrap=?,start_hook=?,env=?,default_model=?,network=?,allow=?,image=?,image_hash=?,build_status=?,build_log=?,permission=?,machine_labels=?,fallback_model=?,advisor=?,default_effort=?,default_agent_model=? WHERE id=?`,
+		p.Name, string(repos), p.Bootstrap, p.StartHook, string(env), p.DefaultModel, p.Network, string(allow), p.Image, p.ImageHash, p.BuildStatus, p.BuildLog, p.Permission, string(labels), p.FallbackModel, p.Advisor, p.DefaultEffort, p.DefaultAgentModel, p.ID)
 	return err
 }
 

@@ -250,6 +250,12 @@ User docs: `docs/site/concepts/memory-hygiene.md` (MEM-004).
   usual hand-off brief and a note to continue its task; one switch per chat, never back on
   its own. Without a fallback, OpenCode keeps retrying and the chat shows the limit.
 
+## Default agent model
+
+- A project can name the model its agents start on (`default_agent_model`). `spawn_agent`
+  without a model uses it, at every depth; a model the user names (words or @-mention) wins,
+  and it wins over memory rules. Empty, removed or tool-less: the parent's model, as before.
+
 ## Machines (a pool to run chats on)
 
 - The control plane's computer is one machine ("This machine"); others join with

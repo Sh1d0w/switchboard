@@ -168,7 +168,7 @@ func TestSpawnEffort(t *testing.T) {
 		t.Error("subagent_started lacks the effort")
 	}
 	// the agents' list shows each model's range
-	if sec := e.helperModelsSection(lead.ModelID); !strings.Contains(sec, "- Haiku · effort low–high") || !strings.Contains(sec, "effort low–max") {
+	if sec := e.helperModelsSection(lead); !strings.Contains(sec, "- Haiku · effort low–high") || !strings.Contains(sec, "effort low–max") {
 		t.Errorf("list:\n%s", sec)
 	}
 }

@@ -116,7 +116,10 @@ sbctl — Switchboard from the terminal
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
                      [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     [--agent-model ID|""]
                      (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --agent-model: the model agents start on unless one is named; "" the
+                      model of the chat that starts them;
                       --advisor: the model its agents and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
@@ -287,6 +290,7 @@ secrets and chats.
 sbctl project create <name> [--repo name=url]... [--model ID] [--bootstrap-file F]
                      [--start-hook-file F] [--env K=V]... [--network open|restricted|none]
                      [--allow LIST] [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     [--agent-model ID]
 ```
 
 This creates a project with `POST /api/v1/projects` and prints its id. If the name is several
@@ -303,6 +307,7 @@ words, they're joined.
 | `--allow LIST` | `allow` | The comma-separated allowlist for `restricted`. |
 | `--machine-label L` | `machine_labels` | Chats run only on machines that have all these labels. Repeat it for more. |
 | `--fallback-model ID` | `fallback_model` | A model to switch to when the provider keeps rate limiting. |
+| `--agent-model ID` | `default_agent_model` | The model agents start on unless the user names one. `""` (the default): the model of the chat that starts them. |
 
 When the project has a default model, the server also creates its main chat (the orchestrator).
 

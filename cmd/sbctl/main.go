@@ -49,7 +49,10 @@ const usage = `sbctl — Switchboard from the terminal
       project flags: [--repo name=url]... [--model ID] [--bootstrap-file F] [--start-hook-file F]
                      [--env K=V]... [--network open|restricted|none] [--allow host,*.host,@npm]
                      [--machine-label L]... [--fallback-model ID] [--advisor ID|off|default]
+                     [--agent-model ID|""]
                      (--fallback-model: switch to it when the provider keeps rate limiting;
+                      --agent-model: the model agents start on unless one is named; "" the
+                      model of the chat that starts them;
                       --advisor: the model its agents and plain chats consult, none, or the server's)
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
@@ -580,6 +583,7 @@ func projectFlags(fs *flag.FlagSet) (bootstrap, hook, model, network, allow *str
 	fs.Var(repos, "repo", "")
 	fs.Var(&multi{}, "machine-label", "")
 	fs.String("fallback-model", "", "")
+	fs.String("agent-model", "", "")
 	fs.String("advisor", "", "")
 	return
 }
@@ -614,6 +618,9 @@ func projectBody(fs *flag.FlagSet, bootstrap, hook, model, network, allow *strin
 	}
 	if set["fallback-model"] {
 		body["fallback_model"] = fs.Lookup("fallback-model").Value.String()
+	}
+	if set["agent-model"] {
+		body["default_agent_model"] = fs.Lookup("agent-model").Value.String()
 	}
 	if set["advisor"] { // a model id, off, or default (the server's)
 		v := fs.Lookup("advisor").Value.String()

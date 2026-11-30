@@ -170,6 +170,7 @@ A **project** has these fields:
 | `start_hook` | Script run when a chat's container starts |
 | `env` | Plain environment variables (names: letters, digits and `_`, not starting with a digit) |
 | `default_model` | Model id for new chats |
+| `default_agent_model` | Model agents start on unless one is named (`""`: the model of the chat that starts them); a model that can't use tools is refused |
 | `fallback_model` | Model chats switch to when their provider keeps limiting requests (`""`: wait) |
 | `advisor` | The model its agents and plain chats consult (`""`: the server's default, `"off"`: none, or a model id) |
 | `default_effort` | The reasoning effort its chats use when they set none, for models that take that level (`""`: the model's default). Any of `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
