@@ -40,7 +40,7 @@ type Engine struct {
 	// (project id + "\x00" + repo name → message), shown in project settings (repopolicy.go)
 	repoFlagged sync.Map
 	// verifyAsked: helpers whose report was refused for want of a run after their last change
-	// (thread id → the task's start, taskStart): asked once per task (runledger.go)
+	// (thread id → the event id of the change it was asked about): once per change (runledger.go)
 	verifyAsked sync.Map
 	cfg         Config
 	st          *store.Store
