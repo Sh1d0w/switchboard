@@ -905,7 +905,14 @@ func render(e event, live bool) {
 		case "started":
 			fmt.Printf("%s   %s▶ pending %s%s started as agent %s%s\n", who, dim, s("id"), roleTag(s("role")), s("child"), reset)
 		case "dropped":
-			fmt.Printf("%s   %s✗ pending %s%s dropped: %s%s\n", who, dim, s("id"), roleTag(s("role")), s("reason"), reset)
+			by, why := "", ""
+			if s("by") == "user" { // (from an app: the reason is optional)
+				by = " by the user"
+			}
+			if s("reason") != "" {
+				why = ": " + s("reason")
+			}
+			fmt.Printf("%s   %s✗ pending %s%s dropped%s%s%s\n", who, dim, s("id"), roleTag(s("role")), by, why, reset)
 		}
 	case "memory_tidied":
 		rules := ""
