@@ -318,7 +318,7 @@ The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `
 
 ### Event types
 
-There are 59 event types: 48 from the control plane (47 emitted now, and `relayed` from older servers only) and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
+There are 60 event types: 49 from the control plane (48 emitted now, and `relayed` from older servers only) and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
 
 In the last column, **state** is what the desktop updates, **tidy** is the default transcript and **debug** is the transcript with **Show every tool call and thought** on. Where only one transcript is named, both views show the same.
 
@@ -393,6 +393,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `skill_deleted` | yes | `name` | Project-level. Reloads the skill list (picker, Skills tab) if it's the open project. |
 | `skill_saved` | yes | `name`, `description`, `by`, `action` (`created`, `updated`), `overrides` | Reloads the skill list if it's the open project. In the chat that saved it (an agent's approved save): a system line "Skill added: /name" or "Skill updated: /name" with the description. A user's save has no chat. |
 | `status` | yes | `status`: `idle`, `starting`, `running`, `done`, `stopped`, `error` | Updates the chat's status and `updated` (from `ts`). `running` resets `pending` to 0. Any status other than `running`/`starting` ends streaming, closes the work row and clears the activity line. |
+| `pending_spawn` | yes | `action` (`added`, `started`, `dropped`), `id`, `role`; `model`, `task` (added), `child` (started), `reason` (dropped) | No rendering yet (desktop and Android). A client that shows pending spawns re-reads `GET /api/v1/projects/{id}/pending-spawns` on it. |
 | `subagent_finished` | yes | `child`, `role`, `title` | The agent's card shows "Reported back"; with no card, a line "Agent reported back: title". In another chat: marks it unread. |
 | `subagent_started` | yes | `child`, `role`, `title`, `model`, `task`, `grant`: `{push, pr}` (the user's permission passed on with the task), `price` (may be empty) | An agent card (section 4). |
 | `thread` | yes | the chat (`id`, `project_id`, `parent_id`, `kind`, `role`, `title`, `model_id`, `status`, `branch`, `session_id`, `created`, `updated`, `archived`, `machine_id`, `done_by`, `disk`) | Replaces the chat, keeping the local `unread` and `pending`; if the local copy has a newer `updated`, keeps its `status` too. Rebuilds the sidebar. |

@@ -120,7 +120,7 @@ make status                                # running? which chat containers are 
 
 - **`no online machine has the labels this project needs`**: Add a machine with those labels, or change the project's **Runs on**.
 
-- **`N agents are already active in this project (limit 4)`**: A project runs at most 4 working agents. The agent waits for one to report.
+- **`N agents are already active in this project (limit 4)`**: A project runs at most 4 working agents. The agent waits for one to report. The coordinator's refused spawn becomes a *pending spawn*: it's listed at the start of each of its turns (and in `sbctl chats`) until it starts it or drops it with a reason; nothing starts it by itself.
 
 - **`agents at this depth cannot start more agents`**: Only the coordinator (or a plain chat) starts agents. An agent that needs another agent asks its coordinator, which starts it and relays between them.
 
