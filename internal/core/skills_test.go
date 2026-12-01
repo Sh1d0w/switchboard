@@ -137,6 +137,8 @@ func TestProjectSkillsSaveOverrideDelete(t *testing.T) {
 		{Name: "x", Description: "d", Arguments: "a\tb", Body: "b"},
 		{Name: "x", Description: "d", Body: strings.Repeat("b", maxSkillBody+1)},
 		{Name: "x", Description: "d", Body: "nul\x00"},
+		{Name: "clear", Description: "d", Body: "b"}, // the composer's actions (contextactions.go)
+		{Name: "compact", Description: "d", Body: "b"},
 	} {
 		if _, err := e.SaveSkill(p.ID, "", bad, ""); err == nil {
 			t.Errorf("saved %q / %q", bad.Name, bad.Description)

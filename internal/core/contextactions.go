@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 
 	"switchboard/internal/store"
@@ -29,6 +28,10 @@ const (
 	handoffLead    = "[Switchboard handoff]"
 )
 
+// composerActions are the apps' built-in /commands: a skill can't take their names (the
+// composer runs the action for them).
+var composerActions = []string{"compact", "clear"}
+
 // ContextAction is what the apps hear back: whether it waits for the turn to end.
 type ContextAction struct {
 	AfterTurn bool `json:"after_turn"`
@@ -42,10 +45,10 @@ func (e *Engine) CompactContext(threadID string) (ContextAction, error) {
 		return ContextAction{}, err
 	}
 	if t.SessionID == "" && e.liveRuntime(t.ID) == nil {
-		return ContextAction{}, fmt.Errorf("%w: nothing to compact yet: the agent has no conversation", store.ErrConflict)
+		return ContextAction{}, conflict("Nothing to compact yet: the agent has no conversation.")
 	}
 	if s, ok := e.Stats(t.ID); ok && s.cleared { // (OpenCode would summarise an empty conversation)
-		return ContextAction{}, fmt.Errorf("%w: nothing to compact: the context was just cleared", store.ErrConflict)
+		return ContextAction{}, conflict("Nothing to compact: the context was just cleared.")
 	}
 	rt := e.queueControl(t.ID, Command{Type: "compact"})
 	if rt == nil {
@@ -116,6 +119,15 @@ func (e *Engine) queueControl(threadID string, c Command) *threadRT {
 	}
 	return rt
 }
+
+// conflictError is a 409 that says only why (store.ErrConflict's own words are a storage
+// matter's).
+type conflictError string
+
+func (c conflictError) Error() string { return string(c) }
+func (c conflictError) Unwrap() error { return store.ErrConflict }
+
+func conflict(msg string) error { return conflictError(msg) }
 
 // runnerState is a runner event's state.
 func runnerState(payload []byte) string {
