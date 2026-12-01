@@ -46,7 +46,8 @@ var allTools = []ToolDef{
 	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues"),
-			"not_shown": str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise")}, "result")},
+			"not_shown":    str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise"),
+			"not_verified": str("Only when you changed files and could not run your checks after your last change (or one still fails and it isn't yours): exactly why. Leave it out otherwise")}, "result")},
 	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (started agents only: after report, then end your turn). With chat it marks one of the agents you started. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while an agent it started is still working.",
 		obj(map[string]any{"chat": str("Optional: the id of one of the agents you started. Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
@@ -184,6 +185,18 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	if name == "ask_user" && e.isTidy(t) {
 		return e.askAboutRule(t, raw)
 	}
+	if prRepoTools[name] { // no repository named: the one the chat's branch has commits in
+		hint, hinted := a["branch_repos"]
+		delete(a, "branch_repos")
+		if s("repo") == "" {
+			repo, err := e.defaultRepo(t, hint, hinted)
+			if err != nil && !e.leanNow(t) { // (a chat without a checkout hears why from the tool)
+				return "", err
+			}
+			a["repo"] = repo
+		}
+		raw, _ = json.Marshal(a)
+	}
 	switch name {
 	case "spawn_agent":
 		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil)
@@ -283,6 +296,10 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", fmt.Errorf("no parent to report to")
 		}
+		if s("result") == "" && !e.isTidy(t) {
+			return "", fmt.Errorf("result is required: what you did, your branch, how you verified it, open issues")
+		}
+		text := unframed(s("result") + proofNote(a) + verifyNote(a))
 		if !e.isTidy(t) {
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
 				return "", err
@@ -290,14 +307,22 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if err := e.proofGate(t, a); err != nil { // (a UI change never shown)
 				return "", err
 			}
+			led := e.ledgerOf(t)
+			if err := e.verifyGate(t, led, a); err != nil { // (nothing run after its last change, or a check failing)
+				return "", err
+			}
+			if h := led.header(func(c string) string { return e.maskText(t.ProjectID, c) }); h != "" {
+				text = h + "\n\n" + text // (Switchboard's line, before the agent's words)
+			}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
 		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
-		if err := e.deliver(t, parent, "report", s("result")+proofNote(a)); err != nil {
+		if err := e.deliver(t, parent, "report", text); err != nil {
 			return "", err
 		}
+		e.tickReportTodos(t) // ("Report to the coordinator" is done now)
 		e.Emit(parent.ProjectID, parent.ID, "subagent_finished", map[string]string{"child": t.ID, "role": t.Role, "title": t.Title}, false)
 		if e.hasOpenPR(t) { // its work isn't in until its request is merged: it stays (pulls.go)
 			e.reportStatus(t, "idle")

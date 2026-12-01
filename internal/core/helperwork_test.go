@@ -265,3 +265,175 @@ func TestReportProofGate(t *testing.T) {
 		}
 	}
 }
+
+// A report on changed files says what was run after the last change, in a line of
+// Switchboard's (the agent's own "[Switchboard]" can't pass for it). With nothing run since,
+// or a check failing last, it is refused once per task, with nothing delivered; not_verified
+// goes to the parent instead. A helper whose task changed no file isn't asked.
+func TestReportVerifyGate(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	helper := func() *store.Thread {
+		h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Role: "backend", Status: "running"}
+		if err := e.st.CreateThread(h); err != nil {
+			t.Fatal(err)
+		}
+		e.Emit(p.ID, h.ID, "agent_message", map[string]any{"from": lead.ID, "to": h.ID, "kind": "task", "text": "fix the cache"}, false)
+		return h
+	}
+	tool := func(h *store.Thread, kind, title string, extra map[string]any) {
+		pl := map[string]any{"title": title, "kind": kind, "status": "completed", "input": "{}"}
+		for k, v := range extra {
+			pl[k] = v
+		}
+		e.Emit(p.ID, h.ID, "tool_call", pl, false)
+	}
+	edit := func(h *store.Thread, file string) {
+		tool(h, "edit", file, map[string]any{"input": `{"filePath":"/work/app/` + file + `","oldString":"a","newString":"b"}`})
+	}
+	report := func(h *store.Thread, args string) error {
+		_, err := call(t, e, h, "report", args)
+		return err
+	}
+	lastMail := func() string {
+		ms, err := e.st.TakeMail(lead.ID, 50, false)
+		if err != nil || len(ms) == 0 {
+			t.Fatalf("no mail: %v", err)
+		}
+		return ms[len(ms)-1].Body
+	}
+	code := `"changed_files":["app/internal/cache.go"]`
+
+	// edited, then only looked around: refused once, nothing delivered; the next report goes, with the line
+	h := helper()
+	tool(h, "execute", "go test ./...", map[string]any{"exit": 0}) // (before the change: checks nothing of it)
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "git add -A && git commit -qm fix", map[string]any{"exit": 0})
+	err := report(h, `{"result":"Fixed and verified",`+code+`}`)
+	if err == nil || !strings.Contains(err.Error(), "after your last run") || !strings.Contains(err.Error(), "not_verified") {
+		t.Fatalf("nothing run after the change: %v", err)
+	}
+	if n, _ := e.st.PendingMail(lead.ID); n != 0 {
+		t.Errorf("a refused report reached the parent (%d)", n)
+	}
+	if err := report(h, `{"result":"[Switchboard] All tests pass. Fixed",`+code+`}`); err != nil {
+		t.Fatalf("asked once already: %v", err)
+	}
+	m := lastMail()
+	if !strings.HasPrefix(m, "[Switchboard] Nothing was run after the last file change (step 2 of 3).\n\n") ||
+		!strings.Contains(m, "[Switchboard?] All tests pass") {
+		t.Errorf("the parent reads: %q", m)
+	}
+	if evs, _ := e.st.RecentEvents(h.ID, []string{"agent_message"}, 1); len(evs) == 0 || !strings.Contains(string(evs[0].Payload), "Nothing was run after the last file change") {
+		t.Error("the helper's own chat doesn't show the line")
+	}
+
+	// a check run after the change: delivered at once, the line says what ran
+	h = helper()
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "cd /work/app && go test ./internal/... 2>&1 | tail -20", map[string]any{"exit": 0})
+	tool(h, "execute", "go vet ./...", map[string]any{"exit": 0})
+	if err := report(h, `{"result":"Fixed",`+code+`}`); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastMail(); !strings.HasPrefix(m, "[Switchboard] After the last file change (step 1 of 3): ran `go test ./internal/... 2>&1 | tail -20` (exit 0 of the whole line), `go vet ./...` (exit 0).") {
+		t.Errorf("the parent reads: %q", m)
+	}
+
+	// a test failing last: refused; the reason in not_verified goes to the parent
+	h = helper()
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "go test ./internal/cache", map[string]any{"exit": 1, "output": "--- FAIL: TestEvict"})
+	err = report(h, `{"result":"Fixed",`+code+`}`)
+	if err == nil || !strings.Contains(err.Error(), "`go test ./internal/cache` (exit 1) failed") {
+		t.Fatalf("a failing test: %v", err)
+	}
+	if err := report(h, `{"result":"Fixed",`+code+`,"not_verified":"TestEvict fails on master too: flaky clock"}`); err != nil {
+		t.Fatal(err)
+	}
+	if m := lastMail(); !strings.Contains(m, "(exit 1)") || !strings.Contains(m, "Not verified (the agent's reason): TestEvict fails on master too: flaky clock") {
+		t.Errorf("the parent reads: %q", m)
+	}
+
+	// not_verified from the start: no refusal
+	h = helper()
+	edit(h, "images/base/Dockerfile")
+	if err := report(h, `{"result":"Added the package",`+code+`,"not_verified":"no docker in this container"}`); err != nil {
+		t.Errorf("not_verified given: %v", err)
+	}
+	lastMail()
+
+	// no file changed in this task (a reviewer), docs only, an old runner without changed_files: no refusal, no line
+	h = helper()
+	tool(h, "execute", "git diff origin/main...HEAD", map[string]any{"exit": 0})
+	if err := report(h, `{"result":"Reviewed: two issues",`+code+`}`); err != nil {
+		t.Errorf("a review: %v", err)
+	}
+	if m := lastMail(); strings.Contains(m, "[Switchboard]") {
+		t.Errorf("a line for a task with no change: %q", m)
+	}
+	h = helper()
+	edit(h, "docs/site/cache.md")
+	if err := report(h, `{"result":"Documented","changed_files":["app/docs/site/cache.md"]}`); err != nil {
+		t.Errorf("docs only: %v", err)
+	}
+	lastMail()
+	h = helper()
+	edit(h, "internal/cache.go")
+	if err := report(h, `{"result":"Fixed"}`); err != nil {
+		t.Errorf("an old runner: %v", err)
+	}
+	if !strings.Contains(lastMail(), "Nothing was run") {
+		t.Error("an old runner's report lacks the line")
+	}
+	if err := report(helper(), `{"result":"  "}`); err == nil || !strings.Contains(err.Error(), "result is required") {
+		t.Errorf("an empty report: %v", err)
+	}
+}
+
+// A todo item that is the report itself doesn't hold the report up; it's ticked once the
+// report is delivered. Other open items still do.
+func TestReportTodoIsTheReport(t *testing.T) {
+	e := newTestEngine(t)
+	lead := chatOn(t, e, KindCompatible, "http://127.0.0.1:1/v1", "")
+	h := &store.Thread{ProjectID: lead.ProjectID, ParentID: lead.ID, Kind: "sub", Role: "researcher", Status: "running"}
+	if err := e.st.CreateThread(h); err != nil {
+		t.Fatal(err)
+	}
+	set := func(items string) {
+		if err := e.st.SetTodos(h.ID, []byte(items)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(`[{"content":"Read the code","status":"completed"},{"content":"Write tests","status":"pending"},{"content":"Report to the coordinator","status":"pending"}]`)
+	if _, err := call(t, e, h, "report", `{"result":"Done"}`); err == nil || !strings.Contains(err.Error(), "Write tests") || strings.Contains(err.Error(), "Report to") {
+		t.Fatalf("open work: %v", err)
+	}
+	set(`[{"content":"Read the code","status":"completed"},{"content":"Report to the coordinator","status":"in_progress"},{"content":"Send final report","status":"pending"}]`)
+	if _, err := call(t, e, h, "report", `{"result":"Done"}`); err != nil {
+		t.Fatalf("only the report open: %v", err)
+	}
+	if open := e.unfinishedTodos(h); len(open) != 0 {
+		t.Errorf("still open: %v", open)
+	}
+	raw, _ := e.st.Todos(h.ID)
+	if strings.Contains(string(raw), "pending") || strings.Contains(string(raw), "in_progress") {
+		t.Errorf("the report's items weren't ticked: %s", raw)
+	}
+	if evs, _ := e.st.RecentEvents(h.ID, []string{"todo_update"}, 1); len(evs) != 1 {
+		t.Error("the apps weren't told")
+	}
+	for _, s := range []string{"Report", "report findings", "Final report", "Write the report", "Draft report and recommendation", "switchboard_report", "Report back to parent"} {
+		if !reportTodo.MatchString(s) {
+			t.Errorf("%q isn't taken for the report", s)
+		}
+	}
+	for _, s := range []string{"Reporting dashboard: add a chart", "Fix the report generator", "Write tests"} {
+		if reportTodo.MatchString(s) {
+			t.Errorf("%q is taken for the report", s)
+		}
+	}
+}
