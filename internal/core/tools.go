@@ -44,6 +44,8 @@ var allTools = []ToolDef{
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
 	{"list_agents", "List the agents in this project with their role, status and model.", obj(map[string]any{})},
 	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
+	{"drop_pending", "Drop a pending spawn (a spawn_agent refused at the agent limit, listed in Switchboard's state note at the start of your turn) that is no longer wanted. Give the reason; tell the user when it was work they asked for. To start one instead, call spawn_agent once a slot is free.",
+		obj(map[string]any{"id": str("The pending spawn's id (ps_...)"), "reason": str("Why it's no longer wanted, in a few words")}, "id", "reason")},
 	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues"),
 			"not_shown": str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise")}, "result")},
@@ -127,6 +129,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !e.leanNow(t) {
 				continue
 			}
+		case "drop_pending": // a coordinator's spawns are the ones tracked (state.go)
+			if !leanChat(t) {
+				continue
+			}
 		case "spawn_agent":
 			if e.depth(t) >= e.cfg.MaxDepth {
 				continue
@@ -187,6 +193,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	switch name {
 	case "spawn_agent":
 		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil)
+		if errors.Is(err, errAgentLimit) && leanChat(t) && s("task") != "" { // tracked, not queued (state.go)
+			return "", e.trackRefusedSpawn(t, s("role"), s("task"), s("model"), s("effort"), err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -194,6 +203,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
 			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
 				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
+			if p := e.pendingStarted(t, child, s("task")); p != nil {
+				out += fmt.Sprintf(" It takes the place of pending spawn %s%s, which is no longer listed.", p.ID, roleTag(p.Role))
+			}
 		}
 		if t.Kind == "orchestrator" && rt != nil {
 			rt.mu.Lock()
@@ -262,6 +274,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "team_status":
 		return e.teamStatus(t)
+
+	case "drop_pending":
+		return e.dropPending(t, s("id"), s("reason"))
 
 	case "list_agents":
 		threads, err := e.st.Threads(t.ProjectID)
@@ -744,18 +759,12 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 	if e.depth(parent) >= e.cfg.MaxDepth {
 		return nil, fmt.Errorf("agents at this depth cannot start more agents")
 	}
-	threads, err := e.st.Threads(parent.ProjectID)
+	active, err := e.activeAgents(parent.ProjectID) // helpers doing work right now; idle or finished ones don't count
 	if err != nil {
 		return nil, err
 	}
-	active := 0 // helpers doing work right now; idle or finished ones don't count
-	for _, x := range threads {
-		if x.Kind == "sub" && (x.Status == "running" || x.Status == "starting") {
-			active++
-		}
-	}
-	if active >= e.cfg.MaxActive {
-		return nil, fmt.Errorf("%d agents are already active in this project (limit %d); wait for one to report", active, e.cfg.MaxActive)
+	if active >= e.cfg.MaxActive { // (errAgentLimit: a coordinator's is tracked as pending, state.go)
+		return nil, &agentLimitError{active, e.cfg.MaxActive}
 	}
 	if modelID, err = e.spawnModel(parent, modelID); err != nil {
 		return nil, err

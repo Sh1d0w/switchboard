@@ -623,6 +623,7 @@ Lines are in time order: the `usage` lines are merged into the events by `ts`, a
 | `GET` | `/api/v1/last_event` | The newest stored event's id, across all projects |
 | `GET` | `/api/v1/projects/{id}/last_event` | The newest stored event's id in one project |
 | `GET` | `/api/v1/projects/{id}/events` | Stored events of a project after `?since=` |
+| `GET` | `/api/v1/projects/{id}/pending-spawns` | The coordinator's spawns refused at the agent limit and still pending, oldest first: `id`, `thread_id` (the chat that asked), `role`, `model`, `effort`, `task`, `refusals`, `created`, `updated`. Read-only: the coordinator starts or drops them |
 | `GET` | `/api/v1/projects/{id}/pulls` | The pull/merge requests its chats opened and how they stand (`?chat=` for one chat's), newest first |
 | `GET` | `/api/v1/threads/{id}/events` | Stored events of a chat after `?since=` (its transcript); `&lean=1` leaves out `tool_call` output and `reasoning` text |
 | `GET` | `/api/v1/threads/{id}/usage` | The chat's model requests one by one, oldest first: `ts`, `model_id`, `input` (uncached), `cached`, `cache_write`, `output`, `cost` (`?limit=`, default 500, at most 5000) |
