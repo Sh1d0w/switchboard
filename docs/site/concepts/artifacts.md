@@ -68,6 +68,21 @@ project you're in.
 
 <!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
 
+### Themed HTML pages
+
+An HTML page can ask to follow the app's theme by putting
+`<meta name="switchboard-theme" content="app">` in its head. The app then gives it the
+current colours, corner radius and fonts as CSS variables (`--sb-bg`, `--sb-surface`,
+`--sb-text`, `--sb-accent`, `--sb-ok`… the same names on desktop and Android), sets
+`data-sb-theme="dark"` or `"light"` on `<html>`, and shows it on the theme's background. When
+the theme changes, the open page gets the new values in place, without a reload, so a running
+game or a half-filled form keeps its state. Pages without the tag look as written, on white.
+
+Pages run their own inline scripts only: no network, no `eval`, no WebGL, no `localStorage`,
+on both apps. The built-in `html-artifact` skill teaches agents these rules.
+
+<!-- source: clients/desktop/src/previewsandbox.cpp (optsIn, themed, themeScript); clients/desktop/src/SandboxView.qml; switchboard-android feature/artifacts/Sandbox.kt (PageTheme, SandboxPages); internal/core/skills/html-artifact.md -->
+
 ## The Artifacts browser
 
 **Ctrl+Shift+F** (or the search box at the top of the Artifacts tab) opens a browser for
