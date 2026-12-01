@@ -814,6 +814,10 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
                     return true;
                 }
         }
+    } else if (type == "context_cleared") { // the user's /clear: the agent's context starts again here
+        it.kind = "system";
+        it.title = tr("Context cleared: the agent starts afresh from here");
+        it.meta = {{"icon", "clear"}};
     } else if (type == "schedule_ran") {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));
