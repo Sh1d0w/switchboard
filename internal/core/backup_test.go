@@ -171,6 +171,10 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 	if _, err := HostIdentity(src); err != nil { // made when a chat first starts
 		t.Fatal(err)
 	}
+	// the image registry: rebuilt from the bootstrap scripts, never backed up
+	if err := writeAtomic(filepath.Join(src, "registry", "blobs", "sha256", strings.Repeat("a", 64)), []byte("layer")); err != nil {
+		t.Fatal(err)
+	}
 	key := backup.NewKey()
 	var buf bytes.Buffer
 	res, err := e.WriteBackup(context.Background(), &buf, key, time.Now(), nil)
@@ -307,7 +311,7 @@ func TestBackupRestoreRoundTrip(t *testing.T) {
 		t.Fatalf("skills history\n%s\nwant\n%s", got, p.skillLog)
 	}
 	hostGit(t, filepath.Join(e2.projectDir(p.project), "skills"), "fsck", "--no-progress")
-	for _, f := range []string{"threads", "tmp/x", "projects/" + p.project + "/upstream"} {
+	for _, f := range []string{"threads", "tmp/x", "projects/" + p.project + "/upstream", "registry"} {
 		if _, err := os.Stat(filepath.Join(dst, f)); err == nil && f != "threads" {
 			t.Fatalf("%s restored", f)
 		}

@@ -40,7 +40,7 @@ import (
 //
 // Left out: threads/ (chat workspaces and homes: scratch; committed work is in repos/),
 // projects/<id>/upstream (re-cloned from the Git host), projects/<id>/stage (push staging),
-// build/ and images (rebuilt from each project's bootstrap), assets/ (written at start),
+// build/, registry/ and images (rebuilt from each project's bootstrap), assets/ (written at start),
 // tmp/, update/, and damaged repository copies set aside.
 
 // BackupRun is one backup's outcome.

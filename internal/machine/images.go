@@ -155,32 +155,41 @@ var labelRe = regexp.MustCompile(`^[A-Za-z0-9:_.-]{0,200}$`)
 
 // pullImage makes sure Docker has the image, pulling it when it hasn't (only the layers it
 // lacks travel), and gives the base image its local tag. It returns the image's name here.
-func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (string, error) {
+func (a *Agent) pullImage(ctx context.Context, p *core.ImagePull) (ref string, pulled bool, err error) {
 	l := a.lock("image:" + p.Repo)
 	l.Lock()
 	defer l.Unlock()
-	ref := a.reg.host + "/" + p.Repo + "@" + p.Digest
-	pulled := false
+	ref = a.reg.host + "/" + p.Repo + "@" + p.Digest
 	if _, err := core.Docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err != nil {
 		pulled = true
 		start := time.Now()
 		cmd := exec.CommandContext(ctx, "docker", "pull", "-q", ref)
 		cmd.Env = a.reg.env
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return "", fmt.Errorf("pulling the image from the control plane: %v: %s", err, lastLine(string(out)))
+			return "", false, fmt.Errorf("pulling the image from the control plane: %v: %s", err, lastLine(string(out)))
 		}
 		log.Printf("pulled %s@%s from the control plane (%s)", p.Repo, p.Digest[:19], time.Since(start).Round(time.Second))
 	}
+	// a tag too: an image known only by its digest counts as dangling (on Docker's classic
+	// store), and any image prune would remove it, to be fetched again at the next start
+	if _, err := core.Docker(ctx, "tag", ref, pulledTag(a.reg.host, p.Repo, p.Digest)); err != nil {
+		return "", false, err
+	}
 	if p.Tag != "" {
 		if _, err := core.Docker(ctx, "tag", ref, p.Tag); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if pulled {
 			go core.PruneImages("switchboard/base", p.Tag, "") // (earlier versions' base images)
 		}
 	}
 	a.notePulled(p.Repo, p.Digest)
-	return ref, nil
+	return ref, pulled, nil
+}
+
+// pulledTag names a pulled image here besides its digest: <proxy>/<repo>:<digest's first 12>.
+func pulledTag(host, repo, digest string) string {
+	return host + "/" + repo + ":" + strings.TrimPrefix(digest, "sha256:")[:12]
 }
 
 func lastLine(s string) string {
@@ -197,16 +206,17 @@ func (a *Agent) chatImage(ctx context.Context, spec *core.ChatSpec, logs *buildL
 		return img.Tag, err
 	}
 	if spec.Base != nil {
-		if _, err := a.pullImage(ctx, spec.Base); err != nil {
+		if _, _, err := a.pullImage(ctx, spec.Base); err != nil {
 			return "", err
 		}
 	}
-	ref, err := a.pullImage(ctx, spec.Pull)
+	ref, pulled, err := a.pullImage(ctx, spec.Pull)
 	if err != nil {
 		return "", err
 	}
-	// what this machine built before it pulled its images
-	go core.PruneImages("switchboard/p-"+spec.ProjectID, "", a.hostLabel())
+	if pulled { // what this machine built before it pulled its images
+		go core.PruneImages("switchboard/p-"+spec.ProjectID, "", a.hostLabel())
+	}
 	return ref, nil
 }
 
@@ -231,7 +241,7 @@ func (a *Agent) baseImage(ctx context.Context) (string, error) {
 	if err := a.checkPull(p, "", true); err != nil {
 		return "", err
 	}
-	if _, err := a.pullImage(ctx, p); err != nil {
+	if _, _, err := a.pullImage(ctx, p); err != nil {
 		return "", err
 	}
 	return tag, nil
@@ -269,13 +279,19 @@ func (a *Agent) askBase(ctx context.Context) (*core.ImagePull, error) {
 func (a *Agent) tidyPulled(keep map[string]bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := core.Docker(ctx, "images", "--digests", "--filter", "reference=*/sb/*", "--format", "{{.Repository}}|{{.Digest}}")
+	// (all of them, untagged ones too, matched here: the stores' reference filters differ for
+	// digest-only names, and the classic store lists an untagged image only with -a)
+	out, err := core.Docker(ctx, "images", "-a", "--digests", "--format", "{{.Repository}}|{{.Tag}}|{{.Digest}}")
 	if err != nil {
 		return
 	}
 	own := a.ownRegistryHosts()
 	for _, line := range strings.Fields(out) {
-		full, digest, _ := strings.Cut(line, "|")
+		f := strings.Split(line, "|")
+		if len(f) != 3 {
+			continue
+		}
+		full, tag, digest := f[0], f[1], f[2]
 		host, repo, _ := strings.Cut(full, "/")
 		if !core.ValidRegistryRepo(repo) || !core.ValidDigest(digest) || !own[host] {
 			continue
@@ -290,7 +306,17 @@ func (a *Agent) tidyPulled(keep map[string]bool) {
 		cur := a.reg.pulled[repo]
 		a.reg.mu.Unlock()
 		if host != a.reg.host || cur != digest {
-			if _, err := core.Docker(ctx, "rmi", full+"@"+digest); err == nil {
+			names := []string{full + "@" + digest}
+			if tag != "<none>" && tag != "" {
+				names = append(names, full+":"+tag)
+			}
+			removed := false
+			for _, n := range names { // (one at a time: removing one name may take the other with it)
+				if _, err := core.Docker(ctx, "rmi", n); err == nil {
+					removed = true
+				}
+			}
+			if removed {
 				log.Printf("removed the image %s@%s (no longer needed here)", repo, digest[:19])
 			}
 		}

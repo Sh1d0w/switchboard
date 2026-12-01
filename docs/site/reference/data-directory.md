@@ -201,6 +201,7 @@ A pool machine (`switchboardd machine`) keeps the same kind of layout for the ch
 ├── build/<project id>/                last image build of each project (only on a machine
 │                                      with another kind of CPU than the server)
 ├── registry-port                      the port of the loopback proxy Docker pulls through
+├── registry-port.old                  its earlier ports, when one was taken (their images are tidied too)
 ├── pulled.json                        the image last pulled for the base and each project
 ├── tmp/                               scratch space for syncs, emptied on start
 ├── projects/<project id>/
@@ -222,7 +223,7 @@ $XDG_RUNTIME_DIR/sbm/                  machine -run
 
 `specs/<chat id>.json` holds the chat and project ids, the branch, the repository names and the network policy. It holds no secrets. When the machine connects, and on every cleanup sweep, the control plane tells it which chats and projects it should still hold. The machine agent removes the rest, but never what is running there.
 
-A machine pulls its images from the control plane's registry (see [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server)). The machine agent runs a read-only proxy for that on `127.0.0.1`. `registry-port` keeps its port, so the images Docker already has keep their names (`127.0.0.1:<port>/sb/…`) across restarts. Its password is made anew at each start and written only to `docker/config.json` in the runtime directory, which only the machine agent's own `docker pull` uses. `pulled.json` records the digest pulled last for each repository: the images the clean-up keeps. A machine with another kind of CPU than the server builds its own images, as before: only such a machine uses `build/` and `b/`.
+A machine pulls its images from the control plane's registry (see [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server)). The machine agent runs a read-only proxy for that on `127.0.0.1`. `registry-port` keeps its port, so the images Docker already has keep their names (`127.0.0.1:<port>/sb/…`) across restarts. Each pulled image also gets a tag, the first 12 characters of its digest (`127.0.0.1:<port>/sb/p-<project>:<digest>`): Docker counts an image known only by its digest as dangling, and any image prune would remove it, so the next chat would fetch it again. If that port is taken at a start, it gets another, and the old one goes to `registry-port.old` so the images pulled under it are still tidied away. Its password is made anew at each start and written only to `docker/config.json` in the runtime directory, which only the machine agent's own `docker pull` uses. `pulled.json` records the digest pulled last for each repository: the images the clean-up keeps. A machine with another kind of CPU than the server builds its own images, as before: only such a machine uses `build/` and `b/`.
 
 The machine's installer also writes:
 

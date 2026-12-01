@@ -17,9 +17,6 @@ import (
 func (rt *threadRT) setOldRunner(old bool) {
 	rt.mu.Lock()
 	rt.oldRunner = old
-	if !old {
-		rt.renewing = false
-	}
 	rt.mu.Unlock()
 }
 
@@ -95,6 +92,9 @@ func (e *Engine) renewedRunner(threadID, image string) {
 	if rt := e.liveRuntime(threadID); rt != nil {
 		rt.setOldRunner(false)
 		rt.setImage(image)
+		rt.mu.Lock() // (only a start ends a renewal: a machine's report doesn't)
+		rt.renewing = false
+		rt.mu.Unlock()
 	}
 }
 

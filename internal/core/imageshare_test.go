@@ -175,3 +175,15 @@ func TestBuildCachePruneMatchesOnlySwitchboardSteps(t *testing.T) {
 		}
 	}
 }
+
+// A machine's report (every poll) doesn't end a restart under way: only the new container's
+// start does. (A restart onto a new image can wait minutes for a build and a push.)
+func TestReportDoesNotEndRenewal(t *testing.T) {
+	rt := &threadRT{id: "t1"}
+	rt.renewing = true
+	rt.setOldRunner(false)
+	rt.setImage("sha256:x")
+	if !rt.renewDue() {
+		t.Fatal("a machine's report ended the restart under way")
+	}
+}
