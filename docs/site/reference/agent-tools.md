@@ -178,6 +178,8 @@ An agent's final action: delivers its result to the chat that started it. Agents
 
 **Proof check.** A report whose `changed_files` include a user-interface file (`.qml`, `.ui`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, Android `res/layout*/*.xml`, and `.kt`, `.swift` or `.dart` under a `ui`, `screen(s)`, `view(s)`, `widget(s)` or `compose` directory; not tests, `.test.`/`.spec.`/`.stories.` files or anything under `docs/`) is refused until the agent has shown its change since its task came: attached an image or a video (`attach`) or completed an `upload_image` for its pull request. The error names the files and says how (run the app offscreen or under Xvfb, screenshot, attach: that alone is enough; also into the pull request when `upload_image` works there). An agent that really can't passes `not_shown`, and its parent gets the report with "Not shown on screen (the agent's reason): …". The check runs after the todo check, never for a memory tidy, and lets a report without `changed_files` (an older runner) through.
 
+**Sources check.** After 2 or more `web_search` calls in the turn and no page opened (`webfetch`, or `curl`/`wget` and the like on an address), the first report is refused: "You searched N times and opened no page. Open the sources for the facts you report (webfetch), or say plainly in the report that they're unverified search snippets." The next one goes through, and so does one that already says "unverified". `artifact_create` and `artifact_update` with content are checked the same way, once a turn for all three. It runs after the proof check.
+
 ### `switchboard_set_pull_request_state`
 
 Changes a pull request's (GitHub) or merge request's (GitLab) state on one of the chat's repositories.

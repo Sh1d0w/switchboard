@@ -290,6 +290,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if err := e.proofGate(t, a); err != nil { // (a UI change never shown)
 				return "", err
 			}
+			if err := researchGate(rt, s("result")); err != nil { // (searched, opened no page: progress.go)
+				return "", err
+			}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
@@ -361,6 +364,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "artifact_create":
 		content, _ := a["content"].(string)
+		if err := researchGate(rt, content); err != nil { // (searched, opened no page: progress.go)
+			return "", err
+		}
 		ar := &store.Artifact{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: s("kind"), Title: s("title"), Content: content, Author: t.ID}
 		if ar.Kind == "" {
 			ar.Kind = "markdown"
@@ -372,6 +378,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		return fmt.Sprintf("Created artifact %s (version 1).", ar.ID), nil
 	case "artifact_update":
 		content, _ := a["content"].(string)
+		if err := researchGate(rt, content); err != nil {
+			return "", err
+		}
 		if cur, err := e.st.Artifact(s("id"), 0); err != nil || cur.ProjectID != t.ProjectID {
 			return "", fmt.Errorf("no artifact %q", s("id"))
 		}
@@ -431,7 +440,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			"draft": draft, "review": s("review")})
 
 	case "web_search":
-		return e.webSearchTool(ctx, t, a)
+		out, err := e.webSearchTool(ctx, t, a)
+		if err == nil {
+			rt.searched() // (for the research gate, progress.go)
+		}
+		return out, err
 
 	case "mcp_tools":
 		return e.mcpToolsTool(t, a)
