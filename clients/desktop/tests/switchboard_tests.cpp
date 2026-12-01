@@ -11,6 +11,10 @@
 #include <QtTest>
 #include <ctime>
 #include <numeric>
+#include <QtWebEngineQuick>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
 
 #include "chatmodel.h"
 #include "clipboard.h"
@@ -346,6 +350,49 @@ static QVariantList twoAccountProviders() {
     return {QVariantMap{{"id", "pv_w"}, {"name", "Work"}, {"kind", "anthropic"}},
             QVariantMap{{"id", "pv_p"}, {"name", "Personal"}, {"kind", "anthropic"}},
             QVariantMap{{"id", "pv_o"}, {"name", "OpenRouter"}, {"kind", "openrouter"}}};
+}
+
+// An HTML artifact as the html-artifact skill teaches: opted in to the theme, everything
+// inline, a canvas that redraws on sb-theme; it records what the sandbox let it do.
+static QByteArray themedDemoPage() {
+    return R"html(<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="switchboard-theme" content="app"><title>Sprint board</title>
+<style>
+body{margin:0;padding:20px;background:var(--sb-bg,#fff);color:var(--sb-text,#222);font:var(--sb-font-size,14px)/1.5 var(--sb-font,sans-serif)}
+h1{margin:0 0 4px;font-size:20px;color:var(--sb-strong,#000)}
+.sub{color:var(--sb-muted,#666);margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.card{background:var(--sb-surface,#f4f4f4);border:1px solid var(--sb-line,#ddd);border-radius:var(--sb-radius,8px);padding:12px}
+.n{font-size:24px;font-weight:600;color:var(--sb-strong,#000)}.l{color:var(--sb-muted,#666);font-size:12px}
+.ok{color:var(--sb-ok,green)}.warn{color:var(--sb-warn,orange)}.bad{color:var(--sb-bad,red)}
+button{background:var(--sb-accent,#36c);color:var(--sb-on-accent,#fff);border:0;border-radius:var(--sb-radius,6px);padding:8px 14px;font:inherit;margin-right:6px}
+button.ghost{background:var(--sb-accent-soft,#eef);color:var(--sb-accent,#36c)}
+canvas{width:100%;height:160px;display:block;background:var(--sb-surface-2,#eee);border-radius:var(--sb-radius,8px);margin-top:14px}
+code{font-family:var(--sb-mono,monospace);background:var(--sb-surface,#eee);padding:1px 5px;border-radius:4px}
+</style></head><body>
+<h1>Sprint board</h1><p class="sub">Follows the app's theme through <code>--sb-*</code> variables.</p>
+<div class="grid"><div class="card"><div class="n ok">18</div><div class="l">Done</div></div>
+<div class="card"><div class="n warn">5</div><div class="l">In review</div></div>
+<div class="card"><div class="n bad">2</div><div class="l">Blocked</div></div></div>
+<button>Start sprint</button><button class="ghost">Export</button>
+<canvas id="c"></canvas>
+<script>
+var cv=document.getElementById('c'),g=cv.getContext('2d'),pal={};
+window.__themeEvents=0;
+function readTheme(){var s=getComputedStyle(document.documentElement);function v(n,d){return s.getPropertyValue(n).trim()||d}
+pal={a:v('--sb-accent','#36c'),i:v('--sb-info','#0aa'),o:v('--sb-ok','#3a3'),m:v('--sb-magenta','#a3a'),t:v('--sb-muted','#888')}}
+function draw(){var w=cv.width=cv.clientWidth*devicePixelRatio,h=cv.height=cv.clientHeight*devicePixelRatio;g.clearRect(0,0,w,h);
+var d=[3,5,4,7,6,9,8,11,10,13],cs=[pal.a,pal.i,pal.o,pal.m],bw=w/d.length;
+for(var k=0;k<d.length;k++){g.fillStyle=cs[k%4];var bh=d[k]/13*(h-24);g.fillRect(k*bw+bw*0.2,h-bh-12,bw*0.6,bh)}
+g.strokeStyle=pal.t;g.lineWidth=2;g.beginPath();g.moveTo(0,h-11);g.lineTo(w,h-11);g.stroke()}
+readTheme();draw();
+addEventListener('sb-theme',function(){window.__themeEvents++;readTheme();draw()});
+try{eval('1');window.__evalResult='ok'}catch(e){window.__evalResult='blocked'}
+try{window.__webgl=document.createElement('canvas').getContext('webgl')?'on':'none'}catch(e){window.__webgl='none'}
+try{localStorage.setItem('x','1');window.__storage='ok'}catch(e){window.__storage='blocked'}
+window.__ready=true;
+</script></body></html>)html";
 }
 
 // Omarchy-style palettes for pictures in both looks.
@@ -925,6 +972,141 @@ private slots:
         const QByteArray html = PreviewSandbox::csp("html"), diagram = PreviewSandbox::csp("mermaid");
         QVERIFY(html.startsWith("default-src 'none'") && html.contains("form-action 'none'") && !html.contains("'self'"));
         QVERIFY(diagram.contains("script-src 'self'") && !diagram.contains("unsafe-eval"));
+        // no eval on either kind (as on Android), and nothing a page could connect to or start
+        for (const QByteArray &p : {html, diagram}) {
+            QVERIFY(!p.contains("unsafe-eval"));
+            for (const char *d : {"connect-src 'none'", "worker-src 'none'", "child-src 'none'", "object-src 'none'", "img-src data:"})
+                QVERIFY2(p.contains(d), d);
+        }
+    }
+
+    // A page opts in to the app's theme with <meta name="switchboard-theme"> in its head;
+    // the tag in a script, a comment or the body doesn't count.
+    void previewThemeIsOptIn() {
+        for (const char *yes : {"<meta name=\"switchboard-theme\" content=\"app\"><p>x",
+                                "<!doctype html><html><head><META NAME='switchboard-theme' CONTENT='app'></head><body>x",
+                                "<head><meta charset=utf-8><meta name=switchboard-theme content=app>",
+                                "<meta content=\"app\" name=\"switchboard-theme\"/>"})
+            QVERIFY2(PreviewSandbox::optsIn(yes), yes);
+        for (const char *no : {"<p>plain</p>",
+                               "<head></head><body><meta name=\"switchboard-theme\" content=\"app\">",
+                               "<head><script>const t='<meta name=\"switchboard-theme\">'</script></head>",
+                               "<!-- <meta name=\"switchboard-theme\" content=\"app\"> --><p>x",
+                               "<body><pre>&lt;meta name=\"switchboard-theme\"&gt;</pre><meta name=\"switchboard-theme\">",
+                               "<meta name=\"switchboard-themes\" content=\"app\">",
+                               "<meta property=\"og:title\" content=\"switchboard-theme\">"})
+            QVERIFY2(!PreviewSandbox::optsIn(no), no);
+    }
+
+    // The theme a page gets: every variable of the contract (the same names on Android and in
+    // the html-artifact skill), the colour scheme, and nothing that could leave the rule.
+    void previewThemeVariables() {
+        QCOMPARE(PreviewSandbox::themeVars(),
+                 QStringList({"bg", "surface", "surface-2", "line", "text", "strong", "muted", "accent", "on-accent",
+                              "accent-soft", "ok", "warn", "bad", "info", "magenta", "blue", "orange", "radius", "font",
+                              "mono", "font-size"}));
+        Theme theme(QDir::tempPath() + "/sb-no-theme"); // Tokyo Night defaults
+        const QVariantMap t = PreviewSandbox::themeTokens(&theme);
+        QVERIFY(t.value("dark").toBool());
+        const QString css = PreviewSandbox::themeCss(t);
+        QVERIFY2(css.startsWith(":root{color-scheme:dark;--sb-bg:#1a1b26;--sb-surface:#24283b;"), qPrintable(css));
+        for (const QString &v : PreviewSandbox::themeVars())
+            QVERIFY2(css.contains(";--sb-" + v + ":"), qPrintable(v));
+        QVERIFY(css.contains("--sb-accent-soft:rgba(")); // translucent colours as rgba(), not #aarrggbb
+        QVERIFY(css.endsWith("}") && css.count('{') == 1 && css.count('}') == 1);
+        // a hostile value can't close the rule or the style element
+        QVariantMap bad = t;
+        bad["font"] = "x}</style><script>alert(1)</script>{";
+        bad["dark"] = false;
+        const QString page = PreviewSandbox::themed("<p>hi</p>", bad);
+        QVERIFY(!page.contains("<script"));
+        QVERIFY(page.startsWith("<!doctype html><html data-sb-theme=\"light\"><head><meta charset=\"utf-8\"><style id=\"sb-theme\">:root{color-scheme:light;"));
+        QVERIFY(page.endsWith("</style><p>hi</p>"));
+        // the live update: one script, the values as JSON
+        const QString js = PreviewSandbox::themeScript(t);
+        QVERIFY(js.contains("getElementById('sb-theme')") && js.contains("new Event('sb-theme')") && js.contains("\"mode\":\"dark\""));
+    }
+
+    // The sandbox for real (WebEngine, offscreen): an opted-in page gets the variables and the
+    // theme's background, eval and WebGL are off, and a theme change reaches the running page
+    // without reloading it. A page that doesn't opt in stays as it was, on white.
+    void previewThemedPageFollowsTheTheme() {
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        auto writePalette = [&](const QString &look) {
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            colors.write(paletteToml(look));
+        };
+        writePalette("dark");
+        Theme theme(themeDir.path());
+        PreviewSandbox preview;
+        QmlHarness h(560, 640);
+        h.view.rootContext()->setContextProperty("theme", &theme);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; property var result; property bool done\n"
+                        " function js(code) { done = false; sv.runJavaScript(code, function(r) { result = r; done = true }) }\n"
+                        " SandboxView { id: sv; objectName: \"sv\"; anchors.fill: parent } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *root = h.view.rootObject(), *sv = h.find("sv");
+        auto js = [&](const QString &code) -> QVariant {
+            QMetaObject::invokeMethod(root, "js", Q_ARG(QVariant, code));
+            if (!QTest::qWaitFor([&] { return root->property("done").toBool(); }, 10000))
+                return QVariant("(no answer)");
+            return root->property("result");
+        };
+        const QString demo = QString::fromUtf8(themedDemoPage());
+        QVERIFY(PreviewSandbox::optsIn(demo));
+        sv->setProperty("source", demo);
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready === true").toBool(), 20000);
+        QCOMPARE(js("window.__themeEvents").toInt(), 0); // baked in: nothing pushed on load
+        QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("#1a1b26"));
+        const QString bgVar = "getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()";
+        QCOMPARE(js(bgVar).toString(), QString("#1a1b26"));
+        QCOMPARE(js("getComputedStyle(document.body).backgroundColor").toString(), QString("rgb(26, 27, 38)"));
+        QCOMPARE(js("document.documentElement.getAttribute('data-sb-theme')").toString(), QString("dark"));
+        QCOMPARE(js("document.documentElement.getAttribute('lang')").toString(), QString("en")); // the page's own <html> merged
+        QCOMPARE(js("window.__evalResult").toString(), QString("blocked"));
+        QCOMPARE(js("window.__webgl").toString(), QString("none"));
+        QCOMPARE(js("window.__storage").toString(), QString("blocked"));
+        h.shot("html-artifact-themed-dark");
+
+        // the theme changes: the running page follows, without a reload
+        QVERIFY(js("window.__x = 42; true").toBool());
+        QSignalSpy changed(&theme, &Theme::changed);
+        writePalette("light");
+        QTRY_VERIFY_WITH_TIMEOUT(changed.count() > 0, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(js(bgVar).toString(), QString("#eff1f5"), 5000);
+        QCOMPARE(js("window.__x").toInt(), 42);
+        QCOMPARE(js("document.documentElement.getAttribute('data-sb-theme')").toString(), QString("light"));
+        QVERIFY(js("window.__themeEvents").toInt() >= 1); // (the file may be read half-written first)
+        QCOMPARE(js("getComputedStyle(document.documentElement).getPropertyValue('--sb-accent').trim()").toString(), QString("#1e66f5"));
+        QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("#eff1f5"));
+        QTest::qWait(300); // (the canvas redraws in the new colours)
+        h.shot("html-artifact-themed-light");
+
+        // a page that doesn't opt in: no variables, white behind it, and a theme change leaves it alone
+        sv->setProperty("source", QString("<!doctype html><title>t</title><style>body{font:15px sans-serif;margin:24px}</style>"
+                                          "<h2>Plain page</h2><p>No theme tag: shown as written, on white.</p>"
+                                          "<script>window.__ready2=true</script>"));
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready2 === true").toBool(), 20000);
+        QCOMPARE(js(bgVar).toString(), QString());
+        QVERIFY(js("document.getElementById('sb-theme') === null").toBool());
+        QCOMPARE(sv->property("backgroundColor").value<QColor>(), QColor("white"));
+        h.shot("html-artifact-unthemed");
+
+        // a theme change that comes as a new page starts loading (the old one still shown, with
+        // no theme in it) reaches the new page once it has loaded: it isn't spent on the old one
+        sv->setProperty("source", QString("<!doctype html><meta name=\"switchboard-theme\" content=\"app\">"
+                                          "<p>next</p><script>window.__themeEvents=0;window.__ready3=true;"
+                                          "addEventListener('sb-theme',function(){window.__themeEvents++})</script>"));
+        QCoreApplication::processEvents();                // (its reload runs: the new page starts loading)
+        sv->setProperty("pushedTheme", QString("stale")); // as if the theme had changed since it was built
+        QMetaObject::invokeMethod(sv, "pushTheme");       // the change arrives at once
+        QTRY_VERIFY_WITH_TIMEOUT(js("window.__ready3 === true").toBool(), 20000);
+        QTRY_COMPARE_WITH_TIMEOUT(js("window.__themeEvents").toInt(), 1, 5000);
+        QCOMPARE(sv->property("pushedTheme").toString(), PreviewSandbox::themeScript(&theme));
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
     }
 
     void markdownNeverLoadsRemoteImages() {
@@ -1039,6 +1221,76 @@ private slots:
         QVERIFY(md.renderCached(text, 14).contains("Fix chat follow"));
         QVERIFY(md.render(text, 14).contains("href=\"chat:t07cb27175a\""));
         QVERIFY(md.chatLinked(text).contains(">Fix chat follow<"));
+    }
+
+    // The keyboard help (F1, Ctrl+/) fits the window: descriptions wrap inside the card, the card
+    // is no taller than the window, its list scrolls under a fixed title, and a click inside the
+    // card leaves it open while one outside closes it. Pictures with SB_SHOTS.
+    void helpOverlayFitsWindow() {
+        const QList<QSize> sizes{QSize(1200, 900), QSize(720, 640), QSize(600, 420)};
+        const QByteArray qml = "import QtQuick\nRectangle { color: Ui.bg\n"
+                               "  HelpOverlay { objectName: \"help\"; Component.onCompleted: toggle() } }";
+        // the pictures first, so they exist even when a check below fails
+        if (!qEnvironmentVariableIsEmpty("SB_SHOTS"))
+            for (const QSize sz : sizes) {
+                QmlHarness h(sz.width(), sz.height());
+                QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
+                QTRY_COMPARE(qobject_cast<QQuickItem *>(h.find("help"))->opacity(), 1.0);
+                h.shot(QString("help-%1x%2").arg(sz.width()).arg(sz.height()));
+            }
+        for (const QSize sz : sizes) {
+            const QString tag = QString("%1x%2").arg(sz.width()).arg(sz.height());
+            QmlHarness h(sz.width(), sz.height());
+            QVERIFY2(h.load(qml), qPrintable(h.warnings.join("\n")));
+            auto *help = qobject_cast<QQuickItem *>(h.find("help"));
+            QVERIFY(help);
+            QTRY_COMPARE(help->opacity(), 1.0);
+            auto *card = qobject_cast<QQuickItem *>(h.find("helpCard"));
+            auto *list = qobject_cast<QQuickItem *>(h.find("helpList"));
+            QVERIFY2(card && list, qPrintable(tag));
+
+            // the card lies inside the window
+            const QRectF c = card->mapRectToScene(QRectF(0, 0, card->width(), card->height()));
+            QVERIFY2(c.left() >= 0 && c.top() >= 0 && c.right() <= sz.width() && c.bottom() <= sz.height(),
+                     qPrintable(tag + QString(": card %1,%2 %3x%4").arg(c.x()).arg(c.y()).arg(c.width()).arg(c.height())));
+            QVERIFY2(card->width() <= 560, qPrintable(tag));
+
+            // every description wraps within its own width and stays inside the card's padding
+            const auto descs = itemsNamed(card, "helpDesc");
+            QCOMPARE(descs.size(), 27); // (every row of the model)
+            for (QQuickItem *d : descs) {
+                const QString t = d->property("text").toString();
+                QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
+                         qPrintable(tag + ": not wrapped: " + t));
+                const QRectF r = d->mapRectToItem(card, QRectF(0, 0, d->width(), d->height()));
+                QVERIFY2(r.left() >= 24 - 0.5 && r.right() <= card->width() - 24 + 0.5,
+                         qPrintable(tag + QString(": outside the card (%1..%2 of %3): ").arg(r.left()).arg(r.right()).arg(card->width()) + t));
+            }
+
+            // the list scrolls when the window is short; the wheel moves it
+            const qreal contentH = list->property("contentHeight").toReal();
+            if (sz.height() <= 640) {
+                QVERIFY2(contentH > list->height(), qPrintable(tag + ": expected the list to scroll"));
+                const QPointF mid = list->mapToScene(QPointF(list->width() / 2, list->height() / 2));
+                QWheelEvent wheel(mid, h.view.mapToGlobal(mid), QPoint(), QPoint(0, -240), Qt::NoButton,
+                                  Qt::NoModifier, Qt::NoScrollPhase, false);
+                QCoreApplication::sendEvent(&h.view, &wheel);
+                QTRY_VERIFY2(list->property("contentY").toReal() > 0, qPrintable(tag + ": the wheel didn't scroll"));
+                h.shot("help-" + tag + "-scrolled");
+            } else {
+                QVERIFY2(contentH <= list->height() + 0.5, qPrintable(tag + ": expected everything to show"));
+            }
+
+            // a click inside the card (on the list, and on the title) leaves it open
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, list->mapToScene(QPointF(list->width() / 2, 10)).toPoint());
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, card->mapToScene(QPointF(card->width() / 2, 20)).toPoint());
+            QTest::qWait(400);
+            QVERIFY2(help->opacity() == 1.0, qPrintable(tag + ": a click inside the card closed the help"));
+            // one outside closes it
+            QTest::mouseClick(&h.view, Qt::LeftButton, {}, QPoint(5, 5));
+            QTRY_COMPARE(help->opacity(), 0.0);
+            QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+        }
     }
 
     // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
@@ -7441,5 +7693,23 @@ Rectangle {
     }
 };
 
-QTEST_MAIN(SwitchboardTests)
+// QTEST_MAIN, with the web engine set up as the app does (main.cpp): the preview sandbox's
+// scheme and WebEngine must both precede the application object.
+// The harnesses draw with the software renderer (SB_SHOTS_GPU: the platform's), chosen before
+// WebEngine sets up the scene graph. Chromium's own sandbox can't run as root (containers).
+int main(int argc, char *argv[]) {
+    if (qEnvironmentVariableIsEmpty("SB_SHOTS_GPU"))
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+#ifdef Q_OS_UNIX
+    if (geteuid() == 0 && qEnvironmentVariableIsEmpty("QTWEBENGINE_DISABLE_SANDBOX"))
+        qputenv("QTWEBENGINE_DISABLE_SANDBOX", "1");
+#endif
+    PreviewSandbox::registerScheme();
+    QtWebEngineQuick::initialize();
+    QGuiApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi, true);
+    SwitchboardTests tc;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tc, argc, argv);
+}
 #include "switchboard_tests.moc"

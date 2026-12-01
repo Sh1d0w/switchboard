@@ -97,7 +97,9 @@ from the GitLab list.
   file, compared with the default branch. It updates after each turn.
 - **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
   and mermaid diagrams render in a sandbox with no network (`</>` shows the source). If a
-  page tries to open a link you get its address and an **Open in browser** button.
+  page tries to open a link you get its address and an **Open in browser** button. A page
+  with `<meta name="switchboard-theme" content="app">` shows on the theme's background with
+  its `--sb-*` colours; switch the Omarchy theme and it follows without reloading.
 - **Memory** (Ctrl+Shift+M): the project's memory files. Search them (words; and meaning
   with an embedding model), read, edit (Ctrl+S), add a note, delete a note (MEMORY.md, the
   index, can't be deleted).

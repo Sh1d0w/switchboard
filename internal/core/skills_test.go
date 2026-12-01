@@ -44,6 +44,32 @@ func TestSystemBootstrapSkillParses(t *testing.T) {
 	}
 }
 
+// The HTML artifact skill states the theme contract the desktop and Android sandboxes inject
+// (PreviewSandbox::themeVars, SandboxPages.THEME_VARS): the same names in all three places.
+func TestSystemHTMLArtifactSkillParses(t *testing.T) {
+	s, ok := systemSkills["html-artifact"]
+	if !ok {
+		t.Fatal("no system html-artifact skill")
+	}
+	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
+		t.Errorf("html-artifact skill frontmatter: %+v", s)
+	}
+	for _, want := range []string{
+		`<meta name="switchboard-theme" content="app">`, "data-sb-theme", "sb-theme", "localStorage", "sessionStorage", "IndexedDB", "eval", "WebGL",
+		"data:", "2 MB", "touch-action: none", "requestAnimationFrame", "switchboard_artifact_create", "switchboard_artifact_update",
+		"--sb-bg", "--sb-surface", "--sb-surface-2", "--sb-line", "--sb-text", "--sb-strong", "--sb-muted", "--sb-accent",
+		"--sb-on-accent", "--sb-accent-soft", "--sb-ok", "--sb-warn", "--sb-bad", "--sb-info", "--sb-magenta", "--sb-blue",
+		"--sb-orange", "--sb-radius", "--sb-font", "--sb-mono", "--sb-font-size",
+	} {
+		if !strings.Contains(s.Body, want) {
+			t.Errorf("html-artifact skill doesn't mention %q", want)
+		}
+	}
+	if len(s.Body) > maxSkillBody {
+		t.Errorf("html-artifact skill is %d bytes", len(s.Body))
+	}
+}
+
 func TestParseSkill(t *testing.T) {
 	s, err := ParseSkill("---\nname: release\ndescription: \"Cut a release: tag, notes\"\narguments: 'version'\nauthor: x\n---\n\nDo it.\n")
 	if err != nil {

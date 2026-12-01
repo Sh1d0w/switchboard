@@ -204,7 +204,7 @@ func TestSkillsAPI(t *testing.T) {
 	if code, _ := do(t, h, "PUT", base+"/bootstrap", "", `{"description":"Ours","body":"Our way."}`); code != 200 {
 		t.Fatalf("save: %d", code)
 	}
-	if l := list(); len(l) != 2 || l[0]["source"] != "project" || l[0]["overrides"] != true || l[1]["shadowed"] != true {
+	if l := list(); len(l) != 3 || l[0]["source"] != "project" || l[0]["overrides"] != true || l[1]["shadowed"] != true {
 		t.Errorf("override: %v", l)
 	}
 	if code, s := do(t, h, "GET", base+"/bootstrap", "", ""); code != 200 || s["body"] != "Our way.\n" || s["updated_by"] != "user" {
