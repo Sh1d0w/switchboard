@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,6 +118,9 @@ func (s *Skill) normalize() error {
 	s.Body = strings.TrimSpace(strings.ReplaceAll(s.Body, "\r\n", "\n")) + "\n"
 	if !ValidSkillName(s.Name) {
 		return fmt.Errorf("invalid skill name %q: use 1–40 lowercase letters, digits and dashes", s.Name)
+	}
+	if slices.Contains(composerActions, s.Name) {
+		return fmt.Errorf("/%s is one of the composer's actions: choose another name for the skill", s.Name)
 	}
 	if err := skillLine("description", s.Description, maxSkillDesc, true); err != nil {
 		return err
