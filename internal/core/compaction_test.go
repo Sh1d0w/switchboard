@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -123,20 +124,30 @@ func needOpenCode(t *testing.T) string {
 	if err != nil {
 		t.Skip("opencode is not installed")
 	}
+	// the chats run the version the base image pins: another one compacts differently
+	df, err := os.ReadFile(filepath.Join("..", "..", "images", "base", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`opencode-ai@([0-9][0-9.]*)`).FindSubmatch(df)
+	if m == nil {
+		t.Fatal("the base image pins no opencode-ai version")
+	}
+	out, _ := exec.Command(p, "--version").Output()
+	if f := strings.Fields(string(out)); len(f) == 0 || strings.TrimPrefix(f[len(f)-1], "v") != string(m[1]) {
+		t.Skipf("opencode on PATH is %q, the chats run %s (put that one first on PATH)", strings.TrimSpace(string(out)), m[1])
+	}
 	return p
 }
 
-// TestCompactionReplacesTheSummarisedMessages: after a compaction, the conversation sent
-// to the model holds the summary and the recent turns it kept, and no longer holds the
-// messages the summary stands for.
-func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
-	if testing.Short() {
-		t.Skip("drives the agent: slow")
-	}
-	bin := needOpenCode(t)
-	stub := &stubProvider{replyTokens: 6000}
+// openCodeHome sets up a home for the pinned OpenCode as a chat's container has it: the
+// chat's own config (a coordinator's, with a 64k model), with the stub in place of the
+// gateway. It returns the binary, the environment to run it in, and its work directory.
+func openCodeHome(t *testing.T, stub *stubProvider) (bin string, env []string, work string) {
+	t.Helper()
+	bin = needOpenCode(t)
 	srv := httptest.NewServer(stub)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	e := newTestEngine(t)
 	pv, _ := e.st.CreateProvider("local", "openai-compatible", srv.URL+"/v1", "")
@@ -171,14 +182,26 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	work := filepath.Join(home, "work")
+	work = filepath.Join(home, "work")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(),
+	env = append(os.Environ(),
 		"HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
 		"OPENCODE_DISABLE_MODELS_FETCH=1", "NO_COLOR=1")
+	return bin, env, work
+}
+
+// TestCompactionReplacesTheSummarisedMessages: after a compaction, the conversation sent
+// to the model holds the summary and the recent turns it kept, and no longer holds the
+// messages the summary stands for.
+func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives the agent: slow")
+	}
+	stub := &stubProvider{replyTokens: 6000}
+	bin, env, work := openCodeHome(t, stub)
 	// Each turn is a marker only that turn carries, so what a request still holds is plain.
 	marker := func(i int) string { return fmt.Sprintf("MARKERX%02d", i) }
 	run := func(i int) {
@@ -204,6 +227,18 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 	}
 	if compactedAfter < 0 {
 		t.Fatalf("no compaction in %d turns (%d requests)", turns, len(stub.bodies))
+	}
+	// the gateway tells the summariser's request from the agent's (context_compacted is
+	// reported from it): the real OpenCode's request, not a fixture of what it once sent
+	stub.mu.Lock()
+	summariser := stub.bodies[compactedAfter]
+	stub.mu.Unlock()
+	if r, err := parseRequest(KindCompatible, "/chat/completions", []byte(summariser)); err != nil || !r.Compaction {
+		last := ""
+		if req := stub.reqs[compactedAfter]; len(req.Messages) > 0 {
+			last = string(req.Messages[len(req.Messages)-1].Content)
+		}
+		t.Errorf("the gateway doesn't take OpenCode's compaction request for one (%v); its last message starts %.200q", err, last)
 	}
 	steps := stub.agentStepsAfter(compactedAfter)
 	if len(steps) == 0 { // the turn after the compaction has not been sent yet

@@ -58,7 +58,7 @@ Rectangle {
                         ["Ctrl+Enter", qsTr("In a comment: add it to your review (in the review's message: send it)")],
                         ["Ctrl+Shift+Enter", qsTr("In a comment: send it to the agent now")],
                         ["Ctrl+Shift+A", qsTr("Artifacts")], ["Ctrl+Shift+F", qsTr("Search and manage artifacts")], ["Ctrl+Shift+T", qsTr("Automations")], ["Ctrl+Shift+M", qsTr("Project memory")], ["Ctrl+Shift+P", qsTr("Pull requests")],
-                        ["/", qsTr("At the start of a message: run one of the project's skills")], ["Ctrl+Shift+K", qsTr("Project skills")],
+                        ["/", qsTr("At the start of a message: an action (/compact, /clear) or one of the project's skills")], ["Ctrl+Shift+K", qsTr("Project skills")],
                         ["Ctrl+,", qsTr("Project settings")], ["Ctrl+Shift+S", qsTr("Settings: models and Git")],
                         ["Esc", qsTr("Close panel or dialog")], [["F1", "Ctrl+/"], qsTr("This help")], ["Ctrl+Q", qsTr("Quit")]
                     ]

@@ -272,10 +272,16 @@ func TestIsCompaction(t *testing.T) {
 	first := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"<conversation>\nuser: hi\n</conversation>\n\nCreate a new anchored summary"}],"tools":[]}`
 	anthropic := `{"messages":[{"role":"user","content":[{"type":"text","text":"<conversation>\n...</conversation>"}]}]}`
 	google := `{"contents":[{"role":"user","parts":[{"text":"<conversation>\n...</conversation>\n<prior-summary>"}]}]}`
+	// OpenCode 1.19.6 leads the conversation with a sentence
+	led := `{"messages":[{"role":"system","content":"x"},{"role":"user","content":"Here is the conversation so far:\n\n<conversation>\n[User]: \"hi\"\n</conversation>\nCreate a new anchored summary"}]}`
+	ledBlocks := `{"messages":[{"role":"user","content":[{"type":"text","text":"Here is the conversation so far:\n<conversation>\n...</conversation>"}]}]}`
+	// the user saying the same words is no compaction
+	said := `{"messages":[{"role":"user","content":"Here is the conversation so far: we fixed the bug"}]}`
 	// a step whose last message is a tool result quoting such text is no compaction
 	quoted := `{"messages":[{"role":"user","content":"read stats.go"},{"role":"tool","content":"<conversation>\n anchored summary"}],"tools":[{"type":"function"}]}`
 	withTools := `{"messages":[{"role":"user","content":"<conversation>\nx"}],"tools":[{"type":"function"}]}`
-	for body, want := range map[string]bool{step: false, first: true, anthropic: true, google: true, quoted: false, withTools: false} {
+	for body, want := range map[string]bool{step: false, first: true, anthropic: true, google: true, quoted: false, withTools: false,
+		led: true, ledBlocks: true, said: false} {
 		r, err := parseRequest(KindCompatible, "/chat/completions", []byte(body))
 		if err != nil || r.Compaction != want {
 			t.Errorf("%.50s…: %v %v", body, r, err)
@@ -350,7 +356,9 @@ func TestGatewayReportsCompactions(t *testing.T) {
 	defer srv.Close()
 	th := chatOn(t, e, KindCompatible, srv.URL+"/v1", "")
 	gw := newGateway(e, th.ID)
-	body := `{"model":"m1","messages":[{"role":"user","content":"<conversation>\nuser: hi\n</conversation>"}]}`
+	// the summariser's request as OpenCode 1.19.6 sends it (images/base/Dockerfile)
+	body := `{"model":"m1","messages":[{"role":"system","content":"You summarise conversations."},` +
+		`{"role":"user","content":"Here is the conversation so far:\n\n<conversation>\n[User]: \"hi\"\n</conversation>\nCreate a new anchored summary"}],"stream":true}`
 	send := func(parent string) {
 		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
 		if parent != "" {

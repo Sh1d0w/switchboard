@@ -69,15 +69,46 @@ a `<skill>` frame.
 
 ## Running a skill: `/name`
 
-Type `/` in the composer: the project's skills open above it. Filter by typing, move with
-↑/↓, complete with Tab or Enter, close with Esc.
+Type `/` in the composer: a list opens above it in two sections, **Actions** first, then the
+project's **Skills**. Filter by typing (both sections; one with nothing that matches is left
+out), move with ↑/↓ across both, complete with Tab or Enter, close with Esc.
 
-![The skill picker above the composer](../assets/skills-picker.png)
+![The / list above the composer: Actions, then Skills](../assets/slash-picker.png)
 
 When a message that starts with a known skill's name reaches the server (from any app or
 `sbctl send <chat> "/bootstrap"`), the server expands it: the agent gets a `[Switchboard]`
 note, your message as typed, and the skill. The transcript keeps your message with a
 **skill** chip. An unknown `/word` is sent as ordinary text.
+
+### Actions: `/compact` and `/clear`
+
+The two actions act on the open chat's context and send nothing to the agent:
+
+- **`/compact`** summarises the conversation so far now, the same compaction the agent does
+  on its own when its context fills. The chat shows working while it runs (it always runs to
+  its end: Stop marks the chat stopped and drops waiting messages, without cutting it short),
+  then the "Context compacted" line, which expands to the summary. Use it before a long new
+  task, or when the context gauge is close to full.
+- **`/clear`** frees the context: the agent's next turn starts a fresh session with only its
+  instructions (its role, the project's memory and the skills index). The transcript stays,
+  it's your record, with a line "Context cleared: the agent starts afresh from here" where
+  the agent's context begins again. Nothing else changes: the chat's branch, workspace,
+  todos, artifacts and memory are as they were. A later model switch hands the new model
+  only what was said after the line.
+
+`/clear` asks first, without a dialog: the first Enter (or click on its row) arms it and the
+row says "Press Enter again (or click) to clear the agent's context"; the second clears. Esc
+or any edit takes it back. `/compact` runs on Enter once the message is `/compact` (Enter on
+a partly typed `/comp` completes it first), or at once on a click.
+
+![/clear armed: the second Enter clears](../assets/slash-clear-armed.png)
+
+A chat at work does either when its current turn ends (a toast says so); messages you send
+meanwhile come after it. A chat whose agent isn't running is started for `/compact`; with
+nothing to compact yet (no conversation, or it was just cleared) you're told so. From the
+command line: `sbctl compact <chat>` and `sbctl clear <chat>`; over HTTP:
+`POST /api/v1/threads/{id}/compact` and `/clear` (see the [REST API](../reference/rest-api.md#chats-and-messages)).
+A skill can't be named `compact` or `clear`.
 
 ## Agents saving skills
 

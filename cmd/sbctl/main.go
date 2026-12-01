@@ -70,6 +70,9 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
   sbctl stop <chat-id> [--tree]
+  sbctl compact <chat-id>                            summarise the chat's context now (after its turn)
+  sbctl clear <chat-id>                              clear the chat's context: its agent's next turn
+                                                       starts afresh (the transcript stays)
   sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
@@ -305,6 +308,25 @@ func run(cmd string, args []string) error {
 			q = "?tree=1"
 		}
 		return call("POST", "/threads/"+pos[0]+"/stop"+q, nil, nil)
+	case "compact", "clear": // the composer's /compact and /clear
+		if err := need(args, 1, cmd+" <chat-id>"); err != nil {
+			return err
+		}
+		var res struct {
+			AfterTurn bool `json:"after_turn"`
+		}
+		if err := call("POST", "/threads/"+args[0]+"/"+cmd, nil, &res); err != nil {
+			return err
+		}
+		what := map[string]string{"compact": "compacted", "clear": "cleared"}[cmd]
+		if res.AfterTurn {
+			fmt.Printf("the context is %s when the chat's current turn ends\n", what)
+		} else if cmd == "compact" {
+			fmt.Println("compacting the context")
+		} else {
+			fmt.Println("context cleared: the agent's next turn starts afresh")
+		}
+		return nil
 	case "model":
 		if err := need(args, 2, "model <chat-id> <model-id>"); err != nil {
 			return err

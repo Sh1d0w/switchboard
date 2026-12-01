@@ -758,6 +758,7 @@ Rectangle {
     // The project's skills above the composer while a message starts with "/" (SkillPicker.qml).
     SkillPicker {
         id: skillPicker
+        objectName: "skillPicker"
         input: input
         card: card
         locked: pane.sendQueued
@@ -815,6 +816,10 @@ Rectangle {
     function send() {
         const text = input.text.trim()
         if (text === "" && strip.count === 0) {
+            sendQueued = false
+            return
+        }
+        if (skillPicker.takeTyped(text)) { // /compact, /clear: an action on the chat, not a message (files stay)
             sendQueued = false
             return
         }

@@ -353,25 +353,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
     const data = f.image ? images.get(f.sha) : undefined;
     if (data) prompt.push({ type: "image", mimeType: f.mime, data: data.toString("base64"), uri: `file://${f.path}` });
   }
-  // While the prompt runs, keep polling for control commands (cancel / restart / reload).
-  const ac = new AbortController();
-  let restartWith: string | null = null;
-  let reload = false; // new settings: applied once this turn ends, not by cutting it short
-  const controlLoop = (async () => {
-    while (!ac.signal.aborted) {
-      try {
-        const r = await ctl("GET", "/next?idle=0", undefined, ac.signal);
-        if (r.status !== 200) continue;
-        const cmd = r.json;
-        if (cmd.type === "cancel" || cmd.type === "restart") {
-          acp.notify("session/cancel", { sessionId });
-          if (cmd.type === "restart") restartWith = cmd.preface ?? "";
-        } else if (cmd.type === "reload") reload = true;
-      } catch {
-        if (!ac.signal.aborted) await sleep(500);
-      }
-    }
-  })();
+  const watch = watchControl();
   let stopReason = "error";
   let usage: unknown;
   try {
@@ -381,15 +363,97 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
   } catch (e: any) {
     emit("error", { message: `agent error: ${e?.message ?? e}` });
   }
-  ac.abort();
-  await controlLoop;
+  await watch.stop();
   closeBuf();
   const unpublished = await publishBranches();
   if (unpublished.length) emit("error", { message: `branch not published: ${unpublished.join("; ")}` });
   emit("run_finished", { stop_reason: stopReason, usage });
   await flush();
-  if (restartWith !== null) await restartAgent(restartWith);
-  else if (acp.dead || reload) await restartAgent(null); // null: resume the same session
+  await watch.apply();
+}
+
+// Commands that arrived during a turn and wait for its end (the user's /compact, /clear).
+const afterTurn: any[] = [];
+
+// While a turn runs, keep polling for control commands: cancel and restart cut it short; new
+// settings (reload), a compaction and a cleared context wait for its end (apply). A compaction
+// is never cut short (whole): OpenCode keeps a cancelled one pending and finishes it at the
+// start of the next turn, in place of the answer to that turn's message. Stop then only
+// marks the chat stopped (the server does), and a restart waits for the summary.
+function watchControl(whole = false) {
+  const ac = new AbortController();
+  let restartWith: string | null = null;
+  let reload = false;
+  const loop = (async () => {
+    while (!ac.signal.aborted) {
+      try {
+        const r = await ctl("GET", "/next?idle=0", undefined, ac.signal);
+        if (r.status !== 200) continue;
+        const cmd = r.json;
+        if (cmd.type === "cancel" || cmd.type === "restart") {
+          if (!whole) acp.notify("session/cancel", { sessionId });
+          if (cmd.type === "restart") restartWith = cmd.preface ?? "";
+        } else if (cmd.type === "reload") reload = true;
+        else if (cmd.type === "compact" || cmd.type === "clear") afterTurn.push(cmd);
+      } catch {
+        if (!ac.signal.aborted) await sleep(500);
+      }
+    }
+  })();
+  return {
+    async stop() {
+      ac.abort();
+      await loop;
+    },
+    async apply() {
+      if (restartWith !== null) await restartAgent(restartWith);
+      else if (acp.dead || reload) await restartAgent(null); // null: resume the same session
+    },
+  };
+}
+
+// /compact: OpenCode's ACP agent takes a prompt that is only "/compact" for its built-in
+// command and summarises the session (session.summarize), as it does by itself when the
+// context fills. It's a turn of its own, marked compact (the server does nothing else a turn
+// does), so the apps show the chat working; it runs to its end (watchControl). The summary
+// arrives as the agent's text; the gateway reports the compaction (context_compacted).
+async function compactNow() {
+  if (acp.dead) await restartAgent(null);
+  emit("run_started", { mail_ids: [], compact: true });
+  await flush();
+  const watch = watchControl(true);
+  let stopReason = "error";
+  try {
+    // (never with a preface: the text must be the command alone; a pending preface waits)
+    const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] });
+    stopReason = r?.stopReason ?? "end_turn";
+  } catch (e: any) {
+    emit("error", { message: `compaction failed: ${e?.message ?? e}` });
+  }
+  await watch.stop();
+  closeBuf();
+  emit("run_finished", { stop_reason: stopReason, compact: true });
+  await flush();
+  await watch.apply();
+}
+
+// /clear: the agent's next turn starts a fresh session (its system prompt, nothing of the
+// conversation), and nothing left over is prepended to it. The server marks the transcript.
+async function clearContext() {
+  preface = "";
+  try {
+    await restartAgent("");
+  } finally {
+    emit("runner", { state: "cleared" }); // (a failed start starts fresh on the next prompt too)
+    await flush();
+  }
+}
+
+async function runControl(cmd: any) {
+  if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
+  else if (cmd.type === "reload") await restartAgent(null);
+  else if (cmd.type === "compact") await compactNow();
+  else if (cmd.type === "clear") await clearContext();
 }
 
 async function main() {
@@ -428,19 +492,21 @@ async function main() {
     await flush();
   }
   for (;;) {
-    let r;
-    try {
-      r = await ctl("GET", "/next?idle=1");
-    } catch {
-      await sleep(1000);
-      continue;
+    let cmd = afterTurn.shift(); // held during the last turn: before any new work
+    if (!cmd) {
+      let r;
+      try {
+        r = await ctl("GET", "/next?idle=1");
+      } catch {
+        await sleep(1000);
+        continue;
+      }
+      if (r.status !== 200) continue;
+      cmd = r.json;
     }
-    if (r.status !== 200) continue;
-    const cmd = r.json;
     try {
       if (cmd.type === "prompt") await runPrompt(cmd.text, cmd.mail_ids ?? [], cmd.files ?? []);
-      else if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
-      else if (cmd.type === "reload") await restartAgent(null);
+      else await runControl(cmd);
     } catch (e: any) {
       emit("error", { message: `runner: ${e?.message ?? e}` });
       await flush();
