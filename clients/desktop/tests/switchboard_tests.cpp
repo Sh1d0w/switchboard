@@ -3432,6 +3432,161 @@ private slots:
         QCOMPARE(shown, names.size());
     }
 
+    // Spawns the agent limit refused, still pending: a muted row each after the coordinator's
+    // agents (before other top-level chats), with the role, how long it has waited and its
+    // task's first line; a pending_spawn event reloads them; drop asks once more, then DELETEs
+    // and the row goes. An older server without the list shows none. Picture with SB_SHOTS.
+    void pendingSpawnsInSidebar() {
+        MockGitHost host;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        QJsonArray pending{
+            QJsonObject{{"id", "ps_1"}, {"project_id", "ps"}, {"thread_id", "ms"}, {"role", "reviewer"}, {"task", "Review PR #36 for the login flow\nThen check the tests."},
+                        {"refusals", 2}, {"created", now - 12 * 60000}, {"updated", now}},
+            QJsonObject{{"id", "ps_2"}, {"project_id", "ps"}, {"thread_id", "ms"}, {"role", "docs-writer"}, {"task", "Document the pending spawns view"},
+                        {"refusals", 1}, {"created", now - 20000}, {"updated", now}},
+        };
+        bool older = false; // an older server: no list
+        host.custom = [&](const MockGitHost::Req &req, int &status, QByteArray &body) {
+            if (req.path == "/pending-spawns" && req.method == "GET") {
+                if (older) {
+                    status = 404;
+                    body = R"({"error":"not found"})";
+                } else {
+                    body = QJsonDocument(pending).toJson();
+                }
+                return true;
+            }
+            if (req.path.startsWith("/pending-spawns/") && req.method == "DELETE") {
+                const QString id = req.path.mid(16);
+                for (int i = 0; i < pending.size(); ++i)
+                    if (pending[i].toObject()["id"].toString() == id) {
+                        pending.removeAt(i);
+                        body = R"({"ok":true})";
+                        return true;
+                    }
+                status = 404;
+                body = R"({"error":"not found"})";
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 300, 400);
+        Backend &b = h.backend;
+        auto chat = [&](const char *id, const char *parent, const char *kind, const char *title, const char *status, qint64 created) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "ps"}, {"parent_id", parent}, {"kind", kind}, {"role", "implementer"},
+                                               {"title", title}, {"status", status}, {"created", created}, {"branch", ""}});
+        };
+        chat("ms", "", "orchestrator", "Switchboard", "running", 1);
+        chat("h1", "ms", "sub", "Fix the login redirect", "running", 2);
+        chat("h2", "ms", "sub", "Add the audit log", "running", 3);
+        chat("solo", "", "chat", "A chat of its own", "idle", 4);
+        b.m_projects = {QVariantMap{{"id", "ps"}, {"name", "Switchboard"}}};
+        b.m_projectId = "ps";
+        b.m_threadId = "ms";
+        b.m_collapsed.remove("ps");
+        b.loadPendingSpawns();
+        QTRY_COMPARE(b.m_pendingSpawns.size(), 2);
+        b.rebuildTree();
+        QStringList order;
+        QVariantMap first;
+        for (const auto &v : b.m_threadModel.rows()) {
+            const QVariantMap r = v.toMap();
+            order << r.value("key").toString();
+            if (r.value("key") == "w:ps_1")
+                first = r;
+        }
+        QCOMPARE(order, (QStringList{"p:ps", "t:h1", "t:h2", "w:ps_1", "w:ps_2", "t:solo"}));
+        QCOMPARE(first.value("rowType").toString(), QString("pending"));
+        QCOMPARE(first.value("title").toString(), QString("reviewer"));
+        QCOMPARE(first.value("detail").toString(), QString("Review PR #36 for the login flow")); // the first line
+        QCOMPARE(first.value("pendingId").toString(), QString("ps_1"));
+        QCOMPARE(first.value("count").toInt(), 2);
+
+        QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        QTRY_VERIFY(h.texts().contains("reviewer"));
+        QVERIFY(h.texts().contains("Review PR #36 for the login flow"));
+        QVERIFY(!h.texts().contains("Then check the tests."));
+        QVERIFY(h.texts().contains("waiting · 12m"));
+        QVERIFY(h.texts().split("\n").contains("waiting")); // (under a minute: no time yet)
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        h.shot("sidebar-pending-spawns");
+
+        // a pending_spawn event (a new one refused) reloads the list
+        pending.append(QJsonObject{{"id", "ps_3"}, {"project_id", "ps"}, {"thread_id", "ms"}, {"role", "tester"}, {"task", "Test the logout"},
+                                   {"refusals", 1}, {"created", now}, {"updated", now}});
+        b.handleEvent({{"id", 10}, {"type", "pending_spawn"}, {"project_id", "ps"}, {"thread_id", "ms"},
+                       {"payload", QVariantMap{{"action", "added"}, {"id", "ps_3"}, {"role", "tester"}}}});
+        QTRY_VERIFY(h.texts().contains("tester"));
+
+        // drop: the first click arms it, a second one (not a double click) drops it
+        QQuickItem *row = nullptr;
+        for (QQuickItem *r : itemsNamed(h.view.contentItem(), "pendingRow"))
+            for (QQuickItem *t : itemsNamed(r, "pendingRole"))
+                if (t->property("text") == "reviewer")
+                    row = r;
+        QVERIFY(row);
+        QTest::mouseMove(&h.view, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+        QQuickItem *drop = itemsNamed(row, "dropPending").value(0);
+        QVERIFY(drop);
+        QTRY_VERIFY(drop->isVisible() && drop->parentItem()->parentItem()->opacity() > 0.99);
+        h.click(drop);
+        QQuickItem *confirm = itemsNamed(row, "dropPendingConfirm").value(0);
+        QTRY_VERIFY(confirm && confirm->isVisible());
+        QCOMPARE(host.count("DELETE", "/pending-spawns/ps_1"), 0);
+        h.shot("sidebar-pending-spawn-drop");
+        QTest::qWait(550);
+        h.click(confirm);
+        QTRY_COMPARE(host.count("DELETE", "/pending-spawns/ps_1"), 1);
+        QTRY_VERIFY(!h.texts().contains("reviewer"));
+        QVERIFY(h.texts().contains("docs-writer"));
+        QCOMPARE(host.count("DELETE", "/pending-spawns/ps_2"), 0);
+
+        // an older server: no list, nothing shown, no toast
+        QSignalSpy toasts(&b, &Backend::toast);
+        older = true;
+        b.m_pendingSpawns.clear();
+        b.loadPendingSpawns();
+        QTRY_VERIFY(host.count("GET", "/pending-spawns") >= 4);
+        QTest::qWait(200);
+        QVERIFY(b.m_pendingSpawns.isEmpty());
+        QCOMPARE(toasts.count(), 0);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+    }
+
+    // A pending spawn follows the agents of the chat that asked: the main chat's at the first
+    // indent, another top-level coordinator's after its own agents, one level in; one whose
+    // chat isn't listed (archived) after the main chat's. Another project's stay there.
+    void pendingSpawnsFollowTheirChat() {
+        Backend b("http://127.0.0.1:1");
+        auto chat = [&](const char *id, const char *parent, const char *kind, qint64 created, bool archived = false) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "pj"}, {"parent_id", parent}, {"kind", kind}, {"role", "r"},
+                                               {"title", id}, {"status", "idle"}, {"created", created}, {"archived", archived}, {"branch", ""}});
+        };
+        chat("main", "", "orchestrator", 1);
+        chat("h1", "main", "sub", 2);
+        chat("co2", "", "orchestrator", 3);
+        chat("k1", "co2", "sub", 4);
+        chat("solo", "", "chat", 5);
+        chat("old", "", "orchestrator", 6, true);
+        auto ps = [](const char *id, const char *pid, const char *asker, qint64 created) {
+            return QVariantMap{{"id", id}, {"project_id", pid}, {"thread_id", asker}, {"role", "x"}, {"task", "t"}, {"refusals", 1}, {"created", created}};
+        };
+        b.m_pendingSpawns = {ps("ps_a", "pj", "co2", 10), ps("ps_b", "pj", "main", 11), ps("ps_c", "pj", "old", 12), ps("ps_d", "other", "z", 13)};
+        b.m_projects = {QVariantMap{{"id", "pj"}, {"name", "P"}}};
+        b.m_collapsed.remove("pj");
+        b.rebuildTree();
+        QStringList order;
+        QHash<QString, int> depth;
+        for (const auto &v : b.m_threadModel.rows()) {
+            order << v.toMap().value("key").toString();
+            depth.insert(order.last(), v.toMap().value("depth").toInt());
+        }
+        QCOMPARE(order, (QStringList{"p:pj", "t:h1", "w:ps_b", "w:ps_c", "t:co2", "t:k1", "w:ps_a", "t:solo", "a:pj"}));
+        QCOMPARE(depth.value("w:ps_b"), 1);
+        QCOMPARE(depth.value("w:ps_c"), 1);
+        QCOMPARE(depth.value("w:ps_a"), 2);
+    }
+
     // Several projects in the sidebar (pictures with SB_SHOTS): the open one, one with an unread
     // main chat, an idle one, a stopped one that needs you, and an unread one with a long name.
     // Every name reads alike, at full strength; unread is a dot just after the name.

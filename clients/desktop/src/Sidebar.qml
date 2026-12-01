@@ -96,8 +96,11 @@ Rectangle {
                 required property int helpers
                 required property bool unsaved
                 required property string kind
+                required property string pendingId
+                required property string detail
+                required property double since
                 width: list.width
-                sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow })[rowType]
+                sourceComponent: ({ project: projectRow, agent: agentRow, archived: agentRow, archive: archiveRow, search: searchRow, pending: pendingRow })[rowType]
             }
         }
 
@@ -444,6 +447,159 @@ Rectangle {
             ToolTip.visible: aHover.hovered && !row.armed && r.title.length > 28
             ToolTip.text: r.title.replace(/[<>&]/g, "") // titles are plain text
             ToolTip.delay: 600
+        }
+    }
+
+    // ---- a spawn the agent limit refused, still pending (not an agent yet) ----
+    // Muted, after the project's agents: a dashed circle where an agent's state sits, the role,
+    // how long it has waited, and its task's first line below. Hover tells the rest. Drop
+    // asks once more in place, like an agent's delete: the first click arms it, a second
+    // click within a few seconds drops it (the coordinator no longer sees it).
+    Component {
+        id: pendingRow
+        Item {
+            id: prow
+            objectName: "pendingRow"
+            readonly property var r: parent
+            property bool armed: false
+            property double armedAt: 0 // (a double click doesn't drop)
+            property double now: Date.now()
+            readonly property bool showActions: pwHover.hovered || armed
+            readonly property double waited: Math.max(0, now - r.since)
+            readonly property int indent: 22 + 12 + Math.max(0, r.depth - 1) * 14 // (as an agent's row)
+            implicitHeight: 46
+            Timer { interval: 30000; repeat: true; running: true; onTriggered: prow.now = Date.now() }
+            Rectangle {
+                anchors.fill: parent
+                anchors.leftMargin: 22
+                radius: Math.max(Ui.smallRadius, 6)
+                color: prow.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.14)
+                     : pwHover.hovered ? Qt.rgba(Ui.selection.r, Ui.selection.g, Ui.selection.b, 0.5) : "transparent"
+                Behavior on color { ColorAnimation { duration: Ui.fast } }
+            }
+            Rectangle { x: 24; width: 1; height: parent.height; color: Ui.line }
+            Item { // where an agent's state sits
+                x: prow.indent
+                y: 6
+                width: 14; height: 20
+                Icon { anchors.centerIn: parent; name: "circle-dashed"; size: 13; color: Ui.muted }
+            }
+            Column {
+                x: prow.indent + 14 + 8
+                y: 6
+                width: parent.width - x - 8
+                spacing: 1
+                Item {
+                    width: parent.width
+                    height: 20
+                    Text {
+                        objectName: "pendingRole"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - waitedWord.implicitWidth - 8
+                        text: prow.r.title
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall + 1
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
+                    Text {
+                        id: waitedWord
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: prow.waited < 60000 ? qsTr("waiting") : qsTr("waiting · %1").arg(schedule.ago(prow.r.since, prow.now))
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall - 1
+                        textFormat: Text.PlainText
+                        opacity: prow.showActions ? 0 : 1
+                        Behavior on opacity { NumberAnimation { duration: Ui.fast } }
+                    }
+                }
+                Text {
+                    objectName: "pendingTask"
+                    width: parent.width
+                    text: prow.r.detail
+                    color: Ui.muted
+                    opacity: 0.75
+                    font.pixelSize: Ui.fontSmall
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                }
+            }
+            Rectangle { // the drop action, floating over the row's end (as on an agent's row)
+                anchors.right: parent.right
+                anchors.rightMargin: 5
+                y: 4
+                width: dropRow.implicitWidth + 6
+                height: 26
+                radius: 13
+                color: Ui.raised
+                border.color: prow.armed ? Qt.rgba(Ui.bad.r, Ui.bad.g, Ui.bad.b, 0.45) : Ui.line
+                opacity: prow.showActions ? 1 : 0
+                visible: opacity > 0
+                scale: prow.showActions ? 1 : 0.92
+                Behavior on opacity { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                Behavior on scale { NumberAnimation { duration: Ui.fast; easing.type: Easing.OutCubic } }
+                Behavior on width { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
+                Behavior on border.color { ColorAnimation { duration: Ui.fast } }
+                Row {
+                    id: dropRow
+                    anchors.centerIn: parent
+                    IconButton {
+                        objectName: "dropPending"
+                        visible: !prow.armed
+                        implicitWidth: 24; implicitHeight: 22
+                        icon: "x"
+                        iconSize: 14
+                        tint: Ui.muted
+                        hoverTint: Ui.bad
+                        tip: qsTr("Drop: don't start this agent")
+                        onClicked: { prow.armed = true; prow.armedAt = Date.now(); pdisarm.restart() }
+                    }
+                    Rectangle { // armed: a second click drops
+                        objectName: "dropPendingConfirm"
+                        visible: prow.armed
+                        height: 22
+                        width: dropPill.implicitWidth + 18
+                        radius: 11
+                        color: dropHover.hovered ? Qt.lighter(Ui.bad, 1.08) : Ui.bad
+                        Behavior on color { ColorAnimation { duration: Ui.fast } }
+                        Row {
+                            id: dropPill
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Icon { anchors.verticalCenter: parent.verticalCenter; name: "x"; size: 12; color: Ui.bg }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                textFormat: Text.PlainText
+                                text: qsTr("Drop?")
+                                color: Ui.bg
+                                font.pixelSize: Ui.fontSmall
+                                font.weight: Font.DemiBold
+                            }
+                        }
+                        HoverHandler { id: dropHover; cursorShape: Qt.PointingHandCursor }
+                        ToolTip.visible: dropHover.hovered
+                        ToolTip.delay: 300
+                        ToolTip.text: qsTr("The coordinator no longer sees it and won't start it.")
+                        TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            onTapped: if (Date.now() - prow.armedAt >= 500) { prow.armed = false; backend.dropPendingSpawn(prow.r.pendingId) }
+                        }
+                    }
+                }
+            }
+            Timer { id: pdisarm; interval: 3000; onTriggered: prow.armed = false }
+            HoverHandler { id: pwHover }
+            ToolTip { // how long and why, then the task's first line (wrapped)
+                id: pwTip
+                objectName: "pendingTip"
+                visible: pwHover.hovered && !prow.armed
+                delay: 600
+                text: qsTr("Waiting for a free slot for %1: the agent limit refused it. The coordinator starts it when an agent finishes, or drops it.")
+                          .arg(schedule.duration(prow.waited)) + (prow.r.detail !== "" ? "\n\n" + prow.r.detail : "")
+                width: Math.min(implicitWidth, 360)
+                contentItem: Text { text: pwTip.text; textFormat: Text.PlainText; font: pwTip.font; wrapMode: Text.Wrap; color: pwTip.Material.foreground }
+            }
         }
     }
 
