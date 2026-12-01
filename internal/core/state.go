@@ -455,5 +455,14 @@ func (e *Engine) DropPendingSpawn(id, reason string) error {
 	}
 	e.Emit(p.ProjectID, p.ThreadID, "pending_spawn", map[string]any{"action": "dropped", "id": p.ID, "role": p.Role,
 		"reason": clip(strings.TrimSpace(reason), 500), "by": "user"}, false)
+	// the coordinator is told with its next turn (a note doesn't start one): its state note just
+	// stops listing it, and it might otherwise ask for the same work again from memory
+	why := ""
+	if r := strings.TrimSpace(reason); r != "" {
+		why = " (" + stateLine(r, 200) + ")"
+	}
+	_ = e.st.PutMail(&store.Mail{ThreadID: p.ThreadID, FromThread: "user", Kind: store.NoteMail,
+		Body: fmt.Sprintf("[Switchboard] The user dropped pending spawn %s (%s) from the app%s: %s. Don't start that work again unless they ask for it.",
+			p.ID, stateLine(p.Role, 40), why, stateLine(p.Task, 160))})
 	return nil
 }

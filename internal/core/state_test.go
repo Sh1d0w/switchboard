@@ -411,6 +411,11 @@ func TestUserDropsPendingSpawn(t *testing.T) {
 	if strings.Contains(out, pend[0].ID) || !strings.Contains(out, pend[1].ID) {
 		t.Errorf("the state note after the user's drop:\n%s", out)
 	}
+	// the coordinator is told with its next messages, in Switchboard's words
+	if mails, err := e.st.InterjectMail(lead.ID, 20); err != nil || len(mails) != 1 || mails[0].Kind != store.NoteMail ||
+		!strings.HasPrefix(mails[0].Body, "[Switchboard] The user dropped pending spawn "+pend[0].ID+" (reviewer) from the app (not needed)") {
+		t.Errorf("the coordinator's note of the user's drop: %+v %v", mails, err)
+	}
 	evs, _ := e.st.RecentEvents(lead.ID, []string{"pending_spawn"}, 10)
 	var last map[string]any
 	_ = json.Unmarshal(evs[len(evs)-1].Payload, &last)
