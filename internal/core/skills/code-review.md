@@ -22,10 +22,13 @@ Start with a todo list: scope, read, check, verify, write up.
 
 - The user's notes after `/code-review` come first: they name the target and any focus.
 - A pull request: read it with `switchboard_read_pull_request` (head and base branches), then
-  `git fetch upstream` / `git fetch origin` and diff `git diff <base>...<head>` (three dots:
-  only the change, not what the base gained since).
+  `git fetch upstream && git fetch origin` and diff `git diff upstream/<base>...origin/<head>`
+  (three dots: only the change, not what the base gained since).
 - A branch: `git diff upstream/HEAD...<branch>`; your own uncommitted work: `git diff HEAD`.
 - No target given: the current branch against its base. If that's empty or ambiguous, ask.
+- No checkout (`/work` has no repositories, e.g. a coordinator's chat): ask the coordinator
+  to start an agent for the review, or review from the pull request alone and say so under
+  Verified.
 - Read `git log <base>..<head>` too: commit messages say what the author meant to do, and a
   change that does more (or less) than that is a finding.
 - Read the project's rules first: `AGENTS.md`/`CONTRIBUTING.md` in the repository and the
@@ -94,8 +97,8 @@ Go through every list for every file. Skip nothing because the diff "looks simpl
 Run what the project runs: build, linters/vet, and the tests for the touched packages (the
 whole suite when the change is broad). Run the change itself when you can: hit a changed
 endpoint, start the app for a UI change. When you suspect a bug, try to prove it with a
-quick test or command and quote the output; a demonstrated bug is a blocker, a suspected one
-is marked as a question. Use `setsid nohup … < /dev/null &` for long builds. Never report a
+quick test or command and quote the output; a demonstrated bug is reported at its real
+severity, a suspected one is marked as a question. Use `setsid nohup … < /dev/null &` for long builds. Never report a
 command as run if you didn't run it.
 
 ## 5. Write the review
@@ -134,8 +137,8 @@ Request changes — one line why.
   Order findings by severity, then by file. Leave out empty sections.
 - **Every finding** has a `file:line`, the concrete problem and a concrete suggestion. No
   vague "consider refactoring". If you're unsure, say so and say what would settle it.
-- **Verdict:** *approve* (no findings above nit and nothing unverified that matters),
-  *approve with nits* (only nits or minors), or *request changes* (any blocker or major).
+- **Verdict:** *approve* (no findings, and nothing unverified that matters), *approve with
+  nits* (only nits or minors), or *request changes* (any blocker or major).
 - **Verified:** list exactly the commands you ran and their result, and what you could not
   run and why.
 - Say what is good only when it helps the author keep it (a pattern worth reusing); no praise

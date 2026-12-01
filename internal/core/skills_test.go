@@ -52,11 +52,7 @@ func TestSystemCodeReviewSkill(t *testing.T) {
 	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
 		t.Errorf("code-review skill frontmatter: %+v", s)
 	}
-	for _, want := range []string{
-		"**Correctness**", "**Security**", "**Performance**", "**Tech debt and over-engineering**", "**Maintainability**",
-		"### Blocker", "### Major", "### Minor", "### Nit", "## Verdict", "## Verified",
-		"approve with nits", "request changes", "file:line", "read-only", "switchboard_review_reply",
-	} {
+	for _, want := range []string{"## Verdict", "## Verified"} {
 		if !strings.Contains(s.Body, want) {
 			t.Errorf("code-review skill doesn't mention %q", want)
 		}

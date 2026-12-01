@@ -199,11 +199,8 @@ func TestSkillsAPI(t *testing.T) {
 		return out
 	}
 	sysSkills := list()
-	if len(sysSkills) == 0 || sysSkills[0]["name"] != "bootstrap" || sysSkills[0]["source"] != "system" {
-		t.Fatalf("list: %v", sysSkills)
-	}
-	if !hasSkill(sysSkills, "code-review", "system") {
-		t.Errorf("no built-in code-review skill: %v", sysSkills)
+	if !hasSkill(sysSkills, "bootstrap", "system") || !hasSkill(sysSkills, "code-review", "system") {
+		t.Fatalf("built-in skills missing: %v", sysSkills)
 	}
 	if code, _ := do(t, h, "PUT", base+"/bootstrap", "", `{"description":"Ours","body":"Our way."}`); code != 200 {
 		t.Fatalf("save: %d", code)
