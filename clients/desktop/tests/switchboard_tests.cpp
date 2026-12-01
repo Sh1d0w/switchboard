@@ -1293,6 +1293,172 @@ private slots:
         }
     }
 
+    // An artifact in the panel: a long one scrolls by the wheel with its scroll bar in sight; the
+    // delete button asks once more, then deletes it on the server and closes it; "Open large"
+    // asks for the large view, which shows it in a readable column with no close-the-artifact x.
+    void artifactPanelScrollsDeletesAndExpands() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST" && r.path == "/projects/pj/artifacts/delete") {
+                out = R"({"deleted":1})";
+                return true;
+            }
+            return false;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(host.url());
+        backend.m_projectId = "pj";
+        QString body = "# Export chats and traces\n\n";
+        for (int i = 1; i <= 60; ++i)
+            body += QString("Paragraph %1: what exists today, where chats and traces live, and what the export writes.\n\n").arg(i);
+        body += "```go\nfunc export(project, model string, from, to time.Time) (io.Reader, error) { return nil, nil }\n```\n";
+        backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"}, {"version", 2}, {"latest", 2}, {"author", "t0123456789"}, {"content", body}};
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        backend.setEngine(view.engine());
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nRectangle { width: 1280; height: 760; color: Qt.rgba(0,0,0,0.6); property int expands: 0\n"
+                  " ArtifactPanel { objectName: \"side\"; x: 900; width: 380; height: parent.height; onExpandRequested: parent.expands++ }\n"
+                  " ArtifactPanel { objectName: \"big\"; inModal: true; visible: false; x: 40; y: 40; width: 820; height: parent.height - 80 } }",
+                  QUrl("qrc:/artifacttest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(1280, 760);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        auto *side = root->findChild<QQuickItem *>("side");
+        auto *big = root->findChild<QQuickItem *>("big");
+        auto named = [](QQuickItem *in, const QString &name) { const auto l = itemsNamed(in, name); return l.isEmpty() ? nullptr : l.first(); };
+        auto click = [&](QQuickItem *item) {
+            QTest::qWait(80); // (the layout settles: a button that just showed has moved things)
+            const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+            QTest::mouseMove(&view, at);
+            QTest::mouseClick(&view, Qt::LeftButton, {}, at);
+        };
+
+        // scrolls, with its bar showing
+        QQuickItem *read = named(side, "artifactRead");
+        QVERIFY(read);
+        auto *flick = qvariant_cast<QQuickItem *>(read->property("contentItem"));
+        QTRY_VERIFY(flick->property("contentHeight").toReal() > read->height() * 2);
+        QQuickItem *bar = nullptr; // the vertical scroll bar: always on while there's more
+        std::function<void(QQuickItem *)> findBar = [&](QQuickItem *i) {
+            for (QQuickItem *k : i->childItems()) {
+                if (k->inherits("QQuickScrollBar") && k->property("orientation").toInt() == Qt::Vertical)
+                    bar = k;
+                findBar(k);
+            }
+        };
+        findBar(read);
+        QVERIFY(bar);
+        QCOMPARE(bar->property("policy").toInt(), 2); // ScrollBar.AlwaysOn
+        const QPoint at = read->mapToScene(QPointF(read->width() / 2, read->height() / 2)).toPoint();
+        QTest::mouseMove(&view, at);
+        for (int i = 0; i < 4; ++i) {
+            QWheelEvent wheel(at, view.mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QGuiApplication::sendEvent(&view, &wheel);
+        }
+        QTRY_VERIFY(flick->property("contentY").toReal() > 50);
+
+        // "Open large": the side panel asks; the large view has no x that closes the artifact
+        click(named(side, "artifactExpand"));
+        QCOMPARE(root->property("expands").toInt(), 1);
+        big->setVisible(true);
+        side->setVisible(false);
+        QTRY_VERIFY(named(big, "artifactRead")->isVisible());
+        QVERIFY(named(big, "artifactRead")->width() > 700);
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/artifact-large.png");
+        }
+        big->setVisible(false);
+        side->setVisible(true);
+
+        // an edit can be left without saving: the text goes back to the version shown
+        side->setProperty("editing", true);
+        QQuickItem *discard = named(side, "artifactDiscard");
+        QTRY_VERIFY(discard->isVisible());
+        click(discard);
+        QTRY_VERIFY(!side->property("editing").toBool());
+        QCOMPARE(host.changes().size(), 0); // (nothing saved)
+
+        // delete: the first click asks, the second deletes on the server and closes it
+        QQuickItem *del = named(side, "artifactDelete");
+        QVERIFY(del && del->isVisible());
+        click(del);
+        QQuickItem *confirm = named(side, "artifactDeleteConfirm");
+        QTRY_VERIFY(confirm->isVisible());
+        QCOMPARE(host.count("POST", "/projects/pj/artifacts/delete"), 0);
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(300);
+            view.grabWindow().save(dir + "/artifact-delete-armed.png");
+        }
+        QTest::qWait(600); // (a double click doesn't count as the second)
+        click(confirm);
+        QTRY_COMPARE(host.count("POST", "/projects/pj/artifacts/delete"), 1);
+        QCOMPARE(host.log.last().body.value("ids").toArray().first().toString(), QString("ar_0123456789"));
+        QTRY_VERIFY(!backend.artifact().contains("id"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
+    // The large artifact view: it opens over the window with the artifact, Esc takes it back at
+    // once (no click into it first), not while an edit is unsaved, and closing the artifact
+    // closes it.
+    void artifactViewerOpensAndEscCloses() {
+        QmlHarness h(1280, 800);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        QString body = "# Export chats and traces\n\n| Table | What it holds | Notes |\n|---|---|---|\n";
+        for (int i = 1; i <= 6; ++i)
+            body += QString("| `table_%1` | one row per chat: id, project_id, parent_id, kind | the **current** model only |\n").arg(i);
+        for (int i = 1; i <= 40; ++i)
+            body += QString("\nParagraph %1: what exists today, where chats and traces live, and what the export writes.\n").arg(i);
+        h.backend.m_artifact = QVariantMap{{"id", "ar_0123456789"}, {"title", "Plan: export chats"}, {"kind", "plan"}, {"version", 1}, {"latest", 1}, {"author", "user"}, {"content", body}};
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg\n ArtifactViewer { objectName: \"viewer\" } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QObject *viewer = h.find("viewer");
+        QQuickWindow *w = &h.view;
+        QVERIFY(viewer);
+        QMetaObject::invokeMethod(viewer, "open");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            w->grabWindow().save(dir + "/artifact-viewer.png");
+        }
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY(h.backend.artifact().contains("id")); // (back to the side panel: still open)
+
+        // an unsaved edit keeps it open
+        QMetaObject::invokeMethod(viewer, "open");
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        QObject *panel = viewer->findChild<QObject *>("bigArtifact");
+        QVERIFY(panel);
+        panel->setProperty("editing", true);
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTest::qWait(300);
+        QVERIFY(viewer->property("visible").toBool());
+        panel->setProperty("editing", false);
+
+        // the artifact closes (deleted, or the panel closed): so does the large view
+        h.backend.closeArtifact();
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QVERIFY2(h.warnings.isEmpty(), qPrintable(h.warnings.join("\n")));
+    }
+
     // The plan panel shows a chat's id in a todo as a link by its title (re-rendered when the
     // title arrives), the collapsed pill its title as text; clicking the link opens the chat.
     void todoPanelLinksChatTitles() {
@@ -2983,6 +3149,91 @@ private slots:
         QCOMPARE(m.items().last().meta.value("subject").toString(), QString("qt6 qml"));
     }
 
+    // What the user tells an agent reaches its coordinator quietly: older servers' "relayed"
+    // events show no line in the agent's chat.
+    void relayedShowsNoLine() {
+        ChatModel m;
+        m.apply(ev(1, "user_message", {{"text", "use the blue one"}}));
+        m.apply(ev(2, "relayed", {{"to", "t0123456789"}}));
+        QCOMPARE(m.items().size(), 1);
+        QCOMPARE(m.items()[0].kind, QString("user"));
+    }
+
+    // A chat that changed only its second repository (an empty first one, as an agent fixing
+    // the mobile app of a backend + mobile project): Changes opens on the one with changes, and
+    // each repository's chip says how many files it changed.
+    void changesOpenOnTheRepositoryWithChanges() {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MockGitHost host;
+        bool committed = false; // (the agent hasn't committed yet: nothing anywhere)
+        host.custom = [&committed](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/threads/t0123456789/changes")
+                return false;
+            if (!committed) {
+                out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
+                          {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false}])";
+                return true;
+            }
+            out = R"([{"repo":"backend","branch":"sb/t0123456789","base":"main","head":"","commits":[],"files":[],"truncated":false},
+                      {"repo":"mobile","branch":"sb/t0123456789","base":"main","head":"7e41737671cfd4d7f6d495d691e8505ba9c1f96f",
+                       "commits":["7e41737 Fix Sentry-reported bugs"],"truncated":false,
+                       "files":[{"path":"lib/outlet.dart","added":3,"removed":1,"patch":"@@ -1,2 +1,4 @@\n-a\n+b\n+c\n+d\n x"},
+                                {"path":"lib/push.dart","added":2,"removed":0,"patch":"@@ -1 +1,3 @@\n x\n+y\n+z"}]}])";
+            return true;
+        };
+        Theme theme;
+        Markdown md(&theme);
+        Backend backend(host.url());
+        backend.m_threads.insert("t0123456789", QVariantMap{{"id", "t0123456789"}, {"project_id", "pj"}, {"kind", "sub"}, {"parent_id", "t9999999999"}, {"status", "idle"}});
+        backend.m_threadId = "t0123456789";
+        QQuickView view;
+        QStringList warnings;
+        QObject::connect(view.engine(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        backend.setEngine(view.engine()); // (the requests' callbacks run in it)
+        view.engine()->addImageProvider("icon", new IconProvider);
+        view.rootContext()->setContextProperty("theme", &theme);
+        view.rootContext()->setContextProperty("backend", &backend);
+        view.rootContext()->setContextProperty("markdown", &md);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent c(view.engine());
+        c.setData("import QtQuick\nRectangle { width: 520; height: 640; color: Ui.sidebar\n ChangesView { objectName: \"cv\"; anchors.fill: parent } }", QUrl("qrc:/changestest.qml"));
+        QObject *root = c.create(view.rootContext());
+        QVERIFY2(root, qPrintable(c.errorString()));
+        view.setContent(QUrl(), &c, root);
+        view.resize(520, 640);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QObject *cv = root->findChild<QObject *>("cv");
+        QVERIFY(cv);
+        QMetaObject::invokeMethod(cv, "load"); // (as opening the tab does)
+        QTRY_COMPARE(cv->property("repos").toList().size(), 2);
+        QCOMPARE(cv->property("repoIndex").toInt(), 0); // nothing anywhere yet: the first
+        committed = true; // the agent commits in mobile only; the panel was open all along
+        QMetaObject::invokeMethod(cv, "fetch");
+        QTRY_COMPARE(cv->property("files").toList().size(), 2);
+        QCOMPARE(cv->property("repoIndex").toInt(), 1); // mobile, not the empty backend
+        QCOMPARE(cv->property("files").toList().size(), 2);
+        QStringList chips;
+        for (QQuickItem *chip : itemsNamed(view.contentItem(), "repoChip"))
+            chips << chip->property("text").toString();
+        QCOMPARE(chips, QStringList({"backend", "mobile  2"}));
+        if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
+            QTest::qWait(400);
+            view.grabWindow().save(dir + "/changes-second-repo.png");
+        }
+        // a reload keeps the repository the user picked, even an empty one
+        cv->setProperty("repoIndex", 0);
+        cv->setProperty("picked", true);
+        QMetaObject::invokeMethod(cv, "fetch");
+        QTRY_COMPARE(host.count("GET", "/threads/t0123456789/changes"), 3);
+        QTest::qWait(100);
+        QCOMPARE(cv->property("repoIndex").toInt(), 0);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
+    }
+
     void artifactKeepsOneCard() {
         ChatModel m;
         m.apply(ev(1, "artifact", {{"id", "ar1"}, {"title", "Plan"}, {"version", 1}, {"action", "created"}}));
@@ -3118,6 +3369,42 @@ private slots:
         QTRY_VERIFY(h.texts().contains("Retry uploads"));
         QVERIFY(h.texts().contains("needs you"));
         h.shot("sidebar-queued");
+    }
+
+    // At start the sidebar's rows arrive over several quick rebuilds (projects, then their chats,
+    // then the inbox): rows inserted while others move must still end fully shown, never stuck
+    // faded or invisible half way through their fade-in.
+    void sidebarRowsEndFullyShownAfterQuickRebuilds() {
+        AppHarness h("http://127.0.0.1:1", "dark", 300, 520);
+        Backend &b = h.backend;
+        QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        const QStringList names{"QualiBooth", "Switchboard", "Personal", "Horeca", "Senteca"};
+        auto addProject = [&](int i) {
+            const QString pid = "p" + QString::number(i), mid = "m" + QString::number(i);
+            b.m_projects.prepend(QVariantMap{{"id", pid}, {"name", names[i]}}); // (above the others: they move)
+            b.m_threads.insert(mid, QVariantMap{{"id", mid}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"}, {"title", names[i]},
+                                                {"status", "idle"}, {"created", 10 - i}, {"branch", ""}});
+            b.m_collapsed.insert(pid);
+        };
+        // the way a start goes: rows arrive a few frames apart, each moving the others while they
+        // still fade in
+        for (int i = 0; i < names.size(); ++i) {
+            addProject(i);
+            b.rebuildTree();
+            QTest::qWait(60);
+        }
+        QTest::qWait(1200); // (every transition has ended)
+        int shown = 0;
+        for (QQuickItem *n : itemsNamed(h.view.contentItem(), "projectName")) {
+            if (!n->isVisible())
+                continue;
+            qreal opacity = 1;
+            for (QQuickItem *i = n; i; i = i->parentItem())
+                opacity *= i->opacity();
+            QVERIFY2(qFuzzyCompare(opacity, 1.0), qPrintable(n->property("text").toString() + " at opacity " + QString::number(opacity)));
+            ++shown;
+        }
+        QCOMPARE(shown, names.size());
     }
 
     // Several projects in the sidebar (pictures with SB_SHOTS): the open one, one with an unread

@@ -3,11 +3,17 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-// An artifact opened beside the chat: read it, step through versions, edit and save.
-// Markdown and plans render natively; HTML and mermaid diagrams render in the preview
-// sandbox (SandboxView), with their source a click away; code shows as source.
+// An artifact opened beside the chat (or, expanded, in a large view over the window): read
+// it, step through versions, edit and save, delete it. Markdown and plans render natively;
+// HTML and mermaid diagrams render in the preview sandbox (SandboxView), with their source a
+// click away; code shows as source.
 Rectangle {
     id: panel
+    property bool inModal: false   // shown in the large view (Main.qml's artifactViewer)
+    signal expandRequested()       // the side panel's "open large"
+    signal dismissRequested()      // the large view's close
+    property bool deleteArmed: false // the first click on delete: the second deletes
+    property bool deleting: false
     readonly property var a: backend.artifact
     readonly property bool hasArtifact: a.id !== undefined
     property bool editing: false
@@ -19,12 +25,13 @@ Rectangle {
     property int baseVersion: 0    // the version the edit started from (conflict check)
     color: Ui.sidebar
     clip: true
-    onVisibleChanged: if (!visible) { showSource = false; pendingLink = "" }
+    onVisibleChanged: if (!visible) { showSource = false; pendingLink = ""; deleteArmed = false }
 
     // A different artifact (or none) leaves edit mode, so its text can never be saved
     // into another artifact.
     onAChanged: {
         pendingLink = ""
+        deleteArmed = false
         if (editing && a.id !== editingId) {
             editing = false
             saving = false
@@ -77,16 +84,53 @@ Rectangle {
                     tip: panel.showSource ? qsTr("Show the preview") : qsTr("Show the source")
                     onClicked: panel.showSource = !panel.showSource
                 }
-                IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
-                Text { textFormat: Text.PlainText; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
-                IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
+                IconButton { icon: "chevron-left"; tip: qsTr("Older version"); visible: !panel.editing && !panel.deleteArmed; enabled: (panel.a.version || 1) > 1; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version - 1) }
+                Text { textFormat: Text.PlainText; visible: !panel.deleteArmed; text: "v" + (panel.a.version || 1) + (panel.a.version < panel.a.latest ? " / " + panel.a.latest : ""); color: Ui.text; font.pixelSize: Ui.fontSmall; font.family: Ui.mono }
+                IconButton { icon: "chevron-right"; tip: qsTr("Newer version"); visible: !panel.editing && !panel.deleteArmed; enabled: panel.a.version < panel.a.latest; opacity: enabled ? 1 : 0.3; onClicked: backend.openArtifact(panel.a.id, panel.a.version + 1) }
                 IconButton {
+                    objectName: "artifactDelete"
+                    icon: "trash-2"
+                    visible: !panel.editing && !panel.deleteArmed
+                    hoverTint: Ui.bad
+                    tip: qsTr("Delete this artifact")
+                    onClicked: { panel.deleteArmed = true; disarm.restart() }
+                }
+                PrimaryButton { // the second click deletes it, with all its versions
+                    objectName: "artifactDeleteConfirm"
+                    visible: panel.deleteArmed && !panel.editing
+                    text: qsTr("Delete for good")
+                    tone: Ui.bad
+                    busy: panel.deleting
+                    onClicked: panel.remove()
+                    Timer { id: disarm; interval: 3500; onTriggered: panel.deleteArmed = false }
+                }
+                IconButton { // leave an edit without saving: the text goes back to the version shown
+                    objectName: "artifactDiscard"
+                    icon: "x"
+                    visible: panel.editing && !panel.saving
+                    tip: qsTr("Discard your changes")
+                    onClicked: { panel.editing = false; editor.text = panel.a.content || "" }
+                }
+                IconButton {
+                    visible: !panel.deleteArmed
                     icon: panel.saving ? "loader" : panel.editing ? "check" : "pencil"
                     tip: panel.editing ? qsTr("Save (Ctrl+S)") : qsTr("Edit")
                     active: panel.editing
                     onClicked: panel.toggleEdit()
                 }
-                IconButton { icon: "x"; tip: qsTr("Back to the artifacts (Esc)"); onClicked: { panel.editing = false; backend.closeArtifact() } }
+                IconButton {
+                    objectName: "artifactExpand"
+                    icon: panel.inModal ? "minimize-2" : "maximize-2"
+                    visible: !panel.editing && !panel.deleteArmed
+                    tip: panel.inModal ? qsTr("Back to the side panel (Esc)") : qsTr("Open large")
+                    onClicked: panel.inModal ? panel.dismissRequested() : panel.expandRequested()
+                }
+                IconButton {
+                    icon: "x"
+                    visible: !panel.inModal && !panel.editing
+                    tip: qsTr("Back to the artifacts (Esc)")
+                    onClicked: { panel.editing = false; backend.closeArtifact() }
+                }
             }
             Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Ui.line }
         }
@@ -126,15 +170,32 @@ Rectangle {
             }
         }
 
-        // read view
+        // read view (its scroll bar stays in sight while there's more than fits)
         ScrollView {
+            id: readView
+            objectName: "artifactRead"
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: !panel.editing && !(panel.previewable && !panel.showSource)
             contentWidth: availableWidth
+            ScrollBar.vertical: ScrollBar {
+                id: readBar
+                parent: readView
+                x: readView.width - width - 2
+                y: 4
+                height: readView.height - 8
+                policy: readView.contentHeight > readView.availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
+                contentItem: Rectangle {
+                    implicitWidth: 6
+                    radius: 3
+                    color: Qt.rgba(Ui.text.r, Ui.text.g, Ui.text.b, readBar.pressed ? 0.55 : readBar.hovered ? 0.42 : 0.28)
+                }
+            }
             TextEdit {
-                width: parent.width
-                padding: 18
+                // (in the large view, a column that stays readable on a wide screen)
+                width: panel.inModal ? Math.min(parent.width, 980) : parent.width
+                x: (parent.width - width) / 2
+                padding: panel.inModal ? 28 : 18
                 text: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? (theme.accent, markdown.revision, markdown.render(panel.a.content || "", Ui.fontBody)) : (panel.a.content || "")
                 textFormat: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? TextEdit.RichText : TextEdit.PlainText
                 font.family: (panel.a.kind === "markdown" || panel.a.kind === "plan") ? Qt.application.font.family : Ui.mono
@@ -179,6 +240,20 @@ Rectangle {
     Shortcut { sequence: "Ctrl+S"; enabled: panel.editing && panel.visible && !(panel.Window.window && panel.Window.window.saveKeyTaken); onActivated: panel.toggleEdit() }
 
     Toast { id: toastHint }
+
+    // Deletes the artifact for good, with all its versions (as the Artifacts browser does); the
+    // server's artifacts_deleted event closes it everywhere.
+    function remove() {
+        if (deleting || !hasArtifact) return
+        deleting = true
+        const id = a.id
+        backend.request("POST", "/projects/" + backend.projectId + "/artifacts/delete", { ids: [id] }, (err) => {
+            panel.deleting = false
+            panel.deleteArmed = false
+            if (err) { toastHint.show(qsTr("Couldn't delete: %1").arg(err)); return }
+            if (backend.artifact.id === id) backend.closeArtifact()
+        })
+    }
 
     // Stays in edit mode until the server confirms the save; a failed save keeps the text.
     function toggleEdit() {

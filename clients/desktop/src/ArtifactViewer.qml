@@ -1,0 +1,33 @@
+import QtQuick
+import QtQuick.Controls
+
+// The open artifact, large over the window (the side panel's "Open large"): the same view,
+// with room to read. It shows only while an artifact is open (closing or deleting one closes
+// it) and goes back to the side panel on Esc, a click outside or its own button; never while
+// an edit is unsaved.
+Popup {
+    id: viewer
+    readonly property bool artifactOpen: backend.artifact.id !== undefined
+    readonly property alias panel: big
+    parent: Overlay.overlay
+    anchors.centerIn: parent
+    width: Math.min(1400, (parent ? parent.width : 1200) - 80)
+    height: (parent ? parent.height : 800) - 80
+    modal: true
+    focus: true // (Esc reaches it at once)
+    padding: 0
+    closePolicy: big.editing ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+    background: Rectangle { color: Ui.sidebar; radius: Ui.radius; border.color: Ui.line }
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.fast } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Ui.fast } }
+    onArtifactOpenChanged: if (!artifactOpen) close()
+    contentItem: ArtifactPanel {
+        id: big
+        objectName: "bigArtifact"
+        inModal: true
+        visible: viewer.visible
+        radius: Ui.radius
+        onDismissRequested: viewer.close()
+    }
+}

@@ -92,9 +92,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened
     // (also while one animates in or out)
-    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -156,6 +156,8 @@ ApplicationWindow {
                 visible: Layout.preferredWidth > 1
                 Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
                 onClose: win.closeInspector()
+                artifactExpanded: artifactViewer.visible
+                onExpandArtifact: artifactViewer.open()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
                 onUseSkill: (name) => win.compose("/" + name + " ")
             }
@@ -233,6 +235,9 @@ ApplicationWindow {
         }
     }
     ArtifactsBrowser { id: artifactsBrowser; objectName: "artifactsBrowser" }
+
+    // The open artifact, large over the window (ArtifactViewer.qml)
+    ArtifactViewer { id: artifactViewer; objectName: "artifactViewer" }
     AutomationsBrowser { id: automations; objectName: "automations" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.

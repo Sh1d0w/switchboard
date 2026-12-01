@@ -10,6 +10,8 @@ Rectangle {
     signal close()
     signal useSkill(string name) // from the Skills tab: "/name " into the composer
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
+    signal expandArtifact() // the open artifact, in the large view
+    property bool artifactExpanded: false
     color: Ui.sidebar
     clip: true
     readonly property bool artifactOpen: backend.artifact.id !== undefined
@@ -109,7 +111,7 @@ Rectangle {
                                 Text {
                                     textFormat: Text.PlainText
                                     Layout.fillWidth: true
-                                    text: qsTr("Search and manage artifacts")
+                                    text: qsTr("Search and delete artifacts")
                                     color: bh.hovered ? Ui.text : Ui.muted
                                     font.pixelSize: Ui.fontBody
                                     elide: Text.ElideRight
@@ -163,7 +165,8 @@ Rectangle {
                         font.pixelSize: Ui.fontBody
                     }
                 }
-                ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen }
+                // (hidden while the large view shows it: one copy on screen, one editor)
+                ArtifactPanel { anchors.fill: parent; visible: ins.artifactOpen && !ins.artifactExpanded; onExpandRequested: ins.expandArtifact() }
             }
             MemoryView { visible: ins.visible && ins.tab === "memory" }
             SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
