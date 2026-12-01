@@ -1,0 +1,387 @@
+package core
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"switchboard/internal/store"
+)
+
+// The coordinator's state note. A small model keeps the project's state in its own narrative,
+// and it drifts: it told the user finished agents were "still working", waited on answers
+// already in its input, and forgot spawns refused at the agent limit. So every turn of a
+// project's coordinator (a user's message, an agent's report or message: whatever starts it)
+// opens with a note built right then from the database alone: its agents (what each was asked,
+// its status, its report, its pull request), the questions waiting for the user, and the
+// spawns refused at the limit that are still pending. It comes in the chat's keyed frame
+// (notekey.go): Switchboard's word, which the prompt says to trust over memory.
+//
+// It goes into the context every turn and stays in its history, so it's kept to a few hundred
+// tokens: one line per item, text clipped, rows capped (each cap says how many it left out).
+// A realistic project (6 agents, 3 pull requests, a question, a pending spawn) measures about
+// 1,700 characters, some 430 tokens (TestStateBlockSize; it fails past 2,400). Finished
+// agents stay listed for finishedFull (an hour, as in team status) so a report that just came
+// in reads as done; older ones are only counted, and an agent with an open request is listed
+// whatever its age.
+
+// Bounds of the state note.
+const (
+	stateAgents    = 8   // agents listed (at work first); the rest counted
+	stateQuestions = 4   // questions waiting for the user listed; the rest counted
+	statePending   = 6   // pending spawns listed; the rest counted
+	stateTaskClip  = 80  // the first line of an agent's task, or a pending spawn's
+	stateCheckClip = 120 // the verification line of a report
+	stateAskClip   = 140 // a question
+	stateTitleClip = 60  // a pull request's title
+	// how many of the coordinator's newest subagent_started / report events are read for
+	// the agents' tasks and reports (one query each; a listed agent is recent)
+	stateEventScan = 400
+)
+
+// maxPendingSpawns: a coordinator's pending spawns are refused past this many (it should
+// start or drop some first).
+const maxPendingSpawns = 20
+
+// verifyPrefix starts the line Switchboard adds to an agent's report saying what it ran after
+// the agent's last file change (the report's verification header). Optional: a report
+// without one shows none.
+const verifyPrefix = "[Switchboard] After the last file change:"
+
+// errAgentLimit: a spawn refused because the project has its limit of agents at work.
+var errAgentLimit = errors.New("agent limit")
+
+type agentLimitError struct{ active, limit int }
+
+func (e *agentLimitError) Error() string {
+	return fmt.Sprintf("%d agents are already active in this project (limit %d); wait for one to report", e.active, e.limit)
+}
+func (e *agentLimitError) Is(target error) bool { return target == errAgentLimit }
+
+// activeAgents: the project's agents at work right now (running or starting), which the
+// agent limit counts. Idle and finished ones don't.
+func (e *Engine) activeAgents(projectID string) (int, error) {
+	threads, err := e.st.Threads(projectID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, x := range threads {
+		if x.Kind == "sub" && (x.Status == "running" || x.Status == "starting") {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// stateLine is text Switchboard didn't write (a task, a title, a question), made one line
+// that can't close the note's frame, open another, or pass for one of Switchboard's lines.
+func stateLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = agentFrames.Replace(s)
+	s = strings.ReplaceAll(s, "[Switchboard", "(Switchboard")
+	return clip(s, n)
+}
+
+// firstLine: the first non-empty line of a text.
+func firstLine(s string) string {
+	for _, ln := range strings.Split(s, "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			return ln
+		}
+	}
+	return ""
+}
+
+// verifyLine: the verification header of a report ("" when it has none).
+func verifyLine(report string) string {
+	for _, ln := range strings.Split(report, "\n") {
+		if ln = strings.TrimSpace(ln); strings.HasPrefix(ln, verifyPrefix) {
+			return strings.TrimSpace(strings.TrimPrefix(ln, "[Switchboard]"))
+		}
+	}
+	return ""
+}
+
+// shortModel: a model's label, or its name, without the price (the note stays short).
+func (e *Engine) shortModel(id string) string {
+	if id == "" {
+		return ""
+	}
+	m, err := e.st.Model(id)
+	if err != nil {
+		return id
+	}
+	return cmp.Or(m.Caps.Label, m.Name, id)
+}
+
+type stateAgent struct {
+	t        store.Thread
+	rank     int // 0 at work, 1 with an open request, 2 waiting (idle, stopped, error), 3 finished
+	task     string
+	reported int64 // when it last reported (0 never)
+	report   string
+	pr       *store.PullRequest // its newest request
+}
+
+// stateBlock is the coordinator's state note for the turn about to start, framed.
+func (e *Engine) stateBlock(t *store.Thread) string {
+	var b strings.Builder
+	b.WriteString("[Switchboard] Project state now, from Switchboard's records (it replaces earlier state notes; trust it over your memory).\n")
+
+	// slots: the same count the limit refuses by
+	active, _ := e.activeAgents(t.ProjectID)
+	free := max(e.cfg.MaxActive-active, 0)
+	fmt.Fprintf(&b, "Agents at work in the project: %d of %d (%d free).\n", active, e.cfg.MaxActive, free)
+
+	// its agents
+	kids, _ := e.st.Children(t.ID)
+	tasks, reports := map[string]string{}, map[string]struct {
+		ts   int64
+		text string
+	}{}
+	if evs, err := e.st.RecentEvents(t.ID, []string{"subagent_started", "agent_message"}, stateEventScan); err == nil {
+		for _, ev := range evs { // (oldest first: the latest report wins)
+			var p struct{ Child, Task, From, Kind, Text string }
+			if json.Unmarshal(ev.Payload, &p) != nil {
+				continue
+			}
+			switch {
+			case ev.Type == "subagent_started":
+				tasks[p.Child] = p.Task
+			case p.Kind == "report" && p.From != t.ID:
+				reports[p.From] = struct {
+					ts   int64
+					text string
+				}{ev.TS, p.Text}
+			}
+		}
+	}
+	prs := map[string]*store.PullRequest{} // each chat's newest
+	if all, err := e.st.PullRequests(t.ProjectID, ""); err == nil {
+		for i := range all { // (newest first)
+			if _, ok := prs[all[i].ThreadID]; !ok || (all[i].State == "open" && prs[all[i].ThreadID].State != "open") {
+				prs[all[i].ThreadID] = &all[i]
+			}
+		}
+	}
+	recent := time.Now().Add(-finishedFull).UnixMilli()
+	var listed []stateAgent
+	oldFinished := 0
+	for _, k := range kids {
+		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID]}
+		if r, ok := reports[k.ID]; ok {
+			a.reported, a.report = r.ts, r.text
+		}
+		openPR := a.pr != nil && a.pr.State == "open"
+		finished := k.Archived || k.Status == "done"
+		switch {
+		case k.Status == "running" || k.Status == "starting":
+			a.rank = 0
+		case openPR:
+			a.rank = 1
+		case !finished:
+			a.rank = 2
+		default:
+			a.rank = 3
+		}
+		if a.rank == 3 && k.Updated < recent { // finished over an hour ago: counted only
+			oldFinished++
+			continue
+		}
+		listed = append(listed, a)
+	}
+	slices.SortStableFunc(listed, func(x, y stateAgent) int {
+		return cmp.Or(cmp.Compare(x.rank, y.rank), cmp.Compare(y.t.Updated, x.t.Updated), strings.Compare(x.t.ID, y.t.ID))
+	})
+	b.WriteString("\nYour agents:")
+	if len(listed) == 0 {
+		b.WriteString(" none")
+		if oldFinished == 0 {
+			b.WriteString(".")
+		}
+	}
+	b.WriteString("\n")
+	for _, a := range listed[:min(len(listed), stateAgents)] {
+		b.WriteString(e.stateAgentRow(a) + "\n")
+	}
+	if n := len(listed) - stateAgents; n > 0 {
+		fmt.Fprintf(&b, "(+%d more not listed: switchboard_team_status has them all)\n", n)
+	}
+	if oldFinished > 0 {
+		fmt.Fprintf(&b, "(%d finished agents archived over an hour ago, not listed)\n", oldFinished)
+	}
+
+	// questions waiting for the user (theirs or an agent's)
+	var qs []string
+	if items, err := e.st.Inbox(true); err == nil {
+		for _, it := range items { // (newest first)
+			if it.Kind != "question" || it.ProjectID != t.ProjectID {
+				continue
+			}
+			who := it.ThreadID
+			if who == t.ID {
+				who = "you"
+			}
+			qs = append(qs, fmt.Sprintf("- %s, asked by %s %s ago: %s", it.ID, who, since(it.Created), stateLine(it.Body, stateAskClip)))
+		}
+	}
+	b.WriteString("\nQuestions waiting for the user:")
+	if len(qs) == 0 {
+		b.WriteString(" none.\n")
+	} else {
+		b.WriteString("\n" + strings.Join(clipList(qs, stateQuestions), "\n") + "\n")
+	}
+
+	// spawns refused at the limit, still pending
+	pend, _ := e.st.PendingSpawns(t.ID)
+	if len(pend) > 0 {
+		b.WriteString("\nPending spawns (refused at the agent limit; nothing starts them: spawn_agent when a slot is free, or drop_pending with a reason):\n")
+		var rows []string
+		for _, p := range pend {
+			row := fmt.Sprintf("- %s%s, waiting %s", p.ID, roleTag(p.Role), since(p.Created))
+			if p.Model != "" {
+				row += ", model " + stateLine(p.Model, 40)
+			}
+			if p.Refusals > 1 {
+				row += fmt.Sprintf(", refused %d times", p.Refusals)
+			}
+			rows = append(rows, row+": "+stateLine(firstLine(p.Task), stateTaskClip))
+		}
+		b.WriteString(strings.Join(clipList(rows, statePending), "\n") + "\n")
+	}
+	return strings.TrimPrefix(e.noteFrame(t.ID, b.String()), "\n\n")
+}
+
+// stateAgentRow is one agent's line: id and role, model, status, its request, its report,
+// what it was asked.
+func (e *Engine) stateAgentRow(a stateAgent) string {
+	k := a.t
+	parts := []string{"- " + k.ID + roleTag(stateLine(k.Role, 40))}
+	if m := e.shortModel(k.ModelID); m != "" {
+		parts[0] += " [" + stateLine(m, 40) + "]"
+	}
+	status := k.Status
+	switch {
+	case k.Status == "running" || k.Status == "starting":
+		status += " " + since(k.Updated)
+	case k.Archived || k.Status == "done":
+		status = "done " + since(k.Updated) + " ago"
+	case k.Status == "idle" && a.reported == 0:
+		status = "idle, turn ended without a report"
+	default:
+		status += " " + since(k.Updated)
+	}
+	parts = append(parts, status)
+	if pr := a.pr; pr != nil {
+		s := fmt.Sprintf("PR #%d %s", pr.Number, pr.State)
+		if pr.State == "open" {
+			var bits []string
+			if pr.Draft {
+				bits = append(bits, "draft")
+			}
+			if pr.Checks != "" && pr.Checks != "unknown" && pr.Checks != "none" {
+				bits = append(bits, "checks "+pr.Checks)
+			}
+			if pr.Conflict {
+				bits = append(bits, "conflicts")
+			}
+			if pr.ChangesRequested {
+				bits = append(bits, "changes requested")
+			}
+			if len(bits) > 0 {
+				s += " (" + strings.Join(bits, ", ") + ")"
+			}
+		}
+		parts = append(parts, s)
+	}
+	if a.reported > 0 {
+		r := "reported " + since(a.reported) + " ago"
+		if v := verifyLine(a.report); v != "" {
+			r += " (" + stateLine(v, stateCheckClip) + ")"
+		}
+		parts = append(parts, r)
+	} else if k.Status != "idle" && k.Status != "running" && k.Status != "starting" {
+		parts = append(parts, "no report")
+	}
+	if a.task != "" {
+		parts = append(parts, "asked: "+stateLine(a.task, stateTaskClip))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// turnPrompt is a turn's prompt: for a project's coordinator, the state note first (and the
+// refresh brief, when its session was just started afresh), then the messages.
+func (e *Engine) turnPrompt(t *store.Thread, mails []store.Mail, text string) string {
+	if !leanChat(t) {
+		return text
+	}
+	return e.stateBlock(t) + "\n\n" + e.refreshPrompt(t, mails, text)
+}
+
+// ---------- pending spawns ----------
+
+// trackRefusedSpawn records a coordinator's spawn refused at the agent limit as pending (or
+// counts a retry of one), and is the refusal it's told.
+func (e *Engine) trackRefusedSpawn(t *store.Thread, role, task, model, effort string, refusal error) error {
+	if role = store.CleanRole(role); role == "" {
+		role = "agent"
+	}
+	p := &store.PendingSpawn{ProjectID: t.ProjectID, ThreadID: t.ID, Role: role, Model: model, Effort: effort, Task: task}
+	created, err := e.st.AddPendingSpawn(p, maxPendingSpawns)
+	if errors.Is(err, store.ErrConflict) {
+		return fmt.Errorf("%v. Not started, and not tracked either: %d spawns are pending already. Start or drop those first (Switchboard's state note lists them)", refusal, maxPendingSpawns)
+	}
+	if err != nil {
+		return refusal
+	}
+	if created {
+		e.Emit(t.ProjectID, t.ID, "pending_spawn", map[string]any{"action": "added", "id": p.ID, "role": p.Role, "model": p.Model, "task": clip(task, 500)}, false)
+		return fmt.Errorf("%v. Not started: Switchboard tracks it as pending spawn %s%s and lists it in its state note at the start of each of your turns, "+
+			"until you start it (switchboard_spawn_agent again once a slot is free: an agent reports or stops) or drop it (switchboard_drop_pending, with a reason). "+
+			"Nothing starts it by itself. Tell the user it waits for a free slot", refusal, p.ID, roleTag(p.Role))
+	}
+	return fmt.Errorf("%v. Still not started: it is pending spawn %s%s (refused %d times). Don't retry until the state note shows a free slot; "+
+		"meanwhile tell the user it waits, or drop it (switchboard_drop_pending)", refusal, p.ID, roleTag(p.Role), p.Refusals)
+}
+
+// pendingStarted: the coordinator started an agent; the pending spawn it is for is no longer
+// pending. At most one goes: the oldest whose task is the same (case and spacing aside),
+// else the oldest with the same role. Simple and deterministic on purpose: an agent started
+// for other work leaves a pending spawn of another role listed. It returns the one cleared.
+func (e *Engine) pendingStarted(t *store.Thread, child *store.Thread, task string) *store.PendingSpawn {
+	pend, err := e.st.PendingSpawns(t.ID)
+	if err != nil || len(pend) == 0 {
+		return nil
+	}
+	i := slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return store.SameTask(p.Task, task) })
+	if i < 0 {
+		i = slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return strings.EqualFold(p.Role, child.Role) })
+	}
+	if i < 0 || e.st.DeletePendingSpawn(pend[i].ID) != nil {
+		return nil
+	}
+	p := pend[i]
+	e.Emit(t.ProjectID, t.ID, "pending_spawn", map[string]any{"action": "started", "id": p.ID, "role": p.Role, "child": child.ID}, false)
+	return &p
+}
+
+// dropPending: the coordinator drops one of its pending spawns, with a reason.
+func (e *Engine) dropPending(t *store.Thread, id, reason string) (string, error) {
+	p, err := e.st.PendingSpawn(id)
+	if err != nil || p.ThreadID != t.ID {
+		return "", fmt.Errorf("no pending spawn %q of yours (Switchboard's state note lists them)", id)
+	}
+	if reason = strings.TrimSpace(reason); reason == "" {
+		return "", fmt.Errorf("reason is required: say why it's no longer wanted")
+	}
+	if err := e.st.DeletePendingSpawn(p.ID); err != nil {
+		return "", fmt.Errorf("no pending spawn %q of yours", id)
+	}
+	e.Emit(t.ProjectID, t.ID, "pending_spawn", map[string]any{"action": "dropped", "id": p.ID, "role": p.Role, "reason": clip(reason, 500)}, false)
+	return fmt.Sprintf("Dropped pending spawn %s%s: it's no longer listed. Tell the user, if they asked for that work.", p.ID, roleTag(p.Role)), nil
+}

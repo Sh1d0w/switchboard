@@ -13,10 +13,10 @@ import (
 // checks and relayed notes pile up in its context long after the work they're about is done
 // (a summary carries the last summary's finished work forward too). When its context passes
 // refreshThreshold, its next turn starts a fresh session instead, and that turn's prompt
-// begins with a brief made from the project's state right then: the agents at work, open
-// pull requests, questions waiting for the user, its open todos, and the recent conversation
-// with the user, word for word, so it still reads as one chat. Finished work drops out on its
-// own. It's done at the start of a turn (never in the middle of one, never while a clear,
+// begins with a brief made from the project's state right then: the state note every
+// coordinator turn opens with (state.go: agents at work, pull requests, questions waiting for
+// the user, pending spawns), then its open todos and the recent conversation with the user,
+// word for word, so it still reads as one chat. Finished work drops out on its own. It's done at the start of a turn (never in the middle of one, never while a clear,
 // compaction or restart is under way), before any mail is taken, so a failure strands
 // nothing; the refresh stays pending (refreshKey) until a turn has started with the brief,
 // through a runner, container or server restart.
@@ -130,82 +130,16 @@ const (
 	refreshHistory = 16000
 )
 
-// stateBrief is what a refreshed coordinator starts from: the project's state now and the
-// recent conversation. mails are the messages the turn is for: they follow the brief, so the
-// history leaves them out (the request isn't read twice).
+// stateBrief is what a refreshed coordinator starts from besides the state note every turn
+// opens with (state.go: its agents, pull requests, questions waiting for the user, pending
+// spawns): its open todos and the recent conversation. mails are the messages the turn is
+// for: they follow the brief, so the history leaves them out (the request isn't read twice).
 func (e *Engine) stateBrief(t *store.Thread, mails []store.Mail) string {
 	var b strings.Builder
 	b.WriteString("[Switchboard context refresh] Your earlier conversation was set aside to keep your context small. " +
-		"This is the project's state now, and your recent conversation with the user. The history is for reference: " +
-		"it was handled already. The messages after the end of this brief are what this turn is for. " +
+		"Switchboard's state note above has the project's state now; this brief adds your open todos and your recent conversation with the user. " +
+		"The history is for reference: it was handled already. The messages after the end of this brief are what this turn is for. " +
 		"For anything not here, search memory or use switchboard_team_status.\n")
-
-	// agents still at work (finished ones are counted, not listed)
-	kids, _ := e.st.Children(t.ID)
-	var active []store.Thread
-	finished := 0
-	for _, k := range kids {
-		if k.Archived || k.Status == "done" {
-			finished++
-		} else {
-			active = append(active, k)
-		}
-	}
-	b.WriteString("\n## Agents at work\n")
-	if len(active) == 0 {
-		b.WriteString("None.\n")
-	}
-	for _, k := range active {
-		fmt.Fprintf(&b, "- %s%s: %s, for %s", k.ID, roleTag(firstNonEmpty(k.Role, k.Kind)), k.Status, since(k.Updated))
-		if k.Title != "" {
-			fmt.Fprintf(&b, ". %s", clip(k.Title, 160))
-		}
-		b.WriteString("\n")
-	}
-	if finished > 0 {
-		fmt.Fprintf(&b, "(%d finished agents are archived: switchboard_team_status lists the latest.)\n", finished)
-	}
-
-	// open pull requests
-	if prs, err := e.st.PullRequests(t.ProjectID, ""); err == nil {
-		var open []string
-		for _, p := range prs {
-			if p.State != "open" {
-				continue
-			}
-			what := fmt.Sprintf("- %s #%d %s (agent %s", p.Repo, p.Number, clip(p.Title, 120), p.ThreadID)
-			if p.Draft {
-				what += ", draft"
-			}
-			if p.Checks != "" && p.Checks != "unknown" {
-				what += ", checks " + p.Checks
-			}
-			if p.Conflict {
-				what += ", conflicts"
-			}
-			if p.ChangesRequested {
-				what += ", changes requested"
-			}
-			open = append(open, what+")")
-		}
-		if len(open) > 0 {
-			b.WriteString("\n## Open pull requests\n" + strings.Join(open, "\n") + "\n")
-		}
-	}
-
-	// questions waiting for the user (an answer arrives without its question)
-	if items, err := e.st.Inbox(true); err == nil {
-		var qs []string
-		for _, it := range items {
-			if it.Kind != "question" || it.ProjectID != t.ProjectID {
-				continue
-			}
-			qs = append(qs, fmt.Sprintf("- %s, asked by %s: %s", it.ID, firstNonEmpty(it.ThreadID, "you"), clip(strings.Join(strings.Fields(it.Body), " "), 400)))
-		}
-		if len(qs) > 0 {
-			b.WriteString("\n## Questions waiting for the user\n" + strings.Join(qs, "\n") + "\n")
-		}
-	}
 
 	// its open todos (the list itself stays: the todo tool still has it)
 	if raw, err := e.st.Todos(t.ID); err == nil && len(raw) > 2 {

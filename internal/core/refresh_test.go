@@ -32,7 +32,10 @@ func TestCoordinatorRefreshesAtTheStartOfATurn(t *testing.T) {
 	working := contextChat(t, e, "sub", lead.ID)
 	_ = e.st.SetThreadField(working.ID, "title", "Fix the login redirect")
 	_ = e.st.SetThreadField(working.ID, "status", "running")
-	for i := 0; i < 3; i++ { // finished agents: counted, never listed
+	defer func(d time.Duration) { finishedFull = d }(finishedFull)
+	finishedFull = -time.Minute // (they finished "over an hour ago")
+	// finished agents: counted, never listed
+	for i := 0; i < 3; i++ {
 		done := contextChat(t, e, "sub", lead.ID)
 		_ = e.st.SetThreadField(done.ID, "title", "OLDFINISHED task")
 		_ = e.SetArchived(done.ID, true)
@@ -108,6 +111,10 @@ func TestCoordinatorRefreshesAtTheStartOfATurn(t *testing.T) {
 	if !found {
 		t.Fatalf("no brief: %q", c.Text)
 	}
+	// (the agents, the question: in the state note every coordinator turn opens with, first)
+	if !strings.HasPrefix(c.Text, "<switchboard-note key=") || strings.Index(c.Text, "</switchboard-note>") > strings.Index(c.Text, "[Switchboard context refresh]") {
+		t.Errorf("the state note isn't first: %q", c.Text)
+	}
 	for _, want := range []string{"[Switchboard context refresh]", working.ID, "Fix the login redirect", "3 finished agents",
 		"Ship the login fix", "Keep the old redirect for API clients?", "USER: OLDWORDS from before", "YOU: LASTREPLY"} {
 		if !strings.Contains(brief, want) {
@@ -132,7 +139,7 @@ func TestCoordinatorRefreshesAtTheStartOfATurn(t *testing.T) {
 	}
 	_ = e.PostUserMessage(lead.ID, "and the tests?", store.Grant{}, nil)
 	c, ok = next()
-	if !ok || c.Type != "prompt" || strings.Contains(c.Text, "context refresh") {
+	if !ok || c.Type != "prompt" || strings.Contains(c.Text, "context refresh") || !strings.Contains(c.Text, "[Switchboard] Project state now") {
 		t.Fatalf("the next turn: %+v %v", c, ok)
 	}
 }

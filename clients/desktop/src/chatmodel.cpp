@@ -305,6 +305,7 @@ QString ChatModel::stage(const QString &kind, const QString &title, const QStrin
         if (tool == "wait_for_messages") return tr("Waiting for agents");
         if (tool == "send_message") return tr("Messaging an agent");
         if (tool == "team_status") return tr("Checking on agents");
+        if (tool == "drop_pending") return tr("Dropping a pending agent");
         if (tool == "report") return tr("Reporting back");
         if (tool == "ask_user") return tr("Asking you");
         if (tool == "attach") return tr("Attaching a file");

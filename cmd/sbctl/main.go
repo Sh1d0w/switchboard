@@ -273,6 +273,17 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		printTree(ts, "", 0)
+		var pend []map[string]any // spawns refused at the agent limit, still pending
+		if err := call("GET", "/projects/"+args[0]+"/pending-spawns", nil, &pend); err == nil && len(pend) > 0 {
+			fmt.Println("\npending spawns (refused at the agent limit, not started):")
+			for _, p := range pend {
+				task := strings.Join(strings.Fields(fmt.Sprint(p["task"])), " ")
+				if r := []rune(task); len(r) > 80 {
+					task = string(r[:79]) + "…"
+				}
+				fmt.Printf("  %v  %-14v for %v  %v\n", p["id"], p["role"], p["thread_id"], task)
+			}
+		}
 		return nil
 	case "log":
 		if err := need(args, 1, "log <chat-id>"); err != nil {

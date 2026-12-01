@@ -61,7 +61,8 @@ func TestPromptCarriesAttachments(t *testing.T) {
 		if vision && cmd.Files[0].Mime != "image/png" {
 			t.Errorf("image mime %q", cmd.Files[0].Mime)
 		}
-		if !strings.HasPrefix(cmd.Text, "look\n\n[The user attached") || !strings.Contains(cmd.Text, fmt.Sprintf("%q (image/png, ", imgPath)) ||
+		_, msg, _ := strings.Cut(cmd.Text, "</switchboard-note>\n\n") // (a coordinator's turn opens with the state note: state.go)
+		if !strings.HasPrefix(msg, "look\n\n[The user attached") || !strings.Contains(cmd.Text, fmt.Sprintf("%q (image/png, ", imgPath)) ||
 			!strings.Contains(cmd.Text, `/notes.txt" (text/plain, 5 bytes)`) || strings.Contains(cmd.Text, "shown to you") != vision {
 			t.Errorf("vision=%v: text %q", vision, cmd.Text)
 		}
