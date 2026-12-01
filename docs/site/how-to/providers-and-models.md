@@ -145,6 +145,19 @@ From the terminal: `sbctl effort <chat-id> <level|default>`.
 
 <!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); cmd/sbctl/main.go:235-239 -->
 
+## The model agents start on
+
+In **Project settings → Models → Agent model**, pick the model the project's agents run on.
+The coordinator (and any agent that starts agents) gives it to every agent it starts, unless
+your message names another model, in words or with an @-mention; a memory rule naming a model
+doesn't override it. **Same as the chat that starts them** (the default) keeps agents on the
+model of the chat that started them. If the model is later removed or can't use tools, agents
+fall back to that.
+
+`sbctl project set <id> --agent-model <model-id>` (`--agent-model ""` clears it)
+
+<!-- source: internal/core/modelres.go (spawnModel, agentModel); clients/desktop/src/ProjectDialog.qml -->
+
 ## A fallback when a provider keeps limiting you
 
 In **Project settings → Models → When rate-limited**, choose **Switch to …** a

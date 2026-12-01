@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"strconv"
@@ -325,12 +326,35 @@ func (e *Engine) modelChoices() ([]modelChoice, error) {
 	return out, nil
 }
 
-// spawnModel is the model a new helper runs: its parent's unless one is named.
+// spawnModel is the model a new helper runs: the one named, else the project's default agent
+// model, else its parent's.
 func (e *Engine) spawnModel(parent *store.Thread, requested string) (string, error) {
 	if strings.TrimSpace(requested) == "" {
+		if m := e.agentModel(parent.ProjectID); m != "" {
+			return m, nil
+		}
 		return parent.ModelID, nil
 	}
 	return e.resolveForChat(parent, requested)
+}
+
+// agentModel is the project's default agent model when it is set and can still run an agent
+// (it exists and takes tools); "" otherwise, and agents then run their parent's model.
+func (e *Engine) agentModel(projectID string) string {
+	p, err := e.st.Project(projectID)
+	if err != nil || p.DefaultAgentModel == "" {
+		return ""
+	}
+	m, err := e.st.Model(p.DefaultAgentModel)
+	if err != nil {
+		log.Printf("project %s: its agent model %s is gone; agents run their parent's model", p.ID, p.DefaultAgentModel)
+		return ""
+	}
+	if c := (modelChoice{Model: *m}); c.noTools() || c.embedding() {
+		log.Printf("project %s: its agent model %s can't run agents; agents run their parent's model", p.ID, m.Name)
+		return ""
+	}
+	return m.ID
 }
 
 // resolveForChat resolves a model named for a helper of this chat; a tie between providers
@@ -345,6 +369,31 @@ func (e *Engine) resolveForChat(parent *store.Thread, query string) (string, err
 		return "", err
 	}
 	return m.ID, nil
+}
+
+// CanRunAgents: the model can run an agent (it calls tools and isn't an embedding model).
+func CanRunAgents(m store.Model) bool {
+	c := modelChoice{Model: m}
+	return !c.noTools() && !c.embedding()
+}
+
+// CanSpawn: the chat can start agents (its prompt lists the models it can give them).
+func (e *Engine) CanSpawn(t *store.Thread) bool {
+	for _, d := range e.toolsFor(t) {
+		if d.Name == "spawn_agent" {
+			return true
+		}
+	}
+	return false
+}
+
+// modelLabel is a model's short label ("Opus 5.5"), or its id when it's gone.
+func (e *Engine) modelLabel(id string) string {
+	m, err := e.st.Model(id)
+	if err != nil {
+		return id
+	}
+	return stripVendor(modelChoice{Model: *m}.label())
 }
 
 // modelName is how a model is named to agents: its label, name and price.
@@ -366,8 +415,15 @@ func (e *Engine) modelName(id string) string {
 const maxHelperModels = 12
 
 // helperModelsSection lists, for an agent that can start helpers, the models it can give
-// them: short label, the id to pass, what each can do and costs. Capped; its own first.
-func (e *Engine) helperModelsSection(own string) string {
+// them: short label, the id to pass, what each can do and costs. Capped; the model its agents
+// get by default (the project's agent model, or its own) first.
+func (e *Engine) helperModelsSection(t *store.Thread) string {
+	const ownDefault = "your model (the project has no default agent model)"
+	byDefault, first, override := ownDefault, t.ModelID, ""
+	if m := e.agentModel(t.ProjectID); m != "" {
+		first, byDefault = m, "**"+e.modelLabel(m)+"** (the project's default agent model)"
+		override = "The project's default agent model wins over memory rules: name another only when the user's own message names it. "
+	}
 	choices, err := e.modelChoices()
 	if err != nil {
 		return ""
@@ -395,13 +451,13 @@ func (e *Engine) helperModelsSection(own string) string {
 		return ""
 	}
 	sort.SliceStable(list, func(i, j int) bool {
-		if (list[i].ID == own) != (list[j].ID == own) {
-			return list[i].ID == own
+		if (list[i].ID == first) != (list[j].ID == first) {
+			return list[i].ID == first
 		}
 		return strings.ToLower(list[i].label()) < strings.ToLower(list[j].label())
 	})
 	var b strings.Builder
-	b.WriteString("\n\n## Models you can give agents\n\nAn agent runs on your model unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works). Pass `effort` only when the user asks for one, and only a level of that model's range (low, medium, high, xhigh, max…).\n\n")
+	b.WriteString("\n\n## Models you can give agents\n\nAn agent runs on " + byDefault + " unless spawn_agent's `model` names another: its id or its name from this list (\"Opus 5.5\" works). " + override + "Pass `effort` only when the user asks for one, and only a level of that model's range (low, medium, high, xhigh, max…).\n\n")
 	for i, c := range list {
 		if i == maxHelperModels {
 			fmt.Fprintf(&b, "- …and %d more: pass a name or id; if it fits several models or none, the error lists them\n", len(list)-i)
@@ -441,8 +497,15 @@ func (e *Engine) helperModelsSection(own string) string {
 		if len(what) > 0 {
 			line += " · " + strings.Join(what, ", ")
 		}
-		if c.ID == own {
-			line += " (yours)"
+		var tags []string
+		if c.ID == t.ModelID {
+			tags = append(tags, "yours")
+		}
+		if c.ID == first && byDefault != ownDefault {
+			tags = append(tags, "the default agent model")
+		}
+		if len(tags) > 0 {
+			line += " (" + strings.Join(tags, ", ") + ")"
 		}
 		b.WriteString(line + "\n")
 	}

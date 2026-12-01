@@ -36,6 +36,10 @@ Popup {
     // models changes the Selects go back to them, and an untouched choice isn't a change
     property string modelChoice: ""
     property string fallbackChoice: ""
+    // the model agents start on ("": the model of the chat that starts them); only models that
+    // can use tools run agents (not embedding models either, as the server's list for agents)
+    property string agentChoice: ""
+    readonly property var agentModels: backend.models.filter(m => m.caps.tools !== false && !/embed/i.test(m.name))
     property bool modelsTouched: false
     // the reasoning effort its chats start at ("": each model's own default)
     property string effortChoice: ""
@@ -44,11 +48,12 @@ Popup {
         return i >= 0 ? i : backend.models.findIndex(m => m.caps.tools !== false)
     }
     function fallbackIndex() { return backend.models.findIndex(m => m.id === fallbackChoice) + 1 }
+    function agentIndex() { return agentModels.findIndex(m => m.id === agentChoice) + 1 }
     // the models arrived or changed: what Save would send for them is the starting point again
     function modelsMoved() {
         if (!base || modelsTouched) return
         const d = draft()
-        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model })
+        base = Object.assign({}, base, { default_model: d.default_model, fallback_model: d.fallback_model, default_agent_model: d.default_agent_model })
     }
 
     // ---- the sections ----
@@ -61,7 +66,7 @@ Popup {
         { key: "image", icon: "package", name: qsTr("Image"), blurb: qsTr("The container image every chat starts from, built by the bootstrap script.") },
         { key: "environment", icon: "terminal", name: qsTr("Environment"), blurb: qsTr("What each chat's container starts with: a start hook, variables and secrets.") },
         { group: qsTr("Agents") },
-        { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats use, what happens when its provider is busy, and the advisor.") },
+        { key: "models", icon: "bot", name: qsTr("Models"), blurb: qsTr("The model its chats and agents use, what happens when its provider is busy, and the advisor.") },
         { key: "permissions", icon: "shield-check", name: qsTr("Permissions"), blurb: qsTr("What agents may do without asking you first.") },
         { key: "network", icon: "globe", name: qsTr("Network & tools"), blurb: qsTr("What chat containers can reach, and the outside tools its agents may use.") },
         { group: qsTr("Running") },
@@ -93,6 +98,8 @@ Popup {
         model.currentIndex = modelIndex() // (none set: the first model that can use tools)
         fallbackChoice = src.fallback_model || ""
         fallback.currentIndex = fallbackIndex()
+        agentChoice = src.default_agent_model || ""
+        agentSel.currentIndex = agentIndex()
         effortChoice = src.default_effort || ""
         effortSel.currentIndex = Math.max(0, [""].concat(Ui.effortLevels).indexOf(effortChoice))
         modelsTouched = false
@@ -143,6 +150,7 @@ Popup {
             network: network, allow: allow.filter(a => a.startsWith("@")).concat(custom), permission: permission,
             machine_labels: wanted(),
             fallback_model: fallback.currentIndex > 0 ? backend.models[fallback.currentIndex - 1].id : "",
+            default_agent_model: agentIndex() > 0 ? agentChoice : "", // (a removed model: none)
             advisor: advisorChoice,
             default_effort: effortChoice,
             default_model: model.currentIndex >= 0 ? backend.models[model.currentIndex].id : ""
@@ -175,7 +183,7 @@ Popup {
         general: differs(["name", "repos"]),
         image: differs(["bootstrap"]),
         environment: differs(["start_hook", "env"]),
-        models: differs(["default_model", "default_effort", "fallback_model", "advisor"]),
+        models: differs(["default_model", "default_agent_model", "default_effort", "fallback_model", "advisor"]),
         permissions: differs(["permission"]),
         network: differs(["network", "allow"]),
         machines: differs(["machine_labels"])
@@ -748,6 +756,23 @@ Popup {
                                 model: backend.models.map(m => backend.modelLabel(m.id))
                                 onModelChanged: { currentIndex = dlg.modelIndex(); dlg.modelsMoved() } // (a new list starts at 0)
                                 onActivated: (i) => { dlg.modelChoice = backend.models[i].id; dlg.modelsTouched = true }
+                            }
+                        }
+                        SettingRow {
+                            divider: true
+                            title: qsTr("Agent model")
+                            description: qsTr("Agents run on it, unless you name a model in your message.")
+                            hint: qsTr("The model every agent starts on, whoever starts it. A model you name in your message (in words or with @) wins; memory rules don't. Same as the chat that starts them: agents run on the coordinator's model (or their parent agent's).")
+                            controlWidth: 300
+                            Select {
+                                id: agentSel
+                                objectName: "agentModelSelect"
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 300
+                                Layout.minimumWidth: 292 // (the column, less the slot's spacing)
+                                model: [qsTr("Same as the chat that starts them")].concat(dlg.agentModels.map(m => backend.modelLabel(m.id)))
+                                onModelChanged: { currentIndex = dlg.agentIndex(); dlg.modelsMoved() }
+                                onActivated: (i) => { dlg.agentChoice = i > 0 ? dlg.agentModels[i - 1].id : ""; dlg.modelsTouched = true }
                             }
                         }
                         SettingRow {

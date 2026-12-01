@@ -157,7 +157,7 @@ func TestSpawnModel(t *testing.T) {
 	}
 
 	// the prompt's list: compact, the agent's own first
-	sec := e.helperModelsSection(orch.ModelID)
+	sec := e.helperModelsSection(orch)
 	for _, want := range []string{"## Models you can give agents", "- inkling-2-mini · self-hosted (yours)",
 		"- Claude Fable 5.2 · `anthropic/claude-fable-5.2` · vision, reasoning, 1M context, $8/$40 per M tokens in/out",
 		"- Claude Opus 5.5 · `anthropic/claude-opus-5.5` · 1M context, $4/$20 per M tokens in/out"} {

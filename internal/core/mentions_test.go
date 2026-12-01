@@ -222,7 +222,7 @@ func TestMentionValidation(t *testing.T) {
 // model id that's gone is refused as removed rather than matched by its words.
 func TestMentionedModelsInTheAgentsList(t *testing.T) {
 	e, work, personal, _ := mentionSetup(t)
-	sec := e.helperModelsSection(work.ID + "/claude-sonnet-5-5")
+	sec := e.helperModelsSection(&store.Thread{ModelID: work.ID + "/claude-sonnet-5-5"})
 	for _, want := range []string{
 		`- Claude Opus 5.5 on account "Work" · ` + "`" + work.ID + "/claude-opus-5-5`",
 		`- Claude Opus 5.5 on account "Personal" · ` + "`" + personal.ID + "/claude-opus-5-5`",
