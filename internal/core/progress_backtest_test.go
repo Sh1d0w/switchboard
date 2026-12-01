@@ -43,6 +43,15 @@ func TestProgressBacktest(t *testing.T) {
 	type counts struct{ turns, repeats, idle80, quiet40, revert, warn, stop, loopWarn, note, limit int }
 	agg := map[string]*counts{}
 	var lines []string
+	type margin struct {
+		score   float64
+		line    string
+		repeats float64
+		quiet   float64
+		repAt   int
+		quietAt int
+	}
+	var margins []margin
 	for _, f := range files {
 		parts := strings.SplitN(filepath.Base(f), ".", 3)
 		id, role, model := parts[0], parts[1], strings.TrimSuffix(parts[2], ".log")
@@ -73,6 +82,7 @@ func TestProgressBacktest(t *testing.T) {
 			c.turns++
 			// each signal alone (the pure bookkeeping, never started afresh)
 			var p progress
+			var mg margin
 			first := map[string]int{}
 			n := 0
 			after := false
@@ -97,7 +107,22 @@ func TestProgressBacktest(t *testing.T) {
 				mark("idle80", st.idle >= 80)
 				mark("quiet40", st.quiet >= 40)
 				mark("revert", st.reverts >= 1)
+				// how close each trigger came (1 = it fires)
+				if len(p.window) >= progressWindow {
+					share := float64(st.repeats) / progressWindow
+					r := min(float64(st.idle)/progressRepeatIdle, share/progressRepeats)
+					q := min(float64(st.idle)/progressQuietIdle, float64(st.quiet)/progressQuiet, share/progressQuietRepeats)
+					if r > mg.repeats {
+						mg.repeats, mg.repAt = r, n
+					}
+					if q > mg.quiet {
+						mg.quiet, mg.quietAt = q, n
+					}
+				}
 			}
+			mg.score = max(mg.repeats, mg.quiet)
+			mg.line = fmt.Sprintf("%-8s %s %-12s turn %3d calls %4d", class, id, role, ti, calls)
+			margins = append(margins, mg)
 			// the guards as shipped
 			rt := &threadRT{id: h.ID, ch: make(chan struct{})}
 			a.e.loopWatch(rt, h, "run_started", nil)
@@ -148,6 +173,11 @@ func TestProgressBacktest(t *testing.T) {
 	}
 	for _, l := range lines {
 		t.Log(l)
+	}
+	sort.Slice(margins, func(i, j int) bool { return margins[i].score > margins[j].score })
+	t.Log("closest to a trigger (1.00 fires; on the bookkeeping never started afresh):")
+	for _, m := range margins[:min(15, len(margins))] {
+		t.Logf("%.2f %s | repeats trigger %.2f at %d, quiet trigger %.2f at %d", m.score, m.line, m.repeats, m.repAt, m.quiet, m.quietAt)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"switchboard/internal/store"
 )
@@ -50,7 +51,8 @@ func think(a *advisorSetup, rt *threadRT, h *store.Thread) {
 }
 
 // A healthy debug session: read, grep, edit, build (the same empty output every time), run
-// the tests (new failures until they pass), with a thought now and then. However long it
+// the tests (new failures until they pass), now and then a debug line put in and taken out
+// again (the same line each time), with a thought every other round. However long it
 // goes, it's never warned or stopped; at stepNoteAt calls it's told how long the turn is.
 func TestProgressLeavesHealthyWorkAlone(t *testing.T) {
 	a, h, rt := watchedHelper(t)
@@ -69,6 +71,13 @@ func TestProgressLeavesHealthyWorkAlone(t *testing.T) {
 		call(shCall(fmt.Sprintf(`grep -rn "handler%d" internal/`, i), fmt.Sprintf("internal/api/h%d.go:12: func handler%d()", i, i)))
 		call(readCall(fmt.Sprintf("/work/app/internal/api/h%d.go", i), fmt.Sprintf("package api // file %d", i)))
 		call(editCall(fmt.Sprintf("internal/api/h%d.go", i), i))
+		if i%5 == 0 { // a debug line, run, taken out again: the same line every time
+			debug := map[string]any{"filePath": "/work/app/internal/api/api.go", "oldString": "\treturn h", "newString": "\tlog.Printf(\"h=%v\", h)\n\treturn h"}
+			call(stepCall("work/app/internal/api/api.go", "edit", debug, "Edit applied successfully."))
+			call(shCall("cd /work/app && go test ./internal/api/ -run TestHandler", fmt.Sprintf("h=%d\n--- FAIL", i)))
+			debug["oldString"], debug["newString"] = debug["newString"], debug["oldString"]
+			call(stepCall("work/app/internal/api/api.go", "edit", debug, "Edit applied successfully."))
+		}
 		call(shCall("cd /work/app && go build ./...", ""))
 		call(shCall("cd /work/app && go vet ./internal/api/", ""))
 		call(shCall("cd /work/app && go test ./internal/api/", fmt.Sprintf("--- FAIL: TestHandler%d", i)))
@@ -174,8 +183,9 @@ func TestProgressQuietStall(t *testing.T) {
 	}
 }
 
-// Edits put back: an edit undone by the swapped edit, then made again; a sed substitution and
-// its inverse; a file written back to what it was. Small edits that move on are left alone.
+// Back and forth: a change undone and made again counts, each time; a single undo (trying
+// something and taking it back) doesn't, nor do edits that move on. The same for a sed
+// substitution and its inverse, and a file written back to contents it had.
 func TestProgressRevertedEdits(t *testing.T) {
 	var p progress
 	obs := func(ev json.RawMessage) stall {
@@ -190,25 +200,39 @@ func TestProgressRevertedEdits(t *testing.T) {
 	write := func(path, content string) json.RawMessage {
 		return stepCall(path, "edit", map[string]any{"filePath": path, "content": content}, "Wrote file successfully.")
 	}
-	obs(edit("/work/app/pubspec.yaml", "theme_provider: ^1.0.0", "theme_provider: ^2.0.0"))
+	const v1, v2 = "theme_provider: ^1.0.0", "theme_provider: ^2.0.0"
+	obs(edit("/work/app/pubspec.yaml", v1, v2))
 	obs(edit("/work/app/lib/main.dart", "a", "b"))
 	obs(write("/work/app/lib/x.dart", "v1"))
 	obs(write("/work/app/lib/x.dart", "v1")) // (the same write twice: not back to anything)
 	obs(write("/work/app/lib/x.dart", "v2"))
-	if p.reverts != 0 {
-		t.Fatalf("edits that move on counted as put back: %d", p.reverts)
+	if st := obs(edit("/work/app/pubspec.yaml", v2, v1)); st.reverts != 0 || st.idle != 1 {
+		t.Fatalf("a single undo: %d reverts (want none), idle %d (an undo isn't progress)", st.reverts, st.idle)
 	}
-	if st := obs(edit("/work/app/pubspec.yaml", "theme_provider: ^2.0.0", "theme_provider: ^1.0.0")); st.reverts != 1 {
-		t.Fatalf("an edit undone: %d", st.reverts)
+	if st := obs(edit("/work/app/pubspec.yaml", v1, v2)); st.reverts != 1 {
+		t.Fatalf("made again after it was undone: %d", st.reverts)
 	}
 	if _, stalled := p.stalled(); stalled {
-		t.Fatal("stalled on a single revert")
+		t.Fatal("stalled on a single change made again")
 	}
-	st := obs(edit("/work/app/pubspec.yaml", "theme_provider: ^1.0.0", "theme_provider: ^2.0.0")) // (made again)
-	if _, stalled := p.stalled(); !stalled || st.reverts != 2 {
-		t.Fatalf("an edit made, undone and made again: %d", st.reverts)
+	if st := obs(edit("/work/app/pubspec.yaml", v2, v1)); st.reverts != 2 {
+		t.Fatalf("back and forth twice: %d", st.reverts)
 	}
-	if w := st.what(true); !strings.Contains(w, "you've put your own edits back 2 times") {
+	if _, stalled := p.stalled(); stalled {
+		t.Fatal("stalled with a change just made before")
+	}
+	var st stall
+	for i := 0; st.idle < progressRevertIdle; i++ {
+		st = obs(shCall(fmt.Sprintf("flutter analyze lib/%d", i), fmt.Sprint(i, " issues")))
+	}
+	if _, stalled := p.stalled(); stalled {
+		t.Fatal("stalled on calls that went nowhere (that's for the other triggers)")
+	}
+	st = obs(edit("/work/app/pubspec.yaml", v1, v2))
+	if _, stalled := p.stalled(); !stalled || st.reverts != 3 {
+		t.Fatalf("back and forth again after %d calls without a change: not stalled (%d)", st.idle, st.reverts)
+	}
+	if w := st.what(true); w != "you've gone back and forth on your edits: 3 changes made again after they were undone" {
 		t.Errorf("what: %q", w)
 	}
 	p = progress{}
@@ -217,27 +241,42 @@ func TestProgressRevertedEdits(t *testing.T) {
 	if st := obs(write("/work/app/lib/x.dart", "v1")); st.reverts != 1 {
 		t.Errorf("a file written back to earlier contents: %d", st.reverts)
 	}
+	// the fixer's imports, swapped with sed and back, twice (its calls 168, 173, 197 and 204)
 	p = progress{}
-	obs(shCall(`cd /work/app && sed -i "s|import 'package:flutter/services.dart';|import 'package:material_ui/src/services.dart';|" lib/a.dart lib/b.dart`, ""))
+	to := `cd /work/app && sed -i "s|import 'package:flutter/services.dart';|import 'package:material_ui/src/services.dart';|" lib/a.dart lib/b.dart`
+	back := `cd /work/app && sed -i "s|import 'package:material_ui/src/services.dart';|import 'package:flutter/services.dart';|" lib/a.dart lib/b.dart`
+	obs(shCall(to, ""))
 	obs(shCall(`cd /work/app && flutter build web 2>&1 | tail -5`, "Error: Undefined name"))
-	st = obs(shCall(`cd /work/app && sed -i "s|import 'package:material_ui/src/services.dart';|import 'package:flutter/services.dart';|" lib/a.dart lib/b.dart`, ""))
-	if st.reverts != 1 || st.idle != 2 {
-		t.Errorf("a sed substitution undone: %d reverts, idle %d (an undo isn't progress)", st.reverts, st.idle)
+	if st := obs(shCall(back, "")); st.reverts != 0 || st.idle != 2 {
+		t.Errorf("a sed substitution undone once: %d reverts, idle %d", st.reverts, st.idle)
+	}
+	obs(shCall(to, ""))
+	if st := obs(shCall(back, "")); st.reverts != 2 {
+		t.Errorf("sed back and forth twice: %d reverts", st.reverts)
 	}
 }
 
-// Through loopWatch: two reverts warn with the revert in the words.
+// Through loopWatch: going back and forth twice, with nothing else changed for a while, warns
+// in those words.
 func TestProgressRevertsWarn(t *testing.T) {
 	a, h, rt := watchedHelper(t)
 	sed := func(from, to string) json.RawMessage {
 		return shCall(fmt.Sprintf(`cd /work/app && sed -i 's/%s/%s/' lib/main.dart`, from, to), "")
 	}
-	for _, ev := range []json.RawMessage{sed("ScrollCacheExtent", "CacheExtent"), shCall("flutter analyze", "1 issue"),
-		sed("CacheExtent", "ScrollCacheExtent"), shCall("flutter analyze", "2 issues"), sed("ScrollCacheExtent", "CacheExtent")} {
-		a.e.loopWatch(rt, h, "tool_call", ev)
+	calls := []json.RawMessage{sed("ScrollCacheExtent", "CacheExtent"), shCall("flutter analyze", "1 issue"),
+		sed("CacheExtent", "ScrollCacheExtent"), shCall("flutter analyze", "2 issues"), sed("ScrollCacheExtent", "CacheExtent")}
+	for i := 0; i < progressRevertIdle-4; i++ { // (nothing else changed since the first sed)
+		calls = append(calls, shCall(fmt.Sprintf(`grep -rn "CacheExtent" lib/src/w%d.dart`, i), fmt.Sprint("w", i)))
 	}
-	if n := rt.takeNudge(); !strings.Contains(n, "put your own edits back 2 times") {
-		t.Errorf("no warning about edits put back: %q", n)
+	calls = append(calls, sed("CacheExtent", "ScrollCacheExtent"))
+	for i, ev := range calls {
+		a.e.loopWatch(rt, h, "tool_call", ev)
+		last := i == len(calls)-1
+		if n := rt.takeNudge(); (n != "") != last {
+			t.Fatalf("call %d: %q", i+1, n)
+		} else if last && !strings.Contains(n, "You've gone back and forth on your edits: 2 changes made again") {
+			t.Errorf("warning: %q", n)
+		}
 	}
 }
 
@@ -407,5 +446,37 @@ func TestProgressStepNote(t *testing.T) {
 	a.e.loopWatch(rt, h, "tool_call", shCall("cat last", "y"))
 	if cancels(rt) != 1 {
 		t.Error("not stopped at the limit")
+	}
+}
+
+// With an advisor the loop warning can take a while; the calls made meanwhile don't count
+// toward a stop: the watchdog starts afresh when the warning is handed over, not before.
+func TestProgressStartsAfreshWithTheLoopWarning(t *testing.T) {
+	old := loopWorkWait
+	loopWorkWait = time.Hour // (until the workspace comes)
+	t.Cleanup(func() { loopWorkWait = old })
+	a := newAdvisorSetup(t)
+	_ = a.e.SetAdvisorModel(a.advisor)
+	a.answer = "Stop grepping; ask your coordinator."
+	h, _ := a.e.st.Thread(a.helper.ID)
+	rt := &threadRT{id: h.ID, ch: make(chan struct{})}
+	a.e.loopWatch(rt, h, "run_started", nil)
+	for i := 0; i < loopWindow+2*progressWindow; i++ { // the warning is decided at 20; the advisor is slow
+		a.e.loopWatch(rt, h, "tool_call", []json.RawMessage{loopA, loopB}[i%2])
+	}
+	if cancels(rt) != 0 || rt.takeNudge() != "" {
+		t.Fatal("stopped or warned while the advisor was asked")
+	}
+	rt.putWork("### app\n(clean)")
+	var n string
+	for deadline := time.Now().Add(5 * time.Second); n == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		n = rt.takeNudge()
+	}
+	if !strings.Contains(n, "going round in a loop") {
+		t.Fatalf("no loop warning: %q", n)
+	}
+	a.e.loopWatch(rt, h, "tool_call", loopA)
+	if cancels(rt) != 0 {
+		t.Fatal("stopped on the first call after the warning")
 	}
 }
