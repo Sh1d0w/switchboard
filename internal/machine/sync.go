@@ -35,11 +35,6 @@ func (a *Agent) liveBranches(pid string) []string {
 	return out
 }
 
-func (a *Agent) baseImage(ctx context.Context) (string, error) {
-	tag, _, err := a.images.Base(ctx, func(string) {})
-	return tag, err
-}
-
 // syncProject brings this machine's copies of a project's repositories (and the upstream
 // copies) up to the control plane's, except the branches of chats running here.
 func (a *Agent) syncProject(ctx context.Context, pid string, repos []string) error {

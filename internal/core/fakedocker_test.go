@@ -36,6 +36,7 @@ type fakeBox struct {
 type fakeImage struct {
 	Ref    string
 	Labels map[string]string
+	ID     string // its id ("": one made from Ref); a rebuild under the same tag changes it
 }
 
 type fakeState struct {
@@ -291,6 +292,10 @@ func fakeDocker(args []string) int {
 				if !slices.ContainsFunc(s.Images, func(im fakeImage) bool { return im.Ref == ref }) {
 					fmt.Fprintf(os.Stderr, "Error: No such image: %s\n", ref)
 					code = 1
+					continue
+				}
+				if i := slices.IndexFunc(s.Images, func(im fakeImage) bool { return im.Ref == ref }); s.Images[i].ID != "" {
+					out.WriteString(s.Images[i].ID + "\n")
 					continue
 				}
 				sum := sha256.Sum256([]byte(ref))

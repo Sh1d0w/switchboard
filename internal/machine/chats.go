@@ -90,12 +90,19 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 	if err := checkSpec(spec); err != nil {
 		return err
 	}
+	if err := a.checkPull(spec.Pull, spec.ProjectID, false); err != nil {
+		return err
+	}
+	if err := a.checkPull(spec.Base, spec.ProjectID, true); err != nil {
+		return err
+	}
+	if !labelRe.MatchString(spec.ImageID) {
+		return fmt.Errorf("bad image label")
+	}
 	a.stop(spec.ThreadID) // a container left from before goes first (and its secrets with it)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	logs := a.buildLog(spec.ProjectID)
-	img, err := a.images.Project(ctx, spec.Image, logs.add)
-	logs.flush()
+	image, err := a.chatImage(ctx, spec, a.buildLog(spec.ProjectID))
 	if err != nil {
 		return err
 	}
@@ -125,7 +132,7 @@ func (a *Agent) start(ctx context.Context, spec *core.ChatSpec) error {
 		return err
 	}
 	paths.Container = core.ChatContainerName(ctx, spec.ThreadID, a.hostLabel()) // (another host's may have sb-<thread>)
-	if _, err := core.Docker(ctx, core.ContainerArgs(spec, paths, a.hostLabel(), img.Tag, a.uid, a.gid)...); err != nil {
+	if _, err := core.Docker(ctx, core.ContainerArgs(spec, paths, a.hostLabel(), image, a.uid, a.gid)...); err != nil {
 		a.stop(spec.ThreadID)
 		return err
 	}

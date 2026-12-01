@@ -18,7 +18,7 @@ import (
 // out at start, so a machine needs nothing but the binary.
 
 // ProtocolVersion changes when the control plane and machines stop understanding each other.
-const ProtocolVersion = 1
+const ProtocolVersion = 2 // 2: images come from the control plane's registry
 
 // Version identifies this build's runner, base image and protocol: a machine and its control
 // plane must match.

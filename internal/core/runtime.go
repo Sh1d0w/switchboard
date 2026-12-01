@@ -52,6 +52,8 @@ type threadRT struct {
 	ctl, gw http.Handler // the chat's control and model APIs (served on local sockets, or for a machine)
 
 	oldRunner, renewing bool   // its container runs an older runner; a restart for that is due (runnerrenew.go)
+	image               string // its container's image (its switchboard.image label: staleImage)
+	imageKnown          bool   // image was read from its container (or set by its start)
 	compacting          bool   // the runner is compacting the context on its own turn (contextactions.go)
 	refreshRestarts     int    // restarts asked again for a pending refresh (refresh.go)
 	compactFrom         string // the status the chat had before it (given back after)
@@ -405,6 +407,14 @@ type ChatSpec struct {
 	// Only: the chat sees just Repos (an automation's choice), and only their upstream copies
 	// (every chat's mirrors are mounted one by one)
 	Only bool `json:"only,omitempty"`
+	// Pull: the chat's image, from the control plane's registry (imageshare.go); Base: the base
+	// image, which the machine's git work and clean-ups run in. Both nil on a machine that
+	// builds its own images (another kind of CPU): it builds Image.
+	Pull *ImagePull `json:"pull,omitempty"`
+	Base *ImagePull `json:"base,omitempty"`
+	// ImageID labels the container (switchboard.image): the image it runs, as the control plane
+	// knows it (staleImage)
+	ImageID string `json:"image_id,omitempty"`
 }
 
 // chatSpec prepares what a chat's container needs: its branch, agent config, environment
@@ -528,6 +538,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"--label", "switchboard=1", "--label", "switchboard.thread=" + spec.ThreadID, "--label", "switchboard.project=" + spec.ProjectID,
 		"--label", "switchboard.host=" + host,
 		"--label", "switchboard.runner=" + RunnerVersion, // (an older one is restarted: ctl.go)
+		"--label", "switchboard.image=" + spec.ImageID, // (one on an older image too: staleImage)
 		"--network", "none", "--user", fmt.Sprintf("%d:%d", uid, gid),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--pids-limit", "2048", "--memory", "8g", "--cpus", chatCPUs(),
@@ -732,16 +743,24 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	}
 	spec.Fresh = e.st.Setting("fresh:"+t.ID) == "1"
 	if t.MachineID != "" && t.MachineID != store.LocalMachine {
+		if e.machineSharesImages(t.MachineID) { // built (if needed) and pushed here, pulled there
+			if err := e.shareChatImage(ctx, t, p, spec); err != nil {
+				return err
+			}
+		} else {
+			spec.ImageID = e.buildMark(t, p)
+		}
 		if err := e.startRemote(ctx, t, p, spec); err != nil {
 			return err
 		}
-		e.renewedRunner(t.ID)
+		e.renewedRunner(t.ID, spec.ImageID)
 		return e.st.SetSetting("fresh:"+t.ID, "")
 	}
 	image, err := e.chatImage(ctx, t, p)
 	if err != nil {
 		return err
 	}
+	spec.ImageID = e.cachedImageID(image)
 	if err := e.prepareProject(ctx, t, p); err != nil {
 		return err
 	}
@@ -778,7 +797,7 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	if err := VerifyChatMounts(ctx, paths.Container, want); err != nil {
 		return err
 	}
-	e.renewedRunner(t.ID)
+	e.renewedRunner(t.ID, spec.ImageID)
 	e.Emit(p.ID, t.ID, "container", map[string]string{"state": "started", "image": image}, false)
 	return e.st.SetSetting("fresh:"+t.ID, "")
 }
@@ -854,7 +873,7 @@ func runningChats(ctx context.Context, host, dataDir string) (map[string]bool, e
 // Restore re-attaches sockets for containers that survived a daemon restart.
 func (e *Engine) Restore() {
 	e.expireOrphanedPermissions()
-	running, old, err := e.localChats(context.Background())
+	running, old, images, err := e.localChats(context.Background())
 	if err != nil {
 		log.Printf("restore: %v", err)
 		return
@@ -886,6 +905,7 @@ func (e *Engine) Restore() {
 			} else {
 				rt.setLastWork(time.UnixMilli(t.Updated)) // its last activity, near enough (warmChats)
 				rt.setOldRunner(old[t.ID])                // (restarted when it is next given work: runnerrenew.go)
+				rt.setImage(images[t.ID])                 // (and one on an older image: staleImage)
 			}
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)

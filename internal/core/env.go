@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"switchboard/internal/store"
@@ -152,6 +153,36 @@ func pruneAllButNewest(repo, owner string) {
 	}
 }
 
+// buildCacheAge: Switchboard's build cache unused this long is removed (PruneBuildCache).
+const buildCacheAge = "24h"
+
+// switchboardBuildSteps matches the build cache records of Switchboard's own build steps (Docker
+// describes each by its command): a project's bootstrap script, and the base image's steps,
+// this Dockerfile's and earlier ones'. Docker's build cache has no owner label: this is how a
+// prune leaves other work's cache on a shared Docker alone. (No spaces: newer Dockerd's filter
+// parser refuses them, so "." stands for each.)
+const switchboardBuildSteps = `(/sb/bootstrap\.sh|npm.install.-g.opencode-ai@|ripgrep.procps.less.jq|chromium.ffmpeg.imagemagick|mkdir.-p./home/sb./sb|/out/opencode)`
+
+var pruneFailed atomic.Bool
+
+// PruneBuildCache removes the build cache of Switchboard's builds that nothing used for a day,
+// every hour, on the control plane and on machines. Builds run without the cache (Project), so
+// what a bootstrap build leaves is never used again: the control plane, which builds every
+// image, would keep a second copy of each layer it built, and a machine keeps what it built
+// before it pulled its images.
+func PruneBuildCache(ctx context.Context) {
+	out, err := docker(ctx, "builder", "prune", "-f", "--filter", "until="+buildCacheAge, "--filter", "description~="+switchboardBuildSteps)
+	if err != nil {
+		if !pruneFailed.Swap(true) { // (once: a Docker without BuildKit's filters says so every hour)
+			log.Printf("build cache: %v", err)
+		}
+		return
+	}
+	if i := strings.LastIndex(out, "Total:"); i >= 0 && strings.TrimSpace(strings.TrimPrefix(out[i:], "Total:")) != "0B" {
+		log.Printf("removed Switchboard's build cache unused for a day (%s)", strings.TrimSpace(out[i:]))
+	}
+}
+
 func pruneDangling(owner string) {
 	if owner == "" {
 		return
@@ -175,6 +206,8 @@ func (e *Engine) sweepImages() {
 }
 
 func (e *Engine) sweepImagesNow(ctx context.Context) {
+	e.sweepRegistry()
+	PruneBuildCache(ctx)
 	baseID := imageID(ctx, e.images.BaseTag())
 	owner := e.hostLabel()
 	if baseID == "" || owner == "" {
@@ -313,6 +346,7 @@ func (e *Engine) buildImage(ctx context.Context, p *store.Project, script string
 		return b, err
 	}
 	if b.built {
+		e.forgetImageID(res.Tag) // (its chats' containers now run an older image: staleImage)
 		e.Emit(p.ID, "", "build", map[string]any{"status": "ready", "hash": res.Hash, "image": res.Tag, "seconds": int(res.Took.Seconds())}, false)
 	}
 	return b, nil

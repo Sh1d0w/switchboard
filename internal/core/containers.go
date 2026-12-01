@@ -81,7 +81,7 @@ func chatWork(dataDir, threadID string) string {
 // hostBox is one of host's chat containers, with the runner version it was started with.
 type hostBox struct {
 	chatBox
-	Thread, Runner string
+	Thread, Runner, Image string
 }
 
 // hostChats lists host's chat containers (all: stopped ones too). One labelled as host's
@@ -92,17 +92,17 @@ func hostChats(ctx context.Context, host, dataDir string, all bool) ([]hostBox, 
 		args = append(args, "-a")
 	}
 	out, err := docker(ctx, append(args, "--filter", "label=switchboard=1", "--format",
-		`{{.ID}}|{{.Names}}|{{.Label "switchboard.host"}}|{{.State}}|{{.Label "switchboard.thread"}}|{{.Label "switchboard.runner"}}`)...)
+		`{{.ID}}|{{.Names}}|{{.Label "switchboard.host"}}|{{.State}}|{{.Label "switchboard.thread"}}|{{.Label "switchboard.runner"}}|{{.Label "switchboard.image"}}`)...)
 	if err != nil {
 		return nil, err
 	}
 	var boxes []hostBox
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(strings.TrimSpace(line), "|")
-		if len(f) != 6 || f[0] == "" || !validThreadID(f[4]) {
+		if len(f) != 7 || f[0] == "" || !validThreadID(f[4]) {
 			continue
 		}
-		b := hostBox{chatBox: chatBox{ID: f[0], Name: f[1], Host: f[2], State: f[3]}, Thread: f[4], Runner: f[5]}
+		b := hostBox{chatBox: chatBox{ID: f[0], Name: f[1], Host: f[2], State: f[3]}, Thread: f[4], Runner: f[5], Image: f[6]}
 		if owns(ctx, b.chatBox, host, chatWork(dataDir, b.Thread)) {
 			boxes = append(boxes, b)
 		}
