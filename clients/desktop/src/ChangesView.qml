@@ -13,6 +13,7 @@ Item {
     property int repoIndex: 0
     property int fileIndex: 0
     property int gen: 0
+    property bool picked: false // the user chose the repository (a reload keeps it, changed or not)
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
     readonly property var file: files[fileIndex] || null
@@ -54,7 +55,8 @@ Item {
         queued = false
         if (!backend.threadId || !visible) return
         const g = ++gen
-        const keepRepo = repo ? repo.repo : "", keepFile = file ? file.path : ""
+        // (the repository shown stays unless it was the default and has nothing: another may have changes now)
+        const keepRepo = repo && (picked || repo.files.length > 0) ? repo.repo : "", keepFile = file ? file.path : ""
         loading = true
         backend.request("GET", "/threads/" + backend.threadId + "/changes", null, (err, data) => {
             if (g !== gen) return
@@ -63,16 +65,24 @@ Item {
             const next = err ? [] : data
             if (JSON.stringify(next) !== JSON.stringify(repos)) { // unchanged: keep the view as it is
                 repos = next
-                repoIndex = Math.max(0, repos.findIndex(r => r.repo === keepRepo))
+                repoIndex = pickRepo(repos, keepRepo)
                 fileIndex = Math.max(0, files.findIndex(f => f.path === keepFile))
             }
             applyReveal()
         })
     }
 
+    // The repository to show: the one shown before, else the first with changes (a chat that
+    // changed only its second repository opens there, not on an empty first one).
+    function pickRepo(list, keep) {
+        const kept = keep ? list.findIndex(r => r.repo === keep) : -1
+        if (kept >= 0) return kept
+        return Math.max(0, list.findIndex(r => r.files && r.files.length > 0))
+    }
+    readonly property bool lead: backend.thread.kind === "orchestrator" && !backend.thread.parent_id
     readonly property string tid: backend.threadId
     readonly property string status: backend.thread.status || ""
-    onTidChanged: { ++gen; repos = []; repoIndex = 0; fileIndex = 0; load() }
+    onTidChanged: { ++gen; repos = []; repoIndex = 0; fileIndex = 0; picked = false; load() }
     onVisibleChanged: if (visible) load()
     onStatusChanged: if (status !== "running" && status !== "starting") load() // a turn ended: branch published
 
@@ -87,14 +97,19 @@ Item {
             spacing: 6
             Repeater {
                 model: cv.repos
-                Chip {
+                Chip { // the repository, and how many files it changed (none: dimmed)
                     required property var modelData
                     required property int index
-                    text: modelData.repo
+                    readonly property int changed: modelData.files ? modelData.files.length : 0
+                    objectName: "repoChip"
+                    text: modelData.repo + (changed > 0 ? "  " + changed : "")
                     filled: index === cv.repoIndex
                     tint: index === cv.repoIndex ? Ui.accent : Ui.muted
+                    opacity: changed > 0 || index === cv.repoIndex ? 1 : 0.6
                     clickable: true
-                    onClicked: { cv.repoIndex = index; cv.fileIndex = 0 }
+                    tip: changed === 1 ? qsTr("1 file changed") : changed > 0 ? qsTr("%1 files changed").arg(changed)
+                         : modelData.error ? modelData.error : qsTr("No changes here")
+                    onClicked: { cv.repoIndex = index; cv.fileIndex = 0; cv.picked = true }
                 }
             }
             Item { Layout.fillWidth: true }
@@ -130,7 +145,8 @@ Item {
                 color: Ui.muted
                 font.pixelSize: Ui.fontBody
                 text: cv.error !== "" ? cv.error
-                    : cv.repos.length === 0 ? qsTr("This project has no repositories, or the chat hasn't started yet.")
+                    : cv.repos.length === 0 ? (cv.lead ? qsTr("The coordinator doesn't change code itself. Open one of its agents to see and review what it changed, per repository.")
+                                                       : qsTr("This project has no repositories, or the chat hasn't started yet."))
                     : cv.repo.error === "Nothing committed yet." ? qsTr("%1 Changes show here once the agent commits on its branch.").arg(cv.repo.error)
                     : cv.repo.error ? cv.repo.error // (e.g. a branch that isn't a plain commit: no hint that waiting helps)
                     : qsTr("No changes compared with %1.").arg(cv.repo.base || qsTr("the default branch"))
