@@ -60,6 +60,19 @@ The coordinator follows a strict role:
 9. **Manage artifacts itself** when you ask about them (search, cite, delete on request).
 10. **Close finished work** with `switchboard_mark_done`, only after you confirm.
 
+### Its context stays small
+
+The coordinator lives as long as the project, and its agents' reports and status checks
+would pile up in its context long after the work is done. When its context has grown past
+150k tokens (or 60% of a smaller window), its next turn starts a fresh session with a brief
+made right then: the agents still at work, open pull requests, questions waiting for you,
+its open todos, and your recent conversation with it, word for word, so it still knows what
+you just talked about. Finished work drops out on its own. The chat shows a line, "Context
+refreshed at 290k tokens…", where it happened. It never happens in the middle of a turn.
+Decisions worth keeping belong in memory: the coordinator saves them there as you go.
+
+<!-- source: internal/core/refresh.go; internal/core/ctl.go (/next); internal/core/team.go -->
+
 Why so strict? Your chat with the coordinator should stay calm and readable, and quick to
 answer while agents work. Code work happens in agents' chats, where you can look if you
 want.
@@ -160,7 +173,8 @@ or start a turn, so one request never runs twice. When you want something only t
 coordinator can do ("ask the coordinator for an agent to fix the tests"), the agent sends it
 one message saying what's needed; that message wakes it, and the copy is its context. The
 agent you told saves your decisions to memory: its turn is yours, the copy's isn't. Nothing
-is shown in the agent's chat for the copy.
+is shown in the agent's chat for the copy. Only the newest 10 copies wait for that turn, each
+cut to 4,000 characters (the agent has your words whole).
 
 The copy goes to the chat that runs the agent's work: the coordinator for its agents,
 and your own chat for the agents that chat started (and their agents), never to the

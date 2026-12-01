@@ -318,7 +318,7 @@ The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `
 
 ### Event types
 
-There are 58 event types: 47 from the control plane (46 emitted now, and `relayed` from older servers only) and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
+There are 59 event types: 48 from the control plane (47 emitted now, and `relayed` from older servers only) and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
 
 In the last column, **state** is what the desktop updates, **tidy** is the default transcript and **debug** is the transcript with **Show every tool call and thought** on. Where only one transcript is named, both views show the same.
 
@@ -361,6 +361,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `connection` | no | `kind`, `id` (when known) | Reloads Git connections. |
 | `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop (deliberately: the status pill already says "Starting container"). |
 | `context_cleared` | yes | none | A centred system line with the eraser icon: "Context cleared: the agent starts afresh from here" (section 4, "The `/` picker: actions"). |
+| `context_refreshed` | yes | `from`, `limit` | A centred system line with the `refresh-cw` icon: "Context refreshed at Nk tokens: the coordinator continues from the project's current state and your recent messages" (N is `from` / 1000; without `from`: "Context refreshed: the coordinator continues…"). |
 | `context_compacted` | yes | `from`, `limit`, `summary` | A compaction line (section 4). |
 | `egress_blocked` | yes | `host`, `reason` | An error row "Network blocked: host (reason)". |
 | `error` | yes | `message`, `kind` (`retention` for archive clean-up notices) | An error row. |
