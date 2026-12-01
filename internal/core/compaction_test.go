@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -123,6 +124,19 @@ func needOpenCode(t *testing.T) string {
 	if err != nil {
 		t.Skip("opencode is not installed")
 	}
+	// the chats run the version the base image pins: another one compacts differently
+	df, err := os.ReadFile(filepath.Join("..", "..", "images", "base", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`opencode-ai@([0-9][0-9.]*)`).FindSubmatch(df)
+	if m == nil {
+		t.Fatal("the base image pins no opencode-ai version")
+	}
+	out, _ := exec.Command(p, "--version").Output()
+	if f := strings.Fields(string(out)); len(f) == 0 || strings.TrimPrefix(f[len(f)-1], "v") != string(m[1]) {
+		t.Skipf("opencode on PATH is %q, the chats run %s (put that one first on PATH)", strings.TrimSpace(string(out)), m[1])
+	}
 	return p
 }
 
@@ -204,6 +218,18 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 	}
 	if compactedAfter < 0 {
 		t.Fatalf("no compaction in %d turns (%d requests)", turns, len(stub.bodies))
+	}
+	// the gateway tells the summariser's request from the agent's (context_compacted is
+	// reported from it): the real OpenCode's request, not a fixture of what it once sent
+	stub.mu.Lock()
+	summariser := stub.bodies[compactedAfter]
+	stub.mu.Unlock()
+	if r, err := parseRequest(KindCompatible, "/chat/completions", []byte(summariser)); err != nil || !r.Compaction {
+		last := ""
+		if req := stub.reqs[compactedAfter]; len(req.Messages) > 0 {
+			last = string(req.Messages[len(req.Messages)-1].Content)
+		}
+		t.Errorf("the gateway doesn't take OpenCode's compaction request for one (%v); its last message starts %.200q", err, last)
 	}
 	steps := stub.agentStepsAfter(compactedAfter)
 	if len(steps) == 0 { // the turn after the compaction has not been sent yet
