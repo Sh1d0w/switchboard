@@ -39,6 +39,9 @@ type Engine struct {
 	// repoFlagged: repositories a chat's start refused for what their host resolved to
 	// (project id + "\x00" + repo name → message), shown in project settings (repopolicy.go)
 	repoFlagged sync.Map
+	// verifyAsked: helpers whose report was refused for want of a run after their last change
+	// (thread id → the task's start, taskStart): asked once per task (runledger.go)
+	verifyAsked sync.Map
 	cfg         Config
 	st          *store.Store
 	hub         *Hub

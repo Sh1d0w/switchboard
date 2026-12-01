@@ -11,6 +11,7 @@ import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
 import { checkConfigMounts } from "./mounts.ts";
 import { holdAfterTurn } from "./held.ts";
+import { shellResult } from "./toolcall.ts";
 
 // ---------- local forwarders ----------
 
@@ -226,6 +227,7 @@ function onUpdate(u: any) {
         status: t.status,
         input: clip(JSON.stringify(t.rawInput ?? {}), 2000),
         output: done ? clip(toolText(t.content) || String(t.rawOutput?.output ?? ""), 4000) : undefined,
+        ...(done && t.kind === "execute" ? shellResult(t.rawOutput) : {}), // exit, timed_out
       };
       if (done) {
         emit("tool_call", payload);

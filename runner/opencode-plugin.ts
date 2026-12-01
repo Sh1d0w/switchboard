@@ -2,6 +2,7 @@
 // that arrived for this chat while it works (from the user, or other agents) are handed over
 // with the tool's result, so a busy agent hears them now rather than when its turn ends.
 import http from "node:http";
+import { exitLine } from "./toolcall.ts";
 
 // workspace: the advisor (asked by the loop guard) waits for the workspace's changes
 type Interjection = { text: string; files: unknown[]; workspace: boolean };
@@ -62,10 +63,12 @@ async function save(files: unknown[]): Promise<string> {
 }
 
 export const SwitchboardMessages = async () => ({
-  "tool.execute.after": async (_input: unknown, output: { output?: unknown }) => {
+  "tool.execute.after": async (input: { tool?: unknown } | undefined, output: { output?: unknown; metadata?: any }) => {
     // Messages are taken (and marked delivered) only when this result can carry them;
     // otherwise they wait for the next step, or the next turn.
     if (!output || typeof output.output !== "string") return;
+    // A failed shell command says so: the model reads only its output, not its exit code.
+    output.output += exitLine(input?.tool, output.metadata);
     const { text, files, workspace } = await interject();
     if (workspace) void sendWorkspace();
     if (text) output.output += text + (await save(files));

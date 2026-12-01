@@ -194,6 +194,11 @@ An agent's final action: delivers its result to the chat that started it. Agents
 |---|---|---|---|
 | `result` | string | yes | Summary: what you did, your branch, how you verified it, open issues. |
 | `not_shown` | string | no | Only for a change to the user interface it couldn't show on screen: exactly why (the error output, the missing tool). |
+| `not_verified` | string | no | Only when it changed files and couldn't run its checks after its last change (or one still fails and it isn't its own): exactly why. |
+
+**The run line.** When the agent changed files in its current task, Switchboard puts a line of its own before the report, which the parent and you read with it: `` [Switchboard] After the last file change (step 41 of 57): ran `go test ./...` (exit 0), `go build ./...` (exit 1). ``, or `[Switchboard] Nothing was run after the last file change (step 41 of 57).` It lists at most four commands, each with its latest result: `exit N`, `exit N of the whole line` (a pipe or a list came after the check, so the exit isn't only its own), `timed out`, `exit unknown` (an older runner) or `didn't finish`. A file change is an edit tool, or a shell command that writes (a redirect from `cat`/`echo`, `sed -i`, `tee`, `cp`/`mv`, `git apply`/`merge`/`cherry-pick`, a Python or Node script that writes files). A run is any other shell command except reads (`git`, `ls`, `cat`, `grep`, `find`, `sed -n`…), housekeeping and formatters. Changes to documentation (`.md`, `.txt`, `docs/`), pictures, logs, and files outside the repositories (`/tmp`, `/work/.scratch`) don't count. The agent's own text can't pass for the line: a `[Switchboard]` in it reads `[Switchboard?]`.
+
+**Run check.** A report whose `changed_files` include more than documentation, from an agent that changed files in its task, is refused once per task when nothing was run after the last change, or when a command's latest run after it failed (a non-zero exit of its own, or it timed out): `You changed files (step N) after your last run of anything …` or `` Your last run of `…` (exit 1) failed after your last file change … ``, saying to run the checks again, or to report with `not_verified`. Nothing is delivered then. The next report in the same task goes through, with the line. `not_verified` goes to the parent as "Not verified (the agent's reason): …". The check runs after the proof check, never for a memory tidy, and lets a report without `changed_files` (an older runner) through.
 
 **Proof check.** A report whose `changed_files` include a user-interface file (`.qml`, `.ui`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, Android `res/layout*/*.xml`, and `.kt`, `.swift` or `.dart` under a `ui`, `screen(s)`, `view(s)`, `widget(s)` or `compose` directory; not tests, `.test.`/`.spec.`/`.stories.` files or anything under `docs/`) is refused until the agent has shown its change since its task came: attached an image or a video (`attach`) or completed an `upload_image` for its pull request. The error names the files and says how (run the app offscreen or under Xvfb, screenshot, attach: that alone is enough; also into the pull request when `upload_image` works there). An agent that really can't passes `not_shown`, and its parent gets the report with "Not shown on screen (the agent's reason): …". The check runs after the todo check, never for a memory tidy, and lets a report without `changed_files` (an older runner) through.
 
@@ -230,7 +235,7 @@ A request that is already merged, or closed, says so instead of failing in the A
 
 **Returns** `Report delivered. Your task is complete; end your turn now.`
 
-**Refused** while the agent's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. An agent that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.
+**Refused** while the agent's todo list has items `pending` or `in_progress`, with `Update your todo list first: mark finished items completed and dropped ones cancelled. Still open: <items>. Then call report again`. Nothing is delivered then. An item that is the report itself ("Report", "Send the final report", "Report to the coordinator") doesn't count: it's marked completed once the report is delivered. An empty `result` is refused. An agent that never wrote a todo list may report; the reminder that follows its task asks it to write one, says the user follows its progress only there, and says that `report` is refused while items are open. A memory tidy isn't checked.
 
 **What happens:** Switchboard records the commits the agent had published when it reported, in every repository; that is what `accept` later takes. The report goes to the parent's mailbox as a `report` message. The agent's status becomes `done` and it moves to the project's archive. The parent's chat gets a `subagent_finished` event. The runner refuses the call while the workspace has uncommitted changes (see above).
 
@@ -618,6 +623,7 @@ Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) fo
 - Pushing to a branch other than the chat's own always asks you, even with permission.
 - **The main chat refuses both.** It has no checkout or branch, so it gets: `you have no checkout or branch to push. Ask an agent (switchboard_spawn_agent) to merge the agents' branches, run the tests and push; it uses these tools on its own branch`. A main chat from before this change keeps its checkout, and can still push, until its container next starts.
 - The repository needs a remote URL. A pull request also needs the repository to come from a GitHub or GitLab connection.
+- **No `repo`.** These tools, and the other pull request tools (`update_pull_request`, `upload_image`, `set_pull_request_state`, `read_pull_request`, `list_pull_requests`, `comment_pull_request`, `merge_pull_request`), take the chat's only repository, or else the only one its branch has commits in (the runner says which). Otherwise the error lists them: `say which repository with repo: this chat works on app, web; your branch has commits in app, web`.
 - Branch names are validated. A rejected non-fast-forward push says to merge `upstream/<branch>` first.
 - A successful push emits `pushed`; a pull request emits `pushed` and then `pull_request`.
 
@@ -634,11 +640,13 @@ Consults the [advisor](../concepts/advisor.md), a model chosen for the server or
 | `plan` | string | no | Its plan or the options it weighs. |
 | `context` | string | no | Excerpts the advisor needs (code, errors), quoted exactly: it can't read files. |
 
+Without `question`, a `plan` (or situation `plan`) asks "Is my plan sound? …" and a `context` (or situation `stuck`) asks "I'm stuck on this: …". Situation `asked` with neither is refused with an example of what to pass.
+
 The runner adds the workspace's uncommitted changes (`git status`, diff summary and diff per repository). The control plane builds the brief from the chat's record and calls the advisor with the provider's key; the chat's project pays.
 
 The advisor also gets the agent's latest reasoning, the output of its latest steps, and its rules and tools (see [What the advisor sees](../concepts/advisor.md#what-the-advisor-sees)).
 
-**Returns** `<advisor-advice model="…">…</advisor-advice>` and a line saying it's a second opinion that gives no permissions. Errors: no advisor for the project, a bad situation, no question, more than 6 consultations this turn, or the advisor failing or answering nothing.
+**Returns** `<advisor-advice model="…">…</advisor-advice>` and a line saying it's a second opinion that gives no permissions. Errors: no advisor for the project, a bad situation, no question (as above), more than 6 consultations this turn, or the advisor failing or answering nothing.
 
 <!-- source: internal/core/advisor.go, runner/mcp.ts, runner/git.ts -->
 

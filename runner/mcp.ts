@@ -5,7 +5,13 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
-import { changedFiles, publishBranches, uncommitted, workspaceChanges } from "./git.ts";
+import { branchRepos, changedFiles, publishBranches, uncommitted, workspaceChanges } from "./git.ts";
+
+// Tools on the chat's own work in a repository (pull requests, pushes): see branch_repos below.
+const REPO_TOOLS = new Set([
+  "push_branch", "open_pull_request", "update_pull_request", "upload_image", "set_pull_request_state",
+  "read_pull_request", "list_pull_requests", "comment_pull_request", "merge_pull_request",
+]);
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -58,6 +64,8 @@ async function handle(msg: any) {
           // (a helper started now just doesn't see the unpublished commits)
           if (problems.length && name !== "spawn_agent") return refuse(`your branch couldn't be published: ${problems.join("; ")}`);
         }
+        // no repository named: the server takes the one the branch has commits in (prRepoTools)
+        if (REPO_TOOLS.has(name) && !String(args.repo ?? "").trim()) args.branch_repos = await branchRepos().catch(() => []);
         if (name === "advise") args.workspace = await workspaceChanges().catch((e) => `(couldn't read: ${e?.message ?? e})`);
         if (name === "attach" || name === "upload_image") {
           try {
