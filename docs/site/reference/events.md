@@ -153,8 +153,8 @@ There are 51 event types. Clients see 50 of them, because `session` stays inside
 
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
-| `run_started` | A turn begins: the runner hands the agent its waiting messages. | `mail_ids` (array of integers): the messages that started it. | yes | chat, app |
-| `run_finished` | A turn ends. | `stop_reason` (for example `end_turn`, or `error`), `usage` (the agent's token usage, as OpenCode reports it). | yes | chat, app, sbctl |
+| `run_started` | A turn begins: the runner hands the agent its waiting messages, or starts a compaction you asked for (`/compact`). | `mail_ids` (array of integers): the messages that started it; `compact: true` on a compaction's turn (no messages: the chat is `running` until it ends, and nothing else a turn does happens). | yes | chat, app |
+| `run_finished` | A turn ends. | `stop_reason` (for example `end_turn`, or `error`), `usage` (the agent's token usage, as OpenCode reports it); `compact: true` after a compaction's turn (the chat goes back to the status it had). | yes | chat, app, sbctl |
 | `assistant_delta` | A chunk of the agent's answer while it streams. | `message_id`, `text` (the chunk). | no | chat, app, sbctl (`watch`) |
 | `assistant_text` | The agent finished a block of text. | `message_id`, `text` (the whole block). | yes | chat, app (unread mark), sbctl |
 | `reasoning_delta` | A chunk of the model's reasoning. | `message_id`, `text`. | no | chat ("Thinking", or the text with details shown), app |
@@ -163,7 +163,7 @@ There are 51 event types. Clients see 50 of them, because `session` stays inside
 | `tool_call` | A tool call finished. | Same as `tool_progress`, with `status` `completed` or `failed`, plus `output` (cut to 4000 characters). | yes | chat, sbctl |
 | `todo_update` | The agent wrote its todo list (OpenCode's todo tool, or an ACP plan). | `items`: array of `content`, `status` (as the todo tool writes it, for example `pending`, `in_progress`, `completed`), `priority`. At most 200 items of 500 bytes. | yes | app (todo panel, agent progress), sbctl |
 | `start_hook` | The project's start hook ran when the container started. | `ok` (boolean), `code` (exit code), `output` (the hook's output, cut to 4000 characters). | yes | chat (only when it failed), sbctl |
-| `runner` | The agent process changed state. | `state`: `agent_exited` (it crashed), `resumed` (an earlier session was restored), or `fresh_session` (it couldn't be, so the agent continues from a summary). | yes | chat (`fresh_session` only) |
+| `runner` | The agent process changed state. | `state`: `agent_exited` (it crashed), `resumed` (an earlier session was restored), `fresh_session` (it couldn't be, so the agent continues from a summary), or `cleared` (it started a fresh session for `/clear`: the server records `context_cleared` instead, and this one is not passed on). | yes (`cleared`: no) | chat (`fresh_session` only) |
 | `session` | The agent's session started. | `id`: OpenCode's session id. | not passed on: saved on the chat, never sent to clients | none |
 
 The runner also sends `error` events (see [Problems and notices](#problems-and-notices)): when the agent fails, a branch couldn't be published after a turn, the workspace couldn't be set up, or the runner itself crashed.
@@ -178,7 +178,8 @@ The runner also sends `error` events (see [Problems and notices](#problems-and-n
 | `status` | A chat's status changed. | `status`: `starting`, `idle`, `running`, `stopped`, `done` or `error`. | yes | chat, app (sidebar, activity), sbctl |
 | `container` | A chat's container started, exited, or was paused because it was idle. | `state` (`started`, `exited`, `paused`), and `image` (started here), `machine` (started on a machine) or `reason` (`idle`). | yes | none |
 | `chat_stats` | After each step of the agent's model. | `model`, `context` (tokens in the conversation), `limit` (the model's context size), `known` (false if `limit` is a default), `output` (tokens the step wrote), `tps` (decode speed), `ttft_ms` (time to first token), `compactions`. | no | app (context gauge for the open chat) |
-| `context_compacted` | The agent summarised its conversation to free context. | `from` (tokens before), `limit`, `summary`. | yes | chat |
+| `context_compacted` | The agent summarised its conversation to free context: on its own as the context filled, or because you asked (`/compact`, `POST /threads/{id}/compact`). | `from` (tokens before), `limit`, `summary`. | yes | chat |
+| `context_cleared` | The agent's context was cleared (`/clear`, `POST /threads/{id}/clear`): its next turn starts a fresh session. Sent when it happened (after the turn, for a chat that was at work). A `chat_stats` with `context: 0` follows when the server had stats for the chat. Handoff briefs start after the last one. | none (`{}`). | yes | chat (a line: "Context cleared: the agent starts afresh from here") |
 | `rate_limited` | The model's provider is limiting requests. | `provider`, `retry_after` (seconds, from the provider's `Retry-After` header; 0 when it sent none). | yes | chat |
 | `handoff` | The chat switched models: you changed it (the model picker, or a message that @mentions a model in any chat but the coordinator), or it moved to the project's fallback model after repeated rate limits. When the new model doesn't take the chat's effort, a `thread` event with `effort: ""` follows. | `from`, `to` (model ids), `reason` (empty, or `rate_limited`). | yes | chat, app, sbctl |
 | `effort` | You changed the chat's reasoning effort (`PATCH /threads/{id}` `effort`). A `thread` event with the new `effort` follows. One line: "Effort set to high" (`to` empty: "Effort back to default"). | `from`, `to` (levels; `""`: none, the project's or the model's default), `model_id` (the chat's model then). | yes | chat, app |

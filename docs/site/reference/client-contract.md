@@ -328,8 +328,8 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 
 | Type | Stored | Payload | What the desktop does |
 |---|---|---|---|
-| `run_started` | yes | `mail_ids` | Server sets status `running`. Transcript: closes the open work row. Clears the chat's agent stage. |
-| `run_finished` | yes | `stop_reason`, `usage` | Server sets status `idle`. Transcript: closes the open work row. Clears the activity line. |
+| `run_started` | yes | `mail_ids`, `compact` (true: a compaction the user asked for, `/compact`) | Server sets status `running`. Transcript: closes the open work row. Clears the chat's agent stage. |
+| `run_finished` | yes | `stop_reason`, `usage`, `compact` | Server sets status `idle` (after a compaction: the status the chat had). Transcript: closes the open work row. Clears the activity line. |
 | `assistant_delta` | no | `message_id`, `text` | Appends `text` to the assistant row with that `message_id` (creating it), marked streaming. Clears the activity line and agent stage. |
 | `assistant_text` | yes | `message_id`, `text` | Final text of that row; streaming ends. Dropped (and its row removed) if it equals a compaction summary. In another chat: marks it unread. |
 | `reasoning_delta` | no | `message_id`, `text` | Activity: "Thinking". Tidy: the work row shows "Thinking" (the text is never shown). Debug: appends to a reasoning row. |
@@ -338,7 +338,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `tool_call` | yes | `id`, `title`, `kind`, `status` (`completed` or `failed`), `input`, `output` | Tidy: a step in the work row. Debug: the tool row's final status and output. |
 | `todo_update` | yes | `items`: `[{content, status, priority}]` (at most 200 items, 500 bytes each) | Replaces the chat's todo list (plan panel, agent card progress). No transcript row. |
 | `start_hook` | yes | `ok`, `code`, `output` | When `ok` is false: an error row "Start hook failed:" with the output. Otherwise nothing. |
-| `runner` | yes | `state`: `agent_exited`, `resumed` or `fresh_session` | `fresh_session` only: a system line "The agent's session couldn't be restored; it continues from a summary of this chat." Others: no rendering. |
+| `runner` | yes | `state`: `agent_exited`, `resumed` or `fresh_session` (`cleared` never reaches clients: it becomes `context_cleared`) | `fresh_session` only: a system line "The agent's session couldn't be restored; it continues from a summary of this chat." Others: no rendering. |
 | `error` | yes | `message` (also sent by the server, below) | An error row with the message. |
 
 <!-- source: runner/main.ts:170-226, 260, 281-310, 335, 372-379, 401-440; internal/core/ctl.go:159-208, 349-368; clients/desktop/src/backend.cpp:1562-1592; clients/desktop/src/chatmodel.cpp:334-403, 578-585 -->
@@ -360,6 +360,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `chat_stats` | no | `model`, `context`, `limit`, `known`, `output`, `tps`, `ttft_ms`, `compactions` | For the open chat: the context gauge. |
 | `connection` | no | `kind`, `id` (when known) | Reloads Git connections. |
 | `container` | yes | `state` (`started`, `exited`, `paused`), `image`, `machine`, `reason` | No rendering on desktop (deliberately: the status pill already says "Starting container"). |
+| `context_cleared` | yes | none | A centred system line with the eraser icon: "Context cleared: the agent starts afresh from here" (section 4, "The `/` picker: actions"). |
 | `context_compacted` | yes | `from`, `limit`, `summary` | A compaction line (section 4). |
 | `egress_blocked` | yes | `host`, `reason` | An error row "Network blocked: host (reason)". |
 | `error` | yes | `message`, `kind` (`retention` for archive clean-up notices) | An error row. |
@@ -1007,12 +1008,25 @@ A project has **skills**: named instructions an agent loads when a task matches 
 
 **The picker** (above the composer):
 
-- Shown while the whole composer text is `/` followed by lower-case letters, digits or `-` (no space yet), the composer has focus, Esc hasn't closed it for this text, and no send is waiting for uploads. It loads the project's skills (hiding shadowed ones) each time it opens, when the project changes, and on `skill_saved` / `skill_deleted`.
-- Filtering by the typed word: names that start with it first, then names containing it, then (from 2 characters) skills whose description contains it.
-- **↑/↓** move (wrapping). **Tab** completes the highlighted skill to `/name` plus a space. **Enter** completes it too, except that Enter sends the message as usual when nothing matches, when the highlighted name is exactly the typed word, or when the highlighted skill matched only by its description. **Shift+Enter** is a new line. **Esc** closes the list for the text as it is (and nothing else: the app's other Esc actions wait); any edit may open it again.
-- Each row: an icon (project or built-in), `/name` with the typed part in the accent colour, the arguments hint in italics, a "project" or "project · replaces built-in" chip, and the description. Hover highlights; a tap completes.
-- Empty states: "This project has no skills yet. Add them in the Skills panel (Ctrl+Shift+K)." or "No skill "/word": sent like this, it's an ordinary message."
-- While the message starts with a known `/name` followed by a space and the list is closed, a pill above the composer says "Runs the skill /name · description".
+- Shown while the whole composer text is `/` followed by lower-case letters, digits or `-` (no space yet), the composer has focus, Esc hasn't closed it for this text, and no send is waiting for uploads. It loads the project's skills (hiding shadowed ones, and any named like an action) each time it opens, when the project changes, and on `skill_saved` / `skill_deleted`.
+- Two sections, in this order, each under a heading drawn above its first row (a muted icon, the word, a hairline): **Actions** (icon `zap`), the built-in actions below, then **Skills** (icon `wand-sparkles`). A section with no match has no heading. The headings aren't rows: the keys and the highlight skip them.
+- Filtering by the typed word, the same in both sections: names that start with it first, then names containing it, then (from 2 characters) entries whose description contains it.
+- **↑/↓** move across both sections (wrapping). **Tab** completes the highlighted skill to `/name` plus a space, an action to `/name` (no space). **Enter** on a skill completes it too, except that Enter sends the message as usual when nothing matches, when the highlighted name is exactly the typed word, or when the highlighted skill matched only by its description. **Enter** on an action completes it while the text isn't `/name` yet, and runs it once it is. **Shift+Enter** is a new line. **Esc** closes the list for the text as it is (and nothing else: the app's other Esc actions wait); any edit may open it again.
+- Each skill row: an icon (project or built-in), `/name` with the typed part in the accent colour, the arguments hint in italics, a "project" or "project · replaces built-in" chip, and the description. Each action row: its icon, `/name` and its description. Hover highlights; a tap completes a skill and runs an action.
+- Empty states: "This project has no skills yet. Add them in the Skills panel (Ctrl+Shift+K)." under the actions when the project has no skills and nothing is typed, or "No action or skill "/word": sent like this, it's an ordinary message."
+- While the message starts with a known `/name` followed by a space and the list is closed, a pill above the composer says "Runs the skill /name · description"; while the message is exactly an action, "Runs the action /name · description".
+
+**The `/` picker: actions.** Built in, the same in every project, never sent as a message (no `user_message`):
+
+| Action | Icon | Description | Call |
+|---|---|---|---|
+| `/compact` | `fold-vertical` | "Summarise the conversation so far to free the agent's context" | `POST /threads/{id}/compact` |
+| `/clear` | `eraser` | "Start the agent afresh: only its instructions and memory. The transcript stays" | `POST /threads/{id}/clear` |
+
+- A message whose whole text (trimmed) is `/compact` or `/clear` runs the action when sent (Enter or the send button), whether or not the list is open; the composer empties. Attachments waiting in the composer stay. Anything after the name makes it an ordinary message.
+- `/clear` asks first, with no dialog: the first run arms it. Armed, its row's description reads "Press Enter again (or click) to clear the agent's context" in the warning colour (the icon tile too), and with the list closed the pill reads "Press Enter again to clear the agent's context · Esc cancels" in the warning colour. The second Enter or tap clears. Esc, or any edit that changes the text from `/clear`, disarms it.
+- The answer is `202 {"after_turn": bool}`. A toast: `/compact` "Compacting the context…", or "The context is compacted when the agent's current turn ends" when `after_turn`; `/clear` with `after_turn`: "The context is cleared when the agent's current turn ends" (else no toast: the line shows). An error (`409` "Nothing to compact yet: the agent has no conversation.", "Nothing to compact: the context was just cleared.") is shown as a toast with the server's text.
+- `/compact` then shows as a turn: `run_started` / `run_finished` with `compact: true`, the summary as `assistant_text`, and `context_compacted` (folded as in "The compaction line"). `/clear` shows the `context_cleared` line when it happened, and the context gauge drops with the `chat_stats` that follows.
 
 **Starting a message with a skill** (the Skills tab's **Use in the chat**, or **Ask the agent** for the bootstrap script in project settings): the text `/name ` is put before what the user had already written (a `/word` already at the start gives way), with the cursor at the end. **Ask the agent** sends it to the project's main chat, opening it first if an agent (or nothing) is open. Nothing is added while a send waits for uploads.
 

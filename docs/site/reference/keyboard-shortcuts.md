@@ -67,16 +67,16 @@ In a comment box: **Ctrl+Enter** adds it to your review, **Ctrl+Shift+Enter** se
 | **Enter** | Send (if uploads are still running, it sends when they finish) |
 | **Shift+Enter** | New line |
 | **Ctrl+V** | Paste text, or attach a pasted image or copied files |
-| **/** at the start | Open the skill picker |
+| **/** at the start | Open the `/` list: actions (`/compact`, `/clear`), then skills |
 
-### In the skill picker
+### In the `/` list
 
 | Keys | Action |
 |---|---|
-| typing | Filter skills |
-| **↑** / **↓** | Move |
-| **Tab** or **Enter** | Complete the skill's name |
-| **Esc** | Close the picker |
+| typing | Filter actions and skills |
+| **↑** / **↓** | Move (across both sections) |
+| **Tab** or **Enter** | Complete the name (**Enter** on a complete action runs it; `/clear` needs a second **Enter**) |
+| **Esc** | Close the list (or take back an armed `/clear`) |
 
 <!-- source: clients/desktop/src/ChatPane.qml:435-445; clients/desktop/src/SkillPicker.qml:75-105 -->
 
