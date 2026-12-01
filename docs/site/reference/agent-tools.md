@@ -159,7 +159,7 @@ Lists every agent in the project. No parameters.
 
 Shows what the caller's agents (up to 50) are doing right now, without interrupting them. No parameters.
 
-**Returns**, for each agent: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the agent received aren't steps. If there are none: `You have no agents.`
+**Returns**, for each agent at work, and each that finished in the last hour: its id, role, status and how long it has been in it; its task title; its todo list with a done count; and its last three steps (tools it ran, things it said, and its report once it has reported). Messages the agent received aren't steps. Agents finished and archived longer ago are only counted, with the latest five named ("Finished and archived over an hour ago: 104 agent(s)"). If there are none: `You have no agents.`
 
 <!-- source: internal/core/team.go (teamStatus, latestSteps) -->
 
