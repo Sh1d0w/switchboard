@@ -410,6 +410,22 @@ func (e *Engine) dropPending(t *store.Thread, id, reason string) (string, error)
 	if err := e.st.DeletePendingSpawn(p.ID); err != nil {
 		return "", fmt.Errorf("no pending spawn %q of yours", id)
 	}
-	e.Emit(t.ProjectID, t.ID, "pending_spawn", map[string]any{"action": "dropped", "id": p.ID, "role": p.Role, "reason": clip(reason, 500)}, false)
+	e.Emit(t.ProjectID, t.ID, "pending_spawn", map[string]any{"action": "dropped", "id": p.ID, "role": p.Role, "reason": clip(reason, 500), "by": t.ID}, false)
 	return fmt.Sprintf("Dropped pending spawn %s%s: it's no longer listed. Tell the user, if they asked for that work.", p.ID, roleTag(p.Role)), nil
+}
+
+// DropPendingSpawn: the user drops a pending spawn from an app (DELETE /pending-spawns/{id}),
+// with an optional reason. The coordinator's next state note no longer lists it. ErrNotFound
+// when it was started or dropped already.
+func (e *Engine) DropPendingSpawn(id, reason string) error {
+	p, err := e.st.PendingSpawn(id)
+	if err != nil {
+		return err
+	}
+	if err := e.st.DeletePendingSpawn(p.ID); err != nil {
+		return err
+	}
+	e.Emit(p.ProjectID, p.ThreadID, "pending_spawn", map[string]any{"action": "dropped", "id": p.ID, "role": p.Role,
+		"reason": clip(strings.TrimSpace(reason), 500), "by": "user"}, false)
+	return nil
 }

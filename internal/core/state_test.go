@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -324,5 +325,47 @@ func TestStateAfterAReportMidTurn(t *testing.T) {
 	}
 	if out, err := e.callTool(context.Background(), nil, lead, "spawn_agent", json.RawMessage(`{"role":"docs","task":"Write docs"}`)); err != nil || !strings.Contains(out, "takes the place of pending spawn") {
 		t.Errorf("the pending spawn in that turn: %q %v", out, err)
+	}
+}
+
+// The user drops a pending spawn from an app: it's gone from the coordinator's next state note,
+// and the event says the user dropped it (the coordinator's own drop names its chat).
+func TestUserDropsPendingSpawn(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	stateAgentFor(t, e, lead, "busy", "running", "Busy work")
+	e.cfg.MaxActive = 1
+	call := func(name, args string) (string, error) {
+		return e.callTool(context.Background(), nil, lead, name, json.RawMessage(args))
+	}
+	_, _ = call("spawn_agent", `{"role":"reviewer","task":"Review PR #36"}`)
+	_, _ = call("spawn_agent", `{"role":"tester","task":"Test the login"}`)
+	pend, _ := e.st.PendingSpawns(lead.ID)
+	if len(pend) != 2 {
+		t.Fatalf("pending: %+v", pend)
+	}
+	if err := e.DropPendingSpawn(pend[0].ID, "  not needed  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.DropPendingSpawn(pend[0].ID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("dropped twice: %v", err)
+	}
+	out := e.stateBlock(lead)
+	if strings.Contains(out, pend[0].ID) || !strings.Contains(out, pend[1].ID) {
+		t.Errorf("the state note after the user's drop:\n%s", out)
+	}
+	evs, _ := e.st.RecentEvents(lead.ID, []string{"pending_spawn"}, 10)
+	var last map[string]any
+	_ = json.Unmarshal(evs[len(evs)-1].Payload, &last)
+	if last["action"] != "dropped" || last["by"] != "user" || last["reason"] != "not needed" || last["id"] != pend[0].ID || last["role"] != "reviewer" {
+		t.Errorf("the user's drop: %v", last)
+	}
+	if _, err := call("drop_pending", `{"id":"`+pend[1].ID+`","reason":"done another way"}`); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ = e.st.RecentEvents(lead.ID, []string{"pending_spawn"}, 10)
+	_ = json.Unmarshal(evs[len(evs)-1].Payload, &last)
+	if last["by"] != lead.ID {
+		t.Errorf("the coordinator's drop: %v", last)
 	}
 }
