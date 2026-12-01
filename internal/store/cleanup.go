@@ -74,7 +74,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		}
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?) OR key LIKE ? OR key LIKE ?`, "fresh:"+id, "lean:"+id, "memory_tidy_run:"+id, "tip:"+id+"/%", "pin:"+id+"/%"); err != nil {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?,?) OR key LIKE ? OR key LIKE ?`, "fresh:"+id, "lean:"+id, "memory_tidy_run:"+id, "clearing:"+id, "tip:"+id+"/%", "pin:"+id+"/%"); err != nil {
 			return nil, err
 		}
 	}

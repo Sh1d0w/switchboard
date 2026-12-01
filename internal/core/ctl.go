@@ -37,6 +37,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		rt.mu.Lock() // nor is it compacting (one cut short never said it ended)
 		rt.compacting, rt.compactFrom = false, ""
 		rt.mu.Unlock()
+		// a clear still pending is done: the runner starts with no session to resume (a clear
+		// still queued for it would only restart it again)
+		if e.finishClearing(t.ID) {
+			rt.dropControl("clear")
+		}
 		// its container started: the workspace is in use again (a Done request still waits)
 		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
 			if e.st.ResetThreadDisk(t.ID) == nil {
@@ -192,7 +197,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
 				continue
 			case ev.Type == "runner" && runnerState(ev.Payload) == "cleared": // the agent's session was started afresh (ClearContext)
-				e.contextWasCleared(t)
+				e.finishClearing(t.ID) // (a second ack writes nothing)
 				continue
 			}
 			switch ev.Type {
