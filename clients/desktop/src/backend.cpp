@@ -80,6 +80,10 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     m_pullsTimer.setSingleShot(true);
     m_pullsTimer.setInterval(150);
     connect(&m_pullsTimer, &QTimer::timeout, this, [this] { loadPulls(); });
+    // A coordinator's spawns go pending, start or drop in bursts: one reload for them all.
+    m_pendingTimer.setSingleShot(true);
+    m_pendingTimer.setInterval(150);
+    connect(&m_pendingTimer, &QTimer::timeout, this, [this] { loadPendingSpawns(); });
     // Inbox items mark agents as "needs you" in the sidebar.
     connect(this, &Backend::inboxChanged, this, &Backend::scheduleTree);
     for (const QString &id : QSettings().value("sidebar/collapsed").toStringList())
@@ -840,6 +844,44 @@ void Backend::startStream() {
     });
 }
 
+// Spawns the agent limit refused, still pending, of every project (the sidebar lists them
+// under the project's agents). One load at a time, one more after. An older server without
+// the list answers 404: nothing to show.
+void Backend::loadPendingSpawns() {
+    if (m_pendingLoading) {
+        m_pendingAgain = true;
+        return;
+    }
+    m_pendingLoading = true;
+    call("GET", "/pending-spawns", {}, [this](const QString &err, const QVariant &data) {
+        m_pendingLoading = false;
+        if (err.isEmpty() && data.toList() != m_pendingSpawns) {
+            m_pendingSpawns = data.toList();
+            scheduleTree();
+        }
+        if (m_pendingAgain) {
+            m_pendingAgain = false;
+            loadPendingSpawns();
+        }
+    });
+}
+
+// The user drops a pending spawn: its row goes at once, then the list is read again (a
+// refusal brings it back; one started or dropped meanwhile is gone either way).
+void Backend::dropPendingSpawn(const QString &id) {
+    for (int i = 0; i < m_pendingSpawns.size(); ++i)
+        if (m_pendingSpawns[i].toMap().value("id") == id) {
+            m_pendingSpawns.removeAt(i);
+            scheduleTree();
+            break;
+        }
+    callStatus("DELETE", "/pending-spawns/" + id, {}, [this](int status, const QString &err, const QVariant &) {
+        if (!err.isEmpty() && status != 404)
+            emit toast(err);
+        loadPendingSpawns();
+    });
+}
+
 // The pool changes often (every machine's sign of life); one load at a time, one more after.
 void Backend::loadMachines() {
     if (m_machinesLoading) {
@@ -1238,9 +1280,39 @@ void Backend::rebuildTree() {
                                {"attention", attention.value(id)}, {"kind", c.value("kind")}, {"modelId", c.value("model_id")},
                                {"helpers", helpers(id)}, {"unsaved", unsaved}};
         };
-        for (const auto *list : {&active, &others})
-            for (const auto &c : *list)
-                rows.append(agentRow(c, "agent"));
+        // A coordinator's spawns the agent limit refused, oldest first: not agents yet, listed
+        // after the agents of the chat that asked (the main chat's, or another top-level chat's
+        // at its agents' depth) until it starts or drops them, or the user drops one. One whose
+        // chat isn't listed (archived) goes after the main chat's agents.
+        QSet<QString> anchors{mainId};
+        for (const auto &c : std::as_const(others))
+            if (c.value("depth").toInt() == 1)
+                anchors.insert(c.value("id").toString());
+        auto pendingOf = [&](const QString &chat, int depth, bool orphans = false) {
+            for (const auto &v : std::as_const(m_pendingSpawns)) {
+                const QVariantMap ps = v.toMap();
+                const QString asker = ps.value("thread_id").toString();
+                if (ps.value("project_id") != pid || (orphans ? anchors.contains(asker) : asker != chat))
+                    continue;
+                const QString task = ps.value("task").toString().trimmed();
+                rows.append(QVariantMap{{"key", "w:" + ps.value("id").toString()}, {"rowType", "pending"}, {"projectId", pid},
+                                        {"threadId", asker}, {"pendingId", ps.value("id")}, {"title", ps.value("role")},
+                                        {"detail", task.section('\n', 0, 0).trimmed()}, {"since", ps.value("created")},
+                                        {"count", ps.value("refusals")}, {"modelId", ps.value("model")}, {"depth", depth}});
+            }
+        };
+        for (const auto &c : std::as_const(active))
+            rows.append(agentRow(c, "agent"));
+        pendingOf(mainId, 1);
+        pendingOf({}, 1, true); // (its chat isn't listed)
+        QString top;
+        for (int i = 0; i < others.size(); ++i) {
+            if (others[i].value("depth").toInt() == 1)
+                top = others[i].value("id").toString();
+            rows.append(agentRow(others[i], "agent"));
+            if (i + 1 == others.size() || others[i + 1].value("depth").toInt() == 1)
+                pendingOf(top, 2);
+        }
         if (archived.isEmpty())
             continue;
         const bool open = m_archiveOpen.contains(pid);
@@ -2328,6 +2400,7 @@ void Backend::onStreamData() {
         }
         if (eventName == "ready") {
             setConnected(true);
+            m_pendingTimer.start(); // (after a reconnect too: what changed meanwhile)
             continue;
         }
         if (!data.isEmpty())
@@ -2506,6 +2579,9 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 findMain(false); // e.g. a default model was just chosen
             loadProject();
         }
+    } else if (type == "pending_spawn") { // the sidebar's pending rows
+        if (!m_pendingTimer.isActive())
+            m_pendingTimer.start();
     } else if (type == "pulls" || type == "pr_status") { // the project's pull requests (the panel, the header's count)
         if (ev.value("project_id") == m_projectId && !m_pullsTimer.isActive())
             m_pullsTimer.start();
