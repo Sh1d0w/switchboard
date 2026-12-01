@@ -304,9 +304,10 @@ func runningBox(fake *fakeDockerCtl, e *Engine, threadID string) {
 	})
 }
 
-// A runtime can outlive its container until the next sweep: /clear doesn't wait for a runner
-// that isn't there, /compact starts the chat again, and a command its runner never took waits
-// for the next runtime when this one is dropped.
+// A runtime can outlive its container (until the next sweep, or a machine briefly offline):
+// /clear still goes to its runner and is marked only when a runner starts afresh; /compact
+// starts the chat again; a command its runner never took waits for the next runtime when
+// this one is dropped.
 func TestContextActionsWhenTheContainerIsGone(t *testing.T) {
 	fake := installFakeDocker(t)
 	e := newTestEngine(t)
@@ -322,21 +323,40 @@ func TestContextActionsWhenTheContainerIsGone(t *testing.T) {
 	if err != nil || res.AfterTurn {
 		t.Fatalf("clear: %+v %v", res, err)
 	}
-	if n := countOf(eventTypes(t, e, th), contextCleared); n != 1 {
-		t.Errorf("%d context_cleared lines: the clear waited for a runner that isn't there", n)
+	if n := countOf(eventTypes(t, e, th), contextCleared); n != 0 {
+		t.Error("marked before any runner started afresh")
 	}
-	if rt.hasNewControl() {
-		t.Error("the clear was queued for a runner that isn't there")
+	if !rt.hasNewControl() {
+		t.Error("the clear wasn't queued for the runner")
 	}
-
-	// a command not taken yet goes on to the next runtime
-	rt.push(Command{Type: "compact"})
+	// the sweep drops the runtime: the clear goes on to the next one, whose runner starts
+	// with no session (hello), which marks it, once
 	e.dropRuntime(th.ID)
 	rt2, err := e.runtime(th.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := rt2.popControl(); !ok || c.Type != "compact" {
+	if !rt2.hasNewControl() {
+		t.Fatal("the clear was lost with the runtime")
+	}
+	if h := hello(t, rt2); h["session_id"] != "" || h["brief"] != "" {
+		t.Errorf("a fresh start resumes something: %v", h)
+	}
+	if n := countOf(eventTypes(t, e, th), contextCleared); n != 1 {
+		t.Errorf("%d context_cleared lines after the fresh start", n)
+	}
+	if rt2.hasNewControl() {
+		t.Error("the clear is still queued after the fresh start (it would restart the runner again)")
+	}
+
+	// a command not taken yet goes on to the next runtime
+	rt2.push(Command{Type: "compact"})
+	e.dropRuntime(th.ID)
+	rt3, err := e.runtime(th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := rt3.popControl(); !ok || c.Type != "compact" {
 		t.Fatalf("the next runtime got %+v %v", c, ok)
 	}
 

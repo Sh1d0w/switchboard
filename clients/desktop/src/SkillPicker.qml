@@ -67,7 +67,8 @@ Item {
     property bool locked: false // a send is waiting (for uploads): the message is fixed until it goes
     readonly property bool shown: slash !== null && input.activeFocus && dismissed !== input.text && !locked
     onShownChanged: if (shown) { list.currentIndex = 0; load() }
-    onQueryChanged: list.currentIndex = 0
+    // the first row, or the skill named exactly what's typed (Enter sends that: handleKey)
+    onQueryChanged: list.currentIndex = Math.max(0, matches.findIndex(m => !m.action && m.name === query))
 
     // names that start with the query, then names that hold it, then (two letters on, and for
     // skills only) descriptions: the actions come first, so their wordy descriptions mustn't
@@ -117,7 +118,11 @@ Item {
 
     // Runs an action on the open chat; /clear the second time only.
     function run(name) {
-        if (locked || !backend.threadId) return
+        if (locked) return
+        if (!backend.threadId) { // (said, not swallowed)
+            backend.toast(qsTr("Open a chat first: /%1 acts on the open chat").arg(name))
+            return
+        }
         if (name === "clear" && armed !== "clear") {
             armed = "clear"
             input.forceActiveFocus()
@@ -172,6 +177,8 @@ Item {
         case Qt.Key_Enter: {
             if (e.modifiers & Qt.ShiftModifier) return false
             if (!n) return false
+            // (the highlighted row: a skill named exactly what's typed is highlighted first,
+            // onQueryChanged, so /comp + Enter sends that skill and not /compact)
             const s = matches[list.currentIndex]
             if (s.action) {
                 choose(s, false)

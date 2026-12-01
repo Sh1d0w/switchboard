@@ -10,6 +10,7 @@ import readline from "node:readline";
 import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
 import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
 import { checkConfigMounts } from "./mounts.ts";
+import { holdAfterTurn } from "./held.ts";
 
 // ---------- local forwarders ----------
 
@@ -372,18 +373,21 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
   await watch.apply();
 }
 
-// Commands that arrived during a turn and wait for its end (the user's /compact, /clear).
+// Commands that arrived during a turn and wait for its end (the user's /compact, /clear),
+// merged by holdAfterTurn.
 const afterTurn: any[] = [];
 
 // While a turn runs, keep polling for control commands: cancel and restart cut it short; new
 // settings (reload), a compaction and a cleared context wait for its end (apply). A compaction
-// is never cut short (whole): OpenCode keeps a cancelled one pending and finishes it at the
-// start of the next turn, in place of the answer to that turn's message. Stop then only
-// marks the chat stopped (the server does), and a restart waits for the summary.
-function watchControl(whole = false) {
+// is never cut short by one Stop (whole): OpenCode keeps a cancelled one pending and finishes
+// it at the start of the next turn, in place of the answer to that turn's message. Stop then
+// only marks the chat stopped (the server does), a restart waits for the summary, and a
+// second Stop gives the compaction up (abandon: compactNow).
+function watchControl(whole = false, abandon?: () => void) {
   const ac = new AbortController();
   let restartWith: string | null = null;
   let reload = false;
+  let stops = 0;
   const loop = (async () => {
     while (!ac.signal.aborted) {
       try {
@@ -392,9 +396,10 @@ function watchControl(whole = false) {
         const cmd = r.json;
         if (cmd.type === "cancel" || cmd.type === "restart") {
           if (!whole) acp.notify("session/cancel", { sessionId });
+          else if (cmd.type === "cancel" && ++stops >= 2) abandon?.();
           if (cmd.type === "restart") restartWith = cmd.preface ?? "";
         } else if (cmd.type === "reload") reload = true;
-        else if (cmd.type === "compact" || cmd.type === "clear") afterTurn.push(cmd);
+        else if (cmd.type === "compact" || cmd.type === "clear") holdAfterTurn(afterTurn, cmd);
       } catch {
         if (!ac.signal.aborted) await sleep(500);
       }
@@ -417,24 +422,44 @@ function watchControl(whole = false) {
 // context fills. It's a turn of its own, marked compact (the server does nothing else a turn
 // does), so the apps show the chat working; it runs to its end (watchControl). The summary
 // arrives as the agent's text; the gateway reports the compaction (context_compacted).
-async function compactNow() {
+// It is given up past its deadline (seconds, from the server) or on a second Stop, so a
+// summary that hangs never wedges the chat: the agent is stopped, and (a cancelled
+// compaction stays pending in its session) continues in a fresh session from a summary of
+// the chat, as when a session can't be restored.
+async function compactNow(seconds = 600) {
   if (acp.dead) await restartAgent(null);
   emit("run_started", { mail_ids: [], compact: true });
   await flush();
-  const watch = watchControl(true);
+  let abandoned = "";
+  const giveUp = (why: string) => {
+    if (abandoned) return;
+    abandoned = why;
+    void acp.stop(); // (the prompt below fails at once)
+  };
+  const watch = watchControl(true, () => giveUp("stopped twice"));
+  const timer = setTimeout(() => giveUp(`it took over ${Math.round(seconds / 60)} min`), seconds * 1000);
   let stopReason = "error";
   try {
     // (never with a preface: the text must be the command alone; a pending preface waits)
     const r = await acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] });
     stopReason = r?.stopReason ?? "end_turn";
   } catch (e: any) {
-    emit("error", { message: `compaction failed: ${e?.message ?? e}` });
+    if (!abandoned) emit("error", { message: `compaction failed: ${e?.message ?? e}` });
   }
+  clearTimeout(timer);
   await watch.stop();
   closeBuf();
-  emit("run_finished", { stop_reason: stopReason, compact: true });
+  emit("run_finished", { stop_reason: abandoned ? "cancelled" : stopReason, compact: true });
   await flush();
-  await watch.apply();
+  if (!abandoned) return watch.apply();
+  let brief = "";
+  try {
+    brief = (await ctl("GET", "/brief")).json?.brief ?? "";
+  } catch {}
+  emit("error", { message: `The compaction was given up (${abandoned}): the agent continues in a fresh session, from a summary of this chat.` });
+  await flush();
+  preface = "";
+  await restartAgent(brief); // ("": a fresh session with nothing before it)
 }
 
 // /clear: the agent's next turn starts a fresh session (its system prompt, nothing of the
@@ -452,7 +477,7 @@ async function clearContext() {
 async function runControl(cmd: any) {
   if (cmd.type === "restart") await restartAgent(cmd.preface ?? "");
   else if (cmd.type === "reload") await restartAgent(null);
-  else if (cmd.type === "compact") await compactNow();
+  else if (cmd.type === "compact") await compactNow(cmd.seconds || undefined);
   else if (cmd.type === "clear") await clearContext();
 }
 
