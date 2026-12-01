@@ -128,6 +128,11 @@ func (s *Store) pendingWhere(cond string, arg any) ([]PendingSpawn, error) {
 	return out, rows.Err()
 }
 
+// AllPendingSpawns lists every project's pending spawns, oldest first (the apps' sidebars).
+func (s *Store) AllPendingSpawns() ([]PendingSpawn, error) {
+	return s.pendingWhere(`1=?`, 1)
+}
+
 // PendingSpawn is one pending spawn.
 func (s *Store) PendingSpawn(id string) (*PendingSpawn, error) {
 	p, err := scanPending(s.db.QueryRow(`SELECT `+pendingCols+` FROM pending_spawns WHERE id=?`, id))
