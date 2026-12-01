@@ -23,7 +23,7 @@ view** when you want to see everything.
 - What matters stays visible in full: your messages, the agent's answers, artifact cards,
   attachments, questions, approvals, pushes and pull requests, memory saves, errors, warnings
   (such as a repository that couldn't be updated, so the chat may work from older commits), and
-  "Context compacted" lines.
+  "Context compacted" and "Context cleared" lines.
 - When you write to a busy agent, your message reaches it after its current step, and your
   bubble then says **Reached the agent mid-task** (in both views; the mark isn't kept after a
   reload).
@@ -71,6 +71,7 @@ agent's, has a copy button on hover.
 | The branch next to it | The chat's branch, `sb/<chat id>` |
 | Context gauge | Context used / the model's context size, and the last answer's tokens per second (hover for time to first token and compactions) |
 | "Context compacted at N tokens" | The agent summarised the conversation to stay within the model's context; expand to read the summary |
+| "Context cleared: the agent starts afresh from here" | You ran `/clear`: the agent's context begins again at this line (the transcript above stays, the agent no longer has it) |
 | "Switched model" | The chat moved to another model, with a hand-off brief |
 | Composer placeholder "delivered after the current step" | Your message will reach the busy agent after its current step |
 
