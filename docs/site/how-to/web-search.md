@@ -122,6 +122,15 @@ unavailable: …" (at most every 5 minutes). A built-in instance that can't be r
 
 <!-- source: internal/core/websearch.go (webPerMinute, webProjectPerMinute, webCacheTTL, webBackend, kickSearxng, webUnavailable) -->
 
+## Reports need their sources opened
+
+Snippets are short and often out of date, and small models have written price lists from them.
+So when an agent has searched twice or more in a turn and opened no page, its first report or
+artifact in that turn is refused: it's asked to open the sources (`webfetch`), or to say in the
+report that the facts are unverified search snippets. Its next try goes through.
+
+<!-- source: internal/core/progress.go (researchGate); internal/core/tools.go -->
+
 ## Try it
 
 Settings → Web search → **Test search** runs a search and shows the results as agents see

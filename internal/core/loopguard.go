@@ -9,7 +9,9 @@ package core
 // the project has an advisor; if the agent keeps looping, or loops again later in the turn,
 // it stops the turn and tells the agent that started it (or the user). (Once an agent took
 // each warning for a few steps, then went back: five warnings and five consults, never a
-// stop.) A turn also stops at maxStepsPerTurn calls.
+// stop.) The progress watchdog (progress.go) watches the same calls for turns that get
+// nowhere without repeating any call exactly; a warning from either guard counts for both.
+// A turn is told when it reaches stepNoteAt calls, and stops at maxStepsPerTurn.
 //
 // Calls are compared exactly (title, input and output). Matching them loosely (quoted
 // arguments and numbers left out) was tried on real chats: it caught that agent's loop only
@@ -28,9 +30,13 @@ import (
 )
 
 const (
-	loopWindow      = 20   // the latest counted tool calls looked at; also the grace after a warning
-	loopDistinct    = 3    // at most this many different calls among them: a loop
-	maxStepsPerTurn = 2000 // a turn is stopped after this many counted tool calls, loop or not
+	loopWindow   = 20 // the latest counted tool calls looked at; also the grace after a warning
+	loopDistinct = 3  // at most this many different calls among them: a loop
+	// a turn is stopped after this many counted tool calls, loop or not. It was 2000; in ~130
+	// real chats the longest healthy turns took 153 and 161 calls (frontier models) and 288
+	// (a slow small-model tester), while stuck ones went on for 478 and, before the loop
+	// guard, 4925: 400 leaves the slow ones room and caps a stuck one at minutes, not hours.
+	maxStepsPerTurn = 400
 )
 
 // loopWorkWait is how long the advisor waits for the runner to send the workspace (a var:
@@ -52,6 +58,8 @@ type loopState struct {
 	work       chan string // (for the advisor: its uncommitted changes, from the runner)
 	stopped    int         // counted calls when the guard stopped this turn (0: it hasn't)
 	nudge      string      // the warning to hand over with the next tool result
+	prog       progress    // the progress watchdog's bookkeeping (progress.go)
+	stalled    bool        // the watchdog warned this turn: a loop or a stall after that stops it
 }
 
 // waitingCall: a call that waits on purpose (for messages, CI, a server coming up), by its
@@ -109,14 +117,21 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 		rt.mu.Unlock()
 		return
 	}
+	if typ == "reasoning" || typ == "assistant_text" { // (the watchdog's quiet count)
+		rt.mu.Lock()
+		rt.loop.prog.quiet = 0
+		rt.mu.Unlock()
+		return
+	}
 	if typ != "tool_call" {
 		return
 	}
-	var p struct{ Title, Input, Output string }
+	var p toolStep
 	_ = json.Unmarshal(payload, &p)
 	waiting := waitingCall.MatchString(p.Title)
 	rt.mu.Lock()
 	l := &rt.loop
+	l.prog.research(p) // (a page opened right after a wait still counts for the research gate)
 	if l.off || waiting || l.afterWait {
 		l.afterWait = waiting && !l.off
 		rt.mu.Unlock()
@@ -144,6 +159,7 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 	if loop {
 		summary = loopSummary(l.titles)
 	}
+	st, stalled := l.prog.observe(p)
 	var why string
 	warn := false
 	switch {
@@ -158,10 +174,27 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 	case l.consulting:
 	case !l.warned && l.looped: // it moved on after the warning, then went round again
 		why = fmt.Sprintf("it went back into a loop after it was warned earlier in this turn (%d calls this turn), repeating:\n%s", counted, summary)
+	case !l.warned && l.stalled: // told it was getting nowhere, then went round in a loop
+		why = fmt.Sprintf("it went round in a loop after it was warned earlier in this turn that it was getting nowhere (%d calls this turn), repeating:\n%s", counted, summary)
 	case !l.warned:
 		warn, l.consulting = true, true // (until the warning is delivered: no second one, no stop)
+		l.prog.afresh()                 // (the watchdog waits a whole window after it too)
 	default: // the window was emptied when it was warned: it has looped for a whole window since
 		why = fmt.Sprintf("it kept repeating the same few tool calls (%d calls this turn), even after it was told:\n%s", counted, summary)
+	}
+	// the progress watchdog (progress.go), when the loop guard has nothing to say: its
+	// warning never asks the advisor; after either guard's warning, a stall stops the turn
+	if why == "" && !warn && !l.consulting {
+		switch {
+		case stalled && (l.looped || l.stalled):
+			why = fmt.Sprintf("it was warned earlier in this turn, and still %s (%d calls this turn)", st.what(false), counted)
+		case stalled:
+			l.stalled, l.nudge = true, joinNotes(l.nudge, stallWarning(t, st))
+			l.prog.afresh()
+			l.recent, l.titles = nil, nil // (a loop guard stop needs a whole window from here)
+		case counted == stepNoteAt:
+			l.nudge = joinNotes(l.nudge, stepNote(t, counted))
+		}
 	}
 	if why != "" {
 		l.stopped = counted
@@ -206,7 +239,7 @@ func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summ
 		if !isLoop(l.recent) {
 			return
 		}
-		l.warned, l.looped, l.nudge = true, true, text // (only a warning it got counts against a later loop)
+		l.warned, l.looped, l.nudge = true, true, joinNotes(l.nudge, text) // (only a warning it got counts against a later loop)
 		l.recent, l.titles = nil, nil
 	}
 	if _, _, ok := e.advisorFor(t); !ok {
@@ -258,6 +291,9 @@ func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summ
 		deliver(plain)
 	}
 }
+
+// joinNotes puts two notes for the same tool result together.
+func joinNotes(a, b string) string { return strings.TrimSpace(a + "\n\n" + b) }
 
 // stopLoop ends the turn and says why: to the agent that started it (which decides what
 // next), and in the chat.
