@@ -61,12 +61,17 @@ project you're in.
 **Artifacts** (Ctrl+Shift+A) lists the project's artifacts; one opens in place.
 
 - Edit it with the pencil, and save with Ctrl+S.
+- **Open large** (the expand button) shows it over the window, in a column wide enough to
+  read tables and code; Esc or a click outside goes back to the side panel. A long artifact
+  scrolls in both, with its scroll bar in sight.
+- **Delete** (the trash button) asks once more ("Delete for good"); the second click deletes
+  it with all its versions. To delete several, use the browser below, or ask the coordinator.
 - HTML artifacts and mermaid diagrams render in a sandbox **with no network**; `</>` shows
   the source. If a page tries to open a link, you get its address and an **Open in browser**
   button. Why: an agent-written page must not be able to send your data anywhere or load
   remote content behind your back.
 
-<!-- source: clients/desktop/src/ArtifactPanel.qml:178; clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
+<!-- source: clients/desktop/src/ArtifactPanel.qml (remove, expandRequested); clients/desktop/src/Main.qml (artifactViewer); clients/desktop/src/previewsandbox.cpp; docs/TESTING.md 4b -->
 
 ### Themed HTML pages
 

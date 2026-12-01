@@ -97,7 +97,7 @@ tags: [reference, glossary]
 
 - **Publish**: The runner pushing a chat's committed branch to the mirror after every turn.
 
-- **Relay**: A copy of what you tell an agent, sent to the coordinator (never with a grant).
+- **Relay**: A copy of what you tell an agent, given to the coordinator with its next turn (never with a grant, and it doesn't wake it).
 
 - **Report**: An agent's final `switchboard_report` to its parent.
 
