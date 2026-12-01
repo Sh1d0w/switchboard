@@ -1161,8 +1161,8 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			if err != nil {
 				return fmt.Errorf("unknown agent model %q", v)
 			}
-			if m.Caps.Tools != nil && !*m.Caps.Tools {
-				return fmt.Errorf("%s can't use tools, so it can't run agents", m.Name)
+			if !core.CanRunAgents(*m) {
+				return fmt.Errorf("%s can't run agents (it doesn't use tools, or is an embedding model)", m.Name)
 			}
 		}
 		p.DefaultAgentModel = v
