@@ -349,3 +349,80 @@ func TestRefreshEffortsOnce(t *testing.T) {
 		t.Errorf("listed again: %d calls", calls)
 	}
 }
+
+// A self-hosted model that reasons takes low, medium and high: models stored before get them
+// at the next start (from what is stored: the endpoint isn't asked; "tested" stays), and
+// a second start changes nothing; one that doesn't reason, or another kind's, is left alone.
+// The chat's and the project's effort then apply to it.
+func TestSelfHostedEfforts(t *testing.T) {
+	e := newTestEngine(t)
+	yes, no := true, false
+	local, _ := e.st.CreateProvider("local", KindCompatible, "http://127.0.0.1:1/v1", "") // (unreachable: never asked)
+	_ = e.st.SyncModels(local.ID, []string{"thinker", "plain", "untested"}, map[string]store.Caps{
+		"thinker": {Tools: &yes, Reason: &yes, Context: 1 << 20},
+		"plain":   {Tools: &yes, Reason: &no},
+	})
+	work, _ := e.st.CreateProvider("Work", KindAnthropic, "http://127.0.0.1:1/v1", "k")
+	_ = e.st.SyncModels(work.ID, []string{"opus"}, map[string]store.Caps{"opus": {Reason: &yes}}) // (its levels are its listing's to say)
+	_ = e.st.SetSetting("efforts_listed", "1")                                                    // (Anthropic was listed before)
+	before, _ := e.st.Model(local.ID + "/thinker")
+
+	e.RefreshEffortsOnce(context.Background())
+	for id, want := range map[string]string{local.ID + "/thinker": "low,medium,high", local.ID + "/plain": "", local.ID + "/untested": "", work.ID + "/opus": ""} {
+		m, _ := e.st.Model(id)
+		if got := strings.Join(m.Caps.Efforts, ","); got != want {
+			t.Errorf("%s: efforts %q, want %q", id, got, want)
+		}
+	}
+	m, _ := e.st.Model(local.ID + "/thinker")
+	if m.Tested != before.Tested || m.Caps.Context != 1<<20 || m.Caps.DefaultEffort != "" {
+		t.Errorf("other caps changed: %+v", m)
+	}
+	e.RefreshEffortsOnce(context.Background()) // (again: nothing changes)
+	if m2, _ := e.st.Model(m.ID); strings.Join(m2.Caps.Efforts, ",") != "low,medium,high" {
+		t.Errorf("second run: %v", m2.Caps.Efforts)
+	}
+
+	p := &store.Project{Name: "p", DefaultModel: m.ID, DefaultEffort: "high"}
+	_ = e.st.CreateProject(p)
+	th := &store.Thread{ProjectID: p.ID, Kind: "chat", ModelID: m.ID}
+	if got := effortFor(th, m, p); got != "high" {
+		t.Errorf("project default: %q", got)
+	}
+	th.Effort = "low"
+	if got := effortFor(th, m, p); got != "low" {
+		t.Errorf("chat's own: %q", got)
+	}
+	if err := effortOK(m, "max"); err == nil {
+		t.Error("max taken by a self-hosted model")
+	}
+	plain, _ := e.st.Model(local.ID + "/plain")
+	if got := effortFor(&store.Thread{}, plain, p); got != "" {
+		t.Errorf("a model that doesn't reason: %q", got)
+	}
+}
+
+// The capability test gives a self-hosted model that reasons effort levels.
+func TestModelTestSelfHostedEfforts(t *testing.T) {
+	e := newTestEngine(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(b), "image_url") {
+			http.Error(w, "no images", http.StatusBadRequest)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"look first",`+
+			`"tool_calls":[{"id":"c","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"src/main.go\"}"}}]}}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	pv, _ := e.st.CreateProvider("local", KindCompatible, srv.URL+"/v1", "")
+	_ = e.st.SyncModels(pv.ID, []string{"thinker"}, nil)
+	m, err := e.TestModel(context.Background(), pv.ID+"/thinker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Caps.Reason == nil || !*m.Caps.Reason || strings.Join(m.Caps.Efforts, ",") != "low,medium,high" || m.Caps.DefaultEffort != "" {
+		t.Errorf("caps %+v", m.Caps)
+	}
+}

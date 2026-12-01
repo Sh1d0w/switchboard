@@ -637,6 +637,19 @@ func (s *Store) SetModelContext(id string, tokens int) error {
 	return err
 }
 
+// SetModelEfforts records a model's effort levels without touching the rest of its caps or
+// when it was tested.
+func (s *Store) SetModelEfforts(id string, efforts []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if efforts == nil {
+		efforts = []string{}
+	}
+	b, _ := json.Marshal(efforts)
+	_, err := s.db.Exec(`UPDATE models SET caps=json_set(caps, '$.efforts', json(?)) WHERE id=?`, string(b), id)
+	return err
+}
+
 // SetModelPrices records the user's prices without touching the test results.
 func (s *Store) SetModelPrices(id string, in, out, cached float64) error {
 	s.mu.Lock()
