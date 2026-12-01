@@ -1575,6 +1575,14 @@ func (s *Store) StartingMail(threadID string) (int, error) {
 	return n, err
 }
 
+// WaitEndingMail counts a chat's waiting mail that ends a wait for messages: all but relays
+// (a note can matter to a waiting chat: "don't wait for that answer").
+func (s *Store) WaitEndingMail(threadID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind!=?`, threadID, RelayMail).Scan(&n)
+	return n, err
+}
+
 // pendingWhere: mail in flight, or waiting to start a turn (notes and relays waiting for one
 // are no work under way: they keep no container up and start none).
 const pendingWhere = `(delivered=? OR (delivered=0 AND kind NOT IN (?, ?)))`
