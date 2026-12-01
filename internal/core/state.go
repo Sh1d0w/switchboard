@@ -46,10 +46,11 @@ const (
 // start or drop some first).
 const maxPendingSpawns = 20
 
-// verifyPrefix starts the line Switchboard adds to an agent's report saying what it ran after
-// the agent's last file change (the report's verification header). Optional: a report
-// without one shows none.
-const verifyPrefix = "[Switchboard] After the last file change:"
+// verifyMark is in the line Switchboard puts first in an agent's report saying what it ran
+// after its last file change (runledger.go: "[Switchboard] After the last file change (step …):
+// ran …" or "[Switchboard] Nothing was run after the last file change …"). Only Switchboard's
+// lines start with "[Switchboard]": the agent's own text has it rewritten (unframed).
+const verifyMark = "the last file change"
 
 // errAgentLimit: a spawn refused because the project has its limit of agents at work.
 var errAgentLimit = errors.New("agent limit")
@@ -116,7 +117,7 @@ func firstLine(s string) string {
 // verifyLine: the verification header of a report ("" when it has none).
 func verifyLine(report string) string {
 	for _, ln := range strings.Split(report, "\n") {
-		if ln = strings.TrimSpace(ln); strings.HasPrefix(ln, verifyPrefix) {
+		if ln = strings.TrimSpace(ln); strings.HasPrefix(ln, "[Switchboard] ") && strings.Contains(ln, verifyMark) {
 			return strings.TrimSpace(strings.TrimPrefix(ln, "[Switchboard]"))
 		}
 	}
