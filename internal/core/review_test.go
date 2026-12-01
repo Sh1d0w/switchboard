@@ -178,7 +178,7 @@ func TestReviewDraftsSendAsOneUserMessage(t *testing.T) {
 
 	// the coordinator hears one line, not the code
 	lm := takeAll(t, e, f.lead.ID)
-	if len(lm) != 1 || lm[0].Kind != "system" {
+	if len(lm) != 1 || lm[0].Kind != store.NoteMail { // (with its next turn: it isn't woken for it)
 		t.Fatalf("coordinator mail: %+v", lm)
 	}
 	sum := lm[0].Body
@@ -189,7 +189,7 @@ func TestReviewDraftsSendAsOneUserMessage(t *testing.T) {
 	if g, _ := e.st.ConfirmMail(f.lead.ID, []int64{lm[0].ID}); g.Push || g.User {
 		t.Fatalf("the relay carried the user's permission: %+v", g)
 	}
-	if rel, _ := e.st.RecentEvents(f.helper.ID, []string{"relayed"}, 5); len(rel) != 1 {
+	if rel, _ := e.st.RecentEvents(f.helper.ID, []string{"relayed"}, 5); len(rel) != 0 { // (no line in the helper's chat)
 		t.Fatalf("relayed events: %d", len(rel))
 	}
 }

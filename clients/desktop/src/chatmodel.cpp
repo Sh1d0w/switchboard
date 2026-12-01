@@ -659,10 +659,8 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.title = text("by") == "user" ? tr("Marked done by you: the container and its files were freed")
                                         : tr("Marked done: the container and its files were freed");
         it.meta = {{"icon", "done"}};
-    } else if (type == "relayed") { // in a helper's chat: the coordinator heard it too
-        it.kind = "system";
-        it.title = tr("Shared with the chat that started this agent, so it can keep its other agents in step");
-        it.meta = {{"icon", "relay"}};
+    } else if (type == "relayed") { // (older servers: the coordinator hears what the user tells a helper; not news to the user)
+        return false;
     } else if (type == "memory_write") {
         it.kind = "system";
         it.title = tr("Saved to memory: %1").arg(text("path"));

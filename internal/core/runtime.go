@@ -1110,22 +1110,28 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 
 // relayToCoordinator keeps the chat that runs a helper's work in the loop when the user talks
 // to the helper directly: it gets the user's words (never a grant, and its turn isn't the
-// user's), so it can tell other helpers what affects them. The helper the user told saves
-// their decisions to memory (that turn is the user's). The helper's chat shows that it was
-// shared.
+// user's) with its next turn, so it knows what changed when it plans or answers. It isn't
+// woken for them: the helper the user told acts on them, saves their decisions to memory
+// (that turn is the user's) and messages its coordinator itself when it needs something from
+// it, so one request never runs twice.
+const maxRelay = 4000
+
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
+	if len(body) > maxRelay { // (context for the coordinator, not the request: the agent has it whole)
+		body = strings.ToValidUTF8(body[:maxRelay], "") + "… (cut: the agent has all of it)"
+	}
 	if files > 0 {
 		body = strings.TrimSpace(body + fmt.Sprintf("\n\n(with %d attached file(s), which went to that agent)", files))
 	}
-	e.relayMail(t, "relay", body)
+	e.relayMail(t, store.RelayMail, body)
 }
 
 // relayMail puts mail from a helper's chat in the chat that runs its work, its top-level
-// ancestor (the project's main chat for its helpers, the user's own chat for that chat's), and
-// wakes it; the helper's chat shows that it was shared. A helper of a helper relays to the same
-// top-level chat, and one whose chain of parents is broken to none. kind is "relay" (the
-// user's words) or "system" (a summary, e.g. of a code review).
+// ancestor (the project's main chat for its helpers, the user's own chat for that chat's),
+// where it waits for that chat's next turn (kind is store.RelayMail, the user's words, or
+// store.NoteMail, a summary such as a code review's: neither starts a turn). A helper of a
+// helper relays to the same top-level chat, and one whose chain of parents is broken to none.
 func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	if t.ParentID == "" {
 		return
@@ -1143,13 +1149,7 @@ func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	}
 	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
 		log.Printf("relay to %s: %v", c.ID, err)
-		return
 	}
-	e.Emit(t.ProjectID, t.ID, "relayed", map[string]string{"to": c.ID}, false)
-	if c.Status == "stopped" || c.Status == "done" || c.Status == "error" {
-		e.setStatus(c, "idle")
-	}
-	e.wake(c.ID)
 }
 
 // wake signals a live runtime and starts the container if needed.

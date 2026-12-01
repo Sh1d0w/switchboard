@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"switchboard/internal/store"
@@ -27,7 +28,12 @@ func TestRelayGoesToTheHelpersOwnChat(t *testing.T) {
 	ofMine := mk(mine.ID, "sub")
 	ofThat := mk(ofMine.ID, "sub")
 	ofMain := mk(main.ID, "sub")
-	pending := func(th *store.Thread) int { n, _ := e.st.PendingMail(th.ID); return n }
+	got := map[string]int{} // what each chat has received so far
+	pending := func(th *store.Thread) int {
+		ms, _ := e.st.TakeMail(th.ID, 50, false)
+		got[th.ID] += len(ms)
+		return got[th.ID]
+	}
 	e.relayMail(ofMine, "relay", "use the blue one")
 	if pending(mine) != 1 || pending(main) != 0 {
 		t.Errorf("a helper of the user's chat: mail in that chat %d, in the main chat %d", pending(mine), pending(main))
@@ -62,5 +68,90 @@ func TestRelayGoesToTheHelpersOwnChat(t *testing.T) {
 		if _, err := e.spawn(h, "x", "y", "", store.Grant{}); err == nil {
 			t.Errorf("a helper without its parent (%q) started one", h.ParentID)
 		}
+	}
+}
+
+// The user's words in a helper's chat wait for the coordinator's next turn: they don't wake
+// it, start a turn, or count as work waiting (the helper messages it when it needs it), and
+// the helper's chat gets no line about it. They go with the next turn, framed as information.
+func TestRelayWaitsForTheCoordinatorsNextTurn(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "p"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	main := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Status: "stopped"}
+	if err := e.st.CreateThread(main); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	e.relayToCoordinator(helper, "merge it and ask for the tests to be fixed", 0)
+	e.relaySummary(helper, "[Switchboard] The user sent 1 review comment to your agent x")
+	if n, _ := e.st.StartingMail(main.ID); n != 0 {
+		t.Errorf("a relay starts a turn: %d", n)
+	}
+	if n, _ := e.st.PendingMail(main.ID); n != 0 {
+		t.Errorf("a relay counts as work waiting: %d", n)
+	}
+	if counts, _ := e.st.PendingMailCounts(); counts[main.ID] != 0 {
+		t.Errorf("a relay counts as work waiting in the list: %v", counts)
+	}
+	if th, _ := e.st.Thread(main.ID); th.Status != "stopped" {
+		t.Errorf("the coordinator was woken: %s", th.Status)
+	}
+	if evs, _ := e.st.RecentEvents(helper.ID, []string{"relayed"}, 5); len(evs) != 0 {
+		t.Errorf("the helper's chat shows the relay: %d events", len(evs))
+	}
+	// the helper's own message to its coordinator is what starts its turn, with the relay
+	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: "agent", Body: "the user wants the tests fixed"})
+	if n, _ := e.st.StartingMail(main.ID); n != 1 {
+		t.Fatalf("starting mail: %d", n)
+	}
+	mails, _ := e.st.TakeMail(main.ID, 20, true)
+	out := e.formatMail(mails, nil)
+	for _, want := range []string{"merge it and ask for the tests", "for your information", "1 review comment", "the user wants the tests fixed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the turn's messages miss %q: %q", want, out)
+		}
+	}
+}
+
+// A backlog of relays and notes never crowds out the message a turn is for: a take holds the
+// messages that start a turn first, then fills up with the rest, in the order they came.
+func TestRelayBacklogLeavesRoomForTheRequest(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "p"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	main := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(main); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 25; i++ {
+		e.relayToCoordinator(helper, "said "+strings.Repeat("x", i), 0)
+	}
+	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: "agent", Body: "the user wants the tests fixed"})
+	mails, _ := e.st.TakeMail(main.ID, 20, true)
+	if len(mails) != 20 || mails[len(mails)-1].Kind != "agent" {
+		t.Fatalf("the request isn't in the take: %d mails, last %q", len(mails), mails[len(mails)-1].Kind)
+	}
+	for i := 1; i < len(mails); i++ {
+		if mails[i].ID < mails[i-1].ID {
+			t.Fatal("a take isn't in the order the messages came")
+		}
+	}
+	// a long message reaches the coordinator cut (the agent has all of it)
+	e.relayToCoordinator(helper, strings.Repeat("y", maxRelay*2), 0)
+	rest, _ := e.st.InterjectMail(main.ID, 50)
+	if last := rest[len(rest)-1].Body; len(last) > maxRelay+100 || !strings.Contains(last, "the agent has all of it") {
+		t.Errorf("a long relay isn't cut: %d bytes", len(last))
 	}
 }

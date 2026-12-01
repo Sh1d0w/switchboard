@@ -358,7 +358,7 @@ func (e *Engine) interjection(mails []store.Mail) string {
 		return ""
 	}
 	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails, nil) + "\n</messages-while-you-work>\n" +
-		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it (switchboard_send_message to an agent) before carrying on."
+		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it before carrying on: the user in your reply (they read this chat), an agent with switchboard_send_message. Words relayed from an agent's chat need no answer: that agent has them."
 }
 
 // formatMail is what the agent reads of its messages; shown says which attached files it
@@ -373,8 +373,8 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 			parts = append(parts, m.Body)
 		case "answer":
 			parts = append(parts, "[The user answered your question]\n"+m.Body)
-		case "relay": // the user's own words, said in a helper's chat (no permission travels with them)
-			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s (that agent has it too):\n%s",
+		case store.RelayMail: // the user's own words, said in a helper's chat (no permission travels with them)
+			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s. That agent has it and acts on it, and messages you itself if it needs something from you; this is for your information:\n%s",
 				e.agentLabel(m.FromThread), m.Body))
 		case "report":
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
@@ -386,7 +386,7 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 	}
 	out := strings.Join(parts, "\n\n---\n\n")
 	for _, m := range mails { // the user wrote: their message may answer a question still open
-		if m.Kind == "user" || m.Kind == "relay" {
+		if m.Kind == "user" || m.Kind == store.RelayMail {
 			if note := e.openQuestionNote(m.ThreadID); note != "" {
 				out += "\n\n" + note
 			}
