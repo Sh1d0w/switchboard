@@ -155,3 +155,29 @@ func TestRelayBacklogLeavesRoomForTheRequest(t *testing.T) {
 		t.Errorf("a long relay isn't cut: %d bytes", len(last))
 	}
 }
+
+// Relays alone don't end a wait for messages; a note does (it can tell a waiting chat to stop
+// waiting for an answer).
+func TestRelaysDontEndAWaitButNotesDo(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "p"}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	main := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	if err := e.st.CreateThread(main); err != nil {
+		t.Fatal(err)
+	}
+	helper := &store.Thread{ProjectID: p.ID, ParentID: main.ID, Kind: "sub"}
+	if err := e.st.CreateThread(helper); err != nil {
+		t.Fatal(err)
+	}
+	e.relayToCoordinator(helper, "use the blue one", 0)
+	if n, _ := e.st.WaitEndingMail(main.ID); n != 0 {
+		t.Errorf("a relay ends a wait: %d", n)
+	}
+	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: store.NoteMail, Body: "don't wait for its answer"})
+	if n, _ := e.st.WaitEndingMail(main.ID); n != 1 {
+		t.Errorf("a note doesn't end a wait: %d", n)
+	}
+}

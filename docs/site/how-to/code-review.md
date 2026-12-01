@@ -56,7 +56,7 @@ and commit, and reply per comment with what you did; ask if something is unclear
 ticked **Allow: push / open PR/MR** (shown when your text mentions them), that permission
 goes with it, as with any message.
 
-In an agent's chat, the coordinator hears one line ("The user sent 2 review comments to
+In an agent's chat, the coordinator hears one line with its next turn (it isn't woken for it) ("The user sent 2 review comments to
 your agent … on `greet.py`"), not the code.
 
 <!-- source: clients/desktop/src/ReviewBar.qml; internal/core/review.go:235-305, 440-470 -->

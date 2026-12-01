@@ -318,7 +318,7 @@ The server also offers `GET /projects/{id}/events?since=` (5000 at a time) and `
 
 ### Event types
 
-There are 57 event types: 46 emitted by the control plane and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
+There are 57 event types: 46 from the control plane (45 emitted now, and `relayed` from older servers only) and 11 more relayed from the chat's runner. (The runner also sends `session`, which the server stores on the chat and doesn't emit.) "Stored: no" means ephemeral.
 
 In the last column, **state** is what the desktop updates, **tidy** is the default transcript and **debug** is the transcript with **Show every tool call and thought** on. Where only one transcript is named, both views show the same.
 

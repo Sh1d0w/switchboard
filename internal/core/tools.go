@@ -237,8 +237,8 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				return "Interrupted by the user. Stop and end your turn.", nil
 			}
 			var mails []store.Mail
-			var err error // (notes and relays alone aren't worth waking for: they wait for one that is)
-			if n, _ := e.st.StartingMail(t.ID); n > 0 {
+			var err error // (relays alone don't end a wait: they go with what does)
+			if n, _ := e.st.WaitEndingMail(t.ID); n > 0 {
 				if mails, err = e.st.InterjectMail(t.ID, 20); err != nil { // (a grant in one joins the turn's)
 					return "", err
 				}
