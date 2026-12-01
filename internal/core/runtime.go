@@ -53,6 +53,7 @@ type threadRT struct {
 
 	oldRunner, renewing bool   // its container runs an older runner; a restart for that is due (runnerrenew.go)
 	compacting          bool   // the runner is compacting the context on its own turn (contextactions.go)
+	refreshRestarts     int    // restarts asked again for a pending refresh (refresh.go)
 	compactFrom         string // the status the chat had before it (given back after)
 
 	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
@@ -161,6 +162,9 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 	delete(e.queued, threadID)
 	if e.st.Setting(clearingKey(threadID)) == "1" && !slices.ContainsFunc(rt.control, func(c Command) bool { return c.Type == "clear" }) {
 		rt.control = append(rt.control, Command{Type: "clear"}) // pending through a restart of the server: an adopted runner still has the old session
+	}
+	if e.st.Setting(refreshKey(threadID)) == "1" && !slices.ContainsFunc(rt.control, func(c Command) bool { return c.Type == "restart" }) {
+		rt.control = append(rt.control, Command{Type: "restart"}) // (the same, for a refresh: refresh.go)
 	}
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
@@ -1133,7 +1137,12 @@ func (e *Engine) wakeForUser(t *store.Thread) {
 // woken for them: the helper the user told acts on them, saves their decisions to memory
 // (that turn is the user's) and messages its coordinator itself when it needs something from
 // it, so one request never runs twice.
-const maxRelay = 4000
+// maxRelay: a relay's length (the agent has the message whole); maxWaitingRelays: how many
+// wait for the coordinator's next turn at most.
+const (
+	maxRelay         = 4000
+	maxWaitingRelays = 10
+)
 
 func (e *Engine) relayToCoordinator(t *store.Thread, text string, files int) {
 	body := text
@@ -1168,6 +1177,9 @@ func (e *Engine) relayMail(t *store.Thread, kind, body string) {
 	}
 	if err := e.st.PutMail(&store.Mail{ThreadID: c.ID, FromThread: t.ID, Kind: kind, Body: body}); err != nil {
 		log.Printf("relay to %s: %v", c.ID, err)
+	}
+	if kind == store.RelayMail { // (only the newest wait: the agents have the rest, and act on it)
+		_ = e.st.KeepNewestWaiting(c.ID, store.RelayMail, maxWaitingRelays)
 	}
 }
 
@@ -1240,6 +1252,12 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 		return err
 	}
 	_ = e.st.SetThreadField(t.ID, "session_id", "")
+	e.statsMu.Lock() // the old session's size is gone with it (no refresh of a fresh session: refresh.go)
+	if st, ok := e.stats[t.ID]; ok {
+		st.Context, st.cleared = 0, true
+		e.stats[t.ID] = st
+	}
+	e.statsMu.Unlock()
 	e.Emit(t.ProjectID, t.ID, "handoff", map[string]string{"from": old, "to": modelID, "reason": reason}, false)
 	if t.Effort != "" && !nm.Caps.HasEffort(t.Effort) { // the chat's effort goes with a model that can't take it
 		_ = e.st.SetThreadField(t.ID, "effort", "")
@@ -1257,7 +1275,9 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 
 func (e *Engine) handoffBrief(threadID string) string {
 	t, err := e.st.Thread(threadID)
-	if err != nil || e.clearing(threadID) { // (a clear not marked yet: nothing before it carries on)
+	// (a clear not marked yet: nothing before it carries on; a refresh pending: its state brief,
+	// with the recent conversation, comes with the next turn instead)
+	if err != nil || e.clearing(threadID) || e.refreshing(threadID) {
 		return ""
 	}
 	evs, err := e.st.RecentEvents(threadID, []string{"user_message", "assistant_text", "agent_message", contextCleared}, 17)

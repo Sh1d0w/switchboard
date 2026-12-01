@@ -10,13 +10,21 @@ import (
 	"switchboard/internal/store"
 )
 
+// finishedListed: how many older finished agents team status names (the rest are counted);
+// finishedFull: how long a finished one is still shown in full (its report, its last steps).
+const finishedListed = 5
+
+var finishedFull = time.Hour
+
 // teamStatus describes the helpers an agent started (and theirs): what each is doing right
 // now, from what they report as they work (status, todo list, latest step). It answers "how
 // is it going?" at once, without interrupting anyone.
 func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 	var team []store.Thread
 	queue := []string{t.ID}
-	for len(queue) > 0 && len(team) < 50 {
+	recent := time.Now().Add(-finishedFull).UnixMilli()
+	shown := 0 // (only the agents shown in full count toward the 50: old finished ones are only counted)
+	for len(queue) > 0 && shown < 50 {
 		kids, err := e.st.Children(queue[0])
 		if err != nil {
 			return "", err
@@ -25,13 +33,30 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 		for _, k := range kids {
 			team = append(team, k)
 			queue = append(queue, k.ID)
+			if !k.Archived || k.Updated >= recent {
+				shown++
+			}
 		}
 	}
 	if len(team) == 0 {
 		return "You have no agents.", nil
 	}
-	var b strings.Builder
+	// agents at work, and ones that finished in the last finishedFull, in full; older finished
+	// ones only counted (a long-lived coordinator has had a hundred, and their todo lists and
+	// last steps are history), the latest named
+	var active, archived []store.Thread
 	for _, h := range team {
+		if h.Archived && h.Updated < recent {
+			archived = append(archived, h)
+		} else {
+			active = append(active, h)
+		}
+	}
+	var b strings.Builder
+	if len(active) == 0 {
+		b.WriteString("No agent is at work.\n\n")
+	}
+	for _, h := range active {
 		fmt.Fprintf(&b, "## %s%s: %s, for %s", h.ID, roleTag(firstNonEmpty(h.Role, h.Kind)), h.Status, since(h.Updated))
 		if h.ParentID != t.ID {
 			fmt.Fprintf(&b, " (started by %s)", h.ParentID)
@@ -62,6 +87,14 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 		if latest := e.latestSteps(h.ID, 3); len(latest) > 0 {
 			b.WriteString("Latest:\n")
 			b.WriteString(strings.Join(latest, ""))
+		}
+		b.WriteString("\n")
+	}
+	if len(archived) > 0 {
+		sort.SliceStable(archived, func(i, j int) bool { return archived[i].Updated > archived[j].Updated })
+		fmt.Fprintf(&b, "Finished and archived over an hour ago: %d agent(s). The latest:\n", len(archived))
+		for _, h := range archived[:min(len(archived), finishedListed)] {
+			fmt.Fprintf(&b, "- %s%s, %s ago: %s\n", h.ID, roleTag(firstNonEmpty(h.Role, h.Kind)), since(h.Updated), clip(firstNonEmpty(h.Title, "(untitled)"), 120))
 		}
 		b.WriteString("\n")
 	}

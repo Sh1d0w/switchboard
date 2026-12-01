@@ -88,6 +88,7 @@ func (e *Engine) ClearContext(threadID string) (ContextAction, error) {
 	if err := e.st.SetSetting(clearingKey(t.ID), "1"); err != nil {
 		return ContextAction{}, err
 	}
+	_ = e.st.SetSetting(refreshKey(t.ID), "") // (cleared means nothing before it: no refresh brief either)
 	if err := e.st.SetThreadField(t.ID, "session_id", ""); err != nil {
 		return ContextAction{}, err
 	}
