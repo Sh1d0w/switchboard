@@ -23,14 +23,13 @@ Rectangle {
     readonly property bool tall: lines > fold
     readonly property bool growing: live && !closed
     readonly property bool folded: tall && !expanded
-    // a block still streaming is highlighted on every update: not cached
-    readonly property string html: (markdown.revision, markdown.highlight(code, lang, folded ? fold : 0, !growing))
     // where the streaming caret goes, in block coordinates: after the last character, or
     // after the line count when the end is folded away
     readonly property rect caret: {
-        if (folded)
-            return Qt.rect(footer.x + footerRow.x + footerRow.width + 2, footer.y + footerRow.y, 0, footerRow.height)
-        const r = edit.positionToRectangle(edit.length)
+        if (folded && footer.item)
+            return Qt.rect(footer.x + footer.item.row.x + footer.item.row.width + 2, footer.y + footer.item.row.y, 0, footer.item.row.height)
+        // (once the new text is in and laid out: `length` changes while it's being replaced)
+        const r = (edit.filled, edit.width, edit.contentWidth, edit.contentHeight, edit.positionToRectangle(edit.length))
         return Qt.rect(view.x + edit.x - view.contentX + r.x, view.y + edit.y - view.contentY + r.y, r.width, r.height)
     }
 
@@ -81,17 +80,19 @@ Rectangle {
             anchors.rightMargin: 5
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
-            IconButton {
+            Loader { // (made only for a block that is wider than the chat, or wrapped)
                 anchors.verticalCenter: parent.verticalCenter
-                visible: block.wrap || edit.implicitWidth > view.width + 1
-                implicitWidth: 26
-                implicitHeight: 26
-                icon: "text-wrap"
-                iconSize: 14
-                tint: Ui.muted
-                active: block.wrap
-                tip: block.wrap ? qsTr("Don't wrap lines") : qsTr("Wrap long lines")
-                onClicked: block.wrap = !block.wrap
+                active: block.wrap || edit.implicitWidth > view.width + 1
+                sourceComponent: IconButton {
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    icon: "text-wrap"
+                    iconSize: 14
+                    tint: Ui.muted
+                    active: block.wrap
+                    tip: block.wrap ? qsTr("Don't wrap lines") : qsTr("Wrap long lines")
+                    onClicked: block.wrap = !block.wrap
+                }
             }
             CopyButton {
                 anchors.verticalCenter: parent.verticalCenter
@@ -145,9 +146,11 @@ Rectangle {
             bottomPadding: 12
             leftPadding: 14
             rightPadding: 14
-            textFormat: TextEdit.RichText // escaped spans from the highlighter; no links, no images
-            // re-highlighted when the theme changes; a folded block lays out only what shows
-            text: block.html
+            textFormat: TextEdit.RichText // the highlighter's colours; no links, no images
+            // Filled in from C++ with a copy of the highlighted document (no `text`, no HTML):
+            // again when the theme changes (revision); a folded block lays out only what
+            // shows; a block still streaming is highlighted on every update, not cached.
+            readonly property int filled: (markdown.revision, markdown.fillCode(textDocument, block.code, block.lang, block.folded ? block.fold : 0, !block.growing))
             color: Ui.text
             font.family: Ui.mono
             font.pixelSize: Ui.fontBody
@@ -184,52 +187,58 @@ Rectangle {
         }
     }
 
-    // the folded part fades out under "Show all"
-    Rectangle {
-        visible: block.folded
+    // the folded part fades out under "Show all" (this and the footer are made only for a
+    // long block: most are short, and the transcript makes blocks again as it scrolls)
+    Loader {
+        active: block.folded
         x: view.x
         width: view.width
         height: 44
         anchors.bottom: view.bottom
-        gradient: Gradient {
-            GradientStop { position: 0; color: Qt.rgba(block.color.r, block.color.g, block.color.b, 0) }
-            GradientStop { position: 1; color: block.color }
+        sourceComponent: Rectangle {
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.rgba(block.color.r, block.color.g, block.color.b, 0) }
+                GradientStop { position: 1; color: block.color }
+            }
         }
     }
 
-    Item {
+    Loader {
         id: footer
-        visible: block.tall
+        active: block.tall
         y: view.y + view.height
         width: parent.width
         height: 32
-        Rectangle {
-            x: 1
-            width: parent.width - 2
-            height: 1
-            color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, block.folded ? 0 : 0.28)
-        }
-        Row {
-            id: footerRow
-            anchors.centerIn: parent
-            spacing: 6
-            Icon {
-                anchors.verticalCenter: parent.verticalCenter
-                name: block.expanded ? "chevron-up" : "chevron-down"
-                size: 14
-                color: moreHover.hovered ? Ui.strong : Ui.muted
+        sourceComponent: Item {
+            readonly property Item row: footerRow
+            Rectangle {
+                x: 1
+                width: parent.width - 2
+                height: 1
+                color: Qt.rgba(Ui.lineBase.r, Ui.lineBase.g, Ui.lineBase.b, block.folded ? 0 : 0.28)
             }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                text: block.expanded ? qsTr("Show less") : qsTr("Show all %1 lines").arg(block.lines)
-                color: moreHover.hovered ? Ui.strong : Ui.muted
-                font.pixelSize: Ui.fontSmall
-                font.features: { "tnum": 1 }
-                Behavior on color { ColorAnimation { duration: Ui.fast } }
+            Row {
+                id: footerRow
+                anchors.centerIn: parent
+                spacing: 6
+                Icon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    name: block.expanded ? "chevron-up" : "chevron-down"
+                    size: 14
+                    color: moreHover.hovered ? Ui.strong : Ui.muted
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: block.expanded ? qsTr("Show less") : qsTr("Show all %1 lines").arg(block.lines)
+                    color: moreHover.hovered ? Ui.strong : Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                    font.features: { "tnum": 1 }
+                    Behavior on color { ColorAnimation { duration: Ui.fast } }
+                }
             }
+            HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: block.expanded = !block.expanded }
         }
-        HoverHandler { id: moreHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: block.expanded = !block.expanded }
     }
 }
