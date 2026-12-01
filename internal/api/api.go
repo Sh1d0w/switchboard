@@ -1090,6 +1090,8 @@ type projectReq struct {
 	Advisor *string `json:"advisor"`
 	// its chats' reasoning effort when they set none (for models that take it); "" the model's
 	DefaultEffort *string `json:"default_effort"`
+	// the model agents start on when none is named; "" the model of the chat that starts them
+	DefaultAgentModel *string `json:"default_agent_model"`
 }
 
 func (req projectReq) apply(p *store.Project, st *store.Store) error {
@@ -1151,6 +1153,19 @@ func (req projectReq) apply(p *store.Project, st *store.Store) error {
 			}
 		}
 		p.FallbackModel = *req.FallbackModel
+	}
+	if req.DefaultAgentModel != nil {
+		v := strings.TrimSpace(*req.DefaultAgentModel)
+		if v != "" {
+			m, err := st.Model(v)
+			if err != nil {
+				return fmt.Errorf("unknown agent model %q", v)
+			}
+			if !core.CanRunAgents(*m) {
+				return fmt.Errorf("%s can't run agents (it doesn't use tools, or is an embedding model)", m.Name)
+			}
+		}
+		p.DefaultAgentModel = v
 	}
 	if req.Advisor != nil {
 		v := strings.TrimSpace(*req.Advisor)
@@ -1249,7 +1264,7 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	permission, advisor := p.Permission, p.Advisor
+	permission, advisor, agentModel := p.Permission, p.Advisor, p.DefaultAgentModel
 	before := p.Repos
 	if err := req.apply(p, a.st); err != nil {
 		return err
@@ -1269,6 +1284,8 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	// their current turn
 	if p.Permission != permission || p.Advisor != advisor {
 		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID })
+	} else if p.DefaultAgentModel != agentModel { // (those that start agents: their models list names it)
+		a.e.ReloadAgents(func(t *store.Thread) bool { return t.ProjectID == p.ID && a.e.CanSpawn(t) })
 	}
 	if req.Bootstrap != nil { // rebuild in the background; running chats keep their container
 		go func() {

@@ -301,10 +301,8 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	}
 	common := strings.Replace(prompt("common"), "{{WORKSPACE}}\n", prompt(workspace), 1) // (before r: it has placeholders)
 	out := r.Replace(common + "\n" + prompt(kind))
-	for _, d := range e.toolsFor(t) { // an agent that can start helpers knows what it can give them
-		if d.Name == "spawn_agent" {
-			out = strings.TrimRight(out, "\n") + e.helperModelsSection(t.ModelID) + "\n"
-		}
+	if e.CanSpawn(t) { // an agent that can start helpers knows what it can give them
+		out = strings.TrimRight(out, "\n") + e.helperModelsSection(t) + "\n"
 	}
 	out = strings.TrimRight(out, "\n") + e.advisorSection(t) + "\n" // (only when it has one)
 	// what changes as the project goes (skills, connected tools, memory, open todos) comes

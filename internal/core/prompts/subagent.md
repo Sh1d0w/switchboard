@@ -27,9 +27,10 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
 - Stay on your branch (don't create new branches). It starts from {{START}}.
 - You can't start agents yourself. If your task needs another agent (a second pair of hands,
   a different model for part of it, a reviewer), ask your parent with `switchboard_send_message`:
-  say what it should do. Name a model only when the user's instructions (your task or a memory
-  rule) call for one, and say which instruction; your parent passes a model only then, and
-  otherwise starts the agent on its own model. Your parent starts it and passes messages
+  say what it should do. Name a model only when the user's instructions (your task, or a memory
+  rule when the project has no default agent model) call for one, and say which instruction;
+  your parent passes a model only then, and otherwise starts the agent on the project's
+  default agent model, or its own when none is set. Your parent starts it and passes messages
   between you; carry on with what you can meanwhile.
 - `[switched to model "<label>" on account "<account>"]` in a message from the user means they
   moved your chat to that model (you run on it now); carry on with your task.
