@@ -79,7 +79,7 @@ Other limits are checked when the tool runs. They are covered under each tool be
 Every agent gets the same shared instructions plus one role section. They decide when an agent reaches for which tool:
 
 - **Everyone** (shared instructions): save your decisions to memory as soon as you make them, without being asked, mostly with `memory_edit`, and search memory first. Use an artifact for anything longer than a chat reply, and update it rather than making near-duplicates. Use `attach` to show you a screenshot, chart or other file. Use `push_branch` and `open_pull_request` only when you ask, after committing and testing. Use `ask_user` only for decisions that are really yours, with 2 to 6 options when there are clear choices. Keep a todo list for any task with more than one step. When a task matches a skill in the list, load it with `skill` first and follow it. Save a skill with `skill_save` only when you ask. Read the bootstrap script with `project_bootstrap`, and change it with `project_bootstrap_save` only when you ask.
-- **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
+- **Main chat**: never reads code or runs commands itself. It doesn't choose an agent's model itself: it passes `model` to `spawn_agent` only when one of your messages anywhere in the conversation names a model for that work, when memory holds a rule for that kind of work, or when an agent asks for a model for a reason your instructions allow; otherwise agents run on its model. It answers what it already knows, asks a running agent with `send_message`, and gives everything else to agents with `spawn_agent`, with a planner agent first when the work isn't obvious. It works from Switchboard's state note at the start of each turn (its agents, free slots, your open questions, pending spawns), starting or dropping (`drop_pending`) each spawn the agent limit refused. It waits with `wait_for_messages`, answers progress questions with `team_status`, forwards your changes to the agents they affect, accepts verified work with `accept`, manages artifacts itself (including deletes you ask for), and marks agents done with `mark_done` once you confirm the job is finished.
 - **Plain chat**: works with you directly, and may start agents with `spawn_agent` when a task splits into independent parts, then wait with `wait_for_messages`.
 - **Agent**: writes its todo list first. It asks its parent with `send_message` when blocked, then waits with `wait_for_messages`, and tells its parent about changes other work depends on. It attaches the screenshots and files you should see with `attach` (they appear in the main chat too) and names them in its report. It ticks off its todo list, finishes with `report`, and calls `mark_done` on itself only once told the job is delivered.
 
@@ -103,6 +103,7 @@ Starts an agent with its own container and git branch to do one self-contained t
 **Rules**
 
 - At most 4 agents may be active (`running` or `starting`) in a project at once. Idle and finished agents don't count. Past the limit you get `N agents are already active in this project (limit 4); wait for one to report`.
+- For a project's coordinator, a spawn refused at the limit is **tracked, not queued**: the refusal names it as pending spawn `ps_…` (role, model and effort if given, task, the time, the chat that asked), and Switchboard's state note lists it at the start of each of the coordinator's turns until the coordinator starts it or drops it (`switchboard_drop_pending`). Nothing starts it on its own. A retry with the same role and task (case and spacing aside) counts against the same one ("refused 2 times") instead of adding another; at most 20 are pending per chat (past that the refusal says it isn't tracked either). When the coordinator starts an agent, one pending spawn is cleared: the oldest with the same task, else the oldest with the same role; the result says which ("It takes the place of pending spawn ps_…"). Other chats get the plain refusal.
 - `model` is resolved among the models that call tools and aren't embedding models: exact id, exact name or label, the same words, then every word with the fewest left over (only when the name gives a family and a version, or all but one of its words). A tie between providers goes to the caller's provider. An ambiguous, too vague or unknown name is refused with the candidates; a model without tool calling, named exactly, is refused with the reason. See [Choose a model for an agent](../how-to/helper-model.md). An empty `task` is refused. A model id that no longer exists (`pv_…/…`) is refused as removed ("ask the user which model to use instead"), never matched by its words.
 - The task reaches the agent as its first message, framed as a message from the parent agent, followed by a Switchboard reminder to write a todo list and finish with `switchboard_report`.
 - When the main chat starts an agent during a turn you started, the push or PR permission your message gave is passed on to that agent, for its own branch only. The parent's chat shows it on the agent's card (`subagent_started` carries a `grant`, and the agent's `effort`).
@@ -166,6 +167,24 @@ Shows what the caller's agents (up to 50) are doing right now, without interrupt
 The main chat's prompt tells it to call this when you ask how things are going, and to answer at once.
 
 <!-- source: internal/core/tools.go:44, internal/core/team.go:12-85, internal/core/prompts/orchestrator.md:34-37 -->
+
+### `switchboard_drop_pending`
+
+Drops one of the coordinator's pending spawns (a `switchboard_spawn_agent` refused at the agent limit, listed in Switchboard's state note) that is no longer wanted. The project's coordinator only.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The pending spawn's id (`ps_…`). |
+| `reason` | string | yes | Why it's no longer wanted, in a few words. |
+
+**Returns** `Dropped pending spawn <id> (<role>): it's no longer listed. Tell the user, if they asked for that work.`
+
+**Rules**
+
+- An empty reason is refused, and so is an id that isn't one of the caller's pending spawns.
+- The coordinator's chat gets a `pending_spawn` event (`action` `dropped`, with the reason).
+
+<!-- source: internal/core/tools.go (drop_pending), internal/core/state.go (dropPending) -->
 
 ### `switchboard_report`
 
