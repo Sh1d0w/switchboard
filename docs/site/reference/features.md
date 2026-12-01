@@ -354,9 +354,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### HELP-004 · Talk to an agent; relay to the coordinator
 
-- **Behaviour:** You can message any agent; it acts on it after its current step. The chat that runs the agent's work (the coordinator, or the user's own chat that started it) gets a copy (no grant), and the agent's chat shows "Shared with the chat that started this agent…".
-- **Acceptance:** a message to an agent is delivered mid-task and the agent's chat shows the shared note.
-- **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `relayed`, `interjected`.
+- **Behaviour:** You can message any agent; it acts on it after its current step and answers in its own chat. The chat that runs the agent's work (the coordinator, or the user's own chat that started it) gets a copy (no grant) with its next turn: the copy neither wakes it nor starts a turn. When the user wants something from the coordinator, the agent messages it once. Nothing is shown in the agent's chat for the copy; a stored `relayed` event from an older server shows nothing either.
+- **Acceptance:** a message to an agent is delivered mid-task; the coordinator isn't woken by it (one coordinator turn per request, started by the agent's own message when one is needed); the agent's chat shows no line for the copy.
+- **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `interjected` (`relayed`: ignore).
 - **Desktop:** open the agent in the sidebar and type.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send`)
 
@@ -538,8 +538,24 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** Markdown and plans render as text; mermaid and HTML render in a sandbox with no network (source view available; links show their address with "Open in browser"); step through versions.
 - **Acceptance:** an HTML artifact can't load anything from the network, and version arrows step through history.
 - **API / events / tools:** API: `GET /artifacts/{id}?version=`.
-- **Desktop:** side panel → Artifacts (Ctrl+Shift+A).
+- **Desktop:** side panel → Artifacts (Ctrl+Shift+A). A long artifact scrolls, with its scroll bar in sight while there's more than fits.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`artifact <id>`, text)
+
+### ART-006 · Open an artifact large
+
+- **Behaviour:** From the side panel, **Open large** shows the open artifact over the window, in a readable column (at most about 1,000 px wide), with the same versions, source view and editing. Esc, a click outside or its own button returns to the side panel, never while an edit is unsaved. It closes when the artifact closes or is deleted.
+- **Acceptance:** the large view scrolls a long artifact; Esc goes back to the side panel with the artifact still open; an unsaved edit keeps it open.
+- **API / events / tools:** API: `GET /artifacts/{id}`.
+- **Desktop:** the expand button in the artifact's header.
+- **Parity:** Desktop ✅ · Android n/a (the phone shows artifacts full screen already) · sbctl n/a
+
+### ART-007 · Delete the open artifact
+
+- **Behaviour:** The trash button in an open artifact's header asks once more ("Delete for good"); the second click deletes it with all its versions and closes it. No trash or undo.
+- **Acceptance:** the first click deletes nothing; the second deletes it on the server and closes it in every app showing it.
+- **API / events / tools:** API: `POST /projects/{id}/artifacts/delete` (`ids`: one); events: `artifacts_deleted`.
+- **Desktop:** the trash button in the artifact's header (side panel or large view).
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`artifact rm`)
 
 ### ART-003 · Edit an artifact
 
@@ -575,7 +591,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Behaviour:** What the chat committed on its branch, per repository and file, compared with the default branch; refreshed after each turn. Read in a network-less container that never runs git in the mirror: the branch comes from its ref files, and its objects through a fetch that hashes and checks each one (the default branch's side from the host-only upstream copy). A branch that is a symbolic ref or a link shows "This branch isn't a plain commit; Switchboard won't show or push it." and a push refuses it.
 - **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn; an object in the mirror overwritten with another's bytes gives the honest diff or "Couldn't read the changes.", never a changed one; a symbolic-ref branch is neither shown nor pushed.
 - **API / events / tools:** API: `GET /threads/{id}/changes`.
-- **Desktop:** side panel → Changes (Ctrl+Shift+D).
+- **Desktop:** side panel → Changes (Ctrl+Shift+D). Each repository's chip shows how many files the chat changed there (one with none is dimmed), and the panel opens on the first repository with changes, not an empty first one; a reload keeps the one you picked. In the coordinator (no branch of its own) it says to open one of its agents.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
 
 ### CHG-002 · Inline review comments on diffs

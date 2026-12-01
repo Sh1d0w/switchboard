@@ -40,8 +40,8 @@ step", not when the whole turn ends.
 ## 2. Look inside an agent
 
 Click an agent in the sidebar to open its chat. It has its own container and its own
-branch, `sb/<agent id>`. You can talk to it directly; the coordinator hears what you tell it
-and keeps the rest of the team in step.
+branch, `sb/<agent id>`. You can talk to it directly; the coordinator learns what you told it
+with its next turn, and the agent asks it for anything only it can do.
 
 The side panel (Ctrl+B) shows:
 

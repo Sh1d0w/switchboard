@@ -153,17 +153,20 @@ sequenceDiagram
 
 ### You can talk to any agent
 
-Open an agent in the sidebar and type. The agent acts on it at once. The coordinator gets
-a copy, `[Switchboard] The user wrote this in the chat of your agent …` (never with your
-push permission), so it can tell other agents what affects them. The agent you told
-saves your decisions to memory: its turn is yours, the copy's isn't. The agent's chat
-shows "Shared with the chat that started this agent, so it can keep its other agents in step".
+Open an agent in the sidebar and type. The agent acts on it at once, and answers you in its
+own chat. The coordinator gets a copy, `[Switchboard] The user wrote this in the chat of your
+agent …` (never with your push permission), **with its next turn**: the copy doesn't wake it
+or start a turn, so one request never runs twice. When you want something only the
+coordinator can do ("ask the coordinator for an agent to fix the tests"), the agent sends it
+one message saying what's needed; that message wakes it, and the copy is its context. The
+agent you told saves your decisions to memory: its turn is yours, the copy's isn't. Nothing
+is shown in the agent's chat for the copy.
 
 The copy goes to the chat that runs the agent's work: the coordinator for its agents,
 and your own chat for the agents that chat started (and their agents), never to the
 coordinator for those.
 
-<!-- source: internal/core/runtime.go (relayToCoordinator, relayMail); internal/core/ctl.go (formatMail); clients/desktop/src/chatmodel.cpp:451 -->
+<!-- source: internal/core/runtime.go (relayToCoordinator, relayMail); internal/core/ctl.go (formatMail); internal/store/store.go (RelayMail, StartingMail, PendingMail); internal/core/prompts/subagent.md, orchestrator.md item 6 -->
 
 ### Questions for you
 
