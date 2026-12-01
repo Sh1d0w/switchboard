@@ -1575,6 +1575,23 @@ func (s *Store) StartingMail(threadID string) (int, error) {
 	return n, err
 }
 
+// WaitingMailFrom counts a chat's mail of a kind from a sender not taken yet.
+func (s *Store) WaitingMailFrom(threadID, from, kind string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND from_thread=? AND kind=? AND delivered=0`, threadID, from, kind).Scan(&n)
+	return n, err
+}
+
+// KeepNewestWaiting drops a chat's waiting mail of a kind past the newest keep: news that only
+// waits for a turn (relays) mustn't pile up without end while that turn doesn't come.
+func (s *Store) KeepNewestWaiting(threadID, kind string, keep int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND kind=? AND delivered=0 AND id NOT IN
+		(SELECT id FROM mailbox WHERE thread_id=? AND kind=? AND delivered=0 ORDER BY id DESC LIMIT ?)`, threadID, kind, threadID, kind, keep)
+	return err
+}
+
 // WaitEndingMail counts a chat's waiting mail that ends a wait for messages: all but relays
 // (a note can matter to a waiting chat: "don't wait for that answer").
 func (s *Store) WaitEndingMail(threadID string) (int, error) {

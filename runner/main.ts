@@ -328,7 +328,7 @@ async function restartAgent(newPreface: string | null) {
   const resume = newPreface === null ? sessionId : "";
   await acp.stop();
   sessionId = "";
-  if (newPreface) preface = newPreface;
+  if (newPreface !== null) preface = newPreface; // ("": nothing left over goes before the next prompt)
   try {
     await startAgent(resume);
   } catch (e) {

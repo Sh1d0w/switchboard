@@ -135,8 +135,8 @@ func TestRelayBacklogLeavesRoomForTheRequest(t *testing.T) {
 	if err := e.st.CreateThread(helper); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 25; i++ {
-		e.relayToCoordinator(helper, "said "+strings.Repeat("x", i), 0)
+	for i := 0; i < 25; i++ { // (notes: relays are capped at maxWaitingRelays, notes aren't)
+		_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: store.NoteMail, Body: "note " + strings.Repeat("x", i)})
 	}
 	_ = e.st.PutMail(&store.Mail{ThreadID: main.ID, FromThread: helper.ID, Kind: "agent", Body: "the user wants the tests fixed"})
 	mails, _ := e.st.TakeMail(main.ID, 20, true)

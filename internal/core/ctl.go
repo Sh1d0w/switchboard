@@ -100,6 +100,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				var mails []store.Mail
 				if n, _ := e.st.StartingMail(rt.id); n > 0 { // (notes alone wait for a turn something else starts)
+					if cur, err := thread(); err == nil && (e.maybeRefresh(rt, cur) || !e.refreshRestarted(rt, cur)) {
+						continue // (the restart goes first; the mail waits for the fresh session)
+					}
 					if mails, err = e.st.TakeMail(rt.id, 20, true); err != nil {
 						http.Error(w, err.Error(), 500)
 						return
@@ -111,7 +114,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						ids[i] = m.ID
 					}
 					files, shown := e.mailFiles(t0, mails, true)
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.formatMail(mails, shown), MailIDs: ids, Files: files})
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.refreshPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
 					return
 				}
 			}
@@ -211,6 +214,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				rt.mu.Unlock()
 				// The turn's permission is exactly what the messages that started it granted.
 				_, _ = e.st.ConfirmMail(t.ID, p.MailIDs)
+				if len(p.MailIDs) > 0 { // (its prompt carried the refresh brief: refresh.go)
+					e.refreshDone(t.ID)
+				}
 				e.setStatus(t, "running")
 				// new work: unsaved work found before, or the user's choice to discard what
 				// was there, says nothing about it
