@@ -7,6 +7,7 @@ static const QHash<int, QByteArray> kRoles = {
     {ThreadModel::CountRole, "count"},     {ThreadModel::WorkingRole, "working"},  {ThreadModel::ExpandedRole, "expanded"},
     {ThreadModel::KindRole, "kind"},       {ThreadModel::ModelRole, "modelId"},
     {ThreadModel::HelpersRole, "helpers"}, {ThreadModel::UnsavedRole, "unsaved"},
+    {ThreadModel::PendingRole, "pendingId"}, {ThreadModel::DetailRole, "detail"}, {ThreadModel::SinceRole, "since"},
 };
 
 QHash<int, QByteArray> ThreadModel::roleNames() const { return kRoles; }
@@ -18,6 +19,7 @@ QVariant ThreadModel::data(const QModelIndex &index, int role) const {
     switch (role) { // typed defaults, so QML required properties never see undefined
     case DepthRole: case CountRole: case WorkingRole: case AttentionRole: case HelpersRole: return v.toInt();
     case UnreadRole: case ExpandedRole: case UnsavedRole: return v.toBool();
+    case SinceRole: return v.toDouble(); // (ms since the epoch: past an int)
     default: return v.isValid() ? v : QVariant(QString());
     }
 }
