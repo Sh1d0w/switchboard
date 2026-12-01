@@ -27,7 +27,7 @@ func TestProjectAgentModel(t *testing.T) {
 	h := New(e, "http://127.0.0.1:7777", nil)
 	no := false
 	pv, _ := st.CreateProvider("Work", core.KindAnthropic, "http://127.0.0.1:1/v1", "k")
-	_ = st.SyncModels(pv.ID, []string{"opus", "haiku", "chatty"}, map[string]store.Caps{"chatty": {Tools: &no}})
+	_ = st.SyncModels(pv.ID, []string{"opus", "haiku", "chatty", "text-embed-3"}, map[string]store.Caps{"chatty": {Tools: &no}})
 	opus, haiku := pv.ID+"/opus", pv.ID+"/haiku"
 
 	code, out := do(t, h, "POST", "/api/v1/projects", "", `{"name":"p","default_model":"`+opus+`","default_agent_model":"`+haiku+`"}`)
@@ -44,6 +44,9 @@ func TestProjectAgentModel(t *testing.T) {
 	}
 	if code, out := do(t, h, "PATCH", pp, "", `{"default_agent_model":"`+pv.ID+`/chatty"}`); code != 400 {
 		t.Errorf("a model without tools: %d %v", code, out)
+	}
+	if code, out := do(t, h, "PATCH", pp, "", `{"default_agent_model":"`+pv.ID+`/text-embed-3"}`); code != 400 {
+		t.Errorf("an embedding model: %d %v", code, out)
 	}
 	if code, out := do(t, h, "PATCH", pp, "", `{"name":"q"}`); code != 200 || out["default_agent_model"] != haiku {
 		t.Errorf("kept when left out: %d %v", code, out)

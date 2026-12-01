@@ -350,8 +350,8 @@ func (e *Engine) agentModel(projectID string) string {
 		log.Printf("project %s: its agent model %s is gone; agents run their parent's model", p.ID, p.DefaultAgentModel)
 		return ""
 	}
-	if m.Caps.Tools != nil && !*m.Caps.Tools {
-		log.Printf("project %s: its agent model %s can't use tools; agents run their parent's model", p.ID, m.Name)
+	if c := (modelChoice{Model: *m}); c.noTools() || c.embedding() {
+		log.Printf("project %s: its agent model %s can't run agents; agents run their parent's model", p.ID, m.Name)
 		return ""
 	}
 	return m.ID
@@ -369,6 +369,12 @@ func (e *Engine) resolveForChat(parent *store.Thread, query string) (string, err
 		return "", err
 	}
 	return m.ID, nil
+}
+
+// CanRunAgents: the model can run an agent (it calls tools and isn't an embedding model).
+func CanRunAgents(m store.Model) bool {
+	c := modelChoice{Model: m}
+	return !c.noTools() && !c.embedding()
 }
 
 // CanSpawn: the chat can start agents (its prompt lists the models it can give them).
@@ -413,8 +419,7 @@ const maxHelperModels = 12
 // get by default (the project's agent model, or its own) first.
 func (e *Engine) helperModelsSection(t *store.Thread) string {
 	const ownDefault = "your model (the project has no default agent model)"
-	own, byDefault := t.ModelID, ownDefault
-	first, override := own, ""
+	byDefault, first, override := ownDefault, t.ModelID, ""
 	if m := e.agentModel(t.ProjectID); m != "" {
 		first, byDefault = m, "**"+e.modelLabel(m)+"** (the project's default agent model)"
 		override = "The project's default agent model wins over memory rules: name another only when the user's own message names it. "
@@ -493,7 +498,7 @@ func (e *Engine) helperModelsSection(t *store.Thread) string {
 			line += " · " + strings.Join(what, ", ")
 		}
 		var tags []string
-		if c.ID == own {
+		if c.ID == t.ModelID {
 			tags = append(tags, "yours")
 		}
 		if c.ID == first && byDefault != ownDefault {
