@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -46,11 +47,10 @@ const (
 // start or drop some first).
 const maxPendingSpawns = 20
 
-// verifyMark is in the line Switchboard puts first in an agent's report saying what it ran
-// after its last file change (runledger.go: "[Switchboard] After the last file change (step …):
-// ran …" or "[Switchboard] Nothing was run after the last file change …"). Only Switchboard's
-// lines start with "[Switchboard]": the agent's own text has it rewritten (unframed).
-const verifyMark = "the last file change"
+// endingTurnFor: an agent that reported during its turn counts as ending it (its slot free,
+// its status what the report set) only this long after the report. One that goes on working
+// for longer (messages that came mid-turn) is at work again: it holds its slot.
+const endingTurnFor = 60 * time.Second
 
 // errAgentLimit: a spawn refused because the project has its limit of agents at work.
 var errAgentLimit = errors.New("agent limit")
@@ -64,8 +64,9 @@ func (e *agentLimitError) Is(target error) bool { return target == errAgentLimit
 
 // activeAgents: the project's agents at work right now (running or starting), which the
 // agent limit counts. Idle and finished ones don't, nor one that has reported and is only
-// ending its turn (its status follows when the turn ends: reportStatus). Its report wakes the
-// coordinator at once, so that turn's note, and a spawn in it, already see the slot free.
+// ending its turn (its status follows when the turn ends: reportStatus), for endingTurnFor
+// after its report. Its report wakes the coordinator at once, so that turn's note, and a
+// spawn in it, already see the slot free.
 func (e *Engine) activeAgents(projectID string) (int, error) {
 	threads, err := e.st.Threads(projectID)
 	if err != nil {
@@ -81,7 +82,8 @@ func (e *Engine) activeAgents(projectID string) (int, error) {
 }
 
 // endingTurnAs: the status a chat reported its way to during the turn it's still in (done, or
-// idle with an open request), "" when none.
+// idle with an open request), "" when none, or when it reported over endingTurnFor ago and
+// is still at it.
 func (e *Engine) endingTurnAs(id string) string {
 	rt := e.liveRuntime(id)
 	if rt == nil {
@@ -89,7 +91,7 @@ func (e *Engine) endingTurnAs(id string) string {
 	}
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if !rt.busy {
+	if !rt.busy || time.Since(rt.reportedAt) > endingTurnFor {
 		return ""
 	}
 	return rt.afterTurn
@@ -114,16 +116,6 @@ func firstLine(s string) string {
 	return ""
 }
 
-// verifyLine: the verification header of a report ("" when it has none).
-func verifyLine(report string) string {
-	for _, ln := range strings.Split(report, "\n") {
-		if ln = strings.TrimSpace(ln); strings.HasPrefix(ln, "[Switchboard] ") && strings.Contains(ln, verifyMark) {
-			return strings.TrimSpace(strings.TrimPrefix(ln, "[Switchboard]"))
-		}
-	}
-	return ""
-}
-
 // shortModel: a model's label, or its name, without the price (the note stays short).
 func (e *Engine) shortModel(id string) string {
 	if id == "" {
@@ -140,51 +132,77 @@ type stateAgent struct {
 	t        store.Thread
 	rank     int // 0 at work, 1 with an open request, 2 waiting (idle, stopped, error), 3 finished
 	task     string
-	reported int64 // when it last reported (0 never)
-	waiting  bool  // idle with messages waiting to start its next turn
-	report   string
+	reported int64              // when it last reported (0 never)
+	waiting  bool               // idle with messages waiting to start its next turn
+	runLine  string             // its latest report's run line (runledger.go)
 	pr       *store.PullRequest // its newest request
 }
 
-// stateBlock is the coordinator's state note for the turn about to start, framed.
+// stateBlock is the coordinator's state note for the turn about to start, framed. When the
+// records can't be read, it says the state is unavailable this turn (a note of zeros and
+// "none" under "trust it over your memory" would mislead it).
 func (e *Engine) stateBlock(t *store.Thread) string {
+	b, err := e.stateNote(t)
+	if err != nil {
+		log.Printf("chat %s: state note: %v", t.ID, err)
+		b = "[Switchboard] Project state unavailable this turn: Switchboard couldn't read its records. " +
+			"Check with switchboard_team_status and list_agents before you tell the user where things stand.\n"
+	}
+	return strings.TrimPrefix(e.noteFrame(t.ID, b), "\n\n")
+}
+
+// stateNote is the state note's text; an error when a record it needs can't be read.
+func (e *Engine) stateNote(t *store.Thread) (string, error) {
 	var b strings.Builder
 	b.WriteString("[Switchboard] Project state now, from Switchboard's records (it replaces earlier state notes; trust it over your memory).\n")
 
 	// slots: the same count the limit refuses by
-	active, _ := e.activeAgents(t.ProjectID)
+	active, err := e.activeAgents(t.ProjectID)
+	if err != nil {
+		return "", err
+	}
 	free := max(e.cfg.MaxActive-active, 0)
 	fmt.Fprintf(&b, "Agents at work in the project: %d of %d (%d free).\n", active, e.cfg.MaxActive, free)
 
 	// its agents
-	kids, _ := e.st.Children(t.ID)
+	kids, err := e.st.Children(t.ID)
+	if err != nil {
+		return "", err
+	}
 	tasks, reports := map[string]string{}, map[string]struct {
-		ts   int64
-		text string
+		ts      int64
+		runLine string
 	}{}
-	if evs, err := e.st.RecentEvents(t.ID, []string{"subagent_started", "agent_message"}, stateEventScan); err == nil {
-		for _, ev := range evs { // (oldest first: the latest report wins)
-			var p struct{ Child, Task, From, Kind, Text string }
-			if json.Unmarshal(ev.Payload, &p) != nil {
-				continue
-			}
-			switch {
-			case ev.Type == "subagent_started":
-				tasks[p.Child] = p.Task
-			case p.Kind == "report" && p.From != t.ID:
-				reports[p.From] = struct {
-					ts   int64
-					text string
-				}{ev.TS, p.Text}
-			}
+	evs, err := e.st.RecentEvents(t.ID, []string{"subagent_started", "agent_message"}, stateEventScan)
+	if err != nil {
+		return "", err
+	}
+	for _, ev := range evs { // (oldest first: the latest report wins)
+		var p struct {
+			Child, Task, From, Kind string
+			RunLine                 string `json:"run_line"`
+		}
+		if json.Unmarshal(ev.Payload, &p) != nil {
+			continue
+		}
+		switch {
+		case ev.Type == "subagent_started":
+			tasks[p.Child] = p.Task
+		case p.Kind == "report" && p.From != t.ID:
+			reports[p.From] = struct {
+				ts      int64
+				runLine string
+			}{ev.TS, p.RunLine}
 		}
 	}
 	prs := map[string]*store.PullRequest{} // each chat's newest
-	if all, err := e.st.PullRequests(t.ProjectID, ""); err == nil {
-		for i := range all { // (newest first)
-			if _, ok := prs[all[i].ThreadID]; !ok || (all[i].State == "open" && prs[all[i].ThreadID].State != "open") {
-				prs[all[i].ThreadID] = &all[i]
-			}
+	all, err := e.st.PullRequests(t.ProjectID, "")
+	if err != nil {
+		return "", err
+	}
+	for i := range all { // (newest first)
+		if _, ok := prs[all[i].ThreadID]; !ok || (all[i].State == "open" && prs[all[i].ThreadID].State != "open") {
+			prs[all[i].ThreadID] = &all[i]
 		}
 	}
 	recent := time.Now().Add(-finishedFull).UnixMilli()
@@ -198,7 +216,7 @@ func (e *Engine) stateBlock(t *store.Thread) string {
 		}
 		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID]}
 		if r, ok := reports[k.ID]; ok {
-			a.reported, a.report = r.ts, r.text
+			a.reported, a.runLine = r.ts, r.runLine
 		}
 		if k.Status == "idle" {
 			n, _ := e.st.StartingMail(k.ID)
@@ -245,17 +263,19 @@ func (e *Engine) stateBlock(t *store.Thread) string {
 
 	// questions waiting for the user (theirs or an agent's)
 	var qs []string
-	if items, err := e.st.Inbox(true); err == nil {
-		for _, it := range items { // (newest first)
-			if it.Kind != "question" || it.ProjectID != t.ProjectID {
-				continue
-			}
-			who := it.ThreadID
-			if who == t.ID {
-				who = "you"
-			}
-			qs = append(qs, fmt.Sprintf("- %s, asked by %s %s ago: %s", it.ID, who, since(it.Created), stateLine(it.Body, stateAskClip)))
+	items, err := e.st.Inbox(true)
+	if err != nil {
+		return "", err
+	}
+	for _, it := range items { // (newest first)
+		if it.Kind != "question" || it.ProjectID != t.ProjectID {
+			continue
 		}
+		who := it.ThreadID
+		if who == t.ID {
+			who = "you"
+		}
+		qs = append(qs, fmt.Sprintf("- %s, asked by %s %s ago: %s", it.ID, who, since(it.Created), stateLine(it.Body, stateAskClip)))
 	}
 	b.WriteString("\nQuestions waiting for the user:")
 	if len(qs) == 0 {
@@ -265,7 +285,10 @@ func (e *Engine) stateBlock(t *store.Thread) string {
 	}
 
 	// spawns refused at the limit, still pending
-	pend, _ := e.st.PendingSpawns(t.ID)
+	pend, err := e.st.PendingSpawns(t.ID)
+	if err != nil {
+		return "", err
+	}
 	if len(pend) > 0 {
 		b.WriteString("\nPending spawns (refused at the agent limit; nothing starts them: spawn_agent when a slot is free, or drop_pending with a reason):\n")
 		var rows []string
@@ -281,7 +304,7 @@ func (e *Engine) stateBlock(t *store.Thread) string {
 		}
 		b.WriteString(strings.Join(clipList(rows, statePending), "\n") + "\n")
 	}
-	return strings.TrimPrefix(e.noteFrame(t.ID, b.String()), "\n\n")
+	return b.String(), nil
 }
 
 // stateAgentRow is one agent's line: id and role, model, status, its request, its report,
@@ -330,8 +353,8 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 	}
 	if a.reported > 0 {
 		r := "reported " + since(a.reported) + " ago"
-		if v := verifyLine(a.report); v != "" {
-			r += " (" + stateLine(v, stateCheckClip) + ")"
+		if a.runLine != "" { // (Switchboard's own line, from the event's field: stateLine only shortens it)
+			r += " (" + stateLine(a.runLine, stateCheckClip) + ")"
 		}
 		parts = append(parts, r)
 	} else if k.Status != "idle" && k.Status != "running" && k.Status != "starting" {
@@ -379,17 +402,21 @@ func (e *Engine) trackRefusedSpawn(t *store.Thread, role, task, model, effort st
 }
 
 // pendingStarted: the coordinator started an agent; the pending spawn it is for is no longer
-// pending. At most one goes: the oldest whose task is the same (case and spacing aside),
-// else the oldest with the same role. Simple and deterministic on purpose: an agent started
-// for other work leaves a pending spawn of another role listed. It returns the one cleared.
-func (e *Engine) pendingStarted(t *store.Thread, child *store.Thread, task string) *store.PendingSpawn {
+// pending. At most one goes: the one spawn_agent named (pending: its id), else the oldest
+// whose task is the same (case and spacing aside). Nothing else: an agent of the same role
+// may be for other work, and a pending spawn cleared by mistake is work forgotten, while one
+// left listed only asks to be dropped. It returns the one cleared.
+func (e *Engine) pendingStarted(t *store.Thread, child *store.Thread, task, id string) *store.PendingSpawn {
 	pend, err := e.st.PendingSpawns(t.ID)
 	if err != nil || len(pend) == 0 {
 		return nil
 	}
-	i := slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return store.SameTask(p.Task, task) })
+	i := -1
+	if id = strings.TrimSpace(id); id != "" {
+		i = slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return p.ID == id })
+	}
 	if i < 0 {
-		i = slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return strings.EqualFold(p.Role, child.Role) })
+		i = slices.IndexFunc(pend, func(p store.PendingSpawn) bool { return store.SameTask(p.Task, task) })
 	}
 	if i < 0 || e.st.DeletePendingSpawn(pend[i].ID) != nil {
 		return nil

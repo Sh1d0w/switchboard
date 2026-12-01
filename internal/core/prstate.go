@@ -21,7 +21,7 @@ var setPRStateDef = ToolDef{"set_pull_request_state", "Change a pull request's (
 	"Back to draft is always allowed. Ready, closed and open are the user's call: they work only when the user asked for it in this turn " +
 	"(their own message, or the pull request permission they gave with it, passed on to you); otherwise ask the user first — " +
 	"their Yes to an ask_user question with pull_request {number, action: \"ready\"} lets you mark that one request ready, once.",
-	obj(map[string]any{"repo": str("Repository name; optional if the project has one"),
+	obj(map[string]any{"repo": str(prNumberRepoDoc),
 		"number": map[string]any{"type": "integer", "description": "Pull request / merge request number"},
 		"state":  map[string]any{"type": "string", "enum": []string{"ready", "draft", "closed", "open"}}}, "number", "state")}
 

@@ -80,6 +80,11 @@ export async function fetchUpstream(): Promise<void> {
   }
 }
 
+// The chat's repositories, where they're checked out (the work tree's fingerprint: tree.ts).
+export function repoDirs(): { name: string; dir: string }[] {
+  return REPOS.map((r) => ({ name: r.name, dir: path.join("/work", r.name) }));
+}
+
 // The repositories with changes not yet committed: changed files, and new ones git doesn't
 // ignore.
 export async function uncommitted(): Promise<string[]> {

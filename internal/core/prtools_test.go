@@ -159,4 +159,20 @@ func TestPRToolDefaultRepo(t *testing.T) {
 	if _, err := findRepo(p, ""); err == nil || !strings.Contains(err.Error(), "say which repository with repo: this project has app, web") {
 		t.Errorf("findRepo: %v", err)
 	}
+	// a request named by its number says nothing of its repository: in a chat on several,
+	// repo is needed (the branch's hint doesn't pick it; nor does a coordinator get a guess);
+	// in a chat on one, that one
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	for _, th := range []*store.Thread{h, lead} {
+		for _, tool := range []string{"merge_pull_request", "comment_pull_request", "read_pull_request", "set_pull_request_state", "list_pull_requests"} {
+			_, err := call(t, e, th, tool, `{"number":3,"body":"x","state":"closed","branch_repos":["web"]}`)
+			if err == nil || !strings.Contains(err.Error(), "say which repository with repo: a request's number doesn't tell which, and this chat works on app, web") {
+				t.Errorf("%s in a %s on two repositories: %v", tool, th.Kind, err)
+			}
+		}
+	}
+	if _, err := call(t, e, one, "merge_pull_request", `{"number":3}`); err == nil || !strings.Contains(err.Error(), "web is not connected") {
+		t.Errorf("merge in a chat on one repository: %v", err)
+	}
 }

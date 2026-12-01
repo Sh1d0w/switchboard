@@ -175,6 +175,9 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE grants ADD COLUMN ask TEXT NOT NULL DEFAULT ''`, ""},
 	// the model agents start on unless one is named ("": the model of the chat that starts them)
 	{`ALTER TABLE projects ADD COLUMN default_agent_model TEXT NOT NULL DEFAULT ''`, ""},
+	// a report's run line: Switchboard's own words on what the agent ran, read apart from the
+	// agent's (core/runledger.go)
+	{`ALTER TABLE mailbox ADD COLUMN run_line TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -1317,6 +1320,9 @@ type Mail struct {
 	PassedOn bool `json:"-"`
 	// Files the user sent with the message (user mail only).
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// RunLine: on a report, Switchboard's line on what its agent ran after its last file
+	// change, kept apart from the agent's words (Body)
+	RunLine string `json:"run_line,omitempty"`
 }
 
 // Attachment is a file the user sent with a message: a blob, under the name they gave it.
@@ -1361,8 +1367,8 @@ func (s *Store) PutMail(m *Mail) error {
 	if !fromUser(m.FromThread, m.Kind) || m.PassedOn {
 		m.Grant.Ask = nil
 	}
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask) VALUES(?,?,?,?,?,?,?,?,?)`,
-		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask))
+	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask), m.RunLine)
 	if err != nil {
 		return err
 	}
@@ -1386,7 +1392,7 @@ func sortMail(ms []Mail) { slices.SortFunc(ms, func(a, b Mail) int { return cmp.
 func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments,run_line FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1394,7 +1400,7 @@ func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) 
 	for rows.Next() {
 		var m Mail
 		var atts string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &atts, &m.RunLine); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1465,7 +1471,7 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1477,7 +1483,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 		var m Mail
 		var p, r int
 		var atts, ask string
-		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts, &ask); err != nil {
+		if err := rows.Scan(&m.ID, &m.ThreadID, &m.FromThread, &m.Kind, &m.Body, &m.Created, &p, &r, &atts, &ask, &m.RunLine); err != nil {
 			rows.Close()
 			return nil, err
 		}
