@@ -69,18 +69,20 @@ Item {
     onShownChanged: if (shown) { list.currentIndex = 0; load() }
     onQueryChanged: list.currentIndex = 0
 
-    // names that start with the query, then names that hold it, then (two letters on) descriptions
-    function rank(items, q) {
+    // names that start with the query, then names that hold it, then (two letters on, and for
+    // skills only) descriptions: the actions come first, so their wordy descriptions mustn't
+    // put one before the skill whose name is being typed
+    function rank(items, q, byDescription) {
         const starts = [], within = [], described = []
         for (const s of items) {
             if (s.name.startsWith(q)) starts.push(s)
             else if (s.name.indexOf(q) >= 0) within.push(s)
-            else if (q.length > 1 && (s.description || "").toLowerCase().indexOf(q) >= 0) described.push(s)
+            else if (byDescription && q.length > 1 && (s.description || "").toLowerCase().indexOf(q) >= 0) described.push(s)
         }
         return starts.concat(within, described)
     }
-    readonly property var actionMatches: rank(actions, query)
-    readonly property var skillMatches: rank(skills, query)
+    readonly property var actionMatches: rank(actions, query, false)
+    readonly property var skillMatches: rank(skills, query, true)
     readonly property var matches: actionMatches.concat(skillMatches) // one list: the arrows go across both sections
 
     // the skill this message runs: "/name " followed by anything
@@ -247,6 +249,8 @@ Item {
                 clip: true
                 model: sp.matches
                 boundsBehavior: Flickable.StopAtBounds
+                // (the highlight doesn't move the view: the current row, with its heading, is kept in it)
+                onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                 // the highlight covers the row, never its section's heading
                 highlightFollowsCurrentItem: false
                 highlight: Rectangle {

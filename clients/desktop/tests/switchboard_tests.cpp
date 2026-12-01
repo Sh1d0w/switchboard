@@ -3704,6 +3704,13 @@ private slots:
             if (r.method == "GET" && r.path == "/projects/pj/skills") {
                 out = R"([{"name":"release","description":"Cut a release: tag, changelog, push","source":"project","arguments":"<version>"},
                           {"name":"review","description":"Review the open pull request","source":"system"},
+                          {"name":"bootstrap","description":"Write the bootstrap script for the image","source":"system"},
+                          {"name":"code-review","description":"Review a branch or a pull request","source":"system"},
+                          {"name":"deploy","description":"Deploy the staging build","source":"project"},
+                          {"name":"docs","description":"Update the docs site","source":"project"},
+                          {"name":"lint","description":"Run the linters and fix what they find","source":"project"},
+                          {"name":"migrate","description":"Write a database migration","source":"project"},
+                          {"name":"triage","description":"Sort new issues by area and priority","source":"project"},
                           {"name":"clear","description":"a skill from before the actions","source":"project"}])";
                 return true;
             }
@@ -3793,7 +3800,8 @@ private slots:
         // "/": the actions, then the skills (a skill named like an action isn't offered)
         type("/");
         QTRY_VERIFY(sp->property("shown").toBool());
-        QTRY_COMPARE(names(), (QStringList{"action:compact", "action:clear", "skill:release", "skill:review"}));
+        QTRY_COMPARE(names(), (QStringList{"action:compact", "action:clear", "skill:release", "skill:review", "skill:bootstrap", "skill:code-review",
+                                           "skill:deploy", "skill:docs", "skill:lint", "skill:migrate", "skill:triage"}));
         QTRY_COMPARE(sections(), (QStringList{"Actions", "Skills"}));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
@@ -3807,10 +3815,28 @@ private slots:
         key(Qt::Key_Up);
         key(Qt::Key_Up);
         key(Qt::Key_Up);
-        QCOMPARE(list->property("currentIndex").toInt(), 3);
-        // filtering: only the skills section when no action matches
-        type("rev");
-        QTRY_COMPARE(names(), QStringList{"skill:review"});
+        QCOMPARE(list->property("currentIndex").toInt(), 10);
+        // the list scrolls: the last row is in view, and wrapping back shows the Actions heading
+        auto inView = [&] {
+            auto *row = list->property("currentItem").value<QQuickItem *>();
+            const qreal top = list->property("contentY").toReal(), bottom = top + list->height();
+            return row && row->y() >= top - 0.5 && row->y() + row->height() <= bottom + 0.5;
+        };
+        QTRY_VERIFY(inView());
+        QVERIFY(list->property("contentY").toReal() > 0);
+        key(Qt::Key_Down);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QTRY_VERIFY(inView());
+        QTRY_COMPARE(sections().value(0), QString("Actions"));
+        // filtering: only the skills section when no action matches (an action's description
+        // never puts it first: "/re" + Enter is /release)
+        type("re");
+        QTRY_COMPARE(names().mid(0, 3), (QStringList{"skill:release", "skill:review", "skill:code-review"}));
+        key(Qt::Key_Return);
+        QCOMPARE(input->property("text").toString(), QString("/release "));
+        setText("");
+        type("/rev");
+        QTRY_COMPARE(names(), (QStringList{"skill:review", "skill:code-review"}));
         QTRY_COMPARE(sections(), QStringList{"Skills"});
         key(Qt::Key_Tab);
         QCOMPARE(input->property("text").toString(), QString("/review "));
