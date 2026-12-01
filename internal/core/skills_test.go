@@ -44,6 +44,29 @@ func TestSystemBootstrapSkillParses(t *testing.T) {
 	}
 }
 
+func TestSystemCodeReviewSkill(t *testing.T) {
+	s, ok := systemSkills["code-review"]
+	if !ok {
+		t.Fatal("no system code-review skill")
+	}
+	if s.Source != "system" || s.Description == "" || len([]rune(s.Description)) > maxSkillDesc || s.Arguments == "" {
+		t.Errorf("code-review skill frontmatter: %+v", s)
+	}
+	for _, want := range []string{"## Verdict", "## Verified"} {
+		if !strings.Contains(s.Body, want) {
+			t.Errorf("code-review skill doesn't mention %q", want)
+		}
+	}
+	if len(s.Body) > maxSkillBody {
+		t.Errorf("code-review skill is %d bytes", len(s.Body))
+	}
+	e := newTestEngine(t)
+	p, _ := skillProject(t, e)
+	if idx := e.skillIndex(p.ID); strings.Count(idx, "- `code-review` (arguments:") != 1 {
+		t.Errorf("code-review not in the skill index once:\n%s", idx)
+	}
+}
+
 // The HTML artifact skill states the theme contract the desktop and Android sandboxes inject
 // (PreviewSandbox::themeVars, SandboxPages.THEME_VARS): the same names in all three places.
 func TestSystemHTMLArtifactSkillParses(t *testing.T) {
