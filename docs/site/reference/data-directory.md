@@ -61,6 +61,10 @@ On start, both directories must be real directories owned by the user running Sw
 │                                      .gitignore, shadow/ (read-only stand-ins)
 ├── build/
 │   └── <project id>/                  bootstrap.sh and Dockerfile of the last image build
+├── registry/                          the image registry machines pull from
+│   ├── blobs/sha256/<hex>             layers, configs and manifests, by digest
+│   ├── uploads/<id>                   pushes under way
+│   └── repos/sb/base, sb/p-<project>/ each repository's links, manifests and tags
 ├── git-home/                          empty home for git reaching repositories (none of yours)
 ├── known_hosts                        SSH host keys of repository hosts, trusted on first use
 ├── tmp/                               scratch space for git bundles, emptied on start
@@ -93,6 +97,7 @@ On start, both directories must be real directories owned by the user running Sw
 | `threads/<id>/home/` | The agent's home directory, including its OpenCode session. Places where OpenCode would read configuration (`.opencode`, `.claude/skills`, `.claude/CLAUDE.md`, `.agents/skills`, `.config/opencode`) are covered by read-only mounts. | Agent | **Yes** (`/home/sb`) | Optional |
 | `threads/<id>/cfg/` | The agent's config (`opencode.json`, `AGENTS.md`), the start hook (`start.sh`), a one-off notice (`set-aside`), `mounts.json` (the config paths the runner checks before it starts OpenCode), and `shadow/`: an empty config folder, an empty `{}` JSON file and an empty file. | Control plane | No: mounted read-only at `/sb/cfg` and `/home/sb/.config/opencode`; the `shadow/` stand-ins are mounted read-only over `/work/opencode.json`, `/work/opencode.jsonc`, `/work/.opencode`, `/work/AGENTS.md`, `/work/CLAUDE.md`, `/work/CONTEXT.md` and the home paths above | No, written on every start |
 | `build/<id>/` | The generated `bootstrap.sh` and `Dockerfile` of the project's last image build. | Control plane | No | No |
+| `registry/` | The image registry: the base image (`sb/base`) and each project's image (`sb/p-<project id>`), compressed, which machines pull. It keeps each repository's current image, and the previous one for an hour after it's replaced; the hourly sweep removes the rest (older builds, deleted projects). About 0.7 GB for the base plus each project's own layer. | Control plane (pushed from its own Docker) | No (never mounted) | No, pushed again when a machine next needs an image |
 | `tmp/` | Bundles and staging folders while repositories are synced, imported or mirrored. Emptied when the server starts. | Control plane | No | No |
 | `update/` | Binaries the app uploads for a server update. Removed when the update finishes. | Control plane | No | No |
 | `searxng/settings.yml` | The built-in SearXNG's settings, rendered from the template (with its secret key) when the container starts. Mode `0600`. | Control plane | No (read-only mount in the SearXNG container, never in chats) | No, written again |
@@ -165,6 +170,7 @@ $XDG_RUNTIME_DIR/switchboard/          -run
 │   └── <chat id>.env                  the container's environment, during docker run only
 ├── b/
 │   └── <project id>/                  build-scope secrets, during an image build only
+├── docker/config.json                 the Docker config for pushes to the image registry
 └── bundle/                            branch bundles while a chat's work is pushed
 ```
 
@@ -174,6 +180,7 @@ $XDG_RUNTIME_DIR/switchboard/          -run
 | `s/<chat id>/` | One file per start-scope secret. The runner deletes them when the start hook ends, before the agent runs. | Mounted | Written on each start, removed when the chat stops |
 | `s/<chat id>.env` | The `--env-file` for `docker run`: project variables, chat-scope secrets and Switchboard's own variables. | No | Deleted right after `docker run` |
 | `b/<project id>/` | Build-scope secrets, handed to `docker build` as BuildKit secrets. | No | Deleted when the build ends |
+| `docker/config.json` | A private Docker config with the image registry's push password (created at each start). Only the control plane's own `docker` commands use it (`DOCKER_CONFIG`). | No | Written on each start |
 | `bundle/` | Git bundles a throwaway container exports when a branch is pushed. | No | Temporary |
 | `sx/searxng.sock` | The built-in SearXNG's only listener, mode `0600`: the control plane searches through it. | No (mounted only in the SearXNG container) | While it runs |
 
@@ -191,7 +198,10 @@ A pool machine (`switchboardd machine`) keeps the same kind of layout for the ch
 ├── instance                           this directory's own id and path (labels the containers)
 ├── machine-id                         shared by the chat containers here
 ├── assets/<version>/                  runner and images (as on the control plane)
-├── build/<project id>/                last image build of each project
+├── build/<project id>/                last image build of each project (only on a machine
+│                                      with another kind of CPU than the server)
+├── registry-port                      the port of the loopback proxy Docker pulls through
+├── pulled.json                        the image last pulled for the base and each project
 ├── tmp/                               scratch space for syncs, emptied on start
 ├── projects/<project id>/
 │   ├── memory/                        copy of the project's memory (read-only mount)
@@ -205,11 +215,14 @@ A pool machine (`switchboardd machine`) keeps the same kind of layout for the ch
 $XDG_RUNTIME_DIR/sbm/                  machine -run
 ├── t/<chat id>/                       gw.sock, ctl.sock, egress.sock
 ├── s/<chat id>/  s/<chat id>.env      start secrets and the env file
-├── b/<project id>/                    build secrets during a build
+├── b/<project id>/                    build secrets during a build (another kind of CPU only)
+├── docker/config.json                 the Docker config for pulls through the proxy
 └── specs/<chat id>.json               what a running chat needs to get its sockets back
 ```
 
 `specs/<chat id>.json` holds the chat and project ids, the branch, the repository names and the network policy. It holds no secrets. When the machine connects, and on every cleanup sweep, the control plane tells it which chats and projects it should still hold. The machine agent removes the rest, but never what is running there.
+
+A machine pulls its images from the control plane's registry (see [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server)). The machine agent runs a read-only proxy for that on `127.0.0.1`. `registry-port` keeps its port, so the images Docker already has keep their names (`127.0.0.1:<port>/sb/…`) across restarts. Its password is made anew at each start and written only to `docker/config.json` in the runtime directory, which only the machine agent's own `docker pull` uses. `pulled.json` records the digest pulled last for each repository: the images the clean-up keeps. A machine with another kind of CPU than the server builds its own images, as before: only such a machine uses `build/` and `b/`.
 
 The machine's installer also writes:
 
@@ -221,7 +234,7 @@ The machine's installer also writes:
 
 Back up nothing on a machine: what matters is on the control plane, which syncs it again. Work a chat committed there is published back to the control plane's mirror.
 
-<!-- source: internal/machine/agent.go:36-46, internal/machine/agent.go:100-130, internal/machine/agent.go:170-174, internal/machine/agent.go:295-335, internal/core/machineapi.go:99, internal/core/runtime.go:792-802, internal/machine/agent.go:490, internal/machine/chats.go:27-55, internal/machine/chats.go:105-152, internal/machine/sync.go:60-120, internal/machine/sync.go:270-300, internal/machine/update.go:19-70, internal/api/assets/install-machine.sh:27-57 -->
+<!-- source: internal/machine/images.go (startRegistryProxy, notePulled, tidyPulled), internal/machine/agent.go:36-46, internal/machine/agent.go:100-130, internal/machine/agent.go:170-174, internal/machine/agent.go:295-335, internal/core/machineapi.go:99, internal/core/runtime.go:792-802, internal/machine/agent.go:490, internal/machine/chats.go:27-55, internal/machine/chats.go:105-152, internal/machine/sync.go:60-120, internal/machine/sync.go:270-300, internal/machine/update.go:19-70, internal/api/assets/install-machine.sh:27-57 -->
 
 ## The Makefile's state directory
 
@@ -256,7 +269,10 @@ The packaged app installs the server as `/usr/bin/switchboardd` and `/usr/bin/sb
 
 Docker keeps a few things of Switchboard's in its own storage. None of them need a backup:
 
-- the base image `switchboard/base:<hash>` and each project's image `switchboard/p-<project id>:<hash>`, rebuilt from the bootstrap script when missing. A project image is labelled `switchboard.host` with the server (or machine) that built it, and older ones that server built are removed after a newer build. Project images built before images carried that label are never pruned automatically; once no chat uses them, remove them with `docker rmi` (`docker images 'switchboard/p-*' --filter dangling=false` lists them; the label column is in `docker inspect`).
-- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project`, `switchboard.runner` (the runner's version: an older one is restarted when its chat next gets work) and `switchboard.host` (`local@<instance>`, or `machine:<id>@<instance>` with the instance from the machine's `instance` file, which a copy of its data directory elsewhere makes anew). When another server's (or machine's) container on the same Docker already has that name, the new one is `sb-<chat id>-<8 hex>`. A server or machine stops, removes, counts or reuses only containers with its own `switchboard.host`; one labelled as before instances (`local` or none, or `machine:<id>`) is its own only when it mounts its workspace of that chat (`<data dir>/threads/<chat>/work`), and is then also removed when its chat was deleted. **Limitation:** two servers (or machines) whose data directories have the same path on one Docker (say, in different mount namespaces) can't tell their containers from before apart; give each its own data directory path.
+- the base image `switchboard/base:<hash>` and each project's image `switchboard/p-<project id>:<hash>`, rebuilt from the bootstrap script when missing. Images are built on the control plane only. A machine pulls them from the control plane's registry: the base image gets its usual tag, and a project's image is kept by digest as `127.0.0.1:<registry port>/sb/p-<project id>@sha256:…`. Every 10 minutes a machine removes pulled images it no longer needs (a project's older ones, deleted projects'), keeping each project's current one, and removes the project images it built itself before it pulled. A machine with another kind of CPU than the server builds its own, as before. A project image is labelled `switchboard.host` with the server (or machine) that built it, and older ones that server built are removed after a newer build. Project images built before images carried that label are never pruned automatically; once no chat uses them, remove them with `docker rmi` (`docker images 'switchboard/p-*' --filter dangling=false` lists them; the label column is in `docker inspect`).
+- one container per running chat, named `sb-<chat id>` and labelled `switchboard=1`, `switchboard.thread`, `switchboard.project`, `switchboard.runner` (the runner's version: an older one is restarted when its chat next gets work), `switchboard.image` (the image it runs: one on an older image is restarted the same way; a container without the label is restarted once) and `switchboard.host` (`local@<instance>`, or `machine:<id>@<instance>` with the instance from the machine's `instance` file, which a copy of its data directory elsewhere makes anew). When another server's (or machine's) container on the same Docker already has that name, the new one is `sb-<chat id>-<8 hex>`. A server or machine stops, removes, counts or reuses only containers with its own `switchboard.host`; one labelled as before instances (`local` or none, or `machine:<id>`) is its own only when it mounts its workspace of that chat (`<data dir>/threads/<chat>/work`), and is then also removed when its chat was deleted. **Limitation:** two servers (or machines) whose data directories have the same path on one Docker (say, in different mount namespaces) can't tell their containers from before apart; give each its own data directory path.
+- build cache from Switchboard's own build steps (the bootstrap script, the base image's steps). What's unused for a day is removed every hour, on the server and on machines. Docker's build cache has no owner labels, so Switchboard's is told apart by its steps' descriptions; other build cache on the same Docker is left alone.
 
-<!-- source: internal/core/images.go:35-65, internal/core/images.go:104-106, internal/core/env.go:96-120, internal/core/runtime.go:121, internal/core/runtime.go:445-449 -->
+On Docker 29 fresh installs (the containerd image store), Docker keeps both an image's compressed layers and its unpacked ones, so an image takes about its compressed size more on disk than its unpacked size (the base image: about 680 MB plus 1.8 GB).
+
+<!-- source: internal/core/images.go:35-65, internal/core/images.go:104-106, internal/core/env.go:96-120, internal/core/env.go (PruneBuildCache), internal/core/runtime.go:121, internal/core/runtime.go:445-449, internal/core/containers.go (switchboard.image), internal/core/imageshare.go (staleImage), internal/machine/images.go (pullImage, tidyPulled, pruneBuildCache) -->

@@ -31,7 +31,7 @@ secret has a **scope** that decides who can read it:
 |---|---|---|
 | **Chat** | The agent, as an environment variable | API keys the code under test needs, a test database URL |
 | **Start** | Only the [start hook](bootstrap-script.md#the-start-hook); deleted before the agent runs | Licence keys, credentials the agent shouldn't hold |
-| **Build** | Only the [bootstrap script](bootstrap-script.md#secrets-in-the-build), as a BuildKit secret at `/run/secrets/NAME` | Private registry tokens |
+| **Build** | Only the [bootstrap script](bootstrap-script.md#secrets-in-the-build), as a BuildKit secret at `/run/secrets/NAME`, on the control plane where images are built (never sent to machines, except one with another kind of CPU than the server, which builds its own) | Private registry tokens |
 
 ```sh
 sbctl project secret <project-id> STRIPE_TEST_KEY 'sk_test_…' --scope chat
@@ -42,7 +42,7 @@ sbctl project secret <project-id> NPM_TOKEN 'npm_…' --scope build
 Delete one in the app (trash icon) or with `DELETE /api/v1/projects/{id}/secrets/{name}`
 (there's no `sbctl` command for it).
 
-<!-- source: clients/desktop/src/ProjectDialog.qml ("Secrets"); internal/api/api.go:198-202,938-963; internal/core/engine.go:135-163; internal/core/runtime.go:369-386 -->
+<!-- source: clients/desktop/src/ProjectDialog.qml ("Secrets"); internal/api/api.go:198-202,938-963; internal/core/engine.go:135-163; internal/core/runtime.go:369-386; internal/core/imageshare.go (shareChatImage) -->
 
 Things to know:
 

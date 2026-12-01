@@ -13,17 +13,18 @@ reuses the result until you change the script.
 
 ## What the base image already has
 
-`switchboard/base` is `node:24-trixie-slim` (Debian 13, amd64 or arm64; its packages include
-Qt 6.8, Python 3.13 and GCC 14) with:
+`switchboard/base` is `node:24.22.3-trixie-slim`, pinned by digest (Debian 13, amd64 or
+arm64; its packages include Qt 6.8, Python 3.13 and GCC 14) with:
 
-- Node.js 24 with npm and corepack;
+- Node.js 24.22.3 with npm and corepack;
 - Python 3.13 (`python3`), but **no pip and no venv** (`python3-pip` and `python3-venv`
   aren't installed);
 - git, ca-certificates, curl, jq, ripgrep, unzip, xz-utils, procps, less, make, gcc/g++;
 - screenshot/video: ImageMagick (`import`), `scrot`, `ffmpeg`;
 - browser: `chromium`;
 - local server/debug: `iproute2`, `net-tools`, `xvfb`/`xauth`/`x11-apps` (`xeyes`, `xwininfo`), `dbus-x11`, `fonts-dejavu`;
-- OpenCode (the agent harness).
+- OpenCode 1.19.6 (the agent harness), only its binary (`/usr/local/bin/opencode`): the x64
+  "baseline" build on x86-64, which runs on every x86-64 CPU, and arm64 on arm64.
 
 Don't reinstall what's there.
 
@@ -67,17 +68,27 @@ How it runs:
   home.
 - The image is tagged by a hash of the base image, the script and the names of the build
   secrets. Same inputs, same image: it's reused across chats and restarts.
-- Building happens on the machine that first needs the image, and the log shows in project
-  settings ("Building…", "Image ready · `<hash>`", "Last build failed"). Every build runs the
-  script from scratch, without Docker's cache, so the log always shows everything it did (a
-  cached step would replay nothing, and could hide an earlier failure). **Rebuild** builds
-  again even when the script hasn't changed (`sbctl project build <id> --force`).
+- Building happens on the control plane (the server), never on the machines: a machine that
+  runs a chat of the project pulls the image from the server, and Docker fetches only the
+  layers it lacks (see [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server)).
+  A machine with another kind of CPU than the server is the exception: it builds its own.
+  The log shows in project settings ("Building…", "Image ready · `<hash>`", "Last build
+  failed"). Every build runs the script from scratch, without Docker's cache, so the log
+  always shows everything it did (a cached step would replay nothing, and could hide an
+  earlier failure). **Rebuild** builds again even when the script hasn't changed
+  (`sbctl project build <id> --force`).
+- A new image doesn't stop running chats. An idle chat on the older image is restarted on
+  the new one when you next send it a message; a chat in the middle of a turn is never
+  interrupted. A build that fails changes nothing: the project keeps its last good image.
 - After each build, the project's older images and the untagged ones a rebuild leaves are
   removed; old base images go when a new base is built. Every hour a sweep also removes images
-  no project needs any more (built from an earlier script or base), and machines keep only
-  each project's newest image. An image a running chat still uses stays until a later sweep.
+  no project needs any more (built from an earlier script or base), and the server's image
+  registry keeps each project's current image (and the one before it for an hour). Machines
+  keep only each project's current pulled image. An image a running chat still uses stays
+  until a later sweep. Docker's build cache from these builds is removed once unused for a
+  day.
 
-<!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages); clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go -->
+<!-- source: internal/core/images.go (Project, aptError), internal/core/env.go (pruneImages, pruneDangling, sweepImages, PruneBuildCache); internal/core/imageshare.go (shareChatImage, staleImage, sweepRegistry); internal/machine/images.go (tidyPulled); clients/desktop/src/ProjectDialog.qml; cmd/sbctl/main.go -->
 
 From the terminal:
 
@@ -90,7 +101,8 @@ sbctl project build <project-id>          # follow the build; --force to rebuild
 
 - **Pin versions and check downloads** (a checksum, as above). A script that installs
   "latest" gives you a different image each time you rebuild.
-- **Keep it idempotent**: it may run again on another machine.
+- **Keep it idempotent**: it may run again, on a rebuild or on a machine with another kind
+  of CPU than the server.
 - **Network:** the build itself uses Docker's network, not your project's egress policy.
 
 ### Secrets in the build
@@ -108,7 +120,11 @@ npm config delete //registry.npmjs.org/:_authToken --location=global
 
 **Never write a secret inline in the script**: the script itself is copied into the image.
 
-<!-- source: internal/core/images.go:126-145 -->
+Build secrets stay on the control plane, where images are built. The one exception is a
+machine with another kind of CPU than the server: it builds the image itself and receives
+the build secrets for that.
+
+<!-- source: internal/core/images.go:126-145; internal/core/imageshare.go (shareChatImage, machineSharesImages) -->
 
 ## The start hook
 

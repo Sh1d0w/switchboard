@@ -19,6 +19,10 @@ run more chats at once, or to give some projects bigger hardware.
 
 - The machine runs **Linux x86-64** with systemd. Docker and git are installed by the setup
   if missing, and Tailscale too when the server is on Tailscale.
+- Docker runs **on the machine itself, as the system daemon** (what the setup installs). It
+  pulls the chats' images through the machine agent on `127.0.0.1`, which a rootless Docker,
+  Docker Desktop or a remote Docker host can't reach. The server's own Docker needs the same,
+  since it pushes the images it builds the same way.
 - The control plane must be reachable from it on the server's network, so the machine's
   token and its chats' secrets never travel in the clear:
   - **Tailscale:** over HTTPS (a server set up from the app already is; for one you started
@@ -83,20 +87,26 @@ The installer asks for the token, downloads this control plane's own binary, and
 - **Versions must match.** A machine whose build differs replaces itself with the control
   plane's binary and restarts, when it has the server's kind of CPU.
 - **Keys never leave the control plane.** A machine forwards each chat's model calls to the
-  control plane's gateway. It does receive the **secrets of the chats it runs** (never
-  provider keys or Git credentials).
+  control plane's gateway. It does receive the **Start and Chat secrets of the chats it
+  runs** (never provider keys, Git credentials or build secrets).
+- **Images are built on the control plane** and pulled by the machine from the control
+  plane's image registry, by digest. Docker fetches only the layers the machine lacks, so a
+  machine that already has a project's current image starts its next chat with no transfer.
+  A machine with another kind of CPU than the server can't run the server's images: it
+  builds its own, as before, and then receives the project's build secrets too. See
+  [Containers → Built once, on the server](../concepts/containers.md#built-once-on-the-server).
 - **Repositories:** the control plane's copies stay the source of truth. A machine fetches
   the branches it lacks before a prompt and sends its chat's branch back after each turn.
 - **The network policy** is enforced on the machine and pushed to it when it changes.
 
-<!-- source: internal/core/machines.go:29-32; internal/core/machineapi.go:75-95; docs/STATUS.md "Machines (a pool to run chats on)" -->
+<!-- source: internal/core/machines.go:29-32; internal/core/machineapi.go:75-95; internal/core/imageshare.go (shareChatImage, machineSharesImages); internal/machine/images.go; docs/STATUS.md "Machines (a pool to run chats on)" -->
 
 ## Where chats go
 
 A new chat goes to the machine with the **most room** among those that have **Runs chats**
 on, are online, and have all of the project's labels: a score of free CPU, memory and disk
-and running chats against capacity, with a bonus where the project's image is already built
-and a small tie-break for cheaper machines. With one candidate, it simply goes there. Then it
+and running chats against capacity, with a bonus where the project's current image is already
+there (no pull needed) and a small tie-break for cheaper machines. With one candidate, it simply goes there. Then it
 stays there: its workspace, uncommitted work and agent session live on that machine. See
 [Where a chat runs](../concepts/placement.md) for the details.
 
@@ -114,8 +124,9 @@ sbctl project set <project-id> --machine-label gpu
 
 With no matching machine online, a chat waits a minute, then says so.
 
-Use labels for trust too: a machine receives the secrets of the chats it runs, so give
-sensitive projects a label only trusted machines have.
+Use labels for trust too: a machine receives the Start and Chat secrets of the chats it runs
+(and the build secrets, if it has another kind of CPU than the server), so give sensitive
+projects a label only trusted machines have.
 
 <!-- source: internal/core/machines.go:320-365; clients/desktop/src/ProjectDialog.qml ("Runs on") -->
 

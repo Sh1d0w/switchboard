@@ -22,11 +22,13 @@ for you, on a server over SSH or on this computer.
 - **A private network for your devices:** Tailscale (set up for you), your own Headscale
   server, or a WireGuard, NetBird, ZeroTier or Nebula mesh you already run; or just SSH.
   See [Choose the server's network](../how-to/networks.md).
-- **For pool machines** (optional, later): Linux x86-64 with Docker.
+- **For pool machines** (optional, later): Linux x86-64 with Docker. They don't build images:
+  they pull them from the control plane (a machine of another kind of CPU than the server
+  builds its own). Docker needs no extra configuration for that.
 - **A model.** Your own OpenAI-compatible endpoint, or an API key from Anthropic, OpenAI or
   Google. The server must be able to reach it.
 
-<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh; Makefile server-bundle -->
+<!-- source: clients/desktop/pkgbuild/PKGBUILD:8-10; scripts/setup-host.sh; Makefile server-bundle; internal/machine/images.go -->
 
 ## 1. Install the app
 

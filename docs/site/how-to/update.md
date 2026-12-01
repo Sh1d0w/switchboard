@@ -66,7 +66,14 @@ A pool machine whose build differs from the control plane's downloads the contro
 binary when it reconnects and restarts into it, as long as it has the server's kind of CPU.
 Nothing to do.
 
-<!-- source: internal/machine/update.go:19-70; internal/core/machineapi.go:75-95 -->
+When the update brings a new base image, the server builds it (and the project images on
+next use); machines don't build anything (except one with another kind of CPU than the
+server, which builds its own). A machine pulls the new base image from the server
+once, with the first chat it starts after the update (or when it next needs the base image
+for its own work), and then each project's new image as its chats start. Only the layers it
+lacks travel.
+
+<!-- source: internal/machine/update.go:19-70; internal/core/machineapi.go:75-95; internal/core/machineapi.go (GET /machine/v1/base); internal/machine/images.go (baseImage, chatImage) -->
 
 ## By hand
 
@@ -88,12 +95,14 @@ For a development server: `git pull && make restart`.
 ## What updates don't touch
 
 - **The base image** is rebuilt only when its Dockerfile changes (its tag is a hash of it);
-  then project images are rebuilt on next use.
+  then project images are rebuilt on next use, on the server, and machines pull them.
 - **The runner** inside containers is mounted from the server, and each container is labelled
-  with the runner it started with (`switchboard.runner`). A chat that kept running across the
-  update keeps its old runner until it next gets work: then, while it's idle (no turn under
-  way), its container is restarted with the new runner before the message is handed over.
-  The agent's session carries on. This works the same for chats on pool machines.
+  with the runner it started with (`switchboard.runner`) and its image (`switchboard.image`).
+  A chat that kept running across the update keeps its old runner and image until it next
+  gets work: then, while it's idle (no turn under way), its container is restarted with the
+  new runner, on the project's current image, before the message is handed over. The agent's
+  session carries on. This works the same for chats on pool machines. Containers from before
+  the image label are restarted once, on their next message.
 - **Your data**: the database migrates itself on start.
 
-<!-- source: internal/core/images.go:31-40; cmd/switchboardd/main.go:69-82; internal/store/store.go (migrations) -->
+<!-- source: internal/core/images.go:31-40; internal/core/runnerrenew.go (renewRunner); internal/core/imageshare.go (staleImage); cmd/switchboardd/main.go:69-82; internal/store/store.go (migrations) -->

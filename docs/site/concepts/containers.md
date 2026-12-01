@@ -14,10 +14,14 @@ what leaves it is guarded.
 ## Images
 
 - **The base image** `switchboard/base:<hash>` is built from `images/base/Dockerfile`:
-  `node:24-trixie-slim` (Debian 13) with git, ca-certificates, curl, ripgrep, procps,
-  less, jq, unzip, xz-utils, Python 3, make and g++, plus a pinned OpenCode
-  (`opencode-ai@1.19.6`). Its tag is a hash of the Dockerfile, so changing it makes a new
-  base. The server builds it in the background when it starts.
+  `node:24.22.3-trixie-slim` (Debian 13, Node 24.22.3), pinned by digest, with git,
+  ca-certificates, curl, ripgrep, procps, less, jq, unzip, xz-utils, Python 3, make and g++,
+  a browser, media and X tools for screenshots, plus a pinned OpenCode (1.19.6, only its
+  binary: the x64 "baseline" build on x86-64, which runs on every x86-64 CPU, and arm64 on
+  arm64). The apt packages are in two layers: the browser, media and X first, the everyday
+  tools second. It's about 1.8 GB unpacked and about 680 MB compressed. Its tag is a hash of the
+  Dockerfile, so changing it makes a new base. The server builds it in the background when it
+  starts.
 - **A project image** `switchboard/p-<project>:<hash>` is the base plus the project's
   bootstrap script, run once as root. Its tag is a hash of the base image, the script and the
   names of the build secrets, so an unchanged project reuses its image. Older images of the
@@ -27,6 +31,47 @@ The runner (Switchboard's code inside the container) is mounted read-only, not b
 it updates without rebuilding images.
 
 <!-- source: images/base/Dockerfile; internal/core/images.go:15-159; internal/core/env.go:97-123; cmd/switchboardd/main.go:104-111 -->
+
+### Built once, on the server
+
+Images are built on the control plane only, never on the machines. When a chat starts on
+another machine, the control plane builds the project's image if it needs to (as for a chat
+on the server), puts it and the base image in its own **image registry**, and the start
+names both by digest. The machine pulls them, and Docker fetches only the layers it lacks.
+
+- A machine that already has that exact image fetches nothing. A second chat of the same
+  project on the same machine starts in seconds, with no transfer.
+- A start is slow only after a new image was built, and only the new layers travel: a
+  changed bootstrap script moves just the project's layer, and the base comes once per
+  Switchboard version.
+- Build secrets never leave the control plane. Start and Chat secrets still go to the machine
+  that runs the chat.
+- **Exception:** a machine with another kind of CPU than the server (say, an arm64 server and
+  an x86-64 machine) can't run the server's images. It builds its own, as before, and
+  receives the project's build secrets for that.
+
+The registry is part of `switchboardd` itself; its data is in `<data>/registry`. Machines
+read it with their machine token: the base image, and a project's image only while a chat of
+that project lives on that machine. Only the control plane pushes to it. See
+[Security model → Pool machines](security-model.md#pool-machines).
+
+### When a project's image changes
+
+Every chat container is labelled with the image it runs (`switchboard.image`). When a
+project's image is built again (a new bootstrap script, **Rebuild**, a new base image after
+an update):
+
+- chats already running keep running;
+- an idle chat on the older image is restarted on the new one when it's next given work (a
+  message), before the message is handed over, as for an older runner. The agent's session
+  carries on;
+- a chat in the middle of a turn is never interrupted;
+- a build that fails changes nothing: the project keeps its last good image and no chat
+  restarts.
+
+Containers from before this label existed are restarted once, on their next message.
+
+<!-- source: internal/core/imageshare.go (shareChatImage, machineSharesImages, staleImage); internal/core/registry.go; internal/core/runnerrenew.go (renewRunner); internal/machine/images.go (chatImage, pullImage) -->
 
 ## Inside a chat's container
 
@@ -153,9 +198,10 @@ chat starts again. Freeing (after Done or when archived) removes them; see
 [Done, archive, retention and deletion](done-archive-retention.md).
 
 Chat containers keep running when the control plane stops or restarts (for example during
-an update) and reconnect when it's back. Each is labelled with the runner it was started with;
-one adopted after an update that runs an older runner is restarted with the new one when its
-chat is next given work while idle, before the message is handed over.
+an update) and reconnect when it's back. Each is labelled with the runner and the image it
+was started with; one adopted after an update that runs an older runner, or an older image,
+is restarted with the new one when its chat is next given work while idle, before the message
+is handed over.
 
 ## Whose container is whose
 

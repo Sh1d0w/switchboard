@@ -64,6 +64,10 @@ tags: [reference, glossary]
 
 - **Hand-off brief**: The recent conversation given to an agent when its chat switches model or machine.
 
+- **Image registry**: The store of built images that `switchboardd` serves itself (in `<data>/registry`). Images are built
+  once, on the control plane, and machines pull them from it by digest; only the layers a machine lacks travel. See
+  [Containers](concepts/containers.md#built-once-on-the-server).
+
 - **Integrator**: An agent that merges other agents' branches, runs the tests, and (with permission) pushes
   or opens the PR.
 

@@ -12,7 +12,7 @@ machine") and any others you added in **Settings → Machines**. When a chat sta
 nowhere to run yet, Switchboard picks the machine with the most room for it. Once a chat
 has started somewhere, that machine is its *home*.
 
-<!-- source: internal/core/placement.go; internal/core/machines.go (placeChat, pickMachine); clients/desktop/src/ChatPane.qml (on <machine> tooltip); clients/desktop/src/MachinesPane.qml (price) -->
+<!-- source: internal/core/placement.go; internal/core/imageshare.go (machineSharesImages); internal/core/machines.go (placeChat, pickMachine); clients/desktop/src/ChatPane.qml (on <machine> tooltip); clients/desktop/src/MachinesPane.qml (price) -->
 
 ## A chat stays on its home machine
 
@@ -48,17 +48,20 @@ extra time.
 | Memory | 0.25 | available ÷ total |
 | Disk | 0.10 | free ÷ total, on the disk Docker keeps images and containers on |
 | Chats | 0.30 | 1 − (chats there ÷ its capacity) |
-| Image | +0.10 | the project's image for its current bootstrap is already built there |
+| Image | +0.10 | the project's current image (for its current bootstrap) is already there: no pull needed |
 | Repositories | +0.03 | the project's repositories are already there (always true on the server) |
 | Price | up to +0.03 | cheaper machines score more; a machine without a price counts as free |
 
 The highest score wins. A tie goes to the server, then to the machine added first.
 
-**Locality** saves a build. A machine that hasn't run the project yet builds its image
-before the first chat starts there, which can take minutes. The bonus is worth about a
-third of a machine's CPU, so a busy machine with the image still loses to an idle one
-without it. A new bootstrap script, or a new base image, makes every built image stale
-until it's built again.
+**Locality** saves a pull. Images are built once, on the server; a machine that hasn't got
+the project's current image pulls it before the first chat starts there (only the layers it
+lacks), which takes longer than starting from an image it has. It doesn't build it. The
+bonus is worth about a third of a machine's CPU, so a busy machine with the image still
+loses to an idle one without it. A new bootstrap script, or a new base image, means no
+machine has the current image until it pulls the new one. (A machine with another kind of
+CPU than the server builds its own images; for it, the bonus means it has built the current
+one.)
 
 **Price** is a tie-breaker. Set a machine's cost per hour in **Settings → Machines** (the machine's pencil button),
 in any currency (use the same one for every machine). It decides between machines with
@@ -86,7 +89,7 @@ When a coordinator starts several agents at once, they would otherwise all pick 
 that looked idle a moment ago. Each placement therefore counts against its machine right
 away:
 
-- as a chat, for 90 seconds, and for as long as the chat is still starting (an image build),
+- as a chat, for 90 seconds, and for as long as the chat is still starting (an image build or pull),
   until it runs there or its start fails;
 - as one busy core and 1 GiB of memory, until a usage sample includes it.
 
@@ -95,7 +98,7 @@ Six chats started together on equal machines split evenly.
 ## Seeing why
 
 Every placement records its reason: the strongest few factors that set the winner apart.
-For example, "best of 3 machines: CPU 12% busy, its image is built there, 1 of 4 chats".
+For example, "best of 3 machines: CPU 12% busy, its image is already there, 1 of 4 chats".
 
 - **Desktop:** hover over **on `<machine>`** in the chat's header (it reads **on the server**
   when the chat runs on the server and there was a choice). A warning icon appears there

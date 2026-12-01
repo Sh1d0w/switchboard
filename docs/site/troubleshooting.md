@@ -150,10 +150,13 @@ make status                                # running? which chat containers are 
   `sb/main`, its parent's branch or upstream. The chat says which. Bring it back to save the
   work, or delete it yourself.
 
-- **The disk is still filling up**: Freed chats keep their branch and transcript, but Docker's build cache isn't touched:
-  `docker builder prune`. Check `du -sh ~/.local/share/switchboard/threads`.
+- **The disk is still filling up**: Freed chats keep their branch and transcript. Switchboard removes only its own build
+  cache, once unused for a day; other build cache on the same Docker is left alone (`docker builder prune` clears all of
+  it). Check `du -sh ~/.local/share/switchboard/threads` and `du -sh ~/.local/share/switchboard/registry`. On Docker 29
+  fresh installs an image takes about its compressed size more on disk than its unpacked size (see
+  [Data directory → Docker](reference/data-directory.md#outside-the-file-system-docker)).
 
-<!-- source: internal/core/done.go:37-38,190-200; internal/core/cleanup.go (ErrDeleteMain); internal/core/retention.go -->
+<!-- source: internal/core/done.go:37-38,190-200; internal/core/cleanup.go (ErrDeleteMain); internal/core/retention.go; internal/core/env.go (PruneBuildCache) -->
 
 ## Git
 
@@ -254,6 +257,19 @@ See [Connect Jira, Linear, GitHub and other tools](how-to/connect-tools.md).
 
 - **`Machines in the pool are x86-64 for now`**: Pool machines must be x86-64 Linux.
 
-<!-- source: scripts/setup-host.sh:72; internal/core/machines.go:29-32 -->
+- **`pulling the image from the control plane: …`** (a chat on a machine doesn't start): the machine pulls each chat's
+  image from the server's image registry. Check that the machine reaches the server (it's online in **Settings →
+  Machines**), that the server has disk space left (the registry is in `~/.local/share/switchboard/registry`), and that
+  the chat is placed on that machine: a machine may read a project's image only while a chat of that project lives there
+  (otherwise the registry answers `no chat of this project runs on this machine`). A `connection refused` to
+  `127.0.0.1:<port>` means Docker can't reach the machine agent's loopback proxy: Docker must be the machine's own system
+  daemon, not rootless Docker, Docker Desktop or a remote Docker host (the same goes for `pushing … to the image
+  registry` on the server). The machine agent's log names what failed.
+
+- **A chat on a machine is slow to start after a new image**: The machine pulls the new layers from the server once. Only
+  what changed travels (a new bootstrap script moves just the project's layer; the base image comes once per Switchboard
+  version), and the next chat of the project there starts with no transfer.
+
+<!-- source: scripts/setup-host.sh:72; internal/core/machines.go:29-32; internal/machine/images.go (pullImage); internal/core/machineapi.go (/machine/v1/registry/) -->
 
 Still stuck? Check the [FAQ](faq.md), or the server log with `journalctl --user -u switchboardd`.
