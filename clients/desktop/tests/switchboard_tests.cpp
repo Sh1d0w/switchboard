@@ -3166,6 +3166,16 @@ private slots:
 
     // What the user tells an agent reaches its coordinator quietly: older servers' "relayed"
     // events show no line in the agent's chat.
+    // A refreshed coordinator's line: where its context starts again, and how big it had grown.
+    void contextRefreshedLine() {
+        ChatModel m;
+        m.apply(ev(1, "context_refreshed", {{"from", 290123}, {"limit", 1048576}}));
+        QCOMPARE(m.items().size(), 1);
+        QCOMPARE(m.items()[0].kind, QString("system"));
+        QCOMPARE(m.items()[0].title, QString("Context refreshed at 290k tokens: the coordinator continues from the project's current state and your recent messages"));
+        QCOMPARE(m.items()[0].meta.value("icon").toString(), QString("refresh"));
+    }
+
     void relayedShowsNoLine() {
         ChatModel m;
         m.apply(ev(1, "user_message", {{"text", "use the blue one"}}));

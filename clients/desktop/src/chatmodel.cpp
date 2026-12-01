@@ -816,6 +816,12 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
         it.kind = "system";
         it.title = tr("Context cleared: the agent starts afresh from here");
         it.meta = {{"icon", "clear"}};
+    } else if (type == "context_refreshed") { // the coordinator's context grew too big: a fresh session, with a brief of the project's state
+        it.kind = "system";
+        const qint64 from = p.value("from").toLongLong();
+        it.title = from > 0 ? tr("Context refreshed at %1k tokens: the coordinator continues from the project's current state and your recent messages").arg(from / 1000)
+                            : tr("Context refreshed: the coordinator continues from the project's current state and your recent messages");
+        it.meta = {{"icon", "refresh"}};
     } else if (type == "schedule_ran") {
         it.kind = "system";
         it.title = tr("Scheduled run started: %1").arg(text("schedule"));
