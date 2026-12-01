@@ -314,8 +314,10 @@ var (
 		"mkdir", "touch", "chmod", "ln", "rmdir", "mktemp", "rm", "cd", "pushd", "popd", "export", "source", ".", "set", "unset", "alias",
 		"clear", "exit", "return", "wait", "kill", "pkill", "killall", "ss", "netstat", "lsof", "free", "nproc", "top", "strings", "base64",
 		"sha256sum", "md5sum", "tac", "rev", "fold", "fmt", "paste", "join", "comm", "expand", "seq", "yes", "tput", "locale",
-		"for", "do", "done", "if", "then", "else", "fi", "while", "until", "case", "esac", "function",
+		"for", "done", "fi", "case", "esac", "function",
 		"gofmt", "goimports", "prettier", "black", "isort", "rustfmt", "clang-format", "ktlint", "shfmt", "qmlformat", "gh")
+	// keywords before a command, which is what counts (for's own words are reads)
+	shellKeywords = setOf("do", "then", "else", "elif", "if", "while", "until", "!")
 	// wrappers: the command they run is what counts
 	wrapperCmds = setOf("sudo", "time", "nice", "nohup", "timeout", "env", "xvfb-run", "exec", "stdbuf", "unbuffer", "command")
 	// interpreters whose inline script may write files
@@ -378,6 +380,9 @@ func writesTo(cwd, p string) bool {
 // cwd follows its cd.
 func classifySeg(seg shellSeg, cwd *string) (writes, runs bool) {
 	f := shellFields(seg.text)
+	for len(f) > 0 && (shellKeywords[f[0]] || strings.Trim(f[0], "({") == "") { // "do go test", "if ! make"
+		f = f[1:]
+	}
 	for len(f) > 0 && strings.Contains(f[0], "=") && !strings.HasPrefix(f[0], "=") { // FOO=bar cmd
 		f = f[1:]
 	}
@@ -558,7 +563,6 @@ func classifyShell(cmd, cwd string) shellClass {
 	return c
 }
 
-
 // ---- what the parent reads ----
 
 // shortCmd is a command as the header quotes it: one line (a script's first), without a
@@ -628,7 +632,7 @@ func (led runLedger) header(mask func(string) string) string {
 	}
 	var parts []string
 	for _, r := range runs {
-		parts = append(parts, fmt.Sprintf("`%s` (%s)", mask(shortCmd(r.Cmd)), r.result()))
+		parts = append(parts, fmt.Sprintf("`%s` (%s)", shortCmd(mask(r.Cmd)), r.result()))
 	}
 	return fmt.Sprintf("[Switchboard] After the last file change (step %d of %d): ran %s%s.", led.ChangeStep, led.Steps, strings.Join(parts, ", "), earlier)
 }

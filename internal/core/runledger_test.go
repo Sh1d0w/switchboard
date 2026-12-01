@@ -45,6 +45,10 @@ func TestClassifyShell(t *testing.T) {
 		{"FOO=1 env BAR=2 go test -run X ./pkg", "", want{runs: true, after: true, own: true}},
 		{"gofmt -w x.go && go vet ./...", "", want{runs: true, after: true, own: true}},
 		{"perl -pi -e 's/a/b/' src/main.c", "", want{writes: true}},
+		{"for i in 1 2 3; do go test -count=1 ./internal/core; done", "", want{runs: true, after: true}},
+		{"if ! go build ./...; then echo broken; fi", "", want{runs: true, after: true}},
+		{"while ! curl -s localhost:8080/health; do sleep 1; done", "", want{runs: true, after: true}},
+		{"for f in *.go; do echo $f; done", "", want{}},
 	} {
 		got := classifyShell(c.cmd, c.cwd)
 		g := want{got.writes, got.runs, got.runAfterWrite, got.own, got.andAfter}
@@ -125,5 +129,12 @@ func TestRunLedger(t *testing.T) {
 	}
 	if got := shortCmd(strings.Repeat("x", 100)); len([]rune(got)) != 81 {
 		t.Errorf("shortCmd isn't clipped: %q", got)
+	}
+	// a secret across the clip is masked whole (masked first, then clipped)
+	var sec runLedger
+	step(&sec, "edit", "completed", "x.go", `{"filePath":"/work/app/x.go"}`, nil, false)
+	step(&sec, "execute", "completed", strings.Repeat("y", 74)+" TOKEN=hunter2secret ./check", "", exitP(0), false)
+	if h := sec.header(func(s string) string { return strings.ReplaceAll(s, "hunter2secret", "*****") }); strings.Contains(h, "hunt") {
+		t.Errorf("a secret's head shows: %s", h)
 	}
 }
