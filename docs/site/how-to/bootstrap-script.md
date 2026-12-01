@@ -181,4 +181,4 @@ build secrets' names, not their values, and the build log it reads has the proje
 masked as a safety net (not a guarantee: a value transformed some other way isn't caught). Chats an [automation](../concepts/automations.md) started, and the agents they start,
 can read the script but can't propose a change.
 
-![The skill picker offering /bootstrap](../assets/skills-picker.png)
+![The / list offering /bootstrap under Skills](../assets/slash-picker.png)

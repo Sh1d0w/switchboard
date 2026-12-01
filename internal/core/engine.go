@@ -44,6 +44,7 @@ type Engine struct {
 	hub         *Hub
 	mu          sync.Mutex
 	rts         map[string]*threadRT // live thread runtimes, by thread id
+	queued      map[string][]Command // control for a chat whose runtime is being made (contextactions.go; under mu)
 	emitMu      sync.Mutex           // keeps event ids and publish order identical
 	secMu       sync.Mutex
 	secrets     map[string][]string // project -> secret values to mask (cache)

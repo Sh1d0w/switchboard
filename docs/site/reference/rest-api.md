@@ -251,6 +251,8 @@ curl -s -X PUT $SB/api/v1/projects/<project id>/secrets/NPM_TOKEN \
 | `DELETE` | `/api/v1/threads/{id}` | Delete a chat and everything it made |
 | `POST` | `/api/v1/threads/{id}/messages` | Send a message |
 | `POST` | `/api/v1/threads/{id}/stop` | Stop a chat (`?tree=1`: and all its agents) |
+| `POST` | `/api/v1/threads/{id}/compact` | Compact the agent's context now (the composer's `/compact`) |
+| `POST` | `/api/v1/threads/{id}/clear` | Clear the agent's context: its next turn starts afresh (the composer's `/clear`) |
 | `GET` | `/api/v1/threads/{id}/changes` | What the chat committed on its branch (review comments: see [Code review](#code-review)) |
 
 A **thread** (chat) object:
@@ -298,6 +300,10 @@ A **thread** (chat) object:
 It answers `{"ok": true}`. The agent's reply arrives on the event stream.
 
 `POST /api/v1/threads/{id}/stop` interrupts the chat, drops its queued messages, ends its grant and denies its waiting permission requests. With `?tree=1` it stops all its agents too.
+
+`POST /api/v1/threads/{id}/compact` summarises the conversation now, the same compaction the agent does on its own as its context fills: the runner sends the agent (OpenCode) its built-in `/compact` command. It runs as a turn of its own: `run_started` and `run_finished` carry `"compact": true`, the chat is `running` meanwhile and goes back to the status it had (it runs to its end: Stop marks the chat `stopped` and drops waiting messages but doesn't cut it short, since OpenCode would finish a cancelled compaction at the start of the next turn, in place of the answer to that turn's message; a model switch waits for it too), and nothing else a turn does happens (no messages taken, no grant). The summary arrives as `assistant_text` and as `context_compacted`. A chat whose agent isn't running is started for it. It answers `202 {"after_turn": false}`, or `{"after_turn": true}` when the chat is at work: it compacts when the turn ends. `409` when there's nothing to compact (the agent has no conversation yet, or its context was just cleared).
+
+`POST /api/v1/threads/{id}/clear` frees the agent's context: its next turn starts a fresh session with only its system prompt (role, project memory, skills index). The stored session and any handoff brief still waiting are dropped; the transcript stays, with a `context_cleared` event where the agent's context begins again, and a later handoff brief (a model switch, a session that can't be restored) starts there. The branch, workspace, to-dos, artifacts and memory don't change. A chat at work clears when its turn ends (`after_turn`, as above; the line appears then); one whose agent isn't running gets the line at once and starts fresh next time. It answers `202 {"after_turn": ...}`. Neither is a message: nothing is sent to the agent, and a skill can't be named `compact` or `clear`.
 
 `GET /api/v1/threads/{id}/changes` answers one entry per repository, compared with where the branch left the default branch: `{repo, branch, head, base, commits, files, truncated, error}`. Each file is `{path, added, removed, patch}` (`added` and `removed` are `-1` for binary files). A chat without a checkout answers `[]`.
 
@@ -602,7 +608,7 @@ chats/<project>/<yyyy-mm-dd>-<title>-<chat-id>/events.jsonl
 | `record` | Fields |
 | --- | --- |
 | `chat` | The first line: `id`, `project_id`, `project`, `parent_id`, `kind`, `role`, `title`, `model_id`, `models` (every model it used), `effort`, `status`, `archived`, `created`, `last_active`, `events`, `requests` |
-| `event` | One stored event, as [`GET /threads/{id}/events`](#events-and-the-stream) gives it: `id`, `ts`, `type`, `payload`. Every type the chat has, in id order: messages, assistant text, `reasoning`, `tool_call` (input, output, status), `agent_message`, `handoff` (model changes), `context_compacted` (with its summary), `run_started` / `run_finished` (stop reason, usage), `error`, `warning`, `rate_limited`, `egress_blocked`, `advice`, todos, status changes and the rest. A payload that isn't valid JSON is given as a string in `payload_raw` instead |
+| `event` | One stored event, as [`GET /threads/{id}/events`](#events-and-the-stream) gives it: `id`, `ts`, `type`, `payload`. Every type the chat has, in id order: messages, assistant text, `reasoning`, `tool_call` (input, output, status), `agent_message`, `handoff` (model changes), `context_compacted` (with its summary), `context_cleared`, `run_started` / `run_finished` (stop reason, usage), `error`, `warning`, `rate_limited`, `egress_blocked`, `advice`, todos, status changes and the rest. A payload that isn't valid JSON is given as a string in `payload_raw` instead |
 | `usage` | One model request as the gateway metered it: `id`, `ts`, `model_id`, `input`, `output`, `cached`, `cache_write`, `cost` (as in [usage](#usage)) |
 
 Lines are in time order: the `usage` lines are merged into the events by `ts`, after the events of the same millisecond. Times are unix milliseconds. Only stored events are there (streaming deltas the server never stores aren't). The events are written as stored: secret values were masked when they were recorded, and nothing else is removed. Chat titles (in the `chat` line, the manifest and paths) are masked with the project's current secrets. If the export fails after the answer has begun, the connection is cut, so a client never takes a short zip for a whole one. Tool input and output are as clipped as the chat shows them.
@@ -675,7 +681,7 @@ curl -N "$SB/api/v1/stream?since=$LAST&project=<project id>"
 
 From the agent's runner inside the container: `run_started`, `run_finished`, `assistant_delta`, `assistant_text`, `reasoning_delta`, `reasoning`, `tool_call`, `tool_progress`, `todo_update`, `start_hook`, `runner`, `error`.
 
-From the server: `agent_message`, `answer`, `approval`, `approval_resolved`, `archive_deleted`, `artifact`, `artifacts_deleted`, `build`, `build_log`, `chat_done`, `chat_stats`, `connection`, `container`, `context_compacted`, `egress_blocked`, `error`, `handoff`, `inbox_resolved`, `interjected`, `machines`, `mcp_auth`, `mcp_call`, `mcp_servers`, `media`, `memory_write`, `permission`, `project`, `project_mcp`, `project_deleted`, `pull_request`, `pushed`, `question`, `rate_limited`, `relayed` (older servers only), `schedule_ran`, `skill_deleted`, `skill_saved`, `status`, `subagent_finished`, `subagent_started`, `thread`, `thread_deleted`, `tool_call`, `user_message`, `warning`.
+From the server: `agent_message`, `answer`, `approval`, `approval_resolved`, `archive_deleted`, `artifact`, `artifacts_deleted`, `build`, `build_log`, `chat_done`, `chat_stats`, `connection`, `container`, `context_cleared`, `context_compacted`, `egress_blocked`, `error`, `handoff`, `inbox_resolved`, `interjected`, `machines`, `mcp_auth`, `mcp_call`, `mcp_servers`, `media`, `memory_write`, `permission`, `project`, `project_mcp`, `project_deleted`, `pull_request`, `pushed`, `question`, `rate_limited`, `relayed` (older servers only), `schedule_ran`, `skill_deleted`, `skill_saved`, `status`, `subagent_finished`, `subagent_started`, `thread`, `thread_deleted`, `tool_call`, `user_message`, `warning`.
 
 Payloads vary by type and aren't a stable contract yet; read them from the stream.
 

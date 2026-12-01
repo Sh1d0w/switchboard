@@ -481,6 +481,22 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **API / events / tools:** none (all on the device).
 - **Parity:** Desktop n/a (Android only) · Android ◐ (exercised with a scripted recogniser on the emulator; real speech not yet tested on a device) · sbctl n/a
 
+### COMP-008 · Compact the context: /compact
+
+- **Behaviour:** `/compact` (the first entry under **Actions** in the `/` list, SKILL-001) summarises the open chat's conversation now, the same compaction the agent does on its own when its context fills. It's no message: nothing is sent to the agent as text. It runs as a turn of its own: the chat shows working, then the "Context compacted" line with its summary (TRANS) and the chat's earlier status. It always runs to its end: Stop marks the chat stopped (it stays so after) without cutting it short, since OpenCode would finish a cancelled compaction at the start of the next turn in place of that turn's answer. A chat at work compacts when its turn ends (a toast says so); one whose agent isn't running is started for it. With nothing to compact (no conversation yet, or just cleared) the server refuses and the toast says why.
+- **Acceptance:** with the list open, Enter on a partly typed `/comp` completes to `/compact` and the next Enter runs it; a click on the row runs it at once; `/compact` typed in full and sent runs it (no `user_message`); the toast says "Compacting the context…", or "The context is compacted when the agent's current turn ends" when `after_turn`, or the server's 409 text; the chat shows working, then one "Context compacted" line (the summary isn't shown twice) and goes back to its status.
+- **API / events / tools:** API: `POST /threads/{id}/compact` (`202 {after_turn}`, `409`); events: `run_started` / `run_finished` (`compact: true`), `assistant_text` (the summary), `context_compacted`, `status`.
+- **Desktop:** type `/compact` in the composer, or pick it under Actions.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`compact <chat>`)
+
+### COMP-009 · Clear the context: /clear
+
+- **Behaviour:** `/clear` (under **Actions** in the `/` list) frees the open chat's context: the agent's next turn starts a fresh session with only its system prompt (its role, the project's memory and skills index). The transcript stays, with a line "Context cleared: the agent starts afresh from here" where the agent's context begins again; the branch, workspace, todos, artifacts and memory don't change, and a later model switch's handoff brief starts at that line. It asks first, without a dialog: the first Enter (or click) arms it (the row, or the pill above the composer when the list is closed, says "Press Enter again to clear the agent's context", Esc or any edit takes it back), the second clears. A chat at work clears when its turn ends (a toast says so; the line appears then).
+- **Acceptance:** a single Enter on `/clear` sends nothing; the second Enter sends `POST /threads/{id}/clear` once and empties the composer; Esc or an edit disarms it; the line renders from `context_cleared` (live and in history) with the eraser icon; the context gauge drops to 0 when `chat_stats` follows; the agent's next turn doesn't see the earlier conversation.
+- **API / events / tools:** API: `POST /threads/{id}/clear` (`202 {after_turn}`); events: `context_cleared`, `chat_stats` (`context: 0`).
+- **Desktop:** type `/clear` in the composer, or pick it under Actions.
+- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`clear <chat>`)
+
 
 ---
 
@@ -488,8 +504,8 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SKILL-001 · Run a skill with /name
 
-- **Behaviour:** Typing `/` at the start of a message opens the project's skills (filter, ↑/↓, Tab/Enter completes, Esc closes); a sent `/name …` is expanded by the server and the message shows a **skill /name** chip. An unknown `/word` is plain text.
-- **Acceptance:** the picker lists the project's skills with filtering and keys as described, and a sent skill message shows the chip.
+- **Behaviour:** Typing `/` at the start of a message opens a list in two sections with headings: **Actions** first (`/compact`, `/clear`, each with its icon and a one-line description: COMP-008, COMP-009), then the project's **Skills**. Typing filters both (names that start with it, then names that hold it, then, for skills only, descriptions from two letters on); a section with no match is left out; ↑/↓ move across both and wrap, and the list scrolls to keep the highlighted row in view; Tab completes, Enter completes a skill (or an action, until the message is that action: then it runs), Esc closes. A sent `/name …` is expanded by the server and the message shows a **skill /name** chip. An unknown `/word` is plain text. Skills can't be named `compact` or `clear` (the server refuses to save them); one saved before is left out of the list.
+- **Acceptance:** `/` shows Actions above Skills with their headings; `/rev` shows only the Skills section; `/re` + Enter completes `/release ` (an action's description never puts it first); ↑/↓ cross from the last action to the first skill and wrap; the picker lists the project's skills with filtering and keys as described, and a sent skill message shows the chip.
 - **API / events / tools:** API: `GET /projects/{id}/skills`, `POST /threads/{id}/messages`; events: `user_message` (`skill`); tools: `skill`.
 - **Desktop:** type / in the composer.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/name"`)

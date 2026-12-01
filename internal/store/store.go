@@ -1601,6 +1601,16 @@ func (s *Store) DropMail(threadID string) error {
 	return err
 }
 
+// DropSystemMail drops the thread's pending messages from Switchboard itself whose text
+// starts with prefix (a handoff brief that a cleared context must not carry on).
+func (s *Store) DropSystemMail(threadID, prefix string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`UPDATE mailbox SET delivered=-1 WHERE thread_id=? AND delivered=0 AND kind='system' AND from_thread='system' AND substr(body,1,?)=?`,
+		threadID, len(prefix), prefix)
+	return err
+}
+
 // ---------- todos ----------
 
 func (s *Store) SetTodos(threadID string, items json.RawMessage) error {

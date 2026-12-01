@@ -137,6 +137,9 @@ sbctl — Switchboard from the terminal
   sbctl log <chat-id>                                transcript
   sbctl watch <project-id>                           live activity of the whole project
   sbctl stop <chat-id> [--tree]
+  sbctl compact <chat-id>                            summarise the chat's context now (after its turn)
+  sbctl clear <chat-id>                              clear the chat's context: its agent's next turn
+                                                       starts afresh (the transcript stays)
   sbctl rm <chat-id>                                 delete a chat and its agents, with all they made
   sbctl project rm <id>                              delete a project with everything in it
   sbctl model <chat-id> <model-id>                   switch a chat to another model
@@ -619,6 +622,28 @@ under the chat too.
 
 ```sh
 sbctl stop "$ORCH" --tree
+```
+
+### sbctl compact and sbctl clear
+
+<!-- source: cmd/sbctl/main.go, internal/api/api.go, internal/core/contextactions.go -->
+
+```text
+sbctl compact <chat-id>
+sbctl clear <chat-id>
+```
+
+These are the composer's `/compact` and `/clear`. `compact` summarises the chat's
+conversation now, the same compaction the agent does on its own as its context fills
+(`POST /api/v1/threads/{id}/compact`); the chat shows "Context compacted" when it's done.
+`clear` frees the chat's context (`POST /api/v1/threads/{id}/clear`): the agent's next turn
+starts a fresh session with only its instructions, the project's memory and skills; the
+transcript, branch, workspace, todos and artifacts stay. A chat at work does either when its
+turn ends, and sbctl says so. `compact` fails with "Nothing to compact yet" when the agent has
+no conversation (or it was just cleared).
+
+```sh
+sbctl compact "$ORCH"
 ```
 
 ### sbctl model

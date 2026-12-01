@@ -172,7 +172,8 @@ func remoteContent(v any, strict bool) string {
 }
 
 // isCompactionPrompt tells OpenCode's (1.19) compaction request: its last message is the
-// user's, and its text starts with the conversation in <conversation> tags.
+// user's, and its text starts with the conversation in <conversation> tags, led by
+// compactionLead (1.19.6; earlier builds started with the tag itself).
 func isCompactionPrompt(messages json.RawMessage) bool {
 	var list []struct {
 		Role    string          `json:"role"`
@@ -199,8 +200,11 @@ func isCompactionPrompt(messages json.RawMessage) bool {
 			text = blocks[0].Text
 		}
 	}
+	text = strings.TrimLeft(strings.TrimPrefix(text, compactionLead), " \n")
 	return strings.HasPrefix(text, "<conversation>\n")
 }
+
+const compactionLead = "Here is the conversation so far:"
 
 // openRouterFields are the top-level fields a chat completion to OpenRouter may carry
 // (prompt_cache_key: OpenCode's OpenRouter package sends its session as a cache hint).
