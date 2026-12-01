@@ -1,7 +1,15 @@
 #include "previewsandbox.h"
 
+#include "theme.h"
+
 #include <QBuffer>
+#include <QColor>
 #include <QFile>
+#include <QFont>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QMultiMap>
 #include <QUrl>
 #include <QUuid>
@@ -74,10 +82,112 @@ bool PreviewSandbox::allowed(const QUrl &url) {
 }
 
 QByteArray PreviewSandbox::csp(const QString &kind) {
-    // HTML runs its own inline code only; a diagram page also loads the bundled mermaid.
-    const QByteArray scripts = kind == "mermaid" ? "'self' 'unsafe-inline'" : "'unsafe-inline' 'unsafe-eval'";
+    // HTML runs its own inline code only, without eval (as on Android, so a page behaves the
+    // same on both); a diagram page also loads the bundled mermaid.
+    const QByteArray scripts = kind == "mermaid" ? "'self' 'unsafe-inline'" : "'unsafe-inline'";
     return "default-src 'none'; script-src " + scripts + "; style-src 'unsafe-inline'; img-src data:; font-src data:; "
-           "media-src data:; form-action 'none'; base-uri 'none'; frame-src 'none'";
+           "media-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'; child-src 'none'; "
+           "worker-src 'none'; object-src 'none'; manifest-src 'none'";
+}
+
+const QStringList &PreviewSandbox::themeVars() {
+    static const QStringList vars{"bg", "surface", "surface-2", "line", "text", "strong", "muted", "accent", "on-accent",
+                                  "accent-soft", "ok", "warn", "bad", "info", "magenta", "blue", "orange", "radius",
+                                  "font", "mono", "font-size"};
+    return vars;
+}
+
+bool PreviewSandbox::optsIn(const QString &html) {
+    // Only the head counts (up to </head> or <body>), without its scripts and comments: the
+    // tag quoted in a script or shown in the page's text doesn't opt it in.
+    static const QRegularExpression end(R"(</head|<body)", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression skip(R"(<!--[\s\S]*?(-->|$)|<script\b[\s\S]*?(</script|$))",
+                                         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression meta(R"(<meta\s[^>]*\bname\s*=\s*["']?switchboard-theme(["'\s/>]|$))",
+                                         QRegularExpression::CaseInsensitiveOption);
+    const auto m = end.match(html);
+    QString head = m.hasMatch() ? html.left(m.capturedStart()) : html;
+    head.remove(skip);
+    return meta.match(head).hasMatch();
+}
+
+static QString cssColor(const QColor &c) {
+    if (c.alpha() == 255)
+        return c.name(QColor::HexRgb);
+    return QString("rgba(%1,%2,%3,%4)").arg(c.red()).arg(c.green()).arg(c.blue()).arg(QString::number(c.alphaF(), 'f', 2));
+}
+
+QVariantMap PreviewSandbox::themeTokens(const Theme *t) {
+    // the app's own colours, as Ui.qml names them
+    const QColor bg(t->background()), surface(t->surface()), accent(t->accent()), line(t->line());
+    QColor soft = accent;
+    soft.setAlphaF(0.14);
+    QString family = QGuiApplication::font().family().remove('"').remove('\\');
+    return {
+        {"dark", bg.lightnessF() < 0.5},
+        {"bg", cssColor(bg)},
+        {"surface", cssColor(surface)},
+        {"surface-2", cssColor(surface.lighter(112))},
+        {"line", cssColor(line)},
+        {"text", cssColor(QColor(t->foreground()))},
+        {"strong", cssColor(QColor(t->strong()))},
+        {"muted", cssColor(QColor(t->muted()))},
+        {"accent", cssColor(accent)},
+        {"on-accent", cssColor(QColor(t->accentForeground()))},
+        {"accent-soft", cssColor(soft)},
+        {"ok", cssColor(QColor(t->green()))},
+        {"warn", cssColor(QColor(t->yellow()))},
+        {"bad", cssColor(QColor(t->red()))},
+        {"info", cssColor(QColor(t->cyan()))},
+        {"magenta", cssColor(QColor(t->magenta()))},
+        {"blue", cssColor(QColor(t->blue()))},
+        {"orange", cssColor(QColor(t->orange()))},
+        {"radius", QString("%1px").arg(t->radius())},
+        {"font", (family.isEmpty() ? QString() : "\"" + family + "\", ") + "system-ui, sans-serif"},
+        {"mono", "ui-monospace, monospace"},
+        {"font-size", "13px"},
+    };
+}
+
+QString PreviewSandbox::themeCss(const QVariantMap &tokens) {
+    // values are colours, lengths and font names: nothing that could close the rule or the
+    // style element gets through
+    static const QRegularExpression unsafe(R"([<>{};\\\n\r@])");
+    const bool dark = tokens.value("dark").toBool();
+    QString css = QString(":root{color-scheme:%1").arg(dark ? "dark" : "light");
+    for (const QString &name : themeVars()) {
+        const QString v = tokens.value(name).toString().remove(unsafe).trimmed();
+        if (!v.isEmpty())
+            css += ";--sb-" + name + ":" + v;
+    }
+    return css + "}";
+}
+
+QString PreviewSandbox::themed(const QString &html, const QVariantMap &tokens) {
+    // The page's own doctype, <html> and <head> come after this one: the parser merges the
+    // <html> attributes and ignores the rest, so the page's styles still land in this head,
+    // after the variables (and override them).
+    const QString mode = tokens.value("dark").toBool() ? "dark" : "light";
+    return "<!doctype html><html data-sb-theme=\"" + mode + "\"><head><meta charset=\"utf-8\"><style id=\"sb-theme\">" +
+           themeCss(tokens) + "</style>" + html;
+}
+
+QString PreviewSandbox::themeScript(const QVariantMap &tokens) {
+    const QJsonObject t{{"css", themeCss(tokens)}, {"mode", tokens.value("dark").toBool() ? "dark" : "light"}};
+    return "(function(t){var s=document.getElementById('sb-theme');if(!s)return false;s.textContent=t.css;"
+           "document.documentElement.setAttribute('data-sb-theme',t.mode);"
+           "try{window.dispatchEvent(new Event('sb-theme'))}catch(e){}return true})(" +
+           QString::fromUtf8(QJsonDocument(t).toJson(QJsonDocument::Compact)) + ")";
+}
+
+QString PreviewSandbox::themed(const QString &html, QObject *theme) {
+    const auto *t = qobject_cast<Theme *>(theme);
+    return t ? themed(html, themeTokens(t)) : html;
+}
+
+QString PreviewSandbox::themeScript(QObject *theme) {
+    const auto *t = qobject_cast<Theme *>(theme);
+    return t ? themeScript(themeTokens(t)) : QString();
 }
 
 QQuickWebEngineProfile *PreviewSandbox::profile() {
