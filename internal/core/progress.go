@@ -452,7 +452,9 @@ func stepNote(t *store.Thread, counted int) string {
 
 // researchGate refuses, once a turn, a report or artifact written after web searches without
 // a page opened: small models answer from the snippets (prices, figures, dates) and present
-// them as facts. Saying so in the text lets it through at once.
+// them as facts. Saying so in the text lets it through at once: any "unverified" in it, on
+// purpose (a model that writes the word at all has said it; tying it to each figure would
+// refuse honest reports for their wording). The gate refuses once a turn either way.
 func researchGate(rt *threadRT, content string) error {
 	if rt == nil || strings.TrimSpace(content) == "" {
 		return nil
