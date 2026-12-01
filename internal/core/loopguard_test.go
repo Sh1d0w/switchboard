@@ -129,7 +129,7 @@ func TestLoopGuardLeavesWorkAlone(t *testing.T) {
 		case 2:
 			a.e.loopWatch(rt, h, "tool_call", loopCall("switchboard_wait_for_messages", "no messages"))
 		case 3:
-			a.e.loopWatch(rt, h, "tool_call", loopCall(fmt.Sprintf("edit file%d.go", i), "ok"))
+			a.e.loopWatch(rt, h, "tool_call", editCall(fmt.Sprintf("file%d.go", i), i))
 		}
 	}
 	if n := rt.takeNudge(); n != "" || cancels(rt) != 0 {
@@ -193,7 +193,7 @@ func TestLoopGuardStepLimit(t *testing.T) {
 	rt := &threadRT{id: h.ID, ch: make(chan struct{})}
 	a.e.loopWatch(rt, h, "run_started", nil)
 	for i := 0; i < maxStepsPerTurn-1; i++ {
-		a.e.loopWatch(rt, h, "tool_call", loopCall(fmt.Sprintf("cat f%d", i), "x"))
+		a.e.loopWatch(rt, h, "tool_call", loopCall(fmt.Sprintf("cat f%d", i), fmt.Sprintf("x%d", i)))
 	}
 	if cancels(rt) != 0 {
 		t.Fatal("stopped before the limit")
@@ -287,7 +287,7 @@ func TestLoopGuardTakenWarning(t *testing.T) {
 		t.Fatal("stopped while it waited, as it was told to")
 	}
 	for i := 0; i < loopWindow; i++ { // other work: it moved on
-		a.e.loopWatch(rt, h, "tool_call", loopCall(fmt.Sprintf("edit f%d.go", i), "ok"))
+		a.e.loopWatch(rt, h, "tool_call", editCall(fmt.Sprintf("f%d.go", i), i))
 	}
 	loopFor(loopWindow)
 	if cancels(rt) != 1 || rt.takeNudge() != "" {
@@ -420,7 +420,7 @@ func TestLoopGuardDroppedWarningDoesntCount(t *testing.T) {
 		a.e.loopWatch(rt, h, "tool_call", []json.RawMessage{loopA, loopB}[i%2])
 	}
 	for i := 0; i < loopWindow; i++ { // it moves on before any warning reaches it
-		a.e.loopWatch(rt, h, "tool_call", loopCall(fmt.Sprintf("edit f%d.go", i), "ok"))
+		a.e.loopWatch(rt, h, "tool_call", editCall(fmt.Sprintf("f%d.go", i), i))
 	}
 	rt.mu.Lock()
 	rt.loop.consulting = false

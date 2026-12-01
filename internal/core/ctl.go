@@ -274,6 +274,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 				e.loopWatch(rt, t, ev.Type, ev.Payload)         // (a turn going round in circles, loopguard.go)
 			}
+			if ev.Type == "reasoning" || ev.Type == "assistant_text" {
+				e.loopWatch(rt, t, ev.Type, ev.Payload) // (the progress watchdog's quiet count, progress.go)
+			}
 			if ev.Type == "run_started" || ev.Type == "assistant_text" {
 				rt.mu.Lock()
 				rt.spoke = ev.Type == "assistant_text"
