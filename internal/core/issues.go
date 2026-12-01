@@ -716,13 +716,16 @@ func githubIssuesHint(c *store.Connection) string {
 var prRepoTools = map[string]bool{"push_branch": true, "open_pull_request": true, "update_pull_request": true, "upload_image": true,
 	"set_pull_request_state": true, "read_pull_request": true, "list_pull_requests": true, "comment_pull_request": true, "merge_pull_request": true}
 
-// defaultRepo is the repository a pull request tool works on when none is named: the chat's
-// only one, else the only one its branch has commits in (hint, from the runner). Otherwise
-// the error lists the candidates. "" leaves it to the tool (no repositories at all).
-func (e *Engine) defaultRepo(t *store.Thread, hint any, hinted bool) (string, error) {
+// prBranchTools work on the chat's own branch: without repo, the one its branch has commits in
+// (defaultRepo). The others name a request by its number (or list them), which says nothing
+// of the repository: in a chat on several, they need repo (prNumberRepo).
+var prBranchTools = map[string]bool{"push_branch": true, "open_pull_request": true, "update_pull_request": true, "upload_image": true}
+
+// chatRepos are the repositories a chat works on (nil: the project can't be read).
+func (e *Engine) chatRepos(t *store.Thread) []string {
 	p, err := e.st.Project(t.ProjectID)
 	if err != nil {
-		return "", nil
+		return nil
 	}
 	var cands []string
 	for _, r := range ProjectRepos(p) {
@@ -730,6 +733,24 @@ func (e *Engine) defaultRepo(t *store.Thread, hint any, hinted bool) (string, er
 			cands = append(cands, r.Name)
 		}
 	}
+	return cands
+}
+
+// prNumberRepo is the repository of a request named by its number when none is named: the
+// chat's only one; in a chat on several, an error listing them.
+func (e *Engine) prNumberRepo(t *store.Thread) (string, error) {
+	cands := e.chatRepos(t)
+	if len(cands) <= 1 {
+		return strings.Join(cands, ""), nil
+	}
+	return "", fmt.Errorf("say which repository with repo: a request's number doesn't tell which, and this chat works on %s", strings.Join(cands, ", "))
+}
+
+// defaultRepo is the repository a pull request tool works on when none is named: the chat's
+// only one, else the only one its branch has commits in (hint, from the runner). Otherwise
+// the error lists the candidates. "" leaves it to the tool (no repositories at all).
+func (e *Engine) defaultRepo(t *store.Thread, hint any, hinted bool) (string, error) {
+	cands := e.chatRepos(t)
 	if len(cands) <= 1 {
 		return strings.Join(cands, ""), nil
 	}
