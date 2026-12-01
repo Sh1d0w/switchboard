@@ -211,12 +211,13 @@ It also watches for a turn that gets nowhere without repeating any call exactly.
 - **calls without progress**: calls since the agent last changed a file (an edit, or a command
   that writes outside `/tmp` and wasn't run before) or read a file or page it hadn't read yet;
 - **silence**: calls since the agent last wrote a word of reasoning or text;
-- **edits put back**: an edit undone (old and new text swapped, a `sed` substitution and its
-  inverse, a file written back to what it was), or the same edit made again.
+- **back and forth**: a change made again after it was undone (an edit after its old and new
+  text were swapped, a `sed` substitution after its inverse, a file written back to what it
+  was), with nothing else changed in between. Undoing something once is ordinary work.
 
 The agent is warned when 40 calls have changed nothing and half of the last 40 results repeat,
-or 80 calls have changed nothing, the last 40 without a word, and a fifth repeat, or it has put
-its edits back twice. The warning says what Switchboard saw, and asks the agent to write down
+or 80 calls have changed nothing, the last 40 without a word, and a fifth repeat, or it goes back
+and forth twice with nothing else changed for 20 calls. The warning says what Switchboard saw, and asks the agent to write down
 its hypothesis and the one check that would settle it, or to say what blocks it (to its
 coordinator, or to you) instead of searching more. It never consults the advisor. A warning from
 either watch counts for both: if the agent loops, or the same evidence builds up again over the

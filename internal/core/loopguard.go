@@ -178,7 +178,6 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 		why = fmt.Sprintf("it went round in a loop after it was warned earlier in this turn that it was getting nowhere (%d calls this turn), repeating:\n%s", counted, summary)
 	case !l.warned:
 		warn, l.consulting = true, true // (until the warning is delivered: no second one, no stop)
-		l.prog.afresh()                 // (the watchdog waits a whole window after it too)
 	default: // the window was emptied when it was warned: it has looped for a whole window since
 		why = fmt.Sprintf("it kept repeating the same few tool calls (%d calls this turn), even after it was told:\n%s", counted, summary)
 	}
@@ -241,6 +240,7 @@ func (e *Engine) warnLoop(rt *threadRT, t *store.Thread, turn, counted int, summ
 		}
 		l.warned, l.looped, l.nudge = true, true, joinNotes(l.nudge, text) // (only a warning it got counts against a later loop)
 		l.recent, l.titles = nil, nil
+		l.prog.afresh() // (the watchdog waits a whole window from the warning too)
 	}
 	if _, _, ok := e.advisorFor(t); !ok {
 		deliver(plain)

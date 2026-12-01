@@ -13,21 +13,26 @@ package core
 //   - idle: calls since the agent last changed a file (an edit, or a command that writes
 //     outside /tmp and wasn't run before) or read a file or page it hadn't read this turn;
 //   - quiet: calls since its last reasoning or text;
-//   - reverts: edits that put a file back as it was (an edit's old and new text swapped, the
-//     same edit made again, a file written back to earlier contents, a sed substitution and
-//     its inverse).
+//   - reverts: changes made again after they were undone (an edit made once more after its
+//     old and new text were swapped, a sed substitution after its inverse, a file written
+//     back to contents it had before), counted since the last real change. A single undo is
+//     free: trying something and taking it back is ordinary work; so is a debug line put in
+//     and taken out again between other edits.
 // When they add up (stalled) it tells the agent once, with what it saw: write down your
 // hypothesis and the one check that settles it, or say what blocks you. It never asks the
 // advisor (the loop guard does, for loops, when the project has one). After a warning from
-// either guard the evidence starts afresh; if it adds up again, the turn is stopped the way
-// the loop guard stops it.
+// either guard (when it's handed over) the evidence starts afresh; if it adds up again, the
+// turn is stopped the way the loop guard stops it.
 //
-// The numbers come from ~130 real chats (40 of them on a small model, the rest frontier):
-// no frontier turn that was getting somewhere came within half of either trigger, and the
-// nearest healthy turn (a coordinator reading code for 80 calls without a word) reached 0.88
-// of the quiet one. The stuck turns crossed them at 114 calls (the fixer above), 160, 180 and
-// 214. Reading files with shell commands (cat, sed -n) doesn't count as a new read: the small
-// model reads that way while it's stuck too, and the repeats tell the difference.
+// The numbers come from replaying 130 real chats (56 on a small model, 68 frontier, 5 that
+// changed model; TestProgressBacktest): no frontier turn that was getting somewhere came
+// within 0.40 of a trigger, and the nearest healthy turn (a coordinator reading code for 80
+// calls without a word) reached 0.88 of the quiet one. The five stuck turns were warned at
+// 114 calls (the fixer above), 162, 171, 180 and 227, and stopped 40 to 200 calls later.
+// Reading files with shell commands (cat, sed -n) doesn't count as a new read: the small
+// model reads that way while it's stuck too, and the repeats tell the difference. The
+// reverts can't be replayed from those logs (they keep no edit text); from what they show,
+// the fixer's sed edits went back and forth at calls 168, 173, 197 and 204.
 
 import (
 	"crypto/sha256"
@@ -46,7 +51,8 @@ const (
 	progressQuietIdle    = 80  // or nothing changed for this many calls,
 	progressQuiet        = 40  // ... the last this many without a word of reasoning,
 	progressQuietRepeats = 0.2 // ... and this share of results repeating;
-	progressReverts      = 2   // or the agent put its own edits back this many times
+	progressReverts      = 2   // or this many changes were made again after they were undone,
+	progressRevertIdle   = 20  // ... with nothing else changed for this many calls (a debug line put in and out isn't)
 	stepNoteAt           = 150 // a turn this long is told so, once (the longest healthy turns seen took 153 and 161 calls)
 	researchSearches     = 2   // web searches after which a report with no page opened is refused, once
 )
@@ -56,16 +62,17 @@ type toolStep struct{ Title, Kind, Status, Input, Output string }
 
 // progress is a turn's watchdog bookkeeping (in loopState).
 type progress struct {
-	outs    map[[32]byte]bool     // this turn's results
-	window  []bool                // the latest counted calls: did each one's result repeat an earlier one
-	opened  map[string]bool       // files read and pages fetched this turn
-	ran     map[[32]byte]bool     // commands that write, run this turn
-	edits   map[[32]byte]bool     // edits made this turn (file, old text, new text)
-	written map[string][][32]byte // per file, the contents written to it this turn
-	subs    map[string]bool       // sed substitutions made this turn ("old\x00new")
-	idle    int                   // counted calls since the last change or new read
-	quiet   int                   // counted calls since the last reasoning or text
-	reverts int                   // edits put back since the last warning
+	outs     map[[32]byte]bool     // this turn's results
+	window   []bool                // the latest counted calls: did each one's result repeat an earlier one
+	opened   map[string]bool       // files read and pages fetched this turn
+	ran      map[[32]byte]bool     // commands that write, run this turn
+	edits    map[[32]byte]bool     // edits made this turn (file, old text, new text)
+	written  map[string][][32]byte // per file, the contents written to it this turn
+	subs     map[string]bool       // sed substitutions made this turn ("old\x00new")
+	idle     int                   // counted calls since the last change or new read
+	quiet    int                   // counted calls since the last reasoning or text
+	reverts  int                   // changes made again after they were undone, since the last real change
+	reverted bool                  // the latest call was one of them
 
 	searches, fetches int  // web searches and pages opened this turn (researchGate)
 	gated             bool // a report was refused once for that
@@ -225,8 +232,9 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	switch {
 	case s.Status != "completed":
 	case edit:
-		revert = p.edited(in)
-		moved = !revert
+		var undo bool
+		revert, undo = p.edited(in)
+		moved = !revert && !undo
 	case strings.HasSuffix(s.Title, "send_message") || strings.HasSuffix(s.Title, "ask_user"):
 		moved = true // telling someone where it stands is what a stalled agent should do
 	case in.URL != "" || (s.Kind == "fetch" && in.Command == ""):
@@ -239,25 +247,27 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 			cmd = in.raw
 		}
 		if cmd != "" && writes(cmd) {
+			undo := false
 			if strings.Contains(cmd, "sed") {
 				for _, sub := range sedSubs(cmd) {
 					old, nw, _ := strings.Cut(sub, "\x00")
-					if p.subs[nw+"\x00"+old] {
-						revert = true
-					}
+					inverse := p.subs[nw+"\x00"+old]
+					revert = revert || (inverse && p.subs[sub]) // made, undone, and made again
+					undo = undo || inverse
 					p.subs[sub] = true
 				}
 			}
-			if h := hashOf(cmd); !p.ran[h] && !revert {
+			if h := hashOf(cmd); !p.ran[h] && !undo {
 				p.ran[h], moved = true, true
 			}
 		}
 	}
+	p.reverted = revert
 	if revert {
 		p.reverts++
 	}
 	if moved {
-		p.idle = 0
+		p.idle, p.reverts = 0, 0 // (back and forth counts only with nothing else changed in between)
 	} else {
 		p.idle++
 	}
@@ -272,15 +282,16 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	return p.stalled()
 }
 
-// edited records an edit; true when it put a file back as it was earlier in the turn.
-func (p *progress) edited(in toolInput) bool {
+// edited records an edit. again: a change made earlier in the turn made once more (it was
+// undone meanwhile, or it wouldn't apply), or a file written back to contents it had before;
+// undo: an earlier change undone (the old and new text swapped), which alone is no harm.
+func (p *progress) edited(in toolInput) (again, undo bool) {
 	if !in.ok { // (clipped: only the same edit made again can be told)
 		h := hashOf("raw", in.raw)
-		again := p.edits[h]
+		again = p.edits[h]
 		p.edits[h] = true
-		return again
+		return again, false
 	}
-	revert := false
 	pairs := in.Edits
 	if in.OldString != "" || in.NewString != "" {
 		pairs = append(pairs, editPair{in.OldString, in.NewString})
@@ -289,28 +300,26 @@ func (p *progress) edited(in toolInput) bool {
 		if e.OldString == e.NewString {
 			continue
 		}
-		// swapped: undone; the same again: it had been undone meanwhile, or it wouldn't apply
 		fwd := hashOf(in.FilePath, e.OldString, e.NewString)
-		if p.edits[hashOf(in.FilePath, e.NewString, e.OldString)] || p.edits[fwd] {
-			revert = true
-		}
+		again = again || p.edits[fwd]
+		undo = undo || p.edits[hashOf(in.FilePath, e.NewString, e.OldString)]
 		p.edits[fwd] = true
 	}
 	if in.Content != nil {
 		h, before := hashOf(*in.Content), p.written[in.FilePath]
 		for i, w := range before {
-			if w == h && i < len(before)-1 { // (written back to earlier contents, not the same write twice)
-				revert = true
+			if w == h && i < len(before)-1 { // (back to earlier contents, not the same write twice)
+				again = true
 			}
 		}
 		p.written[in.FilePath] = append(before, h)
 	}
 	if in.PatchText != "" {
 		h := hashOf("patch", in.PatchText)
-		revert = revert || p.edits[h]
+		again = again || p.edits[h]
 		p.edits[h] = true
 	}
-	return revert
+	return again, undo && !again
 }
 
 // open records a file read or a page opened; true when it's new this turn.
@@ -337,7 +346,7 @@ func (p *progress) stalled() (stall, bool) {
 		s.why = "repeats"
 	case full && p.idle >= progressQuietIdle && p.quiet >= progressQuiet && share >= progressQuietRepeats:
 		s.why = "quiet"
-	case p.reverts >= progressReverts:
+	case p.reverted && p.reverts >= progressReverts && p.idle >= progressRevertIdle: // (judged on the call that goes back)
 		s.why = "reverts"
 	default:
 		return s, false
@@ -352,27 +361,24 @@ func (p *progress) afresh() {
 
 // what says what the watchdog saw, to the agent (you) or about it.
 func (s stall) what(you bool) string {
-	made, put := "it made", "it put its own"
+	made, went := "it made", "it went back and forth on its edits"
 	if you {
-		made, put = "you've made", "you've put your own"
+		made, went = "you've made", "you've gone back and forth on your edits"
 	}
 	var parts []string
-	if s.idle > 0 {
+	if s.why != "reverts" {
 		parts = append(parts, fmt.Sprintf("%s %d tool calls without changing a file or reading a new one", made, s.idle))
 	}
-	if s.why == "repeats" || s.repeats*5 >= progressWindow {
+	if s.why == "repeats" || (s.why == "quiet" && s.repeats > 0) {
 		parts = append(parts, fmt.Sprintf("%d of the last %d results were the same as earlier ones", s.repeats, progressWindow))
 	}
 	if s.why == "quiet" {
 		parts = append(parts, fmt.Sprintf("the last %d came without a word of reasoning in between", s.quiet))
 	}
-	if s.reverts > 0 {
-		parts = append(parts, fmt.Sprintf("%s edits back %d times", put, s.reverts))
+	if s.why == "reverts" {
+		parts = append(parts, fmt.Sprintf("%s: %d changes made again after they were undone", went, s.reverts))
 	}
-	switch len(parts) {
-	case 0:
-		return made + " no progress"
-	case 1:
+	if len(parts) == 1 {
 		return parts[0]
 	}
 	return strings.Join(parts[:len(parts)-1], ", ") + ", and " + parts[len(parts)-1]
@@ -415,7 +421,7 @@ func researchGate(rt *threadRT, content string) error {
 		return nil
 	}
 	p.gated = true
-	if low := strings.ToLower(content); strings.Contains(low, "unverified") || strings.Contains(low, "snippet") {
+	if low := strings.ToLower(content); strings.Contains(low, "unverified") {
 		return nil
 	}
 	return fmt.Errorf("You searched %d times and opened no page. Open the sources for the facts you report (webfetch), "+
