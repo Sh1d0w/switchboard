@@ -38,6 +38,11 @@ func TestClassifyShell(t *testing.T) {
 		{"git -C /work/app merge origin/sb/t1", "", want{writes: true}},
 		{"git -C /work/.scratch/pr merge x", "", want{}},
 		{"git checkout -b fix", "", want{}},
+		{"git checkout sb/t1", "", want{}},
+		{"git -C /work/app switch main", "", want{}},
+		{"git pull --ff-only", "", want{}},
+		{"git checkout -- internal/x.go", "", want{writes: true}},
+		{"git checkout main internal/x.go", "", want{writes: true}},
 		{"git reset --soft HEAD~1", "", want{}},
 		{`go test ./... && echo ">>> done"`, "", want{runs: true, after: true, and: true}},
 		{`grep -n ">= 3" x.go`, "", want{}},
@@ -161,8 +166,15 @@ func TestRunLedgerFingerprints(t *testing.T) {
 	step("git fetch origin && git checkout pr-36", "t1", 0, "app/x.go", "app/y.go")
 	step("git diff main...HEAD", "t1", 0)
 	step("rg -n Evict internal/", "t1", 0)
-	if got := led.runLine(func(s string) string { return s }); got != "Nothing was run after the last file change (step 1 of 3, by `git fetch origin && git checkout pr-36`)." {
-		t.Errorf("a reviewer's checkout: %q", got)
+	// (moving to someone else's commits isn't the agent's change: a reviewer that only reads
+	// gets no run line and no refusal)
+	if led.ChangeStep != 0 {
+		t.Errorf("a reviewer's checkout counted as its change (step %d): %q", led.ChangeStep, led.runLine(func(s string) string { return s }))
+	}
+	led = runLedger{tree: "t0"}
+	step("git checkout -- app/x.go", "t1", 0, "app/x.go")
+	if led.ChangeStep != 1 {
+		t.Errorf("restoring a file is a change: step %d", led.ChangeStep)
 	}
 	led = runLedger{tree: "t0"}
 	step("python3 /tmp/patch.py", "t1", 0, "app/x.go")
