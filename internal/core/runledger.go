@@ -48,6 +48,19 @@ func changesNoFiles(s toolStep) bool {
 	return noFiles[s.Kind] || strings.HasPrefix(s.Title, "switchboard_")
 }
 
+// nextTree is the work tree's known fingerprint after a call: its own; unknown after a call
+// that may have changed files and came without one (tree_skipped), so the next fingerprint
+// isn't compared with one from before it (which would blame the next call for its change).
+func nextTree(known string, s toolStep) string {
+	switch {
+	case s.Tree != "":
+		return s.Tree
+	case changesNoFiles(s):
+		return known
+	}
+	return ""
+}
+
 // workChange is whether a call changed the work: the one definition, for the ledger and the
 // watchdog.
 type workChange struct {
@@ -171,9 +184,7 @@ func (e *Engine) ledgerOf(t *store.Thread) runLedger {
 // add takes one tool call (event id) into the ledger (step led.Steps).
 func (led *runLedger) add(s toolStep, id int64) {
 	c := changeOf(led.tree, s)
-	if s.Tree != "" {
-		led.tree = s.Tree
-	}
+	led.tree = nextTree(led.tree, s)
 	if c.changed {
 		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd = led.Steps, id, nil, ""
 		if c.sh != nil {

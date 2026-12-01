@@ -114,7 +114,7 @@ func TestProgressBacktest(t *testing.T) {
 				// how close each trigger came (1 = it fires)
 				if len(p.window) >= progressWindow {
 					share := float64(st.repeats) / progressWindow
-					r := min(float64(st.idle)/progressRepeatIdle, share/progressRepeats)
+					r := min(float64(st.idle)/progressRepeatIdle, share/progressRepeats, float64(st.quiet)/progressRepeatQuiet)
 					q := min(float64(st.idle)/progressQuietIdle, float64(st.quiet)/progressQuiet, share/progressQuietRepeats)
 					if r > mg.repeats {
 						mg.repeats, mg.repAt = r, n

@@ -557,8 +557,10 @@ func TestProgressLeavesTestingAndReadingAlone(t *testing.T) {
 	for i := 1; i <= 2*progressQuietIdle; i++ {
 		out := fmt.Sprintf("internal/core/f%d.go:%d: func sym%d()", i, i, i)
 		switch {
-		case i%3 == 0:
+		case i%6 == 0:
 			out = "" // (nothing found)
+		case i%6 == 3:
+			out = "(no output)\n[exit 1]" // (nothing found, with the exit line the agent's plugin adds)
 		case i%10 == 1:
 			out = "internal/core/engine.go:40: type Engine struct" // (the same lines found again)
 		}
@@ -591,7 +593,7 @@ func TestProgressFingerprints(t *testing.T) {
 	if st := obs("echo x >> README.md", "t2", "app/README.md"); st.idle != 2 {
 		t.Fatalf("a docs change counted: idle %d", st.idle)
 	}
-	if st := obs("git checkout -- x.go", "t0", "app/x.go"); st.idle != 3 || st.reverts != 0 { // (back: an undo)
+	if st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go"); st.idle != 3 || st.reverts != 0 { // (back: an undo)
 		t.Fatalf("an undo: idle %d, reverts %d", st.idle, st.reverts)
 	}
 	if st := obs("python3 /tmp/patch.py", "t1", "app/x.go"); st.reverts != 1 {
@@ -600,12 +602,39 @@ func TestProgressFingerprints(t *testing.T) {
 	for i := 0; i < progressRevertIdle; i++ {
 		obs(fmt.Sprintf("go test -run X%d ./...", i), "t1")
 	}
-	st := obs("git checkout -- x.go", "t0", "app/x.go")
+	st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go")
 	if _, stalled := p.stalled(); !stalled || st.why != "reverts" || st.reverts != 2 {
 		t.Fatalf("back and forth: %+v", st)
 	}
 	if st := obs("python3 /tmp/patch2.py", "t9", "app/y.go"); st.idle != 0 || st.reverts != 0 {
 		t.Fatalf("new contents: %+v", st)
+	}
+	// comparing with and without a change through git (stash, test, pop; again later) is no
+	// back and forth, however often
+	p = progress{}
+	p.started("t0")
+	obs("python3 /tmp/patch.py", "t1", "app/x.go")
+	for round := 0; round < 3; round++ {
+		obs("git stash", "t0", "app/x.go")
+		obs("go test ./...", "t0")
+		if st := obs("git stash pop", "t1", "app/x.go"); st.reverts != 0 {
+			t.Fatalf("round %d: stash and pop counted as back and forth: %+v", round, st)
+		}
+		for i := 0; i < progressRevertIdle; i++ {
+			obs(fmt.Sprintf("rg -n sym%d%d", round, i), "t1")
+		}
+	}
+	if st, _ := p.stalled(); st.reverts != 0 || st.why == "reverts" { // (the same outputs repeat here: that's the other trigger's)
+		t.Fatalf("stash and pop counted as back and forth: %+v", st)
+	}
+	// a call that may have changed files without a fingerprint (the runner skipped it): the
+	// next fingerprint isn't blamed for its change
+	p = progress{}
+	p.started("t0")
+	obs("python3 /tmp/patch.py", "t1", "app/x.go")
+	p.observe(toolStep{Title: "python3 /tmp/patch2.py", Kind: "execute", Status: "completed", Input: `{"command":"…"}`, Output: "x"})
+	if st := obs("go test ./...", "t2"); st.idle != 2 { // (neither is a change: idle goes on)
+		t.Fatalf("a test run after a skipped fingerprint taken for a change: idle %d", st.idle)
 	}
 	// a read of a file whose contents changed since it was last read is a new read
 	var q progress

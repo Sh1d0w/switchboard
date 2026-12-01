@@ -29,14 +29,14 @@ var issueToolDefs = []ToolDef{
 	{"set_issue_labels", "Add or remove labels on an issue on one of your repositories.",
 		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Issue number"}, "add": str("Optional: comma separated labels to add"), "remove": str("Optional: comma separated labels to remove")}, "number")},
 	{"read_pull_request", "Read a pull request (GitHub) or merge request (GitLab) on one of your repositories: title, state, head/base branches, URL.",
-		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}}, "number")},
+		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}}, "number")},
 	{"list_pull_requests", "List pull requests (GitHub) or merge requests (GitLab) on one of your repositories.",
-		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
+		obj(map[string]any{"repo": str(prNumberRepoDoc), "state": map[string]any{"type": "string", "enum": []string{"open", "closed", "merged", "all"}, "description": "Default open"}, "limit": map[string]any{"type": "integer", "description": "Max results (default 20, max 100)"}})},
 	{"comment_pull_request", "Comment on a pull request (GitHub) or merge request (GitLab) on one of your repositories.",
-		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "body": str("Comment text (markdown)")}, "number", "body")},
+		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "body": str("Comment text (markdown)")}, "number", "body")},
 	{"merge_pull_request", "Merge a pull request (GitHub) or merge request (GitLab) on one of your repositories. Irreversible: use only when asked. Optional sha: the expected head commit; the merge is refused if the branch moved. " +
 		"A draft cannot be merged: it is taken out of draft first when the user allowed the merge (their message, or their Yes to an ask_user question with pull_request action \"merge\"), and refused with that advice otherwise.",
-		obj(map[string]any{"repo": str("Repository name; optional if the project has one"), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "method": map[string]any{"type": "string", "enum": []string{"merge", "squash", "rebase"}, "description": "Merge method (default merge)"}, "sha": str("Optional: expected head SHA; the merge is refused if the branch moved")}, "number")},
+		obj(map[string]any{"repo": str(prNumberRepoDoc), "number": map[string]any{"type": "integer", "description": "Pull request / merge request number"}, "method": map[string]any{"type": "string", "enum": []string{"merge", "squash", "rebase"}, "description": "Merge method (default merge)"}, "sha": str("Optional: expected head SHA; the merge is refused if the branch moved")}, "number")},
 }
 
 func init() { allTools = append(allTools, issueToolDefs...) }
@@ -745,6 +745,9 @@ func (e *Engine) prNumberRepo(t *store.Thread) (string, error) {
 	}
 	return "", fmt.Errorf("say which repository with repo: a request's number doesn't tell which, and this chat works on %s", strings.Join(cands, ", "))
 }
+
+// prNumberRepoDoc is the repo parameter of the tools that name a request by its number.
+const prNumberRepoDoc = "Repository name; optional only when this chat works on a single repository (a number doesn't say which)"
 
 // defaultRepo is the repository a pull request tool works on when none is named: the chat's
 // only one, else the only one its branch has commits in (hint, from the runner). Otherwise

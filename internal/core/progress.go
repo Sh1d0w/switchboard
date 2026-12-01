@@ -22,7 +22,8 @@ package core
 //     fingerprint, an edit made once more after its old and new text were swapped, a sed
 //     substitution after its inverse, a file written back to contents it had before). A
 //     single undo is free: trying something and taking it back is ordinary work; so is a
-//     debug line put in and taken out again between other edits.
+//     debug line put in and taken out again between other edits, and any return git makes
+//     (stash and pop to compare, checking out another branch).
 // When they add up (stalled) it tells the agent once, with what it saw: write down your
 // hypothesis and the one check that settles it, or say what blocks you. It never asks the
 // advisor (the loop guard does, for loops, when the project has one). After a warning from
@@ -31,8 +32,8 @@ package core
 //
 // The numbers come from replaying 130 real chats (56 on a small model, 68 frontier, 5 that
 // changed model; TestProgressBacktest): no frontier turn that was getting somewhere came
-// within 0.40 of a trigger, and the nearest healthy turn (a coordinator reading code for 80
-// calls without a word) reached 0.88 of the quiet one. The repeats trigger also needs
+// within 0.50 of a trigger, and the nearest healthy turn (a small model testing an app for
+// 288 calls) reached 0.74 of the quiet one. The repeats trigger also needs
 // progressRepeatQuiet calls without reasoning: an agent that thinks between its calls
 // (testing a UI: tap, screenshot, look, think) isn't going round blind. A small model fixing
 // a scroll bug with a test it rebuilt again and again, a thought every call or two, was
@@ -226,9 +227,7 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 		p.trees[p.tree] = true
 	}
 	ch := changeOf(p.tree, s)
-	if s.Tree != "" {
-		p.tree = s.Tree
-	}
+	p.tree = nextTree(p.tree, s)
 	moved, revert, edit := false, false, in.isEdit(s.Kind)
 	cmd := in.Command
 	if !in.ok {
@@ -239,7 +238,7 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	}
 	switch {
 	case ch.measured && ch.changed: // the work tree has contents it hadn't had this turn, or had before
-		moved, revert = p.newTree(s.Tree)
+		moved, revert = p.newTree(s.Tree, gitSwitch.MatchString(cmd+"\n"+s.Title))
 	case ch.measured && (edit || ch.sh != nil): // (an edit or a command that changed nothing)
 	case s.Status != "completed":
 	case edit:
@@ -288,18 +287,30 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	return p.stalled()
 }
 
-// emptyOutput: a call that printed nothing (a tap, a quiet build).
-func emptyOutput(out string) bool { return out == "" || out == "(no output)" }
+// emptyOutput: a call that printed nothing (a tap, a quiet build, a search that found
+// nothing: its exit line, which the agent's plugin adds, aside).
+var exitTail = regexp.MustCompile(`\s*\[exit \d+\]$`)
+
+func emptyOutput(out string) bool {
+	out = strings.TrimSpace(exitTail.ReplaceAllString(out, ""))
+	return out == "" || out == "(no output)"
+}
+
+// gitSwitch: a command that puts the work tree back to contents git has (stash, checkout,
+// restore, reset, switch): comparing with and without a change, or another branch, isn't
+// going back and forth on an edit.
+var gitSwitch = regexp.MustCompile(`\bgit\s+(-C\s+\S+\s+)?(stash|checkout|restore|reset|switch)\b`)
 
 // newTree records the work tree's contents after a change. moved: contents it hadn't had this
 // turn; revert: back to earlier contents for the second time since the last new ones (made,
-// undone, made again). The first time back is an undo, which alone is no harm.
-func (p *progress) newTree(tree string) (moved, revert bool) {
+// undone, made again). The first time back is an undo, which alone is no harm; so is any
+// return git makes (byGit).
+func (p *progress) newTree(tree string, byGit bool) (moved, revert bool) {
 	if !p.trees[tree] {
 		p.trees[tree], p.undone = true, false
 		return true, false
 	}
-	if p.undone {
+	if p.undone && !byGit {
 		return false, true
 	}
 	p.undone = true
