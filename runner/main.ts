@@ -8,10 +8,11 @@ import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
-import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
+import { fetchUpstream, prepareWorkspace, publishBranches, repoDirs } from "./git.ts";
 import { checkConfigMounts } from "./mounts.ts";
 import { holdAfterTurn } from "./held.ts";
 import { shellResult } from "./toolcall.ts";
+import { mayTouchFiles, WorkTree } from "./tree.ts";
 
 // ---------- local forwarders ----------
 
@@ -31,7 +32,9 @@ forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network
 
 // ---------- event batching ----------
 
-type Ev = { type: string; payload: unknown; ephemeral?: boolean };
+// ready: the event waits for more of its payload (the work tree's fingerprint), and the
+// events after it wait for it, so they keep their order.
+type Ev = { type: string; payload: unknown; ephemeral?: boolean; ready?: Promise<void> };
 let outbox: Ev[] = [];
 let flushTimer: NodeJS.Timeout | null = null;
 let flushing: Promise<void> = Promise.resolve();
@@ -41,6 +44,24 @@ function emit(type: string, payload: unknown, ephemeral = false) {
   if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
 }
 
+// emitWith: an event whose payload gets more fields when they come (an error adds nothing).
+function emitWith(type: string, payload: Record<string, unknown>, more: Promise<Record<string, unknown>>) {
+  const ev: Ev = { type, payload };
+  ev.ready = more.then(
+    (m) => {
+      Object.assign(payload, m);
+      ev.ready = undefined;
+    },
+    () => {
+      ev.ready = undefined;
+    },
+  );
+  outbox.push(ev);
+  if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
+}
+
+const workTree = new WorkTree(repoDirs);
+
 function flush(): Promise<void> {
   if (flushTimer) {
     clearTimeout(flushTimer);
@@ -48,8 +69,13 @@ function flush(): Promise<void> {
   }
   flushing = flushing.then(async () => {
     while (outbox.length) {
-      const batch = outbox;
-      outbox = [];
+      if (outbox[0].ready) {
+        await outbox[0].ready;
+        continue;
+      }
+      const wait = outbox.findIndex((e) => e.ready);
+      const batch = wait < 0 ? outbox : outbox.slice(0, wait);
+      outbox = wait < 0 ? [] : outbox.slice(wait);
       try {
         await ctl("POST", "/events", batch);
       } catch {
@@ -230,7 +256,9 @@ function onUpdate(u: any) {
         ...(done && t.kind === "execute" ? shellResult(t.rawOutput) : {}), // exit, timed_out
       };
       if (done) {
-        emit("tool_call", payload);
+        // (after a call that may have changed files: the work tree's fingerprint, tree.ts)
+        if (mayTouchFiles(payload.kind, payload.title)) emitWith("tool_call", payload, workTree.fingerprint());
+        else emit("tool_call", payload);
         tools.delete(u.toolCallId);
       } else emit("tool_progress", payload, true);
       return;
@@ -345,7 +373,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
     text = preface + "\n\n" + text;
     preface = "";
   }
-  emit("run_started", { mail_ids: mailIds });
+  emitWith("run_started", { mail_ids: mailIds }, workTree.fingerprint()); // (where the turn's file changes start from)
   await flush();
   await fetchUpstream();
   // The user's attachments land in /work first; images also go to a model that can see.
