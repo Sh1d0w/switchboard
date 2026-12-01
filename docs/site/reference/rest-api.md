@@ -182,7 +182,7 @@ A **project** has these fields:
 
 `POST /api/v1/projects` takes any of the settable fields above and answers `201` with the project. `network` defaults to `open`. Without `default_model`, the first model that can use tools is picked. Once there is a default model, the project's main chat is created too.
 
-`PATCH /api/v1/projects/{id}` takes the same fields; only the ones you send change. It answers the updated project. Changing `bootstrap` rebuilds the image in the background (running chats keep their container). Changing `permission` makes running chats switch after their current turn.
+`PATCH /api/v1/projects/{id}` takes the same fields; only the ones you send change. It answers the updated project. Changing `bootstrap` rebuilds the image in the background (running chats keep their container; an idle one is restarted on the new image when it's next given work). Changing `permission` makes running chats switch after their current turn.
 
 Both refuse repository URLs that carry credentials (connect GitHub or GitLab instead), invalid or duplicate repository names, unknown models, and repository URLs the [repository policy](#repository-policy) doesn't allow. `PATCH` checks only repositories that are new or whose URL changed, so a project with a flagged repository can still change its other settings.
 
@@ -902,15 +902,18 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 - A token works only under `/machine/v1/`, never on `/api/v1/`.
 - A token not starting with `sbm_`, or one that matches no machine (for example, a removed one), gets `401`.
 - Routes under `/machine/v1/t/<chat id>/` answer only for chats currently placed on that machine, and `/machine/v1/p/<project id>/` only for projects with a chat there; anything else gets `403`.
-- Errors here are plain text, not JSON.
-- On `hello`, a machine running a different build gets `409`; it then downloads this server's binary and restarts.
+- Errors here are plain text, not JSON, except under `/machine/v1/registry/`, which answers registry errors as JSON (`{"errors": [{"code", "message"}]}`), as Docker expects.
+- On `hello`, a machine running a different build gets `409`; it then downloads this server's binary and restarts. The machine protocol is version 2 (images come from the control plane's registry); it's part of the build, so a machine and its control plane always match.
+- `/machine/v1/registry/` serves the base image (`sb/base`) to every machine, and a project's image (`sb/p-<project id>`) only to a machine where a chat of that project lives; another project's image gets `403` (`no chat of this project runs on this machine`). It's read-only: nothing can be pushed through it. The control plane pushes through its own loopback listener, which isn't under `/machine/v1/`.
 
 | Method | Path | What it does |
 | --- | --- | --- |
 | `GET` | `/machine/v1/binary` | Download the control plane's own binary |
 | `POST` | `/machine/v1/hello` | Register on connect: report host facts and build |
-| `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`, and `old_runner`: those whose container runs an older runner), receive commands |
+| `POST` | `/machine/v1/poll` | Long poll: report running chats (`running`; `old_runner`: those whose container runs an older runner; `images`: chat id → its container's image label, `switchboard.image`), receive commands |
 | `POST` | `/machine/v1/results/{id}` | Return a command's result |
+| `GET` | `/machine/v1/base` | The base image to pull (`repo`, `digest`, `id`, `tag`) for the machine's git work and clean-ups; `204` for a machine that builds its own (another kind of CPU than the server); `202` while the control plane builds or pushes it: ask again |
+| `GET`, `HEAD` | `/machine/v1/registry/v2/…` | The image registry, read-only (the machine's loopback proxy forwards its Docker's pulls here) |
 | `POST` | `/machine/v1/t/{tid}/call` | Forward a chat runner's control call |
 | `GET` | `/machine/v1/t/{tid}/attachments/{sha}` | Stream a file the user sent the chat |
 | any | `/machine/v1/t/{tid}/gw/` | The chat's model gateway, streamed through |
@@ -919,8 +922,8 @@ Each machine gets one token when you add it (`POST /api/v1/machines`): `sbm_` pl
 | `GET` | `/machine/v1/p/{pid}/repos/{repo}/bundle` | Fetch project branches the machine lacks |
 | `GET` | `/machine/v1/p/{pid}/repos/{repo}/upstream` | Fetch the upstream copy's branches |
 | `GET` | `/machine/v1/p/{pid}/memory` | Read the project's memory files |
-| `POST` | `/machine/v1/p/{pid}/log` | Send image build log lines |
+| `POST` | `/machine/v1/p/{pid}/log` | Send image build log lines (a machine that builds its own images) |
 
 `GET /machine/install.sh` (listed under [Machines](#machines)) needs no token: the script asks for one.
 
-<!-- source: internal/api/machines.go:110-129, internal/core/machineapi.go:21-225, internal/store/machines.go:55-80 -->
+<!-- source: internal/api/machines.go:110-129, internal/core/machineapi.go:21-225 (poll, /machine/v1/registry/, /machine/v1/base), internal/core/registry.go (Handler, regFail), internal/core/imageshare.go (SharedBase), internal/core/assets.go (ProtocolVersion), internal/store/machines.go:55-80 -->

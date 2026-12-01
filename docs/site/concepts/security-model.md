@@ -216,9 +216,10 @@ talk to them.
 - **Secrets** are write-only in the app and masked in every transcript. Their scope decides
   who sees them: **Chat** (the agent), **Start** (only the start hook; deleted before the
   agent runs), **Build** (only the bootstrap build, as BuildKit secrets, never in image
-  layers).
+  layers). Images are built on the control plane, so build secrets stay there, except for a
+  machine with another kind of CPU than the server, which builds its own images.
 
-<!-- source: internal/store/vault.go; cmd/switchboardd/main.go:91-98; internal/core/env.go:36-45; internal/core/images.go:126-140; runner/main.ts:231-266 -->
+<!-- source: internal/store/vault.go; cmd/switchboardd/main.go:91-98; internal/core/env.go:36-45; internal/core/images.go:126-140; internal/core/imageshare.go (shareChatImage); runner/main.ts:231-266 -->
 
 **Containers on Docker's bridge can reach the mesh.** SearXNG and image builds run on the
 server's Docker bridge; Docker masquerades them, so they can connect to other devices on the
@@ -244,12 +245,36 @@ machine. Only its hash is stored. Machines need HTTPS (or loopback/tailnet) to t
 plane, or plain http to a mesh listener's IP address when the server's install command says
 so (`SB_PLAIN_OK=1`, never to a name), and everything exchanged is validated on both sides.
 
-<!-- source: internal/core/machineapi.go; internal/store/machines.go -->
+### The image registry
+
+Images are built on the control plane only. Machines pull them from its image registry,
+which `switchboardd` serves itself (data in `<data>/registry`), so no machine can change the
+image another machine runs, and build secrets never leave the control plane.
+
+- **Reading:** machines read it at `/machine/v1/registry/v2/…` with their machine token: the
+  base image, and a project's image only while a chat of that project lives on that
+  machine; another project's image gets `403`. Nothing can be written there.
+- **Pushing:** only the control plane pushes, through a second listener on `127.0.0.1` (a
+  random port) that needs a password created at each start. Only the control plane's own
+  `docker` commands use it, through a private Docker config in its runtime directory.
+- **On each machine** the machine agent runs a read-only proxy on `127.0.0.1` (its port is
+  kept in `<machine data>/registry-port`), also password-protected, which forwards Docker's
+  pulls to the control plane over the machine's existing secure route. Docker accepts plain
+  http only from loopback, so machines need no Docker daemon configuration
+  (`insecure-registries`) and no certificates.
+- **Agents can reach neither listener.** Their containers have no network, and their egress
+  proxy refuses local and private addresses.
+- **Exception:** a machine with another kind of CPU than the server can't run its images. It
+  builds its own, as before, and receives the project's build secrets to do so.
+
+<!-- source: internal/core/machineapi.go; internal/store/machines.go; internal/core/registry.go (Handler); internal/core/imageshare.go (pusher, machineSharesImages); internal/machine/images.go (startRegistryProxy) -->
 
 ## Worth knowing
 
-- **A machine receives the secrets of the chats it runs** (never provider keys or Git
-  credentials). Give sensitive projects a label that only trusted machines have.
+- **A machine receives the Start and Chat secrets of the chats it runs** (never provider
+  keys or Git credentials, and build secrets only when it has another kind of CPU than the
+  server and builds its own images). Give sensitive projects a label
+  that only trusted machines have.
 - **Chat secrets and project variables are visible to `docker inspect`** on the machine
   running the chat, as with any container environment.
 - **The bootstrap script is baked into the image.** Build secrets aren't, but anything you

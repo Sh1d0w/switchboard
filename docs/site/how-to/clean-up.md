@@ -76,14 +76,24 @@ sbctl artifact rm <id> <id>             # delete for good
 ## Reclaim Docker space
 
 - Old project and base images are removed after a newer build.
-- Docker's **build cache** is shared with your other builds and isn't touched:
-  `docker builder prune`.
+- The server's **image registry** (`<data>/registry`, which machines pull from) keeps each
+  project's current image, and the previous one for an hour after it's replaced. The hourly
+  sweep removes the rest: older builds and deleted projects' images.
+- **Machines** keep only each project's current pulled image, and remove the images they
+  built themselves before, once they pull. They check every 10 minutes.
+- Docker's **build cache** from Switchboard's own build steps (the bootstrap script, the base
+  image's steps) is removed once unused for a day, every hour, on the server and on machines.
+  Other build cache on the same Docker is left alone (`docker builder prune` clears all of
+  it).
+- On Docker 29 fresh installs (the containerd image store), Docker keeps an image's
+  compressed layers as well as its unpacked ones, so an image takes about its compressed
+  size more on disk (the base image: about 680 MB plus 1.8 GB).
 - See what's running: `make status`, or `docker ps --filter label=switchboard=1`.
 
-<!-- source: internal/core/env.go:104-123; Makefile status -->
+<!-- source: internal/core/env.go:104-123; internal/core/env.go (PruneBuildCache, sweepImagesNow); internal/core/imageshare.go (sweepRegistry); internal/machine/images.go (tidyPulled, pruneBuildCache); Makefile status -->
 
 ## Delete a whole project
 
 **Project settings → Danger zone → Delete project** (or `sbctl project rm <id>`): all its chats,
 repositories, memory, secrets, schedules, its image and build files, here and on every
-machine. Memory goes too, so copy anything you want to keep from the Memory tab first.
+machine (its images in the server's image registry go with the next hourly sweep). Memory goes too, so copy anything you want to keep from the Memory tab first.

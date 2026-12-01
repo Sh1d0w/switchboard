@@ -88,7 +88,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### SRV-005 · Update or restart the server
 
-- **Behaviour:** Compare the client's version with the server's and offer: update the server (upload the bundled server), restart (a newer one is installed), update the package, or update the app. Chats keep running; one whose container runs an older runner (labelled `switchboard.runner`) is restarted with the new runner the next time it's given work while idle, before the message reaches it.
+- **Behaviour:** Compare the client's version with the server's and offer: update the server (upload the bundled server), restart (a newer one is installed), update the package, or update the app. Chats keep running; one whose container runs an older runner (labelled `switchboard.runner`) or an older image (labelled `switchboard.image`, e.g. a new base image) is restarted with the new runner and current image the next time it's given work while idle, before the message reaches it (MACH-006).
 - **Acceptance:** each of the four states shows its own message and action, and after an update the versions match; a chat adopted after the update answers its next message from a container with the new runner.
 - **API / events / tools:** API: `GET /whoami`, `PUT /server/update/{file}`, `POST /server/update`, `POST /server/restart`.
 - **Desktop:** sidebar banner; Settings → Server.
@@ -950,6 +950,30 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Status:** shipped; see the `PLACE-*` items under Placement below.
 - **Parity:** n/a (server)
 
+### MACH-006 · Images are built on the server and pulled by machines
+
+- **Behaviour:**
+  - Images are built once, on the control plane, never on the machines. When a chat starts on another machine, the control plane builds the project's image if needed (as for a chat on the server), puts it and the base image in its own image registry (served by `switchboardd`, in `<data>/registry`), and the start names both by digest. The machine pulls them through a read-only, password-protected proxy on its loopback; Docker fetches only the layers it lacks.
+  - A machine that already has that exact image (digest) fetches nothing: a second chat of the same project on the same machine starts in seconds, with no transfer. A start is slow only after a new image was built, and only the new layers travel (a bootstrap change moves just the project's layer; the base comes once per Switchboard version).
+  - Build secrets never leave the control plane. Start and Chat secrets still go to the machine that runs the chat.
+  - A machine with another kind of CPU than the server can't run its images: it builds its own, as before, and receives the build secrets for that.
+  - A machine reads the base image, and a project's image only while a chat of that project lives there; only the control plane pushes (loopback listener, a password made at each start).
+  - Every chat container is labelled with its image (`switchboard.image`). When a project's image is built again (new bootstrap script, Rebuild, a new base after an update), running chats keep running; an idle chat on the older image is restarted on the new one when it's next given work, before the message is handed over (the same rule as for an older runner). A chat in the middle of a turn is never interrupted. A failed build changes nothing: the project keeps its last good image and no chat restarts. A container from before the label is restarted once, on its next message.
+  - Clean-up: the registry keeps each repository's current image, and the previous one for an hour after it's replaced; the hourly sweep removes the rest (older builds, deleted projects). Machines keep only each project's current pulled image (and remove the images they built themselves, once they pull), checked every 10 minutes. Switchboard's own Docker build cache unused for a day is removed every hour, on the server and on machines; other build cache on the same Docker is left alone.
+  - Server-side only: no app UI changes. The apps keep showing the build state and log (PROJ-003) as before.
+- **Acceptance:**
+  - a chat on a pool machine starts without a build there, and its project's build secrets never reach that machine;
+  - a second chat of the same project on the same machine starts with nothing fetched;
+  - after a bootstrap change, only the project's layer is fetched; the base layers aren't;
+  - a machine with another kind of CPU than the server builds the image itself (with the build secrets), as before;
+  - a machine can't read a project's image unless a chat of that project lives on it (`403`), and can't push;
+  - after a rebuild, a running chat keeps going, and its next message (while idle) reaches it in a container on the new image; a chat mid-turn isn't interrupted;
+  - a failed build restarts no chat and the project keeps its last good image;
+  - a replaced image stays in the registry for an hour, then goes with the hourly sweep; a deleted project's images go too.
+- **API / events / tools:** machine routes only: `POST /machine/v1/poll` (`images`), `GET /machine/v1/base`, `/machine/v1/registry/` (see the [REST API](rest-api.md#machine-agent-api-internal)); events: `build`, `build_log` as before.
+- **Desktop:** nothing new (Project settings → Image as before).
+- **Parity:** Desktop n/a (server) · Android n/a (server) · sbctl n/a (server)
+
 
 ---
 
@@ -1151,7 +1175,7 @@ See [Where a chat runs](../concepts/placement.md).
   labels. A single candidate is used as it is, with no usage read. Otherwise the highest
   score wins:
   - `0.35·cpu + 0.25·memory + 0.10·disk + 0.30·chats`, each headroom from 0 to 1;
-  - `+ 0.10` where the project's current image is built;
+  - `+ 0.10` where the project's current image is already there (no pull needed);
   - `+ 0.03` where its repositories are;
   - `+ up to 0.03` for the cheaper machine.
   - Ties go to the server, then to the oldest machine.
@@ -1184,7 +1208,9 @@ See [Where a chat runs](../concepts/placement.md).
 ### PLACE-004 · Locality: where the image and repositories are
 
 - **Behaviour:** a machine gets a bonus once a chat of the project has started there (image
-  built, repositories fetched), and the server once it has built the image. The bonus is
+  pulled, or built on a machine with another kind of CPU than the server; repositories
+  fetched), and the server once it has built the image. A machine without the image pulls it
+  (only the layers it lacks); it doesn't build it. The bonus is
   keyed by the base image, the bootstrap script and the build secrets' names, so changing
   any of them drops it. Marks are removed with the machine, with the project, and for the
   projects a machine's clean-up drops.
@@ -1194,7 +1220,7 @@ See [Where a chat runs](../concepts/placement.md).
   - after the bootstrap changes, no machine counts as having the image;
   - removing a machine or deleting a project leaves no marks behind.
 - **API / events:** `placed.scores[].image`.
-- **Desktop:** in the placement tooltip ("its image is built there").
+- **Desktop:** in the placement tooltip ("its image is already there").
 - **Parity:** Desktop ✅ · Android ☐
 
 ### PLACE-005 · A price per machine
@@ -1227,7 +1253,7 @@ See [Where a chat runs](../concepts/placement.md).
   (this lowers the score, not the floors).
 - **Acceptance:**
   - six chats placed concurrently on two equal machines split 3/3;
-  - a chat still building its image after 5 minutes still counts;
+  - a chat still getting its image (a build, or a pull) after 5 minutes still counts;
   - a failed start stops counting.
 - **API / events:** `placed.scores[].slots`.
 - **Desktop:** automatic.
@@ -1259,7 +1285,7 @@ See [Where a chat runs](../concepts/placement.md).
   - `GET /api/v1/threads/{id}` → `placement: {machine, reason, warning}` (the latest);
   - live via `GET /api/v1/stream`.
 - **Acceptance:**
-  - the reason names the deciding factors (e.g. "CPU 12% busy", "its image is built there",
+  - the reason names the deciding factors (e.g. "CPU 12% busy", "its image is already there",
     "cheaper (0.20 an hour)");
   - reopening the chat, or reloading the chat list, keeps the tooltip.
 - **Desktop:** hover over **on `<machine>`** in the chat header ("on the server" when it runs
