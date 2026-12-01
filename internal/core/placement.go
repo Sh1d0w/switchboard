@@ -26,7 +26,7 @@ import (
 // 30 s in the background, never per placement):
 //
 //	score = 0.35·cpu + 0.25·memory + 0.10·disk + 0.30·slots   (headroom, each 0..1)
-//	      + 0.10 if the project's image (its current bootstrap) is built there
+//	      + 0.10 if the project's image (its current bootstrap) is already there (no pull)
 //	      + 0.03 if its repositories are there already
 //	      + 0.03·(1 − price / the dearest candidate's price)   (a tie-breaker)
 //
@@ -84,7 +84,7 @@ type placeCandidate struct {
 	Unsampled int // placed there since its sample was taken
 	Price     float64
 	Usage     *usageSample // nil: no recent sample
-	Image     bool         // the project's current image is built there
+	Image     bool         // the project's current image is already there (pulled, or built here)
 	Repos     bool         // its repositories are there
 }
 
@@ -218,7 +218,7 @@ func placementReason(ranked []placeScore) string {
 		}
 	}
 	add(wSlots*(best.Slots-next.Slots), fmt.Sprintf("%d of %d chats", best.c.Running+best.c.Pending, best.c.Capacity))
-	add(wImage*float64(boolInt(best.c.Image)-boolInt(next.c.Image)), "its image is built there")
+	add(wImage*float64(boolInt(best.c.Image)-boolInt(next.c.Image)), "its image is already there")
 	add(wRepos*float64(boolInt(best.c.Repos)-boolInt(next.c.Repos)), "its repositories are there")
 	if best.c.Price == 0 {
 		add(wPrice*(best.Price-next.Price), "costs nothing extra")

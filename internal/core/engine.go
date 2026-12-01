@@ -50,6 +50,10 @@ type Engine struct {
 	secrets     map[string][]string // project -> secret values to mask (cache)
 	noteSecret  string              // what chats' note keys come from (notekey.go; under noteKeyMu)
 	locks       sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+	reg         *Registry           // the images machines pull (registry.go, imageshare.go)
+	push        pusher              // the registry's loopback listener for this process's pushes
+	imageIDs    sync.Map            // image tag -> cachedID (imageshare.go)
+	baseJobs    sync.Map            // machine id -> *baseJob under way (imageshare.go)
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
@@ -115,6 +119,7 @@ func New(cfg Config, st *store.Store) (*Engine, error) {
 	images := &ImageBuilder{ImagesDir: cfg.ImagesDir, WorkDir: filepath.Join(cfg.DataDir, "build"), SecretDir: filepath.Join(cfg.RunDir, "b")}
 	e := &Engine{cfg: cfg, st: st, hub: NewHub(), rts: map[string]*threadRT{}, secrets: map[string][]string{}, images: images, stats: map[string]ChatStats{}}
 	images.Owner = e.hostLabel // (the instance is read below)
+	e.reg = NewRegistry(filepath.Join(cfg.DataDir, "registry"))
 	e.bgCtx, e.bgStop = context.WithCancel(context.Background())
 	if err := e.ensureLocalMachine(); err != nil {
 		return nil, err
@@ -159,6 +164,7 @@ func (e *Engine) Close() {
 	e.bgMu.Unlock()
 	e.bgStop()
 	e.bgWG.Wait()
+	e.closePusher()
 	e.mu.Lock()
 	for _, rt := range e.rts {
 		for _, s := range rt.servers {

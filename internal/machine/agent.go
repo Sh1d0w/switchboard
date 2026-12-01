@@ -42,6 +42,7 @@ type Agent struct {
 
 	client    *http.Client
 	images    *core.ImageBuilder
+	reg       *regProxy // its Docker's way to the control plane's registry (images.go)
 	runnerDir string
 	identity  string // the machine-id file all chat containers here share
 	uid, gid  int
@@ -58,6 +59,8 @@ type Agent struct {
 	locks    sync.Map                         // "chat:<id>" / "project:<id>" -> *sync.Mutex
 	cpTips   sync.Map                         // project/repo -> the control plane's branch tips at the last sync
 	pushed   sync.Map                         // thread/repo -> the branch tip last sent to the control plane
+
+	prunedCache time.Time // Docker's build cache was last pruned (images.go; guarded by mu)
 }
 
 var (
@@ -140,6 +143,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	if b, err := os.ReadFile(filepath.Join(a.DataDir, "id")); err == nil && validID(strings.TrimSpace(string(b))) {
 		a.id = strings.TrimSpace(string(b))
 	}
+	if err := a.startRegistryProxy(ctx); err != nil {
+		return fmt.Errorf("the image registry's proxy: %v", err)
+	}
 	for ctx.Err() == nil {
 		err := a.session(ctx)
 		switch {
@@ -208,7 +214,7 @@ func (a *Agent) session(ctx context.Context) error {
 	var acked []string
 	for ctx.Err() == nil {
 		served := a.served() // before listing containers: one that starts meanwhile isn't a death
-		running, old, err := core.ChatsRunning(ctx, a.hostLabel(), a.DataDir)
+		running, old, images, err := core.ChatsRunning(ctx, a.hostLabel(), a.DataDir)
 		if err != nil {
 			return fmt.Errorf("docker: %v", err)
 		}
@@ -218,7 +224,8 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 		var cmds []core.MachineCommand
 		pctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked, "old_runner": oldRunner}, &cmds)
+		_, _, err = a.post(pctx, "/machine/v1/poll", map[string]any{"running": a.report(running, served), "acked": acked,
+			"old_runner": oldRunner, "images": images}, &cmds)
 		cancel()
 		if err != nil {
 			return err
@@ -368,6 +375,8 @@ func (a *Agent) gc(threads, projects []string) {
 			core.TidyProjectImages(id, a.hostLabel())
 		}
 	}
+	a.tidyPulled(keep) // (pulled images: each project's current one only)
+	a.pruneBuildCache()
 }
 
 // inUse: a chat (or a project's chat) runs here, is starting, or has a command waiting.

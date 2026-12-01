@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"path"
 	"runtime"
 	"strings"
 	"sync"
@@ -109,16 +110,17 @@ func (e *Engine) MachineAPI() http.Handler {
 	// The machine's long poll: it reports what runs there and gets its commands.
 	mux.HandleFunc("POST /machine/v1/poll", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
 		var req struct {
-			Running []string `json:"running"`
-			Acked   []string `json:"acked"`      // the commands of its last poll's answer
-			Old     []string `json:"old_runner"` // running chats whose container runs an older runner
+			Running []string          `json:"running"`
+			Acked   []string          `json:"acked"`      // the commands of its last poll's answer
+			Old     []string          `json:"old_runner"` // running chats whose container runs an older runner
+			Images  map[string]string `json:"images"`     // running chats' images (switchboard.image)
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
 			http.Error(w, "bad poll", http.StatusBadRequest)
 			return
 		}
 		c := e.machinePolled(m.ID, req.Running)
-		e.machineRunners(m.ID, req.Running, req.Old) // (restarted when next given work: runnerrenew.go)
+		e.machineRunners(m.ID, req.Running, req.Old, req.Images) // (restarted when next given work: runnerrenew.go)
 		c.ack(req.Acked)
 		e.reconcileMachine(m, req.Running)
 		deadline := time.NewTimer(pollWait)
@@ -156,6 +158,54 @@ func (e *Engine) MachineAPI() http.Handler {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	// The image registry, read-only: the base image, and the images of the projects whose
+	// chats run on the machine (the machine's loopback proxy forwards its Docker's pulls here).
+	mux.HandleFunc("/machine/v1/registry/", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
+		may := func(name string) bool {
+			pid, ok := strings.CutPrefix(name, "sb/p-")
+			return name == "sb/base" || ok && e.machineHasProject(m.ID, pid)
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = strings.TrimPrefix(r.URL.Path, "/machine/v1/registry")
+		r2.URL.RawPath = ""
+		r2.Header.Del("Authorization")
+		read := e.reg.Handler(false, may, "")
+		if r.Method != http.MethodGet || !strings.Contains(r2.URL.Path, "/blobs/") {
+			read.ServeHTTP(w, r2)
+			return
+		}
+		cw := &countingWriter{ResponseWriter: w}
+		read.ServeHTTP(cw, r2)
+		if d := path.Base(r2.URL.Path); cw.n > 0 && len(d) > 19 { // (layers travel only when a machine lacks them)
+			log.Printf("machine %s fetched %s from the image registry (%.1f MB)", m.Name, d[:19], float64(cw.n)/(1<<20))
+		}
+	}))
+
+	// The base image for a machine's git work and clean-ups outside a start (a start names
+	// it itself): in the registry, or 204 when the machine builds its own. Building or pushing
+	// it can take a while: 202 says to ask again.
+	mux.HandleFunc("GET /machine/v1/base", auth(func(w http.ResponseWriter, r *http.Request, m *store.Machine) {
+		job, err := e.sharedBaseJob(m.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		select {
+		case <-job.done:
+			switch {
+			case job.err != nil:
+				http.Error(w, job.err.Error(), http.StatusInternalServerError)
+			case job.pull == nil:
+				w.WriteHeader(http.StatusNoContent)
+			default:
+				writeJSON(w, 200, job.pull)
+			}
+		case <-time.After(25 * time.Second):
+			w.WriteHeader(http.StatusAccepted)
+		case <-r.Context().Done():
+		}
 	}))
 
 	// The runner's control API, forwarded by the machine as resumable calls.
@@ -470,4 +520,23 @@ func (r *recorder) Write(b []byte) (int, error) {
 	defer r.mu.Unlock()
 	r.wrote = true
 	return r.body.Write(b)
+}
+
+// countingWriter counts what a response sent.
+type countingWriter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (w *countingWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.n += int64(n)
+	return n, err
+}
+
+// ReadFrom keeps the server's own (sendfile) copy of a file: layers are big.
+func (w *countingWriter) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(w.ResponseWriter, r)
+	w.n += n
+	return n, err
 }
