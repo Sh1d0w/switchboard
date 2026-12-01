@@ -147,3 +147,30 @@ func TestRunLedger(t *testing.T) {
 		t.Errorf("a secret's head shows: %s", h)
 	}
 }
+
+// The ledger on fingerprints: a reviewer that checks out a branch and only reads has changed
+// the work tree (the run line says by what); a call without a fingerprint (skipped) makes the
+// known one unknown, so the test run after it isn't blamed for its change.
+func TestRunLedgerFingerprints(t *testing.T) {
+	var led runLedger
+	led.tree = "t0"
+	step := func(cmd, tree string, exit int, changed ...string) {
+		led.Steps++
+		led.add(toolStep{Kind: "execute", Status: "completed", Title: cmd, Input: `{"command":"…"}`, Exit: &exit, Tree: tree, TreeChanged: changed}, int64(led.Steps))
+	}
+	step("git fetch origin && git checkout pr-36", "t1", 0, "app/x.go", "app/y.go")
+	step("git diff main...HEAD", "t1", 0)
+	step("rg -n Evict internal/", "t1", 0)
+	if got := led.runLine(func(s string) string { return s }); got != "Nothing was run after the last file change (step 1 of 3, by `git fetch origin && git checkout pr-36`)." {
+		t.Errorf("a reviewer's checkout: %q", got)
+	}
+	led = runLedger{tree: "t0"}
+	step("python3 /tmp/patch.py", "t1", 0, "app/x.go")
+	led.Steps++
+	led.add(toolStep{Kind: "execute", Status: "completed", Title: "python3 /tmp/patch2.py", Input: `{"command":"…"}`}, int64(led.Steps)) // (tree_skipped)
+	step("go test ./...", "t2", 0)
+	// (the skipped call reads as a run: nothing in it says it writes; the test after it isn't the change)
+	if led.ChangeStep != 1 || len(led.Runs) != 2 || led.Runs[1].Cmd != "go test ./..." {
+		t.Errorf("after a skipped fingerprint: change at %d, runs %+v", led.ChangeStep, led.Runs)
+	}
+}

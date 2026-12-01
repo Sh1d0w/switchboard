@@ -894,6 +894,9 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %stodos: %s%s\n", who, amber, strings.Join(parts, " · "), reset)
 	case "agent_message":
 		fmt.Printf("%s   %s⇄ %s → %s [%s]: %s%s\n", who, cyan, s("from"), s("to"), s("kind"), oneLine(s("text"), 200), reset)
+		if rl := s("run_line"); rl != "" { // (a report's: Switchboard's record of what the agent ran)
+			fmt.Printf("%s     %sran: %s%s\n", who, dim, oneLine(rl, 300), reset)
+		}
 	case "subagent_started":
 		fmt.Printf("%s   %s+ spawned %s%s on %s%s\n", who, amber, s("child"), roleTag(s("role")), s("model"), reset)
 	case "subagent_finished":
