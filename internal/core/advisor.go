@@ -449,8 +449,12 @@ func (e *Engine) recentSteps(t *store.Thread, budget int) (string, string) {
 	for _, ev := range evs {
 		var p struct {
 			Title, Status, Input, Output, Text, From, To, Kind string
+			RunLine                                            string `json:"run_line"`
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
+		if p.RunLine != "" { // (a report's: Switchboard's record of what its agent ran)
+			p.Text = "[run line: " + p.RunLine + "] " + p.Text
+		}
 		var s step
 		switch ev.Type {
 		case "tool_call":

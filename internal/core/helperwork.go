@@ -76,9 +76,11 @@ func (e *Engine) todosOf(t *store.Thread) []todoItem {
 	return items
 }
 
-// reportTodo: a todo that is the report itself ("Report", "Send report to the coordinator",
-// "Report back to parent", "switchboard_report"…).
-var reportTodo = regexp.MustCompile(`(?i)^\s*((send|write|final|deliver|submit|draft|compose|prepare)\s+(the\s+|a\s+|my\s+|final\s+)?)?(switchboard_)?report\b|\breport\s+(back\s+)?to\s+(the\s+)?(parent|coordinator|lead|orchestrator)\b`)
+// reportTodo: a todo that is entirely the report itself ("Report", "Send report to the
+// coordinator", "Final report", "Call switchboard_report"…). The whole item must be that:
+// "Report export: add PDF option" or "Fix bug and report back" are work, and stay open.
+var reportTodo = regexp.MustCompile(`(?i)^\s*((send|write|give|deliver|submit|call|make|file|final)\s+)?(the\s+|a\s+|my\s+|your\s+)?(final\s+)?(switchboard_)?report(\s+(back|results?|findings))?` +
+	`(\s+(to|for)\s+(the\s+|my\s+)?(parent|coordinator|lead|orchestrator|user|main\s+chat)(\s+(agent|chat))?)?\s*[.!]?\s*$`)
 
 // tickReportTodos marks the report's own todo items completed once the report is delivered.
 func (e *Engine) tickReportTodos(t *store.Thread) {

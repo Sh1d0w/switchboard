@@ -34,18 +34,19 @@ type Command struct {
 
 // threadRT is the live side of a chat: its three unix sockets and wake-up signal.
 type threadRT struct {
-	id        string
-	mu        sync.Mutex
-	ch        chan struct{} // closed and replaced on every signal (broadcast)
-	control   []Command
-	cancelGen int // bumped by Stop; blocking tools return when it changes
-	servers   []*http.Server
-	busy      bool
-	afterTurn string      // the status a report set during the turn: taken when the turn ends (reportStatus)
-	lastWork  time.Time   // last prompt start/finish
-	lastLimit time.Time   // last rate-limit notice shown
-	limits    []time.Time // recent rate-limited responses (fallback.go)
-	startMu   sync.Mutex
+	id         string
+	mu         sync.Mutex
+	ch         chan struct{} // closed and replaced on every signal (broadcast)
+	control    []Command
+	cancelGen  int // bumped by Stop; blocking tools return when it changes
+	servers    []*http.Server
+	busy       bool
+	afterTurn  string      // the status a report set during the turn: taken when the turn ends (reportStatus)
+	reportedAt time.Time   // when it set it
+	lastWork   time.Time   // last prompt start/finish
+	lastLimit  time.Time   // last rate-limit notice shown
+	limits     []time.Time // recent rate-limited responses (fallback.go)
+	startMu    sync.Mutex
 
 	machine string       // where the container runs: store.LocalMachine or a machine id
 	started time.Time    // when its runtime was made (a machine may take a while to report it)
@@ -263,7 +264,7 @@ func (e *Engine) reportStatus(t *store.Thread, status string) {
 		rt.mu.Lock()
 		busy := rt.busy
 		if busy {
-			rt.afterTurn = status
+			rt.afterTurn, rt.reportedAt = status, time.Now()
 		}
 		rt.mu.Unlock()
 		if busy {
@@ -1327,6 +1328,9 @@ func (e *Engine) handoffBrief(threadID string) string {
 		case "assistant_text":
 			lines = append(lines, "ASSISTANT: "+p["text"])
 		case "agent_message":
+			if p["run_line"] != "" {
+				lines = append(lines, "SWITCHBOARD on the report below: "+p["run_line"])
+			}
 			lines = append(lines, "AGENT "+p["from"]+": "+p["text"])
 		}
 	}

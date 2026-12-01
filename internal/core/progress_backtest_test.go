@@ -104,6 +104,10 @@ func TestProgressBacktest(t *testing.T) {
 					}
 				}
 				mark("repeats", len(p.window) >= progressWindow && float64(st.repeats)/progressWindow >= progressRepeats)
+				// the repeats trigger but for its quiet: how quiet the turn was then (progressRepeatQuiet)
+				if first["repIdle"] == 0 && len(p.window) >= progressWindow && float64(st.repeats)/progressWindow >= progressRepeats && st.idle >= progressRepeatIdle {
+					first["repIdle"], first["repQuiet"] = n, st.quiet
+				}
 				mark("idle80", st.idle >= 80)
 				mark("quiet40", st.quiet >= 40)
 				mark("revert", st.reverts >= 1)
@@ -160,8 +164,8 @@ func TestProgressBacktest(t *testing.T) {
 				}
 			}
 			if first["warn"] > 0 || first["stop"] > 0 || first["loopWarn"] > 0 || first["note"] > 0 || first["repeats"] > 0 || first["revert"] > 0 {
-				lines = append(lines, fmt.Sprintf("%-8s %s %-12s turn %3d calls %4d | repeats %4d idle80 %4d quiet40 %4d revert %4d | warn %4d stop %4d loopWarn %4d note %4d limit %4d",
-					class, id, role, ti, calls, first["repeats"], first["idle80"], first["quiet40"], first["revert"], first["warn"], first["stop"], first["loopWarn"], first["note"], first["limit"]))
+				lines = append(lines, fmt.Sprintf("%-8s %s %-12s turn %3d calls %4d | repeats %4d (+idle %4d, quiet then %3d) idle80 %4d quiet40 %4d revert %4d | warn %4d stop %4d loopWarn %4d note %4d limit %4d",
+					class, id, role, ti, calls, first["repeats"], first["repIdle"], first["repQuiet"], first["idle80"], first["quiet40"], first["revert"], first["warn"], first["stop"], first["loopWarn"], first["note"], first["limit"]))
 			}
 		}
 	}
