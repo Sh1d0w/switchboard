@@ -87,7 +87,10 @@ tracked instead: the note lists it at the start of every turn, with how long it 
 until the coordinator starts it (once a slot is free) or drops it with a reason. A retry of
 the same request doesn't add a second one. An agent that has just reported no longer takes a slot, even while its turn ends, so the turn its report starts can start a pending spawn. Starting an agent clears one pending spawn: the
 oldest with the same task (case and spacing aside), or else the oldest with the same role.
-`sbctl chats` lists them too.
+The apps list them in the sidebar, after the project's agents: a muted row with the role, how
+long it has waited ("waiting · 12m") and the first line of its task. **Drop** (hover on the
+desktop, tap on Android, then confirm with a second click) removes one: the coordinator no
+longer sees it and won't start it. `sbctl chats` lists them too.
 
 <!-- source: internal/core/state.go; internal/core/ctl.go (/next); internal/store/pending.go -->
 
