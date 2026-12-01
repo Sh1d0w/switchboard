@@ -930,6 +930,7 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			}
 			e.reconcileOne(id, rt, up, stopAfter)
 		}
+		e.reconcileStaleness(rts, running)
 		e.reapMachines()
 		e.machineConns.Range(func(_, v any) bool { // a machine went quiet: the apps show it
 			c := v.(*machineConn)
@@ -943,6 +944,39 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			}
 			return true
 		})
+	}
+}
+
+// reconcileStaleness drops runtimes whose chat is finished or archived (and whose container
+// may still run), and runtimes whose container is gone but which the per-chat reconcile did
+// not stop. Stopping them is the point: a terminal or archived chat holds no runtime, so a
+// machine's load counts chats that are actually live.
+func (e *Engine) reconcileStaleness(rts map[string]*threadRT, running map[string]bool) {
+	for id, rt := range rts {
+		t, err := e.st.Thread(id)
+		if err != nil { // the chat is gone: its runtime and container go with it
+			e.StopContainer(id)
+			continue
+		}
+		if t.Archived || t.Status == "done" || t.Status == "error" || t.Status == "stopped" {
+			e.StopContainer(id) // terminal or archived: no container, no runtime
+			continue
+		}
+		if rt.machine != store.LocalMachine {
+			c := e.conn(rt.machine)
+			if !c.online() || e.awaitingReport(rt) {
+				continue // offline, or just started: nothing reported yet, don't drop
+			}
+			if !c.isRunning(id) {
+				log.Printf("dropping runtime of %s on %s: container not reported running", id, rt.machine)
+				e.StopContainer(id)
+			}
+			continue
+		}
+		if !running[id] {
+			log.Printf("dropping runtime of %s: container not running", id)
+			e.StopContainer(id)
+		}
 	}
 }
 

@@ -279,15 +279,22 @@ func (e *Engine) machineOnline(id string) bool {
 	return id == store.LocalMachine || e.conn(id).online()
 }
 
-// machineLoad counts the chats live on a machine (running or starting).
+// machineLoad counts the chats live on a machine: a runtime whose chat is neither archived
+// nor in a terminal state (done, error, stopped). A runtime stuck in a stale state is
+// dropped by the staleness sweep; until it is, it doesn't count here.
 func (e *Engine) machineLoad(id string) int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n := 0
 	for _, rt := range e.rts {
-		if rt.machine == id {
-			n++
+		if rt.machine != id {
+			continue
 		}
+		t, err := e.st.Thread(rt.id)
+		if err != nil || t.Archived || t.Status == "done" || t.Status == "error" || t.Status == "stopped" {
+			continue
+		}
+		n++
 	}
 	return n
 }
