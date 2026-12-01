@@ -96,7 +96,9 @@ parent's published branch. It:
   report;
 - commits, ticks off its todo list, then calls `switchboard_report` as its final action. A
   report is refused while the workspace has uncommitted or untracked files (the branch is
-  what gets merged), and while its todo list has items pending or in progress. Its
+  what gets merged), and while its todo list has items pending or in progress. When it
+  changed files, Switchboard heads the report with what it ran after its last change (exit
+  codes included), and refuses it once if nothing ran since or a check failed last. Its
   branch is published just before, and Switchboard records the commits the report was made
   at (what the coordinator's `accept` takes).
 

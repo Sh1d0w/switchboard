@@ -335,7 +335,7 @@ In the last column, **state** is what the desktop updates, **tidy** is the defau
 | `reasoning_delta` | no | `message_id`, `text` | Activity: "Thinking". Tidy: the work row shows "Thinking" (the text is never shown). Debug: appends to a reasoning row. |
 | `reasoning` | yes | `message_id`, `text` | Tidy: widens the work row's time span. Debug: final text of the reasoning row. |
 | `tool_progress` | no | `id`, `title`, `kind`, `status`, `input` | Activity and agent stage from `kind` and `title`. Tidy: a step in the work row. Debug: a tool row, status `running`. |
-| `tool_call` | yes | `id`, `title`, `kind`, `status` (`completed` or `failed`), `input`, `output` | Tidy: a step in the work row. Debug: the tool row's final status and output. |
+| `tool_call` | yes | `id`, `title`, `kind`, `status` (`completed` or `failed`), `input`, `output`; for a shell command (`kind` `execute`) also `exit` (integer, or `null` when stopped) and `timed_out` (optional) | Tidy: a step in the work row. Debug: the tool row's final status and output. |
 | `todo_update` | yes | `items`: `[{content, status, priority}]` (at most 200 items, 500 bytes each) | Replaces the chat's todo list (plan panel, agent card progress). No transcript row. |
 | `start_hook` | yes | `ok`, `code`, `output` | When `ok` is false: an error row "Start hook failed:" with the output. Otherwise nothing. |
 | `runner` | yes | `state`: `agent_exited`, `resumed` or `fresh_session` (`cleared` never reaches clients: it becomes `context_cleared`) | `fresh_session` only: a system line "The agent's session couldn't be restored; it continues from a summary of this chat." Others: no rendering. |
