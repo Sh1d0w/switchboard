@@ -343,9 +343,11 @@ func (e *Engine) deliverUser(t *store.Thread, text string, grant store.Grant, pa
 	return nil
 }
 
-// relaySummary tells the project's coordinator, in one line, what the user did in a
-// helper's chat (for things whose detail is the helper's: a review).
-func (e *Engine) relaySummary(t *store.Thread, summary string) { e.relayMail(t, "system", summary) }
+// relaySummary tells the project's coordinator, in one line with its next turn, what the user
+// did in a helper's chat (for things whose detail is the helper's: a review).
+func (e *Engine) relaySummary(t *store.Thread, summary string) {
+	e.relayMail(t, store.NoteMail, summary)
+}
 
 func reviewSummary(helper string, n int, files []string) string {
 	what, them := "1 review comment", "it"

@@ -236,9 +236,12 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if rt.generation() != gen { // the chat was stopped; leave the cancel for the runner
 				return "Interrupted by the user. Stop and end your turn.", nil
 			}
-			mails, err := e.st.InterjectMail(t.ID, 20) // (a grant in one joins the turn's)
-			if err != nil {
-				return "", err
+			var mails []store.Mail
+			var err error // (notes and relays alone aren't worth waking for: they wait for one that is)
+			if n, _ := e.st.StartingMail(t.ID); n > 0 {
+				if mails, err = e.st.InterjectMail(t.ID, 20); err != nil { // (a grant in one joins the turn's)
+					return "", err
+				}
 			}
 			if len(mails) > 0 {
 				files, _ := e.mailFiles(t, mails, false)

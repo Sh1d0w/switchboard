@@ -4,6 +4,7 @@
 package store
 
 import (
+	"cmp"
 	"crypto/cipher"
 	"crypto/rand"
 	"database/sql"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1356,12 +1358,19 @@ func (s *Store) PutMail(m *Mail) error {
 // -1 dropped, >0 delivered (timestamp).
 const mailInFlight = -2
 
+// takeOrder: of more waiting messages than one take holds, those that start a turn go first
+// (a backlog of notes and relays never crowds out the message the turn is for); a take is
+// then put back in the order the messages came (sortMail).
+const takeOrder = ` ORDER BY kind IN ('` + NoteMail + `', '` + RelayMail + `'), id LIMIT ?`
+
+func sortMail(ms []Mail) { slices.SortFunc(ms, func(a, b Mail) int { return cmp.Compare(a.ID, b.ID) }) }
+
 // TakeMail returns up to n pending messages. With inFlight, they stay recoverable
 // until ConfirmMail (the runner started a turn with them) or RequeueMail.
 func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,attachments FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1377,6 +1386,7 @@ func (s *Store) TakeMail(threadID string, n int, inFlight bool) ([]Mail, error) 
 		out = append(out, m)
 	}
 	rows.Close()
+	sortMail(out)
 	state := now()
 	if inFlight {
 		state = mailInFlight
@@ -1439,7 +1449,7 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask FROM mailbox WHERE thread_id=? AND delivered=0 ORDER BY id LIMIT ?`, threadID, n)
+	rows, err := s.db.Query(`SELECT id,thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask FROM mailbox WHERE thread_id=? AND delivered=0`+takeOrder, threadID, n)
 	if err != nil {
 		return nil, err
 	}
@@ -1472,6 +1482,7 @@ func (s *Store) InterjectMail(threadID string, n int) ([]Mail, error) {
 	if len(out) == 0 {
 		return nil, nil
 	}
+	sortMail(out)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -1516,10 +1527,9 @@ func (s *Store) RequeueMail(threadID string) error {
 	return err
 }
 
-// PendingMail counts messages not yet confirmed (pending or in flight).
 // PendingMailCounts is PendingMail for every chat that has any, in one query.
 func (s *Store) PendingMailCounts() (map[string]int, error) {
-	rows, err := s.db.Query(`SELECT thread_id, COUNT(*) FROM mailbox WHERE delivered IN (0, ?) GROUP BY thread_id`, mailInFlight)
+	rows, err := s.db.Query(`SELECT thread_id, COUNT(*) FROM mailbox WHERE `+pendingWhere+` GROUP BY thread_id`, mailInFlight, NoteMail, RelayMail)
 	if err != nil {
 		return nil, err
 	}
@@ -1550,19 +1560,29 @@ func (s *Store) SetTitleIf(id, old, title string) (bool, error) {
 }
 
 // NoteMail is mail that doesn't start a turn by itself (news nothing needs doing about): it
-// goes with the next turn's messages, or a tool result in the middle of one.
-const NoteMail = "note"
+// goes with the next turn's messages, or a tool result in the middle of one. RelayMail (the
+// user's words in a helper's chat, passed to the chat that runs its work) waits the same way:
+// the helper acts on them, and messages that chat itself when it needs something from it.
+const (
+	NoteMail  = "note"
+	RelayMail = "relay"
+)
 
-// StartingMail counts a chat's waiting mail that starts a turn (all but notes).
+// StartingMail counts a chat's waiting mail that starts a turn (all but notes and relays).
 func (s *Store) StartingMail(threadID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind!=?`, threadID, NoteMail).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered=0 AND kind NOT IN (?, ?)`, threadID, NoteMail, RelayMail).Scan(&n)
 	return n, err
 }
 
+// pendingWhere: mail in flight, or waiting to start a turn (notes and relays waiting for one
+// are no work under way: they keep no container up and start none).
+const pendingWhere = `(delivered=? OR (delivered=0 AND kind NOT IN (?, ?)))`
+
+// PendingMail counts messages not yet confirmed: in flight, or waiting to start a turn.
 func (s *Store) PendingMail(threadID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND delivered IN (0, ?)`, threadID, mailInFlight).Scan(&n)
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM mailbox WHERE thread_id=? AND `+pendingWhere, threadID, mailInFlight, NoteMail, RelayMail).Scan(&n)
 	return n, err
 }
 
