@@ -413,7 +413,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 ## PLAN: todos and the plan panel
 
 
-### HELP-011 · A change to the user interface is shown before it's reported
+### HELP-017 · A change to the user interface is shown before it's reported
 
 - **Behaviour:** An agent's `report` is refused while its branch changes a user-interface file (`.qml`, `.ui`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, Android `res/layout*/*.xml`, and `.kt`/`.swift`/`.dart` under a `ui`, `screen(s)`, `view(s)`, `widget(s)` or `compose` directory; tests, `.test.`/`.spec.`/`.stories.` files and `docs/` don't count) and the agent hasn't, since its task came, attached an image or a video (`attach`) or completed an `upload_image` for its pull request. The error names the files and says how to show them (run the app offscreen or under Xvfb, screenshot, attach, which is enough; also into the pull request when `upload_image` works there). An agent that can't passes `not_shown` with exactly why, and its parent gets the report with "Not shown on screen (the agent's reason): …". The runner lists the branch's changed files with the report (`changed_files`, against where the branch started). The coordinator's instructions ask for a screenshot of every change the user will see and never to offer "read the code instead" as a way out; an agent's say a build that compiles isn't verification.
 - **Acceptance:** a report on a `.qml` change with nothing shown is refused, naming that file and not the Go one beside it; with `not_shown` it's delivered with the reason; an attached log, a shell command that names `upload_image`, or a picture from before the current task doesn't count; after an attached image (a `media` event) or a completed `switchboard_upload_image` it's delivered; a report with no UI files, or without `changed_files`, is delivered; `res/values/*.xml`, `htmlutil.go`, `data/Api.kt`, `App.test.tsx`, `docs/…/index.html` and `tests/…qml` aren't UI files.
@@ -421,6 +421,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** n/a (the agent's).
 - **Parity:** server-side.
 
+
+### HELP-014 · A report says what was run after the last change
+
+- **Behaviour:** The runner adds a shell command's exit code (and `timed_out`) to its `tool_call`, from OpenCode's bash result; the agent's plugin appends `[exit N]` to a failed command's output, so the model sees it. When an agent that changed files in its task reports, Switchboard puts its own line before the report: what was run after the last file change, at most four commands with their latest result, or "Nothing was run after the last file change (step N of M)". Documentation, pictures, logs and scratch files (`/tmp`, `/work/.scratch`) aren't changes; reads, commits, reverts and formatters aren't runs. The report is refused once per task when its `changed_files` hold more than documentation and nothing ran after the last change, or a command's latest run failed; `not_verified` (exactly why it couldn't run them) goes to the parent instead. A todo item that is the report itself doesn't hold the report up and is ticked after it. `advise` without `question` asks what its plan, context or situation implies; the pull request tools without `repo` take the one repository the branch has commits in.
+- **Acceptance:** an edit followed only by `git status` and a commit is refused once, then delivered with "Nothing was run…"; an edit then `go test … | tail` (exit 0) and `go vet` is delivered with both, the first as "exit 0 of the whole line"; a test failing last (exit 1) is refused, and delivered with "Not verified (the agent's reason): …" given `not_verified`; a review with no change, a docs-only change and an older runner's report aren't refused; the agent's own `[Switchboard]` reads `[Switchboard?]`; "Report to the coordinator" left open doesn't refuse the report and is completed after; `{"situation":"plan"}` gets advice; a pull request tool with no `repo` in a two-repository project takes the one in `branch_repos`, and otherwise lists both.
+- **API / events / tools:** tools: `report` (`not_verified`), `advise`, the pull request tools (the runner adds `branch_repos` when `repo` is missing); events: `tool_call` (`exit`, `timed_out`), `agent_message` (the report, with its line), `todo_update`.
+- **Desktop:** n/a (the line is part of the report's text).
+- **Parity:** server-side (Android shows the report's text as it is).
 
 ### HELP-012 · Switchboard's notes mid-turn come in a keyed frame
 

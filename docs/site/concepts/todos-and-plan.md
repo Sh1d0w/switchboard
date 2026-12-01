@@ -20,7 +20,8 @@ list first, then carries on.
 - **Agents** start with 5–10 items, each a visible outcome ("Upload endpoint for images",
   not "look at code"). An agent can't report while its list has items `pending` or
   `in_progress`: `report` answers "Update your todo list first: mark finished items completed
-  and dropped ones cancelled", so a finished agent's list is always ticked off. An agent that
+  and dropped ones cancelled", so a finished agent's list is always ticked off. An item
+  that is the report itself ("Report to the coordinator") is ticked when the report goes. An agent that
   never wrote a list may still report; the reminder after its task asks for one.
 - **The coordinator** is encouraged to keep one item per agent (named after what it
   delivers), plus integrate and report. It isn't forced to: without a list of its own, the

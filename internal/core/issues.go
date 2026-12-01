@@ -710,3 +710,46 @@ func githubIssuesHint(c *store.Connection) string {
 	}
 	return fmt.Sprintf(" (the GitHub App may lack the Issues permission: grant Issues read/write at https://github.com/settings/apps/%s/permissions, then accept the new permission on the installation)", sec.Slug)
 }
+
+// prRepoTools work on the chat's own work in one repository; when the agent names none, the
+// runner says which repositories its branch has commits in (branch_repos: runner/mcp.ts).
+var prRepoTools = map[string]bool{"push_branch": true, "open_pull_request": true, "update_pull_request": true, "upload_image": true,
+	"set_pull_request_state": true, "read_pull_request": true, "list_pull_requests": true, "comment_pull_request": true, "merge_pull_request": true}
+
+// defaultRepo is the repository a pull request tool works on when none is named: the chat's
+// only one, else the only one its branch has commits in (hint, from the runner). Otherwise
+// the error lists the candidates. "" leaves it to the tool (no repositories at all).
+func (e *Engine) defaultRepo(t *store.Thread, hint any, hinted bool) (string, error) {
+	p, err := e.st.Project(t.ProjectID)
+	if err != nil {
+		return "", nil
+	}
+	var cands []string
+	for _, r := range ProjectRepos(p) {
+		if t.Repos == nil || containsString(t.Repos, r.Name) {
+			cands = append(cands, r.Name)
+		}
+	}
+	if len(cands) <= 1 {
+		return strings.Join(cands, ""), nil
+	}
+	var withCommits []string
+	if list, ok := hint.([]any); ok {
+		for _, x := range list {
+			if s, ok := x.(string); ok && containsString(cands, s) && !containsString(withCommits, s) {
+				withCommits = append(withCommits, s)
+			}
+		}
+	}
+	if len(withCommits) == 1 {
+		return withCommits[0], nil
+	}
+	where := ""
+	switch {
+	case len(withCommits) > 1:
+		where = "; your branch has commits in " + strings.Join(withCommits, ", ")
+	case hinted:
+		where = "; your branch has no commits of its own in any of them yet"
+	}
+	return "", fmt.Errorf("say which repository with repo: this chat works on %s%s", strings.Join(cands, ", "), where)
+}
