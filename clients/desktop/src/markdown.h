@@ -5,6 +5,9 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QTextCharFormat>
+#include <QTextDocumentFragment>
+#include <QTextFormat>
 #include <QVariantList>
 #include <functional>
 
@@ -12,13 +15,17 @@
 
 class Theme;
 class QTextDocument;
+class QQuickTextDocument;
 
 // Renders agent markdown (GitHub flavour) to styled rich text for QML Text/TextEdit:
 // comfortable line height, paragraph and list spacing, heading sizes, tinted inline code,
 // shaded code blocks, and theme colours. Qt's own MarkdownText has no styling hooks.
 //
 // An answer is shown as segments: prose (rendered here) and fenced code blocks, which QML
-// shows as their own CodeBlock items with highlight()ed code.
+// shows as their own CodeBlock items with highlighted code. The transcript fills its text
+// items with fill() and fillCode(): the rendered text is kept as a document and copied into
+// the item's own, so a row made again as it scrolls back into view parses nothing (no HTML
+// is written or read).
 class Markdown : public QObject {
     Q_OBJECT
     // Bumped after a theme change has refreshed the colours and dropped the caches. QML that
@@ -44,8 +51,30 @@ public:
     // held back, so prose doesn't flip to code and back.
     static QList<Segment> split(const QString &markdown, bool streaming = false);
 
-    // [{kind: "md", html}, {kind: "code", lang, label, code, closed, lines}], every role in every row.
+    // [{kind: "md", md, keep}, {kind: "code", lang, label, code, closed, lines}], every role in
+    // every row. A prose segment's markdown is shown with fill(); keep is false for the one
+    // still being written (not worth caching).
     Q_INVOKABLE QVariantList segments(const QString &markdown, int fontPixelSize, bool streaming = false) const;
+    // Replaces a TextEdit's text (its textDocument; textFormat RichText, no `text` bound) with
+    // render()'s, from a cached document unless `keep` is false. Returns a number that is new
+    // with every fill: bind what reads the laid-out text (positionToRectangle) to it, as the
+    // TextEdit's own signals come while the text is being replaced.
+    Q_INVOKABLE int fill(QQuickTextDocument *target, const QString &markdown, int fontPixelSize, bool keep = true) const;
+    // The same with highlight()'s code.
+    Q_INVOKABLE int fillCode(QQuickTextDocument *target, const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
+
+    // A rendered text as fill() keeps it: the content, and its first block's formats (a
+    // fragment carries every block's but the first's).
+    struct Content {
+        QTextDocumentFragment fragment;
+        QTextBlockFormat block;
+        QTextCharFormat blockChar;
+        qsizetype size = 0; // a guess at the memory it holds, in QChars
+    };
+    // What fill() and fillCode() copy in, and the copying (for QTextDocuments in C++ and tests).
+    Content proseDocument(const QString &markdown, int fontPixelSize, bool keep = true) const;
+    Content codeDocument(const QString &code, const QString &lang, int lines = 0, bool keep = true) const;
+    static void put(QTextDocument *doc, const Content &content);
     // The code as highlighted rich text in the theme's colours (see Highlight::toHtml for
     // `lines`). Cached unless `keep` is false (a block still streaming), so a finished block is
     // highlighted once.
@@ -69,13 +98,17 @@ public:
 private:
     Theme *m_theme;
     Highlight::Palette m_palette;
-    // rendered segments by a digest of what they were made from; cleared with the theme
+    // rendered segments by a digest of what they were made from, as HTML (render, highlight)
+    // and as documents (fill, fillCode); cleared with the theme
     mutable QHash<QByteArray, QString> m_prose, m_code;
+    mutable QHash<QByteArray, Content> m_proseDocs, m_codeDocs;
+    mutable int m_fills = 0;
     mutable qsizetype m_cacheChars = 0;
     QHash<QString, QString> m_chatTitles;
     void linkChats(QTextDocument &doc, int px) const;
-    QString cached(QHash<QByteArray, QString> &cache, std::initializer_list<QStringView> key, const std::function<QString()> &make,
-                   bool keep) const;
+    void clearCaches() const;
+    template <typename T>
+    T cached(QHash<QByteArray, T> &cache, std::initializer_list<QStringView> key, const std::function<T()> &make, bool keep) const;
     int m_revision = 0;
     void themeChanged();
 

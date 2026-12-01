@@ -32,6 +32,7 @@ HEADERS += \
     src/prefs.h \
     src/previewsandbox.h \
     src/schedule.h \
+    src/scrolling.h \
     src/threadmodel.h \
     src/theme.h \
     src/translator.h

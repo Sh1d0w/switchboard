@@ -4,9 +4,13 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextFrame>
+#include <QTextList>
+#include <QTextTable>
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QtTest>
+#include <ctime>
+#include <numeric>
 #include <QtWebEngineQuick>
 #ifdef Q_OS_UNIX
 #include <unistd.h>
@@ -34,6 +38,7 @@
 #include "serveraddress.h"
 #include "previewsandbox.h"
 #include "schedule.h"
+#include "scrolling.h"
 #include <QTimeZone>
 #include "theme.h"
 #include "threadmodel.h"
@@ -1115,14 +1120,20 @@ private slots:
         QVERIFY(!html.contains("background=\"http", Qt::CaseInsensitive)); // shown as text, not markup
         QVERIFY(html.contains("href=\"https://evil.example/t.png\""));
         QVERIFY(html.contains("![kept](as-code)")); // code is left alone
-        // the same through segments(): prose is guarded, code is escaped text
+        // the same through segments() and the documents the transcript is filled with: prose is
+        // guarded, code is plain text; no image in them
         for (const QVariant &s : md.segments("![x](https://evil.example/t.png) <img src=\"https://evil.example/u.png\">\n\n"
                                              "```html\n<img src=\"https://evil.example/c.png\">\n```\n",
                                              14)) {
             const QVariantMap m = s.toMap();
-            const QString out = m["kind"] == "code" ? md.highlight(m["code"].toString(), m["lang"].toString())
-                                                    : m["html"].toString();
-            QVERIFY(!out.contains("<img", Qt::CaseInsensitive));
+            QTextDocument doc;
+            Markdown::put(&doc, m["kind"] == "code" ? md.codeDocument(m["code"].toString(), m["lang"].toString())
+                                                    : md.proseDocument(m["md"].toString(), 14));
+            QVERIFY(!doc.isEmpty());
+            QVERIFY(!doc.toHtml().contains("<img", Qt::CaseInsensitive));
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next())
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    QVERIFY(!it.fragment().charFormat().isImageFormat());
         }
     }
 
@@ -4398,10 +4409,11 @@ Rectangle {
         const QVariantList list = md.segments("Hi **there**\n\n```json\n{\"a\": 1}\n```\n", 14);
         QCOMPARE(list.size(), 2);
         for (const QVariant &v : list)
-            for (const char *role : {"kind", "html", "lang", "label", "code", "closed", "lines"})
+            for (const char *role : {"kind", "md", "keep", "lang", "label", "code", "closed", "lines"})
                 QVERIFY2(v.toMap().contains(role), role);
         QCOMPARE(list[0].toMap()["kind"].toString(), QString("md"));
-        QVERIFY(list[0].toMap()["html"].toString().contains("there"));
+        QCOMPARE(list[0].toMap()["md"].toString(), QString("Hi **there**\n"));
+        QVERIFY(list[0].toMap()["keep"].toBool());
         QCOMPARE(list[1].toMap()["kind"].toString(), QString("code"));
         QCOMPARE(list[1].toMap()["code"].toString(), QString("{\"a\": 1}"));
         QCOMPARE(list[1].toMap()["lines"].toInt(), 1);
@@ -4761,15 +4773,29 @@ Rectangle {
         QVERIFY2(md.cachedChars() < code.size() + 20 * 600,
                  qPrintable(QString::number(md.cachedChars()) + " for " + QString::number(folded.size())));
         QCOMPARE(folded.capacity(), folded.size());
+        // the same for the documents the transcript is filled with
+        const qsizetype html = md.cachedChars();
+        md.codeDocument(code, "go", 20, false);
+        QCOMPARE(md.cachedChars(), html);
+        md.codeDocument(code, "go", 20);
+        QVERIFY(md.cachedChars() > html);
+        QVERIFY2(md.cachedChars() - html < 20 * 600, qPrintable(QString::number(md.cachedChars() - html)));
         // while an answer streams, its last (unfinished) prose segment is not kept
+        auto show = [&](const QString &text, bool streaming) { // (what RichMessage does)
+            for (const QVariant &v : md.segments(text, 14, streaming))
+                if (const QVariantMap m = v.toMap(); m["kind"] == "md")
+                    md.proseDocument(m["md"].toString(), 14, m["keep"].toBool());
+                else
+                    md.codeDocument(m["code"].toString(), m["lang"].toString(), 0, !(streaming && !m["closed"].toBool()));
+        };
         const qsizetype before = md.cachedChars();
-        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being wri", 14, true);
+        show("Intro\n\n```go\nx\n```\n\nThe tail is being wri", true);
         const qsizetype withIntro = md.cachedChars();
         QVERIFY(withIntro > before); // "Intro" is finished
-        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written", 14, true);
+        show("Intro\n\n```go\nx\n```\n\nThe tail is being written", true);
         QCOMPARE(md.cachedChars(), withIntro);
         // once it's done, it is
-        md.segments("Intro\n\n```go\nx\n```\n\nThe tail is being written.", 14, false);
+        show("Intro\n\n```go\nx\n```\n\nThe tail is being written.", false);
         QVERIFY(md.cachedChars() > withIntro);
     }
 
@@ -5319,16 +5345,199 @@ Rectangle {
         QLocale::setDefault(QLocale::system());
     }
 
+    static double threadCpuMs() {
+        timespec ts{};
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+        return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+    }
+
+    // A made-up chat for the benchmark: 366 events in 60 turns. Each turn has a user message,
+    // 2–7 tool calls, and a markdown answer with a list, inline code and links; every second
+    // answer has a 5–30 line Go block, every fifth a table. Always the same.
+    static QVariantList syntheticHistory() {
+        QVariantList out;
+        int id = 0;
+        auto ev = [&](const char *type, const QVariantMap &payload) {
+            ++id;
+            out << QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", payload}, {"ts", 1700000000 + id}};
+        };
+        for (int turn = 0; turn < 60; ++turn) {
+            ev("user_message", {{"text", QString("Turn %1: please look at the scroll code and tell me what you find.").arg(turn)}});
+            const int tools = 2 + (turn * 7) % 5 + (turn % 10 == 0 ? 1 : 0);
+            for (int k = 0; k < tools; ++k)
+                ev("tool_call", {{"id", QString("c%1_%2").arg(turn).arg(k)}, {"title", QString("grep -n \"pattern%1\" src/file%2.cpp").arg(k).arg(turn)},
+                                 {"status", "completed"}, {"kind", "bash"}, {"output", QString("src/file%1.cpp:%2: match\n").arg(turn).arg(k).repeated(4)}});
+            QString md = QString("## Findings for turn %1\n\nI read **the code** in `src/chatpane%1.qml` and the [Qt docs](https://doc.qt.io/qt-6/qml-qtquick-listview.html). "
+                                 "The view keeps a `cacheBuffer` of rows and rebuilds the rest; see also [the spec](https://example.invalid/spec/%1).\n\n"
+                                 "- the first point, with `inline code` and a [link](https://example.invalid/a%1)\n"
+                                 "- a second point that is long enough to wrap onto another line in a narrow window, so layout has some work to do\n"
+                                 "  - a nested point with *emphasis*\n"
+                                 "- the third point\n\n"
+                                 "1. step one\n2. step two, `make -j4`\n3. step three\n\n").arg(turn);
+            if (turn % 2 == 0) {
+                const int lines = 5 + (turn * 11) % 26;
+                md += "```go\n";
+                for (int l = 0; l < lines; ++l)
+                    md += QString("    if v, err := load(ctx, \"key%1\"); err != nil { return fmt.Errorf(\"load %d: %w\", %1, err) } // line %1\n").arg(l);
+                md += "```\n\n";
+            }
+            if (turn % 5 == 0)
+                md += "| Variant | Mean | p90 |\n|---|---:|---:|\n| master | 32.4 ms | 41 ms |\n| fixed | `4.1 ms` | 9 ms |\n\n";
+            md += "That is all for this turn; tell me if you want the change.";
+            ev("assistant_text", {{"message_id", QString("m%1").arg(turn)}, {"text", md}});
+        }
+        return out;
+    }
+
+    // Pictures (SB_SHOTS) of an answer's rich text in the chat pane, dark then light: a heading,
+    // links and a chat-title link, inline code, nested and numbered lists, a table, code blocks
+    // (short, folded, expanded, a diff) and a streaming answer with its caret.
+    void transcriptRichTextShots() {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            QSKIP("set SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QTemporaryDir themeDir;
+        QDir(themeDir.path()).mkpath("theme");
+        auto look = [&](const QString &name) {
+            QFile colors(themeDir.path() + "/theme/colors.toml");
+            QVERIFY(colors.open(QIODevice::WriteOnly));
+            colors.write(paletteToml(name));
+        };
+        look("dark");
+        Theme theme(themeDir.path());
+        Markdown md(&theme);
+        md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+        PreviewSandbox preview;
+        Clipboard clipboard;
+        Backend backend("http://127.0.0.1:1");
+        backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "running"}});
+        QQuickView view;
+        view.engine()->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"theme", &theme}, {"backend", &backend}, {"markdown", &md}, {"preview", &preview}, {"clipboard", &clipboard}})
+            view.rootContext()->setContextProperty(name, obj);
+        view.setResizeMode(QQuickView::SizeRootObjectToView);
+        view.setSource(QUrl("qrc:/ChatPane.qml"));
+        QCOMPARE(view.status(), QQuickView::Ready);
+        view.resize(1000, 2300);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QString go;
+        for (int l = 0; l < 26; ++l)
+            go += QString("    total += weigh(items[%1], \"key-%1\") // line %1\n").arg(l);
+        const QString answer =
+            "## Scrolling, measured\n\n"
+            "The rows are rebuilt in `RichMessage.qml`; see [the ListView docs](https://doc.qt.io/qt-6/qml-qtquick-listview.html) "
+            "and the work in t07cb27175a, or `t07cb27175a` alone. **Bold** and *italic* stay as they were.\n\n"
+            "- first point, with `inline code` and a [link](https://example.invalid/a)\n"
+            "- a second point that is long enough to wrap onto another line, so the hanging indent shows how the list lays out its text\n"
+            "  - a nested point with *emphasis*\n"
+            "- third point\n\n"
+            "1. build: `make -j4`\n2. run the tests\n3. compare\n\n"
+            "| Variant | Mean | p90 |\n|---|---:|---:|\n| master | 40.5 ms | 50 ms |\n| fixed | `4.1 ms` | 9 ms |\n\n"
+            "```bash\nqmake6 clients/desktop/switchboard.pro && make -j4   # build\n./switchboard_tests chatPaneBenchmark\n```\n\n"
+            "```go\n" + go + "```\n\n"
+            "```go\n" + go + "```\n\n"
+            "```diff\n--- a/RichMessage.qml\n+++ b/RichMessage.qml\n@@ -74,4 +74,4 @@\n-    text: seg.html\n+    // filled from C++\n     textFormat: TextEdit.RichText\n```\n\n"
+            "That is all.";
+        backend.m_chat.setTidy(true);
+        backend.m_chat.load({QVariantMap{{"id", 1}, {"thread_id", "t1"}, {"type", "user_message"}, {"payload", QVariantMap{{"text", "Why is scrolling slow?"}}}, {"ts", 1700000001}},
+                             QVariantMap{{"id", 2}, {"thread_id", "t1"}, {"type", "assistant_text"}, {"payload", QVariantMap{{"message_id", "m1"}, {"text", answer}}}, {"ts", 1700000002}}});
+        backend.m_threadId = "t1";
+        emit backend.threadSelected();
+        backend.handleEvent({{"id", 0}, {"thread_id", "t1"}, {"type", "assistant_delta"},
+                             {"payload", QVariantMap{{"message_id", "m2"}, {"text", "Streaming now: a `fix` with [a link](https://example.invalid/b) and\n\n```go\nfunc main() {\n    fmt.Println(\"hi\")"}}}});
+        QTest::qWait(400);
+        // the second long block expanded, the first left folded
+        QList<QQuickItem *> tall;
+        std::function<void(QQuickItem *)> find = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (c->property("fold").isValid() && c->property("tall").toBool())
+                    tall << c;
+                find(c);
+            }
+        };
+        find(view.contentItem());
+        QCOMPARE(tall.size(), 2);
+        tall[1]->setProperty("expanded", true);
+        QTest::qWait(300);
+        QDir().mkpath(dir);
+        QVERIFY(view.grabWindow().save(dir + "/transcript-rich-dark.png"));
+        QSignalSpy changed(&md, &Markdown::changed);
+        look("light");
+        QVERIFY(changed.wait(3000));
+        QTest::qWait(400);
+        QVERIFY(view.grabWindow().save(dir + "/transcript-rich-light.png"));
+    }
+
+    // The documents the transcript is filled with (fill, fillCode) look as the HTML did: the
+    // same text, block spacing, lists, tables, links and colours.
+    void filledDocumentsMatchTheHtml() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        md.setChatTitles({{"t07cb27175a", "Fix chat follow"}});
+        auto describe = [](const QTextDocument &doc) { // every block's and fragment's formats
+            QStringList out;
+            for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
+                QString line;
+                QDebug(&line) << b.text() << b.blockFormat().properties() << b.charFormat().properties()
+                              << (b.textList() ? b.textList()->format().properties() : QMap<int, QVariant>())
+                              << bool(QTextCursor(b).currentTable());
+                for (auto it = b.begin(); !it.atEnd(); ++it)
+                    QDebug(&line) << it.fragment().text() << it.fragment().charFormat().properties();
+                out << line;
+            }
+            return out;
+        };
+        const QString text = "## Heading\n\nSee [docs](https://example.invalid/d), t07cb27175a and `code` **bold** *it*.\n\n"
+                             "- one\n- two with `x`\n  - nested\n\n1. first\n2. second\n\n| A | B |\n|---|---:|\n| 1 | `2` |\n\nend";
+        // (and texts that start with a list, a table, a heading; a document filled again)
+        for (const QString &md0 : {text, QString("- a\n- b `c`\n\nx"), QString("| a | b |\n|---|---|\n| 1 | 2 |"), QString("# Top\n\n> quoted")}) {
+            QTextDocument fromHtml, filled;
+            fromHtml.setHtml(md.render(md0, 15));
+            Markdown::put(&filled, md.proseDocument(text, 15));
+            Markdown::put(&filled, md.proseDocument(md0, 15));
+            const QStringList want = describe(fromHtml), got = describe(filled);
+            for (int i = 0; i < qMax(want.size(), got.size()); ++i)
+                if (want.value(i) != got.value(i))
+                    qWarning("block %d\n want %s\n got  %s", i, qPrintable(want.value(i)), qPrintable(got.value(i)));
+            QCOMPARE(got.join("\n"), want.join("\n"));
+        }
+        QString go;
+        for (int l = 0; l < 30; ++l)
+            go += QString("    x := f(\"s%1\") // c\n").arg(l);
+        for (const auto &[code, lang] : {std::pair<QString, QString>{go, "go"}, {"--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n same\n\n\tz\r\n", "diff"}}) {
+            for (int lines : {0, 20}) {
+                QTextDocument h, d;
+                h.setHtml(md.highlight(code, lang, lines));
+                Markdown::put(&d, md.codeDocument(code, lang, lines));
+                const QStringList want = describe(h), got = describe(d);
+                for (int i = 0; i < qMax(want.size(), got.size()); ++i)
+                    if (want.value(i) != got.value(i))
+                        qWarning("%s block %d\n want %s\n got  %s", qPrintable(lang), i, qPrintable(want.value(i)), qPrintable(got.value(i)));
+                QCOMPARE(got.join("\n"), want.join("\n"));
+            }
+        }
+    }
+
     // Opt-in benchmark of the transcript with a real chat's history: SB_BENCH_HISTORY names a
     // file with GET /threads/{id}/events' answer. Times the model load, opening the chat (the
     // first frame at its end) and scrolling it through, in the tidy and the details view.
+    // SB_BENCH_HISTORY=synthetic uses syntheticHistory() instead (reproducible, no file).
     void chatPaneBenchmark() {
         const QString path = qEnvironmentVariable("SB_BENCH_HISTORY");
         if (path.isEmpty())
-            QSKIP("set SB_BENCH_HISTORY to a chat's events JSON");
-        QFile f(path);
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QByteArray raw = f.readAll();
+            QSKIP("set SB_BENCH_HISTORY to a chat's events JSON, or to \"synthetic\"");
+        QByteArray raw;
+        if (path == "synthetic") {
+            raw = QJsonDocument::fromVariant(syntheticHistory()).toJson(QJsonDocument::Compact);
+        } else {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            raw = f.readAll();
+        }
         QElapsedTimer t;
         t.start();
         const QVariantList events = QJsonDocument::fromJson(raw).toVariant().toList();
@@ -5411,18 +5620,30 @@ Rectangle {
             // scroll from the end to the top and back, 300 px a frame
             const qreal height = list->property("contentHeight").toReal();
             QList<qint64> steps;
+            QList<double> cpu; // this thread's CPU time a frame: what the frame cost, however busy the machine is
             qreal y = list->property("contentY").toReal();
-            const qreal top = -list->property("topMargin").toReal();
+            // (the view lays rows out from its end: originY is negative and moves as rows are
+            // made, so the ends are read again on every step)
+            auto top = [&] { return list->property("originY").toReal() - list->property("topMargin").toReal(); };
+            auto bottom = [&] {
+                return list->property("originY").toReal() + list->property("contentHeight").toReal() + list->property("bottomMargin").toReal()
+                     - list->height();
+            };
             for (int dir : {-1, 1}) {
-                for (int i = 0; i < 400; ++i) {
-                    const qreal next = dir < 0 ? std::max(top, y - 300) : y + 300;
-                    if ((dir < 0 && y <= top) || (dir > 0 && next > list->property("contentHeight").toReal()))
+                for (int i = 0; i < 1000; ++i) {
+                    const qreal next = dir < 0 ? std::max(top(), y - 300) : std::min(bottom(), y + 300);
+                    if ((dir < 0 && y <= top()) || (dir > 0 && y >= bottom()))
                         break;
                     y = next;
+                    const double cpu0 = threadCpuMs();
                     t.restart();
+                    // (as the user's scrolling would: setting contentY isn't `moving`, so the view
+                    // would think it's still at the end and pull itself back there as rows grow)
+                    list->setProperty("atEnd", false);
                     list->setProperty("contentY", y);
                     frame();
                     steps << t.elapsed();
+                    cpu << threadCpuMs() - cpu0;
                 }
             }
             std::sort(steps.begin(), steps.end());
@@ -5432,6 +5653,10 @@ Rectangle {
             if (!steps.isEmpty())
                 qInfo("%s scroll (content %.0f px): %lld frames, mean %.1f ms, p90 %lld ms, max %lld ms", details ? "details" : "tidy", height,
                       qint64(steps.size()), double(sum) / steps.size(), steps[steps.size() * 9 / 10], steps.last());
+            std::sort(cpu.begin(), cpu.end());
+            if (!cpu.isEmpty())
+                qInfo("%s scroll, CPU time: mean %.1f ms, p90 %.1f ms, max %.1f ms", details ? "details" : "tidy",
+                      std::accumulate(cpu.begin(), cpu.end(), 0.0) / cpu.size(), cpu[cpu.size() * 9 / 10], cpu.last());
         }
     }
 
@@ -6351,6 +6576,7 @@ Rectangle {
         PreviewSandbox preview;
         h.view.rootContext()->setContextProperty("markdown", &md);
         h.view.rootContext()->setContextProperty("preview", &preview);
+        auto unload = qScopeGuard([&] { h.view.setSource(QUrl()); }); // (before `md` goes: the rows use it)
         h.view.setSource(QUrl("qrc:/ChatPane.qml")); QVERIFY(h.view.status() == QQuickView::Ready);
         h.view.show();
         QVERIFY(QTest::qWaitForWindowExposed(&h.view));

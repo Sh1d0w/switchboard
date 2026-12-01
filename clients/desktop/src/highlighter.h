@@ -4,12 +4,14 @@
 #include <QList>
 #include <QString>
 
+class QTextDocument;
+
 // A small, fast syntax highlighter for the code blocks agents write. One linear pass turns
 // the code into tokens (kind, start, length) using per-language keyword sets and a few
 // generic rules (strings, comments, numbers, calls, types and constants); unknown languages
 // get the generic rules only. toHtml() turns the tokens into escaped rich text, one <p> per
-// line, for a QML TextEdit. No regexes, no backtracking: the work is bounded by MaxChars,
-// and lines longer than MaxLine are shown plain.
+// line; toDocument() builds the same straight into a QTextDocument. No regexes, no
+// backtracking: the work is bounded by MaxChars, and lines longer than MaxLine are shown plain.
 namespace Highlight {
 
 enum Kind : quint8 {
@@ -64,6 +66,9 @@ QList<Token> tokenize(const QString &code, const QString &language);
 // Rich text for the code. lines > 0 renders only the first `lines` lines, lines < 0 only
 // the last -lines (a streaming block's tail); 0 renders everything.
 QString toHtml(const QString &code, const QString &language, const Palette &palette, int lines = 0);
+// The same, written straight into a document (empty, or its content is added to): a block per
+// line, character formats per token. No HTML to build or parse.
+void toDocument(QTextDocument &doc, const QString &code, const QString &language, const Palette &palette, int lines = 0);
 const char *kindName(Kind kind);
 
 } // namespace Highlight
