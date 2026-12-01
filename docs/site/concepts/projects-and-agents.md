@@ -92,8 +92,9 @@ with `pending`, or else the oldest with the same task (case and spacing aside). 
 same role started for other work leaves it listed.
 The apps list them in the sidebar, after the project's agents: a muted row with the role, how
 long it has waited ("waiting · 12m") and the first line of its task. **Drop** (hover on the
-desktop, tap on Android, then confirm with a second click) removes one: the coordinator no
-longer sees it and won't start it. `sbctl chats` lists them too.
+desktop, tap on Android, then confirm with a second click) removes one: the coordinator's state note no
+longer lists it, and its next turn brings a note that you dropped it, so it doesn't ask for the
+same work again. `sbctl chats` lists them too.
 
 <!-- source: internal/core/state.go; internal/core/ctl.go (/next); internal/store/pending.go -->
 
