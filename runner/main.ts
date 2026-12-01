@@ -376,8 +376,11 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
 const afterTurn: any[] = [];
 
 // While a turn runs, keep polling for control commands: cancel and restart cut it short; new
-// settings (reload), a compaction and a cleared context wait for its end (apply).
-function watchControl() {
+// settings (reload), a compaction and a cleared context wait for its end (apply). A compaction
+// is never cut short (whole): OpenCode keeps a cancelled one pending and finishes it at the
+// start of the next turn, in place of the answer to that turn's message. Stop then only
+// marks the chat stopped (the server does), and a restart waits for the summary.
+function watchControl(whole = false) {
   const ac = new AbortController();
   let restartWith: string | null = null;
   let reload = false;
@@ -388,7 +391,7 @@ function watchControl() {
         if (r.status !== 200) continue;
         const cmd = r.json;
         if (cmd.type === "cancel" || cmd.type === "restart") {
-          acp.notify("session/cancel", { sessionId });
+          if (!whole) acp.notify("session/cancel", { sessionId });
           if (cmd.type === "restart") restartWith = cmd.preface ?? "";
         } else if (cmd.type === "reload") reload = true;
         else if (cmd.type === "compact" || cmd.type === "clear") afterTurn.push(cmd);
@@ -412,13 +415,13 @@ function watchControl() {
 // /compact: OpenCode's ACP agent takes a prompt that is only "/compact" for its built-in
 // command and summarises the session (session.summarize), as it does by itself when the
 // context fills. It's a turn of its own, marked compact (the server does nothing else a turn
-// does), so the apps show the chat working and Stop stops it. The summary arrives as the
-// agent's text; the gateway reports the compaction (context_compacted).
+// does), so the apps show the chat working; it runs to its end (watchControl). The summary
+// arrives as the agent's text; the gateway reports the compaction (context_compacted).
 async function compactNow() {
   if (acp.dead) await restartAgent(null);
   emit("run_started", { mail_ids: [], compact: true });
   await flush();
-  const watch = watchControl();
+  const watch = watchControl(true);
   let stopReason = "error";
   try {
     // (never with a preface: the text must be the command alone; a pending preface waits)

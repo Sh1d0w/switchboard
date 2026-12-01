@@ -13,7 +13,8 @@ import (
 //     as the context fills: the runner sends the agent a prompt that is only "/compact",
 //     which OpenCode's ACP agent takes for its built-in command (session.summarize). It runs
 //     as a turn of its own (run_started/run_finished with compact: true), so the apps show
-//     the chat working and Stop stops it; the gateway reports it as context_compacted.
+//     the chat working; it runs to its end (Stop marks the chat stopped: runner/main.ts
+//     watchControl). The gateway reports it as context_compacted.
 //   - Clear starts the agent's next turn from a fresh session: the system prompt (project
 //     memory, skills, role) and nothing of the conversation. The transcript stays (it is the
 //     record) with a context_cleared line where the agent's context begins again, and the
@@ -50,12 +51,15 @@ func (e *Engine) CompactContext(threadID string) (ContextAction, error) {
 	if s, ok := e.Stats(t.ID); ok && s.cleared { // (OpenCode would summarise an empty conversation)
 		return ContextAction{}, conflict("Nothing to compact: the context was just cleared.")
 	}
-	rt := e.queueControl(t.ID, Command{Type: "compact"})
+	if t.DoneBy != "" || t.Archived { // (its container and workspace may be freed: not brought back for this)
+		return ContextAction{}, conflict("Nothing to compact: the chat is done or archived.")
+	}
+	rt := e.queueControl(t.ID, Command{Type: "compact"}, true)
+	// started when it isn't running (a runtime can outlive its container until the next sweep)
+	e.wake(t.ID)
 	if rt == nil {
-		e.wake(t.ID)
 		return ContextAction{}, nil
 	}
-	rt.signal()
 	if rt.isOld() { // (an older runner doesn't know the command: renewed first, runnerrenew.go)
 		e.renewForControl(rt)
 	}
@@ -74,12 +78,16 @@ func (e *Engine) ClearContext(threadID string) (ContextAction, error) {
 		return ContextAction{}, err
 	}
 	_ = e.st.DropSystemMail(t.ID, handoffLead)
-	rt := e.liveRuntime(t.ID)
-	if rt == nil { // nothing runs it: the next start is a fresh session
+	// Nothing runs it (or its container is gone, and the sweep drops its runtime): the next
+	// start is a fresh session already. Else the runner says when it's done (contextWasCleared).
+	var rt *threadRT
+	if live := e.liveRuntime(t.ID); live != nil && e.containerRunning(live) {
+		rt = e.queueControl(t.ID, Command{Type: "clear"}, false)
+	}
+	if rt == nil {
 		e.contextWasCleared(t)
 		return ContextAction{}, nil
 	}
-	rt.pushOnce(Command{Type: "clear"}) // the runner says when it's done (contextWasCleared)
 	if rt.isOld() {
 		e.renewForControl(rt)
 	}
@@ -100,24 +108,29 @@ func (e *Engine) contextWasCleared(t *store.Thread) {
 	}
 }
 
-// queueControl gives a command to the chat's runtime, or keeps it for the runtime its start
-// makes (nil: there is none yet). One of a kind waits at a time.
-func (e *Engine) queueControl(threadID string, c Command) *threadRT {
+// queueControl gives a command to the chat's runtime, or (keep) keeps it for the runtime its
+// next start makes (nil: there is none). Under e.mu, so a runtime dropped meanwhile hands it
+// on (dropRuntime). One of a kind waits at a time.
+func (e *Engine) queueControl(threadID string, c Command, keep bool) *threadRT {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	rt := e.rts[threadID]
-	if rt == nil {
-		if e.queued == nil {
-			e.queued = map[string][]Command{}
-		}
-		if !slices.ContainsFunc(e.queued[threadID], func(q Command) bool { return q.Type == c.Type }) {
-			e.queued[threadID] = append(e.queued[threadID], c)
-		}
-	}
-	e.mu.Unlock()
 	if rt != nil {
 		rt.pushOnce(c)
+	} else if keep {
+		e.keepQueued(threadID, c)
 	}
 	return rt
+}
+
+// keepQueued keeps a command for the chat's next runtime (under e.mu).
+func (e *Engine) keepQueued(threadID string, c Command) {
+	if e.queued == nil {
+		e.queued = map[string][]Command{}
+	}
+	if !slices.ContainsFunc(e.queued[threadID], func(q Command) bool { return q.Type == c.Type }) {
+		e.queued[threadID] = append(e.queued[threadID], c)
+	}
 }
 
 // conflictError is a 409 that says only why (store.ErrConflict's own words are a storage

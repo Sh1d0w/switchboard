@@ -209,6 +209,15 @@ func (e *Engine) dropRuntime(threadID string) {
 	e.mu.Lock()
 	rt := e.rts[threadID]
 	delete(e.rts, threadID)
+	if rt != nil { // the user's /compact or /clear not taken yet waits for its next start (contextactions.go)
+		rt.mu.Lock()
+		for _, c := range rt.control {
+			if newControl(c) {
+				e.keepQueued(threadID, c)
+			}
+		}
+		rt.mu.Unlock()
+	}
 	e.mu.Unlock()
 	defer func() {
 		if rt != nil {
