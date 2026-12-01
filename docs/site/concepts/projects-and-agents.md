@@ -204,12 +204,34 @@ Switchboard also ends a turn on its own when it goes round in circles. Its last 
 were the same few calls with the same results, it was told so (with the
 [advisor](advisor.md)'s view when the project has one), and its next 20 calls went round again,
 or it moved on for a while and then went round in a loop again in the same turn.
-A turn also ends at 2000 tool calls. The chat says why, and an agent's coordinator is told, so it
-can send a clearer instruction or tell you. The workspace and branch stay as they were, and a new
-message starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`),
-and the check right after each, don't count.
 
-<!-- source: internal/core/loopguard.go -->
+It also watches for a turn that gets nowhere without repeating any call exactly. It counts:
+
+- **repeats**: how many of the last 40 results were the same as an earlier result in the turn;
+- **calls without progress**: calls since the agent last changed a file (an edit, or a command
+  that writes outside `/tmp` and wasn't run before) or read a file or page it hadn't read yet;
+- **silence**: calls since the agent last wrote a word of reasoning or text;
+- **edits put back**: an edit undone (old and new text swapped, a `sed` substitution and its
+  inverse, a file written back to what it was), or the same edit made again.
+
+The agent is warned when 40 calls have changed nothing and half of the last 40 results repeat,
+or 80 calls have changed nothing, the last 40 without a word, and a fifth repeat, or it has put
+its edits back twice. The warning says what Switchboard saw, and asks the agent to write down
+its hypothesis and the one check that would settle it, or to say what blocks it (to its
+coordinator, or to you) instead of searching more. It never consults the advisor. A warning from
+either watch counts for both: if the agent loops, or the same evidence builds up again over the
+next 40 calls, the turn ends.
+
+At 150 tool calls the agent is told how long the turn has been (nothing else follows from it),
+and a turn ends at 400 tool calls. Healthy turns in real chats took up to about 160 calls; the
+stuck ones went on for 478 and, once, 4925.
+
+When a turn ends this way, the chat says why, and an agent's coordinator is told, so it can send
+a clearer instruction or tell you. The workspace and branch stay as they were, and a new message
+starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`), and the
+check right after each, don't count.
+
+<!-- source: internal/core/loopguard.go; internal/core/progress.go -->
 
 <!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant) -->
 

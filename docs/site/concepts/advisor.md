@@ -42,8 +42,9 @@ A chat in a loop rarely thinks of consulting. This advice comes as Switchboard's
 not as a second opinion to weigh: act on it now, and an agent whose record contradicts it tells
 its coordinator what blocks it instead of going back to the loop. If it keeps looping after the
 advice, or loops again later in the same turn, Switchboard ends its turn and tells its
-coordinator. Without an advisor the warning comes alone. See
-[Stopping](projects-and-agents.md#stopping).
+coordinator. Without an advisor the warning comes alone. A chat that gets nowhere without
+looping (calls that change nothing, results it has seen before) gets a plain warning: the
+advisor isn't asked for that one. See [Stopping](projects-and-agents.md#stopping).
 
 A chat that already consulted on its plan in that turn isn't reminded. A chat can consult at
 most **6 times per turn**; a consultation Switchboard makes for a chat caught in a loop counts
