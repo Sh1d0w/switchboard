@@ -33,11 +33,20 @@ func TestClassifyShell(t *testing.T) {
 		{"cp src/shot.png /work/.scratch/", "", want{}},
 		{"echo hi > notes.md; echo x > /tmp/y; echo ok >/dev/null", "", want{}},
 		{"echo 'const x = 1' > config.go", "", want{writes: true}},
-		{"echo x > run.sh", "/work", want{}}, // (right in /work: no repository's)
-		{"git merge --ff-only origin/sb/t1", "", want{}},
+		{"echo x > run.sh", "/work", want{}},                         // (right in /work: no repository's)
+		{"git merge --ff-only origin/sb/t1", "", want{writes: true}}, // (a fast-forward changes the files too)
+		{"git -C /work/app merge origin/sb/t1", "", want{writes: true}},
+		{"git -C /work/.scratch/pr merge x", "", want{}},
+		{"git checkout -b fix", "", want{}},
+		{"git reset --soft HEAD~1", "", want{}},
+		{`go test ./... && echo ">>> done"`, "", want{runs: true, after: true, and: true}},
+		{`grep -n ">= 3" x.go`, "", want{}},
+		{`python3 -c 'import sys; sys.stdout.write("x")'`, "", want{runs: true, after: true, own: true}},
+		{"command -v go && go test ./...", "", want{runs: true, after: true, own: true}},
+		{"command -v go", "", want{}},
 		{"git merge origin/sb/t1", "", want{writes: true}},
 		{"git apply fix.patch", "/work/.scratch/pr", want{}},
-		{"git stash -q && make test && git stash pop", "", want{runs: true, after: true, and: true}},
+		{"git stash -q && make test && git stash pop", "", want{writes: true, runs: true, and: true}},
 		{"./gradlew test", "", want{runs: true, after: true, own: true}},
 		{"cd bin && ./test 2>&1 | tail -5", "", want{runs: true, after: true}},
 		{"rm -rf build && make", "", want{runs: true, after: true, own: true}},
@@ -65,18 +74,18 @@ func exitP(n int) *int { return &n }
 func TestRunLedger(t *testing.T) {
 	step := func(led *runLedger, kind, status, title, input string, exit *int, timedOut bool) {
 		led.Steps++
-		led.add(kind, status, title, input, exit, timedOut)
+		led.add(toolStep{Kind: kind, Status: status, Title: title, Input: input, Exit: exit, TimedOut: timedOut}, int64(led.Steps))
 	}
 	none := func(s string) string { return s }
 
 	var led runLedger
 	step(&led, "execute", "completed", "go test ./...", "", exitP(0), false)
-	if led.header(none) != "" || led.unverified() != "" {
-		t.Errorf("no change in the task: %q %q", led.header(none), led.unverified())
+	if led.runLine(none) != "" || led.unverified() != "" {
+		t.Errorf("no change in the task: %q %q", led.runLine(none), led.unverified())
 	}
 	step(&led, "edit", "completed", "internal/x.go", `{"filePath":"/work/app/internal/x.go","oldString":"a"`, nil, false)
 	step(&led, "execute", "completed", "git status", "", exitP(0), false)
-	if h := led.header(none); h != "[Switchboard] Nothing was run after the last file change (step 2 of 3)." || led.unverified() != "nothing" {
+	if h := led.runLine(none); h != "Nothing was run after the last file change (step 2 of 3)." || led.unverified() != "nothing" {
 		t.Errorf("nothing run: %q %q", h, led.unverified())
 	}
 	step(&led, "edit", "failed", "internal/y.go", `{"filePath":"/work/app/internal/y.go"}`, nil, false) // (a failed edit changed nothing)
@@ -101,8 +110,8 @@ func TestRunLedger(t *testing.T) {
 	step(&led, "execute", "completed", "make check", "", nil, true)
 	step(&led, "execute", "completed", "npm test", "", nil, false)
 	step(&led, "execute", "failed", "make lint", "", nil, false)
-	h := led.header(func(s string) string { return strings.ReplaceAll(s, "check", "*****") })
-	for _, want := range []string{"[Switchboard] After the last file change (step 2 of 13): ran ", "`go build ./... 2>&1 | tail -3` (exit 0 of the whole line)",
+	h := led.runLine(func(s string) string { return strings.ReplaceAll(s, "check", "*****") })
+	for _, want := range []string{"After the last file change (step 2 of 13): ran ", "`go build ./... 2>&1 | tail -3` (piped: its own result unknown)",
 		"`make *****` (timed out)", "`npm test` (exit unknown)", "`make lint` (didn't finish)", "(and 2 more before them)."} {
 		if !strings.Contains(h, want) {
 			t.Errorf("header lacks %q: %s", want, h)
@@ -134,7 +143,34 @@ func TestRunLedger(t *testing.T) {
 	var sec runLedger
 	step(&sec, "edit", "completed", "x.go", `{"filePath":"/work/app/x.go"}`, nil, false)
 	step(&sec, "execute", "completed", strings.Repeat("y", 74)+" TOKEN=hunter2secret ./check", "", exitP(0), false)
-	if h := sec.header(func(s string) string { return strings.ReplaceAll(s, "hunter2secret", "*****") }); strings.Contains(h, "hunt") {
+	if h := sec.runLine(func(s string) string { return strings.ReplaceAll(s, "hunter2secret", "*****") }); strings.Contains(h, "hunt") {
 		t.Errorf("a secret's head shows: %s", h)
+	}
+}
+
+// The ledger on fingerprints: a reviewer that checks out a branch and only reads has changed
+// the work tree (the run line says by what); a call without a fingerprint (skipped) makes the
+// known one unknown, so the test run after it isn't blamed for its change.
+func TestRunLedgerFingerprints(t *testing.T) {
+	var led runLedger
+	led.tree = "t0"
+	step := func(cmd, tree string, exit int, changed ...string) {
+		led.Steps++
+		led.add(toolStep{Kind: "execute", Status: "completed", Title: cmd, Input: `{"command":"…"}`, Exit: &exit, Tree: tree, TreeChanged: changed}, int64(led.Steps))
+	}
+	step("git fetch origin && git checkout pr-36", "t1", 0, "app/x.go", "app/y.go")
+	step("git diff main...HEAD", "t1", 0)
+	step("rg -n Evict internal/", "t1", 0)
+	if got := led.runLine(func(s string) string { return s }); got != "Nothing was run after the last file change (step 1 of 3, by `git fetch origin && git checkout pr-36`)." {
+		t.Errorf("a reviewer's checkout: %q", got)
+	}
+	led = runLedger{tree: "t0"}
+	step("python3 /tmp/patch.py", "t1", 0, "app/x.go")
+	led.Steps++
+	led.add(toolStep{Kind: "execute", Status: "completed", Title: "python3 /tmp/patch2.py", Input: `{"command":"…"}`}, int64(led.Steps)) // (tree_skipped)
+	step("go test ./...", "t2", 0)
+	// (the skipped call reads as a run: nothing in it says it writes; the test after it isn't the change)
+	if led.ChangeStep != 1 || len(led.Runs) != 2 || led.Runs[1].Cmd != "go test ./..." {
+		t.Errorf("after a skipped fingerprint: change at %d, runs %+v", led.ChangeStep, led.Runs)
 	}
 }

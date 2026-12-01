@@ -85,8 +85,11 @@ an agent is working, or that it's waiting on something, unless the note says so.
 a fifth, it isn't started, and nothing starts it later on its own (there is no queue). It's
 tracked instead: the note lists it at the start of every turn, with how long it has waited,
 until the coordinator starts it (once a slot is free) or drops it with a reason. A retry of
-the same request doesn't add a second one. An agent that has just reported no longer takes a slot, even while its turn ends, so the turn its report starts can start a pending spawn. Starting an agent clears one pending spawn: the
-oldest with the same task (case and spacing aside), or else the oldest with the same role.
+the same request doesn't add a second one. An agent that has just reported no longer takes a slot while its turn ends (for a minute after
+its report; one that goes on working longer takes it again), so the turn its report starts can
+start a pending spawn. Starting an agent clears one pending spawn: the one `spawn_agent` names
+with `pending`, or else the oldest with the same task (case and spacing aside). An agent of the
+same role started for other work leaves it listed.
 The apps list them in the sidebar, after the project's agents: a muted row with the role, how
 long it has waited ("waiting · 12m") and the first line of its task. **Drop** (hover on the
 desktop, tap on Android, then confirm with a second click) removes one: the coordinator no

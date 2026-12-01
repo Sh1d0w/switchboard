@@ -60,6 +60,7 @@ type loopState struct {
 	nudge      string      // the warning to hand over with the next tool result
 	prog       progress    // the progress watchdog's bookkeeping (progress.go)
 	stalled    bool        // the watchdog warned this turn: a loop or a stall after that stops it
+	noted      bool        // the turn was told how long it has taken (stepNote)
 }
 
 // waitingCall: a call that waits on purpose (for messages, CI, a server coming up), by its
@@ -112,8 +113,11 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 	}
 	if typ == "run_started" {
 		off := e.isTidy(t)
+		var start struct{ Tree string }
+		_ = json.Unmarshal(payload, &start)
 		rt.mu.Lock()
 		rt.loop = loopState{turn: rt.loop.turn + 1, off: off}
+		rt.loop.prog.started(start.Tree) // (the work tree's fingerprint the turn's changes start from)
 		rt.mu.Unlock()
 		return
 	}
@@ -191,8 +195,8 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 			l.stalled, l.nudge = true, joinNotes(l.nudge, stallWarning(t, st))
 			l.prog.afresh()
 			l.recent, l.titles = nil, nil // (a loop guard stop needs a whole window from here)
-		case counted == stepNoteAt:
-			l.nudge = joinNotes(l.nudge, stepNote(t, counted))
+		case counted >= stepNoteAt && !l.noted: // (once; a call that brought another note doesn't lose it)
+			l.noted, l.nudge = true, joinNotes(l.nudge, stepNote(t, counted))
 		}
 	}
 	if why != "" {

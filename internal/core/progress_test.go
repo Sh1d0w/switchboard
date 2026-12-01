@@ -99,13 +99,13 @@ func TestProgressLeavesHealthyWorkAlone(t *testing.T) {
 // a fresh window, the turn is stopped and the coordinator told.
 func TestProgressRepeatsWarnThenStop(t *testing.T) {
 	a, h, rt := watchedHelper(t)
-	seen := []string{"lib/a.dart:3: ScrollCacheExtent", "No files found", "error: Undefined name 'ScrollCacheExtent'", "(no output)", "export 'src/viewport.dart';"}
+	seen := []string{"lib/a.dart:3: ScrollCacheExtent", "No files found", "error: Undefined name 'ScrollCacheExtent'", "lib/b.dart:9: ScrollCacheExtent", "export 'src/viewport.dart';"}
 	i := 0
 	stuck := func(n int) string {
 		var nudge string
 		for k := 0; k < n; k++ {
 			i++
-			if i%7 == 0 {
+			if i%progressRepeatIdle == progressRepeatQuiet { // (a word now and then, not between the calls)
 				think(a, rt, h)
 			}
 			cmd := fmt.Sprintf(`grep -rn "ScrollCacheExtent" /opt/flutter/packages/flutter/lib/src/widgets/ -m %d`, i) // (never the same call twice)
@@ -136,7 +136,7 @@ func TestProgressRepeatsWarnThenStop(t *testing.T) {
 	if cancels(rt) != 1 {
 		t.Fatalf("not stopped: %d cancels", cancels(rt))
 	}
-	if errs := loopErrors(t, a.e, h); len(errs) != 1 || !strings.Contains(errs[0], "Switchboard stopped this turn: it was warned earlier in this turn, and still it made 80 tool calls") {
+	if errs := loopErrors(t, a.e, h); len(errs) != 1 || !strings.Contains(errs[0], "Switchboard stopped this turn: it was warned earlier in this turn, and still it made 40 tool calls") || !strings.Contains(errs[0], "(80 calls this turn)") {
 		t.Errorf("why: %q", errs)
 	}
 	if n, _ := a.e.st.PendingMail(a.lead.ID); n != 1 {
@@ -280,24 +280,59 @@ func TestProgressRevertsWarn(t *testing.T) {
 	}
 }
 
-// What counts as changing files.
-func TestProgressWrites(t *testing.T) {
-	for cmd, want := range map[string]bool{
-		`cd /work/app && sed -i 's/a/b/' x.go`:                                     true,
-		`cat > /work/app/lib/main.dart <<'EOF'`:                                    true,
-		`echo hi >> notes.txt`:                                                     true,
-		`python3 - <<'EOF'\np='a.py'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF`: true,
-		`git checkout -- lib/a.dart`:                                               true,
-		`gofmt -w internal/core/x.go`:                                              true,
-		`go test ./... 2>&1 | tail -5`:                                             false,
-		`grep -n "list->positionViewAtEnd" src/ChatPane.qml`:                       false,
-		`go build ./... >/dev/null 2>&1`:                                           false,
-		`sed -n 1,80p internal/core/engine.go`:                                     false,
-		`cd /tmp/tsc_test && cat > lib/main.dart <<'EOF'`:                          false, // (scratch)
-		`ls -la /work/app`:                                                         false,
+// What counts as changing files (changeOf, shared with the run ledger): with a fingerprint,
+// a different one, unless only documentation or build output changed, or only a formatter
+// ran; without one (an older runner), what the command or the tool says.
+func TestChangeOf(t *testing.T) {
+	sh := func(cmd string) toolStep {
+		return toolStep{Title: cmd, Kind: "execute", Status: "completed", Input: `{"command":"…"}`}
+	}
+	fp := func(s toolStep, tree string, changed ...string) toolStep {
+		s.Tree, s.TreeChanged = tree, changed
+		return s
+	}
+	for _, c := range []struct {
+		name          string
+		known         string
+		s             toolStep
+		changed, meas bool
+	}{
+		// measured
+		{"an edit via a python script", "t0", fp(sh("cat > /tmp/patch.py << 'EOF'\nopen('/work/repo/x.go','w').write(s)\nEOF\npython3 /tmp/patch.py"), "t1", "repo/x.go"), true, true},
+		{"a quoted > in a test run", "t0", fp(sh(`go test ./... && echo ">>> done"`), "t0"), false, true},
+		{"sys.stdout.write", "t0", fp(sh(`python3 -c 'import sys; sys.stdout.write("x")'`), "t0"), false, true},
+		{"git -C … merge", "t0", fp(sh("git -C /work/repo merge x"), "t1", "repo/a.go", "repo/b.go"), true, true},
+		{"only docs", "t0", fp(sh("echo x >> README.md"), "t1", "repo/README.md", "repo/docs/site/a.md"), false, true},
+		{"build output", "t0", fp(sh("go test -coverprofile=c.out ./..."), "t1", "repo/c.out"), false, true},
+		{"an unignored binary", "t0", fp(sh("go build ./cmd/x"), "t1", "repo/cmd/x/x"), true, true},
+		{"a formatter", "t0", fp(sh("gofmt -w internal/x.go"), "t1", "repo/internal/x.go"), false, true},
+		{"too many to list", "t0", toolStep{Title: "x", Kind: "execute", Status: "completed", Tree: "t1", TreeMore: 3}, true, true},
+		{"an edit tool, same tree", "t0", fp(toolStep{Title: "x.go", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/repo/x.go"}`}, "t0"), false, true},
+		{"a failed call that changed files", "t0", toolStep{Title: "./gen.sh", Kind: "execute", Status: "failed", Tree: "t1", TreeChanged: []string{"repo/gen.go"}}, true, true},
+		{"a read", "t0", toolStep{Title: "x.go", Kind: "read", Status: "completed"}, false, false},
+		// guessed (no fingerprint, or none known before it)
+		{"no baseline: guessed", "", fp(sh("sed -i 's/a/b/' x.go"), "t1"), true, false},
+		{"sed -i", "", sh(`cd /work/app && sed -i 's/a/b/' x.go`), true, false},
+		{"heredoc into code", "", sh("cat > /work/app/lib/main.dart <<'EOF'\nx\nEOF"), true, false},
+		{"notes", "", sh(`echo hi >> notes.md`), false, false},
+		{"python script", "", sh("python3 - <<'EOF'\np='a.py'\ns=open(p).read()\nopen(p,'w').write(s)\nEOF"), true, false},
+		{"stdout only", "", sh(`python3 -c 'import sys; sys.stdout.write("x")'`), false, false},
+		{"git checkout --", "", sh(`git checkout -- lib/a.dart`), true, false},
+		{"git -C merge", "", sh(`git -C /work/repo merge x`), true, false},
+		{"git stash pop", "", sh(`git stash pop`), true, false},
+		{"gofmt -w", "", sh(`gofmt -w internal/core/x.go`), false, false},
+		{"test run", "", sh(`go test ./... 2>&1 | tail -5`), false, false},
+		{"quoted > in grep", "", sh(`grep -n ">= 3" x.go`), false, false},
+		{"quoted >>> in echo", "", sh(`go test ./... && echo ">>> done"`), false, false},
+		{"build to null", "", sh(`go build ./... >/dev/null 2>&1`), false, false},
+		{"scratch", "", sh(`cd /tmp/tsc_test && cat > lib/main.dart <<'EOF'`), false, false},
+		{"edit tool", "", toolStep{Title: "x.go", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/app/x.go"}`}, true, false},
+		{"edit tool as other", "", toolStep{Title: "x.go", Kind: "other", Status: "completed", Input: `{"filePath":"/work/app/x.go","oldString":"a","newString":"b"}`}, true, false},
+		{"edit of docs", "", toolStep{Title: "a.md", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/app/docs/a.md"}`}, false, false},
 	} {
-		if got := writes(cmd); got != want {
-			t.Errorf("writes(%q) = %v, want %v", cmd, got, want)
+		got := changeOf(c.known, c.s)
+		if got.changed != c.changed || got.measured != c.meas {
+			t.Errorf("%s: changed %v measured %v, want %v %v", c.name, got.changed, got.measured, c.changed, c.meas)
 		}
 	}
 }
@@ -478,5 +513,141 @@ func TestProgressStartsAfreshWithTheLoopWarning(t *testing.T) {
 	a.e.loopWatch(rt, h, "tool_call", loopA)
 	if cancels(rt) != 0 {
 		t.Fatal("stopped on the first call after the warning")
+	}
+}
+
+// Regressions from a review of real turns, never warned: testing a phone app (tap, empty
+// output; a screenshot into the same file; reading it; a thought every round), with and
+// without the runner's fingerprints; and an agent reading code only through rg, without a
+// word, many of its searches finding nothing and a few finding the same lines again.
+func TestProgressLeavesTestingAndReadingAlone(t *testing.T) {
+	withTree := func(ev json.RawMessage, tree string) json.RawMessage {
+		if tree == "" {
+			return ev
+		}
+		var m map[string]any
+		_ = json.Unmarshal(ev, &m)
+		m["tree"] = tree
+		b, _ := json.Marshal(m)
+		return b
+	}
+	for _, tree := range []string{"", "t0"} {
+		a, h, rt := watchedHelper(t)
+		a.e.loopWatch(rt, h, "run_started", json.RawMessage(`{"tree":"t0"}`))
+		calls := 0
+		call := func(ev json.RawMessage) {
+			calls++
+			a.e.loopWatch(rt, h, "tool_call", ev)
+			if n := rt.takeNudge(); n != "" && !strings.Contains(n, "This turn has taken") {
+				t.Fatalf("tree %q, call %d: %q", tree, calls, n)
+			}
+		}
+		for i := 0; calls < 3*progressWindow+progressQuietIdle; i++ {
+			think(a, rt, h)
+			call(withTree(shCall(fmt.Sprintf("adb shell input tap 540 %d", 1200+i%3*100), ""), tree))
+			call(withTree(shCall("adb exec-out screencap -p > /work/.scratch/s.png", ""), tree))
+			call(readCall("/work/.scratch/s.png", "Image read successfully"))
+		}
+		if cancels(rt) != 0 {
+			t.Errorf("tree %q: the UI test was stopped", tree)
+		}
+	}
+
+	a, h, rt := watchedHelper(t)
+	for i := 1; i <= 2*progressQuietIdle; i++ {
+		out := fmt.Sprintf("internal/core/f%d.go:%d: func sym%d()", i, i, i)
+		switch {
+		case i%6 == 0:
+			out = "" // (nothing found)
+		case i%6 == 3:
+			out = "(no output)\n[exit 1]" // (nothing found, with the exit line the agent's plugin adds)
+		case i%10 == 1:
+			out = "internal/core/engine.go:40: type Engine struct" // (the same lines found again)
+		}
+		a.e.loopWatch(rt, h, "tool_call", shCall(fmt.Sprintf(`rg -n "sym%d" internal/`, i), out))
+		if n := rt.takeNudge(); n != "" && !strings.Contains(n, "This turn has taken") {
+			t.Fatalf("the rg reader, call %d: %q", i, n)
+		}
+	}
+	if cancels(rt) != 0 {
+		t.Error("the rg reader was stopped")
+	}
+}
+
+// With the runner's fingerprints, a change is the work tree moving to contents it hadn't had
+// this turn, whatever made it; going back to earlier contents is an undo, and doing so twice
+// since the last new contents, with nothing else changed for a while, is back and forth.
+func TestProgressFingerprints(t *testing.T) {
+	var p progress
+	p.started("t0")
+	obs := func(cmd, tree string, changed ...string) stall {
+		st, _ := p.observe(toolStep{Title: cmd, Kind: "execute", Status: "completed", Input: `{"command":"…"}`, Output: tree, Tree: tree, TreeChanged: changed})
+		return st
+	}
+	if st := obs("python3 /tmp/patch.py", "t1", "app/x.go"); st.idle != 0 {
+		t.Fatalf("a script's edit isn't a change: idle %d", st.idle)
+	}
+	if st := obs(`go test ./... && echo ">>> done"`, "t1"); st.idle != 1 {
+		t.Fatalf("a test run with a quoted > changed files: idle %d", st.idle)
+	}
+	if st := obs("echo x >> README.md", "t2", "app/README.md"); st.idle != 2 {
+		t.Fatalf("a docs change counted: idle %d", st.idle)
+	}
+	if st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go"); st.idle != 3 || st.reverts != 0 { // (back: an undo)
+		t.Fatalf("an undo: idle %d, reverts %d", st.idle, st.reverts)
+	}
+	if st := obs("python3 /tmp/patch.py", "t1", "app/x.go"); st.reverts != 1 {
+		t.Fatalf("made again: reverts %d", st.reverts)
+	}
+	for i := 0; i < progressRevertIdle; i++ {
+		obs(fmt.Sprintf("go test -run X%d ./...", i), "t1")
+	}
+	st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go")
+	if _, stalled := p.stalled(); !stalled || st.why != "reverts" || st.reverts != 2 {
+		t.Fatalf("back and forth: %+v", st)
+	}
+	if st := obs("python3 /tmp/patch2.py", "t9", "app/y.go"); st.idle != 0 || st.reverts != 0 {
+		t.Fatalf("new contents: %+v", st)
+	}
+	// comparing with and without a change through git (stash, test, pop; again later) is no
+	// back and forth, however often
+	p = progress{}
+	p.started("t0")
+	obs("python3 /tmp/patch.py", "t1", "app/x.go")
+	for round := 0; round < 3; round++ {
+		obs("git stash", "t0", "app/x.go")
+		obs("go test ./...", "t0")
+		if st := obs("git stash pop", "t1", "app/x.go"); st.reverts != 0 {
+			t.Fatalf("round %d: stash and pop counted as back and forth: %+v", round, st)
+		}
+		for i := 0; i < progressRevertIdle; i++ {
+			obs(fmt.Sprintf("rg -n sym%d%d", round, i), "t1")
+		}
+	}
+	if st, _ := p.stalled(); st.reverts != 0 || st.why == "reverts" { // (the same outputs repeat here: that's the other trigger's)
+		t.Fatalf("stash and pop counted as back and forth: %+v", st)
+	}
+	// a call that may have changed files without a fingerprint (the runner skipped it): the
+	// next fingerprint isn't blamed for its change
+	p = progress{}
+	p.started("t0")
+	obs("python3 /tmp/patch.py", "t1", "app/x.go")
+	p.observe(toolStep{Title: "python3 /tmp/patch2.py", Kind: "execute", Status: "completed", Input: `{"command":"…"}`, Output: "x"})
+	if st := obs("go test ./...", "t2"); st.idle != 2 { // (neither is a change: idle goes on)
+		t.Fatalf("a test run after a skipped fingerprint taken for a change: idle %d", st.idle)
+	}
+	// a read of a file whose contents changed since it was last read is a new read
+	var q progress
+	read := func(out string) stall {
+		st, _ := q.observe(toolStep{Title: "x.go", Kind: "read", Status: "completed", Input: `{"filePath":"/work/app/x.go"}`, Output: out})
+		return st
+	}
+	read("v1")
+	q.observe(toolStep{Title: "ls", Kind: "execute", Status: "completed", Input: `{"command":"ls"}`, Output: "x.go"})
+	if st := read("v1"); st.idle != 2 {
+		t.Fatalf("the same read again: idle %d", st.idle)
+	}
+	if st := read("v2"); st.idle != 0 {
+		t.Fatalf("a read of new contents: idle %d", st.idle)
 	}
 }

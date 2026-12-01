@@ -37,7 +37,8 @@ func str(desc string) map[string]any { return map[string]any{"type": "string", "
 var allTools = []ToolDef{
 	{"spawn_agent", "Start an agent with its own container and git branch to do one self-contained task. Returns the agent's id. Its report, and any question it has, arrive as messages: a coordinator ends its turn and is woken by them; another agent waits with wait_for_messages.",
 		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'), or the id in a model the user mentioned ([model \"…\" on account \"…\", id \"…\"] in the user's own message); leave out to give the agent the project's default agent model, or yours when none is set"),
-			"effort": map[string]any{"type": "string", "enum": effortLevels, "description": "Optional: the agent's reasoning effort, only when the user asked for one; a level its model takes (\"Models you can give agents\" lists them). Left out: yours when it runs your model, else its model's default"}}, "role", "task")},
+			"effort":  map[string]any{"type": "string", "enum": effortLevels, "description": "Optional: the agent's reasoning effort, only when the user asked for one; a level its model takes (\"Models you can give agents\" lists them). Left out: yours when it runs your model, else its model's default"},
+			"pending": str("Optional: the id of the pending spawn (ps_…, from Switchboard's state note) this agent is for, when you start one; it's then no longer listed. Without it, only a pending spawn with the very same task is")}, "role", "task")},
 	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
@@ -191,12 +192,21 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	if name == "ask_user" && e.isTidy(t) {
 		return e.askAboutRule(t, raw)
 	}
-	if prRepoTools[name] { // no repository named: the one the chat's branch has commits in
+	if prRepoTools[name] { // no repository named: for its own branch, the one the branch has commits in
 		hint, hinted := a["branch_repos"]
 		delete(a, "branch_repos")
 		if s("repo") == "" {
-			repo, err := e.defaultRepo(t, hint, hinted)
-			if err != nil && !e.leanNow(t) { // (a chat without a checkout hears why from the tool)
+			var repo string
+			var err error
+			if prBranchTools[name] {
+				repo, err = e.defaultRepo(t, hint, hinted)
+				if e.leanNow(t) { // (a chat without a checkout hears why from the tool)
+					err = nil
+				}
+			} else {
+				repo, err = e.prNumberRepo(t) // (a request by its number: only a chat's single repository is a safe guess)
+			}
+			if err != nil {
 				return "", err
 			}
 			a["repo"] = repo
@@ -207,7 +217,11 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 	case "spawn_agent":
 		child, err := e.spawnPrepared(t, s("role"), s("task"), s("model"), s("effort"), e.passOn(t), nil, nil)
 		if errors.Is(err, errAgentLimit) && leanChat(t) && s("task") != "" { // tracked, not queued (state.go)
-			return "", e.trackRefusedSpawn(t, s("role"), s("task"), s("model"), s("effort"), err)
+			role, task := s("role"), s("task")
+			if p, perr := e.st.PendingSpawn(strings.TrimSpace(s("pending"))); perr == nil && p.ThreadID == t.ID {
+				role, task = p.Role, p.Task // (a retry of the one it named: counted on it)
+			}
+			return "", e.trackRefusedSpawn(t, role, task, s("model"), s("effort"), err)
 		}
 		if err != nil {
 			return "", err
@@ -216,7 +230,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if leanChat(t) { // (its report starts a new turn: no need to sit waiting for it)
 			out = fmt.Sprintf("Started agent %s%s on its own branch %s, running %s. Its report, and any question it has, arrive as messages that start a new turn for you: once you've told the user, end your turn.",
 				child.ID, roleTag(child.Role), "sb/"+child.ID, e.modelName(child.ModelID))
-			if p := e.pendingStarted(t, child, s("task")); p != nil {
+			if p := e.pendingStarted(t, child, s("task"), s("pending")); p != nil {
 				out += fmt.Sprintf(" It takes the place of pending spawn %s%s, which is no longer listed.", p.ID, roleTag(p.Role))
 			}
 		}
@@ -315,6 +329,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", fmt.Errorf("result is required: what you did, your branch, how you verified it, open issues")
 		}
 		text := unframed(s("result") + proofNote(a) + verifyNote(a))
+		runLine := ""
 		if !e.isTidy(t) {
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
 				return "", err
@@ -329,15 +344,15 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			if err := e.verifyGate(t, led, a); err != nil { // (nothing run after its last change, or a check failing)
 				return "", err
 			}
-			if h := led.header(func(c string) string { return e.maskText(t.ProjectID, c) }); h != "" {
-				text = h + "\n\n" + text // (Switchboard's line, before the agent's words)
-			}
+			// Switchboard's line, apart from the agent's words: the parent reads it outside the
+			// agent's frame (formatMail), the apps above the report
+			runLine = led.runLine(func(c string) string { return e.maskText(t.ProjectID, c) })
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
 		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
-		if err := e.deliver(t, parent, "report", text); err != nil {
+		if err := e.deliverMail(t, parent, "report", text, runLine); err != nil {
 			return "", err
 		}
 		e.tickReportTodos(t) // ("Report to the coordinator" is done now)
@@ -837,10 +852,19 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 
 // deliver puts a message in the recipient's mailbox and shows it in both chats.
 func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
+	return e.deliverMail(from, to, kind, text, "")
+}
+
+// deliverMail is deliver, for a report with its run line (runledger.go): a field of its own on
+// the mail and the event, never part of the agent's text.
+func (e *Engine) deliverMail(from, to *store.Thread, kind, text, runLine string) error {
 	if text == "" {
 		return fmt.Errorf("empty message")
 	}
 	payload := map[string]string{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
+	if runLine != "" {
+		payload["run_line"] = runLine
+	}
 	e.Emit(from.ProjectID, from.ID, "agent_message", payload, false)
 	e.Emit(to.ProjectID, to.ID, "agent_message", payload, false)
 	if to.ID == from.ParentID { // (it kept its coordinator in the loop this turn: endedSilently)
@@ -854,7 +878,7 @@ func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
-	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: runLine, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return err
 	}
 	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)

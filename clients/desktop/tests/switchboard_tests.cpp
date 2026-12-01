@@ -2982,6 +2982,35 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // A report's run line (Switchboard's record of what the agent ran) is its event's own field:
+    // the report's card shows it above the agent's words, even while the card is collapsed.
+    void reportShowsItsRunLine() {
+        qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
+        QmlHarness h(760, 420);
+        auto *md = new Markdown(&h.theme);
+        md->setParent(&h.view);
+        h.view.rootContext()->setContextProperty("markdown", md);
+        h.backend.m_chat.setTidy(false); // (the debug view: each message a card)
+        h.backend.m_chat.apply(ev(1, "agent_message", {{"from", "h1"}, {"to", "lead"}, {"kind", "report"},
+            {"run_line", "After the last file change (step 41 of 57): ran `go test ./...` (exit 0)."},
+            {"text", "Fixed the cache eviction. " + QString("More detail. ").repeated(60)}}));
+        h.backend.m_chat.apply(ev(2, "agent_message", {{"from", "h2"}, {"to", "lead"}, {"kind", "report"}, {"text", "Reviewed: no changes."}}));
+        QVERIFY2(h.load("import QtQuick\nRectangle { color: Ui.bg; ListView { anchors.fill: parent; anchors.margins: 20; spacing: 8; model: backend.chat; delegate: MessageDelegate { columnWidth: 700 } } }"),
+                 qPrintable(h.warnings.join("\n")));
+        QTRY_VERIFY(h.texts().contains("Reviewed: no changes."));
+        const QList<QQuickItem *> lines = itemsNamed(h.view.contentItem(), "runLine");
+        QCOMPARE(lines.size(), 2);
+        int shown = 0;
+        for (QQuickItem *l : lines)
+            if (l->isVisible()) {
+                ++shown;
+                const QString t = h.texts(l);
+                QVERIFY2(t.contains("After the last file change (step 41 of 57): ran") && t.contains("go test ./...") && t.contains("(exit 0)"), qPrintable(t));
+            }
+        QCOMPARE(shown, 1); // (a report without one shows none)
+        h.shot("report-run-line");
+    }
+
     // In the default view the agents' back-and-forth is counted in the run, not shown as cards
     // (a helper's task stays: what it was asked); the debug view shows every message.
     void agentMessagesFoldInTidyView() {

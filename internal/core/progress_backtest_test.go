@@ -104,13 +104,17 @@ func TestProgressBacktest(t *testing.T) {
 					}
 				}
 				mark("repeats", len(p.window) >= progressWindow && float64(st.repeats)/progressWindow >= progressRepeats)
+				// the repeats trigger but for its quiet: how quiet the turn was then (progressRepeatQuiet)
+				if first["repIdle"] == 0 && len(p.window) >= progressWindow && float64(st.repeats)/progressWindow >= progressRepeats && st.idle >= progressRepeatIdle {
+					first["repIdle"], first["repQuiet"] = n, st.quiet
+				}
 				mark("idle80", st.idle >= 80)
 				mark("quiet40", st.quiet >= 40)
 				mark("revert", st.reverts >= 1)
 				// how close each trigger came (1 = it fires)
 				if len(p.window) >= progressWindow {
 					share := float64(st.repeats) / progressWindow
-					r := min(float64(st.idle)/progressRepeatIdle, share/progressRepeats)
+					r := min(float64(st.idle)/progressRepeatIdle, share/progressRepeats, float64(st.quiet)/progressRepeatQuiet)
 					q := min(float64(st.idle)/progressQuietIdle, float64(st.quiet)/progressQuiet, share/progressQuietRepeats)
 					if r > mg.repeats {
 						mg.repeats, mg.repAt = r, n
@@ -160,8 +164,8 @@ func TestProgressBacktest(t *testing.T) {
 				}
 			}
 			if first["warn"] > 0 || first["stop"] > 0 || first["loopWarn"] > 0 || first["note"] > 0 || first["repeats"] > 0 || first["revert"] > 0 {
-				lines = append(lines, fmt.Sprintf("%-8s %s %-12s turn %3d calls %4d | repeats %4d idle80 %4d quiet40 %4d revert %4d | warn %4d stop %4d loopWarn %4d note %4d limit %4d",
-					class, id, role, ti, calls, first["repeats"], first["idle80"], first["quiet40"], first["revert"], first["warn"], first["stop"], first["loopWarn"], first["note"], first["limit"]))
+				lines = append(lines, fmt.Sprintf("%-8s %s %-12s turn %3d calls %4d | repeats %4d (+idle %4d, quiet then %3d) idle80 %4d quiet40 %4d revert %4d | warn %4d stop %4d loopWarn %4d note %4d limit %4d",
+					class, id, role, ti, calls, first["repeats"], first["repIdle"], first["repQuiet"], first["idle80"], first["quiet40"], first["revert"], first["warn"], first["stop"], first["loopWarn"], first["note"], first["limit"]))
 			}
 		}
 	}

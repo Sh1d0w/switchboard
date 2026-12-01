@@ -9,35 +9,48 @@ package core
 // Matching calls loosely was tried before and failed (loopguard.go), so the watchdog doesn't
 // compare calls at all. It counts, per turn:
 //   - repeats: how many of the latest progressWindow results are the same as an earlier
-//     result in the turn (the agent learnt nothing new from them);
-//   - idle: calls since the agent last changed a file (an edit, or a command that writes
-//     outside /tmp and wasn't run before) or read a file or page it hadn't read this turn;
+//     result in the turn (the agent learnt nothing new from them). An empty result is never
+//     a repeat: a tap on a phone's screen or a quiet build says nothing either way;
+//   - idle: calls since the agent last changed a file (changeOf, the same definition as the
+//     report's run line: the work tree's fingerprint moved to contents it hadn't had this
+//     turn) or read a file or page it hadn't read this turn, or whose contents changed since
+//     it last read it (its result differs, or a command that names it ran since: a screenshot
+//     taken again);
 //   - quiet: calls since its last reasoning or text;
-//   - reverts: changes made again after they were undone (an edit made once more after its
-//     old and new text were swapped, a sed substitution after its inverse, a file written
-//     back to contents it had before), counted since the last real change. A single undo is
-//     free: trying something and taking it back is ordinary work; so is a debug line put in
-//     and taken out again between other edits.
+//   - reverts: changes made again after they were undone (the work tree back to contents it
+//     had earlier in the turn, a second time since the last new change; without a
+//     fingerprint, an edit made once more after its old and new text were swapped, a sed
+//     substitution after its inverse, a file written back to contents it had before). A
+//     single undo is free: trying something and taking it back is ordinary work; so is a
+//     debug line put in and taken out again between other edits, and any return git makes
+//     (stash and pop to compare, checking out another branch).
 // When they add up (stalled) it tells the agent once, with what it saw: write down your
 // hypothesis and the one check that settles it, or say what blocks you. It never asks the
 // advisor (the loop guard does, for loops, when the project has one). After a warning from
-// either guard (when it's handed over) the evidence starts afresh; if it adds up again, the
-// turn is stopped the way the loop guard stops it.
+// either guard (when it's handed over) the evidence starts afresh, idle included; if it adds
+// up again, the turn is stopped the way the loop guard stops it.
 //
 // The numbers come from replaying 130 real chats (56 on a small model, 68 frontier, 5 that
 // changed model; TestProgressBacktest): no frontier turn that was getting somewhere came
-// within 0.40 of a trigger, and the nearest healthy turn (a coordinator reading code for 80
-// calls without a word) reached 0.88 of the quiet one. The five stuck turns were warned at
-// 114 calls (the fixer above), 162, 171, 180 and 227, and stopped 40 to 200 calls later.
+// within 0.50 of a trigger, and the nearest healthy turn (a small model testing an app for
+// 288 calls) reached 0.74 of the quiet one. The repeats trigger also needs
+// progressRepeatQuiet calls without reasoning: an agent that thinks between its calls
+// (testing a UI: tap, screenshot, look, think) isn't going round blind. A small model fixing
+// a scroll bug with a test it rebuilt again and again, a thought every call or two, was
+// warned at call 95 without it; the stuck turns had gone 12 calls or more without a word
+// when the repeats fired (or the quiet trigger caught them). The five stuck turns are warned
+// at 131 calls (the fixer above), 176, 180, 180 and 230, and stopped 40 to 200 calls later.
 // Reading files with shell commands (cat, sed -n) doesn't count as a new read: the small
-// model reads that way while it's stuck too, and the repeats tell the difference. The
-// reverts can't be replayed from those logs (they keep no edit text); from what they show,
-// the fixer's sed edits went back and forth at calls 168, 173, 197 and 204.
+// model reads that way while it's stuck too, and the repeats tell the difference. The logs
+// carry no fingerprints, so the replay reads changes from the commands (changeOf's
+// fallback); the reverts can't be replayed from them (they keep no edit text); from what
+// they show, the fixer's sed edits went back and forth at calls 168, 173, 197 and 204.
 
 import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"strings"
 
@@ -47,7 +60,8 @@ import (
 const (
 	progressWindow       = 40  // the latest counted results compared with the turn's earlier ones
 	progressRepeats      = 0.5 // stalled: this share of them repeats an earlier result,
-	progressRepeatIdle   = 40  // ... and nothing changed for this many calls;
+	progressRepeatIdle   = 40  // ... nothing changed for this many calls,
+	progressRepeatQuiet  = 10  // ... and the last this many came without a word of reasoning;
 	progressQuietIdle    = 80  // or nothing changed for this many calls,
 	progressQuiet        = 40  // ... the last this many without a word of reasoning,
 	progressQuietRepeats = 0.2 // ... and this share of results repeating;
@@ -57,18 +71,19 @@ const (
 	researchSearches     = 2   // web searches after which a report with no page opened is refused, once
 )
 
-// toolStep is a finished tool call as the runner reports it (tool_call event).
-type toolStep struct{ Title, Kind, Status, Input, Output string }
-
 // progress is a turn's watchdog bookkeeping (in loopState).
 type progress struct {
 	outs     map[[32]byte]bool     // this turn's results
 	window   []bool                // the latest counted calls: did each one's result repeat an earlier one
-	opened   map[string]bool       // files read and pages fetched this turn
-	ran      map[[32]byte]bool     // commands that write, run this turn
-	edits    map[[32]byte]bool     // edits made this turn (file, old text, new text)
-	written  map[string][][32]byte // per file, the contents written to it this turn
-	subs     map[string]bool       // sed substitutions made this turn ("old\x00new")
+	opened   map[string][32]byte   // files read and pages fetched this turn, with what the latest read returned
+	named    map[string]bool       // files read this turn that a command named since (it may have written them)
+	tree     string                // the work tree's latest fingerprint ("" not known)
+	trees    map[string]bool       // the fingerprints it has had this turn
+	undone   bool                  // the work went back to earlier contents since its last new ones
+	ran      map[[32]byte]bool     // commands that write, run this turn (no fingerprint)
+	edits    map[[32]byte]bool     // edits made this turn (file, old text, new text; no fingerprint)
+	written  map[string][][32]byte // per file, the contents written to it this turn (no fingerprint)
+	subs     map[string]bool       // sed substitutions made this turn ("old\x00new"; no fingerprint)
 	idle     int                   // counted calls since the last change or new read
 	quiet    int                   // counted calls since the last reasoning or text
 	reverts  int                   // changes made again after they were undone, since the last real change
@@ -85,37 +100,8 @@ type stall struct {
 	why                  string // "repeats", "quiet" or "reverts"
 }
 
-var (
-	// a shell command that writes files (matched on the whole input; a write it misses only
-	// makes the watchdog later, never earlier)
-	writesFiles = regexp.MustCompile(`(^|[;&|(]\s*|\s)(sed\s+(-[a-zA-Z]+\s+)*-[a-zA-Z]*i|perl\s+-[a-zA-Z]*i|tee|cp|mv|rm|mkdir|touch|install|ln|patch|truncate|unzip)\s` +
-		`|\bgit\s+(apply|checkout|restore|reset|stash|commit|am|cherry-pick|merge|rebase|mv|rm|switch|revert)\b` +
-		`|\b(gofmt|goimports)\s+(-\w+\s+)*-w\b|\b(prettier|eslint|ruff|black|dart\s+format|dart\s+fix|cargo\s+fmt)\b` +
-		`|\.write\(|write_text\(|writeFileSync|open\([^)]*['"][wa]b?['"]` +
-		`|\b(npm|pnpm|yarn|bun)\s+(i|install|add|remove)\b|\bgo\s+(mod|get|generate)\b|\bpub\s+(add|remove|upgrade|get)\b|\btar\s+-?[a-zA-Z]*x`)
-	// an output redirection: "> file", ">> file" (not 2>&1, not -> or =>)
-	redirect = regexp.MustCompile(`(^|[^-=<>&0-9])>>?\s*([^\s;&|)]+)`)
-	// a command that only touches scratch space
-	scratchPath = regexp.MustCompile(`(^|[\s;&|(>'"=])/(var/)?tmp(/|\s|$)`)
-	// a command that opens a web page
-	fetchCmd = regexp.MustCompile(`\b(curl|wget|lynx|w3m)\b[^|;&]*https?://`)
-)
-
-// writes says whether a shell command changes files outside scratch space.
-func writes(cmd string) bool {
-	if scratchPath.MatchString(cmd) && !strings.Contains(cmd, "/work") {
-		return false
-	}
-	if writesFiles.MatchString(cmd) {
-		return true
-	}
-	for _, m := range redirect.FindAllStringSubmatch(cmd, -1) {
-		if to := m[2]; !strings.HasPrefix(to, "&") && to != "/dev/null" {
-			return true
-		}
-	}
-	return false
-}
+// a command that opens a web page
+var fetchCmd = regexp.MustCompile(`\b(curl|wget|lynx|w3m)\b[^|;&]*https?://`)
 
 // sedSubs are the substitutions in a sed command ("old\x00new"), for spotting one undone.
 func sedSubs(cmd string) []string {
@@ -221,15 +207,39 @@ func (p *progress) research(s toolStep) {
 
 // observe takes a counted call into the turn's bookkeeping and says whether the turn is
 // stalled, and how.
+// started takes the work tree's fingerprint at the turn's start (run_started).
+func (p *progress) started(tree string) {
+	if tree != "" {
+		p.tree = tree
+	}
+}
+
+// observe takes a counted call into the turn's bookkeeping and says whether the turn is
+// stalled, and how.
 func (p *progress) observe(s toolStep) (stall, bool) {
 	if p.outs == nil {
-		p.outs, p.opened, p.ran, p.edits, p.written, p.subs =
-			map[[32]byte]bool{}, map[string]bool{}, map[[32]byte]bool{}, map[[32]byte]bool{}, map[string][][32]byte{}, map[string]bool{}
+		p.outs, p.opened, p.named, p.trees, p.ran, p.edits, p.written, p.subs = map[[32]byte]bool{}, map[string][32]byte{},
+			map[string]bool{}, map[string]bool{}, map[[32]byte]bool{}, map[[32]byte]bool{}, map[string][][32]byte{}, map[string]bool{}
 	}
 	p.quiet++
 	in := parseInput(s.Input)
+	if p.tree != "" {
+		p.trees[p.tree] = true
+	}
+	ch := changeOf(p.tree, s)
+	p.tree = nextTree(p.tree, s)
 	moved, revert, edit := false, false, in.isEdit(s.Kind)
+	cmd := in.Command
+	if !in.ok {
+		cmd = in.raw
+	}
+	if ch.sh != nil && (ch.sh.runs || ch.sh.writes) {
+		p.nameReads(firstOf(cmd, s.Title)) // (what it read may have changed)
+	}
 	switch {
+	case ch.measured && ch.changed: // the work tree has contents it hadn't had this turn, or had before
+		moved, revert = p.newTree(s.Tree, gitSwitch.MatchString(cmd+"\n"+s.Title))
+	case ch.measured && (edit || ch.sh != nil): // (an edit or a command that changed nothing)
 	case s.Status != "completed":
 	case edit:
 		var undo bool
@@ -238,28 +248,22 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	case strings.HasSuffix(s.Title, "send_message") || strings.HasSuffix(s.Title, "ask_user"):
 		moved = true // telling someone where it stands is what a stalled agent should do
 	case in.URL != "" || (s.Kind == "fetch" && in.Command == ""):
-		moved = p.open("page\x00" + firstOf(in.URL, s.Title))
+		moved = p.open("page\x00"+firstOf(in.URL, s.Title), s.Output)
 	case s.Kind == "read" || (in.ok && in.FilePath != ""):
-		moved = p.open("file\x00" + firstOf(in.FilePath, s.Title))
-	default:
-		cmd := in.Command
-		if !in.ok {
-			cmd = in.raw
+		moved = p.open("file\x00"+firstOf(in.FilePath, s.Title), s.Output)
+	case ch.changed: // (no fingerprint: read from the command)
+		undo := false
+		if strings.Contains(cmd, "sed") {
+			for _, sub := range sedSubs(cmd) {
+				old, nw, _ := strings.Cut(sub, "\x00")
+				inverse := p.subs[nw+"\x00"+old]
+				revert = revert || (inverse && p.subs[sub]) // made, undone, and made again
+				undo = undo || inverse
+				p.subs[sub] = true
+			}
 		}
-		if cmd != "" && writes(cmd) {
-			undo := false
-			if strings.Contains(cmd, "sed") {
-				for _, sub := range sedSubs(cmd) {
-					old, nw, _ := strings.Cut(sub, "\x00")
-					inverse := p.subs[nw+"\x00"+old]
-					revert = revert || (inverse && p.subs[sub]) // made, undone, and made again
-					undo = undo || inverse
-					p.subs[sub] = true
-				}
-			}
-			if h := hashOf(cmd); !p.ran[h] && !undo {
-				p.ran[h], moved = true, true
-			}
+		if h := hashOf(cmd); !p.ran[h] && !undo {
+			p.ran[h], moved = true, true
 		}
 	}
 	p.reverted = revert
@@ -272,8 +276,9 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 		p.idle++
 	}
 	if !moved && !edit { // (an edit's result is the same few words every time)
-		h := hashOf(strings.TrimSpace(withoutNote(s.Output)))
-		p.window = append(p.window, p.outs[h])
+		out := strings.TrimSpace(withoutNote(s.Output))
+		h := hashOf(out)
+		p.window = append(p.window, p.outs[h] && !emptyOutput(out)) // (nothing said is no repeat)
 		p.outs[h] = true
 		if n := len(p.window); n > progressWindow {
 			p.window = p.window[n-progressWindow:]
@@ -282,9 +287,40 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	return p.stalled()
 }
 
-// edited records an edit. again: a change made earlier in the turn made once more (it was
-// undone meanwhile, or it wouldn't apply), or a file written back to contents it had before;
-// undo: an earlier change undone (the old and new text swapped), which alone is no harm.
+// emptyOutput: a call that printed nothing (a tap, a quiet build, a search that found
+// nothing: its exit line, which the agent's plugin adds, aside).
+var exitTail = regexp.MustCompile(`\s*\[exit \d+\]$`)
+
+func emptyOutput(out string) bool {
+	out = strings.TrimSpace(exitTail.ReplaceAllString(out, ""))
+	return out == "" || out == "(no output)"
+}
+
+// gitSwitch: a command that puts the work tree back to contents git has (stash, checkout,
+// restore, reset, switch): comparing with and without a change, or another branch, isn't
+// going back and forth on an edit.
+var gitSwitch = regexp.MustCompile(`\bgit\s+(-C\s+\S+\s+)?(stash|checkout|restore|reset|switch)\b`)
+
+// newTree records the work tree's contents after a change. moved: contents it hadn't had this
+// turn; revert: back to earlier contents for the second time since the last new ones (made,
+// undone, made again). The first time back is an undo, which alone is no harm; so is any
+// return git makes (byGit).
+func (p *progress) newTree(tree string, byGit bool) (moved, revert bool) {
+	if !p.trees[tree] {
+		p.trees[tree], p.undone = true, false
+		return true, false
+	}
+	if p.undone && !byGit {
+		return false, true
+	}
+	p.undone = true
+	return false, false
+}
+
+// edited records an edit (without a fingerprint). again: a change made earlier in the turn
+// made once more (it was undone meanwhile, or it wouldn't apply), or a file written back to
+// contents it had before; undo: an earlier change undone (the old and new text swapped),
+// which alone is no harm.
 func (p *progress) edited(in toolInput) (again, undo bool) {
 	if !in.ok { // (clipped: only the same edit made again can be told)
 		h := hashOf("raw", in.raw)
@@ -322,13 +358,30 @@ func (p *progress) edited(in toolInput) (again, undo bool) {
 	return again, undo && !again
 }
 
-// open records a file read or a page opened; true when it's new this turn.
-func (p *progress) open(what string) bool {
-	if p.opened[what] {
-		return false
+// open records a file read or a page opened, with what it returned; true when it's new this
+// turn: never read, or its contents changed since (it returned something else, or a command
+// that names it ran since).
+func (p *progress) open(what, output string) bool {
+	h := hashOf(withoutNote(output))
+	before, seen := p.opened[what]
+	p.opened[what] = h
+	named := p.named[what]
+	delete(p.named, what)
+	return !seen || before != h || named
+}
+
+// nameReads marks the files read this turn that a command (one that runs or writes
+// something) names, by path or by name: they may have changed (adb … screencap > s.png).
+func (p *progress) nameReads(cmd string) {
+	for what := range p.opened {
+		file, ok := strings.CutPrefix(what, "file\x00")
+		if !ok {
+			continue
+		}
+		if base := path.Base(file); strings.Contains(cmd, file) || (len(base) > 2 && strings.Contains(cmd, base)) {
+			p.named[what] = true
+		}
 	}
-	p.opened[what] = true
-	return true
 }
 
 // stalled says whether the turn's latest calls add up to no progress.
@@ -342,7 +395,7 @@ func (p *progress) stalled() (stall, bool) {
 	full := len(p.window) >= progressWindow
 	share := float64(s.repeats) / progressWindow
 	switch {
-	case full && p.idle >= progressRepeatIdle && share >= progressRepeats:
+	case full && p.idle >= progressRepeatIdle && share >= progressRepeats && p.quiet >= progressRepeatQuiet:
 		s.why = "repeats"
 	case full && p.idle >= progressQuietIdle && p.quiet >= progressQuiet && share >= progressQuietRepeats:
 		s.why = "quiet"
@@ -354,9 +407,10 @@ func (p *progress) stalled() (stall, bool) {
 	return s, true
 }
 
-// afresh starts the evidence over after a warning (from either guard): a stop needs new evidence.
+// afresh starts the evidence over after a warning (from either guard): a stop needs new
+// evidence, a whole window and as many idle calls as the warning took.
 func (p *progress) afresh() {
-	p.window, p.quiet, p.reverts = nil, 0, 0
+	p.window, p.quiet, p.reverts, p.idle = nil, 0, 0, 0
 }
 
 // what says what the watchdog saw, to the agent (you) or about it.
@@ -409,7 +463,9 @@ func stepNote(t *store.Thread, counted int) string {
 
 // researchGate refuses, once a turn, a report or artifact written after web searches without
 // a page opened: small models answer from the snippets (prices, figures, dates) and present
-// them as facts. Saying so in the text lets it through at once.
+// them as facts. Saying so in the text lets it through at once: any "unverified" in it, on
+// purpose (a model that writes the word at all has said it; tying it to each figure would
+// refuse honest reports for their wording). The gate refuses once a turn either way.
 func researchGate(rt *threadRT, content string) error {
 	if rt == nil || strings.TrimSpace(content) == "" {
 		return nil
