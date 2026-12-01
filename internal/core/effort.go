@@ -87,8 +87,10 @@ func (e *Engine) SetEffort(threadID, level string) error {
 // RefreshEffortsOnce lists the models of Anthropic and OpenRouter providers again, once, so
 // models stored before effort levels were read get them without a manual refresh. A failure
 // is only logged; the flag is set once every provider answered (else the next start tries
-// again).
+// again). Self-hosted models that reason get theirs first, from what is stored (their
+// endpoint isn't asked).
 func (e *Engine) RefreshEffortsOnce(ctx context.Context) {
+	e.selfHostedEfforts()
 	const flag = "efforts_listed"
 	if e.st.Setting(flag) != "" {
 		return
@@ -112,5 +114,32 @@ func (e *Engine) RefreshEffortsOnce(ctx context.Context) {
 	}
 	if ok {
 		_ = e.st.SetSetting(flag, "1")
+	}
+}
+
+// selfHostedEfforts gives the stored self-hosted models that reason (their capability test
+// saw reasoning) effort levels, when they have none: models tested before self-hosted
+// efforts existed. It runs at every start and changes nothing the second time.
+func (e *Engine) selfHostedEfforts() {
+	pvs, err := e.st.Providers()
+	if err != nil {
+		log.Printf("effort levels: %v", err)
+		return
+	}
+	selfHosted := map[string]bool{}
+	for _, pv := range pvs {
+		selfHosted[pv.ID] = pv.Kind == KindCompatible
+	}
+	ms, err := e.st.Models()
+	if err != nil {
+		log.Printf("effort levels: %v", err)
+		return
+	}
+	for _, m := range ms {
+		if selfHosted[m.ProviderID] && selfHostedCaps(&m.Caps) {
+			if err := e.st.SetModelEfforts(m.ID, m.Caps.Efforts); err != nil {
+				log.Printf("effort levels for %s: %v", m.ID, err)
+			}
+		}
 	}
 }
