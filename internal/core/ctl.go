@@ -34,6 +34,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		_ = e.st.RequeueMail(t.ID) // a (re)started runner never confirmed what it was handed
 		e.st.EndGrant(t.ID)
+		rt.mu.Lock() // nor is it compacting (one cut short never said it ended)
+		rt.compacting, rt.compactFrom = false, ""
+		rt.mu.Unlock()
 		// its container started: the workspace is in use again (a Done request still waits)
 		if t.DoneBy != "" || t.Disk == diskKept || t.Disk == diskFreed {
 			if e.st.ResetThreadDisk(t.ID) == nil {
@@ -167,7 +170,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			switch {
 			case run.Compact && ev.Type == "run_started":
-				// Working (the apps show it, and Stop stops it), and nothing else a turn does:
+				// Working (the apps show it; Stop leaves it stopped after), and nothing else a turn does:
 				// no mail taken, no grant, no reminders.
 				rt.mu.Lock()
 				rt.compacting, rt.lastWork = true, time.Now()

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +112,7 @@ func TestClearContextOfAChatNotRunning(t *testing.T) {
 // A running chat: the runner gets the commands, holds them while a turn runs, and reports
 // back. A compaction is a turn of its own the server does nothing else for.
 func TestContextActionsGoToTheRunner(t *testing.T) {
+	fake := installFakeDocker(t)
 	e := newTestEngine(t)
 	lead := contextChat(t, e, "orchestrator", "")
 	th := contextChat(t, e, "sub", lead.ID) // an agent: a turn that ends without reporting tells its parent
@@ -116,6 +120,7 @@ func TestContextActionsGoToTheRunner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	runningBox(fake, e, th.ID)
 	next := func(idle bool) (Command, bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 		defer cancel()
@@ -251,5 +256,115 @@ func TestCompactStartsAChatNotRunning(t *testing.T) {
 	rt := e.liveRuntime(th.ID)
 	if c, ok := rt.popControl(); !ok || c.Type != "compact" {
 		t.Fatalf("its runner gets %+v %v", c, ok)
+	}
+}
+
+// A skill named like an action can't be saved any more, but one saved before still lists,
+// reads and deletes (the composer leaves it out; sbctl and the API still run it by name).
+func TestSkillNamedLikeAnActionFromBefore(t *testing.T) {
+	e := newTestEngine(t)
+	p, _ := skillProject(t, e)
+	if _, err := e.SaveSkill(p.ID, "", Skill{Name: "clear", Description: "d", Body: "b"}, ""); err == nil {
+		t.Fatal("saved a skill named clear")
+	}
+	if _, err := e.SaveSkill(p.ID, "", Skill{Name: "release", Description: "d", Body: "b"}, ""); err != nil { // (the skills repository)
+		t.Fatal(err)
+	}
+	old := Skill{Name: "clear", Description: "Clear the caches", Body: "rm -rf .cache"}
+	if err := os.MkdirAll(e.skillsDir(p.ID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.skillsDir(p.ID), "clear.md"), []byte(old.file()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// (saved by a version without the actions)
+	if out, err := git(e.skillsDir(p.ID), "add", "clear.md"); err != nil {
+		t.Fatal(out, err)
+	}
+	if out, err := git(e.skillsDir(p.ID), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", "an older skill"); err != nil {
+		t.Fatal(out, err)
+	}
+	list, _ := e.Skills(p.ID)
+	if !slices.ContainsFunc(list, func(s Skill) bool { return s.Name == "clear" }) {
+		t.Fatalf("the older skill isn't listed: %+v", list)
+	}
+	if s, err := e.Skill(p.ID, "clear", ""); err != nil || s.Description != "Clear the caches" {
+		t.Fatalf("read: %+v %v", s, err)
+	}
+	if err := e.DeleteSkill(p.ID, "clear"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+}
+
+// runningBox puts the chat's container, running, in the fake Docker.
+func runningBox(fake *fakeDockerCtl, e *Engine, threadID string) {
+	fake.update(func(s *fakeState) {
+		s.Boxes = append(s.Boxes, fakeBox{ID: "box-" + threadID, Name: containerName(threadID), State: "running", Image: e.images.BaseTag(),
+			Labels: map[string]string{"switchboard": "1", "switchboard.host": e.hostLabel(), "switchboard.thread": threadID, "switchboard.runner": RunnerVersion}})
+	})
+}
+
+// A runtime can outlive its container until the next sweep: /clear doesn't wait for a runner
+// that isn't there, /compact starts the chat again, and a command its runner never took waits
+// for the next runtime when this one is dropped.
+func TestContextActionsWhenTheContainerIsGone(t *testing.T) {
+	fake := installFakeDocker(t)
+	e := newTestEngine(t)
+	th := contextChat(t, e, "orchestrator", "")
+	fake.update(func(s *fakeState) { // the base image the lean main chat runs on
+		s.Images = append(s.Images, fakeImage{Ref: e.images.BaseTag(), Labels: map[string]string{"switchboard": "1"}})
+	})
+	rt, err := e.runtime(th.ID) // (its container exited: none in Docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.ClearContext(th.ID)
+	if err != nil || res.AfterTurn {
+		t.Fatalf("clear: %+v %v", res, err)
+	}
+	if n := countOf(eventTypes(t, e, th), contextCleared); n != 1 {
+		t.Errorf("%d context_cleared lines: the clear waited for a runner that isn't there", n)
+	}
+	if rt.hasNewControl() {
+		t.Error("the clear was queued for a runner that isn't there")
+	}
+
+	// a command not taken yet goes on to the next runtime
+	rt.push(Command{Type: "compact"})
+	e.dropRuntime(th.ID)
+	rt2, err := e.runtime(th.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := rt2.popControl(); !ok || c.Type != "compact" {
+		t.Fatalf("the next runtime got %+v %v", c, ok)
+	}
+
+	// /compact starts it
+	e.Emit(th.ProjectID, th.ID, "user_message", map[string]string{"text": "more"}, false)
+	e.statsMu.Lock()
+	delete(e.stats, th.ID) // (a step since the clear)
+	e.statsMu.Unlock()
+	_ = e.st.SetThreadField(th.ID, "session_id", "ses_2")
+	if _, err := e.CompactContext(th.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for fake.box(containerName(th.ID)) == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("the chat wasn't started for /compact")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if c, ok := e.liveRuntime(th.ID).popControl(); !ok || c.Type != "compact" {
+		t.Fatalf("its runner gets %+v %v", c, ok)
+	}
+
+	// an archived (or done) chat isn't brought back for it
+	if err := e.SetArchived(th.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.CompactContext(th.ID); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("compact an archived chat: %v", err)
 	}
 }

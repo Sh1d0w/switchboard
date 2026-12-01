@@ -111,6 +111,15 @@ func skillLine(field, v string, n int, required bool) error {
 }
 
 // normalize trims a skill's fields and checks it.
+// newSkillName refuses a saved skill the composer's actions' names (composerActions). Only
+// on saving: one saved before still loads, lists and deletes.
+func newSkillName(name string) error {
+	if slices.Contains(composerActions, name) {
+		return fmt.Errorf("/%s is one of the composer's actions: choose another name for the skill", name)
+	}
+	return nil
+}
+
 func (s *Skill) normalize() error {
 	s.Name = strings.TrimSpace(s.Name)
 	s.Description = strings.TrimSpace(s.Description)
@@ -118,9 +127,6 @@ func (s *Skill) normalize() error {
 	s.Body = strings.TrimSpace(strings.ReplaceAll(s.Body, "\r\n", "\n")) + "\n"
 	if !ValidSkillName(s.Name) {
 		return fmt.Errorf("invalid skill name %q: use 1–40 lowercase letters, digits and dashes", s.Name)
-	}
-	if slices.Contains(composerActions, s.Name) {
-		return fmt.Errorf("/%s is one of the composer's actions: choose another name for the skill", s.Name)
 	}
 	if err := skillLine("description", s.Description, maxSkillDesc, true); err != nil {
 		return err
@@ -459,6 +465,9 @@ func (e *Engine) SaveSkillAt(projectID, by string, s Skill, reason string, base 
 	if err := s.normalize(); err != nil {
 		return false, err
 	}
+	if err := newSkillName(s.Name); err != nil {
+		return false, err
+	}
 	content := s.file()
 	// what is written reads back exactly as approved
 	if back, err := ParseSkill(content); err != nil || back.Name != s.Name || back.Description != s.Description || back.Arguments != s.Arguments || back.Body != s.Body {
@@ -665,6 +674,9 @@ func (e *Engine) skillSaveTool(t *store.Thread, a map[string]any) (string, error
 	get := func(k string) string { v, _ := a[k].(string); return v }
 	s := Skill{Name: strings.TrimPrefix(strings.TrimSpace(get("name")), "/"), Description: get("description"), Arguments: get("arguments"), Body: get("body")}
 	if err := s.normalize(); err != nil {
+		return "", err
+	}
+	if err := newSkillName(s.Name); err != nil {
 		return "", err
 	}
 	cur, err := e.readProjectSkill(t.ProjectID, s.Name)
