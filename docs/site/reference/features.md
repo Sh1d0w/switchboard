@@ -358,7 +358,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** a message to an agent is delivered mid-task; the coordinator isn't woken by it (one coordinator turn per request, started by the agent's own message when one is needed); the agent's chat shows no line for the copy.
 - **API / events / tools:** API: `POST /threads/{id}/messages`; events: `user_message`, `interjected` (`relayed`: ignore).
 - **Desktop:** open the agent in the sidebar and type.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send`)
+- **Parity:** Desktop ✅ · Android ✅ · sbctl ✅ (`send`)
 
 ### HELP-005 · Accept into the project base
 
@@ -487,7 +487,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** with the list open, Enter on a partly typed `/comp` completes to `/compact` and the next Enter runs it; a click on the row runs it at once; `/compact` typed in full and sent runs it (no `user_message`); the toast says "Compacting the context…", or "The context is compacted when the agent's current turn ends" when `after_turn`, or the server's 409 text; the chat shows working, then one "Context compacted" line (the summary isn't shown twice) and goes back to its status.
 - **API / events / tools:** API: `POST /threads/{id}/compact` (`202 {after_turn}`, `409`); events: `run_started` / `run_finished` (`compact: true`), `assistant_text` (the summary), `context_compacted`, `status`.
 - **Desktop:** type `/compact` in the composer, or pick it under Actions.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`compact <chat>`)
+- **Parity:** Desktop ✅ · Android ✅ (pick it under Actions, or send `/compact`) · sbctl ✅ (`compact <chat>`)
 
 ### COMP-009 · Clear the context: /clear
 
@@ -495,7 +495,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** a single Enter on `/clear` sends nothing; the second Enter sends `POST /threads/{id}/clear` once and empties the composer; Esc or an edit disarms it; the line renders from `context_cleared` (live and in history) with the eraser icon; the context gauge drops to 0 when `chat_stats` follows; the agent's next turn doesn't see the earlier conversation.
 - **API / events / tools:** API: `POST /threads/{id}/clear` (`202 {after_turn}`); events: `context_cleared`, `chat_stats` (`context: 0`).
 - **Desktop:** type `/clear` in the composer, or pick it under Actions.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`clear <chat>`)
+- **Parity:** Desktop ✅ · Android ✅ (the first tap or send arms it: "Tap again…", Back cancels) · sbctl ✅ (`clear <chat>`)
 
 
 ---
@@ -508,7 +508,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** `/` shows Actions above Skills with their headings; `/rev` shows only the Skills section; `/re` + Enter completes `/release ` (an action's description never puts it first); with a skill `comp`, `/comp` + Enter sends that skill (Up then Enter completes `/compact`); ↑/↓ cross from the last action to the first skill and wrap; the picker lists the project's skills with filtering and keys as described, and a sent skill message shows the chip.
 - **API / events / tools:** API: `GET /projects/{id}/skills`, `POST /threads/{id}/messages`; events: `user_message` (`skill`); tools: `skill`.
 - **Desktop:** type / in the composer.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`send "/name"`)
+- **Parity:** Desktop ✅ · Android ✅ (tap a row; no arrow keys on a phone) · sbctl ✅ (`send "/name"`)
 
 ### SKILL-002 · Manage skills
 
@@ -571,7 +571,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** the first click deletes nothing; the second deletes it on the server and closes it in every app showing it.
 - **API / events / tools:** API: `POST /projects/{id}/artifacts/delete` (`ids`: one); events: `artifacts_deleted`.
 - **Desktop:** the trash button in the artifact's header (side panel or large view).
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`artifact rm`)
+- **Parity:** Desktop ✅ · Android ✅ (the trash button in the viewer's top bar) · sbctl ✅ (`artifact rm`)
 
 ### ART-003 · Edit an artifact
 
@@ -608,7 +608,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Acceptance:** the list matches the chat's commits per repository and refreshes after a turn; an object in the mirror overwritten with another's bytes gives the honest diff or "Couldn't read the changes.", never a changed one; a symbolic-ref branch is neither shown nor pushed.
 - **API / events / tools:** API: `GET /threads/{id}/changes`.
 - **Desktop:** side panel → Changes (Ctrl+Shift+D). Each repository's chip shows how many files the chat changed there (one with none is dimmed), and the panel opens on the first repository with changes, not an empty first one; a reload keeps the one you picked. In the coordinator (no branch of its own) it says to open one of its agents.
-- **Parity:** Desktop ✅ · Android ☐ · sbctl ☐
+- **Parity:** Desktop ✅ · Android ✅ · sbctl ☐
 
 ### CHG-002 · Inline review comments on diffs
 
