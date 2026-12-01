@@ -37,9 +37,8 @@ const (
 	stateTaskClip  = 80  // the first line of an agent's task, or a pending spawn's
 	stateCheckClip = 120 // the verification line of a report
 	stateAskClip   = 140 // a question
-	stateTitleClip = 60  // a pull request's title
-	// how many of the coordinator's newest subagent_started / report events are read for
-	// the agents' tasks and reports (one query each; a listed agent is recent)
+	// how many of the coordinator's newest subagent_started and agent_message events are
+	// read, in one query, for the agents' tasks and reports (a listed agent is recent)
 	stateEventScan = 400
 )
 
@@ -63,7 +62,9 @@ func (e *agentLimitError) Error() string {
 func (e *agentLimitError) Is(target error) bool { return target == errAgentLimit }
 
 // activeAgents: the project's agents at work right now (running or starting), which the
-// agent limit counts. Idle and finished ones don't.
+// agent limit counts. Idle and finished ones don't, nor one that has reported and is only
+// ending its turn (its status follows when the turn ends: reportStatus). Its report wakes the
+// coordinator at once, so that turn's note, and a spawn in it, already see the slot free.
 func (e *Engine) activeAgents(projectID string) (int, error) {
 	threads, err := e.st.Threads(projectID)
 	if err != nil {
@@ -71,11 +72,26 @@ func (e *Engine) activeAgents(projectID string) (int, error) {
 	}
 	n := 0
 	for _, x := range threads {
-		if x.Kind == "sub" && (x.Status == "running" || x.Status == "starting") {
+		if x.Kind == "sub" && (x.Status == "running" || x.Status == "starting") && e.endingTurnAs(x.ID) == "" {
 			n++
 		}
 	}
 	return n, nil
+}
+
+// endingTurnAs: the status a chat reported its way to during the turn it's still in (done, or
+// idle with an open request), "" when none.
+func (e *Engine) endingTurnAs(id string) string {
+	rt := e.liveRuntime(id)
+	if rt == nil {
+		return ""
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if !rt.busy {
+		return ""
+	}
+	return rt.afterTurn
 }
 
 // stateLine is text Switchboard didn't write (a task, a title, a question), made one line
@@ -124,6 +140,7 @@ type stateAgent struct {
 	rank     int // 0 at work, 1 with an open request, 2 waiting (idle, stopped, error), 3 finished
 	task     string
 	reported int64 // when it last reported (0 never)
+	waiting  bool  // idle with messages waiting to start its next turn
 	report   string
 	pr       *store.PullRequest // its newest request
 }
@@ -173,9 +190,18 @@ func (e *Engine) stateBlock(t *store.Thread) string {
 	var listed []stateAgent
 	oldFinished := 0
 	for _, k := range kids {
+		if k.Status == "running" || k.Status == "starting" { // reported, its turn ending: as it will be
+			if after := e.endingTurnAs(k.ID); after != "" {
+				k.Status = after
+			}
+		}
 		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID]}
 		if r, ok := reports[k.ID]; ok {
 			a.reported, a.report = r.ts, r.text
+		}
+		if k.Status == "idle" {
+			n, _ := e.st.StartingMail(k.ID)
+			a.waiting = n > 0
 		}
 		openPR := a.pr != nil && a.pr.State == "open"
 		finished := k.Archived || k.Status == "done"
@@ -271,6 +297,8 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 		status += " " + since(k.Updated)
 	case k.Archived || k.Status == "done":
 		status = "done " + since(k.Updated) + " ago"
+	case k.Status == "idle" && a.waiting:
+		status = "idle, a message waiting to start its turn"
 	case k.Status == "idle" && a.reported == 0:
 		status = "idle, turn ended without a report"
 	default:

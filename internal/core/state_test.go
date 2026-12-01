@@ -51,6 +51,8 @@ func TestStateBlock(t *testing.T) {
 	_ = e.SetArchived(done.ID, true)
 	stopped := stateAgentFor(t, e, lead, "migrator", "stopped", "Migrate the sessions table")
 	silent := stateAgentFor(t, e, lead, "explorer", "idle", "Find where tokens expire")
+	asked := stateAgentFor(t, e, lead, "answerer", "idle", "Answer a question")
+	_ = e.st.PutMail(&store.Mail{ThreadID: asked.ID, FromThread: lead.ID, Kind: "agent", Body: "one more thing"})
 	tester := stateAgentFor(t, e, lead, "tester", "idle", "Add tests for the redirect\nwith the details on line two")
 	stateReport(e, lead, tester, "[Switchboard] After the last file change: ran go test ./... (passed)\nAll green.")
 	statePR(t, e, tester, 36, "open", true, "failing")
@@ -76,6 +78,7 @@ func TestStateBlock(t *testing.T) {
 		tester.ID + " (tester) [m]; idle", "PR #36 open (draft, checks failing)", "(After the last file change: ran go test ./... (passed))",
 		"asked: Add tests for the redirect",
 		silent.ID + " (explorer) [m]; idle, turn ended without a report",
+		asked.ID + " (answerer) [m]; idle, a message waiting to start its turn",
 		stopped.ID + " (migrator) [m]; stopped 0s; no report;",
 		done.ID + " (docs) [m]; done", "reported 0s ago; asked: Write the docs page",
 		"Questions waiting for the user:\n- ib_", "asked by you", "Which database should we use?",
@@ -287,5 +290,39 @@ func TestTurnPromptOpensWithState(t *testing.T) {
 	plain := contextChat(t, e, "chat", "")
 	if out := e.turnPrompt(plain, nil, "hello"); out != "hello" {
 		t.Errorf("a plain chat's turn: %q", out)
+	}
+}
+
+// An agent's report wakes its coordinator while the agent is still in its turn (its status
+// follows when the turn ends). That turn's note already shows it done and its slot free, and
+// a spawn in that turn isn't refused for it.
+func TestStateAfterAReportMidTurn(t *testing.T) {
+	installFakeDocker(t)
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	e.cfg.MaxActive = 1
+	k := stateAgentFor(t, e, lead, "tester", "running", "Run the tests")
+	rt, err := e.runtime(k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.mu.Lock()
+	rt.busy = true // (in its turn)
+	rt.mu.Unlock()
+	if _, err := e.callTool(context.Background(), nil, lead, "spawn_agent", json.RawMessage(`{"role":"docs","task":"Write docs"}`)); err == nil {
+		t.Fatal("not refused at the limit")
+	}
+	if _, err := e.callTool(context.Background(), rt, k, "report", json.RawMessage(`{"result":"All green."}`)); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := e.st.Thread(k.ID); cur.Status != "running" {
+		t.Fatalf("the agent's status changed mid-turn: %s", cur.Status)
+	}
+	out := e.stateBlock(lead)
+	if !strings.Contains(out, "0 of 1 (1 free)") || !strings.Contains(out, k.ID+" (tester) [m]; done") || !strings.Contains(out, "reported 0s ago") {
+		t.Errorf("the note after the report:\n%s", out)
+	}
+	if out, err := e.callTool(context.Background(), nil, lead, "spawn_agent", json.RawMessage(`{"role":"docs","task":"Write docs"}`)); err != nil || !strings.Contains(out, "takes the place of pending spawn") {
+		t.Errorf("the pending spawn in that turn: %q %v", out, err)
 	}
 }

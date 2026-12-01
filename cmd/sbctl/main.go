@@ -898,6 +898,15 @@ func render(e event, live bool) {
 		fmt.Printf("%s   %s+ spawned %s%s on %s%s\n", who, amber, s("child"), roleTag(s("role")), s("model"), reset)
 	case "subagent_finished":
 		fmt.Printf("%s   %s✓ agent %s%s reported%s\n", who, green, s("child"), roleTag(s("role")), reset)
+	case "pending_spawn": // a spawn refused at the agent limit, tracked until started or dropped
+		switch s("action") {
+		case "added":
+			fmt.Printf("%s   %s… agent%s not started (agent limit): pending as %s%s\n", who, amber, roleTag(s("role")), s("id"), reset)
+		case "started":
+			fmt.Printf("%s   %s▶ pending %s%s started as agent %s%s\n", who, dim, s("id"), roleTag(s("role")), s("child"), reset)
+		case "dropped":
+			fmt.Printf("%s   %s✗ pending %s%s dropped: %s%s\n", who, dim, s("id"), roleTag(s("role")), s("reason"), reset)
+		}
 	case "memory_tidied":
 		rules := ""
 		if p["rules_changed"] == true {
