@@ -27,6 +27,7 @@ type Command struct {
 	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session) | compact | clear
 	Text    string       `json:"text,omitempty"`     // prompt text
 	Preface string       `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
+	Seconds int          `json:"seconds,omitempty"`  // compact: how long the summary may take (compactDeadline)
 	MailIDs []int64      `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
 	Files   []PromptFile `json:"files,omitempty"`    // prompt: files to write into /work first
 }
@@ -158,6 +159,9 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 	rt := &threadRT{id: threadID, ch: make(chan struct{}), lastWork: time.Now(), machine: machine, started: time.Now()}
 	rt.control = e.queued[threadID] // asked for before it ran (contextactions.go)
 	delete(e.queued, threadID)
+	if e.st.Setting(clearingKey(threadID)) == "1" && !slices.ContainsFunc(rt.control, func(c Command) bool { return c.Type == "clear" }) {
+		rt.control = append(rt.control, Command{Type: "clear"}) // pending through a restart of the server: an adopted runner still has the old session
+	}
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
@@ -1253,7 +1257,7 @@ func (e *Engine) setModel(threadID, modelID, reason string) error {
 
 func (e *Engine) handoffBrief(threadID string) string {
 	t, err := e.st.Thread(threadID)
-	if err != nil {
+	if err != nil || e.clearing(threadID) { // (a clear not marked yet: nothing before it carries on)
 		return ""
 	}
 	evs, err := e.st.RecentEvents(threadID, []string{"user_message", "assistant_text", "agent_message", contextCleared}, 17)
