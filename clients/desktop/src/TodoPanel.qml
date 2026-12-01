@@ -36,7 +36,10 @@ Item {
     property bool showDone: String(backend.pref("todoPanel/showDone", false)) === "true"
     function setShowDone(on) { showDone = on; backend.setPref("todoPanel/showDone", on) }
     onShowDoneChanged: refresh()
-    property var doneAt: ({})          // id || content -> when seen finished (0: already finished on load)
+    // id || content -> when seen finished (0: already finished on load). Keyed like the rows: two
+    // id-less items with the same text share a stamp, and a reused id keeps its old one while it
+    // stays finished. Both only shift when a row folds; nothing is lost.
+    property var doneAt: ({})
     property bool seeded: false         // the chat's list (or its team plan) has loaded
     property bool seededTeam: false
     property int hidden: 0              // finished rows folded away
@@ -65,7 +68,8 @@ Item {
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Ui.slow } }
     // another chat's plan replaces this one outright rather than morphing into it; its list
-    // loads afresh (later: `todos` still holds the old chat's list when this arrives)
+    // loads afresh. (Later: the backend has cleared its list, but todosChanged comes after this
+    // signal, so `items` here is still the old chat's binding value.)
     Connections { target: backend; function onThreadSelected() { model.clear(); panel.doneAt = {}; panel.seeded = false; Qt.callLater(panel.sync) } }
     width: expanded ? 300 : pill.implicitWidth
     height: expanded ? card.height : pill.height
@@ -78,6 +82,9 @@ Item {
         const want = items.map(i => ({ id: String(i.id || ""), content: String(i.content || ""), status: String(i.status || "pending"), gone: false }))
         // the first list of a chat (or its first own list after its team plan) is history: what's
         // finished in it starts folded; later finishes are stamped now and linger
+        // (A heuristic: e.g. a cached chat's team plan can re-evaluate before threadSelected, or a
+        // deleted project's chat clears without a new list, so a finished item may now and then
+        // linger once instead of starting folded. Harmless: it folds after `linger`.)
         const fresh = !seeded || seededTeam !== team
         if (want.length) { if (fresh) doneAt = {}; seeded = true; seededTeam = team }
         for (const w of want) {
@@ -392,6 +399,9 @@ Item {
                 Text {
                     id: doneToggle
                     objectName: "todoDoneToggle"
+                    Accessible.role: Accessible.Button
+                    Accessible.name: text
+                    Accessible.onPressAction: panel.setShowDone(!panel.showDone)
                     x: 42; y: 7
                     textFormat: Text.PlainText
                     text: panel.showDone ? qsTr("Hide done") : qsTr("%1 done · Show").arg(panel.hidden)
