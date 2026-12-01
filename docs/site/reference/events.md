@@ -154,7 +154,7 @@ There are 51 event types. Clients see 50 of them, because `session` stays inside
 | Type | When | Payload | Stored | Clients |
 |---|---|---|---|---|
 | `run_started` | A turn begins: the runner hands the agent its waiting messages, or starts a compaction you asked for (`/compact`). | `mail_ids` (array of integers): the messages that started it; `compact: true` on a compaction's turn (no messages: the chat is `running` until it ends, and nothing else a turn does happens). | yes | chat, app |
-| `run_finished` | A turn ends. | `stop_reason` (for example `end_turn`, or `error`), `usage` (the agent's token usage, as OpenCode reports it); `compact: true` after a compaction's turn (the chat goes back to the status it had). | yes | chat, app, sbctl |
+| `run_finished` | A turn ends. | `stop_reason` (for example `end_turn`, or `error`), `usage` (the agent's token usage, as OpenCode reports it); `compact: true` after a compaction's turn (the chat goes back to the status it had; `stop_reason: "cancelled"` when it was given up: a second Stop, or its 10-minute deadline). | yes | chat, app, sbctl |
 | `assistant_delta` | A chunk of the agent's answer while it streams. | `message_id`, `text` (the chunk). | no | chat, app, sbctl (`watch`) |
 | `assistant_text` | The agent finished a block of text. | `message_id`, `text` (the whole block). | yes | chat, app (unread mark), sbctl |
 | `reasoning_delta` | A chunk of the model's reasoning. | `message_id`, `text`. | no | chat ("Thinking", or the text with details shown), app |

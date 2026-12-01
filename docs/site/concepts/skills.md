@@ -85,8 +85,9 @@ note, your message as typed, and the skill. The transcript keeps your message wi
 The two actions act on the open chat's context and send nothing to the agent:
 
 - **`/compact`** summarises the conversation so far now, the same compaction the agent does
-  on its own when its context fills. The chat shows working while it runs (it always runs to
-  its end: Stop marks the chat stopped and drops waiting messages, without cutting it short),
+  on its own when its context fills. The chat shows working while it runs (one Stop
+  marks the chat stopped without cutting it short; a second Stop, or 10 minutes without a
+  summary, gives it up and the agent continues from a summary of the chat),
   then the "Context compacted" line, which expands to the summary. Use it before a long new
   task, or when the context gauge is close to full.
 - **`/clear`** frees the context: the agent's next turn starts a fresh session with only its

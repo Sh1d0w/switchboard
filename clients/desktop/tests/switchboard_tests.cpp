@@ -3998,6 +3998,7 @@ private slots:
                           {"name":"lint","description":"Run the linters and fix what they find","source":"project"},
                           {"name":"migrate","description":"Write a database migration","source":"project"},
                           {"name":"triage","description":"Sort new issues by area and priority","source":"project"},
+                          {"name":"comp","description":"Compare two branches","source":"project"},
                           {"name":"clear","description":"a skill from before the actions","source":"project"}])";
                 return true;
             }
@@ -4011,7 +4012,11 @@ private slots:
                 out = R"({"after_turn":true})";
                 return true;
             }
-            if (r.method == "POST") { // (a message would come here: none may)
+            if (r.method == "POST" && r.path == "/threads/main/messages") { // (counted: only a skill's may come)
+                out = R"({"ok":true})";
+                return true;
+            }
+            if (r.method == "POST") {
                 status = 500;
                 out = R"({"error":"unexpected"})";
                 return true;
@@ -4088,7 +4093,7 @@ private slots:
         type("/");
         QTRY_VERIFY(sp->property("shown").toBool());
         QTRY_COMPARE(names(), (QStringList{"action:compact", "action:clear", "skill:release", "skill:review", "skill:bootstrap", "skill:code-review",
-                                           "skill:deploy", "skill:docs", "skill:lint", "skill:migrate", "skill:triage"}));
+                                           "skill:deploy", "skill:docs", "skill:lint", "skill:migrate", "skill:triage", "skill:comp"}));
         QTRY_COMPARE(sections(), (QStringList{"Actions", "Skills"}));
         if (const QString dir = qEnvironmentVariable("SB_SHOTS"); !dir.isEmpty()) {
             QTest::qWait(400);
@@ -4102,7 +4107,7 @@ private slots:
         key(Qt::Key_Up);
         key(Qt::Key_Up);
         key(Qt::Key_Up);
-        QCOMPARE(list->property("currentIndex").toInt(), 10);
+        QCOMPARE(list->property("currentIndex").toInt(), 11);
         // the list scrolls: the last row is in view, and wrapping back shows the Actions heading
         auto inView = [&] {
             auto *row = list->property("currentItem").value<QQuickItem *>();
@@ -4194,6 +4199,35 @@ private slots:
         QTest::mouseClick(&view, Qt::LeftButton, {}, at.toPoint());
         QTRY_COMPARE(compactPosts(), 2);
         QCOMPARE(host.changes().size(), 3); // the two compactions and the clear: no message went
+
+        // a skill named exactly what's typed is that skill, highlighted and sent as a message,
+        // though /compact starts the same and comes first
+        setText("");
+        type("/comp");
+        QTRY_COMPARE(names(), (QStringList{"action:compact", "skill:comp"}));
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        key(Qt::Key_Return);
+        QTRY_COMPARE(host.count("POST", "/threads/main/messages"), 1);
+        QCOMPARE(compactPosts(), 2);
+        QCOMPARE(host.log.last().body.value("text").toString(), QString("/comp"));
+        // choosing /compact with the arrows still completes it (the highlighted row decides)
+        type("/comp");
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
+        key(Qt::Key_Up);
+        key(Qt::Key_Return);
+        QCOMPARE(input->property("text").toString(), QString("/compact"));
+        QCOMPARE(host.count("POST", "/threads/main/messages"), 1);
+        QCOMPARE(compactPosts(), 2);
+        setText("");
+
+        // with no chat open an action says so (nothing is swallowed silently)
+        toasts.clear();
+        backend.m_threadId = "";
+        QMetaObject::invokeMethod(sp, "run", Q_ARG(QVariant, QString("compact")));
+        QCOMPARE(toasts.size(), 1);
+        QCOMPARE(toasts.takeLast().value(0).toString(), QString("Open a chat first: /compact acts on the open chat"));
+        QCOMPARE(compactPosts(), 2);
+        backend.m_threadId = "main";
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 
