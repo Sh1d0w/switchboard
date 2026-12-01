@@ -114,7 +114,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						ids[i] = m.ID
 					}
 					files, shown := e.mailFiles(t0, mails, true)
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.refreshPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
 					return
 				}
 			}
