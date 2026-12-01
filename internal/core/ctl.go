@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -157,6 +158,39 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			if cur, err := thread(); err == nil { // (an earlier event in the batch may have changed it)
 				t = cur
+			}
+			var run struct {
+				Compact bool `json:"compact"` // the runner's compaction turn (contextactions.go)
+			}
+			if ev.Type == "run_started" || ev.Type == "run_finished" {
+				_ = json.Unmarshal(ev.Payload, &run)
+			}
+			switch {
+			case run.Compact && ev.Type == "run_started":
+				// Working (the apps show it, and Stop stops it), and nothing else a turn does:
+				// no mail taken, no grant, no reminders.
+				rt.mu.Lock()
+				rt.compacting, rt.lastWork = true, time.Now()
+				if t.Status != "running" && t.Status != "starting" {
+					rt.compactFrom = t.Status
+				}
+				rt.mu.Unlock()
+				e.setStatus(t, "running")
+				e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
+				continue
+			case run.Compact && ev.Type == "run_finished":
+				rt.mu.Lock()
+				from := rt.compactFrom
+				rt.compacting, rt.compactFrom, rt.lastWork = false, "", time.Now()
+				rt.mu.Unlock()
+				if t.Status == "running" { // (stopped meanwhile: it stays so)
+					e.setStatus(t, cmp.Or(from, "idle"))
+				}
+				e.Emit(t.ProjectID, t.ID, ev.Type, ev.Payload, ev.Ephemeral)
+				continue
+			case ev.Type == "runner" && runnerState(ev.Payload) == "cleared": // the agent's session was started afresh (ClearContext)
+				e.contextWasCleared(t)
+				continue
 			}
 			switch ev.Type {
 			case "run_started":

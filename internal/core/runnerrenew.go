@@ -30,31 +30,42 @@ func (rt *threadRT) renewDue() bool {
 }
 
 // renewRunner is asked by an idle runner's request for work: when it is an older runner and
-// mail waits, the container is restarted (once at a time) and the mail is left for the new
-// runner (true).
+// mail waits (or a command it doesn't know: /compact, /clear), the container is restarted
+// (once at a time) and the work is left for the new runner (true).
 func (e *Engine) renewRunner(rt *threadRT) bool {
-	rt.mu.Lock()
-	old, already := rt.oldRunner, rt.renewing
-	rt.mu.Unlock()
-	if !old {
+	if !rt.isOld() {
 		return false
 	}
-	if n, _ := e.st.PendingMail(rt.id); n == 0 {
+	if n, _ := e.st.PendingMail(rt.id); n == 0 && !rt.hasNewControl() {
 		return false
 	}
-	if !already {
-		rt.mu.Lock()
-		rt.renewing = true
-		rt.mu.Unlock()
-		log.Printf("chat %s: its container runs an older runner; restarting it for its next message", rt.id)
-		e.goBG(func() {
-			e.startChat(rt.id, false)
-			rt.mu.Lock() // (a start under way elsewhere took it, or it failed: the next request tries again)
-			rt.renewing = false
-			rt.mu.Unlock()
-		})
-	}
+	e.startRenewal(rt, "its next message")
 	return true
+}
+
+// renewForControl renews an idle older runner for a command it doesn't know (a busy one is
+// renewed when its turn ends: renewRunner).
+func (e *Engine) renewForControl(rt *threadRT) {
+	if !rt.isBusy() {
+		e.startRenewal(rt, "the user's action")
+	}
+}
+
+func (e *Engine) startRenewal(rt *threadRT, why string) {
+	rt.mu.Lock()
+	already := rt.renewing
+	rt.renewing = true
+	rt.mu.Unlock()
+	if already {
+		return
+	}
+	log.Printf("chat %s: its container runs an older runner; restarting it for %s", rt.id, why)
+	e.goBG(func() {
+		e.startChat(rt.id, false)
+		rt.mu.Lock() // (a start under way elsewhere took it, or it failed: the next request tries again)
+		rt.renewing = false
+		rt.mu.Unlock()
+	})
 }
 
 // renewedRunner: the chat's container was just started, with this runner.

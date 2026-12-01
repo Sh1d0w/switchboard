@@ -24,7 +24,7 @@ import (
 
 // Command is something the runner should do (delivered by long-poll on ctl.sock).
 type Command struct {
-	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session)
+	Type    string       `json:"type"`               // prompt | cancel | restart | reload (new config, same session) | compact | clear
 	Text    string       `json:"text,omitempty"`     // prompt text
 	Preface string       `json:"preface,omitempty"`  // restart: handoff brief prepended to the next prompt
 	MailIDs []int64      `json:"mail_ids,omitempty"` // prompt: mailbox ids to confirm in run_started
@@ -50,7 +50,9 @@ type threadRT struct {
 	started time.Time    // when its runtime was made (a machine may take a while to report it)
 	ctl, gw http.Handler // the chat's control and model APIs (served on local sockets, or for a machine)
 
-	oldRunner, renewing bool // its container runs an older runner; a restart for that is due (runnerrenew.go)
+	oldRunner, renewing bool   // its container runs an older runner; a restart for that is due (runnerrenew.go)
+	compacting          bool   // the runner is compacting the context on its own turn (contextactions.go)
+	compactFrom         string // the status the chat had before it (given back after)
 
 	toldIdle time.Time    // wait_for_messages last said at once that no helper is at work (tools.go)
 	advisor  advisorState // this turn's consultations and reminders (advisor.go)
@@ -114,12 +116,14 @@ func (rt *threadRT) pushOnce(c Command) {
 func (rt *threadRT) popControl() (Command, bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
-	if len(rt.control) == 0 {
-		return Command{}, false
+	for i, c := range rt.control {
+		if rt.oldRunner && newControl(c) { // it would drop it: kept for the renewed runner (runnerrenew.go)
+			continue
+		}
+		rt.control = slices.Delete(slices.Clone(rt.control), i, i+1)
+		return c, true
 	}
-	c := rt.control[0]
-	rt.control = rt.control[1:]
-	return c, true
+	return Command{}, false
 }
 
 func (rt *threadRT) generation() int {
@@ -152,6 +156,8 @@ func (e *Engine) runtimeOn(threadID, machine string) (*threadRT, error) {
 		return nil, errors.New("switchboard is shutting down")
 	}
 	rt := &threadRT{id: threadID, ch: make(chan struct{}), lastWork: time.Now(), machine: machine, started: time.Now()}
+	rt.control = e.queued[threadID] // asked for before it ran (contextactions.go)
+	delete(e.queued, threadID)
 	rt.ctl, rt.gw = e.ctlHandler(rt), newGateway(e, threadID)
 	if machine != store.LocalMachine {
 		e.rts[threadID] = rt
@@ -1241,7 +1247,16 @@ func (e *Engine) handoffBrief(threadID string) string {
 	if err != nil {
 		return ""
 	}
-	evs, err := e.st.RecentEvents(threadID, []string{"user_message", "assistant_text", "agent_message"}, 16)
+	evs, err := e.st.RecentEvents(threadID, []string{"user_message", "assistant_text", "agent_message", contextCleared}, 17)
+	for i := len(evs) - 1; i >= 0; i-- { // only what was said since the context was last cleared
+		if evs[i].Type == contextCleared {
+			evs = evs[i+1:]
+			break
+		}
+	}
+	if len(evs) > 16 {
+		evs = evs[1:]
+	}
 	if err != nil || len(evs) == 0 {
 		return ""
 	}
@@ -1266,7 +1281,7 @@ func (e *Engine) handoffBrief(threadID string) string {
 	if len(b) > 16000 {
 		b = b[len(b)-16000:]
 	}
-	return "[Switchboard handoff] This chat was moved to you from another model. Your files and branch are unchanged. Recent conversation:\n\n" + b + "\n\n[End of handoff. Continue from here.]"
+	return handoffLead + " This chat was moved to you from another model. Your files and branch are unchanged. Recent conversation:\n\n" + b + "\n\n[End of handoff. Continue from here.]"
 }
 
 // ReloadAgents rewrites the agent config of every running chat that matches and has its
