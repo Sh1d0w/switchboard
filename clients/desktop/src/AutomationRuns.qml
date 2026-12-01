@@ -53,7 +53,11 @@ Item {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal }
             NumberAnimation { property: "y"; from: -10; duration: Ui.normal; easing.type: Easing.OutCubic }
         }
-        displaced: Transition { NumberAnimation { property: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
+        // (displaced rows also finish an add that was cut short, or they would stay faded)
+        displaced: Transition {
+            NumberAnimation { property: "y"; duration: Ui.normal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+        }
         delegate: Rectangle {
             id: rr
             required property var modelData

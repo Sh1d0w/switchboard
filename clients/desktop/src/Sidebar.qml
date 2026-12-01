@@ -73,7 +73,12 @@ Rectangle {
             remove: Transition {
                 NumberAnimation { property: "opacity"; to: 0; duration: Ui.fast }
             }
-            displaced: Transition { NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
+            // A row moved while it still fades in (add) loses its fade: Qt stops that transition
+            // where it was, leaving the row faded or invisible. Moving finishes the fade too.
+            displaced: Transition {
+                NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+            }
 
             delegate: Loader {
                 id: rowLoader

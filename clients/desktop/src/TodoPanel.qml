@@ -287,8 +287,17 @@ Item {
                     NumberAnimation { property: "x"; to: -12; duration: Ui.normal; easing.type: Easing.InCubic }
                 }
             }
-            displaced: Transition { NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
-            move: Transition { NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
+            // (moved and displaced rows also finish an add that was cut short: faded, or off to the side)
+            displaced: Transition {
+                NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+                NumberAnimation { property: "x"; to: 0; duration: Ui.normal }
+            }
+            move: Transition {
+                NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+                NumberAnimation { property: "x"; to: 0; duration: Ui.normal }
+            }
 
             delegate: Item {
                 id: row
