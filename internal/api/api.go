@@ -661,6 +661,26 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
 	})
+	// The composer's /compact and /clear: summarise the chat's context now, or start its
+	// agent's next turn from a fresh session (the transcript stays). 202: under way, or
+	// after_turn when the chat is at work (it happens when the turn ends). 409: nothing to
+	// compact. The chat shows context_compacted / context_cleared when it's done.
+	h("POST /api/v1/threads/{id}/compact", func(w http.ResponseWriter, r *http.Request) error {
+		res, err := a.e.CompactContext(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusAccepted, res)
+		return nil
+	})
+	h("POST /api/v1/threads/{id}/clear", func(w http.ResponseWriter, r *http.Request) error {
+		res, err := a.e.ClearContext(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusAccepted, res)
+		return nil
+	})
 	// Done: archive the chat and its helpers and free their disk. 409 when it can't be done
 	// now (a helper still working, unsaved work: listed in "uncommitted"); ?discard=1 frees
 	// workspaces with unsaved work anyway.

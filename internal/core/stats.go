@@ -20,6 +20,7 @@ type ChatStats struct {
 	TTFT    int64   `json:"ttft_ms"` // the last step's time to its first token
 	Compact int     `json:"compactions"`
 	recent  []decode
+	cleared bool // the context was cleared, and the agent took no step since (contextactions.go)
 }
 
 // decode is one step's output tokens and the time from its first token to its last.

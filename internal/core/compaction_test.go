@@ -140,17 +140,14 @@ func needOpenCode(t *testing.T) string {
 	return p
 }
 
-// TestCompactionReplacesTheSummarisedMessages: after a compaction, the conversation sent
-// to the model holds the summary and the recent turns it kept, and no longer holds the
-// messages the summary stands for.
-func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
-	if testing.Short() {
-		t.Skip("drives the agent: slow")
-	}
-	bin := needOpenCode(t)
-	stub := &stubProvider{replyTokens: 6000}
+// openCodeHome sets up a home for the pinned OpenCode as a chat's container has it: the
+// chat's own config (a coordinator's, with a 64k model), with the stub in place of the
+// gateway. It returns the binary, the environment to run it in, and its work directory.
+func openCodeHome(t *testing.T, stub *stubProvider) (bin string, env []string, work string) {
+	t.Helper()
+	bin = needOpenCode(t)
 	srv := httptest.NewServer(stub)
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
 	e := newTestEngine(t)
 	pv, _ := e.st.CreateProvider("local", "openai-compatible", srv.URL+"/v1", "")
@@ -185,14 +182,26 @@ func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	work := filepath.Join(home, "work")
+	work = filepath.Join(home, "work")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	env := append(os.Environ(),
+	env = append(os.Environ(),
 		"HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
 		"OPENCODE_DISABLE_MODELS_FETCH=1", "NO_COLOR=1")
+	return bin, env, work
+}
+
+// TestCompactionReplacesTheSummarisedMessages: after a compaction, the conversation sent
+// to the model holds the summary and the recent turns it kept, and no longer holds the
+// messages the summary stands for.
+func TestCompactionReplacesTheSummarisedMessages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("drives the agent: slow")
+	}
+	stub := &stubProvider{replyTokens: 6000}
+	bin, env, work := openCodeHome(t, stub)
 	// Each turn is a marker only that turn carries, so what a request still holds is plain.
 	marker := func(i int) string { return fmt.Sprintf("MARKERX%02d", i) }
 	run := func(i int) {
