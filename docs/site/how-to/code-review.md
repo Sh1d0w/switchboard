@@ -13,6 +13,9 @@ amends its work and answers each comment where you wrote it.
 
 ![A comment box under two lines of a diff](../assets/review-inline-box.png)
 
+To have an agent review a change instead, ask it ("review PR #42") or run
+`/code-review`: see [the `code-review` skill](../concepts/skills.md#code-review).
+
 ## Comment on a line
 
 1. Open the chat and its **Changes** panel (Ctrl+Shift+D). Pick the repository and the file.

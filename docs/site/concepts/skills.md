@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -40,9 +40,11 @@ or suppress findings. Then run `make test` and report what you changed.
 ## System skills and project skills
 
 - **System skills** ship inside Switchboard and are read-only:
-  [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap), and
-  `html-artifact` (how to write an interactive HTML artifact that works in the apps' sandbox
-  and follows the app's theme; see [Artifacts](artifacts.md#themed-html-pages)).
+  - [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap) writes the
+    project's bootstrap script.
+  - [`code-review`](#code-review) reviews a change in depth and ends with a verdict.
+  - `html-artifact` writes an interactive HTML artifact that works in the apps' sandbox and
+    follows the app's theme; see [Artifacts](artifacts.md#themed-html-pages).
 - **Project skills** are yours: files on the control plane,
   `projects/<id>/skills/<name>.md`, in their own git repository (history and authors), at
   most 100 per project. A project skill with a system skill's name replaces it; deleting it
@@ -92,6 +94,23 @@ asked. Agents only save skills when you ask them to.
 The `bootstrap` skill ends by proposing the script with `switchboard_project_bootstrap_save`,
 not by handing you text to paste. You approve it from a card that shows the diff, and the image
 is built from it before it's saved (a script that doesn't build is never saved); see [Write a bootstrap script](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap).
+
+## Code review
+
+Ask an agent for a code review ("review PR #42", or `/code-review branch sb/abc`) and it loads
+the `code-review` skill. It reads the change and the code around it, checks correctness
+(bugs, edge cases, races, error paths), security (secrets, injection, permissions, sandbox,
+file handling), performance (hot paths, blocking, N+1, rendering), over-engineering and tech
+debt, and maintainability, and runs the project's build and tests. It holds the change to
+maintainable, minimal, correct code, so it flags needless abstractions and suggests the
+simpler version.
+
+The review comes as findings ordered by severity (blocker, major, minor, nit), each with a
+`file:line` and a concrete fix, then a verdict (approve, approve with nits, or request
+changes), then what was verified: the commands it ran and what it couldn't run. A long review
+goes in an artifact. The review is read-only: the agent doesn't change code or comment on the
+pull request unless you ask. To review a branch yourself, line by line, see
+[Review an agent's changes](../how-to/code-review.md).
 
 ## Managing skills
 
