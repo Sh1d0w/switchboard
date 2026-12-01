@@ -175,7 +175,12 @@ Item {
                 NumberAnimation { property: "scale"; to: 0.6; duration: Ui.normal; easing.type: Easing.InCubic }
             }
         }
-        displaced: Transition { NumberAnimation { properties: "x"; duration: Ui.normal; easing.type: Easing.OutCubic } }
+        // (displaced rows also finish an add that was cut short, or they would stay faded)
+        displaced: Transition {
+            NumberAnimation { properties: "x"; duration: Ui.normal; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+            NumberAnimation { property: "scale"; to: 1; duration: Ui.normal }
+        }
 
         delegate: Item {
             id: tile

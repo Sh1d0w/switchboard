@@ -177,7 +177,11 @@ Sheet {
             reuseItems: true
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             add: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Ui.normal } }
-            displaced: Transition { NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic } }
+            // (displaced rows also finish an add that was cut short, or they would stay faded)
+            displaced: Transition {
+                NumberAnimation { properties: "y"; duration: Ui.normal; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Ui.normal }
+            }
             delegate: Rectangle {
                 id: row
                 required property var modelData
