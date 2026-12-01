@@ -688,7 +688,7 @@ comment in the diff and in the chat.
 
 ## Skills
 
-Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) and `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are Markdown files kept in git on the control plane, never read from the repositories.
+Skills are the project's ready-made instructions for a kind of task, such as writing the bootstrap script. Some ship with Switchboard (system skills, read-only): `bootstrap` (write the project's bootstrap script) `code-review` (review a change in depth: findings by severity with `file:line`, a verdict, and what was verified) and `html-artifact` (write an interactive HTML artifact that follows the app's theme). The others belong to the project. You write those in the app or with the API, or approve one an agent proposes with `skill_save`. A project skill replaces the system skill of the same name. Project skills are Markdown files kept in git on the control plane, never read from the repositories.
 
 Every agent's instructions list the skills by name and description only (up to about 6000 bytes). The agent loads a skill's text with `skill` when a task matches. You can also run one yourself by starting a message with `/name`: the server adds the skill's instructions to your message. A skill is only text. It runs nothing and never grants permission to push or open pull requests.
 

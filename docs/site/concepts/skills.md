@@ -7,7 +7,7 @@ tags: [concepts, skills, agents]
 
 # Skills
 
-<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
+<!-- source: internal/core/skills.go, internal/core/skills/bootstrap.md, internal/core/skills/code-review.md, internal/core/skills/html-artifact.md, internal/api/skills.go, internal/core/prompts/common.md "Skills", docs/STATUS.md "Skills" -->
 
 A **skill** is a set of instructions for one kind of task ("write the bootstrap script",
 "release a version"), written once and used by any agent in the project, on any model. You
@@ -43,6 +43,8 @@ or suppress findings. Then run `make test` and report what you changed.
   - [`bootstrap`](../how-to/bootstrap-script.md#let-an-agent-write-it-bootstrap) writes the
     project's bootstrap script.
   - [`code-review`](#code-review) reviews a change in depth and ends with a verdict.
+  - `html-artifact` writes an interactive HTML artifact that works in the apps' sandbox and
+    follows the app's theme; see [Artifacts](artifacts.md#themed-html-pages).
 - **Project skills** are yours: files on the control plane,
   `projects/<id>/skills/<name>.md`, in their own git repository (history and authors), at
   most 100 per project. A project skill with a system skill's name replaces it; deleting it
