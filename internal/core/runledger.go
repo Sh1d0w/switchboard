@@ -80,7 +80,7 @@ func changeOf(known string, s toolStep) workChange {
 	switch {
 	case s.Tree != "" && known != "":
 		c.measured = true
-		c.changed = s.Tree != known && codeChanged(s.TreeChanged, s.TreeMore) && (c.sh == nil || !c.sh.formatOnly)
+		c.changed = s.Tree != known && codeChanged(s.TreeChanged, s.TreeMore) && (c.sh == nil || (!c.sh.formatOnly && !c.sh.movesOnly))
 	case changesNoFiles(s):
 		c.measured = s.Tree != ""
 	case s.Status != "completed":
@@ -254,6 +254,7 @@ type shellClass struct {
 	own, andAfter bool   // of the last run: nothing after it; only && after it
 	after         string // of the last run: the operator right after it
 	formatOnly    bool   // it runs formatters and nothing else that writes or runs
+	movesOnly     bool   // it only moves the checkout to other commits (git checkout <ref>, switch, pull)
 }
 
 type shellSeg struct {
@@ -531,7 +532,7 @@ func writesTo(cwd, p string) bool {
 	return changesCode(p) && !notCode.MatchString(p)
 }
 
-type segClass struct{ writes, runs, format bool }
+type segClass struct{ writes, runs, format, moves bool }
 
 // classifySeg says whether one simple command writes files, runs something or formats; cwd
 // follows its cd.
@@ -630,6 +631,10 @@ func classifySeg(seg shellSeg, cwd *string) segClass {
 			w = false // (only the index moves)
 		case (sub == "checkout" || sub == "switch") && (containsString(rest, "-b") || containsString(rest, "-c")):
 			w = false // (a new branch where it stands: the same files)
+		case sub == "pull" || ((sub == "checkout" || sub == "switch") && !containsString(rest, "--") && len(nonFlags(rest)) == 1):
+			// to someone else's commits (a reviewer checking out the branch it reviews): the
+			// files change, but not by the agent's own hand. (checkout -- <file> and a merge do count.)
+			return segClass{moves: !inScratch}
 		}
 		return segClass{writes: w && !inScratch}
 	case head == "sed" || head == "perl":
@@ -713,9 +718,10 @@ func hasInline(args []string) bool {
 func classifyShell(cmd, cwd string) shellClass {
 	var c shellClass
 	segs := splitShell(cmd)
-	lastWrite, lastRun, formats := -1, -1, false
+	lastWrite, lastRun, formats, moves := -1, -1, false, false
 	for i, s := range segs {
 		sc := classifySeg(s, &cwd)
+		moves = moves || sc.moves
 		if sc.writes {
 			c.writes, lastWrite = true, i
 		}
@@ -725,6 +731,7 @@ func classifyShell(cmd, cwd string) shellClass {
 		formats = formats || sc.format
 	}
 	c.formatOnly = formats && !c.writes && !c.runs
+	c.movesOnly = moves && !c.writes && !c.runs
 	if lastRun >= 0 {
 		c.runAfterWrite = lastRun > lastWrite
 		c.own = lastRun == len(segs)-1
@@ -896,3 +903,14 @@ func verifyNote(a map[string]any) string {
 var switchboardTag = regexp.MustCompile(`(?i)\[\s*switchboard`)
 
 func unframed(s string) string { return switchboardTag.ReplaceAllString(s, "(Switchboard") }
+
+// nonFlags: the arguments that aren't options.
+func nonFlags(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
