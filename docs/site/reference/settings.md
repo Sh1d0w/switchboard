@@ -388,7 +388,7 @@ A new context size reaches running chats on that provider at once. When neither 
 
 Prices are only used for the cost column in Settings → Usage. Cache writes are priced as input.
 
-The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test. Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
+The capability flags (`tools`, `vision`, `reasoning`) and the effort levels (`efforts`, `default_effort`) aren't settings. They come from a vendor's model list or, for a self-hosted endpoint, from the capability test (a self-hosted model that reasons takes `low`, `medium`, `high`). Run it with Test / Re-test next to the model, or `sbctl models --test <model-id>`.
 
 ```bash
 curl -X PATCH http://127.0.0.1:7777/api/v1/models/pv_abc/qwen3-coder \
