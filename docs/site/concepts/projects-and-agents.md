@@ -64,7 +64,7 @@ The coordinator follows a strict role:
    agent's branch in the task. Before handing out a task that touches a feature or UI, the
    coordinator lists the open pull requests in every repository of the project and names
    the sibling requests in the task text — what the user wants — so an agent doesn't
-   duplicate work already in flight. The note itself shows the same at a glance: the open requests no listed agent owns, one line per repository (sibling work the coordinator shouldn't have to go looking for).
+   duplicate work already in flight. The note itself shows the same at a glance: the project's other open requests, those not on an agent's line, one line per repository (sibling work the coordinator shouldn't have to go looking for).
 3. **Delegate planning too.** For non-obvious work the first agent is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
@@ -123,7 +123,7 @@ same work again. `sbctl chats` lists them too.
 The coordinator lives as long as the project, and its agents' reports and status checks
 would pile up in its context long after the work is done. When its context has grown past
 150k tokens (or 60% of a smaller window), its next turn starts a fresh session with a brief
-made right then: the state note above (its agents, pull requests, the open requests no listed agent owns, questions waiting for
+made right then: the state note above (its agents, pull requests, the project's other open requests, questions waiting for
 you, pending spawns), its open todos, and your recent conversation with it, word for word, so it still knows what
 you just talked about. Finished work drops out on its own. The chat shows a line, "Context
 refreshed at 290k tokens…", where it happened. It never happens in the middle of a turn.

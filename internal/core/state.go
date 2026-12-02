@@ -265,10 +265,10 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		fmt.Fprintf(&b, "(%d finished agents archived over an hour ago, not listed)\n", oldFinished)
 	}
 
-	// open requests in this project's repositories that no listed agent owns: the sibling
-	// work the coordinator should see at a glance
-	if rows := e.stateSiblingRows(all, listed); len(rows) > 0 {
-		b.WriteString("\nOpen requests in this project that no listed agent owns, by repo:\n")
+	// the project's other open requests, not on an agent's line above: the sibling work the
+	// coordinator should see at a glance
+	if rows := e.stateSiblingRows(all, listed[:min(len(listed), stateAgents)]); len(rows) > 0 {
+		b.WriteString("\nOther open requests in this project (not on an agent's line above), by repo:\n")
 		b.WriteString(strings.Join(rows, "\n") + "\n")
 	}
 
@@ -400,16 +400,18 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 	return strings.Join(parts, "; ")
 }
 
-// stateSiblingRows renders the project's open requests that no listed agent owns — typically
-// in-flight work in a sibling repository the coordinator should see at a glance (not
-// necessarily: requests owned by agents no longer listed in the note appear too), one line
-// per repository, with at most stateSiblingRepos listed (the rest counted) and at most
-// stateSibling requests in each line (the rest counted). `all` is the project's requests,
-// newest first.
-func (e *Engine) stateSiblingRows(all []store.PullRequest, listed []stateAgent) []string {
-	listedOwners := map[string]bool{}
-	for _, a := range listed {
-		listedOwners[a.t.ID] = true
+// stateSiblingRows renders the project's open requests that no agent's line in the note
+// shows (shown: the agents listed; a line has its agent's newest request only) — in-flight
+// work in a sibling repository, an agent's request in a second repository, one of an agent
+// past the note's cap — one line per repository, with at most stateSiblingRepos listed (the
+// rest counted) and at most stateSibling requests in each line (the rest counted). `all` is
+// the project's requests, newest first.
+func (e *Engine) stateSiblingRows(all []store.PullRequest, shown []stateAgent) []string {
+	onLine := map[[2]string]bool{} // repo, number
+	for _, a := range shown {
+		if a.pr != nil {
+			onLine[[2]string{a.pr.Repo, fmt.Sprint(a.pr.Number)}] = true
+		}
 	}
 	type group struct {
 		repo string
@@ -419,7 +421,7 @@ func (e *Engine) stateSiblingRows(all []store.PullRequest, listed []stateAgent) 
 	var gs []group
 	byRepo := map[string]int{}
 	for _, pr := range all { // (newest first)
-		if pr.State != "open" || listedOwners[pr.ThreadID] {
+		if pr.State != "open" || onLine[[2]string{pr.Repo, fmt.Sprint(pr.Number)}] {
 			continue
 		}
 		n, ok := byRepo[pr.Repo]
