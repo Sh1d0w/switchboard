@@ -170,6 +170,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if cur, err := thread(); err == nil { // (an earlier event in the batch may have changed it)
 				t = cur
 			}
+			if e.replayedCall(rt, t, ev.Type, ev.Payload) { // (history OpenCode sent again: replayed.go)
+				continue
+			}
 			var run struct {
 				Compact bool `json:"compact"` // the runner's compaction turn (contextactions.go)
 			}

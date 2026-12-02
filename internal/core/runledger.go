@@ -1257,6 +1257,47 @@ func verifyNote(a map[string]any) string {
 	return "\n\nNot verified (the agent's reason): " + clip(why, 1500)
 }
 
+// noCommit: words that tell an agent not to commit ("Do NOT commit", "don't commit or push",
+// "without committing", "no commits", "read-only").
+var noCommit = regexp.MustCompile(`(?i)(\bnot|n't|\bnever|\bno|\bwithout)\s+(to\s+|make\s+|making\s+|create\s+)?(any\s+)?(commit|committing|commits)\b|\bread[- ]only\b|\bno[- ]commit`)
+
+// uncommittedGate refuses, once per chat, a report left uncommitted when neither its task nor
+// the messages it was sent say not to commit: a model that forgot to commit shouldn't take the
+// way out meant for tasks that forbid it. Said again, it goes through (the words may be ones
+// this misses).
+func (e *Engine) uncommittedGate(t *store.Thread, a map[string]any) error {
+	if why, _ := a["uncommitted"].(string); strings.TrimSpace(why) == "" {
+		return nil
+	}
+	if noCommit.MatchString(e.helperTask(t)) || noCommit.MatchString(e.userMessages(t, 20000)) {
+		return nil
+	}
+	if _, asked := e.uncommittedAsked.LoadOrStore(t.ID, true); asked {
+		return nil
+	}
+	return fmt.Errorf("Your task doesn't say not to commit, and your changes aren't committed. Commit them (your branch is what gets merged), " +
+		"then report. If you were told not to commit in words Switchboard missed, call report again with uncommitted quoting them")
+}
+
+// uncommittedNote: work left uncommitted on purpose (a task that said not to commit), with the
+// changes the runner read, so they reach the parent before the workspace is freed. Agents told
+// not to commit were refused for uncommitted changes, and 6 of 8 then committed anyway.
+func uncommittedNote(a map[string]any) string {
+	why, _ := a["uncommitted"].(string)
+	changes, _ := a["workspace_changes"].(string)
+	if why = strings.TrimSpace(why); why == "" && strings.TrimSpace(changes) == "" {
+		return ""
+	}
+	if why == "" {
+		why = "(none given)"
+	}
+	note := "\n\nLeft uncommitted (the agent's reason): " + clip(why, 500)
+	if strings.TrimSpace(changes) != "" {
+		note += "\n\nThe uncommitted changes:\n" + clip(strings.TrimSpace(changes), 14000)
+	}
+	return note
+}
+
 // unframed: an agent's text can't pass for Switchboard's own line: "[Switchboard" in any case
 // and spacing ("[switchboard]", "[ Switchboard context refresh]") reads "(Switchboard".
 var switchboardTag = regexp.MustCompile(`(?i)\[\s*switchboard`)

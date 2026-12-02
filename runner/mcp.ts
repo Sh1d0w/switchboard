@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
-import { branchRepos, changedFiles, publishBranches, uncommitted, workspaceChanges } from "./git.ts";
+import { branchRepos, changedFiles, publishBranches, uncommitted, uncommittedFiles, workspaceChanges } from "./git.ts";
 import { flushRunner } from "./outbox.ts";
 
 // Tools on the chat's own work in a repository (pull requests, pushes): see branch_repos below.
@@ -56,11 +56,18 @@ async function handle(msg: any) {
         if (name === "report") {
           // what's merged is what's committed: work left uncommitted would be lost
           const dirty = await uncommitted();
-          if (dirty.length)
+          delete args.workspace_changes; // (only the runner fills it in)
+          if (typeof args.uncommitted !== "string") delete args.uncommitted; // (a reason, in words)
+          if (dirty.length && !String(args.uncommitted ?? "").trim())
             return refuse(
-              `uncommitted changes in ${dirty.join(", ")}. Commit them (your branch is what gets merged), or delete or ignore files that shouldn't be kept, then report.`,
+              `uncommitted changes in ${dirty.join(", ")}. Commit them (your branch is what gets merged), or delete or ignore files that shouldn't be kept, then report. ` +
+                `If your task says not to commit, don't: call report again with uncommitted saying so, and your changes go to the agent that started you with your report.`,
             );
+          // left uncommitted on purpose (a task that says not to commit): the changes go with the report
+          if (dirty.length) args.workspace_changes = await workspaceChanges(12_000).catch((e: any) => `(couldn't read: ${e?.message ?? e})`);
+          else delete args.uncommitted;
           args.changed_files = await changedFiles().catch(() => []); // (the server checks a UI change was shown)
+          if (dirty.length) (args.changed_files as string[]).push(...(await uncommittedFiles().catch(() => []))); // (and those left uncommitted)
         }
         if (["spawn_agent", "push_branch", "open_pull_request", "report", "mark_done"].includes(name)) {
           const problems = await publishBranches();

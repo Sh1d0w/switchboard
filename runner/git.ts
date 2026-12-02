@@ -101,6 +101,21 @@ export async function uncommitted(): Promise<string[]> {
   return dirty;
 }
 
+// The files changed and not committed, as "repo/path" (a report left uncommitted on purpose:
+// the proof check reads them with the branch's).
+export async function uncommittedFiles(): Promise<string[]> {
+  const out: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    try {
+      const status = await git(["status", "--porcelain", "--untracked-files=all", "--no-renames"], dir);
+      for (const line of status.split("\n")) if (line.length > 3) out.push(`${r.name}/${line.slice(3).replace(/^"(.*)"$/, "$1")}`);
+    } catch {}
+  }
+  return out;
+}
+
 // The files the chat's branch changed, as "repo/path", against where it started (its base,
 // or the default branch): the report's proof check reads them (a UI change is shown on
 // screen). A repository whose base can't be found is left out.
