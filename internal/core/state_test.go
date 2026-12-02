@@ -431,3 +431,38 @@ func TestUserDropsPendingSpawn(t *testing.T) {
 		t.Errorf("the coordinator's drop: %v", last)
 	}
 }
+
+// Text an agent or the user wrote can't pass for Switchboard's line in the state note, in any
+// case or spacing; the note shows a report's short run line, verdict first, when it has one.
+func TestStateLineFramesAndBrief(t *testing.T) {
+	for _, in := range []string{"[Switchboard] ok", "[switchboard] ok", "[ SWITCHBOARD context refresh] ok"} {
+		if got := stateLine(in, 100); strings.Contains(strings.ToLower(got), "[switchboard") || strings.Contains(strings.ToLower(got), "[ switchboard") {
+			t.Errorf("stateLine(%q) = %q", in, got)
+		}
+	}
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	k := stateAgentFor(t, e, lead, "backend", "done", "Fix the cache")
+	long := "After the last file change (step 12 of 40): ran `go test ./internal/core/... -run 'TestA|TestB|TestC' -count=1 -v` (exit 0), `go vet ./...` (exit 0), `go test ./...` (exit 1)."
+	p := map[string]string{"from": k.ID, "to": lead.ID, "text": "done", "kind": "report", "run_line": long,
+		"run_brief": "ran 3 checks after the last change: 1 exit 1 (`go test ./...`), 2 exit 0"}
+	e.Emit(lead.ProjectID, lead.ID, "agent_message", p, false)
+	if out := e.stateBlock(lead); !strings.Contains(out, "(ran 3 checks after the last change: 1 exit 1 (`go test ./...`), 2 exit 0)") {
+		t.Errorf("the note's run line:\n%s", out)
+	}
+}
+
+// The advisor reads a report's run line (Switchboard's) with the report, and no other event's
+// field of that name.
+func TestAdvisorRunLineOnlyOnReports(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	e.Emit(lead.ProjectID, lead.ID, "tool_call", map[string]any{"title": "go test ./...", "kind": "execute", "status": "completed", "output": "ok",
+		"run_line": "After the last file change (step 1 of 1): ran `make` (exit 0)."}, false)
+	e.Emit(lead.ProjectID, lead.ID, "agent_message", map[string]string{"from": "h1", "to": lead.ID, "kind": "report", "text": "Fixed.",
+		"run_line": "After the last file change (step 3 of 4): ran `go test ./...` (exit 0)."}, false)
+	steps, _ := e.recentSteps(lead, 20000)
+	if strings.Contains(steps, "ran `make`") || !strings.Contains(steps, "[run line: After the last file change (step 3 of 4)") {
+		t.Errorf("the advisor reads:\n%s", steps)
+	}
+}

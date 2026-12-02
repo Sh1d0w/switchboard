@@ -11,9 +11,10 @@ package core
 //   - repeats: how many of the latest progressWindow results are the same as an earlier
 //     result in the turn (the agent learnt nothing new from them). An empty result is never
 //     a repeat: a tap on a phone's screen or a quiet build says nothing either way;
-//   - idle: calls since the agent last changed a file (changeOf, the same definition as the
-//     report's run line: the work tree's fingerprint moved to contents it hadn't had this
-//     turn) or read a file or page it hadn't read this turn, or whose contents changed since
+//   - idle: calls since the agent last changed a file (the work tree's fingerprint moved to
+//     contents it hadn't had this turn, documentation included, but not a check's own output:
+//     workState, as for the report's run line; or an edit tool, where there's no fingerprint)
+//     or read a file or page it hadn't read this turn, or whose contents changed since
 //     it last read it (its result differs, or a command that names it ran since: a screenshot
 //     taken again);
 //   - quiet: calls since its last reasoning or text;
@@ -77,7 +78,7 @@ type progress struct {
 	window   []bool                // the latest counted calls: did each one's result repeat an earlier one
 	opened   map[string][32]byte   // files read and pages fetched this turn, with what the latest read returned
 	named    map[string]bool       // files read this turn that a command named since (it may have written them)
-	tree     string                // the work tree's latest fingerprint ("" not known)
+	work     workState             // the work tree's latest fingerprint, HEAD, the files the agent wrote this turn
 	trees    map[string]bool       // the fingerprints it has had this turn
 	undone   bool                  // the work went back to earlier contents since its last new ones
 	ran      map[[32]byte]bool     // commands that write, run this turn (no fingerprint)
@@ -205,13 +206,10 @@ func (p *progress) research(s toolStep) {
 	}
 }
 
-// observe takes a counted call into the turn's bookkeeping and says whether the turn is
-// stalled, and how.
-// started takes the work tree's fingerprint at the turn's start (run_started).
-func (p *progress) started(tree string) {
-	if tree != "" {
-		p.tree = tree
-	}
+// started takes the work tree's fingerprint at the turn's start (run_started; none known
+// when the runner skipped it).
+func (p *progress) started(s toolStep) {
+	p.work.started(s)
 }
 
 // observe takes a counted call into the turn's bookkeeping and says whether the turn is
@@ -223,11 +221,10 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 	}
 	p.quiet++
 	in := parseInput(s.Input)
-	if p.tree != "" {
-		p.trees[p.tree] = true
+	if p.work.tree != "" {
+		p.trees[p.work.tree] = true
 	}
-	ch := changeOf(p.tree, s)
-	p.tree = nextTree(p.tree, s)
+	ch := p.work.step(s)
 	moved, revert, edit := false, false, in.isEdit(s.Kind)
 	cmd := in.Command
 	if !in.ok {
@@ -237,11 +234,14 @@ func (p *progress) observe(s toolStep) (stall, bool) {
 		p.nameReads(firstOf(cmd, s.Title)) // (what it read may have changed)
 	}
 	switch {
-	case ch.measured && ch.changed: // the work tree has contents it hadn't had this turn, or had before
+	case ch.treeMoved && !ch.runOutput:
+		// the work tree has contents it hadn't had this turn, or had before: whatever changed
+		// (documentation too; a formatter, a checkout), but not a check's own output (a coverage
+		// report the same failing test rewrites every time)
 		moved, revert = p.newTree(s.Tree, gitSwitch.MatchString(cmd+"\n"+s.Title))
-	case ch.measured && (edit || ch.sh != nil): // (an edit or a command that changed nothing)
+	case ch.measured && ch.sh != nil: // (a command that changed nothing, or only its output)
 	case s.Status != "completed":
-	case edit:
+	case edit: // (without a fingerprint, or one git didn't see: a file in a nested repository)
 		var undo bool
 		revert, undo = p.edited(in)
 		moved = !revert && !undo

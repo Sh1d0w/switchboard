@@ -113,11 +113,11 @@ func (e *Engine) loopWatch(rt *threadRT, t *store.Thread, typ string, payload js
 	}
 	if typ == "run_started" {
 		off := e.isTidy(t)
-		var start struct{ Tree string }
+		var start toolStep
 		_ = json.Unmarshal(payload, &start)
 		rt.mu.Lock()
 		rt.loop = loopState{turn: rt.loop.turn + 1, off: off}
-		rt.loop.prog.started(start.Tree) // (the work tree's fingerprint the turn's changes start from)
+		rt.loop.prog.started(start) // (the work tree's fingerprint the turn's changes start from)
 		rt.mu.Unlock()
 		return
 	}

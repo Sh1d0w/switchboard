@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -16,28 +17,35 @@ import (
 // since its task came. A report carries it to the parent as the run line, a field of the mail
 // of Switchboard's own that the parent reads before the agent's frame (formatMail) and the
 // apps show above the report; a report on changed files with nothing run since, or with a
-// check failing last, is refused once per change (verifyGate). Small models say "verified" on
-// a compile, or on nothing; the line says what was actually run.
+// check failing last, is refused once per change, at most twice a task (verifyGate). Small
+// models say "verified" on a compile, or on nothing; the line says what was actually run.
 //
 // What changes a file: a tool call after which the work tree's fingerprint differs from the
 // one before it (the runner sends it with the call: runner/tree.ts), unless the files that
-// changed are only documentation or build output, or the command only ran a formatter. Files
-// in /tmp, /work/.scratch or ignored by git aren't in the fingerprint; a commit doesn't change
-// it. The call that changed it is the change, not a run, even when it ran tests after the edit
-// on the same line. Without a fingerprint (an older runner, or a work tree too big to
-// fingerprint in time) the change is guessed from the call: an edit tool, or a shell command
-// that writes (classifyShell), as before. What runs: a shell command that changed nothing
-// and isn't only reads (git, ls, cat, grep, find, sed -n…), housekeeping or formatters.
-// The watchdog (progress.go) takes its "changed a file" from the same changeOf.
+// changed are only documentation or build output, the command only ran a formatter, it moved
+// the checkout to other commits (git checkout <branch>, git switch, git pull: HEAD moved with
+// it), or it was a run that only changed files the agent never wrote itself (a test's
+// coverage report, a build's binary, a lock file: the run's output). Files in /tmp,
+// /work/.scratch or ignored by git aren't in the fingerprint; a commit doesn't change it. The
+// call that changed it is the change, not a run, even when it ran tests after the edit on the
+// same line. Without a fingerprint (an older runner, or a work tree too big to fingerprint in
+// time) the change is guessed from the call: an edit tool, or a shell command that writes
+// (classifyShell), as before; so is an edit tool's change git didn't see (a file in a nested
+// repository). What runs: a shell command that changed nothing (or only its own output) and
+// isn't only reads (git, ls, cat, grep, find, sed -n…), housekeeping or formatters. The
+// watchdog (progress.go) takes its "changed a file" from the same workState.
 
 // toolStep is a finished tool call as the runner reports it (tool_call event).
 type toolStep struct {
 	Title, Kind, Status, Input, Output string
 	Exit                               *int     `json:"exit"` // a shell command's (nil: not known, or it was stopped)
 	TimedOut                           bool     `json:"timed_out"`
+	Stopped                            bool     `json:"stopped"`      // its exit is null, not for a timeout (aborted)
 	Tree                               string   `json:"tree"`         // the work tree's fingerprint after it ("" none)
-	TreeChanged                        []string `json:"tree_changed"` // the files that changed it ("repo/path"; capped)
+	Head                               string   `json:"head"`         // the repositories' HEAD after it ("" none)
+	TreeChanged                        []string `json:"tree_changed"` // the files that changed it ("repo/path", "repo/dir/" for many; capped)
 	TreeMore                           int      `json:"tree_more"`    // ... and how many more (or it couldn't tell)
+	TreeSkipped                        string   `json:"tree_skipped"` // why there's no fingerprint
 }
 
 // noFiles: tool calls that change no file (OpenCode's kinds; Switchboard's own tools work on
@@ -61,35 +69,190 @@ func nextTree(known string, s toolStep) string {
 	return ""
 }
 
-// workChange is whether a call changed the work: the one definition, for the ledger and the
-// watchdog.
-type workChange struct {
-	changed  bool
-	measured bool        // the fingerprint says so (else it was guessed from the call)
-	sh       *shellClass // a shell command's reading
+// nextHead is nextTree for HEAD (sent with a skipped tree too).
+func nextHead(known string, s toolStep) string {
+	switch {
+	case s.Head != "":
+		return s.Head
+	case changesNoFiles(s):
+		return known
+	}
+	return ""
 }
 
-// changeOf: did this call change the work? known is the work tree's fingerprint before it
-// ("" not known).
-func changeOf(known string, s toolStep) workChange {
+// workState is what's known of the work before a call: the work tree's fingerprint, its HEAD,
+// and the paths the agent itself wrote ("repo/path": edit tools' files, and those a command
+// that changed the work changed).
+type workState struct {
+	tree, head string
+	own        map[string]bool
+}
+
+// started takes a turn's start (run_started): its fingerprint, or none known when the runner
+// skipped it; one without either (a compaction's) leaves what's known.
+func (w *workState) started(s toolStep) {
+	if s.Tree != "" || s.TreeSkipped != "" {
+		w.tree = s.Tree
+	}
+	if s.Head != "" || s.TreeSkipped != "" {
+		w.head = s.Head
+	}
+}
+
+// passed takes a call from before the task (its fingerprint only).
+func (w *workState) passed(s toolStep) {
+	w.tree, w.head = nextTree(w.tree, s), nextHead(w.head, s)
+}
+
+// step takes a call: what it changed, then what's known after it.
+func (w *workState) step(s toolStep) workChange {
+	c := changeOf(*w, s)
+	if w.own == nil {
+		w.own = map[string]bool{}
+	}
+	if c.treeMoved && !c.runOutput && !c.gitMove {
+		for _, p := range s.TreeChanged {
+			w.own[p] = true
+		}
+	}
+	if c.edit && s.Status == "completed" {
+		if p := ownPath(editPath(s.Title, s.Input)); p != "" {
+			w.own[p] = true
+		}
+	}
+	w.passed(s)
+	return c
+}
+
+// ownPath: a file's path as the fingerprint names it ("/work/app/x.go" → "app/x.go").
+func ownPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || scratchFile(p) {
+		return ""
+	}
+	if strings.HasPrefix(p, "/") {
+		return strings.TrimPrefix(path.Clean(p), "/work/")
+	}
+	return strings.TrimPrefix(path.Clean(p), "./")
+}
+
+// owns: one of these changed paths is (or is under, or holds) one the agent wrote.
+func (w workState) owns(paths []string) bool {
+	for _, p := range paths {
+		for o := range w.own {
+			if p == o || strings.HasSuffix(p, "/"+o) || (strings.HasSuffix(o, "/") && strings.HasPrefix(p, o)) ||
+				(strings.HasSuffix(p, "/") && strings.HasPrefix(o, p)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// workChange is what a call did to the work: the one reading, for the ledger and the watchdog.
+type workChange struct {
+	changed   bool        // the agent changed the work (the ledger's change)
+	measured  bool        // the fingerprint says so (else it was guessed from the call)
+	treeMoved bool        // the fingerprint moved (whatever moved it)
+	runOutput bool        // ... and only a run's output changed: files the agent never wrote (a run, not a change)
+	gitMove   bool        // the checkout moved to other commits (not the agent's change)
+	edit      bool        // an edit tool
+	sh        *shellClass // a shell command's reading
+}
+
+// restoreOut: git checkout said it put files back ("Updated 2 paths from the index").
+var restoreOut = regexp.MustCompile(`Updated \d+ paths? from`)
+
+// changeOf: what this call did to the work, from what's known before it.
+func changeOf(w workState, s toolStep) workChange {
 	var c workChange
 	if s.Kind == "execute" {
 		sh := classifyShell(s.Title, argOf(s.Input, "workdir", "cwd"))
 		c.sh = &sh
+	} else {
+		c.edit = parseInput(s.Input).isEdit(s.Kind)
 	}
 	switch {
-	case s.Tree != "" && known != "":
+	case s.Tree != "" && w.tree != "":
 		c.measured = true
-		c.changed = s.Tree != known && codeChanged(s.TreeChanged, s.TreeMore) && (c.sh == nil || (!c.sh.formatOnly && !c.sh.movesOnly))
+		if s.Tree == w.tree {
+			// git saw nothing, but an edit tool wrote a file of a repository: one git can't see
+			// into (a nested repository without a commit) or ignores. The call's word stands.
+			if c.edit && s.Status == "completed" {
+				p := editPath(s.Title, s.Input)
+				c.changed = !scratchFile(p) && changesCode(p)
+			}
+			break
+		}
+		c.treeMoved = true
+		switch {
+		case c.sh != nil && c.sh.formatOnly:
+		case c.sh != nil && c.sh.moves && !c.sh.writes && !c.sh.headOther && checkoutMoved(w, s, c.sh):
+			c.gitMove = true
+		case c.sh != nil && c.sh.runs && !c.sh.writes && s.TreeMore == 0 && len(s.TreeChanged) > 0 && !w.owns(s.TreeChanged) && !w.ownScript(c.sh.scripts):
+			c.runOutput = true // (a check's output: a coverage report, a binary, a lock file)
+		default:
+			c.changed = codeChanged(s.TreeChanged, s.TreeMore) || (c.edit && changesCode(editPath(s.Title, s.Input)))
+		}
 	case changesNoFiles(s):
 		c.measured = s.Tree != ""
 	case s.Status != "completed":
 	case c.sh != nil:
-		c.changed = c.sh.writes
-	case parseInput(s.Input).isEdit(s.Kind):
+		c.changed = c.sh.writes || (c.sh.moves && restoreOut.MatchString(s.Output))
+		c.gitMove = !c.changed && c.sh.moves && !c.sh.headOther && s.Head != "" && w.head != "" && s.Head != w.head
+	case c.edit:
 		c.changed = changesCode(editPath(s.Title, s.Input))
 	}
 	return c
+}
+
+// checkoutMoved: a command that changed the work tree with git checkout/switch/pull (and
+// nothing else that writes or moves HEAD) moved the checkout to other commits, rather than
+// putting files back (git checkout b.go): HEAD moved. Without HEAD (an older runner) its
+// argument says: a path (`.`, `./x`, `dir/`, a pattern) or the files git updated or changed
+// (`Updated 1 path from the index`; every changed file is it, or under it) put files back.
+func checkoutMoved(w workState, s toolStep, sh *shellClass) bool {
+	if s.Head != "" && w.head != "" {
+		return s.Head != w.head
+	}
+	if restoreOut.MatchString(s.Output) {
+		return false
+	}
+	for _, a := range sh.moveArgs {
+		if namesAll(a, s.TreeChanged) {
+			return false
+		}
+	}
+	return true
+}
+
+// namesAll: every changed path ("repo/path") is the file a, or under it.
+func namesAll(a string, paths []string) bool {
+	a = strings.TrimSuffix(strings.TrimPrefix(path.Clean(a), "./"), "/")
+	if len(paths) == 0 || a == "" {
+		return false
+	}
+	for _, p := range paths {
+		_, rel, _ := strings.Cut(strings.TrimSuffix(p, "/"), "/")
+		if !(rel == a || strings.HasPrefix(rel, a+"/") || strings.HasSuffix(rel, "/"+a) || strings.Contains(rel, "/"+a+"/")) {
+			return false
+		}
+	}
+	return true
+}
+
+// ownScript: a command runs a script the agent wrote, or one outside the repositories (a
+// patch script in /tmp): what it changes is the agent's change, not a check's output.
+func (w workState) ownScript(scripts []string) bool {
+	for _, sc := range scripts {
+		if scratchFile(sc) {
+			return true
+		}
+		if p := ownPath(sc); p != "" && w.owns([]string{p}) {
+			return true
+		}
+	}
+	return false
 }
 
 // codeChanged: the files that changed the fingerprint are more than documentation and build
@@ -99,7 +262,7 @@ func codeChanged(paths []string, more int) bool {
 		return true
 	}
 	for _, p := range paths {
-		if !docFile.MatchString(p) && !notCode.MatchString(p) {
+		if !docFile.MatchString(p) && !notCodePath(p) {
 			return true
 		}
 	}
@@ -111,18 +274,24 @@ type ledgerRun struct {
 	Cmd      string
 	Exit     *int // nil: not known (an older runner, or the command was stopped)
 	TimedOut bool
+	Stopped  bool   // the shell tool stopped it, not for a timeout: no exit
 	Failed   bool   // the tool call itself failed (stopped, refused): no verdict on the check
 	Own      bool   // the exit is the check's own: nothing comes after it on the line
 	AndAfter bool   // only "&& …" comes after it: an exit 0 is still the whole chain's success
 	After    string // what comes right after it on the line: | || ; & && ("" nothing)
 }
 
-// verdict: "pass", "fail" or "" (can't tell: no exit, or a pipe or list after it).
+// verdict: "pass", "fail", "stopped" (timed out, or stopped with no exit: it shows nothing)
+// or "" (can't tell: no exit from an older runner, or a pipe or list after it).
 func (r ledgerRun) verdict() string {
 	switch {
 	case r.TimedOut:
-		return "fail"
-	case r.Failed || r.Exit == nil:
+		return "stopped"
+	case r.Failed:
+		return ""
+	case r.Stopped:
+		return "stopped"
+	case r.Exit == nil:
 		return ""
 	case *r.Exit == 0 && (r.Own || r.AndAfter):
 		return "pass"
@@ -139,7 +308,8 @@ type runLedger struct {
 	ChangeID   int64  // its event id
 	ChangeCmd  string // the shell command that made it ("" an edit tool)
 	Runs       []ledgerRun
-	tree       string // the work tree's latest fingerprint
+	MovedAfter bool // the checkout moved to other commits after the last run
+	work       workState
 }
 
 // taskStart is the event id of the helper's current task's arrival (0: none seen).
@@ -169,24 +339,27 @@ func (e *Engine) ledgerOf(t *store.Thread) runLedger {
 		if json.Unmarshal(ev.Payload, &s) != nil {
 			continue
 		}
-		if ev.Type == "run_started" || ev.ID <= led.Since {
-			if s.Tree != "" {
-				led.tree = s.Tree
-			}
-			continue
+		switch {
+		case ev.Type == "run_started":
+			led.work.started(s)
+		case ev.ID <= led.Since:
+			led.work.passed(s)
+		default:
+			led.Steps++
+			led.add(s, ev.ID)
 		}
-		led.Steps++
-		led.add(s, ev.ID)
 	}
 	return led
 }
 
 // add takes one tool call (event id) into the ledger (step led.Steps).
 func (led *runLedger) add(s toolStep, id int64) {
-	c := changeOf(led.tree, s)
-	led.tree = nextTree(led.tree, s)
+	c := led.work.step(s)
+	if c.gitMove {
+		led.MovedAfter = len(led.Runs) > 0
+	}
 	if c.changed {
-		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd = led.Steps, id, nil, ""
+		led.ChangeStep, led.ChangeID, led.Runs, led.ChangeCmd, led.MovedAfter = led.Steps, id, nil, "", false
 		if c.sh != nil {
 			led.ChangeCmd = s.Title
 		}
@@ -197,8 +370,9 @@ func (led *runLedger) add(s toolStep, id int64) {
 		}
 	}
 	if c.sh != nil && c.sh.runs {
-		led.Runs = append(led.Runs, ledgerRun{Step: led.Steps, Cmd: s.Title, Exit: s.Exit, TimedOut: s.TimedOut,
+		led.Runs = append(led.Runs, ledgerRun{Step: led.Steps, Cmd: s.Title, Exit: s.Exit, TimedOut: s.TimedOut, Stopped: s.Stopped,
 			Failed: s.Status == "failed", Own: c.sh.own, AndAfter: c.sh.andAfter, After: c.sh.after})
+		led.MovedAfter = false
 	}
 }
 
@@ -250,11 +424,14 @@ func changesCode(p string) bool {
 
 type shellClass struct {
 	writes, runs  bool
-	runAfterWrite bool   // the last run comes after the last write on the line
-	own, andAfter bool   // of the last run: nothing after it; only && after it
-	after         string // of the last run: the operator right after it
-	formatOnly    bool   // it runs formatters and nothing else that writes or runs
-	movesOnly     bool   // it only moves the checkout to other commits (git checkout <ref>, switch, pull)
+	runAfterWrite bool     // the last run comes after the last write on the line
+	own, andAfter bool     // of the last run: nothing after it; only && after it
+	after         string   // of the last run: the operator right after it
+	formatOnly    bool     // it runs formatters and nothing else that writes or runs
+	moves         bool     // it may move the checkout to other commits (git checkout <ref>, switch, pull)
+	moveArgs      []string // ... the arguments of its git checkouts, which could be a ref or a file
+	headOther     bool     // something else on it moves HEAD (a commit, a merge, a reset…)
+	scripts       []string // the script files it runs (python3 x.py, ./gen.sh)
 }
 
 type shellSeg struct {
@@ -484,8 +661,50 @@ var (
 	stdWrite    = regexp.MustCompile(`\b(sys\.|process\.)?std(out|err)\.write\(`)
 	inlineFlag  = regexp.MustCompile(`^-[a-zA-Z]*[ceE]$`)
 	perlInPlace = regexp.MustCompile(`^-[a-zA-Z]*i`)
-	// not code: build output, logs, archives (pictures are docFile)
-	notCode = regexp.MustCompile(`(?i)\.(ico|bmp|mp4|webm|log|out|o|a|so|class|jar|apk|aab|zip|tar|gz|tgz|pyc|prof|cov|lcov)$`)
+	// not code: build and test output, logs, archives (pictures are docFile); by extension or
+	// file name, or a directory of tools' output wherever it is
+	notCode = regexp.MustCompile(`(?i)\.(ico|bmp|mp4|webm|log|out|o|a|so|class|jar|apk|aab|zip|tar|gz|tgz|pyc|prof|cov|lcov|info|tsbuildinfo)$` +
+		`|(^|/)junit[^/]*\.xml$|(^|/)(coverage|test-results|\.nyc_output|htmlcov|\.pytest_cache|__pycache__|node_modules)(/|$)`)
+	// ... and a build's output directory at a repository's top (build/, dist/, target/): deeper,
+	// a directory of that name is often code (internal/build)
+	outDir = regexp.MustCompile(`^(/work/)?[^/]+/(build|dist|target)(/|$)`)
+)
+
+// notCodePath: a file (a changed path "repo/path", or a path a command writes) that is build
+// or test output, not code.
+func notCodePath(p string) bool {
+	return notCode.MatchString(p) || outDir.MatchString(p)
+}
+
+// argsOf: a command's arguments that aren't options or redirections (2>&1, >/dev/null, > f);
+// "-" (git's previous branch, stdin) is one when keepDash.
+func argsOf(args []string, keepDash bool) []string {
+	var ps []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if (strings.HasPrefix(a, "-") && !(keepDash && a == "-")) || strings.ContainsAny(a, "<>") {
+			if a == ">" || a == ">>" || a == "2>" || a == "2>>" || a == "&>" || a == "&>>" || a == "1>" || a == "<" {
+				i++
+			}
+			continue
+		}
+		ps = append(ps, a)
+	}
+	return ps
+}
+
+// pathArg: a git checkout argument that can only be a path: ., ./x, ../x, /x, :/x, dir/, a
+// pattern.
+func pathArg(a string) bool {
+	return a == "." || a == ".." || strings.HasPrefix(a, "./") || strings.HasPrefix(a, "../") || strings.HasPrefix(a, "/") ||
+		strings.HasPrefix(a, ":") || strings.HasSuffix(a, "/") || strings.ContainsAny(a, "*?[")
+}
+
+var (
+	// git subcommands that move HEAD by themselves (a checkout that also does isn't a move)
+	gitHeadMovers = setOf("commit", "merge", "rebase", "reset", "am", "cherry-pick", "revert")
+	// shells and interpreters whose first argument is the script they run
+	scriptRunners = setOf("python", "python3", "node", "perl", "ruby", "bun", "deno", "sh", "bash", "zsh")
 )
 
 func setOf(xs ...string) map[string]bool {
@@ -529,10 +748,16 @@ func writesTo(cwd, p string) bool {
 	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "$") && !strings.HasPrefix(p, "~") && cwd != "" {
 		p = path.Join(cwd, p)
 	}
-	return changesCode(p) && !notCode.MatchString(p)
+	return changesCode(p) && !notCodePath(p)
 }
 
-type segClass struct{ writes, runs, format, moves bool }
+type segClass struct {
+	writes, runs, format bool
+	moves                bool   // git checkout <ref>, switch, pull
+	moveArg              string // a checkout's argument: a ref, or maybe a file
+	headMoves            bool   // a git command that moves HEAD (commit, merge, reset…)
+	script               string // the script file it runs
+}
 
 // classifySeg says whether one simple command writes files, runs something or formats; cwd
 // follows its cd.
@@ -565,7 +790,7 @@ func classifySeg(seg shellSeg, cwd *string) segClass {
 	head := path.Base(prog)
 	args := f[1:]
 	if strings.Contains(prog, "/") && !strings.HasPrefix(prog, "/usr/") && !strings.HasPrefix(prog, "/bin/") {
-		return segClass{runs: true} // a program of the project's (./test, bin/check): a run
+		return segClass{runs: true, script: prog} // a program of the project's (./test, bin/check): a run
 	}
 	if head == "cd" || head == "pushd" {
 		switch {
@@ -584,20 +809,7 @@ func classifySeg(seg shellSeg, cwd *string) segClass {
 	for _, t := range redirects(seg.text) {
 		redirect = redirect || at(t)
 	}
-	paths := func() []string { // the arguments that aren't flags or redirects
-		var ps []string
-		for i := 0; i < len(args); i++ {
-			a := args[i]
-			if strings.HasPrefix(a, "-") || strings.ContainsAny(a, "<>") {
-				if a == ">" || a == ">>" || a == "2>" {
-					i++
-				}
-				continue
-			}
-			ps = append(ps, a)
-		}
-		return ps
-	}
+	paths := func() []string { return argsOf(args, false) } // (the arguments that aren't flags or redirects)
 	anyWrite := func(ps []string) bool {
 		for _, p := range ps {
 			if at(p) {
@@ -625,18 +837,32 @@ func classifySeg(seg shellSeg, cwd *string) segClass {
 			}
 		}
 		rest := args[min(i+1, len(args)):]
+		if inScratch {
+			return segClass{}
+		}
 		w := gitWrites[sub] || (sub == "stash" && len(rest) > 0 && (rest[0] == "pop" || rest[0] == "apply"))
+		moves := gitHeadMovers[sub]
+		ps := argsOf(rest, true)
 		switch {
 		case sub == "reset" && !containsString(rest, "--hard") && !containsString(rest, "--merge") && !containsString(rest, "--keep"):
 			w = false // (only the index moves)
-		case (sub == "checkout" || sub == "switch") && (containsString(rest, "-b") || containsString(rest, "-c")):
-			w = false // (a new branch where it stands: the same files)
-		case sub == "pull" || ((sub == "checkout" || sub == "switch") && !containsString(rest, "--") && len(nonFlags(rest)) == 1):
-			// to someone else's commits (a reviewer checking out the branch it reviews): the
-			// files change, but not by the agent's own hand. (checkout -- <file> and a merge do count.)
-			return segClass{moves: !inScratch}
+		case (sub == "checkout" || sub == "switch") && (containsString(rest, "-b") || containsString(rest, "-c") || containsString(rest, "-B") ||
+			containsString(rest, "-C") || containsString(rest, "--orphan")):
+			return segClass{} // (a new branch where it stands: the same files)
+		case sub == "pull" || sub == "switch":
+			// to other commits (a reviewer checking out the branch it reviews): the files change,
+			// but not by the agent's own hand; HEAD moves (git switch takes no files)
+			return segClass{moves: true}
+		case sub == "checkout" && !containsString(rest, "--") && len(ps) == 1 && !pathArg(ps[0]):
+			// a branch, or a file put back (git checkout b.go): whether HEAD moved tells (changeOf)
+			if ps[0] == "-" {
+				return segClass{moves: true}
+			}
+			return segClass{moves: true, moveArg: ps[0]}
+		case sub == "checkout" && len(ps) == 0 && !containsString(rest, "-f") && !containsString(rest, "--force"):
+			return segClass{} // (says where it stands)
 		}
-		return segClass{writes: w && !inScratch}
+		return segClass{writes: w, headMoves: moves}
 	case head == "sed" || head == "perl":
 		for _, a := range args {
 			if (head == "sed" && strings.HasPrefix(a, "-i")) || (head == "perl" && perlInPlace.MatchString(a)) || a == "--in-place" {
@@ -679,7 +905,14 @@ func classifySeg(seg shellSeg, cwd *string) segClass {
 	case readCmds[head]:
 		return segClass{writes: redirect}
 	}
-	return segClass{runs: true, writes: redirect}
+	sc := segClass{runs: true, writes: redirect}
+	if ps := paths(); scriptRunners[head] && len(ps) > 0 && !strings.HasPrefix(ps[0], "-") {
+		sc.script = ps[0] // (python3 /tmp/patch.py, bash gen.sh: the file it runs)
+		if *cwd != "" && !strings.HasPrefix(sc.script, "/") {
+			sc.script = path.Join(*cwd, sc.script)
+		}
+	}
+	return sc
 }
 
 // scriptWrites: an inline script writes files (not to the terminal: sys.stdout.write).
@@ -718,10 +951,17 @@ func hasInline(args []string) bool {
 func classifyShell(cmd, cwd string) shellClass {
 	var c shellClass
 	segs := splitShell(cmd)
-	lastWrite, lastRun, formats, moves := -1, -1, false, false
+	lastWrite, lastRun, formats := -1, -1, false
 	for i, s := range segs {
 		sc := classifySeg(s, &cwd)
-		moves = moves || sc.moves
+		c.moves = c.moves || sc.moves
+		c.headOther = c.headOther || sc.headMoves
+		if sc.moveArg != "" {
+			c.moveArgs = append(c.moveArgs, sc.moveArg)
+		}
+		if sc.script != "" {
+			c.scripts = append(c.scripts, sc.script)
+		}
 		if sc.writes {
 			c.writes, lastWrite = true, i
 		}
@@ -731,7 +971,6 @@ func classifyShell(cmd, cwd string) shellClass {
 		formats = formats || sc.format
 	}
 	c.formatOnly = formats && !c.writes && !c.runs
-	c.movesOnly = moves && !c.writes && !c.runs
 	if lastRun >= 0 {
 		c.runAfterWrite = lastRun > lastWrite
 		c.own = lastRun == len(segs)-1 || pipefailTail(segs, lastRun)
@@ -749,7 +988,7 @@ func classifyShell(cmd, cwd string) shellClass {
 // ---- what the parent reads ----
 
 // shortCmd is a command as the run line quotes it: one line (a script's first), without a
-// leading cd, no backticks, clipped.
+// leading cd or a trailing comment, no backticks, clipped.
 var leadingCd = regexp.MustCompile(`^(cd\s+\S+\s*(&&|;)\s*)+`)
 
 func shortCmd(c string) string {
@@ -758,13 +997,37 @@ func shortCmd(c string) string {
 	if i := strings.IndexByte(c, '\n'); i >= 0 {
 		c, more = strings.TrimSpace(c[:i]), true
 	}
-	c = leadingCd.ReplaceAllString(c, "")
+	c = leadingCd.ReplaceAllString(withoutComment(c), "")
 	c = strings.ReplaceAll(strings.Join(strings.Fields(c), " "), "`", "'")
 	if utf8.RuneCountInString(c) > 80 {
 		c, more = string([]rune(c)[:79]), true
 	}
 	if more {
 		c += " …"
+	}
+	return c
+}
+
+// withoutComment: a command line without its trailing shell comment ("go test ./... # the
+// fix works"): a # that starts a word, outside quotes ($#, ${#x}, a#b and a URL's #x stay).
+func withoutComment(c string) string {
+	var quote byte
+	for i := 0; i < len(c); i++ {
+		ch := c[i]
+		switch {
+		case quote != 0:
+			if ch == '\\' && quote == '"' {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+		case ch == '\\':
+			i++
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '#' && i > 0 && (c[i-1] == ' ' || c[i-1] == '\t' || c[i-1] == ';' || c[i-1] == '&' || c[i-1] == '|'):
+			return strings.TrimSpace(c[:i])
+		}
 	}
 	return c
 }
@@ -834,11 +1097,69 @@ func (led runLedger) runLine(mask func(string) string) string {
 	for _, r := range runs {
 		parts = append(parts, fmt.Sprintf("%s (%s)", quoted(r.Cmd, mask), r.result()))
 	}
-	return fmt.Sprintf("After the last file change (step %d of %d): ran %s%s.", led.ChangeStep, led.Steps, strings.Join(parts, ", "), earlier)
+	moved := ""
+	if led.MovedAfter { // (a pull, a checkout of a branch after them: they checked other code)
+		moved = " (the checkout moved after these runs)"
+	}
+	return fmt.Sprintf("After the last file change (step %d of %d): ran %s%s%s.", led.ChangeStep, led.Steps, strings.Join(parts, ", "), earlier, moved)
 }
 
-// unverified is why the ledger doesn't show the change checked: nothing run since, or a
-// check whose latest run failed ("" when it's fine, or no file changed).
+// runBrief is the run line in short for the coordinator's state note, the verdict first so a
+// clip can't cut it off: "ran 3 checks after the last change: 1 exit 1 (`go test ./...`), 2
+// exit 0" ("" when this task changed no file).
+func (led runLedger) runBrief(mask func(string) string) string {
+	if led.ChangeStep == 0 {
+		return ""
+	}
+	if len(led.Runs) == 0 {
+		return "nothing run after the last change"
+	}
+	runs := latestByCmd(led.Runs)
+	rank := map[string]int{"fail": 0, "stopped": 1, "": 2, "pass": 3}
+	type group struct {
+		result, cmd string
+		n, rank     int
+	}
+	var groups []*group
+	byResult := map[string]*group{}
+	for _, r := range runs {
+		g := byResult[r.result()]
+		if g == nil {
+			g = &group{result: r.result(), cmd: r.Cmd, rank: rank[r.verdict()]}
+			byResult[r.result()] = g
+			groups = append(groups, g)
+		}
+		g.n++
+	}
+	sort.SliceStable(groups, func(i, j int) bool { return groups[i].rank < groups[j].rank })
+	var parts []string
+	for i, g := range groups {
+		part := fmt.Sprintf("%d %s", g.n, g.result)
+		if i == 0 && g.rank < 3 { // (what isn't a pass: which command)
+			c := shortCmd(mask(g.cmd))
+			if utf8.RuneCountInString(c) > 40 {
+				c = string([]rune(c)[:39]) + "…"
+			}
+			part += " (`" + unframed(agentFrames.Replace(c)) + "`)"
+		}
+		parts = append(parts, part)
+	}
+	checks := "checks"
+	if len(runs) == 1 {
+		checks = "check"
+	}
+	moved := ""
+	if led.MovedAfter {
+		moved = "; the checkout moved after them"
+	}
+	return fmt.Sprintf("ran %d %s after the last change: %s%s", len(runs), checks, strings.Join(parts, ", "), moved)
+}
+
+// unverified is why the ledger doesn't show the change checked: nothing run since; a check
+// whose latest run failed (a later pass of another check doesn't make it pass); or one that
+// was stopped (timed out, or with no exit) with no check passing after it (it showed nothing
+// either way: a narrower run that passes is what it couldn't say). "" when it's fine, or no
+// file changed.
 func (led runLedger) unverified() string {
 	if led.ChangeStep == 0 {
 		return ""
@@ -846,8 +1167,23 @@ func (led runLedger) unverified() string {
 	if len(led.Runs) == 0 {
 		return "nothing"
 	}
-	for _, r := range latestByCmd(led.Runs) {
-		if r.verdict() == "fail" {
+	last := map[string]int{}
+	for i, r := range led.Runs {
+		last[strings.TrimSpace(r.Cmd)] = i
+	}
+	passAfter := func(i int) bool {
+		for _, r := range led.Runs[i+1:] {
+			if r.verdict() == "pass" {
+				return true
+			}
+		}
+		return false
+	}
+	for i, r := range led.Runs {
+		if last[strings.TrimSpace(r.Cmd)] != i {
+			continue
+		}
+		if v := r.verdict(); v == "fail" || (v == "stopped" && !passAfter(i)) {
 			return fmt.Sprintf("`%s` (%s)", shortCmd(r.Cmd), r.result())
 		}
 	}
@@ -857,8 +1193,17 @@ func (led runLedger) unverified() string {
 // verifyGate refuses the report of a helper whose branch has changes (the runner lists them)
 // when it ran nothing after its last file change, or a check failed last: once per change (a
 // report refused, then one after a new change, is refused again; follow-up work in the same
-// helper counts as much as its first task). A reason in not_verified goes to the parent with
-// the report instead (verifyNote). A helper that changed no file in this task isn't asked.
+// helper counts as much as its first task), and at most maxVerifyAsks times a task, whatever
+// changed (a check whose output keeps changing the work, misread, mustn't refuse every
+// report). A reason in not_verified goes to the parent with the report instead (verifyNote).
+// A helper that changed no file in this task isn't asked.
+const maxVerifyAsks = 2
+
+type verifyAsk struct {
+	since, change int64 // the task (its arrival) and the change last asked about
+	n             int   // refusals in that task
+}
+
 func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) error {
 	files, _ := a["changed_files"].([]any)
 	code := false
@@ -871,10 +1216,16 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 	if !code || why == "" || verifyNote(a) != "" {
 		return nil
 	}
-	if asked, ok := e.verifyAsked.Load(t.ID); ok && asked.(int64) == led.ChangeID {
-		return nil // asked once about this change: its report goes, the run line says what was run
+	v, _ := e.verifyAsked.Load(t.ID)
+	ask, _ := v.(verifyAsk)
+	if ask.since != led.Since {
+		ask = verifyAsk{since: led.Since}
 	}
-	e.verifyAsked.Store(t.ID, led.ChangeID)
+	if ask.change == led.ChangeID || ask.n >= maxVerifyAsks {
+		return nil // asked about this change, or twice this task: its report goes, the run line says what was run
+	}
+	ask.change, ask.n = led.ChangeID, ask.n+1
+	e.verifyAsked.Store(t.ID, ask)
 	tail := " Run your checks again now (the build, the tests, the app: what shows this change works), look at the result, then report. " +
 		"If you really can't run them here, call report again with not_verified saying exactly why (the error output, the missing tool): " +
 		"your coordinator gets that with your report"
@@ -886,10 +1237,15 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 		return fmt.Errorf("You changed files (step %d%s) after your last run of anything: nothing you ran since checks this change. "+
 			"(The call that changes files is the change, even when it runs tests too: run them again on their own.)%s", led.ChangeStep, by, tail)
 	}
-	if strings.HasSuffix(why, "(timed out)") { // (stopped by the shell tool's timeout: it says nothing about the change)
+	switch {
+	case strings.HasSuffix(why, "(timed out)"): // (stopped by the shell tool's timeout: it says nothing about the change)
 		return fmt.Errorf("Your last run of %s after your last file change: the shell tool stopped it before it finished, so it "+
 			"shows neither a pass nor a failure. Run a narrower check (one package, one test: `go test -run Name ./pkg`, "+
-			"`pytest path::test`) or give the shell tool a longer timeout.%s", why, tail)
+			"`pytest path::test`) or give the shell tool a longer timeout. If it was meant to keep running (a server, `npm run dev`), "+
+			"start it in the background instead (`setsid nohup … > /tmp/app.log 2>&1 &`), wait for its port, then check it.%s", why, tail)
+	case strings.HasSuffix(why, "(exit unknown)"): // (stopped without an exit: aborted)
+		return fmt.Errorf("Your last run of %s after your last file change ended without an exit code (it was stopped), so it "+
+			"shows neither a pass nor a failure. Run it again, or a narrower check, and look at the result.%s", why, tail)
 	}
 	return fmt.Errorf("Your last run of %s failed after your last file change, and it hasn't passed since. Fix it if it's yours.%s", why, tail)
 }
@@ -908,17 +1264,6 @@ func verifyNote(a map[string]any) string {
 var switchboardTag = regexp.MustCompile(`(?i)\[\s*switchboard`)
 
 func unframed(s string) string { return switchboardTag.ReplaceAllString(s, "(Switchboard") }
-
-// nonFlags: the arguments that aren't options.
-func nonFlags(args []string) []string {
-	var out []string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			out = append(out, a)
-		}
-	}
-	return out
-}
 
 // pipefailSet: a "set -o pipefail" (or "set -euo pipefail", "set -o errexit -o pipefail").
 var pipefailSet = regexp.MustCompile(`^\s*set\s+(?:-[A-Za-z]+\s+|[A-Za-z]+\s+)*-[A-Za-z]*o\s+pipefail\b`)

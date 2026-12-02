@@ -329,7 +329,7 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			return "", fmt.Errorf("result is required: what you did, your branch, how you verified it, open issues")
 		}
 		text := unframed(s("result") + proofNote(a) + verifyNote(a))
-		runLine := ""
+		var run runNote
 		if !e.isTidy(t) {
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)
 				return "", err
@@ -346,13 +346,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 			}
 			// Switchboard's line, apart from the agent's words: the parent reads it outside the
 			// agent's frame (formatMail), the apps above the report
-			runLine = led.runLine(func(c string) string { return e.maskText(t.ProjectID, c) })
+			mask := func(c string) string { return e.maskText(t.ProjectID, c) }
+			run = runNote{line: led.runLine(mask), brief: led.runBrief(mask)}
 		}
 		if e.tidyReported(ctx, t, s("result")) { // a memory tidy: a line in the main chat (memtidy.go)
 			return "Report delivered. Your task is complete; end your turn now.", nil
 		}
 		e.pinReport(t) // (what accept takes: the runner published just before)
-		if err := e.deliverMail(t, parent, "report", text, runLine); err != nil {
+		if err := e.deliverMail(t, parent, "report", text, run); err != nil {
 			return "", err
 		}
 		e.tickReportTodos(t) // ("Report to the coordinator" is done now)
@@ -852,18 +853,25 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 
 // deliver puts a message in the recipient's mailbox and shows it in both chats.
 func (e *Engine) deliver(from, to *store.Thread, kind, text string) error {
-	return e.deliverMail(from, to, kind, text, "")
+	return e.deliverMail(from, to, kind, text, runNote{})
 }
+
+// runNote is a report's run line (runledger.go), and its short form for the coordinator's
+// state note (on the event only).
+type runNote struct{ line, brief string }
 
 // deliverMail is deliver, for a report with its run line (runledger.go): a field of its own on
 // the mail and the event, never part of the agent's text.
-func (e *Engine) deliverMail(from, to *store.Thread, kind, text, runLine string) error {
+func (e *Engine) deliverMail(from, to *store.Thread, kind, text string, run runNote) error {
 	if text == "" {
 		return fmt.Errorf("empty message")
 	}
 	payload := map[string]string{"from": from.ID, "to": to.ID, "text": text, "kind": kind}
-	if runLine != "" {
-		payload["run_line"] = runLine
+	if run.line != "" {
+		payload["run_line"] = run.line
+	}
+	if run.brief != "" {
+		payload["run_brief"] = run.brief
 	}
 	e.Emit(from.ProjectID, from.ID, "agent_message", payload, false)
 	e.Emit(to.ProjectID, to.ID, "agent_message", payload, false)
@@ -878,7 +886,7 @@ func (e *Engine) deliverMail(from, to *store.Thread, kind, text, runLine string)
 	if kind == "agent" && to.Kind == "sub" && to.ParentID == from.ID { // the coordinator passing on what the user said (passOn)
 		grant = e.passOn(from)
 	}
-	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: runLine, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: to.ID, FromThread: from.ID, Kind: kind, Body: text, RunLine: run.line, Grant: grant, PassedOn: grant.Push || grant.PR}); err != nil {
 		return err
 	}
 	if to.Status == "done" || to.Status == "stopped" || to.Status == "error" { // (error: the wake tries its start again)
