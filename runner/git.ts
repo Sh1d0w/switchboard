@@ -80,6 +80,11 @@ export async function fetchUpstream(): Promise<void> {
   }
 }
 
+// The chat's repositories, where they're checked out (the work tree's fingerprint: tree.ts).
+export function repoDirs(): { name: string; dir: string }[] {
+  return REPOS.map((r) => ({ name: r.name, dir: path.join("/work", r.name) }));
+}
+
 // The repositories with changes not yet committed: changed files, and new ones git doesn't
 // ignore.
 export async function uncommitted(): Promise<string[]> {
@@ -104,15 +109,34 @@ export async function changedFiles(): Promise<string[]> {
   for (const r of REPOS) {
     const dir = path.join("/work", r.name);
     if (!fs.existsSync(path.join(dir, ".git"))) continue;
-    const bases = [r.base?.startsWith("upstream/") ? r.base : "", r.base ? `origin/${r.base}` : "", "upstream/HEAD", "origin/sb/main", "origin/HEAD"];
-    for (const base of bases) {
-      if (!base || !(await verify(base, dir))) continue;
-      try {
-        const names = await git(["diff", "--name-only", "--no-renames", `${base}...HEAD`], dir);
-        for (const n of names.split("\n")) if (n) out.push(`${r.name}/${n}`);
-      } catch {}
-      break;
-    }
+    const base = await baseOf(r, dir);
+    if (!base) continue;
+    try {
+      const names = await git(["diff", "--name-only", "--no-renames", `${base}...HEAD`], dir);
+      for (const n of names.split("\n")) if (n) out.push(`${r.name}/${n}`);
+    } catch {}
+  }
+  return out;
+}
+
+// Where the chat's branch started (its base, or the default branch); "" when none is found.
+async function baseOf(r: (typeof REPOS)[number], dir: string): Promise<string> {
+  const bases = [r.base?.startsWith("upstream/") ? r.base : "", r.base ? `origin/${r.base}` : "", "upstream/HEAD", "origin/sb/main", "origin/HEAD"];
+  for (const base of bases) if (base && (await verify(base, dir))) return base;
+  return "";
+}
+
+// The repositories in which the chat's branch has commits of its own: a pull request's tools
+// take the one, when the agent names no repository (the server decides).
+export async function branchRepos(): Promise<string[]> {
+  const out: string[] = [];
+  for (const r of REPOS) {
+    const dir = path.join("/work", r.name);
+    if (!fs.existsSync(path.join(dir, ".git"))) continue;
+    const base = await baseOf(r, dir);
+    try {
+      if (base && Number(await git(["rev-list", "--count", `${base}..HEAD`], dir)) > 0) out.push(r.name);
+    } catch {}
   }
   return out;
 }

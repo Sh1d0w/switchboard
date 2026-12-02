@@ -226,9 +226,11 @@ func TestAdvisorConsultation(t *testing.T) {
 		t.Errorf("second brief: %s", brief)
 	}
 	// bad calls
-	for _, bad := range []string{`{"situation":"bored","question":"x"}`, `{"situation":"plan"}`} {
+	for _, bad := range []string{`{"situation":"bored","question":"x"}`, `{"situation":"asked"}`} {
 		if _, err := a.e.callTool(context.Background(), rt, h, "advise", json.RawMessage(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
+		} else if bad == `{"situation":"asked"}` && !strings.Contains(err.Error(), `"question": "`) {
+			t.Errorf("the error doesn't say what to pass: %v", err)
 		}
 	}
 	a.mu.Lock()
@@ -252,6 +254,33 @@ func TestAdvisorConsultation(t *testing.T) {
 	rt.advisorTurnStarted()
 	if _, err := a.e.callTool(context.Background(), rt, h, "advise", json.RawMessage(`{"situation":"asked","question":"x"}`)); err != nil {
 		t.Errorf("a new turn: %v", err)
+	}
+}
+
+// A consultation without its question (small models leave it out) asks what its situation,
+// plan or context implies, rather than failing.
+func TestAdvisorWithoutQuestion(t *testing.T) {
+	a := newAdvisorSetup(t)
+	_ = a.e.SetAdvisorModel(a.advisor)
+	h, _ := a.e.st.Thread(a.helper.ID)
+	for args, want := range map[string]string{
+		`{"situation":"plan","plan":"1. add the column 2. migrate"}`:  "Question: Is my plan sound?",
+		`{"situation":"stuck","context":"panic: nil map"}`:            "Question: I'm stuck on this",
+		`{"situation":"asked","plan":"cache in memory or the store"}`: "Question: Is my plan sound?",
+	} {
+		rt := &threadRT{id: h.ID, ch: make(chan struct{})}
+		if _, err := a.e.callTool(context.Background(), rt, h, "advise", json.RawMessage(args)); err != nil {
+			t.Fatalf("%s: %v", args, err)
+		}
+		a.mu.Lock()
+		brief := a.sent[len(a.sent)-1]["messages"].([]any)[1].(map[string]any)["content"].(string)
+		a.mu.Unlock()
+		if !strings.Contains(brief, want) {
+			t.Errorf("%s: the brief lacks %q", args, want)
+		}
+	}
+	if !strings.Contains(fmt.Sprint(adviseTool.InputSchema["required"]), "question") {
+		t.Error("the schema doesn't ask for question")
 	}
 }
 

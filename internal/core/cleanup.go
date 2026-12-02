@@ -293,6 +293,7 @@ func (e *Engine) deleteLocked(id string, all []*store.Thread, guard func(all []*
 	}
 	for _, c := range all {
 		e.locks.Delete("fallback:" + c.ID)
+		e.verifyAsked.Delete(c.ID)
 		forgetNotices(c.ID)
 		e.Emit(c.ProjectID, "", "thread_deleted", map[string]string{"id": c.ID}, true)
 	}
@@ -339,6 +340,7 @@ func (e *Engine) DeleteProject(id string) error {
 		_ = e.Stop(threads[i].ID, false)
 		e.reclaim(&threads[i])
 		e.denyPermissions(threads[i].ID)
+		e.verifyAsked.Delete(threads[i].ID)
 		ids[i] = threads[i].ID
 	}
 	blobs, err := e.st.DeleteThreads(ids)

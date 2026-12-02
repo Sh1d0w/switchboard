@@ -52,7 +52,19 @@ func (e *Engine) showMedia(t *store.Thread, blob *store.Blob, caption string) st
 }
 
 // unfinishedTodos is what a chat's todo list still has open: items pending or in progress.
+// An item that is the report itself ("Report to the coordinator") is left out: it can't be
+// ticked before reporting (tickReportTodos ticks it after).
 func (e *Engine) unfinishedTodos(t *store.Thread) []string {
+	var open []string
+	for _, it := range e.todosOf(t) {
+		if (it.Status == "pending" || it.Status == "in_progress") && !reportTodo.MatchString(it.Content) {
+			open = append(open, clip(it.Content, 80))
+		}
+	}
+	return open
+}
+
+func (e *Engine) todosOf(t *store.Thread) []todoItem {
 	raw, err := e.st.Todos(t.ID)
 	if err != nil || len(raw) <= 2 {
 		return nil
@@ -61,13 +73,31 @@ func (e *Engine) unfinishedTodos(t *store.Thread) []string {
 	if json.Unmarshal(raw, &items) != nil {
 		return nil
 	}
-	var open []string
-	for _, it := range items {
-		if it.Status == "pending" || it.Status == "in_progress" {
-			open = append(open, clip(it.Content, 80))
+	return items
+}
+
+// reportTodo: a todo that is entirely the report itself ("Report", "Send report to the
+// coordinator", "Final report", "Call switchboard_report"…). The whole item must be that:
+// "Report export: add PDF option" or "Fix bug and report back" are work, and stay open.
+var reportTodo = regexp.MustCompile(`(?i)^\s*((send|write|give|deliver|submit|call|make|file|final)\s+)?(the\s+|a\s+|my\s+|your\s+)?(final\s+)?(switchboard_)?report(\s+(back|results?|findings))?` +
+	`(\s+(to|for)\s+(the\s+|my\s+)?(parent|coordinator|lead|orchestrator|user|main\s+chat)(\s+(agent|chat))?)?\s*[.!]?\s*$`)
+
+// tickReportTodos marks the report's own todo items completed once the report is delivered.
+func (e *Engine) tickReportTodos(t *store.Thread) {
+	items := e.todosOf(t)
+	changed := false
+	for i, it := range items {
+		if (it.Status == "pending" || it.Status == "in_progress") && reportTodo.MatchString(it.Content) {
+			items[i].Status, changed = "completed", true
 		}
 	}
-	return open
+	if !changed {
+		return
+	}
+	raw, _ := json.Marshal(items)
+	if e.st.SetTodos(t.ID, raw) == nil {
+		e.Emit(t.ProjectID, t.ID, "todo_update", map[string]any{"items": items}, false)
+	}
 }
 
 // reportGate refuses a helper's report while its todo list has open items: the user follows
@@ -103,7 +133,7 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 	var ui []string
 	if files, ok := a["changed_files"].([]any); ok {
 		for _, f := range files {
-			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) {
+			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) && !notCodePath(s) { // (not a coverage report's HTML)
 				ui = append(ui, s)
 			}
 		}
@@ -126,15 +156,7 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 // showedSomething: since its task came, the chat attached an image or a video, or uploaded
 // an image for a pull request.
 func (e *Engine) showedSomething(t *store.Thread) bool {
-	var since int64 // its task's arrival (a helper started again keeps its earlier pictures)
-	if evs, err := e.st.RecentEvents(t.ID, []string{"agent_message"}, 200); err == nil {
-		for _, ev := range evs {
-			var p struct{ Kind, To string }
-			if json.Unmarshal(ev.Payload, &p) == nil && p.Kind == "task" && p.To == t.ID {
-				since = ev.ID
-			}
-		}
-	}
+	since := e.taskStart(t) // (a helper started again keeps its earlier pictures)
 	if evs, err := e.st.RecentEvents(t.ID, []string{"media"}, 50); err == nil {
 		for _, ev := range evs {
 			var p struct{ Mime string }

@@ -751,6 +751,23 @@ Item {
                         font.weight: Font.Medium
                     }
                 }
+                // a report's run line: Switchboard's record of what the agent ran after its last
+                // file change, apart from the agent's words (always shown, even collapsed)
+                RowLayout {
+                    objectName: "runLine"
+                    visible: (msg.meta.run_line || "") !== ""
+                    width: parent.width
+                    spacing: 6
+                    Icon { Layout.alignment: Qt.AlignTop; Layout.topMargin: 2; name: "square-terminal"; size: 13; color: Ui.muted }
+                    Text {
+                        Layout.fillWidth: true
+                        text: (theme.accent, markdown.revision, markdown.renderCached(msg.meta.run_line || "", Ui.fontSmall))
+                        color: Ui.muted
+                        font.pixelSize: Ui.fontSmall
+                        wrapMode: Text.Wrap
+                        textFormat: Text.RichText
+                    }
+                }
                 Text {
                     width: parent.width
                     // collapsed, only the start is typeset

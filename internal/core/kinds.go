@@ -264,6 +264,21 @@ func anthropicEfforts(c anthropic.EffortCapability) []string {
 	return out
 }
 
+// selfHostedEfforts are the levels a self-hosted model that reasons takes: OpenAI's
+// reasoning_effort convention, which OpenAI-compatible servers read (vLLM takes only these).
+// Its endpoint doesn't say which it takes, nor its default (left "": the server's).
+var selfHostedEfforts = []string{"low", "medium", "high"}
+
+// selfHostedCaps gives a self-hosted model that reasons the self-hosted effort levels when it
+// has none yet; whether it changed anything.
+func selfHostedCaps(c *store.Caps) bool {
+	if c.Reason == nil || !*c.Reason || c.Efforts != nil {
+		return false
+	}
+	c.Efforts = append([]string{}, selfHostedEfforts...)
+	return true
+}
+
 // effortLevels are the reasoning effort levels Switchboard offers, low to high.
 var effortLevels = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
 

@@ -60,13 +60,51 @@ The coordinator follows a strict role:
 9. **Manage artifacts itself** when you ask about them (search, cite, delete on request).
 10. **Close finished work** with `switchboard_mark_done`, only after you confirm.
 
+### It works from the project's state, not its memory
+
+A model keeps track of who is doing what in its own words, and over a long project those
+drift: it can tell you an agent is "still working" when it reported an hour ago. So every
+turn of the coordinator (your message, an agent's report or question, anything that wakes
+it) opens with a short note Switchboard builds right then from its records:
+
+- **its agents**: each one's id, role, model and status (running, idle with an open pull
+  request, idle after a turn that ended without a report, stopped, done), what it was asked
+  (the first line of its task), whether it reported (and the verification line Switchboard
+  adds to a report, when there is one), and its pull request's number and state;
+- **free agent slots** ("2 of 4 at work");
+- **questions waiting for you**;
+- **pending spawns** (below).
+
+The note stays at a few hundred tokens: one line per item, text clipped, at most 8 agents
+(at work first), 4 questions and 6 pending spawns, with "and N more" for the rest. Agents
+that finished over an hour ago are only counted. The coordinator's instructions say the note
+is the source of truth: it trusts it over its memory of the conversation and never tells you
+an agent is working, or that it's waiting on something, unless the note says so.
+
+**Pending spawns.** At most 4 agents work at once in a project. When the coordinator asks for
+a fifth, it isn't started, and nothing starts it later on its own (there is no queue). It's
+tracked instead: the note lists it at the start of every turn, with how long it has waited,
+until the coordinator starts it (once a slot is free) or drops it with a reason. A retry of
+the same request doesn't add a second one. An agent that has just reported no longer takes a slot while its turn ends (for a minute after
+its report; one that goes on working longer takes it again), so the turn its report starts can
+start a pending spawn. Starting an agent clears one pending spawn: the one `spawn_agent` names
+with `pending`, or else the oldest with the same task (case and spacing aside). An agent of the
+same role started for other work leaves it listed.
+The apps list them in the sidebar, after the project's agents: a muted row with the role, how
+long it has waited ("waiting · 12m") and the first line of its task. **Drop** (hover on the
+desktop, tap on Android, then confirm with a second click) removes one: the coordinator's state note no
+longer lists it, and its next turn brings a note that you dropped it, so it doesn't ask for the
+same work again. `sbctl chats` lists them too.
+
+<!-- source: internal/core/state.go; internal/core/ctl.go (/next); internal/store/pending.go -->
+
 ### Its context stays small
 
 The coordinator lives as long as the project, and its agents' reports and status checks
 would pile up in its context long after the work is done. When its context has grown past
 150k tokens (or 60% of a smaller window), its next turn starts a fresh session with a brief
-made right then: the agents still at work, open pull requests, questions waiting for you,
-its open todos, and your recent conversation with it, word for word, so it still knows what
+made right then: the state note above (its agents, pull requests, questions waiting for
+you, pending spawns), its open todos, and your recent conversation with it, word for word, so it still knows what
 you just talked about. Finished work drops out on its own. The chat shows a line, "Context
 refreshed at 290k tokens…", where it happened. It never happens in the middle of a turn.
 Decisions worth keeping belong in memory: the coordinator saves them there as you go.
@@ -96,7 +134,9 @@ parent's published branch. It:
   report;
 - commits, ticks off its todo list, then calls `switchboard_report` as its final action. A
   report is refused while the workspace has uncommitted or untracked files (the branch is
-  what gets merged), and while its todo list has items pending or in progress. Its
+  what gets merged), and while its todo list has items pending or in progress. When it
+  changed files, Switchboard heads the report with what it ran after its last change (exit
+  codes included), and refuses it once if nothing ran since or a check failed last. Its
   branch is published just before, and Switchboard records the commits the report was made
   at (what the coordinator's `accept` takes).
 
@@ -204,12 +244,35 @@ Switchboard also ends a turn on its own when it goes round in circles. Its last 
 were the same few calls with the same results, it was told so (with the
 [advisor](advisor.md)'s view when the project has one), and its next 20 calls went round again,
 or it moved on for a while and then went round in a loop again in the same turn.
-A turn also ends at 2000 tool calls. The chat says why, and an agent's coordinator is told, so it
-can send a clearer instruction or tell you. The workspace and branch stay as they were, and a new
-message starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`),
-and the check right after each, don't count.
 
-<!-- source: internal/core/loopguard.go -->
+It also watches for a turn that gets nowhere without repeating any call exactly. It counts:
+
+- **repeats**: how many of the last 40 results were the same as an earlier result in the turn;
+- **calls without progress**: calls since the agent last changed a file (an edit, or a command
+  that writes outside `/tmp` and wasn't run before) or read a file or page it hadn't read yet;
+- **silence**: calls since the agent last wrote a word of reasoning or text;
+- **back and forth**: a change made again after it was undone (an edit after its old and new
+  text were swapped, a `sed` substitution after its inverse, a file written back to what it
+  was), with nothing else changed in between. Undoing something once is ordinary work.
+
+The agent is warned when 40 calls have changed nothing and half of the last 40 results repeat,
+or 80 calls have changed nothing, the last 40 without a word, and a fifth repeat, or it goes back
+and forth twice with nothing else changed for 20 calls. The warning says what Switchboard saw, and asks the agent to write down
+its hypothesis and the one check that would settle it, or to say what blocks it (to its
+coordinator, or to you) instead of searching more. It never consults the advisor. A warning from
+either watch counts for both: if the agent loops, or the same evidence builds up again over the
+next 40 calls, the turn ends.
+
+At 150 tool calls the agent is told how long the turn has been (nothing else follows from it),
+and a turn ends at 400 tool calls. Healthy turns in real chats took up to about 160 calls; the
+stuck ones went on for 478 and, once, 4925.
+
+When a turn ends this way, the chat says why, and an agent's coordinator is told, so it can send
+a clearer instruction or tell you. The workspace and branch stay as they were, and a new message
+starts the chat again. Calls that wait on purpose (for messages, `sleep`, `--watch`), and the
+check right after each, don't count.
+
+<!-- source: internal/core/loopguard.go; internal/core/progress.go -->
 
 <!-- source: clients/desktop/src/Main.qml:75-76; internal/core/permissions.go; internal/store/store.go:1432 (EndGrant) -->
 

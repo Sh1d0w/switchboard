@@ -210,8 +210,15 @@ func (e *Engine) consult(ctx context.Context, rt *threadRT, t *store.Thread, raw
 		return "", "", fmt.Errorf("bad arguments: %v", err)
 	}
 	a.Question = strings.TrimSpace(a.Question)
-	if a.Question == "" {
-		return "", "", fmt.Errorf("question is required")
+	if a.Question == "" { // (small models leave it out; what they gave, or their situation, says what they want)
+		switch {
+		case strings.TrimSpace(a.Plan) != "" || a.Situation == "plan":
+			a.Question = "Is my plan sound? What would you change, and what should I watch out for?"
+		case strings.TrimSpace(a.Context) != "" || a.Situation == "stuck":
+			a.Question = "I'm stuck on this: what is going wrong, and what should I try next?"
+		default:
+			return "", "", fmt.Errorf(`question is required: say what you want the advisor's view on, e.g. {"situation": "asked", "question": "Should the cache live in the store or in memory?"}`)
+		}
 	}
 	switch a.Situation {
 	case "plan", "stuck", "asked":
@@ -442,8 +449,12 @@ func (e *Engine) recentSteps(t *store.Thread, budget int) (string, string) {
 	for _, ev := range evs {
 		var p struct {
 			Title, Status, Input, Output, Text, From, To, Kind string
+			RunLine                                            string `json:"run_line"`
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
+		if ev.Type == "agent_message" && p.RunLine != "" { // (a report's: Switchboard's record of what its agent ran)
+			p.Text = "[run line: " + p.RunLine + "] " + p.Text
+		}
 		var s step
 		switch ev.Type {
 		case "tool_call":

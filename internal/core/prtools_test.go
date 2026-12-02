@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"switchboard/internal/store"
 )
 
 func TestUpdatePRAndUploadGitHub(t *testing.T) {
@@ -117,5 +119,60 @@ func TestImageUploadValidation(t *testing.T) {
 	big := base64.StdEncoding.EncodeToString(make([]byte, maxPRImage+1))
 	if _, _, err := imageUpload("/work/a.png", big); err == nil {
 		t.Fatal("oversized accepted")
+	}
+}
+
+// A pull request tool with no repository named takes the chat's only one, or the only one its
+// branch has commits in (the runner says which: branch_repos); otherwise the error lists them.
+func TestPRToolDefaultRepo(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: "https://github.com/me/app"}, {Name: "web", URL: "https://github.com/me/web"}}}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	h := &store.Thread{ProjectID: p.ID, Kind: "chat"}
+	_ = e.st.CreateThread(h)
+	upd := func(th *store.Thread, extra string) string {
+		_, err := call(t, e, th, "update_pull_request", `{"number":3,"title":"x"`+extra+`}`)
+		if err == nil {
+			t.Fatalf("%s: no error", extra)
+		}
+		return err.Error()
+	}
+	for extra, want := range map[string]string{
+		``:                                     "say which repository with repo: this chat works on app, web",
+		`,"branch_repos":["web"]`:              "web is not connected to GitHub or GitLab", // (taken: the tool goes on with it)
+		`,"branch_repos":["app","web"]`:        "this chat works on app, web; your branch has commits in app, web",
+		`,"branch_repos":[]`:                   "your branch has no commits of its own in any of them yet",
+		`,"branch_repos":["elsewhere"]`:        "your branch has no commits of its own in any of them yet",
+		`,"repo":"app","branch_repos":["web"]`: "app is not connected",
+	} {
+		if got := upd(h, extra); !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", extra, got, want)
+		}
+	}
+	one := &store.Thread{ProjectID: p.ID, Kind: "sub", Repos: []string{"web"}}
+	_ = e.st.CreateThread(one)
+	if got := upd(one, ``); !strings.Contains(got, "web is not connected") {
+		t.Errorf("a chat on one repository: %q", got)
+	}
+	if _, err := findRepo(p, ""); err == nil || !strings.Contains(err.Error(), "say which repository with repo: this project has app, web") {
+		t.Errorf("findRepo: %v", err)
+	}
+	// a request named by its number says nothing of its repository: in a chat on several,
+	// repo is needed (the branch's hint doesn't pick it; nor does a coordinator get a guess);
+	// in a chat on one, that one
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	for _, th := range []*store.Thread{h, lead} {
+		for _, tool := range []string{"merge_pull_request", "comment_pull_request", "read_pull_request", "set_pull_request_state", "list_pull_requests"} {
+			_, err := call(t, e, th, tool, `{"number":3,"body":"x","state":"closed","branch_repos":["web"]}`)
+			if err == nil || !strings.Contains(err.Error(), "say which repository with repo: a request's number doesn't tell which, and this chat works on app, web") {
+				t.Errorf("%s in a %s on two repositories: %v", tool, th.Kind, err)
+			}
+		}
+	}
+	if _, err := call(t, e, one, "merge_pull_request", `{"number":3}`); err == nil || !strings.Contains(err.Error(), "web is not connected") {
+		t.Errorf("merge in a chat on one repository: %v", err)
 	}
 }
