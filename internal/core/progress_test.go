@@ -304,11 +304,15 @@ func TestChangeOf(t *testing.T) {
 		{"git -C … merge", "t0", fp(sh("git -C /work/repo merge x"), "t1", "repo/a.go", "repo/b.go"), true, true},
 		{"only docs", "t0", fp(sh("echo x >> README.md"), "t1", "repo/README.md", "repo/docs/site/a.md"), false, true},
 		{"build output", "t0", fp(sh("go test -coverprofile=c.out ./..."), "t1", "repo/c.out"), false, true},
-		{"an unignored binary", "t0", fp(sh("go build ./cmd/x"), "t1", "repo/cmd/x/x"), true, true},
+		{"an unignored binary: the build's output", "t0", fp(sh("go build ./cmd/x"), "t1", "repo/cmd/x/x"), false, true},
 		{"a formatter", "t0", fp(sh("gofmt -w internal/x.go"), "t1", "repo/internal/x.go"), false, true},
 		{"too many to list", "t0", toolStep{Title: "x", Kind: "execute", Status: "completed", Tree: "t1", TreeMore: 3}, true, true},
-		{"an edit tool, same tree", "t0", fp(toolStep{Title: "x.go", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/repo/x.go"}`}, "t0"), false, true},
-		{"a failed call that changed files", "t0", toolStep{Title: "./gen.sh", Kind: "execute", Status: "failed", Tree: "t1", TreeChanged: []string{"repo/gen.go"}}, true, true},
+		// (git saw nothing: a file in a nested repository, or an ignored one; the edit tool's word stands)
+		{"an edit tool, same tree", "t0", fp(toolStep{Title: "x.go", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/repo/x.go"}`}, "t0"), true, true},
+		{"an edit tool of docs, same tree", "t0", fp(toolStep{Title: "a.md", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/repo/a.md"}`}, "t0"), false, true},
+		{"an edit tool in /tmp, same tree", "t0", fp(toolStep{Title: "p.py", Kind: "edit", Status: "completed", Input: `{"filePath":"/tmp/p.py"}`}, "t0"), false, true},
+		{"a failed call that changed files", "t0", toolStep{Title: "sed -i s/a/b/ gen.go", Kind: "execute", Status: "failed", Tree: "t1", TreeChanged: []string{"repo/gen.go"}}, true, true},
+		{"a generator's output (files the agent never wrote)", "t0", toolStep{Title: "./gen.sh", Kind: "execute", Status: "completed", Tree: "t1", TreeChanged: []string{"repo/gen.go"}}, false, true},
 		{"a read", "t0", toolStep{Title: "x.go", Kind: "read", Status: "completed"}, false, false},
 		// guessed (no fingerprint, or none known before it)
 		{"no baseline: guessed", "", fp(sh("sed -i 's/a/b/' x.go"), "t1"), true, false},
@@ -330,7 +334,7 @@ func TestChangeOf(t *testing.T) {
 		{"edit tool as other", "", toolStep{Title: "x.go", Kind: "other", Status: "completed", Input: `{"filePath":"/work/app/x.go","oldString":"a","newString":"b"}`}, true, false},
 		{"edit of docs", "", toolStep{Title: "a.md", Kind: "edit", Status: "completed", Input: `{"filePath":"/work/app/docs/a.md"}`}, false, false},
 	} {
-		got := changeOf(c.known, c.s)
+		got := changeOf(workState{tree: c.known}, c.s)
 		if got.changed != c.changed || got.measured != c.meas {
 			t.Errorf("%s: changed %v measured %v, want %v %v", c.name, got.changed, got.measured, c.changed, c.meas)
 		}
@@ -579,7 +583,7 @@ func TestProgressLeavesTestingAndReadingAlone(t *testing.T) {
 // since the last new contents, with nothing else changed for a while, is back and forth.
 func TestProgressFingerprints(t *testing.T) {
 	var p progress
-	p.started("t0")
+	p.started(toolStep{Tree: "t0"})
 	obs := func(cmd, tree string, changed ...string) stall {
 		st, _ := p.observe(toolStep{Title: cmd, Kind: "execute", Status: "completed", Input: `{"command":"…"}`, Output: tree, Tree: tree, TreeChanged: changed})
 		return st
@@ -590,10 +594,10 @@ func TestProgressFingerprints(t *testing.T) {
 	if st := obs(`go test ./... && echo ">>> done"`, "t1"); st.idle != 1 {
 		t.Fatalf("a test run with a quoted > changed files: idle %d", st.idle)
 	}
-	if st := obs("echo x >> README.md", "t2", "app/README.md"); st.idle != 2 {
-		t.Fatalf("a docs change counted: idle %d", st.idle)
+	if st := obs("echo x >> README.md", "t2", "app/README.md"); st.idle != 0 { // (the run line leaves docs out; the watchdog doesn't)
+		t.Fatalf("a docs change isn't progress: idle %d", st.idle)
 	}
-	if st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go"); st.idle != 3 || st.reverts != 0 { // (back: an undo)
+	if st := obs("python3 /tmp/unpatch.py", "t0", "app/x.go"); st.idle != 1 || st.reverts != 0 { // (back: an undo)
 		t.Fatalf("an undo: idle %d, reverts %d", st.idle, st.reverts)
 	}
 	if st := obs("python3 /tmp/patch.py", "t1", "app/x.go"); st.reverts != 1 {
@@ -612,7 +616,7 @@ func TestProgressFingerprints(t *testing.T) {
 	// comparing with and without a change through git (stash, test, pop; again later) is no
 	// back and forth, however often
 	p = progress{}
-	p.started("t0")
+	p.started(toolStep{Tree: "t0"})
 	obs("python3 /tmp/patch.py", "t1", "app/x.go")
 	for round := 0; round < 3; round++ {
 		obs("git stash", "t0", "app/x.go")
@@ -630,7 +634,7 @@ func TestProgressFingerprints(t *testing.T) {
 	// a call that may have changed files without a fingerprint (the runner skipped it): the
 	// next fingerprint isn't blamed for its change
 	p = progress{}
-	p.started("t0")
+	p.started(toolStep{Tree: "t0"})
 	obs("python3 /tmp/patch.py", "t1", "app/x.go")
 	p.observe(toolStep{Title: "python3 /tmp/patch2.py", Kind: "execute", Status: "completed", Input: `{"command":"…"}`, Output: "x"})
 	if st := obs("go test ./...", "t2"); st.idle != 2 { // (neither is a change: idle goes on)

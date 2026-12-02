@@ -452,7 +452,7 @@ func (e *Engine) recentSteps(t *store.Thread, budget int) (string, string) {
 			RunLine                                            string `json:"run_line"`
 		}
 		_ = json.Unmarshal(ev.Payload, &p)
-		if p.RunLine != "" { // (a report's: Switchboard's record of what its agent ran)
+		if ev.Type == "agent_message" && p.RunLine != "" { // (a report's: Switchboard's record of what its agent ran)
 			p.Text = "[run line: " + p.RunLine + "] " + p.Text
 		}
 		var s step

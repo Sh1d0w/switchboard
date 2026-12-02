@@ -46,6 +46,16 @@ func TestClassifyShell(t *testing.T) {
 		{"git -C /work/app switch main", "", want{}},
 		{"git pull --ff-only", "", want{}},
 		{"git checkout -- internal/x.go", "", want{writes: true}},
+		{"git checkout .", "", want{writes: true}},
+		{"git checkout ./internal/x.go", "", want{writes: true}},
+		{"git checkout 'internal/*.go'", "", want{writes: true}},
+		{"git checkout -f", "", want{writes: true}},
+		{"git checkout", "", want{}},
+		{"git checkout main 2>/dev/null", "", want{}}, // (a redirection is no argument: a move, not a write)
+		{"git checkout main 2>&1 | tail -3", "", want{}},
+		{"git checkout -", "", want{}},
+		{"git switch -", "", want{}},
+		{"git checkout pr-12 && go test ./...", "", want{runs: true, after: true, own: true}},
 		{"git checkout main internal/x.go", "", want{writes: true}},
 		{"git reset --soft HEAD~1", "", want{}},
 		{`go test ./... && echo ">>> done"`, "", want{runs: true, after: true, and: true}},
@@ -162,7 +172,7 @@ func TestRunLedger(t *testing.T) {
 // known one unknown, so the test run after it isn't blamed for its change.
 func TestRunLedgerFingerprints(t *testing.T) {
 	var led runLedger
-	led.tree = "t0"
+	led.work.tree = "t0"
 	step := func(cmd, tree string, exit int, changed ...string) {
 		led.Steps++
 		led.add(toolStep{Kind: "execute", Status: "completed", Title: cmd, Input: `{"command":"…"}`, Exit: &exit, Tree: tree, TreeChanged: changed}, int64(led.Steps))
@@ -175,12 +185,12 @@ func TestRunLedgerFingerprints(t *testing.T) {
 	if led.ChangeStep != 0 {
 		t.Errorf("a reviewer's checkout counted as its change (step %d): %q", led.ChangeStep, led.runLine(func(s string) string { return s }))
 	}
-	led = runLedger{tree: "t0"}
+	led = runLedger{work: workState{tree: "t0"}}
 	step("git checkout -- app/x.go", "t1", 0, "app/x.go")
 	if led.ChangeStep != 1 {
 		t.Errorf("restoring a file is a change: step %d", led.ChangeStep)
 	}
-	led = runLedger{tree: "t0"}
+	led = runLedger{work: workState{tree: "t0"}}
 	step("python3 /tmp/patch.py", "t1", 0, "app/x.go")
 	led.Steps++
 	led.add(toolStep{Kind: "execute", Status: "completed", Title: "python3 /tmp/patch2.py", Input: `{"command":"…"}`}, int64(led.Steps)) // (tree_skipped)

@@ -101,8 +101,7 @@ func (e *Engine) endingTurnAs(id string) string {
 // that can't close the note's frame, open another, or pass for one of Switchboard's lines.
 func stateLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	s = agentFrames.Replace(s)
-	s = strings.ReplaceAll(s, "[Switchboard", "(Switchboard")
+	s = unframed(agentFrames.Replace(s)) // ("[switchboard", "[ Switchboard" too)
 	return clip(s, n)
 }
 
@@ -135,6 +134,7 @@ type stateAgent struct {
 	reported int64              // when it last reported (0 never)
 	waiting  bool               // idle with messages waiting to start its next turn
 	runLine  string             // its latest report's run line (runledger.go)
+	runBrief string             // ... in short, verdict first
 	pr       *store.PullRequest // its newest request
 }
 
@@ -170,8 +170,8 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		return "", err
 	}
 	tasks, reports := map[string]string{}, map[string]struct {
-		ts      int64
-		runLine string
+		ts             int64
+		runLine, brief string
 	}{}
 	evs, err := e.st.RecentEvents(t.ID, []string{"subagent_started", "agent_message"}, stateEventScan)
 	if err != nil {
@@ -181,6 +181,7 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		var p struct {
 			Child, Task, From, Kind string
 			RunLine                 string `json:"run_line"`
+			RunBrief                string `json:"run_brief"`
 		}
 		if json.Unmarshal(ev.Payload, &p) != nil {
 			continue
@@ -190,9 +191,9 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 			tasks[p.Child] = p.Task
 		case p.Kind == "report" && p.From != t.ID:
 			reports[p.From] = struct {
-				ts      int64
-				runLine string
-			}{ev.TS, p.RunLine}
+				ts             int64
+				runLine, brief string
+			}{ev.TS, p.RunLine, p.RunBrief}
 		}
 	}
 	prs := map[string]*store.PullRequest{} // each chat's newest
@@ -216,7 +217,7 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		}
 		a := stateAgent{t: k, task: firstNonEmpty(firstLine(tasks[k.ID]), k.Title), pr: prs[k.ID]}
 		if r, ok := reports[k.ID]; ok {
-			a.reported, a.runLine = r.ts, r.runLine
+			a.reported, a.runLine, a.runBrief = r.ts, r.runLine, r.brief
 		}
 		if k.Status == "idle" {
 			n, _ := e.st.StartingMail(k.ID)
@@ -353,7 +354,10 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 	}
 	if a.reported > 0 {
 		r := "reported " + since(a.reported) + " ago"
-		if a.runLine != "" { // (Switchboard's own line, from the event's field: stateLine only shortens it)
+		switch { // (Switchboard's own line, from the event's field: stateLine only shortens it)
+		case a.runBrief != "": // (verdict first: a clip can't cut off the result that matters)
+			r += " (" + stateLine(a.runBrief, 2*stateCheckClip) + ")"
+		case a.runLine != "": // (a report from before the short form)
 			r += " (" + stateLine(a.runLine, stateCheckClip) + ")"
 		}
 		parts = append(parts, r)
