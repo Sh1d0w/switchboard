@@ -310,7 +310,10 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 	}
 	out = strings.TrimRight(out, "\n") + e.advisorSection(t) + "\n" // (only when it has one)
 	// what changes as the project goes (skills, connected tools, memory, open todos) comes
-	// last: a change there leaves the rest of the prompt, and its cache, as it was
+	// last: a change there keeps the cache of the prompt before it. Not of the conversation
+	// after it: a chat resumed (container restart) with changed memory or todos reads its whole
+	// conversation again. Most resumes come after an idle reclaim, past a provider's cache
+	// lifetime anyway; a chat whose session is new (a clear, a refresh) needs them here.
 	out = strings.TrimRight(out, "\n") + "\n\n" + strings.TrimSpace(r.Replace(prompt("context"))) + "\n"
 	if e.isTidy(t) { // a memory tidy's role (memtidy.go)
 		out += "\n" + tidyInstructions()

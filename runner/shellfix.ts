@@ -17,11 +17,13 @@
 //
 // 3. `go test ./... 2>&1 | tail -20`: the line's exit is tail's, so a failing check reads as
 //    passing (the exit line says nothing, the run ledger says "piped: its own result unknown").
-//    About half of all shell calls pipe like this, and agents rarely set pipefail. When every
-//    pipeline in the command ends in tail, tee or cat (they read all their input: no SIGPIPE,
-//    and they pass whatever came), `set -o pipefail; ` goes first, which changes only what a
-//    failing command reports. No note: it's in the command as shown, and a note on half the
-//    calls would cost more than it says.
+//    About half of all shell calls pipe, and agents rarely set pipefail. When every pipeline
+//    in the command ends in tail, tee or cat (they read all their input: no SIGPIPE, and they
+//    pass whatever came) and no && or || follows one (there pipefail would change what runs
+//    next: `grep x f | tail && build` would skip the build when grep finds nothing),
+//    `set -o pipefail; ` goes first, which changes only the exit a failing command reports.
+//    No note: it's in the command as shown, and a note on so many calls would cost more than
+//    it says.
 //
 // A wrong rewrite would silently change what an agent's command does, so all stay narrow:
 // anything this can't read for sure is left as it is (here-documents, nested quotes in
@@ -199,7 +201,7 @@ function fixPkill(pieces: Piece[], notes: string[]): void {
 // loops and conditions.
 function pipefail(pieces: Piece[]): boolean {
   const all = unquoted(pieces.map((p) => p.text).join(""));
-  if (/pipefail/.test(all) || keywords.test(all) || all.includes(";;")) return false;
+  if (/pipefail|errexit|(^|[\s;&|(])set\s+-[a-zA-Z]*e/.test(all) || keywords.test(all) || all.includes(";;")) return false; // (with set -e, a failing pipeline would stop it)
   let piped = false;
   for (let k = 0; k < pieces.length; k++) {
     const p = pieces[k];
@@ -207,6 +209,7 @@ function pipefail(pieces: Piece[]): boolean {
       if (unquoted(p.text).includes("|")) return false;
       continue;
     }
+    if ((p.op === "&&" || p.op === "||") && piped) return false; // (it would decide what runs next)
     if (p.op !== "|" && p.op !== "|&") continue;
     piped = true;
     const next = pieces[k + 1]?.text.trim().split(/\s+/)[0];
