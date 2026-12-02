@@ -53,6 +53,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QUrlQuery>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
@@ -167,6 +168,7 @@ struct MockGitHost {
     QJsonArray conns;
     QList<Req> log;
     int delayMs = 0;    // PATCH and POST answer this late
+    int getDelayMs = 0; // GETs answer this late
     int cutAfter = -1;  // >= 0: answers are cut off after this many bytes of their body
     int failStatus = 0; // PATCH and POST are refused with this status and failError
     QString failError;
@@ -222,8 +224,8 @@ private:
                         QByteArray::number(body.size()) + "\r\n\r\n" + (cut >= 0 ? body.left(cut) : body));
             sock->disconnectFromHost();
         };
-        if (req.method != "GET" && delayMs > 0)
-            QTimer::singleShot(delayMs, sock, send);
+        if (const int late = req.method == "GET" ? getDelayMs : delayMs; late > 0)
+            QTimer::singleShot(late, sock, send);
         else
             send();
     }
@@ -724,6 +726,83 @@ private:
         backend.m_threadId = "main";
         backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
         backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
+    }
+
+    // A coordinator's chat of at least n events (chat t1): turns of a message, a run of thoughts
+    // and tool calls, helpers started and reporting turns later, questions answered turns later,
+    // pull requests and their status, the answer. Rows that join events far apart are what a
+    // page's edge cuts through.
+    static QVariantList coordinatorHistory(int n) {
+        QVariantList out;
+        qint64 id = 0;
+        auto add = [&](const char *type, const QVariantMap &payload) {
+            ++id;
+            out << QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", payload}, {"ts", 1700000000000 + id * 1000}};
+        };
+        for (int turn = 0; out.size() < n; ++turn) {
+            add("user_message", {{"text", QString("Task %1: look into the flaky test").arg(turn)}});
+            add("run_started", {});
+            for (int k = 0; k < 3 + turn % 7; ++k) {
+                add("reasoning", {{"message_id", QString("r%1_%2").arg(turn).arg(k)}, {"text", "thinking it through"}});
+                add("tool_call", {{"id", QString("c%1_%2").arg(turn).arg(k)}, {"title", QString("grep -n x src/f%1.go").arg(k)},
+                                  {"kind", "execute"}, {"status", "completed"}, {"output", "src/f.go:1: x"}});
+            }
+            if (turn % 3 == 0)
+                add("subagent_started", {{"child", QString("h%1").arg(turn)}, {"title", QString("Helper %1").arg(turn)}, {"role", "coder"}, {"task", "fix it"}});
+            if (turn % 3 == 2)
+                add("subagent_finished", {{"child", QString("h%1").arg(turn - 2)}, {"title", QString("Helper %1").arg(turn - 2)}});
+            if (turn % 4 == 0)
+                add("question", {{"id", QString("q%1").arg(turn)}, {"text", "Which branch?"}});
+            if (turn % 4 == 3)
+                add("answer", {{"id", QString("q%1").arg(turn - 3)}, {"text", "main"}});
+            if (turn % 5 == 0)
+                add("pull_request", {{"repo", "app"}, {"number", turn}, {"title", QString("Fix %1").arg(turn)}, {"from", QString("h%1").arg(turn)}, {"kind", "pull_request"}});
+            if (turn % 5 == 2)
+                add("pr_status", {{"thread_id", QString("h%1").arg(turn - 2)}, {"repo", "app"}, {"number", turn - 2}, {"state", "merged"}});
+            add("assistant_text", {{"message_id", QString("m%1").arg(turn)}, {"text", QString("Done with task %1.").arg(turn)}});
+            add("run_finished", {});
+            add("status", {{"status", "idle"}});
+        }
+        return out;
+    }
+
+    // GET /threads/t1/events as the server answers it: ?since= (5000 a page), ?last= with
+    // &before=, &lean=1. legacy: a server from before ?last= (it reads since= alone).
+    static void serveHistory(MockGitHost &host, const QVariantList &events, bool legacy) {
+        host.custom = [&events, legacy](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.path != "/threads/t1/events") {
+                out = r.path.endsWith("/events") ? "[]" : "{}";
+                return true;
+            }
+            const QUrlQuery q(r.query);
+            const int last = legacy ? 0 : q.queryItemValue("last").toInt();
+            const qint64 since = q.queryItemValue("since").toLongLong(), before = q.queryItemValue("before").toLongLong();
+            QVariantList page;
+            if (last > 0) {
+                for (auto it = events.crbegin(); it != events.crend() && page.size() < last; ++it)
+                    if (before <= 0 || it->toMap().value("id").toLongLong() < before)
+                        page.prepend(*it);
+            } else {
+                for (const auto &v : events)
+                    if (v.toMap().value("id").toLongLong() > since && page.size() < 5000)
+                        page << v;
+            }
+            if (q.queryItemValue("lean") == "1")
+                for (auto &v : page)
+                    v = Backend::leanEvent(v.toMap());
+            out = QJsonDocument::fromVariant(page).toJson(QJsonDocument::Compact);
+            return true;
+        };
+    }
+
+    // A transcript's rows, all of what they show
+    static QStringList rowsOf(const ChatModel &m) {
+        QStringList out;
+        for (const auto &it : m.items())
+            out << QStringList{it.kind, it.key, it.text, it.title, it.status, it.detail,
+                               QString::fromUtf8(QJsonDocument::fromVariant(it.meta).toJson(QJsonDocument::Compact))}
+                       .join(" | ");
+        return out;
     }
 
 private slots:
@@ -2523,6 +2602,7 @@ private slots:
         QVERIFY(t.contains("3 reviews"));
         QVERIFY(t.contains("checked 3 min ago"));
         QVERIFY(t.contains("portal #42  ·  sb/fix-login → main"));
+        QVERIFY(t.contains("Merged and closed requests stay here for a week")); // (what the server lists of them)
         QCOMPARE(itemsNamed(h.view.contentItem(), "pullRow").size(), 4);
         // unknown checks say why, once Switchboard has looked
         bool why = false;
@@ -7963,6 +8043,7 @@ Rectangle {
             }
         });
         Backend backend("http://127.0.0.1:" + QString::number(server.serverPort()));
+        backend.setShowDetails(false); // (whatever the preference was left at)
         backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
         backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"status", "idle"}});
         auto history = [&](const QString &id) {
@@ -8010,7 +8091,7 @@ Rectangle {
         backend.selectThread("t2"); // (its copy is empty: the catch-up brings event 7)
         QTRY_VERIFY(text().contains("t2 says"));
 
-        // the details view isn't cached: everything comes from the server again
+        // the other view drops the copies (they're lean); the details view keeps whole ones
         backend.setShowDetails(true);
         QVERIFY(backend.m_history.isEmpty());
         asked.clear();
@@ -8019,8 +8100,184 @@ Rectangle {
         QTRY_VERIFY(!history("t1").isEmpty());
         QVERIFY(!history("t1").contains("lean=1"));
         QTRY_VERIFY(!backend.historyLoading());
-        QVERIFY(backend.m_history.isEmpty());
+        QVERIFY(backend.m_history.value("t1").events.value(1).toMap().value("payload").toMap().contains("output"));
+        backend.selectThread("t2");
+        asked.clear();
+        backend.selectThread("t1"); // shown from its copy, at once
+        QVERIFY(!backend.historyLoading());
+        QTRY_VERIFY(history("t1").contains("since=3") && !history("t1").contains("lean=1"));
         backend.setShowDetails(false);
+    }
+
+    // A chat opens at its end, a page of its newest events (?last=), and reads further back a
+    // page at a time. Built up so, with live events arriving meanwhile, its transcript is the one
+    // the whole history at once makes, row for row, in the tidy and the details view. A server
+    // from before ?last= answers with the chat's start: the whole history is read, as it was.
+    void chatHistoryPages() {
+        const QVariantList all = coordinatorHistory(5300);
+        const QVariantMap live{{"id", qint64(all.size() + 1)}, {"thread_id", "t1"}, {"type", "assistant_text"},
+                               {"payload", QVariantMap{{"message_id", "live"}, {"text", "arrived while it read back"}}}, {"ts", qint64(1800000000000)}};
+        for (const bool details : {false, true}) {
+            MockGitHost host;
+            serveHistory(host, all, false);
+            Backend backend(host.url());
+            backend.setShowDetails(details);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
+            auto reads = [&] {
+                QStringList out;
+                for (const auto &r : host.log)
+                    if (r.path == "/threads/t1/events")
+                        out << r.query;
+                return out;
+            };
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QCOMPARE(reads(), QStringList{details ? "last=500" : "lean=1&last=500"});
+            QVERIFY(backend.historyOlder());
+            QCOMPARE(backend.m_history.value("t1").events.size(), 500);
+            QVERIFY(backend.m_chat.rowCount() > 20); // (about 180 rows of a long coordinator chat)
+            const qint64 tailFirst = all.at(all.size() - 500).toMap().value("id").toLongLong();
+            QCOMPARE(backend.m_chat.originAt(0) >= tailFirst, true);
+
+            int pages = 1;
+            while (backend.historyOlder()) {
+                backend.loadOlderHistory();
+                QVERIFY(backend.historyOlderLoading());
+                backend.loadOlderHistory(); // (one page at a time)
+                if (pages == 2)
+                    backend.handleEvent(live);
+                QTRY_VERIFY(!backend.historyOlderLoading());
+                ++pages;
+            }
+            QCOMPARE(pages, 11); // 5300 events, 500 a page
+            QCOMPARE(reads().size(), 11);
+            QVERIFY2(reads().last().endsWith("&before=" + QString::number(all.at(all.size() - 5000).toMap().value("id").toLongLong())), qPrintable(reads().last()));
+            QVariantList whole = all;
+            whole << live;
+            if (!details)
+                for (auto &v : whole)
+                    v = Backend::leanEvent(v.toMap());
+            ChatModel once;
+            once.setTidy(!details);
+            once.load(whole);
+            const QStringList got = rowsOf(backend.m_chat), want = rowsOf(once);
+            for (int i = 0; i < std::max(got.size(), want.size()); ++i)
+                if (got.value(i) != want.value(i))
+                    QFAIL(qPrintable(QString("row %1 (of %2/%3)\n got  %4\n want %5").arg(i).arg(got.size()).arg(want.size()).arg(got.value(i), want.value(i))));
+            QCOMPARE(backend.m_history.value("t1").events.size(), whole.size());
+            backend.loadOlderHistory(); // nothing before the first: not asked
+            QCOMPARE(reads().size(), 11);
+            backend.setShowDetails(false); // (a preference: the next test starts tidy)
+        }
+        { // a server without ?last=: the history from its start, 5000 a page, all of it
+            MockGitHost host;
+            serveHistory(host, all, true);
+            Backend backend(host.url());
+            backend.setShowDetails(false);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"status", "idle"}});
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QVERIFY(!backend.historyOlder());
+            QCOMPARE(backend.m_history.value("t1").events.size(), all.size());
+            QCOMPARE(host.log.last().query, "lean=1&since=" + QString::number(all.at(4999).toMap().value("id").toLongLong()));
+        }
+    }
+
+    // Opening a chat that takes a while shows its shape, breathing, after 150 ms (a quick one
+    // never does); scrolled near its top, the page before it joins above and the rows in sight
+    // don't move. Pictures with SB_SHOTS: the loading chat, the older page on its way.
+    void chatPaneOpensAtItsEnd() {
+        const QVariantList all = coordinatorHistory(1200);
+        MockGitHost host;
+        serveHistory(host, all, false);
+        AppHarness h(host.url(), "dark", 1000, 720);
+        h.backend.setShowDetails(false);
+        for (const char *id : {"t1", "t2"})
+            h.backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}, {"title", "Coordinator"}});
+        h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+        h.backend.m_projectId = "p";
+        QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+        QQuickItem *skeleton = itemsNamed(h.view.contentItem(), "transcriptSkeleton").value(0);
+        QVERIFY(skeleton);
+        QQuickItem *list = nullptr;
+        std::function<void(QQuickItem *)> findList = [&](QQuickItem *i) {
+            for (QQuickItem *c : i->childItems()) {
+                if (!list && c->inherits("QQuickListView") && c->property("cacheBuffer").toInt() > 0)
+                    list = c;
+                findList(c);
+            }
+        };
+        findList(h.view.contentItem());
+        QVERIFY(list);
+
+        // a quick load: nothing but the chat
+        qreal most = 0;
+        h.backend.selectThread("t2");
+        for (int i = 0; i < 30 && h.backend.historyLoading(); ++i) {
+            QTest::qWait(10);
+            most = std::max(most, skeleton->opacity());
+        }
+        QTest::qWait(250);
+        most = std::max(most, skeleton->opacity());
+        QCOMPARE(most, 0.0);
+
+        // a slow one: the skeleton after 150 ms, gone when the chat is there
+        host.getDelayMs = 1500;
+        h.backend.selectThread("t1");
+        QTest::qWait(80);
+        QCOMPARE(skeleton->opacity(), 0.0);
+        QTRY_VERIFY_WITH_TIMEOUT(skeleton->opacity() > 0.99, 1000);
+        QVERIFY(h.backend.historyLoading());
+        h.shot("chat-loading-skeleton");
+        QTRY_VERIFY_WITH_TIMEOUT(!h.backend.historyLoading(), 3000);
+        QTRY_COMPARE(skeleton->opacity(), 0.0);
+        QVERIFY(!skeleton->isVisible());
+        QVERIFY(h.backend.historyOlder());
+        const int tailRows = h.backend.m_chat.rowCount();
+
+        // near the top: the page before it, the rows in sight staying put
+        QTest::qWait(200);
+        list->setProperty("atEnd", false);
+        list->setProperty("latestPinned", false);
+        list->setProperty("contentY", list->property("originY").toReal() + 4000);
+        QTest::qWait(100);
+        QVERIFY(!h.backend.historyOlderLoading());
+        auto sight = [&] { // (origin, y in the view) of the rows in sight
+            QList<std::pair<qint64, qreal>> out;
+            const qreal y0 = list->property("contentY").toReal();
+            for (int i = 0; i < h.backend.m_chat.rowCount(); ++i) {
+                QQuickItem *it = nullptr;
+                QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, it), Q_ARG(int, i));
+                if (it && it->y() + it->height() > y0 && it->y() < y0 + list->height())
+                    out << std::pair{h.backend.m_chat.originAt(i), it->y() - y0};
+            }
+            return out;
+        };
+        host.getDelayMs = 1200;
+        list->setProperty("contentY", list->property("originY").toReal() + 300);
+        QTRY_VERIFY(h.backend.historyOlderLoading());
+        list->setProperty("contentY", list->property("originY").toReal() - list->property("topMargin").toReal());
+        h.shot("chat-loading-older");
+        list->setProperty("contentY", list->property("originY").toReal() + 300);
+        QTest::qWait(50);
+        const auto held = sight();
+        QVERIFY(held.size() >= 3);
+        QTRY_VERIFY_WITH_TIMEOUT(!h.backend.historyOlderLoading(), 3000);
+        QTest::qWait(100);
+        QVERIFY(h.backend.m_chat.rowCount() > tailRows);
+        const auto after = sight();
+        bool found = false;
+        for (const auto &[origin, y] : held) {
+            for (const auto &[o2, y2] : after)
+                if (o2 == origin && origin > 0) {
+                    QVERIFY2(std::abs(y2 - y) <= 1, qPrintable(QString("row of event %1 moved from %2 to %3").arg(origin).arg(y).arg(y2)));
+                    found = true;
+                }
+            if (found)
+                break;
+        }
+        QVERIFY(found);
+        QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
     }
 
     // ===== @model mentions, effort, providers (MENTIONS-TESTS) =====

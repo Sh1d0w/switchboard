@@ -31,6 +31,7 @@ public:
         qint64 ts = 0;
         QVariantMap meta;
         QStringList aliases; // a work row's other index keys ("tool:<id>", "reasoning:<id>")
+        qint64 origin = 0;   // the stored event that made the row (0: one streamed live)
     };
 
     explicit ChatModel(QObject *parent = nullptr);
@@ -49,6 +50,10 @@ public:
     void endStreaming();
     // Applies batched streaming updates now (tests; normally a ~30 fps timer).
     void flushPending();
+    // Rows by the stored event that made them: the view finds the rows it showed again after
+    // the model is rebuilt (older history added above them). -1 / 0 when there is none.
+    Q_INVOKABLE int rowOf(qint64 origin) const;
+    Q_INVOKABLE qint64 originAt(int row) const { return row >= 0 && row < m_items.size() ? m_items.at(row).origin : 0; }
 
     // Tidy (the default): the agent's tool calls and thinking fold into one "work" row per
     // run of steps, showing what it is doing now and, once done, a summary. Off, every
@@ -93,4 +98,5 @@ private:
     QTimer m_flush;
     QHash<QString, int> m_index; // kind:key -> row
     qint64 m_maxId = 0;          // newest stored event applied (events arrive by history and stream)
+    qint64 m_origin = 0;         // the event being applied (its rows' origin)
 };

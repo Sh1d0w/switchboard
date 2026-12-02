@@ -399,6 +399,7 @@ Rectangle {
                     atEnd = true
                     latestPinned = true
                 }
+                olderNear()
             }
             onMovementEnded: {
                 if (atBottom()) { atEnd = true; latestPinned = true }
@@ -426,15 +427,83 @@ Rectangle {
             // shown once it sits at its end, so its top never flashes by first.
             property bool settling: false
             opacity: settling ? 0 : 1
-            function settle() { positionViewAtEnd(); settling = false }
+            function settle() { positionViewAtEnd(); settling = false; olderNear() }
             function arrived() { atEnd = true; latestPinned = false; settling = true; Qt.callLater(list.settle) }
+            // A chat opens at its end; within a screen of the top, the page before it is read.
+            function olderNear() {
+                if (backend.historyOlder && !backend.historyOlderLoading && !settling && place === null && count > 0
+                        && contentY - originY < height)
+                    backend.loadOlderHistory()
+            }
+            // That page joins above (the model is built again): the rows in sight stay where they
+            // were. They're found again by the event that made them; the first of them that's
+            // still a row of its own (a run of steps cut by the page's edge isn't) decides.
+            property var place: null
+            function keepPlace() {
+                const rows = []
+                let i = indexAt(width / 2, contentY + 8)
+                if (i < 0)
+                    i = indexAt(width / 2, contentY + 24) // (between two rows)
+                for (; i >= 0 && i < count && rows.length < 8; ++i) {
+                    const it = itemAtIndex(i)
+                    if (!it || it.y > contentY + height)
+                        break
+                    rows.push({ origin: backend.chat.originAt(i), dy: it.y - contentY, fromEnd: count - i })
+                }
+                place = { end: atEnd, rows: rows }
+            }
+            // (the view empties and fills again before this: what it made of atEnd meanwhile isn't the user's)
+            function restorePlace() {
+                const rows = place.rows
+                atEnd = place.end
+                place = null
+                if (atEnd || rows.length === 0) {
+                    positionViewAtEnd()
+                    return
+                }
+                let row = -1, dy = rows[0].dy
+                for (const r of rows) {
+                    row = backend.chat.rowOf(r.origin)
+                    if (row >= 0) {
+                        dy = r.dy
+                        break
+                    }
+                }
+                if (row < 0)
+                    row = Math.max(0, count - rows[0].fromEnd)
+                positionViewAtIndex(row, ListView.Beginning)
+                const it = itemAtIndex(row)
+                if (it)
+                    contentY = it.y - dy
+                Qt.callLater(list.olderNear) // (still near the top: the page before that)
+            }
             Connections {
                 target: backend
-                function onThreadSelected() { list.arrived() }
+                function onThreadSelected() { list.place = null; list.arrived() }
+                function onHistoryExtending() { list.keepPlace() }
             }
             Connections {
                 target: backend.chat
-                function onModelReset() { list.arrived() }
+                function onModelReset() {
+                    if (list.place === null)
+                        list.arrived()
+                }
+                // (the model says its count once the reset is through, the view's part of it too)
+                function onCountChanged() {
+                    if (list.place !== null)
+                        list.restorePlace()
+                }
+            }
+            // older history on its way: dots where it will show
+            header: Item {
+                width: list.width
+                height: backend.historyOlder ? 40 : 0
+                PulseDots {
+                    anchors.centerIn: parent
+                    visible: backend.historyOlderLoading
+                    running: visible
+                    color: Ui.muted
+                }
             }
             // a live message's entrance (MessageDelegate), made for it alone and gone after
             Component {
@@ -487,6 +556,29 @@ Rectangle {
                 }
                 TapHandler { onTapped: { list.atEnd = true; list.latestPinned = true; list.positionViewAtEnd() } }
                 HoverHandler { cursorShape: Qt.PointingHandCursor }
+            }
+
+            // a chat whose history takes a moment: its shape, breathing (none for a quick load:
+            // it shows only after 150 ms, then fades in and out)
+            TranscriptSkeleton {
+                id: skeleton
+                objectName: "transcriptSkeleton"
+                parent: list
+                anchors.fill: parent
+                columnWidth: 760
+                property bool late: false
+                Timer {
+                    interval: 150
+                    running: backend.historyLoading
+                    onTriggered: skeleton.late = true
+                }
+                Connections {
+                    target: backend
+                    function onHistoryLoadingChanged() { if (!backend.historyLoading) skeleton.late = false }
+                }
+                opacity: late && backend.historyLoading ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: Ui.normal; easing.type: Easing.OutCubic } }
             }
 
             // empty chat: a calm welcome with ways to start

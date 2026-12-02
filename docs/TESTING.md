@@ -90,6 +90,10 @@ from the GitLab list.
    appears; a new project chat later knows it.
 4. Ask for a plan: *“Plan adding rate limiting as a plan artifact.”* A plan card appears;
    **Open** shows it in the side panel. Edit it (✎, Ctrl+S); step through versions (‹ ›).
+5. Open a long chat (a coordinator with thousands of events) for the first time: it opens at
+   its end with its newest 500 events (if that takes over 150 ms, a breathing skeleton of a
+   transcript shows meanwhile). Scroll up: near the top, dots show and the earlier messages
+   join above without the rows in sight moving. Open another chat and come back: it shows at once.
 
 ## 4b. The side panel (Ctrl+B)
 

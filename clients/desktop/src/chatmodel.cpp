@@ -90,6 +90,13 @@ void ChatModel::load(const QVariantList &events) {
 
 bool ChatModel::apply(const QVariantMap &event) { return applyInto(event, true); }
 
+int ChatModel::rowOf(qint64 origin) const {
+    for (int i = m_items.size() - 1; origin > 0 && i >= 0; --i)
+        if (m_items.at(i).origin == origin)
+            return i;
+    return -1;
+}
+
 void ChatModel::removeRow(int row) {
     beginRemoveRows({}, row, row);
     m_items.removeAt(row);
@@ -134,6 +141,7 @@ void ChatModel::append(Item item, bool live) {
                          // finishes in the summary; the footer shows the activity meanwhile)
     const int row = m_items.size();
     item.arrived = live ? QDateTime::currentMSecsSinceEpoch() : 0;
+    item.origin = m_origin;
     if (live)
         beginInsertRows({}, row, row);
     if (!item.key.isEmpty())
@@ -492,6 +500,7 @@ bool ChatModel::applyInto(const QVariantMap &e, bool live) {
             return false; // already shown
         m_maxId = id;
     }
+    m_origin = qMax<qint64>(id, 0);
     const QString type = e.value("type").toString();
     const QVariantMap p = e.value("payload").toMap();
     qint64 ts = e.value("ts").toLongLong();
