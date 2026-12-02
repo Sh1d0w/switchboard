@@ -263,15 +263,20 @@ async function runStartHook() {
     emit("start_hook", { ok: code === 0, code, output: clip(out, 4000) });
     await flush();
   } finally {
-    // Start-only secrets never outlive the hook, whether or not there is one: the host empties
-    // the directory (mounted read-only); removing them here covers a host that mounts it
-    // writable (an older machine)
+    // Start-only secrets never outlive the hook, whether or not there is one. The directory is
+    // mounted read-only: the host empties it (removing them here covers a host that mounts it
+    // writable, an older machine). Fail closed: the agent never starts while one is left.
     for (const f of files) {
       try {
         fs.rmSync(path.join(secDir, f), { force: true });
       } catch {}
     }
-    if (files.length) await ctl("POST", "/secrets-read").catch(() => {});
+    const left = () => fs.existsSync(secDir) && fs.readdirSync(secDir).length > 0;
+    for (let i = 0; left(); i++) {
+      if (i === 60) throw new Error("the start secrets couldn't be removed, so the agent wasn't started");
+      await ctl("POST", "/secrets-read").catch(() => {});
+      if (left()) await sleep(1000);
+    }
   }
 }
 

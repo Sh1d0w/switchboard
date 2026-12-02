@@ -120,6 +120,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						ids[i] = m.ID
 					}
 					files, shown := e.mailFiles(t0, mails, true)
+					rt.userStarts(mails)
 					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
 					return
 				}
@@ -264,6 +265,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.goBG(func() {                                          // a plain chat that ended with its todo list open (todoend.go)
 					if cur, err := e.st.Thread(t.ID); err == nil {
 						e.todosLeftOpen(cur, fin.StopReason)
+						e.textCallEnded(cur, fin.StopReason) // a reply that was only a tool call, as text (textcall.go)
 					}
 				})
 			case "session":
@@ -294,6 +296,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			if ev.Type == "run_started" || ev.Type == "tool_call" {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 				e.loopWatch(rt, t, ev.Type, ev.Payload)         // (a turn going round in circles, loopguard.go)
+			}
+			if ev.Type == "run_started" {
+				rt.armReply() // (after loopWatch reset the turn: the user's message that started it wants a line back)
 			}
 			if ev.Type == "tool_call" {
 				e.watchTodos(rt, t, ev.Type, ev.Payload) // (after loopWatch: a turn it reset starts afresh)
@@ -347,10 +352,19 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			return
 		}
 		ids := make([]int64, len(mails))
+		for i, m := range mails {
+			ids[i] = m.ID
+		}
+		if r.Context().Err() != nil { // the plugin gave up waiting: nothing is handed over
+			if len(ids) > 0 {
+				_ = e.st.UndeliverMail(t.ID, ids)
+			}
+			return
+		}
 		if len(mails) > 0 {
 			kinds := make([]string, len(mails))
 			for i, m := range mails {
-				ids[i], kinds[i] = m.ID, m.Kind
+				kinds[i] = m.Kind
 			}
 			// (kinds: the apps say so when it was the user's own message)
 			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
@@ -358,15 +372,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		}
 		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
 		text := e.interjection(mails)
+		if text != "" {
+			text += e.followUpTodoNote(t, mails)
+		}
 		if nudge := rt.takeNudge(); nudge != "" { // a reminder to consult the advisor (advisor.go)
 			text = strings.TrimLeft(text+"\n\n"+nudge, "\n")
 		}
 		if text != "" { // (in a frame a tool's output can't imitate: notekey.go)
 			text = e.noteFrame(t.ID, text)
-		}
-		if r.Context().Err() != nil && len(ids) > 0 { // the plugin gave up waiting: they weren't handed over
-			_ = e.st.UndeliverMail(t.ID, ids)
-			return
 		}
 		// "workspace": the advisor waits for the workspace's uncommitted changes (loopguard.go);
 		// mail_ids: what this answer hands over (a machine's withdrawn call gives them back: undeliveredCall)

@@ -66,6 +66,7 @@ type threadRT struct {
 	spoke    bool         // the agent wrote to the user in this turn (spawn_agent reminds a coordinator that hasn't)
 	// toldParent: in this turn the agent wrote to the agent that started it (endedSilently)
 	toldParent bool
+	turnReply  string // the user's message that starts the turn being handed out (replywatch.go: armed at run_started)
 }
 
 func (rt *threadRT) wait() <-chan struct{} {

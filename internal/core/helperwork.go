@@ -56,12 +56,34 @@ func (e *Engine) showMedia(t *store.Thread, blob *store.Blob, caption string) st
 // ticked before reporting (tickReportTodos ticks it after).
 func (e *Engine) unfinishedTodos(t *store.Thread) []string {
 	var open []string
-	for _, it := range e.todosOf(t) {
-		if (it.Status == "pending" || it.Status == "in_progress") && !reportTodo.MatchString(it.Content) {
+	items := e.todosOf(t)
+	for i, it := range items {
+		if (it.Status == "pending" || it.Status == "in_progress") && !isReportStep(items, i) {
 			open = append(open, clip(it.Content, 80))
 		}
 	}
 	return open
+}
+
+// reportLed: a step that starts as the report ("Report back: findings, blockers, verdict",
+// "Write report with file:line references"); taken for the report itself only as the list's
+// last item with nothing else open, since "Report export: add PDF" mid-list is work.
+var reportLed = regexp.MustCompile(`(?i)^\s*((write|send|give|deliver|submit|post|compose|prepare)\s+(up\s+)?)?(the\s+|a\s+|my\s+|your\s+)?(final\s+)?report\b`)
+
+// isReportStep: items[i] is the report's own step, which the report itself completes.
+func isReportStep(items []todoItem, i int) bool {
+	if reportTodo.MatchString(items[i].Content) {
+		return true
+	}
+	if i != len(items)-1 || !reportLed.MatchString(items[i].Content) {
+		return false
+	}
+	for _, it := range items[:i] {
+		if it.Status == "pending" || it.Status == "in_progress" {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) todosOf(t *store.Thread) []todoItem {
@@ -98,7 +120,7 @@ func (e *Engine) tickReportTodos(t *store.Thread) {
 	items := e.todosOf(t)
 	changed := false
 	for i, it := range items {
-		if (it.Status == "pending" || it.Status == "in_progress") && reportTodo.MatchString(it.Content) {
+		if (it.Status == "pending" || it.Status == "in_progress") && isReportStep(items, i) {
 			items[i].Status, changed = "completed", true
 		}
 	}

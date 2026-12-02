@@ -633,3 +633,36 @@ func TestReportLeftUncommitted(t *testing.T) {
 		}
 	}
 }
+
+// A last step that starts as the report and names what's in it is the report's own step, but
+// only last and alone: mid-list, or with other work open, "Report …" may be work.
+func TestReportLedLastStep(t *testing.T) {
+	list := func(last string, prevDone bool) []todoItem {
+		st := "pending"
+		if prevDone {
+			st = "completed"
+		}
+		return []todoItem{{Content: "Fix the pill", Status: st}, {Content: last, Status: "in_progress"}}
+	}
+	for _, c := range []struct {
+		last     string
+		prevDone bool
+		want     bool
+	}{
+		{"Report back: findings, blockers, verdict", true, true},
+		{"Write report with file:line references and snippets", true, true},
+		{"Report comment link + blockers + verdict", true, true},
+		{"Report back: findings, blockers, verdict", false, false}, // (other work open)
+		{"Reporting dashboard: add export", true, false},
+		{"Run go test", true, false},
+	} {
+		items := list(c.last, c.prevDone)
+		if got := isReportStep(items, 1); got != c.want {
+			t.Errorf("%q (before it done: %v): %v", c.last, c.prevDone, got)
+		}
+	}
+	mid := []todoItem{{Content: "Report export: add PDF", Status: "pending"}, {Content: "Run tests", Status: "completed"}}
+	if isReportStep(mid, 0) {
+		t.Error("a report-led step mid-list was taken for the report")
+	}
+}

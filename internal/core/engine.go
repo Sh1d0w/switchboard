@@ -47,7 +47,8 @@ type Engine struct {
 	uploadRefused sync.Map
 	// todoEndAsked: chats asked to update their list at a turn's end, with the user's latest
 	// message then (thread id → its event id; todoend.go)
-	todoEndAsked sync.Map
+	todoEndAsked  sync.Map
+	textCallAsked sync.Map // thread id → the turn (run_started id) told its reply was a tool call as text (textcall.go)
 	// uncommittedAsked: helpers refused for a report left uncommitted that nothing they were
 	// told explains (thread id → their parent's message then, event id: once each; runledger.go)
 	uncommittedAsked sync.Map

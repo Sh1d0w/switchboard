@@ -15,7 +15,15 @@
 //    A plain pattern found nowhere else in the command gets its first character in brackets,
 //    quoted ('[g]radle'): it matches the same processes and not the shell.
 //
-// A wrong rewrite would silently change what an agent's command does, so both stay narrow:
+// 3. `go test ./... 2>&1 | tail -20`: the line's exit is tail's, so a failing check reads as
+//    passing (the exit line says nothing, the run ledger says "piped: its own result unknown").
+//    About half of all shell calls pipe like this, and agents rarely set pipefail. When every
+//    pipeline in the command ends in tail, tee or cat (they read all their input: no SIGPIPE,
+//    and they pass whatever came), `set -o pipefail; ` goes first, which changes only what a
+//    failing command reports. No note: it's in the command as shown, and a note on half the
+//    calls would cost more than it says.
+//
+// A wrong rewrite would silently change what an agent's command does, so all stay narrow:
 // anything this can't read for sure is left as it is (here-documents, nested quotes in
 // "$(…)", shell keywords, unusual options), and a rewrite that `bash -n` doesn't take as
 // valid is dropped (checkSyntax, from the plugin).
@@ -185,14 +193,38 @@ function fixPkill(pieces: Piece[], notes: string[]): void {
   }
 }
 
+// pipefail: whether the command's pipelines all end in tail, tee or cat, so pipefail can
+// only make a failing command's exit its own (see 3 above). Not when it sets pipefail
+// already, or has a pipe this can't see whole (in a group or $(…), which inherit it), or
+// loops and conditions.
+function pipefail(pieces: Piece[]): boolean {
+  const all = unquoted(pieces.map((p) => p.text).join(""));
+  if (/pipefail/.test(all) || keywords.test(all) || all.includes(";;")) return false;
+  let piped = false;
+  for (let k = 0; k < pieces.length; k++) {
+    const p = pieces[k];
+    if (!p.op) {
+      if (unquoted(p.text).includes("|")) return false;
+      continue;
+    }
+    if (p.op !== "|" && p.op !== "|&") continue;
+    piped = true;
+    const next = pieces[k + 1]?.text.trim().split(/\s+/)[0];
+    if (next !== "tail" && next !== "tee" && next !== "cat") return false;
+  }
+  return piped;
+}
+
 export function fixShell(command: string): ShellFix {
   const pieces = split(command);
   if (!pieces) return { command, notes: [] };
   const notes: string[] = [];
   fixPkill(pieces, notes);
   detachLists(pieces, notes);
-  if (!notes.length) return { command, notes };
-  return { command: pieces.map((p) => p.text).join(""), notes };
+  const pf = pipefail(pieces);
+  if (!notes.length && !pf) return { command, notes };
+  const text = pieces.map((p) => p.text).join("");
+  return { command: pf ? "set -o pipefail; " + text.replace(/^\s+/, "") : text, notes };
 }
 
 // checkSyntax: bash reads the command without running it (bash -n).

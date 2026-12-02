@@ -23,15 +23,41 @@ type replyWait struct {
 
 // userInterjected: the user's message was handed over in this turn (/interject).
 func (rt *threadRT) userInterjected(mails []store.Mail) {
+	if text := userLine(mails); text != "" {
+		rt.mu.Lock()
+		rt.loop.reply = replyWait{text: text}
+		rt.mu.Unlock()
+	}
+}
+
+// userStarts: the prompt being handed out (/next) carries the user's message: once its turn
+// starts (armReply), a line back is due as for one mid-turn. A coordinator that goes straight
+// to its agents and waits on them left the user with no word at all.
+func (rt *threadRT) userStarts(mails []store.Mail) {
+	rt.mu.Lock()
+	rt.turnReply = userLine(mails)
+	rt.mu.Unlock()
+}
+
+// armReply, at run_started (after the turn's watches were reset).
+func (rt *threadRT) armReply() {
+	rt.mu.Lock()
+	if rt.turnReply != "" {
+		rt.loop.reply = replyWait{text: rt.turnReply}
+	}
+	rt.turnReply = ""
+	rt.mu.Unlock()
+}
+
+// userLine is the first line of the latest of the user's own messages among mails ("" none).
+func userLine(mails []store.Mail) string {
 	for i := len(mails) - 1; i >= 0; i-- {
 		if mails[i].Kind == "user" {
 			first, _, _ := strings.Cut(strings.TrimSpace(mails[i].Body), "\n")
-			rt.mu.Lock()
-			rt.loop.reply = replyWait{text: clip(first, 120)}
-			rt.mu.Unlock()
-			return
+			return clip(first, 120)
 		}
 	}
+	return ""
 }
 
 // watchReply follows the turn after the user's message: a word to the user clears it; calls
