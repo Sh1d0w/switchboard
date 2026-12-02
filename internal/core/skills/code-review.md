@@ -19,6 +19,7 @@ Start with a todo list: scope, read, affected, check, verify, write up.
 
 - The user's notes after `/code-review` come first: they name the target and any focus.
 - A pull request: read it with `switchboard_read_pull_request` (head and base branches), then `git fetch upstream && git fetch origin` and diff `git diff upstream/<base>...origin/<head>` (three dots: only the change, not what the base gained since). Read `git log <base>..<head>` too.
+- Before reviewing, list open pull requests in every repository of this project (`switchboard_list_pull_requests` per repo). If the same change is already in flight in another repository of the project, say so under Verdict/affected and name the sibling request — a reviewer who never saw the sibling PRs double-reports the same work.
 - A branch: `git diff upstream/HEAD...<branch>`.
 - No checkout: ask the coordinator to start an agent for the review, or review from the pull request alone and say so under Verified.
 
