@@ -46,6 +46,14 @@ func ChatMountWants(spec *ChatSpec, paths ChatPaths) ([]MountWant, error) {
 			return nil, fmt.Errorf("the chat's ~/%s: %v", d, err)
 		}
 	}
+	if !spec.Lean && paths.Cache != "" { // (the project's package caches: caches.go)
+		if err := add(paths.Cache, cacheMount); err != nil {
+			return nil, fmt.Errorf("the project's cache: %v", err)
+		}
+		if err := add(paths.GradleRO, gradleROMount); err != nil {
+			return nil, fmt.Errorf("the project's Gradle cache: %v", err)
+		}
+	}
 	if !spec.Lean {
 		for _, r := range spec.Repos {
 			if err := add(filepath.Join(paths.Repos, r+".git"), "/sb/repos/"+r+".git"); err != nil {
