@@ -44,7 +44,17 @@ The coordinator follows a strict role:
 1. **Answer directly only what it already knows** (from the conversation, memory or agents'
    reports). If a running agent knows the area, it asks that agent.
 2. **Delegate everything else**: research, planning, exploring code, implementing, testing,
-   reviewing, docs. It never reads code or runs commands itself.
+   reviewing, docs. It never reads code or runs commands itself. More work on what one of its
+   agents did (a fix, a screenshot or video of it, more tests) goes back to that agent by
+   message when the state note's line for it ends "more work on its task goes to it by
+   message": it picks up in its own workspace and branch with what it learned, where a new
+   agent would start from scratch on a branch without that work. The note says so for an
+   agent that is idle, or that reported and was archived, unless it was marked done (its
+   pull request merged, its work accepted, or your word) or its workspace was freed (it
+   would come back with a fresh session that doesn't know its task), or it already has a
+   message waiting. The coordinator starts a new agent for new work, for a review (a
+   reviewer needs fresh eyes), or when the agent has no such line, and then names that
+   agent's branch in the task.
 3. **Delegate planning too.** For non-obvious work the first agent is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
@@ -141,9 +151,14 @@ parent's published branch. It:
   at (what the coordinator's `accept` takes).
 
 Agents are titled from their task, appear under the project in the sidebar, and are
-**archived** when they finish. A message to an archived agent brings it back.
+**archived** when they finish. The title is the first line of the task at first, then a
+2-to-6-word name the agent's own model writes. That request hands it the task as quoted
+material to name, not to do, and an answer that reads like work on the task (a code block,
+JSON, "I'll start by…", "Let me…", or more than ten words) is thrown away: the agent keeps
+the first-line title. A small model given the bare task used to start on it, and its first
+step became the title. A message to an archived agent brings it back.
 
-<!-- source: internal/core/prompts/subagent.md; internal/core/tools.go (spawn, report → pinReport); runner/mcp.ts:45-56; runner/git.ts -->
+<!-- source: internal/core/prompts/subagent.md; internal/core/tools.go (spawn, report → pinReport); internal/core/titles.go (autoTitle, titleReply); runner/mcp.ts:45-56; runner/git.ts -->
 
 ### Limits
 
