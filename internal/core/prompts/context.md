@@ -1,3 +1,5 @@
+## Skills available (load with switchboard_skill)
+
 {{SKILLS}}
 
 {{MCP}}

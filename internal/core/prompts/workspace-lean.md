@@ -12,5 +12,4 @@
   the task. In repositories without a connection, once integrated work is verified and the user
   wants it kept, accept it with `switchboard_accept(chat)`: the base moves to it, and later
   agents there build on it.
-- Pushing and pull requests go through an agent too (`push_branch` and `open_pull_request` don't
-  work here). `/work` is a scratch directory (files you `attach` must be under it).
+- Pushing and pull requests go through an agent too. `/work` is a scratch directory (files you `attach` must be under it).

@@ -466,9 +466,10 @@ func (e *Engine) interjection(mails []store.Mail) string {
 		return ""
 	}
 	marked := make([]store.Mail, len(mails))
-	user := false
+	user, relayed := false, false
 	for i, m := range mails {
 		marked[i] = m
+		relayed = relayed || m.Kind == store.RelayMail
 		if m.Kind == "user" {
 			marked[i].Body = "[The user wrote this to you in this chat, just now]\n" + m.Body
 			user = true
@@ -480,9 +481,11 @@ func (e *Engine) interjection(mails []store.Mail) string {
 			"answer it, or say what you'll do about it (and do it: change course if they ask you to). Don't go on as if it hadn't come. " +
 			"An agent's message that asks you something gets its answer with switchboard_send_message."
 	}
+	if relayed {
+		reply += " Words relayed from an agent's chat need no answer: that agent has them."
+	}
 	return "\n\n<messages-while-you-work>\n" + e.formatMail(marked, nil) + "\n</messages-while-you-work>\n" +
-		"These arrived while you were working. Take them into account from now on; " + reply +
-		" Words relayed from an agent's chat need no answer: that agent has them."
+		"These arrived while you were working. Take them into account from now on; " + reply
 }
 
 // formatMail is what the agent reads of its messages; shown says which attached files it
@@ -567,7 +570,7 @@ func capTodos(items []todoItem) []todoItem {
 
 // taskReminder follows a helper's task: the user follows a helper's progress through its todos.
 const taskReminder = "[Switchboard] This is your task. Before anything else, write your todo list with your todo tool " +
-	"(todowrite): the user follows your progress only there, and an agent without one looks stuck." +
+	"(todowrite): the user follows your progress only there, and an agent without one looks stuck. " +
 	"Work through it, keeping exactly one item in_progress and marking each completed the moment it's done. " +
 	"Finish with switchboard_report, which is refused while items are still pending or in_progress: " +
 	"mark finished items completed and dropped ones cancelled first."

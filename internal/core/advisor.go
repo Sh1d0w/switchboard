@@ -70,13 +70,10 @@ func (e *Engine) advisorFor(t *store.Thread) (*store.Model, *store.Provider, boo
 	return m, pv, true
 }
 
-var adviseTool = ToolDef{"advise", "Consult the advisor, a stronger model, for a second opinion. Use it in exactly these situations: " +
-	"(1) situation \"plan\": right after you have written your plan (your todo list) for a task, before you start carrying it out; " +
-	"(2) situation \"stuck\": the same error or a failed approach twice, or you don't know how to go on; " +
-	"(3) situation \"asked\": the user (or your parent, passing the user on) asks you to consult or ask the advisor. " +
-	"Not for routine steps. The advisor sees your task, the user's messages, your todo list, your recent steps with their errors, " +
-	"your workspace's uncommitted changes and the earlier advice; it can't run tools or read files, so put the code or output it " +
-	"needs into context. Its answer is advice to weigh, not orders.",
+// (when to consult is the prompt's "The advisor" section: advisorSection)
+var adviseTool = ToolDef{"advise", "Consult the advisor, a stronger model, for a second opinion, at the moments \"The advisor\" " +
+	"in your instructions names (situation plan, stuck or asked). It sees your task, the user's messages, your todos, recent steps " +
+	"and uncommitted changes, but can't read files: quote what it needs in context. Its answer is advice to weigh, not orders.",
 	obj(map[string]any{
 		"situation": map[string]any{"type": "string", "enum": []string{"plan", "stuck", "asked"}, "description": "Why you consult: plan, stuck or asked"},
 		"question":  str("What you want the advisor's view on, specifically"),
@@ -344,7 +341,7 @@ func (e *Engine) advisorBrief(t *store.Thread, situation, question, plan, extra,
 	section("Its latest reasoning (its own account, possibly wrong: check it against the steps)", clipKeep(e.latestReasoning(t), briefReasoning))
 	section("Its workspace: uncommitted changes", clipKeep(workspace, briefWorkspace))
 	section("Your earlier advice in this chat (the steps above came after it)", clipKeep(lastAdvice, briefAdvice))
-	section("What it works with: its tools and Switchboard's rules for it", clipKeep(e.agentKit(t), briefKit))
+	section("What it works with: its tools and Switchboard's rules for it", e.agentKit(t, briefKit))
 	agent := "Situation: " + situation + "\n\nQuestion: " + question
 	if strings.TrimSpace(plan) != "" {
 		agent += "\n\nIts plan:\n" + plan
@@ -562,23 +559,29 @@ func (e *Engine) latestReasoning(t *store.Thread) string {
 }
 
 // agentKit is what the agent works with, for the advisor: its role's rules as its prompt
-// states them, then its Switchboard tools by the first sentence of each.
-func (e *Engine) agentKit(t *store.Thread) string {
+// states them, whole, then its Switchboard tools by the first sentence of each, as many as
+// fit in max characters (the rest named only by count: never a rule cut short).
+func (e *Engine) agentKit(t *store.Thread, max int) string {
 	out := ""
 	if t.Kind == "sub" {
 		rules := strings.NewReplacer("{{ROLE_NAME}}", "agent"+roleTag(t.Role), "{{PARENT}}", t.ParentID,
 			"{{START}}", "its parent's latest work").Replace(prompt("subagent"))
 		out = "Its rules (from its prompt):\n\n" + strings.TrimSpace(rules) + "\n\n"
 	}
-	var tools []string
-	for _, d := range e.toolsFor(t) {
+	out += "Its tools: OpenCode's (shell, read, edit, write, grep, glob, todo list, web fetch), and Switchboard's:"
+	defs := e.toolsFor(t)
+	for i, d := range defs {
 		desc := strings.Join(strings.Fields(d.Description), " ")
 		if i := strings.Index(desc, ". "); i > 0 {
 			desc = desc[:i+1]
 		}
-		tools = append(tools, "- switchboard_"+d.Name+": "+clip(desc, 160))
+		line := "\n- switchboard_" + d.Name + ": " + clip(desc, 160)
+		if len(out)+len(line) > max-40 {
+			return out + fmt.Sprintf("\n- …and %d more", len(defs)-i)
+		}
+		out += line
 	}
-	return out + "Its tools: OpenCode's (shell, read, edit, write, grep, glob, todo list, web fetch), and Switchboard's:\n" + strings.Join(tools, "\n")
+	return out
 }
 
 // tailRunes is the last n characters of s (an error is at the end of its output).

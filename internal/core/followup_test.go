@@ -218,3 +218,49 @@ func TestStartSecretsGoOnceRead(t *testing.T) {
 		t.Errorf("status %d, %v, left %d", rec.Code, err, len(ents))
 	}
 }
+
+// The role prompt lists the agent's open todos as lines, not the whole list as JSON: done
+// and dropped ones are tokens paid for nothing on every request.
+func TestPreambleListsOpenTodosOnly(t *testing.T) {
+	a := newAdvisorSetup(t)
+	h, _ := a.e.st.Thread(a.helper.ID)
+	_ = a.e.st.SetTodos(h.ID, []byte(`[{"content":"Read the code","status":"completed"},{"content":"Old idea","status":"cancelled"},{"content":"Fix the upload","status":"in_progress"},{"content":"Add tests","status":"pending"}]`))
+	pre := a.e.renderPreamble(a.p, h, &store.Model{})
+	if !strings.Contains(pre, "## Your open todos\n\n[>] Fix the upload\n[ ] Add tests") ||
+		strings.Contains(pre, "Read the code") || strings.Contains(pre, "Old idea") || strings.Contains(pre, `"status"`) {
+		t.Errorf("todos in the preamble:\n%s", pre[strings.Index(pre, "## Your open todos"):])
+	}
+}
+
+// Tools a chat can't use aren't offered (their definitions are paid for on every request): a
+// coordinator without a checkout has nothing to push or have reviewed; an agent that can't
+// start agents has no team to ask about.
+func TestToolsOnlyWhereTheyWork(t *testing.T) {
+	a := newAdvisorSetup(t)
+	e := a.e
+	has := func(th *store.Thread, name string) bool {
+		for _, d := range e.toolsFor(th) {
+			if d.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	lead, _ := e.st.Thread(a.lead.ID)
+	h, _ := e.st.Thread(a.helper.ID)
+	if !e.leanNow(lead) {
+		t.Fatal("the setup's coordinator isn't lean")
+	}
+	for _, n := range []string{"push_branch", "open_pull_request", "review_reply"} {
+		if has(lead, n) || !has(h, n) {
+			t.Errorf("%s: coordinator %v, agent %v", n, has(lead, n), has(h, n))
+		}
+	}
+	if !has(lead, "team_status") || !has(lead, "spawn_agent") {
+		t.Error("the coordinator can't start agents or ask about them")
+	}
+	e.cfg.MaxDepth = e.depth(h)
+	if has(h, "team_status") || has(h, "spawn_agent") {
+		t.Error("an agent that can't start agents is offered team_status")
+	}
+}
