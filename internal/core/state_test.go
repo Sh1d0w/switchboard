@@ -182,7 +182,7 @@ func TestStateBlockSiblingPRs(t *testing.T) {
 	out := e.stateBlock(lead)
 	t.Logf("state note (%d bytes):\n%s", len(out), out)
 	for _, want := range []string{
-		"Open requests in this project that no listed agent owns, by repo:",
+		"Other open requests in this project (not on an agent's line above), by repo:",
 		"- app-server: #22 Fix the sidebar ordering",
 		"- app-client: #19 Add account icons to the sidebar",
 		"(+2 more)", // 7 open requests, 5 shown
@@ -198,6 +198,34 @@ func TestStateBlockSiblingPRs(t *testing.T) {
 	// a sibling request appears exactly once, in the sibling section
 	if strings.Count(out, "#19") != 1 {
 		t.Errorf("a sibling request listed twice:\n%s", out)
+	}
+}
+
+// One agent's request per repository (one agent for a feature across repositories): its line
+// shows its newest; the other is in the section, not lost. An agent past the note's cap of
+// agents has its request there too.
+func TestStateBlockSiblingAgentsSecondRequest(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	k := stateAgentFor(t, e, lead, "feature", "running", "Rate limiting, server and client")
+	otherPR(t, e, k, "app-server", 51, "Rate limiting: server", 1000)
+	otherPR(t, e, k, "app-client", 52, "Rate limiting: client", 2000)
+	for i := 0; i < stateAgents; i++ {
+		stateAgentFor(t, e, lead, fmt.Sprintf("w%d", i), "running", "Other work")
+	}
+	late := stateAgentFor(t, e, lead, "late", "idle", "Late work")
+	otherPR(t, e, late, "app-server", 60, "Late work", 500)
+	out := e.stateBlock(lead)
+	if !strings.Contains(out, "more not listed") {
+		t.Fatalf("expected agents past the cap:\n%s", out)
+	}
+	for _, n := range []string{"#51", "#52"} {
+		if strings.Count(out, n) != 1 {
+			t.Errorf("%s should show once (its agent's line or the section):\n%s", n, out)
+		}
+	}
+	if strings.Contains(out, "- "+late.ID) || !strings.Contains(out, "#60 Late work") {
+		t.Errorf("an agent past the cap: its request should be in the section:\n%s", out)
 	}
 }
 
