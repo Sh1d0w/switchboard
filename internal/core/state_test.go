@@ -573,3 +573,21 @@ func TestAdvisorRunLineOnlyOnReports(t *testing.T) {
 		t.Errorf("the advisor reads:\n%s", steps)
 	}
 }
+
+// An agent the user marked done, while that's still finishing (its disk says done:/discard:,
+// done_by not set yet), takes no more work: a message would bring it back and undo the mark.
+func TestTakesFollowUpsNotWhileMarkDoneFinishes(t *testing.T) {
+	for _, k := range []store.Thread{
+		{Status: "done", Archived: true, Disk: "done:user"},
+		{Status: "idle", Disk: "discard:user"},
+		{Status: "idle", DoneBy: "user"},
+		{Status: "idle", Disk: diskFreed},
+	} {
+		if takesFollowUps(k, false) {
+			t.Errorf("takes follow-ups: %+v", k)
+		}
+	}
+	if !takesFollowUps(store.Thread{Status: "done", Archived: true}, false) || !takesFollowUps(store.Thread{Status: "idle"}, false) {
+		t.Error("a reported agent, or an idle one, should take follow-ups")
+	}
+}

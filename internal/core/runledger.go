@@ -187,8 +187,8 @@ func changeOf(w workState, s toolStep) workChange {
 		c.treeMoved = true
 		switch {
 		case c.sh != nil && c.sh.formatOnly:
-		case c.sh != nil && c.sh.moves && !c.sh.writes && !c.sh.headOther && checkoutMoved(w, s, c.sh):
-			c.gitMove = true
+		case c.sh != nil && c.sh.moves && !c.sh.writes && !c.sh.headOther && !w.ownScript(c.sh.scripts) && checkoutMoved(w, s, c.sh):
+			c.gitMove = true // (not with a script of the agent's on the line: what that changes is its change)
 		case c.sh != nil && c.sh.runs && !c.sh.writes && s.TreeMore == 0 && len(s.TreeChanged) > 0 && !w.owns(s.TreeChanged) && !w.ownScript(c.sh.scripts):
 			c.runOutput = true // (a check's output: a coverage report, a binary, a lock file)
 		default:
@@ -308,6 +308,21 @@ type runLedger struct {
 	Runs       []ledgerRun
 	MovedAfter bool // the checkout moved to other commits after the last run
 	work       workState
+}
+
+// lastFromParent is the event id of the newest message the helper's parent sent it: its task,
+// or more work on it (0: none seen).
+func (e *Engine) lastFromParent(t *store.Thread) int64 {
+	var last int64
+	if evs, err := e.st.RecentEvents(t.ID, []string{"agent_message"}, 200); err == nil {
+		for _, ev := range evs {
+			var p struct{ From, To string }
+			if json.Unmarshal(ev.Payload, &p) == nil && p.To == t.ID && p.From == t.ParentID {
+				last = ev.ID
+			}
+		}
+	}
+	return last
 }
 
 // taskStart is the event id of the helper's current task's arrival (0: none seen).
@@ -662,7 +677,15 @@ var (
 	// not code: build and test output, logs, archives (pictures are docFile); by extension or
 	// file name, or a directory of tools' output wherever it is
 	notCode = regexp.MustCompile(`(?i)\.(ico|bmp|mp4|webm|log|out|o|a|so|class|jar|apk|aab|zip|tar|gz|tgz|pyc|prof|cov|lcov|info|tsbuildinfo)$` +
-		`|(^|/)junit[^/]*\.xml$|(^|/)(coverage|test-results|\.nyc_output|htmlcov|\.pytest_cache|__pycache__|node_modules)(/|$)`)
+		`|(^|/)junit[^/]*\.xml$|(^|/)(\.nyc_output|\.pytest_cache|__pycache__|node_modules)(/|$)`)
+	// ... and a test report's directory: at a repository's top always; deeper, not the source
+	// files in one, as a package can be named so (Go's cmd/internal/coverage). Report tools
+	// write JavaScript and stylesheets for their pages (Istanbul's sorter.js, coverage.py's
+	// htmlcov), never these.
+	reportDir    = regexp.MustCompile(`(?i)(^|/)(coverage|test-results|htmlcov)(/|$)`)
+	topReportDir = regexp.MustCompile(`(?i)^(/work/)?[^/]+/(coverage|test-results|htmlcov)(/|$)`)
+	reportSource = regexp.MustCompile(`(?i)\.(go|py|pyi|ts|tsx|rs|java|kt|kts|swift|c|cc|cpp|cxx|h|hh|hpp|cs|fs|rb|php|scala|` +
+		`dart|lua|ex|exs|zig|vue|svelte|qml|sh|bash|sql|m|mm|proto)$`)
 	// ... and a build's output directory at a repository's top (build/, dist/, target/): deeper,
 	// a directory of that name is often code (internal/build)
 	outDir = regexp.MustCompile(`^(/work/)?[^/]+/(build|dist|target)(/|$)`)
@@ -671,7 +694,7 @@ var (
 // notCodePath: a file (a changed path "repo/path", or a path a command writes) that is build
 // or test output, not code.
 func notCodePath(p string) bool {
-	return notCode.MatchString(p) || outDir.MatchString(p)
+	return notCode.MatchString(p) || outDir.MatchString(p) || topReportDir.MatchString(p) || (reportDir.MatchString(p) && !reportSource.MatchString(p))
 }
 
 // argsOf: a command's arguments that aren't options or redirections (2>&1, >/dev/null, > f);
@@ -1261,7 +1284,7 @@ func verifyNote(a map[string]any) string {
 // "without committing", "no commits", "read-only").
 var noCommit = regexp.MustCompile(`(?i)(\bnot|n't|\bnever|\bno|\bwithout)\s+(to\s+|make\s+|making\s+|create\s+)?(any\s+)?(commit|committing|commits)\b|\bread[- ]only\b|\bno[- ]commit`)
 
-// uncommittedGate refuses, once per chat, a report left uncommitted when neither its task nor
+// uncommittedGate refuses, once per message of its parent's, a report left uncommitted when neither its task nor
 // the messages it was sent say not to commit: a model that forgot to commit shouldn't take the
 // way out meant for tasks that forbid it. Said again, it goes through (the words may be ones
 // this misses).
@@ -1272,7 +1295,8 @@ func (e *Engine) uncommittedGate(t *store.Thread, a map[string]any) error {
 	if noCommit.MatchString(e.helperTask(t)) || noCommit.MatchString(e.userMessages(t, 20000)) {
 		return nil
 	}
-	if _, asked := e.uncommittedAsked.LoadOrStore(t.ID, true); asked {
+	asked := e.lastFromParent(t) // (its task, or more work sent on it since: each asked about once)
+	if prev, ok := e.uncommittedAsked.Swap(t.ID, asked); ok && prev.(int64) == asked {
 		return nil
 	}
 	return fmt.Errorf("Your task doesn't say not to commit, and your changes aren't committed. Commit them (your branch is what gets merged), " +

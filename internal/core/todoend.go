@@ -14,14 +14,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
+	"time"
 
 	"switchboard/internal/store"
 )
 
-// todoEndAsked: chats asked to update their list at a turn's end, with the user's latest
-// message then (thread id → its event id).
-var todoEndAsked sync.Map
+// todoEndSettle: how long a user message newer than the turn gets for its mail to be queued
+// (SendMessage emits the event, then puts the mail).
+var todoEndSettle = time.Second
 
 func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	// (not an automation's chat: its run is over and nobody watches it; not one the user
@@ -54,13 +54,13 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	if evs, _ := e.st.RecentEvents(t.ID, []string{"user_message"}, 1); len(evs) > 0 {
 		userMsg = evs[len(evs)-1].ID
 	}
-	if userMsg > turn && turn > 0 {
+	if userMsg > turn && turn > 0 && e.userMailComing(t.ID, turn) {
 		return // (the user wrote as the turn ended: their message starts the next one)
 	}
-	if last, ok := todoEndAsked.Load(t.ID); ok && last.(int64) == userMsg {
+	if last, ok := e.todoEndAsked.Load(t.ID); ok && last.(int64) == userMsg {
 		return
 	}
-	todoEndAsked.Store(t.ID, userMsg)
+	e.todoEndAsked.Store(t.ID, userMsg)
 	body := fmt.Sprintf("[Switchboard] Your turn ended with your todo list still showing open items: %s. "+
 		"The user sees that list as your progress. Update it now with your todo tool: mark what you finished completed and "+
 		"what you dropped cancelled, and leave open only what's really still to do. Don't redo any work or repeat your answer: "+
@@ -68,6 +68,25 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: body}); err == nil { // ("system": a context clear drops it)
 		e.wake(t.ID)
 	}
+}
+
+// userMailComing: a user message newer than this turn's start (turn) starts a turn of its
+// own: its mail is waiting, or a new turn has begun. A message the agent was handed during
+// the turn (/interject) leaves neither, and doesn't hold the check back. The event comes a
+// moment before its mail, so this looks again after todoEndSettle.
+func (e *Engine) userMailComing(threadID string, turn int64) bool {
+	for i := 0; i < 2; i++ {
+		if i > 0 {
+			time.Sleep(todoEndSettle)
+		}
+		if n, _ := e.st.PendingMail(threadID); n > 0 {
+			return true
+		}
+		if evs, _ := e.st.RecentEvents(threadID, []string{"run_started"}, 1); len(evs) > 0 && evs[len(evs)-1].ID > turn {
+			return true
+		}
+	}
+	return false
 }
 
 // openTodoLines: the open items, "«item» (in progress)", at most five.

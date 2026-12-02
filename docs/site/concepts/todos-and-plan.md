@@ -32,7 +32,7 @@ list first, then carries on.
 - **A plain chat's list is checked when its turn ends.** A chat that answers and stops with
   items still open (and isn't waiting for your answer: no open question, and its last words
   don't end with a question mark) gets one Switchboard note to update its list and do nothing
-  else, once per message of yours. Agents are held to it by their report instead.
+  else, once per message of yours (not when a message you just sent starts its next turn anyway). Agents are held to it by their report instead.
 - **Findings come as they happen.** Agents are told to say what matters in their chat as
   soon as they find it, in a line or two, rather than saving everything for the report; routine
   steps aren't narrated.

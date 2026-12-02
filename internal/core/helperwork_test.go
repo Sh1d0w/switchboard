@@ -612,6 +612,16 @@ func TestReportLeftUncommitted(t *testing.T) {
 	if _, err := call(t, e, h2, "report", args); err != nil {
 		t.Fatalf("said again: %v", err)
 	}
+	// more work sent to the same agent (a follow-up): asked about again, once
+	if err := e.deliver(lead, h2, "agent", "Also fix the cache miss on the second page."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, e, h2, "report", args); err == nil || !strings.Contains(err.Error(), "doesn't say not to commit") {
+		t.Fatalf("a follow-up's report left uncommitted: %v", err)
+	}
+	if _, err := call(t, e, h2, "report", args); err != nil {
+		t.Fatalf("the follow-up's said again: %v", err)
+	}
 	for _, s := range []string{"Do NOT commit", "don't commit or push", "Review only, without committing", "no commits please", "read-only review", "Do not make any commits"} {
 		if !noCommit.MatchString(s) {
 			t.Errorf("%q not taken for no-commit", s)

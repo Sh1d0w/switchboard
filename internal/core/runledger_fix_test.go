@@ -157,7 +157,7 @@ func TestRunLedgerCheckoutMoves(t *testing.T) {
 	}
 	l.sh("git checkout pr-12 && go test ./...", 0, "t6", "h3", "", "app/d.go")
 	if l.led.ChangeStep != 7 || len(l.led.Runs) != 2 || l.led.MovedAfter || strings.Contains(l.line(), "moved") {
-		t.Errorf("a checkout then a test on one line: change at %d, runs %+v, %q", l.led.ChangeStep, l.led.Runs, l.line())
+		t.Fatalf("a checkout then a test on one line: change at %d, runs %+v, %q", l.led.ChangeStep, l.led.Runs, l.line())
 	}
 
 	// a reviewer: checks a branch out (in any of these ways) and only reads: no line
@@ -312,5 +312,42 @@ func TestRunLineCommentsAndBrief(t *testing.T) {
 	}
 	if b := l2.led.runBrief(none); b != "ran 6 checks after the last change: 6 exit 0" {
 		t.Errorf("brief: %q", b)
+	}
+}
+
+// What isn't a checkout or a check's output: a branch checkout with a patch script of the
+// agent's on the same line, and code in a package named like a test report's directory.
+func TestRunLedgerNotOutput(t *testing.T) {
+	l := newLedgerSteps(t)
+	l.edit("a.go", "t1", "h0")
+	l.sh("go test ./...", 0, "t1", "h0", "")
+	if l.led.ChangeStep != 1 || l.led.unverified() != "" {
+		t.Fatalf("an edit then a passing test: change at %d, %q", l.led.ChangeStep, l.led.unverified())
+	}
+	l.sh("git checkout fix && python3 /tmp/patch.py", 0, "t3", "h1", "", "app/src/a.go", "app/src/b.go")
+	if l.led.ChangeStep != 3 || l.led.unverified() != "nothing" {
+		t.Fatalf("a checkout with a patch script: change at %d, %q", l.led.ChangeStep, l.led.unverified())
+	}
+	l.sh("go test ./...", 0, "t3", "h1", "")
+	l.sh("git checkout main && go test ./...", 0, "t5", "h2", "", "app/src/a.go") // (a move, then a run: still not a change)
+	if l.led.ChangeStep != 3 {
+		t.Fatalf("a checkout then a test: change at %d", l.led.ChangeStep)
+	}
+	l.sh("go test ./...", 0, "t5", "h2", "")
+	l.sh("sed -i 's/a/b/' internal/coverage/merge.go", 0, "v2", "h2", "", "app/internal/coverage/merge.go")
+	if l.led.ChangeStep != l.led.Steps {
+		t.Errorf("code in a package named coverage: change at %d of %d", l.led.ChangeStep, l.led.Steps)
+	}
+	for _, p := range []string{"app/coverage/index.html", "app/coverage/lcov.info", "app/test-results/report.html", "app/coverage/lcov-report/src/x.ts.html",
+		"app/coverage/lcov-report/sorter.js", "app/coverage/lcov-report/prettify.js", "app/htmlcov/coverage_html_cb_6fb7b396.js",
+		"app/packages/web/coverage/lcov-report/block-navigation.js", "app/coverage/src/x.go"} {
+		if !notCodePath(p) {
+			t.Errorf("%s taken for code", p)
+		}
+	}
+	for _, p := range []string{"app/internal/coverage/merge.go", "app/cmd/test-results/main.py", "app/pkg/htmlcov/render.ts"} {
+		if notCodePath(p) {
+			t.Errorf("%s taken for output", p)
+		}
 	}
 }

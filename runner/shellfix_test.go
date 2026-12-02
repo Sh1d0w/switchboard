@@ -65,6 +65,9 @@ func TestFixShell(t *testing.T) {
 		{`pgrep -af switchboardd | head`, `pgrep -af '[s]witchboardd' | head`},
 		{`pkill -f -u sb qmlscene`, `pkill -f -u sb '[q]mlscene'`},
 		{`pkill -f gradle`, `pkill -f '[g]radle'`},
+		// a list whose last command sends only its standard output to the log: its errors join it
+		{`cd . && npm run build > build.log &`, `( cd . && npm run build > build.log 2>&1 ) > /dev/null 2>&1 < /dev/null &`},
+		{`cd . && make > m.log 2> err.log &`, `( cd . && make > m.log 2> err.log ) > /dev/null 2>&1 < /dev/null &`},
 		// left alone: the pattern elsewhere in the command (brackets wouldn't help), options not
 		// read here, a redirect after it, sudo, a pattern that brackets would widen
 		{`pkill -9 -f switchboardd; sleep 1; ./bin/switchboardd > /tmp/s.log 2>&1 &`, ""},
@@ -75,6 +78,12 @@ func TestFixShell(t *testing.T) {
 		{`sudo pkill -f qmlscene`, ""},
 		{`git commit -m "$(printf "a; pkill -f node")"`, ""},
 		{`pkill -f 'x*server'`, ""},
+		// unquoted, the shell expands it ($VAR, ${…}, $(…), globs, escapes): quoted, it wouldn't
+		{`PORT=3000; pkill -f server-$PORT`, ""},
+		{`pkill -f vite.*${APP}`, ""},
+		{`pkill -f node-$(cat f)`, ""},
+		{`pgrep -f gradle*`, ""},
+		{`pkill -f a\.b`, ""},
 		{`pkill -f "[G]radleDaemon"`, ""},
 		{`pkill -f '^java'`, ""},
 		{`pkill gradle`, ""},

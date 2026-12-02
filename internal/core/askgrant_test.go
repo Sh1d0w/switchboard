@@ -522,7 +522,7 @@ func TestPRQuestionCarriesTheAgentsRecord(t *testing.T) {
 	}
 	// after a report that couldn't verify everything
 	f.e.Emit(f.agent.ProjectID, f.agent.ID, "agent_message", map[string]any{"from": f.agent.ID, "to": f.lead.ID, "kind": "report",
-		"text": "Fixed the cache.\n\nNot verified (the agent's reason): no device to run the app on\n\nmore",
+		"text":     "Fixed the cache.\n\nNot verified (the agent's reason): no device to run the app on\n\nmore",
 		"run_line": "After the last file change (step 9 of 12): ran `go test ./...` (exit 0)."}, false)
 	pr.Checks, pr.Conflict, pr.Draft = "passing", false, false
 	_ = f.e.st.UpdatePullRequest(pr)
@@ -533,8 +533,22 @@ func TestPRQuestionCarriesTheAgentsRecord(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "more") {
-		t.Fatalf("the reason ran on past its paragraph:\n%s", body)
+	if strings.Contains(body, "more") || strings.Contains(body, "since that report") {
+		t.Fatalf("the reason ran on past its paragraph, or a change since was made up:\n%s", body)
+	}
+	// a turn since that changed nothing (a question about its work): the report still covers it
+	f.e.Emit(f.agent.ProjectID, f.agent.ID, "run_started", map[string]any{}, false)
+	f.e.Emit(f.agent.ProjectID, f.agent.ID, "tool_call", map[string]any{"id": "c1", "title": "cache.go", "kind": "read", "status": "completed"}, false)
+	if body = ask(f.lead); strings.Contains(body, "since that report") {
+		t.Fatalf("a read since the report:\n%s", body)
+	}
+	// a file changed since (follow-up work): the report doesn't cover it, whoever asks
+	f.e.Emit(f.agent.ProjectID, f.agent.ID, "tool_call", map[string]any{"id": "c2", "title": "cache.go", "kind": "edit", "status": "completed",
+		"input": `{"filePath":"/work/app/cache.go","oldString":"a","newString":"b"}`}, false)
+	for _, who := range []*store.Thread{f.lead, f.agent} {
+		if body = ask(who); !strings.Contains(body, "It has changed files since that report") {
+			t.Fatalf("an older report read as current (asked by %s):\n%s", who.Kind, body)
+		}
 	}
 	// a request Switchboard doesn't know (the user's own): nothing added
 	if out, isErr := f.tool(t, f.lead, "ask_user", map[string]any{"question": "Merge PR #7?", "kind": "confirm",

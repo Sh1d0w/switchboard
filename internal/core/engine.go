@@ -45,8 +45,11 @@ type Engine struct {
 	// uploadRefused: GitHub repositories ("owner/repo") whose image upload was refused for
 	// good, with when (prtools.go)
 	uploadRefused sync.Map
-	// uncommittedAsked: helpers refused once for a report left uncommitted that nothing they
-	// were told explains (thread id → true; runledger.go)
+	// todoEndAsked: chats asked to update their list at a turn's end, with the user's latest
+	// message then (thread id → its event id; todoend.go)
+	todoEndAsked sync.Map
+	// uncommittedAsked: helpers refused for a report left uncommitted that nothing they were
+	// told explains (thread id → their parent's message then, event id: once each; runledger.go)
 	uncommittedAsked sync.Map
 	cfg              Config
 	st               *store.Store

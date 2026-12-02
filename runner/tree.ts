@@ -59,7 +59,8 @@ function git(args: string[], cwd: string, timeout: number, env?: Env): Promise<s
   return new Promise((resolve, reject) => {
     const c = execFile(
       "git",
-      ["-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false", "-c", "gc.auto=0", ...args],
+      // (core.splitIndex=false: a split index would write its shared part into the agent's .git)
+      ["-c", "core.fsmonitor=false", "-c", "core.splitIndex=false", "-c", "advice.addEmbeddedRepo=false", "-c", "gc.auto=0", ...args],
       { cwd, env: env ? { ...process.env, ...env } : process.env, timeout: Math.max(1, timeout), maxBuffer: 16 << 20 },
       (err, stdout, stderr) => {
         // (a git stopped by the timeout can end without an error, and without its output)
@@ -123,6 +124,7 @@ export class WorkTree {
   private tmp: string;
   private cap: number;
   private pruneOver: number; // bytes
+  pruneKeep = MAX_PRUNE_KEEP; // (tests set it lower)
 
   constructor(repos: () => Repo[], tmp = path.join(os.tmpdir(), `sb-tree-${process.pid}`), cap = CAP_MS, pruneMinMB = PRUNE_MIN_MB) {
     this.repos = repos;
@@ -177,6 +179,7 @@ export class WorkTree {
         const r = todo.shift()!;
         if (!fs.existsSync(path.join(r.dir, ".git"))) continue;
         let st = this.state.get(r.name);
+        const known = !!st; // (fingerprinted before: a tree of "" now means it started afresh)
         if (!st) {
           // (a worktree's or submodule's .git is a file: git says where its objects and index are)
           const [objects, index] = (await git(["rev-parse", "--git-path", "objects", "--git-path", "index"], r.dir, left())).split("\n");
@@ -207,6 +210,8 @@ export class WorkTree {
           });
           for (const n of names.split("\n")) if (n) changed.push(`${r.name}/${n}`);
           if (!names) more++; // (couldn't tell which: counts as a change of code)
+        } else if (known && !before) {
+          more++; // (it started afresh, a prune's or a failure's: what changed in it is unknown)
         }
         if (before !== tree) {
           st.grew = true;
@@ -225,7 +230,7 @@ export class WorkTree {
         }
       }
     } catch (e: any) {
-      for (const st of this.state.values()) st.tree = ""; // (what's known may be stale now: the next one says nothing of what changed)
+      for (const st of this.state.values()) st.tree = ""; // (what's known may be stale now: the next one can't say what changed, tree_more)
       if (!e?.killed) {
         // (a private index or object directory gone bad would fail every call: the next starts afresh)
         try {
@@ -282,7 +287,7 @@ export class WorkTree {
         const ls = await git(["ls-tree", "-r", "-t", st.tree], dir, 30_000, this.env(name, st));
         // (a tree of very many files: moving its objects one by one takes longer than reading
         // them again would; it starts afresh instead)
-        if (ls.split("\n").length > MAX_PRUNE_KEEP) throw new Error("too many to keep");
+        if (ls.split("\n").length > this.pruneKeep) throw new Error("too many to keep");
         fs.rmSync(fresh, { recursive: true, force: true });
         fs.mkdirSync(fresh, { mode: 0o700 });
         for (const id of [st.tree, ...ls.split("\n").map((l) => l.split(/\s+/)[2])]) {

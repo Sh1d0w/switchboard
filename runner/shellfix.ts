@@ -105,6 +105,12 @@ function stdoutToFile(simple: string): boolean {
   return !m[1].startsWith("(") && (!m[1].startsWith("/dev/") || m[1] === "/dev/null");
 }
 
+// stderrRedirected: a simple command that sends its error output somewhere of its own (2>&1,
+// 2> f, &> f, >& f).
+function stderrRedirected(simple: string): boolean {
+  return /(^|[\s;])(2>>?|&>>?|>&\s*[^\s\d-])/.test(unquoted(simple));
+}
+
 const keywords = /(^|[\s;&|(])(do|done|then|else|elif|fi|case|esac|in|while|until|for|if|select|function)(?=$|[\s;&|)])/;
 
 function detachLists(pieces: Piece[], notes: string[]): void {
@@ -122,12 +128,15 @@ function detachLists(pieces: Piece[], notes: string[]): void {
     const text = job.map((p) => p.text).join("");
     if (/^\s*[({]/.test(text)) continue; // (already grouped)
     if (!stdoutToFile(job[job.length - 1].text)) continue; // (its output is meant for the result)
+    // (its error output went to the call's output; the group's goes nowhere: it joins the log)
+    const last = job[job.length - 1].text;
+    const toLog = stderrRedirected(last) ? "" : " 2>&1";
     const lead = text.match(/^\s*/)![0];
-    pieces.splice(s, k - s, { text: `${lead}( ${text.trim()} ) > /dev/null 2>&1 < /dev/null ` });
+    pieces.splice(s, k - s, { text: `${lead}( ${text.trim()}${toLog} ) > /dev/null 2>&1 < /dev/null ` });
     k = s + 1;
     notes.push(
       `(Note: \`${text.trim()} &\` was run as \`( … ) > /dev/null 2>&1 < /dev/null &\`, because a backgrounded \`a && b > log &\` keeps the shell tool ` +
-        `waiting until the job ends, and its timeout kills the job. The job runs on; read its log. Errors from before its own redirect, like a failed cd, aren't shown.)`,
+        `waiting until the job ends, and its timeout kills the job. The job runs on; read its log${toLog ? " (its error output was added to it with 2>&1)" : ""}. Errors from before its own redirect, like a failed cd, aren't shown.)`,
     );
   }
 }
@@ -160,6 +169,7 @@ function fixPkill(pieces: Piece[], notes: string[]): void {
     const q = w[0] === "'" || w[0] === '"' ? w[0] : "";
     const body = q ? w.slice(1, -1) : w;
     if (q && (body.includes(q) || (q === '"' && /[$`\\]/.test(body)))) continue;
+    if (!q && /[$`\\*?[\]{}~!]/.test(body)) continue; // (unquoted, the shell expands it: quoted, it wouldn't)
     if (!/^[A-Za-z0-9_/:=-]/.test(body) || body.startsWith("-") || body.includes("'")) continue;
     if (/^.[*?+{|]/.test(body)) continue; // ("[a]*b" would match much more than "a*b" leaves out)
     // the pattern elsewhere in the command: the shell's command line still matches, brackets or not
