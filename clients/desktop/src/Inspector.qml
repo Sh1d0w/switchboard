@@ -12,11 +12,21 @@ Rectangle {
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
     signal expandArtifact() // the open artifact, in the large view
     property bool artifactExpanded: false
+    // its edge toward the chat drags to resize it; a double click gives back the default
+    signal resizeTo(real w)
+    signal resizeDone()
+    signal resetWidth()
+    readonly property alias resizing: grip.pressed
     color: Ui.sidebar
     clip: true
     readonly property bool artifactOpen: backend.artifact.id !== undefined
 
-    Rectangle { width: 1; height: parent.height; color: Ui.line }
+    Rectangle {
+        width: grip.pressed || grip.containsMouse ? 2 : 1
+        height: parent.height
+        color: grip.pressed || grip.containsMouse ? Ui.accent : Ui.line
+        Behavior on color { ColorAnimation { duration: Ui.fast } }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -172,5 +182,29 @@ Rectangle {
             SkillsEditor { visible: ins.visible && ins.tab === "skills"; onUseSkill: (name) => ins.useSkill(name) }
             PullsPanel { visible: ins.visible && ins.tab === "pulls" }
         }
+    }
+
+    MouseArea { // over the content's edge: a few pixels of the panel, above what's there
+        id: grip
+        objectName: "inspectorGrip"
+        anchors.left: parent.left // (mirrored: the right, still the chat's side)
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 6
+        z: 10
+        hoverEnabled: true
+        cursorShape: Qt.SplitHCursor
+        preventStealing: true
+        // from where it was pressed: the width follows the pointer, whatever the window does
+        property real startX: 0
+        property real startWidth: 0
+        readonly property int dir: Qt.application.layoutDirection === Qt.RightToLeft ? -1 : 1
+        onPressed: (m) => { startX = mapToItem(null, m.x, 0).x; startWidth = ins.width }
+        onPositionChanged: (m) => { if (pressed) ins.resizeTo(startWidth + (startX - mapToItem(null, m.x, 0).x) * dir) }
+        onReleased: ins.resizeDone()
+        onDoubleClicked: ins.resetWidth()
+        ToolTip.visible: containsMouse && !pressed
+        ToolTip.text: qsTr("Drag to resize; double-click for the default width")
+        ToolTip.delay: 900
     }
 }

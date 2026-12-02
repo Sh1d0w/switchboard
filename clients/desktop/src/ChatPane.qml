@@ -14,7 +14,9 @@ Rectangle {
     signal editProject()
     signal toggleInspector()
     signal openPulls()
+    signal showSidebar()
     property bool inspectorOpen: false
+    property bool sidebarOpen: true // (hidden: a button at the top corner brings it back)
     property bool pullsOpen: false // the side panel shows the Pull requests tab
     property alias composer: input
     readonly property bool skillListOpen: skillPicker.shown || mentionPicker.shown // Esc closes it, nothing else
@@ -100,7 +102,7 @@ Rectangle {
             implicitHeight: 60
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 24
+                anchors.leftMargin: pane.sidebarOpen ? 24 : 52 // (room for the sidebar's button)
                 anchors.rightMargin: 16
                 spacing: 12
                 ColumnLayout {
@@ -875,6 +877,28 @@ Rectangle {
             visible: backend.mainError !== ""
             text: qsTr("Open project settings")
             onClicked: pane.editProject()
+        }
+    }
+
+    // ---- the hidden sidebar's way back (also with no chat open: the header is gone then) ----
+    IconButton {
+        objectName: "showSidebar"
+        visible: !pane.sidebarOpen
+        anchors.left: parent.left
+        anchors.leftMargin: 14
+        y: 16
+        z: 60
+        icon: "panel-left"
+        tip: backend.inbox.length ? qsTr("Show the sidebar: %1 waiting for you (Ctrl+Shift+B)").arg(backend.inbox.length)
+                                  : qsTr("Show the sidebar (Ctrl+Shift+B)")
+        onClicked: pane.showSidebar()
+        Rectangle { // something needs the user: the sidebar's "needs you" is out of sight
+            visible: backend.inbox.length > 0
+            x: parent.width - 8; y: 1
+            width: 8; height: 8; radius: 4
+            color: Ui.warn
+            border.width: 1.5
+            border.color: Ui.bg
         }
     }
 }

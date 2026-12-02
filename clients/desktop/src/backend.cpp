@@ -828,9 +828,12 @@ void Backend::refresh() {
         emit projectsChanged();
         scheduleTree();
         if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
-            const QVariantMap newest = newestProject(m_projects);
-            if (!newest.isEmpty())
-                selectProject(newest.value("id").toString());
+            // the project open when the app last closed, while the server still has it; else the newest
+            const QString last = QSettings().value("project/last").toString();
+            const bool known = std::any_of(m_projects.cbegin(), m_projects.cend(), [&](const QVariant &p) { return p.toMap().value("id") == last; });
+            const QString pick = known && !last.isEmpty() ? last : newestProject(m_projects).value("id").toString();
+            if (!pick.isEmpty())
+                selectProject(pick);
         }
     });
     loadModels();
@@ -1457,6 +1460,7 @@ void Backend::switchProject(const QString &id) {
     emit buildLogChanged();
     if (id.isEmpty())
         return;
+    QSettings().setValue("project/last", id); // (opened on the next start)
     loadProject();
     loadArtifacts();
     loadPulls();
