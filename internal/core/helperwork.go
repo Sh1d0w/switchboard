@@ -133,7 +133,7 @@ func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
 	var ui []string
 	if files, ok := a["changed_files"].([]any); ok {
 		for _, f := range files {
-			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) {
+			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) && !notCodePath(s) { // (not a coverage report's HTML)
 				ui = append(ui, s)
 			}
 		}
