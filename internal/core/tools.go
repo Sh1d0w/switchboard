@@ -46,7 +46,7 @@ var allTools = []ToolDef{
 	{"wait_for", "Wait for something in your container instead of sleeping: a line in a log file (file + pattern), a port that accepts connections (port), or a process that ends (pid). " +
 		"Returns as soon as it's there, or when a message arrives for you, or after timeout_seconds, with the log's last lines. Start the build or server in the background first, writing to a log " +
 		"(setsid nohup CMD > /work/.scratch/x.log 2>&1 < /dev/null &), then wait_for it. Use this instead of sleep N.",
-		obj(map[string]any{"file": str("A log file to watch (with pattern)"), "pattern": str("A regular expression; returns at the first line that matches, e.g. BUILD SUCCESSFUL|FAILED|error"),
+		obj(map[string]any{"file": str("A log file to watch (with pattern)"), "pattern": str("A regular expression; returns at the first line that matches, e.g. BUILD SUCCESSFUL|BUILD FAILED"),
 			"port":            map[string]any{"type": "integer", "description": "A TCP port on this container to wait for (a server coming up)"},
 			"pid":             map[string]any{"type": "integer", "description": "A process to wait for to end"},
 			"timeout_seconds": map[string]any{"type": "integer", "description": "At most this long (default 120, max 280)"}})},
