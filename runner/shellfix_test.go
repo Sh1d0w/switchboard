@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,7 +182,11 @@ func TestFixShellPipefail(t *testing.T) {
 		{`(yes | head -1) && go test ./... | tail`, ""},
 		{`echo $(ls | head -1) | tail`, ""},
 		{`set -o pipefail; go test | tail`, ""},
+		{`set -e; grep x f | tail -1; go build`, ""},
+		{`set -eu; go test | tail`, ""},
 		{`go test ./...`, ""},
+		{`grep -rn TODO . | tail -5 && go build ./...`, ""}, // (a grep that finds nothing would skip the build)
+		{`go test ./... | tail -3 || echo failed`, ""},
 		{`for d in a b; do go test ./$d | tail -3; done`, ""},
 		{`echo "a | b" && go vet`, ""},
 	}
@@ -201,6 +206,19 @@ func TestFixShellPipefail(t *testing.T) {
 		}
 		if got != want {
 			t.Errorf("%q\n got  %q\n want %q", c.in, got, want)
+		}
+	}
+	// run: the failing check's exit is its own now, and what follows a pipe with ; still runs
+	res = fixShellAll(t, []string{`false | tail -1`, `false | tail -1; echo after`})
+	for i, want := range []string{"exit 1:", "exit 0:after"} {
+		cmd, _ := res[i]["command"].(string)
+		out, err := exec.Command("bash", "-c", cmd).Output()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		}
+		if got := fmt.Sprintf("exit %d:%s", code, strings.TrimSpace(string(out))); got != want {
+			t.Errorf("%q: %s, want %s", cmd, got, want)
 		}
 	}
 }
