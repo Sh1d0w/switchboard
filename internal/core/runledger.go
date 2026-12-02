@@ -285,12 +285,10 @@ type ledgerRun struct {
 // or "" (can't tell: no exit from an older runner, or a pipe or list after it).
 func (r ledgerRun) verdict() string {
 	switch {
-	case r.TimedOut:
+	case r.TimedOut, r.Stopped: // (stopped: a failed tool call too, when the runner says the shell stopped it)
 		return "stopped"
 	case r.Failed:
 		return ""
-	case r.Stopped:
-		return "stopped"
 	case r.Exit == nil:
 		return ""
 	case *r.Exit == 0 && (r.Own || r.AndAfter):
@@ -1243,7 +1241,7 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 			"shows neither a pass nor a failure. Run a narrower check (one package, one test: `go test -run Name ./pkg`, "+
 			"`pytest path::test`) or give the shell tool a longer timeout. If it was meant to keep running (a server, `npm run dev`), "+
 			"start it in the background instead (`setsid nohup … > /tmp/app.log 2>&1 &`), wait for its port, then check it.%s", why, tail)
-	case strings.HasSuffix(why, "(exit unknown)"): // (stopped without an exit: aborted)
+	case strings.HasSuffix(why, "(exit unknown)"), strings.HasSuffix(why, "(didn't finish)"): // (stopped without an exit: aborted)
 		return fmt.Errorf("Your last run of %s after your last file change ended without an exit code (it was stopped), so it "+
 			"shows neither a pass nor a failure. Run it again, or a narrower check, and look at the result.%s", why, tail)
 	}

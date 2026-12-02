@@ -249,8 +249,15 @@ export class WorkTree {
     return out;
   }
 
+  // headOnly: HEAD of the same repositories a fingerprint covers (the nested ones it found too,
+  // in its order), so a skipped call's head compares with a fingerprinted one's.
   private async headOnly(): Promise<{ head?: string }> {
-    const h = await this.heads(this.repos(), 300);
+    const repos = this.repos();
+    for (const name of this.state.keys()) {
+      const dir = this.dirOf(name);
+      if (dir && !repos.some((r) => r.name === name)) repos.push({ name, dir });
+    }
+    const h = await this.heads(repos, 300);
     return h ? { head: h } : {};
   }
 

@@ -229,6 +229,15 @@ func TestRunLedgerStoppedRuns(t *testing.T) {
 	if w := mk(run("npm test", nil, false, true), run("npm test -- cache", exitP(0), false, false)).unverified(); w != "" {
 		t.Errorf("a pass after a stopped run: %q", w)
 	}
+	failedStopped := run("npm test", nil, false, true)
+	failedStopped.Status = "failed"
+	if w := mk(failedStopped).unverified(); w != "`npm test` (didn't finish)" {
+		t.Errorf("a failed tool call the shell stopped: %q", w)
+	}
+	if err := (&Engine{}).verifyGate(&store.Thread{ID: "c"}, mk(failedStopped), map[string]any{"changed_files": []any{"app/x.go"}}); err == nil ||
+		!strings.Contains(err.Error(), "without an exit code") {
+		t.Errorf("a failed, stopped run: %v", err)
+	}
 	if w := mk(run("npm test", nil, false, false)).unverified(); w != "" {
 		t.Errorf("an older runner's run without an exit: %q", w)
 	}
