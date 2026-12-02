@@ -252,6 +252,11 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
+				e.goBG(func() { // a plain chat that ended with its todo list open (todoend.go)
+					if cur, err := e.st.Thread(t.ID); err == nil {
+						e.todosLeftOpen(cur, fin.StopReason)
+					}
+				})
 			case "session":
 				var p struct {
 					ID string `json:"id"`
