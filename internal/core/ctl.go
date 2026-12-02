@@ -238,6 +238,10 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			case "run_finished":
 				userTurn := e.st.Grant(t.ID).User // (before it ends with the turn)
 				e.st.EndGrant(t.ID)               // a message's permission lasts for the turn it started
+				var fin struct {
+					StopReason string `json:"stop_reason"`
+				}
+				_ = json.Unmarshal(ev.Payload, &fin)
 				rt.mu.Lock()
 				rt.busy, rt.lastWork = false, time.Now()
 				after := rt.afterTurn
@@ -252,20 +256,18 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					rt.mu.Unlock()
 					e.backToArchive(cur, userTurn, told)
 					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)
+					// a reply that was only a tool call, as text, is resumed (textcall.go): first, so
+					// its coordinator isn't also told it ended silently
+					e.textCallEnded(cur, fin.StopReason)
 					e.endedSilently(rt, cur, userTurn)
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
 				e.goBG(func() { e.finishDone(t.ID) })
-				var fin struct {
-					StopReason string `json:"stop_reason"`
-				}
-				_ = json.Unmarshal(ev.Payload, &fin)
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
 				e.goBG(func() {                                          // a plain chat that ended with its todo list open (todoend.go)
 					if cur, err := e.st.Thread(t.ID); err == nil {
 						e.todosLeftOpen(cur, fin.StopReason)
-						e.textCallEnded(cur, fin.StopReason) // a reply that was only a tool call, as text (textcall.go)
 					}
 				})
 			case "session":
