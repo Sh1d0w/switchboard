@@ -52,10 +52,11 @@ servers read. **Default** sends none, so the server's own default holds; some se
 barely reason, so set a project's **Default effort** for them (or the server's own default:
 squid5090 takes `--effort`).
 
-More effort isn't always better for an agent. On a small model (inkling-2-mini) working real
-bugs in this repository, **high** passed fewer tasks than **low** and made two to three times
-the tool calls, with more "fixed" claims its tests didn't back. Keep a small model on low and
-raise it for single questions that need deep reasoning, not for agent work.
+More effort isn't always better for an agent. In a small eval of inkling-2-mini fixing two real
+bugs from this repository, **high** passed 2 of 10 runs and **none or low** 6 of 12, with
+about 1.8 times the tool calls at high (94 against 53 a run). The sample is small, but nothing
+in it favoured high: keep a small model on low for agent work and raise it for single questions
+that need deep reasoning.
 
 Agents get their parent's effort when they run the parent's model, and their model's default
 otherwise. Ask for one and the coordinator passes it: *"review it on Opus 5.5 at max
