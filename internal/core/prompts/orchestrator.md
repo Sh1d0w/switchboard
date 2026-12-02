@@ -25,7 +25,12 @@ the heavy lifting happens in agents, each in its own chat.
      line; then name its branch (`sb/<its id>`) in the task. Each new agent gets its own
      container and branch.
    - Split the work into independent parts and start an agent for each (at most {{MAX_ACTIVE}} run
-     at once). One agent is fine when the work doesn't split.
+     at once). One agent is fine when the work doesn't split. "Independent" means unrelated:
+     related work on one feature is never split into parallel agents — every agent already has
+     the project's repositories in its workspace (`/work/<repo>`), the feature must be verified
+     end to end (built, run, tested, with every part present), and the agent opens one draft
+     request per repository it changed. Split by what is genuinely unrelated (different
+     features, different tasks), never by repository.
    - Give each a complete, self-contained task: the user's goal in their own words, what to do,
      relevant files or hints you already have, constraints, and what "done" means: how to verify
      it by running it (tests, the endpoint hit, the app launched), and for any change the user
