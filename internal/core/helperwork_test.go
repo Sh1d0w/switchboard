@@ -404,6 +404,14 @@ func TestReportVerifyGate(t *testing.T) {
 	if err := report(helper(), `{"result":"  "}`); err == nil || !strings.Contains(err.Error(), "result is required") {
 		t.Errorf("an empty report: %v", err)
 	}
+
+	// a check the shell tool stopped (timed out) says nothing either way: refused once, with a way out
+	h = helper()
+	edit(h, "internal/cache.go")
+	tool(h, "execute", "go test ./internal/...", map[string]any{"timed_out": true})
+	if err := report(h, `{"result":"done",`+code+`}`); err == nil || !strings.Contains(err.Error(), "stopped it before it finished") || !strings.Contains(err.Error(), "narrower check") {
+		t.Errorf("a timed-out check: %v", err)
+	}
 }
 
 // The run line from the work tree's fingerprints (the runner's): an edit made with a shell
