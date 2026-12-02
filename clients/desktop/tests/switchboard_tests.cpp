@@ -3750,15 +3750,15 @@ private slots:
     // last one); a selection is kept as it is.
     void sidebarInitialProjectSelection() {
         MockGitHost host;
-        const QStringList ids{"zeta", "beta", "alpha"};
-        // created ascending, deliberately not alphabetical: alpha is the newest, and the
-        // alphabetically last one (Zeta) must not win
-        const QStringList names{"Zeta", "Beta", "alpha"};
+        // served deliberately NOT in created order: last-in-list and newest-by-created are
+        // different projects. Selection must follow created, never the list.
         host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
             if (req.path == "/projects" && req.method == "GET") {
-                QJsonArray arr;
-                for (int i = 0; i < ids.size(); ++i)
-                    arr << QJsonObject{{"id", ids.at(i)}, {"name", names.at(i)}, {"created", i + 1}};
+                const QJsonArray arr = {
+                    QJsonObject{{"id", "beta"}, {"name", "Beta"}, {"created", 2}},
+                    QJsonObject{{"id", "zeta"}, {"name", "Zeta"}, {"created", 4}},
+                    QJsonObject{{"id", "alpha"}, {"name", "alpha"}, {"created", 3}},
+                };
                 body = QJsonDocument(arr).toJson();
                 return true;
             }
@@ -3768,7 +3768,7 @@ private slots:
         Backend &b = h.backend;
         b.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
-        QCOMPARE(b.m_projectId, QString("alpha")); // the latest created: not "Zeta", the alphabetically last
+        QCOMPARE(b.m_projectId, QString("zeta")); // the latest created, not the last in the list ("alpha")
     }
 
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a

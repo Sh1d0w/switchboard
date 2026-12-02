@@ -97,7 +97,7 @@ Where the choice is stored: the desktop keeps it in files, not in its settings s
 
 ### Startup and connection state
 
-After a server is chosen, the desktop loads, in parallel: `GET /projects` (then opens the last project in the list if none is open), `GET /models`, `GET /providers`, `GET /machines`, `GET /inbox`, `GET /connections` and `GET /whoami`, then starts the event stream (section 2).
+After a server is chosen, the desktop loads, in parallel: `GET /projects` (then opens the project with the latest created if none is open; a kept selection is never changed), `GET /models`, `GET /providers`, `GET /machines`, `GET /inbox`, `GET /connections` and `GET /whoami`, then starts the event stream (section 2).
 
 The client is **connected** after any successful REST call or the stream's `ready` frame. A refused connection or unknown host sets it to disconnected, shows "Can't reach Switchboard at URL. Is switchboardd running?", and retries the whole load 1.5 s later, again and again. The sidebar shows a green or red dot with the error as its tooltip.
 
@@ -684,7 +684,7 @@ Panel rules:
 
 <!-- source: clients/desktop/src/backend.cpp:687-698, 1474-1493; clients/desktop/src/AgentState.qml:1-50; clients/desktop/src/StatusPill.qml; clients/desktop/src/StatusLamp.qml:1-48; clients/desktop/src/ChatPane.qml:88-100 -->
 
-**The sidebar** is one list built from all projects and chats (`Backend::rebuildTree`):
+**The sidebar** is one list built from all projects and chats (`Backend::rebuildTree`): projects are **listed A to Z by name, case-insensitively, in a stable order** (the server may answer in creation order — the client sorts a copy at render time and keeps `m_projects` in server order). A project added by an event is appended to the list and renders in its alphabetical slot.
 
 - A **project row** for each project; it is also the project's **main chat**: the earliest-created top-level `orchestrator` of the project. It shows a monogram, the name (bold when current or unread), then a red "needs" badge with the count, or an accent "working" badge with the count, or, with neither, the main chat's glyph. Counts: working = the main chat (if working) plus the active rows working; needs = inbox items of the main chat and the active rows. Tap: the current project opens its main chat, another project opens (and finds its main chat).
 - A chevron collapses the project. Collapsed projects are remembered (`sidebar/collapsed`); the open project is always expanded.
