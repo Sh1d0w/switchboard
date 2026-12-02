@@ -32,12 +32,14 @@ import (
 
 // Bounds of the state note.
 const (
-	stateAgents    = 8   // agents listed (at work first); the rest counted
-	stateQuestions = 4   // questions waiting for the user listed; the rest counted
-	statePending   = 6   // pending spawns listed; the rest counted
-	stateTaskClip  = 80  // the first line of an agent's task, or a pending spawn's
-	stateCheckClip = 120 // the verification line of a report
-	stateAskClip   = 140 // a question
+	stateAgents      = 8   // agents listed (at work first); the rest counted
+	stateQuestions   = 4   // questions waiting for the user listed; the rest counted
+	statePending     = 6   // pending spawns listed; the rest counted
+	stateTaskClip    = 80  // the first line of an agent's task, or a pending spawn's
+	stateCheckClip   = 120 // the verification line of a report
+	stateAskClip     = 140 // a question
+	stateSibling     = 5   // open requests listed per repository, the rest counted
+	stateSiblingClip = 100 // a request's title
 	// how many of the coordinator's newest subagent_started and agent_message events are
 	// read, in one query, for the agents' tasks and reports (a listed agent is recent)
 	stateEventScan = 400
@@ -262,6 +264,13 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 		fmt.Fprintf(&b, "(%d finished agents archived over an hour ago, not listed)\n", oldFinished)
 	}
 
+	// open requests in this project's repositories that no listed agent owns: work in
+	// flight in a sibling repo the coordinator should see at a glance
+	if rows := e.stateSiblingRows(all, listed); len(rows) > 0 {
+		b.WriteString("\nOpen requests in this project that no listed agent owns, by repo:\n")
+		b.WriteString(strings.Join(rows, "\n") + "\n")
+	}
+
 	// questions waiting for the user (theirs or an agent's)
 	var qs []string
 	items, err := e.st.Inbox(true)
@@ -388,6 +397,48 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 		parts = append(parts, "asked: "+stateLine(a.task, stateTaskClip))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// stateSiblingRows renders the project's open requests that no agent listed in this note
+// owns: the in-flight work in a sibling repository the coordinator should see at a glance,
+// one line per repository (number + short title, capped per repo, text clipped). `all` is
+// the project's requests, newest first.
+func (e *Engine) stateSiblingRows(all []store.PullRequest, listed []stateAgent) []string {
+	listedOwners := map[string]bool{}
+	for _, a := range listed {
+		listedOwners[a.t.ID] = true
+	}
+	type group struct {
+		repo string
+		rows []string
+		open int
+	}
+	var gs []group
+	byRepo := map[string]int{}
+	for _, pr := range all { // (newest first)
+		if pr.State != "open" || listedOwners[pr.ThreadID] {
+			continue
+		}
+		n, ok := byRepo[pr.Repo]
+		if !ok {
+			n = len(gs)
+			byRepo[pr.Repo] = n
+			gs = append(gs, group{repo: pr.Repo})
+		}
+		gs[n].open++
+		if len(gs[n].rows) < stateSibling {
+			gs[n].rows = append(gs[n].rows, fmt.Sprintf("#%d %s", pr.Number, stateLine(pr.Title, stateSiblingClip)))
+		}
+	}
+	rows := []string{}
+	for _, g := range gs {
+		row := "- " + stateLine(g.repo, 40) + ": " + strings.Join(g.rows, "; ")
+		if n := g.open - len(g.rows); n > 0 {
+			row += fmt.Sprintf(" (+%d more)", n)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // turnPrompt is a turn's prompt: for a project's coordinator, the state note first (and the

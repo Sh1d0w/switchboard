@@ -54,7 +54,10 @@ The coordinator follows a strict role:
    would come back with a fresh session that doesn't know its task), or it already has a
    message waiting. The coordinator starts a new agent for new work, for a review (a
    reviewer needs fresh eyes), or when the agent has no such line, and then names that
-   agent's branch in the task.
+   agent's branch in the task. Before handing out a task that touches a feature or UI, the
+   coordinator lists the open pull requests in every repository of the project and names the
+   sibling requests in the task text (the desktop/Android parity case, say) — what the user
+   wants — so an agent doesn't duplicate work already in flight.
 3. **Delegate planning too.** For non-obvious work the first agent is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
