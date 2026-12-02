@@ -886,6 +886,11 @@ func (e *Engine) verifyGate(t *store.Thread, led runLedger, a map[string]any) er
 		return fmt.Errorf("You changed files (step %d%s) after your last run of anything: nothing you ran since checks this change. "+
 			"(The call that changes files is the change, even when it runs tests too: run them again on their own.)%s", led.ChangeStep, by, tail)
 	}
+	if strings.HasSuffix(why, "(timed out)") { // (stopped by the shell tool's timeout: it says nothing about the change)
+		return fmt.Errorf("Your last run of %s after your last file change: the shell tool stopped it before it finished, so it "+
+			"shows neither a pass nor a failure. Run a narrower check (one package, one test: `go test -run Name ./pkg`, "+
+			"`pytest path::test`) or give the shell tool a longer timeout.%s", why, tail)
+	}
 	return fmt.Errorf("Your last run of %s failed after your last file change, and it hasn't passed since. Fix it if it's yours.%s", why, tail)
 }
 
