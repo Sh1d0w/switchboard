@@ -505,7 +505,7 @@ type ChatPaths struct {
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
 	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
-	Cache, GradleRO                                                          string // the project's package caches (caches.go; "": none)
+	Cache                                                                    string // the project's package caches (caches.go; "": none)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -783,7 +783,7 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
 		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
 	if !spec.Lean {
-		paths.Cache, paths.GradleRO = filepath.Join(e.projectDir(p.ID), "cache"), filepath.Join(e.projectDir(p.ID), "gradle-ro")
+		paths.Cache = filepath.Join(e.projectDir(p.ID), "cache")
 	}
 	paths.Cleaner = e.images.BaseTag()
 	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
@@ -944,8 +944,9 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		if n%8 == 0 { // every 2 minutes: how the open pull requests stand (pulls.go)
 			e.watchPulls()
 		}
-		if n%240 == 0 { // every hour: images no project needs any more
+		if n%240 == 0 { // every hour: images no project needs any more, caches grown too big
 			e.sweepImages()
+			e.goBG(e.sweepCaches)
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()

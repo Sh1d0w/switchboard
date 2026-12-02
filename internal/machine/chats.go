@@ -47,7 +47,7 @@ func (a *Agent) paths(threadID, projectID string) core.ChatPaths {
 		Sock: filepath.Join(a.RunDir, "t", threadID), Runner: a.runnerDir, Memory: filepath.Join(pd, "memory"),
 		Repos: filepath.Join(pd, "repos"), Upstream: filepath.Join(pd, "upstream"),
 		Secrets: filepath.Join(a.RunDir, "s", threadID), EnvFile: filepath.Join(a.RunDir, "s", threadID+".env"),
-		Identity: a.identity, Cleaner: a.images.BaseTag(), Cache: filepath.Join(pd, "cache"), GradleRO: filepath.Join(pd, "gradle-ro")}
+		Identity: a.identity, Cleaner: a.images.BaseTag(), Cache: filepath.Join(pd, "cache")}
 }
 
 func (a *Agent) specPath(threadID string) string {
@@ -308,9 +308,6 @@ func (a *Agent) ctl(s savedChat) http.Handler {
 		if isTool || (r.URL.Path == "/events" && bytes.Contains(body, []byte(`"run_finished"`))) {
 			if err := a.pushBranch(r.Context(), s); err != nil {
 				log.Printf("chat %s: sending its branch: %v", s.ThreadID, err)
-			}
-			if !isTool { // a turn ended: what its Gradle downloaded, for the project's other chats here (caches.go)
-				go core.PromoteGradle(a.paths(s.ThreadID, s.ProjectID), s.ProjectID, a.images.BaseTag(), a.uid, a.gid)
 			}
 		}
 		res, status := a.call(r.Context(), s.ThreadID, r, body)

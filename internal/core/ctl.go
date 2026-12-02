@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -253,13 +252,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
-				if rt.machine == store.LocalMachine && !leanChat(t) { // what its Gradle downloaded, for the project's other chats (caches.go)
-					e.goBG(func() {
-						promoteGradle(ChatPaths{Home: filepath.Join(e.threadDir(t.ID), "home"), GradleRO: filepath.Join(e.projectDir(t.ProjectID), "gradle-ro")},
-							t.ProjectID, e.images.BaseTag(), e.cfg.UID, e.cfg.GID)
-					})
-				}
-				e.goBG(func() { // a plain chat that ended with its todo list open (todoend.go)
+				e.goBG(func() {                                          // a plain chat that ended with its todo list open (todoend.go)
 					if cur, err := e.st.Thread(t.ID); err == nil {
 						e.todosLeftOpen(cur, fin.StopReason)
 					}
@@ -365,6 +358,18 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 	// GET /attachments/{sha}: a file the user sent this chat, for the runner to put in /work.
 	mux.HandleFunc("GET /attachments/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		e.serveAttachment(w, r, rt.id, r.PathValue("sha"))
+	})
+
+	// Whether a message waits for the chat: wait_for (runner/waitfor.ts) stops waiting for it,
+	// so the plugin hands it over with the result.
+	mux.HandleFunc("GET /pending", func(w http.ResponseWriter, r *http.Request) {
+		t, err := thread()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		n, _ := e.st.PendingMail(t.ID)
+		writeJSON(w, 200, map[string]int{"n": n})
 	})
 
 	mux.HandleFunc("GET /tools", func(w http.ResponseWriter, r *http.Request) {

@@ -10,9 +10,8 @@ import (
 	"switchboard/internal/store"
 )
 
-// A chat mounts its project's cache read-write and Gradle's read-only cache read-only, and the
-// package managers point into them, before the project's own variables (which win); a lean
-// chat (a coordinator) has neither.
+// A chat mounts its project's cache read-write and the package managers point into it, before
+// the project's own variables (which win); a lean chat (a coordinator) has none of it.
 func TestProjectCachesMountedAndPointedAt(t *testing.T) {
 	e := newTestEngine(t)
 	c := chatOn(t, e, KindCompatible, "http://127.0.0.1:1/v1", "")
@@ -43,22 +42,22 @@ func TestProjectCachesMountedAndPointedAt(t *testing.T) {
 	}
 	for _, v := range []string{"GOCACHE=/sb/cache/go/build", "npm_config_cache=/sb/cache/npm",
 		"PIP_CACHE_DIR=/sb/cache/pip", "UV_CACHE_DIR=/sb/cache/uv", "COMPOSER_CACHE_DIR=/sb/cache/composer",
-		"BUNDLE_USER_CACHE=/sb/cache/bundler", "GRADLE_RO_DEP_CACHE=/sb/gradle-ro"} {
+		"BUNDLE_USER_CACHE=/sb/cache/bundler"} {
 		if !slices.Contains(spec.Env, v) {
 			t.Errorf("missing %s", v)
 		}
 	}
 	dir := t.TempDir()
 	paths := ChatPaths{Work: dir + "/w", Home: dir + "/h", Cfg: dir + "/c", Sock: dir + "/s", Runner: dir + "/r", Memory: dir + "/m", Repos: dir + "/R",
-		Upstream: dir + "/U", Secrets: dir + "/S", EnvFile: dir + "/e", Identity: dir + "/i", Cache: dir + "/p/cache", GradleRO: dir + "/p/gradle-ro"}
+		Upstream: dir + "/U", Secrets: dir + "/S", EnvFile: dir + "/e", Identity: dir + "/i", Cache: dir + "/p/cache"}
 	args := strings.Join(containerArgs(spec, paths, "host", "img", 1, 1), " ")
-	if !strings.Contains(args, "-v "+dir+"/p/cache:/sb/cache ") || !strings.Contains(args, "-v "+dir+"/p/gradle-ro:/sb/gradle-ro:ro ") {
+	if !strings.Contains(args, "-v "+dir+"/p/cache:/sb/cache ") || strings.Contains(args, "gradle") {
 		t.Fatalf("mounts: %s", args)
 	}
 	if err := writeChatFiles(spec, paths); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{paths.Cache, filepath.Join(paths.GradleRO, "modules-2")} {
+	for _, d := range []string{paths.Cache} {
 		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 			t.Fatalf("%s not made: %v", d, err)
 		}
@@ -66,8 +65,7 @@ func TestProjectCachesMountedAndPointedAt(t *testing.T) {
 	for _, r := range spec.Repos { // (the mirrors the start would have made)
 		_ = os.MkdirAll(filepath.Join(paths.Repos, r+".git"), 0o700)
 	}
-	if want, err := ChatMountWants(spec, paths); err != nil || !slices.ContainsFunc(want, func(w MountWant) bool { return w.Path == "/sb/cache" }) ||
-		!slices.ContainsFunc(want, func(w MountWant) bool { return w.Path == "/sb/gradle-ro" }) {
+	if want, err := ChatMountWants(spec, paths); err != nil || !slices.ContainsFunc(want, func(w MountWant) bool { return w.Path == "/sb/cache" }) {
 		t.Fatalf("mount check: %v %v", want, err)
 	}
 	// a coordinator: none of it
@@ -82,50 +80,46 @@ func TestProjectCachesMountedAndPointedAt(t *testing.T) {
 	}
 }
 
-// What a chat's Gradle downloaded goes into the project's read-only cache: files only, not
-// Gradle's locks, nothing already there replaced, and never what a link the agent left points
-// at (the copy runs in a container that sees the home read-only).
-func TestPromoteGradleCopiesFilesNotLinks(t *testing.T) {
+// Emptying a project's cache keeps its directory (running chats have it mounted) and removes
+// what's in it, Go's read-only module files included; the hourly sweep empties a cache past the
+// limit and leaves a smaller one alone.
+func TestProjectCacheEmptiedAndCapped(t *testing.T) {
 	e := newTestEngine(t)
-	image := baseImage(t, e)
-	dir := t.TempDir()
-	home := filepath.Join(dir, "threads", "t1", "home")
-	m2 := filepath.Join(home, ".gradle", "caches", "modules-2")
-	jar := filepath.Join(m2, "files-2.1", "com.example", "lib", "1.0", "abc", "lib-1.0.jar")
-	_ = os.MkdirAll(filepath.Dir(jar), 0o755)
-	_ = os.WriteFile(jar, []byte("JAR"), 0o644)
-	_ = os.WriteFile(filepath.Join(m2, "modules-2.lock"), []byte("lock"), 0o644)
-	_ = os.WriteFile(filepath.Join(m2, "gc.properties"), nil, 0o644)
-	secret := filepath.Join(dir, "host-secret")
-	_ = os.WriteFile(secret, []byte("HOST-SECRET"), 0o600)
-	_ = os.Symlink(secret, filepath.Join(m2, "files-2.1", "evil.jar"))
-	_ = os.MkdirAll(filepath.Join(m2, "metadata-2.106"), 0o755)
-	_ = os.Symlink(filepath.Dir(secret), filepath.Join(m2, "metadata-2.106", "dirlink"))
-	ro := filepath.Join(dir, "projects", "p1", "gradle-ro")
-	_ = os.MkdirAll(filepath.Join(ro, "modules-2", "files-2.1", "com.example", "lib", "0.9"), 0o755)
-	kept := filepath.Join(ro, "modules-2", "files-2.1", "com.example", "lib", "1.0", "abc", "lib-1.0.jar")
-	_ = os.MkdirAll(filepath.Dir(kept), 0o755)
-	_ = os.WriteFile(kept, []byte("FIRST"), 0o644)
-	_ = os.WriteFile(filepath.Join(m2, "files-2.1", "com.example", "lib", "new.pom"), []byte("POM"), 0o644)
-
-	promoteGradle(ChatPaths{Home: home, GradleRO: ro}, "p1", image, os.Getuid(), os.Getgid())
-	if b, _ := os.ReadFile(filepath.Join(ro, "modules-2", "files-2.1", "com.example", "lib", "new.pom")); string(b) != "POM" {
-		t.Fatalf("new file not copied: %q", b)
-	}
-	if b, _ := os.ReadFile(kept); string(b) != "FIRST" {
-		t.Fatalf("a file already there was replaced: %q", b)
-	}
-	for _, p := range []string{"modules-2/modules-2.lock", "modules-2/gc.properties", "modules-2/files-2.1/evil.jar", "modules-2/metadata-2.106/dirlink"} {
-		if _, err := os.Lstat(filepath.Join(ro, p)); err == nil {
-			t.Errorf("%s copied", p)
+	_ = baseImage(t, e) // (Go's module cache is read-only: removing it takes the clean-up image)
+	small := &store.Project{Name: "small"}
+	big := &store.Project{Name: "big"}
+	for _, p := range []*store.Project{small, big} {
+		if err := e.st.CreateProject(p); err != nil {
+			t.Fatal(err)
 		}
 	}
-	_ = filepath.Walk(ro, func(p string, info os.FileInfo, err error) error {
-		if b, _ := os.ReadFile(p); strings.Contains(string(b), "HOST-SECRET") {
-			t.Errorf("the host's file reached the cache: %s", p)
-		}
-		return nil
-	})
-	// no Gradle in the chat: nothing to do, nothing made
-	promoteGradle(ChatPaths{Home: filepath.Join(dir, "threads", "t2", "home"), GradleRO: ro}, "p1", image, os.Getuid(), os.Getgid())
+	fill := func(p *store.Project, n int) string {
+		dir := filepath.Join(e.projectDir(p.ID), "cache")
+		mod := filepath.Join(dir, "go", "mod", "example.com", "lib@v1.0.0")
+		_ = os.MkdirAll(mod, 0o755)
+		_ = os.WriteFile(filepath.Join(mod, "lib.go"), make([]byte, n), 0o444)
+		_ = os.Chmod(mod, 0o555) // (as Go leaves it)
+		_ = os.MkdirAll(filepath.Join(dir, "npm"), 0o700)
+		return dir
+	}
+	smallDir, bigDir := fill(small, 1000), fill(big, 5000)
+	old := cacheLimit
+	cacheLimit = 3000
+	defer func() { cacheLimit = old }()
+	e.sweepCaches()
+	if fi, err := os.Stat(bigDir); err != nil || !fi.IsDir() {
+		t.Fatalf("the big cache's directory went: %v", err)
+	}
+	if ents, _ := os.ReadDir(bigDir); len(ents) != 0 {
+		t.Fatalf("the big cache wasn't emptied: %v", ents)
+	}
+	if ents, _ := os.ReadDir(smallDir); len(ents) != 2 {
+		t.Fatalf("the small cache was touched: %v", ents)
+	}
+	if err := e.ClearProjectCache(small.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ents, err := os.ReadDir(smallDir); err != nil || len(ents) != 0 {
+		t.Fatalf("cleared: %v %v", ents, err)
+	}
 }

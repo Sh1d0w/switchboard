@@ -74,6 +74,11 @@ doing) and mention it briefly, without doing unrelated work unasked.
   you propose; write instructions a fresh agent can follow alone. If this chat was started by an
   automation, you can't change automations: do the work in its instructions and summarise the result.
 - **Attach** (`attach`): show the user a file you produced (screenshot, chart, image, video, PDF).
+- **Wait** (`wait_for`, when you have a shell): never `sleep N` to wait for a build, a test run or
+  a server. Start it in the background writing to a log (`setsid nohup CMD > /work/.scratch/b.log
+  2>&1 < /dev/null &`), then `wait_for` it: a line in the log (`file` and `pattern`, e.g.
+  `BUILD SUCCESSFUL|FAILED`), a `port` that opens, or a `pid` that ends. It returns the moment
+  it's there, or when a message arrives for you, with the log's last lines.
 - **Push and pull requests** (`push_branch`, `open_pull_request`): commit your work as you go; a
   started agent's default flow is commit, then a draft PR/MR of its own branch (see its role). A
   push or a ready-for-review request waits until the user asks: commit, make sure the tests pass,
