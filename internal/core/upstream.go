@@ -203,6 +203,9 @@ func findRepo(p *store.Project, name string) (store.Repo, error) {
 		}
 		names = append(names, r.Name)
 	}
+	if name == "" {
+		return store.Repo{}, fmt.Errorf("say which repository with repo: this project has %s", strings.Join(names, ", "))
+	}
 	return store.Repo{}, fmt.Errorf("unknown repository %q; this project has: %s", name, strings.Join(names, ", "))
 }
 

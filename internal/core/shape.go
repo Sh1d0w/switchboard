@@ -13,8 +13,10 @@ import (
 //   - the reasoning effort, on the agent's own steps (step: a request with tools that isn't a
 //     compaction); titles and summaries keep whatever they asked for. Anthropic:
 //     output_config.effort; OpenRouter: reasoning.effort, without reasoning.max_tokens (which
-//     OpenRouter takes instead of an effort) or a top-level reasoning_effort. With no effort
-//     chosen, an effort the agent sent itself is taken out, so the model's default holds.
+//     OpenRouter takes instead of an effort) or a top-level reasoning_effort; a self-hosted
+//     (OpenAI-compatible) endpoint: the top-level reasoning_effort, on chat completions. With
+//     no effort chosen, an effort the agent sent itself is taken out, so the model's (or the
+//     server's) default holds.
 //   - OpenRouter's service tier from the provider, on every chat completion.
 //
 // Other fields stay as they are, in their order; when nothing changes, or on any other route
@@ -24,6 +26,7 @@ func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string)
 	switch {
 	case kind == KindAnthropic && suffix == "/messages" && step:
 	case kind == KindOpenRouter && suffix == "/chat/completions" && (step || tier != ""):
+	case kind == KindCompatible && suffix == "/chat/completions" && step:
 	default:
 		return body, nil
 	}
@@ -32,7 +35,8 @@ func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string)
 		return nil, err
 	}
 	s := &shaper{fields: fields}
-	if kind == KindAnthropic {
+	switch kind {
+	case KindAnthropic:
 		s.edit("output_config", func(o fieldMap) {
 			if effort != "" {
 				s.set(o, "effort", effort)
@@ -40,7 +44,13 @@ func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string)
 				s.drop(o, "effort")
 			}
 		})
-	} else {
+	case KindCompatible:
+		if effort != "" {
+			s.setTop("reasoning_effort", effort)
+		} else {
+			s.dropTop("reasoning_effort")
+		}
+	default: // OpenRouter
 		if step {
 			s.edit("reasoning", func(o fieldMap) {
 				if effort == "" {

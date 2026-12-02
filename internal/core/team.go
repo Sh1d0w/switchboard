@@ -131,6 +131,9 @@ func (e *Engine) latestSteps(id string, n int) []string {
 				continue
 			}
 			what = "reported: " + str("text")
+			if rl := str("run_line"); rl != "" { // (Switchboard's line first: the clip keeps it)
+				what = "reported (" + rl + "): " + str("text")
+			}
 		}
 		out = append(out, fmt.Sprintf("  (%s ago) %s\n", since(ev.TS), clip(strings.Join(strings.Fields(what), " "), 200)))
 	}

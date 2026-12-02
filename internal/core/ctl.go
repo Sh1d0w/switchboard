@@ -114,7 +114,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 						ids[i] = m.ID
 					}
 					files, shown := e.mailFiles(t0, mails, true)
-					writeJSON(w, 200, Command{Type: "prompt", Text: e.refreshPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
+					writeJSON(w, 200, Command{Type: "prompt", Text: e.turnPrompt(t0, mails, e.formatMail(mails, shown)), MailIDs: ids, Files: files})
 					return
 				}
 			}
@@ -274,6 +274,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 				e.loopWatch(rt, t, ev.Type, ev.Payload)         // (a turn going round in circles, loopguard.go)
 			}
+			if ev.Type == "reasoning" || ev.Type == "assistant_text" {
+				e.loopWatch(rt, t, ev.Type, ev.Payload) // (the progress watchdog's quiet count, progress.go)
+			}
 			if ev.Type == "run_started" || ev.Type == "assistant_text" {
 				rt.mu.Lock()
 				rt.spoke = ev.Type == "assistant_text"
@@ -424,8 +427,12 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		case store.RelayMail: // the user's own words, said in a helper's chat (no permission travels with them)
 			parts = append(parts, fmt.Sprintf("[Switchboard] The user wrote this in the chat of your agent %s. That agent has it and acts on it, and messages you itself if it needs something from you; this is for your information:\n%s",
 				e.agentLabel(m.FromThread), m.Body))
-		case "report":
-			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body))
+		case "report": // its run line is Switchboard's: before the agent's frame, outside it
+			msg := agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)
+			if m.RunLine != "" {
+				msg = runLineNote(m.RunLine) + "\n\n" + msg
+			}
+			parts = append(parts, msg)
 		case "task": // Switchboard's own reminder, outside the agent's frame
 			parts = append(parts, agentMessage(e.agentLabel(m.FromThread), m.Kind, m.Body)+"\n\n"+taskReminder)
 		default:
@@ -484,6 +491,11 @@ const taskReminder = "[Switchboard] This is your task. Before anything else, wri
 // agentFrames are the tags Switchboard frames messages with. Text from an agent can't contain
 // them, so it can't end its frame early and pass the rest off as the user's or Switchboard's.
 var agentFrames = frames("agent-message", "messages-while-you-work", "switchboard-note", "advisor-advice", "skill", "mcp-result", "mcp-tools") // nor pass its text off as a skill or a connected tool's answer
+
+// runLineNote is how an agent reads a report's run line (runledger.go), before the report.
+func runLineNote(line string) string {
+	return "[Switchboard] Run line of the report below (Switchboard's record of what the agent ran): " + line
+}
 
 // agentMessage frames what another agent sent, as the prompts describe.
 func agentMessage(from, kind, body string) string {

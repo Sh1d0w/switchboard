@@ -40,15 +40,29 @@ writes the `@` token and appends it). A mentioned model that has been removed si
 
 ## Reasoning effort
 
-Models that let you choose how hard they think (Anthropic's, many on OpenRouter) show an
-effort row in the model picker: **Default**, then the levels the model takes (low, medium,
-high, xhigh, max…). The chip then reads "Opus 5.5 · high". A project's **Default effort**
+Models that let you choose how hard they think (Anthropic's, many on OpenRouter, and
+self-hosted models that reason) show an effort row in the model picker: **Default**, then the
+levels the model takes (low, medium, high, xhigh, max…). The chip then reads "Opus 5.5 · high". A project's **Default effort**
 (project settings) applies to chats that set none, when their model takes that level.
 Changing it re-reads the conversation once (the provider's prompt cache doesn't carry over).
+
+A self-hosted model takes low, medium and high once its capability test saw it reason (the
+**reasoning** chip). Switchboard sends the level as `reasoning_effort`, which OpenAI-compatible
+servers read. **Default** sends none, so the server's own default holds; some servers then
+barely reason, so set a project's **Default effort** for them (or the server's own default:
+squid5090 takes `--effort`).
+
+More effort isn't always better for an agent. In a small eval of inkling-2-mini fixing two real
+bugs from this repository, **high** passed 2 of 10 runs and **none or low** 6 of 12, with
+about 1.8 times the tool calls at high (94 against 53 a run). The sample is small, but nothing
+in it favoured high: keep a small model on low for agent work and raise it for single questions
+that need deep reasoning.
 
 Agents get their parent's effort when they run the parent's model, and their model's default
 otherwise. Ask for one and the coordinator passes it: *"review it on Opus 5.5 at max
 effort"*. The **Models you can give agents** list shows each model's range ("effort low–max").
+
+<!-- source: internal/core/effort.go (effortFor, selfHostedEfforts); internal/core/kinds.go (selfHostedEfforts, selfHostedCaps); internal/core/shape.go (shapeBody) -->
 
 ## How a name is resolved
 

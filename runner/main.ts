@@ -8,9 +8,12 @@ import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles, sleep, SOCK_DIR, type PromptFile } from "./ctl.ts";
-import { fetchUpstream, prepareWorkspace, publishBranches } from "./git.ts";
+import { fetchUpstream, prepareWorkspace, publishBranches, repoDirs } from "./git.ts";
 import { checkConfigMounts } from "./mounts.ts";
 import { holdAfterTurn } from "./held.ts";
+import { shellResult } from "./toolcall.ts";
+import { mayTouchFiles, WorkTree } from "./tree.ts";
+import { FLUSH_SOCK, Outbox } from "./outbox.ts";
 
 // ---------- local forwarders ----------
 
@@ -30,35 +33,17 @@ forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network
 
 // ---------- event batching ----------
 
-type Ev = { type: string; payload: unknown; ephemeral?: boolean };
-let outbox: Ev[] = [];
-let flushTimer: NodeJS.Timeout | null = null;
-let flushing: Promise<void> = Promise.resolve();
+// (outbox.ts: in order; a tool call waits for the work tree's fingerprint; the MCP server has
+// it flushed before a report)
+const outbox = new Outbox(async (batch) => {
+  await ctl("POST", "/events", batch);
+});
+const emit = outbox.emit.bind(outbox);
+const emitWith = outbox.emitWith.bind(outbox);
+const flush = () => outbox.flush();
+outbox.serveFlush(FLUSH_SOCK);
 
-function emit(type: string, payload: unknown, ephemeral = false) {
-  outbox.push({ type, payload, ephemeral });
-  if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
-}
-
-function flush(): Promise<void> {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  flushing = flushing.then(async () => {
-    while (outbox.length) {
-      const batch = outbox;
-      outbox = [];
-      try {
-        await ctl("POST", "/events", batch);
-      } catch {
-        outbox = batch.filter((e) => !e.ephemeral).concat(outbox); // keep durable events
-        await sleep(1000);
-      }
-    }
-  });
-  return flushing;
-}
+const workTree = new WorkTree(repoDirs);
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n…(${s.length - n} more chars)` : s);
 
@@ -226,9 +211,12 @@ function onUpdate(u: any) {
         status: t.status,
         input: clip(JSON.stringify(t.rawInput ?? {}), 2000),
         output: done ? clip(toolText(t.content) || String(t.rawOutput?.output ?? ""), 4000) : undefined,
+        ...(done && t.kind === "execute" ? shellResult(t.rawOutput) : {}), // exit, timed_out
       };
       if (done) {
-        emit("tool_call", payload);
+        // (after a call that may have changed files: the work tree's fingerprint, tree.ts)
+        if (mayTouchFiles(payload.kind, payload.title)) emitWith("tool_call", payload, workTree.fingerprint());
+        else emit("tool_call", payload);
         tools.delete(u.toolCallId);
       } else emit("tool_progress", payload, true);
       return;
@@ -278,7 +266,7 @@ async function runStartHook() {
 
 // ---------- session lifecycle ----------
 
-const MCP = [{ name: "switchboard", command: "node", args: ["/sb/runner/mcp.ts"], env: [] }];
+const MCP = [{ name: "switchboard", command: "node", args: ["/sb/runner/mcp.ts"], env: [{ name: "SB_RUNNER_FLUSH", value: FLUSH_SOCK }] }];
 let acp: Acp;
 let sessionId = "";
 let preface = "";
@@ -343,7 +331,7 @@ async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = 
     text = preface + "\n\n" + text;
     preface = "";
   }
-  emit("run_started", { mail_ids: mailIds });
+  emitWith("run_started", { mail_ids: mailIds }, workTree.fingerprint()); // (where the turn's file changes start from)
   await flush();
   await fetchUpstream();
   // The user's attachments land in /work first; images also go to a model that can see.

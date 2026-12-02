@@ -568,7 +568,9 @@ sbctl chats <project-id>
 
 This calls `GET /api/v1/projects/{id}/threads` and prints the project's chats as a tree, oldest
 first. Agents are indented under the chat that started them. Each line shows the id, the title
-(the role, for an agent), the status and the model.
+(the role, for an agent), the status and the model. Then, when there are any, the pending
+spawns (`GET /api/v1/projects/{id}/pending-spawns`): spawns the coordinator asked for that the
+agent limit refused, not started yet, each with its id, role, the chat that asked and its task.
 
 ```sh
 sbctl chats "$PROJ"

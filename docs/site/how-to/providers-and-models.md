@@ -80,7 +80,8 @@ Press **Test** (or `sbctl models --test <model-id>`).
 
 The results show as chips: **tools** / **no tools**, **vision** / **no vision**,
 **reasoning**. Agents need tool calling: the model picker shows models without it as
-**chat only**.
+**chat only**. A self-hosted model that reasons then takes a reasoning effort (low, medium,
+high); see [Reasoning effort](#reasoning-effort).
 
 <!-- source: internal/core/providers.go:78-186; clients/desktop/src/ModelsPane.qml:99-157; clients/desktop/src/ModelPicker.qml -->
 
@@ -133,17 +134,18 @@ main chat (where a mention means "run that work on this model"; see
 ### Reasoning effort
 
 For a model that takes effort levels (`caps.efforts`: Anthropic's model list and OpenRouter's
-catalog say which), the picker has an effort row: **Default** and the levels, low to high. The
+catalog say which; a self-hosted model that reasons takes low, medium and high), the picker has
+an effort row: **Default** and the levels, low to high. The
 chip then shows "Opus 5.5 · high". It applies from the chat's next model request and re-reads
 the conversation once. Switching to a model that doesn't take the chat's effort clears it.
 **Project settings → Default effort** sets one for chats that have none, used only with models
 that take that level. Switchboard's gateway adds it to each request (Anthropic:
-`output_config.effort`; OpenRouter: `reasoning.effort`); without one, nothing is sent and the
-vendor's default holds.
+`output_config.effort`; OpenRouter: `reasoning.effort`; self-hosted: `reasoning_effort`);
+without one, nothing is sent and the vendor's or the server's default holds.
 
 From the terminal: `sbctl effort <chat-id> <level|default>`.
 
-<!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); cmd/sbctl/main.go:235-239 -->
+<!-- source: internal/core/runtime.go:1033-1105 (setModel, handoffBrief); internal/core/effort.go (effortFor, selfHostedEfforts); internal/core/shape.go (shapeBody); internal/core/kinds.go (selfHostedEfforts); cmd/sbctl/main.go:235-239 -->
 
 ## The model agents start on
 

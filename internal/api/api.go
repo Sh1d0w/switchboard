@@ -410,6 +410,31 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	h("POST /api/v1/projects/{id}/threads", a.createThread)
+	// spawns the coordinator asked for and the agent limit refused, still pending (core/state.go),
+	// oldest first: the coordinator starts or drops them, and the user may drop one from an app
+	// (open like other deletes: access-decisions.md)
+	h("GET /api/v1/pending-spawns", func(w http.ResponseWriter, r *http.Request) error {
+		ps, err := a.st.AllPendingSpawns()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, ps)
+		return nil
+	})
+	h("DELETE /api/v1/pending-spawns/{id}", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.DropPendingSpawn(r.PathValue("id"), r.URL.Query().Get("reason")))
+	})
+	h("GET /api/v1/projects/{id}/pending-spawns", func(w http.ResponseWriter, r *http.Request) error {
+		if _, err := a.st.Project(r.PathValue("id")); err != nil {
+			return err
+		}
+		ps, err := a.st.ProjectPendingSpawns(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, ps)
+		return nil
+	})
 	h("GET /api/v1/projects/{id}/memory", func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err

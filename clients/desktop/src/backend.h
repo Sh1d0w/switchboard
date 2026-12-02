@@ -255,6 +255,9 @@ public:
     Q_INVOKABLE void deleteThread(const QString &threadId);
     // a project's archived chats (with their helpers): all (0), or archived over N days ago
     Q_INVOKABLE void deleteArchived(const QString &projectId, int olderThanDays);
+    // a spawn the agent limit refused, still pending: dropped, the coordinator no longer sees it
+    Q_INVOKABLE void dropPendingSpawn(const QString &id);
+    void loadPendingSpawns();
     Q_INVOKABLE void deleteProject(const QString &projectId);
     Q_INVOKABLE void stop(bool tree);
     // The open chat's model, and with effort (a string) its reasoning effort too (applied
@@ -454,6 +457,9 @@ private:
     QString m_threadId;
     QVariantList m_todos, m_models, m_providers, m_inbox, m_artifacts, m_machines;
     bool m_machinesLoading = false, m_machinesAgain = false;
+    QVariantList m_pendingSpawns; // every project's spawns refused at the agent limit (the sidebar)
+    bool m_pendingLoading = false, m_pendingAgain = false;
+    QTimer m_pendingTimer;
     QVariantMap m_stats;
     QVariantMap m_artifact;
     QVariantList m_pulls;

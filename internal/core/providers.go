@@ -154,7 +154,7 @@ func (e *Engine) RefreshModels(ctx context.Context, providerID string) ([]store.
 // TestModel checks a model works. For a vendor's API one call is enough (the vendor's model
 // list says what each model can do); a self-hosted endpoint is probed for tool calling,
 // reasoning output and vision (with a known-answer image, because some endpoints accept
-// images and silently drop them).
+// images and silently drop them). A self-hosted model that reasons gets effort levels.
 func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, error) {
 	m, err := e.st.Model(modelID)
 	if err != nil {
@@ -255,6 +255,7 @@ func (e *Engine) TestModel(ctx context.Context, modelID string) (*store.Model, e
 		}
 	}
 	caps.Note = strings.Join(notes, "; ")
+	selfHostedCaps(&caps) // (a model that reasons takes an effort)
 	if err := e.st.SetModelCaps(m.ID, caps); err != nil {
 		return nil, err
 	}
