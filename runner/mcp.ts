@@ -53,6 +53,12 @@ async function handle(msg: any) {
         const args: Record<string, unknown> = { ...(params?.arguments ?? {}) };
         // Helpers start from, pushes/PRs carry, a report points to and marking done checks, our latest commits.
         const refuse = (text: string) => reply(id, { content: [{ type: "text", text: `Error: ${text}` }], isError: true });
+        if (name === "wait_for") {
+          // answered here, in the container (waitfor.ts); a message for the agent ends the wait
+          const { waitFor } = await import("./waitfor.ts");
+          const r = await waitFor(args, async () => Number((await ctl("GET", "/pending")).json?.n ?? 0) > 0);
+          return reply(id, { content: [{ type: "text", text: r.text }], isError: r.isError });
+        }
         if (name === "report") {
           // what's merged is what's committed: work left uncommitted would be lost
           const dirty = await uncommitted();

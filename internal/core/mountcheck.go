@@ -50,9 +50,6 @@ func ChatMountWants(spec *ChatSpec, paths ChatPaths) ([]MountWant, error) {
 		if err := add(paths.Cache, cacheMount); err != nil {
 			return nil, fmt.Errorf("the project's cache: %v", err)
 		}
-		if err := add(paths.GradleRO, gradleROMount); err != nil {
-			return nil, fmt.Errorf("the project's Gradle cache: %v", err)
-		}
 	}
 	if !spec.Lean {
 		for _, r := range spec.Repos {

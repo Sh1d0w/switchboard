@@ -43,6 +43,13 @@ var allTools = []ToolDef{
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
+	{"wait_for", "Wait for something in your container instead of sleeping: a line in a log file (file + pattern), a port that accepts connections (port), or a process that ends (pid). " +
+		"Returns as soon as it's there, or when a message arrives for you, or after timeout_seconds, with the log's last lines. Start the build or server in the background first, writing to a log " +
+		"(setsid nohup CMD > /work/.scratch/x.log 2>&1 < /dev/null &), then wait_for it. Use this instead of sleep N.",
+		obj(map[string]any{"file": str("A log file to watch (with pattern)"), "pattern": str("A regular expression; returns at the first line that matches, e.g. BUILD SUCCESSFUL|FAILED|error"),
+			"port":            map[string]any{"type": "integer", "description": "A TCP port on this container to wait for (a server coming up)"},
+			"pid":             map[string]any{"type": "integer", "description": "A process to wait for to end"},
+			"timeout_seconds": map[string]any{"type": "integer", "description": "At most this long (default 120, max 280)"}})},
 	{"list_agents", "List the agents in this project with their role, status and model.", obj(map[string]any{})},
 	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"drop_pending", "Drop a pending spawn (a spawn_agent refused at the agent limit, listed in Switchboard's state note at the start of your turn) that is no longer wanted. Give the reason; tell the user when it was work they asked for. To start one instead, call spawn_agent once a slot is free.",
@@ -126,6 +133,10 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 		switch d.Name {
 		case "report":
 			if t.Kind != "sub" {
+				continue
+			}
+		case "wait_for": // (it watches the container: a coordinator has no shell)
+			if e.leanNow(t) {
 				continue
 			}
 		case "accept":
@@ -527,6 +538,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 
 	case "advise":
 		return e.advise(ctx, rt, t, raw)
+
+	case "wait_for": // (the runner answers it in the container: runner/waitfor.ts)
+		return "", fmt.Errorf("wait_for runs in your container, and this chat's runner is older: wait with a short sleep and check, this time")
 
 	case "close_question": // (askclose.go)
 		return e.closeQuestion(t, s("id"), s("reason"))

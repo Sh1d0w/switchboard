@@ -135,6 +135,20 @@ Sends a message to another agent in the same project: the parent, one of its age
 
 <!-- source: internal/core/tools.go:39-40, internal/core/tools.go:148-159, internal/core/tools.go:538-559, runner/opencode-plugin.ts:1-56 -->
 
+### `switchboard_wait_for`
+
+Wait for something in the chat's own container instead of sleeping. Chats with a shell only (not a project's coordinator). Answered by the runner, in the container.
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | one of these | A log file to watch, with `pattern`. Read from its start. |
+| `pattern` | string | with `file` | A regular expression; it returns at the first line that matches (`BUILD SUCCESSFUL\|FAILED`). |
+| `port` | integer | one of these | A TCP port on `127.0.0.1` to wait for (a server coming up). |
+| `pid` | integer | one of these | A process to wait for to end. |
+| `timeout_seconds` | integer | no | At most this long: default 120, at most 280. |
+
+**Returns** as soon as it's there (`Matched after 12s: …`, `Port 8080 accepts connections (after 3s).`, `Process 123 has ended (after 40s).`), when a message arrives for the agent (`Stopped waiting after 25s: a message arrived for you (below).`; the message follows with the result), or at the timeout (`Timed out after 120s: …`), each with the log's last 15 lines when there's a `file`. Give exactly one of `file`, `port` or `pid`. The loop guard counts it as waiting.
+
 ### `switchboard_wait_for_messages`
 
 Waits for messages or reports from other agents, or from you. Agents use it instead of `sleep`.
