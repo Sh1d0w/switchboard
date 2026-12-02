@@ -8,6 +8,7 @@
         <file>ContextGauge.qml</file>
         <file>Inspector.qml</file>
         <file>ChangesView.qml</file>
+        <file>ChangesViewer.qml</file>
         <file>ChangedFileList.qml</file>
         <file>DiffView.qml</file>
         <file>StagedDiff.qml</file>

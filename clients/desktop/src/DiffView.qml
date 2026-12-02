@@ -105,7 +105,9 @@ FocusScope {
     readonly property int hoverRow: gutter.pressed ? gutterRow : codeRow
     // the diff's own keys and its cursor work only while the diff itself has the focus (not
     // a box or thread in it), and leave Ctrl/Alt/Meta shortcuts alone
-    readonly property bool keysHere: Window.activeFocusItem === list
+    // (the list hands its focus to its current row, a delegate: that's still the diff's, unlike a
+    // comment box further down)
+    readonly property bool keysHere: Window.activeFocusItem !== null && (Window.activeFocusItem === list || Window.activeFocusItem === list.currentItem)
     property int cursor: -1
     property int selFrom: -1
     property int selTo: -1

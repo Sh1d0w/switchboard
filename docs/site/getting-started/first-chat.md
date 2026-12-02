@@ -46,6 +46,7 @@ with its next turn, and the agent asks it for anything only it can do.
 The side panel (Ctrl+B) shows:
 
 - **Changes** (Ctrl+Shift+D): what this chat committed on its branch, per repository and file.
+  The maximize button by Refresh opens it large, to read and review the whole diff.
 - **Artifacts** (Ctrl+Shift+A): documents agents wrote, such as plans and reports.
 - **Memory** (Ctrl+Shift+M): the project's memory files.
 

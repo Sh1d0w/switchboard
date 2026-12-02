@@ -105,9 +105,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
-    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened
+    readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || changesViewer.opened
     // (also while one animates in or out)
-    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible
+    readonly property bool popupShown: picker.visible || settings.visible || projectDlg.visible || inbox.visible || artifactsBrowser.visible || automations.visible || artifactViewer.visible || changesViewer.visible
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -189,6 +189,8 @@ ApplicationWindow {
                 onClose: win.closeInspector()
                 artifactExpanded: artifactViewer.visible
                 onExpandArtifact: artifactViewer.open()
+                changesExpanded: changesViewer.visible
+                onExpandChanges: changesViewer.open()
                 onTabChanged: if (tab !== "artifacts") backend.closeArtifact()
                 onUseSkill: (name) => win.compose("/" + name + " ")
             }
@@ -269,6 +271,8 @@ ApplicationWindow {
 
     // The open artifact, large over the window (ArtifactViewer.qml)
     ArtifactViewer { id: artifactViewer; objectName: "artifactViewer" }
+    // The open chat's changes, large over the window (ChangesViewer.qml)
+    ChangesViewer { id: changesViewer; objectName: "changesViewer"; source: inspector.changes }
     AutomationsBrowser { id: automations; objectName: "automations" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.

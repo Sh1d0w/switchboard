@@ -564,6 +564,96 @@ struct AppHarness {
     }
 };
 
+// The whole window (Main.qml) as the app runs it, on a mock server that answers every request
+// (an empty list unless `custom` says otherwise), and preferences in a temporary directory;
+// SwitchboardTests::seedWindow gives it a project, its main chat and two agents. With SB_SHOTS set, shot() saves pictures there.
+struct MainWindowHarness {
+    QTemporaryDir config;
+    QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+    bool ready = false;
+    std::function<bool(const MockGitHost::Req &, int &, QByteArray &)> custom;
+    MockGitHost host;
+    Translator translator;
+    std::unique_ptr<Theme> theme = std::make_unique<Theme>();
+    std::unique_ptr<Markdown> md = std::make_unique<Markdown>(theme.get());
+    PreviewSandbox preview;
+    Schedule schedule;
+    Clipboard clipboard;
+    HostSetup hostSetup;
+    Backend backend{host.url()};
+    QStringList warnings;
+    int shotNo = 0;
+    const QString pid = "pj_window";
+    MainWindowHarness() {
+        host.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (custom && custom(r, status, body))
+                return true;
+            body = "[]";
+            return true;
+        };
+        if (!config.isValid())
+            return;
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (this window's prefs only)
+        QDir().mkpath(config.path() + "/switchboard");
+        QFile local(config.path() + "/switchboard/local"); // set up: no welcome screen
+        if (!local.open(QIODevice::WriteOnly) || !QSettings().allKeys().isEmpty())
+            return;
+        local.close();
+        ready = true; // (SwitchboardTests::seedWindow gives it its data)
+    }
+    ~MainWindowHarness() {
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                           oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
+        if (oldXdg.isEmpty())
+            qunsetenv("XDG_CONFIG_HOME");
+        else
+            qputenv("XDG_CONFIG_HOME", oldXdg);
+    }
+    QQuickWindow *open(std::unique_ptr<QQmlApplicationEngine> &engine) {
+        engine = std::make_unique<QQmlApplicationEngine>();
+        QObject::connect(engine.get(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
+            for (const auto &w : ws)
+                warnings << w.toString();
+        });
+        engine->addImageProvider("icon", new IconProvider);
+        for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                 {"translator", &translator}, {"theme", theme.get()}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"markdown", md.get()},
+                 {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}})
+            engine->rootContext()->setContextProperty(name, obj);
+        backend.setEngine(engine.get());
+        engine->load(QUrl("qrc:/Main.qml"));
+        if (engine->rootObjects().isEmpty())
+            return nullptr;
+        auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+        w->resize(1320, 860);
+        w->show();
+        w->requestActivate();
+        return QTest::qWaitForWindowExposed(w) ? w : nullptr;
+    }
+    void type(QQuickWindow *w, const QString &text) {
+        for (const QChar c : text) {
+            QTest::keyClick(w, c.toLatin1());
+            QTest::qWait(2);
+        }
+    }
+    void shot(QQuickWindow *w, const QString &name) {
+        const QString dir = qEnvironmentVariable("SB_SHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(400); // (animations done)
+        w->grabWindow().save(dir + QString("/window-%1-%2.png").arg(++shotNo).arg(name));
+    }
+    // the window's own files said nothing
+    QString ownWarnings() const {
+        QStringList out;
+        for (const QString &w : warnings)
+            if (QRegularExpression("(Main|Sidebar|ChatPane|Inspector|ChangesView|ChangesViewer|ChangedFileList)\\.qml").match(w).hasMatch())
+                out << w;
+        return out.join("\n");
+    }
+};
+
 class SwitchboardTests : public QObject {
     Q_OBJECT
 
@@ -615,6 +705,25 @@ public:
             pr("th_a", "portal", 38, "Fix login: first attempt", "sb/fix-login-1", "closed", false, "failing", false, 2, false, 3600 * 1000),
         };
         b.rebuildTree();
+    }
+
+private:
+    // A project, its main chat (open) and two agents, connected, for a MainWindowHarness.
+    static void seedWindow(Backend &backend, const QString &pid) {
+        backend.m_connected = true;
+        backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}}};
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}};
+        backend.m_projectId = pid;
+        backend.m_project = backend.m_projects.first().toMap();
+        for (auto [id, parent, kind, title] : std::initializer_list<std::tuple<const char *, const char *, const char *, const char *>>{
+                 {"main", "", "orchestrator", "Main chat"}, {"h1", "main", "sub", "Fix the login form"}, {"h2", "main", "sub", "Write the release notes"}})
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
+                                                     {"title", title}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}});
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
+        backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
     }
 
 private slots:
@@ -3817,85 +3926,17 @@ private slots:
     // panel's edge drags to resize it within limits (a double click: the default), and both stay
     // as the user left them for the next start. With SB_SHOTS set, pictures of each state.
     void windowSidebarHidesAndPanelResizes() {
-        QTemporaryDir config;
-        QVERIFY(config.isValid());
-        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
-        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
-        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (this test's prefs only)
-        auto restore = qScopeGuard([&] {
-            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
-                               oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
-            if (oldXdg.isEmpty())
-                qunsetenv("XDG_CONFIG_HOME");
-            else
-                qputenv("XDG_CONFIG_HOME", oldXdg);
-        });
-        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
-        QFile local(config.path() + "/switchboard/local"); // set up: no welcome screen
-        QVERIFY(local.open(QIODevice::WriteOnly));
-        local.close();
-        QVERIFY(QSettings().allKeys().isEmpty());
-
-        Translator translator;
-        Theme theme;
-        Markdown md(&theme);
-        PreviewSandbox preview;
-        Schedule schedule;
-        Clipboard clipboard;
-        HostSetup hostSetup;
-        MockGitHost host; // (answers, so the app stays connected; what it asks for is empty)
-        host.custom = [](const MockGitHost::Req &, int &, QByteArray &body) { body = "[]"; return true; };
-        Backend backend(host.url());
-        const QString pid = "pj_window";
-        backend.m_connected = true;
-        backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}}};
-        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}};
-        backend.m_projectId = pid;
-        backend.m_project = backend.m_projects.first().toMap();
-        for (auto [id, parent, kind, title] : std::initializer_list<std::tuple<const char *, const char *, const char *, const char *>>{
-                 {"main", "", "orchestrator", "Main chat"}, {"h1", "main", "sub", "Fix the login form"}, {"h2", "main", "sub", "Write the release notes"}})
-            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
-                                                     {"title", title}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}});
-        backend.m_collapsed.remove(pid);
-        backend.rebuildTree();
-        backend.m_threadId = "main";
-        backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
-        backend.m_chat.apply(ev(2, "assistant_message", {{"text", "On it."}}));
-        backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
-
-        QStringList warnings;
-        int shotNo = 0;
-        auto open = [&](std::unique_ptr<QQmlApplicationEngine> &engine) -> QQuickWindow * {
-            engine = std::make_unique<QQmlApplicationEngine>();
-            QObject::connect(engine.get(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
-                for (const auto &w : ws)
-                    warnings << w.toString();
-            });
-            engine->addImageProvider("icon", new IconProvider);
-            for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
-                     {"translator", &translator}, {"theme", &theme}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"markdown", &md},
-                     {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}})
-                engine->rootContext()->setContextProperty(name, obj);
-            backend.setEngine(engine.get());
-            engine->load(QUrl("qrc:/Main.qml"));
-            if (engine->rootObjects().isEmpty())
-                return nullptr;
-            auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
-            w->resize(1320, 860);
-            w->show();
-            w->requestActivate();
-            return QTest::qWaitForWindowExposed(w) ? w : nullptr;
-        };
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        Backend &backend = mw.backend;
+        QStringList &warnings = mw.warnings;
+        auto open = [&](std::unique_ptr<QQmlApplicationEngine> &engine) { return mw.open(engine); };
         auto item = [](QQuickWindow *w, const char *name) { return w->findChild<QQuickItem *>(name); };
         auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
-        auto shot = [&](QQuickWindow *w, const QString &name) {
-            const QString dir = qEnvironmentVariable("SB_SHOTS");
-            if (!dir.isEmpty()) {
-                QTest::qWait(400); // (animations done)
-                w->grabWindow().save(dir + QString("/window-%1-%2.png").arg(++shotNo).arg(name));
-            }
-        };
+        auto shot = [&](QQuickWindow *w, const QString &name) { mw.shot(w, name); };
         auto pref = [](const char *key) { return QSettings().value(QString("ui/layout/") + key); };
+        (void)backend;
 
         std::unique_ptr<QQmlApplicationEngine> engine;
         QQuickWindow *w = open(engine);
@@ -3978,8 +4019,96 @@ private slots:
         shot(w, "reopened");
         engine.reset();
 
-        for (const QString &warning : std::as_const(warnings)) // (only the window's own files)
-            QVERIFY2(!QRegularExpression("(Main|Sidebar|ChatPane|Inspector)\\.qml").match(warning).hasMatch(), qPrintable(warning));
+        (void)warnings;
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
+    }
+
+    // The Changes tab opens large over the window (its maximize button): the files in a column
+    // beside the diff, on the file the side panel showed; a file picked there is the side
+    // panel's when it closes (Esc, or its own button). The side panel's view waits meanwhile.
+    void changesOpenLarge() {
+        MainWindowHarness mw;
+        QVERIFY(mw.ready);
+        seedWindow(mw.backend, mw.pid);
+        mw.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method != "GET" || r.path != "/threads/h1/changes")
+                return false;
+            QString patch = "@@ -1,40 +1,44 @@\n";
+            for (int i = 1; i <= 40; ++i)
+                patch += i % 7 == 0 ? QString("-old line %1\n+new line %1, now a good deal longer than it was before the change\n").arg(i) : QString(" line %1\n").arg(i);
+            patch += "+added a\n+added b\n+added c\n+added d";
+            const QJsonObject f1{{"path", "src/auth/LoginForm.tsx"}, {"added", 9}, {"removed", 5}, {"patch", patch}};
+            const QJsonObject f2{{"path", "src/auth/session.ts"}, {"added", 2}, {"removed", 0}, {"patch", "@@ -1 +1,3 @@\n x\n+y\n+z"}};
+            const QJsonObject f3{{"path", "README.md"}, {"added", 1}, {"removed", 1}, {"patch", "@@ -1 +1 @@\n-Old\n+New"}};
+            out = QJsonDocument(QJsonArray{QJsonObject{{"repo", "web"}, {"branch", "sb/h1"}, {"base", "main"}, {"head", QString(40, 'a')},
+                                                       {"commits", QJsonArray{"aaaaaaa Fix the login form"}}, {"truncated", false},
+                                                       {"files", QJsonArray{f1, f2, f3}}}})
+                      .toJson();
+            return true;
+        };
+        mw.backend.m_threadId = "h1";
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = mw.open(engine);
+        QVERIFY2(w, qPrintable(mw.warnings.join("\n")));
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        QTest::keyClick(w, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier); // the Changes tab
+        auto *side = w->findChild<QQuickItem *>("changesView");
+        auto *viewer = w->findChild<QObject *>("changesViewer");
+        QVERIFY(side && viewer);
+        QTRY_COMPARE(side->property("repos").toList().size(), 1);
+        QTRY_VERIFY(side->isVisible());
+        side->setProperty("fileIndex", 1); // the user looks at the second file
+        mw.shot(w, "changes-side");
+
+        QQuickItem *expand = nullptr;
+        for (auto *i : side->findChildren<QQuickItem *>("changesExpand"))
+            if (i->isVisible())
+                expand = i;
+        QVERIFY(expand);
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(expand));
+        QTRY_VERIFY(viewer->property("opened").toBool());
+        auto *big = qobject_cast<QQuickItem *>(viewer->property("view").value<QObject *>());
+        QVERIFY(big);
+        QTRY_VERIFY(big->isVisible());
+        QTRY_VERIFY(!side->isVisible()); // (one view at a time)
+        QCOMPARE(big->property("fileIndex").toInt(), 1); // where the side panel was
+        QCOMPARE(big->property("repos").toList().size(), 1);
+        QVERIFY(big->width() >= 1200);
+        auto *files = big->findChild<QQuickItem *>("changedFiles");
+        auto *diff = big->findChild<QQuickItem *>("diffView");
+        QVERIFY(files && diff);
+        QTRY_VERIFY(diff->width() > 800); // the diff beside the files, not under them
+        QVERIFY(files->height() > 600);
+        QCOMPARE(diff->property("path").toString(), QString("src/auth/session.ts"));
+        big->setProperty("fileIndex", 0); // the user picks the long one
+        QTRY_COMPARE(diff->property("path").toString(), QString("src/auth/LoginForm.tsx"));
+        // reviewing works there as beside the chat: a line, then C, opens a comment box on it
+        auto composer = [&] { return diff->property("composer").value<QJSValue>().toVariant().toMap(); };
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(diff));
+        QTRY_VERIFY(diff->property("keysHere").toBool());
+        QTest::keyClick(w, Qt::Key_Down);
+        QTest::keyClick(w, Qt::Key_C);
+        QTRY_COMPARE(composer().value("path").toString(), QString("src/auth/LoginForm.tsx"));
+        mw.type(w, "Validate the email before submitting");
+        mw.shot(w, "changes-large-comment");
+        QTest::keyClick(w, Qt::Key_Escape); // (the box takes Esc first: armed to discard, the view stays)
+        QVERIFY(viewer->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape);
+        QTRY_VERIFY(composer().isEmpty());
+        QVERIFY(viewer->property("visible").toBool());
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(diff)); // (focus back on the diff, out of the gone box)
+
+        QTRY_VERIFY(diff->property("cursor").toInt() >= 0);
+        QTest::keyClick(w, Qt::Key_Escape); // the line cursor goes first
+        QTRY_COMPARE(diff->property("cursor").toInt(), -1);
+        QVERIFY(viewer->property("visible").toBool());
+        QTest::keyClick(w, Qt::Key_Escape); // then back to the side panel, on that file
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        QTRY_VERIFY(side->isVisible());
+        QCOMPARE(side->property("fileIndex").toInt(), 0);
+        QTest::keyClick(w, Qt::Key_Escape); // (Esc with no popup open leaves the panel alone)
+        QVERIFY(side->isVisible());
+        QVERIFY2(mw.ownWarnings().isEmpty(), qPrintable(mw.ownWarnings()));
     }
 
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
