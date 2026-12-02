@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,5 +108,53 @@ func TestUserMessageMidTurnIsAnswered(t *testing.T) {
 	post("todo_update", `{"items":[{"content":"Fix","status":"completed"}]}`)
 	if got := count() - before; got != 2 {
 		t.Fatalf("a changed list: %d updates", got)
+	}
+}
+
+// The user's message that starts a turn wants a line back as much as one sent mid-turn: a
+// coordinator that goes straight to its agents and waits on them is told.
+func TestUserMessageStartingATurnIsAnswered(t *testing.T) {
+	a := newAdvisorSetup(t)
+	lead, _ := a.e.st.Thread(a.lead.ID)
+	rt := &threadRT{id: lead.ID, ch: make(chan struct{}), machine: store.LocalMachine, started: time.Now()}
+	rt.ctl = a.e.ctlHandler(rt)
+	post := func(typ, payload string) {
+		t.Helper()
+		b, _ := json.Marshal([]map[string]any{{"type": typ, "payload": json.RawMessage(payload)}})
+		if code := ctlCall(t, rt, "POST", "/events", string(b)); code != http.StatusNoContent {
+			t.Fatalf("events: %d", code)
+		}
+	}
+	nudge := func() string {
+		rt.mu.Lock()
+		defer rt.mu.Unlock()
+		return rt.loop.nudge
+	}
+	rt.userStarts([]store.Mail{{Kind: "user", Body: "well fix whatever has to be fixed\nand merge it"}})
+	post("run_started", `{"mail_ids":[]}`)
+	for i, title := range []string{"switchboard_send_message", "switchboard_wait_for_messages", "switchboard_send_message"} {
+		post("tool_call", fmt.Sprintf(`{"id":"c%d","title":%q,"kind":"other","status":"completed","input":"{}","output":"ok"}`, i, title))
+	}
+	if !strings.Contains(nudge(), `The user wrote to you 3 tool calls ago ("well fix whatever has to be fixed")`) {
+		t.Fatalf("not told: %q", nudge())
+	}
+
+	// a turn an agent's report started wants no line back; nor one where it answered at once
+	rt.userStarts([]store.Mail{{Kind: "report", Body: "done"}})
+	post("run_started", `{"mail_ids":[]}`)
+	for i := 0; i < 5; i++ {
+		post("tool_call", fmt.Sprintf(`{"id":"r%d","title":"switchboard_send_message","kind":"other","status":"completed","input":"{}","output":"ok"}`, i))
+	}
+	if strings.Contains(nudge(), "The user wrote to you") {
+		t.Fatalf("a report's turn was told: %q", nudge())
+	}
+	rt.userStarts([]store.Mail{{Kind: "user", Body: "status?"}})
+	post("run_started", `{"mail_ids":[]}`)
+	post("assistant_text", `{"text":"On it: two testers are running."}`)
+	for i := 0; i < 5; i++ {
+		post("tool_call", fmt.Sprintf(`{"id":"s%d","title":"switchboard_team_status","kind":"other","status":"completed","input":"{}","output":"ok"}`, i))
+	}
+	if strings.Contains(nudge(), "The user wrote to you") {
+		t.Fatalf("told though it answered: %q", nudge())
 	}
 }

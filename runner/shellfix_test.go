@@ -50,7 +50,7 @@ func TestFixShell(t *testing.T) {
 		{`(cd app && make > m.log 2>&1) > /dev/null 2>&1 &`, ""},
 		{`cd app && go test ./... &`, ""},
 		{`cd a && go test ./... > a.log & cd b && go test ./... > b.log & wait; cat a.log b.log`, ""},
-		{`cd app && make 2>&1 | tee m.log &`, ""},
+		{`cd app && make 2>&1 | grep -v warn > m.log &`, ""},
 		{"cd app && cat > x.sh <<'EOF'\nrun &\nEOF", ""},
 		{`echo "a && b > c &"`, ""},
 		{`go build ./... 2>&1 >/dev/null && echo ok`, ""},
@@ -163,5 +163,44 @@ func TestFixShellRuns(t *testing.T) {
 	}
 	if st, _ := s2.Process.Wait(); st == nil || st.Exited() { // (and it still killed what it was meant to: by a signal)
 		t.Fatalf("the fixed pkill left the process running: %v", st)
+	}
+}
+
+// A piped check whose pipelines all end in tail, tee or cat gets pipefail, without a note: its
+// exit is then its own. Anything else stays as written.
+func TestFixShellPipefail(t *testing.T) {
+	const pf = "set -o pipefail; "
+	cases := []struct{ in, want string }{
+		{`cd /work/app && go test ./... 2>&1 | tail -20`, pf + `cd /work/app && go test ./... 2>&1 | tail -20`},
+		{`  npm test |& tee /work/.scratch/t.log | tail -5`, pf + `npm test |& tee /work/.scratch/t.log | tail -5`},
+		{`make 2>&1 | cat; echo finished`, pf + `make 2>&1 | cat; echo finished`},
+		// left alone: head or grep (SIGPIPE, no match), a pipe it can't see whole, pipefail set, no pipe, a loop
+		{`go test ./... | head -40`, ""},
+		{`go test ./... 2>&1 | grep FAIL`, ""},
+		{`yes | head -1 && go test ./... | tail`, ""},
+		{`(yes | head -1) && go test ./... | tail`, ""},
+		{`echo $(ls | head -1) | tail`, ""},
+		{`set -o pipefail; go test | tail`, ""},
+		{`go test ./...`, ""},
+		{`for d in a b; do go test ./$d | tail -3; done`, ""},
+		{`echo "a | b" && go vet`, ""},
+	}
+	var ins []string
+	for _, c := range cases {
+		ins = append(ins, c.in)
+	}
+	res := fixShellAll(t, ins)
+	for i, c := range cases {
+		got, _ := res[i]["command"].(string)
+		if notes, _ := res[i]["notes"].([]any); len(notes) != 0 {
+			t.Errorf("%q: notes %v", c.in, notes)
+		}
+		want := c.want
+		if want == "" {
+			want = c.in
+		}
+		if got != want {
+			t.Errorf("%q\n got  %q\n want %q", c.in, got, want)
+		}
 	}
 }

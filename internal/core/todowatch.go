@@ -12,7 +12,8 @@ package core
 // and todoStaleAge (both: twenty quick reads aren't a stale list, and neither is one long
 // build), Switchboard hands it a note with its next tool result: bring the list up to date,
 // and tell the user in a line what it has found that they should know. An agent with no list
-// at all is asked to write one. Calls that wait on purpose don't count, the counts start
+// at all is asked to write one, and one working on past a list it finished (more work came by
+// message) to put the new steps on it. Calls that wait on purpose don't count, the counts start
 // afresh after each note, and a turn gets at most todoNudgesPerTurn of them.
 //
 // The numbers come from replaying the live server's 139 chats (627 turns): with 25 calls and
@@ -123,6 +124,8 @@ func (e *Engine) watchTodos(rt *threadRT, t *store.Thread, typ string, payload j
 			note = staleTodoNote(t, w.current, w.started, w.calls, now.Sub(w.since))
 		case !w.list && t.Kind == "sub":
 			note = noTodoNote(w.calls)
+		case w.list: // a list all done while it works on (more work came by message)
+			note = doneTodoNote(w.calls)
 		default:
 			return
 		}
@@ -162,6 +165,12 @@ func staleTodoNote(t *store.Thread, current string, started bool, calls int, age
 	return text + who + ": if you've found something since your last message that they should know (a bug, a blocker, a " +
 		"result that changes the picture, a decision you made), say it in a line or two of text alongside your next tool call, " +
 		"and keep working: don't end your turn for it. Don't narrate routine steps."
+}
+
+// doneTodoNote: an agent working on with every item of its list done.
+func doneTodoNote(calls int) string {
+	return fmt.Sprintf("[Switchboard] Every item on your todo list is done, yet you've made %d tool calls since: put the "+
+		"steps you're working on now on it with your todo tool (the one you're on in_progress): the user follows your progress only there.", calls)
 }
 
 // noTodoNote: an agent working without a list.

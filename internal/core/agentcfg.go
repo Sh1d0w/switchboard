@@ -72,12 +72,14 @@ func compactReserve(context, output int) int {
 
 // chatPermissions: OpenCode's tools as the chat may use them. The coordinator has no checkout
 // and delegates all work, so it neither runs commands nor edits files (when it did, their
-// output filled its context for good).
+// output filled its context for good). OpenCode's task tool starts sub-agents of its own
+// that Switchboard can't see, stop or show (agents start agents with switchboard_spawn_agent);
+// its description was ~1k tokens of every request, for 3 calls in 16.6k.
 func chatPermissions(t *store.Thread, perm string) map[string]string {
 	if leanChat(t) {
-		return map[string]string{"edit": "deny", "bash": "deny", "webfetch": "allow", "skill": "deny"}
+		return map[string]string{"edit": "deny", "bash": "deny", "webfetch": "allow", "skill": "deny", "task": "deny"}
 	}
-	return map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny"}
+	return map[string]string{"edit": perm, "bash": perm, "webfetch": "allow", "skill": "deny", "task": "deny"}
 }
 
 // writeAgentConfig writes a chat's agent config into its cfg dir on this machine.
@@ -189,9 +191,11 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// skill: OpenCode's own skills come from files an agent can write (the workspace, its
 		// home); Switchboard's skill tool serves the project's instead
 		"permission": chatPermissions(t, perm),
-		// summarise the conversation as it fills the context (at compactAt of it); old tool output
-		// is pruned first
-		"compaction": map[string]any{"auto": true, "prune": true, "reserved": compactReserve(chatContext, chatOutput)},
+		// summarise the conversation as it fills the context (at compactAt of it). An agent's old
+		// tool output (builds, test runs) is pruned first; a coordinator's isn't: its tool results
+		// are small, each prune rewrites the conversation (the provider's cache of it is lost:
+		// 130-230k tokens read again), and refresh.go starts it afresh well before compaction
+		"compaction": map[string]any{"auto": true, "prune": !leanChat(t), "reserved": compactReserve(chatContext, chatOutput)},
 		// messages that arrive mid-turn are handed over after each tool call
 		"plugin": []string{"/sb/runner/opencode-plugin.ts"},
 		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages

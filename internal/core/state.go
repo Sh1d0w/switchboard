@@ -457,9 +457,9 @@ func (e *Engine) stateSiblingRows(all []store.PullRequest, shown []stateAgent) [
 // refresh brief, when its session was just started afresh), then the messages.
 func (e *Engine) turnPrompt(t *store.Thread, mails []store.Mail, text string) string {
 	if !leanChat(t) {
-		return text
+		return text + e.followUpTodoNote(t, mails)
 	}
-	return e.stateBlock(t) + "\n\n" + e.refreshPrompt(t, mails, text)
+	return e.stateBlock(t) + "\n\n" + e.refreshPrompt(t, mails, text) + e.followUpTodoNote(t, mails)
 }
 
 // ---------- pending spawns ----------
@@ -552,4 +552,37 @@ func (e *Engine) DropPendingSpawn(id, reason string) error {
 		Body: fmt.Sprintf("[Switchboard] The user dropped pending spawn %s (%s) from the app%s: %s. Don't start that work again unless they ask for it.",
 			p.ID, stateLine(p.Role, 40), why, stateLine(p.Task, 160))})
 	return nil
+}
+
+// followUpTodoNote: a message from an agent's coordinator or the user (not its first task,
+// which has its own reminder) may add work or change its scope; so may the user's next message
+// in a plain chat or a coordinator that keeps a list (a coordinator's agents' messages are
+// their work, not new work: only the user's count there). The list is how the user
+// follows it, and the todo watch only notices a list that stands still with something open:
+// a list left all done, or with steps the message made wrong, would go unnoticed.
+func (e *Engine) followUpTodoNote(t *store.Thread, mails []store.Mail) string {
+	work := false
+	for _, m := range mails {
+		switch m.Kind {
+		case "task":
+			return ""
+		case "user":
+			work = true
+		case "agent":
+			work = work || t.Kind == "sub"
+		}
+	}
+	if !work || t.Automation != "" { // (an automation's run: nobody follows it live)
+		return ""
+	}
+	items := e.todosOf(t)
+	if len(items) == 0 && t.Kind != "sub" { // (a plain chat or coordinator keeps one only for work of several steps)
+		return ""
+	}
+	if open, _ := openTodoLines(items, ""); open == "" {
+		return "\n\n[Switchboard] Your todo list has nothing open. If this message gives you more work, put its steps on " +
+			"the list with your todo tool before anything else (the one you start in_progress): the user follows your progress there."
+	}
+	return "\n\n[Switchboard] If this message adds work or changes your task, adjust your todo list first (add, drop or " +
+		"reorder steps, the one you're on in_progress): the user follows your progress there."
 }

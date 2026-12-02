@@ -281,3 +281,45 @@ func TestControlForAGoneCallerWaitsForTheNext(t *testing.T) {
 		t.Fatalf("the command was lost: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// New work by message reaches an agent with a word about its todo list: put the steps on a list
+// that has nothing open, adjust one that has. Its first task (its own reminder) and a turn with
+// no message from its coordinator or the user get none.
+func TestFollowUpAsksToReplan(t *testing.T) {
+	a := newAdvisorSetup(t)
+	e := a.e
+	h, _ := e.st.Thread(a.helper.ID)
+	agent := []store.Mail{{Kind: "agent", Body: "Fix the alias and merge"}}
+	_ = e.st.SetTodos(h.ID, []byte(`[{"content":"Run build and tests","status":"completed"}]`))
+	if got := e.turnPrompt(h, agent, "msg"); !strings.Contains(got, "nothing open") || !strings.Contains(got, "put its steps on the list") {
+		t.Errorf("all done: %q", got)
+	}
+	_ = e.st.SetTodos(h.ID, []byte(`[{"content":"Run build and tests","status":"in_progress"}]`))
+	if got := e.turnPrompt(h, agent, "msg"); !strings.Contains(got, "adjust your todo list first") {
+		t.Errorf("open steps: %q", got)
+	}
+	for _, mails := range [][]store.Mail{{{Kind: "task", Body: "x"}}, {{Kind: "system", Body: "x"}}} {
+		if got := e.turnPrompt(h, mails, "msg"); got != "msg" {
+			t.Errorf("%s: %q", mails[0].Kind, got)
+		}
+	}
+	// a coordinator: the user's message, once it keeps a list; its agents' messages are their work
+	lead, _ := e.st.Thread(a.lead.ID)
+	_ = e.st.SetTodos(lead.ID, []byte(`[{"content":"Add/Sub agent","status":"completed"}]`))
+	if got := e.followUpTodoNote(lead, agent); got != "" {
+		t.Errorf("the coordinator, an agent's message: %q", got)
+	}
+	if got := e.turnPrompt(lead, []store.Mail{{Kind: "user", Body: "Also add Neg"}}, "Also add Neg"); !strings.Contains(got, "Your todo list has nothing open") {
+		t.Errorf("the coordinator, the user's message: %q", got)
+	}
+	// a plain chat: only once it keeps a list
+	h.Kind = "chat"
+	user := []store.Mail{{Kind: "user", Body: "Also add Title"}}
+	if got := e.followUpTodoNote(h, user); !strings.Contains(got, "adjust your todo list first") {
+		t.Errorf("plain chat with a list: %q", got)
+	}
+	_ = e.st.SetTodos(h.ID, []byte(`[]`))
+	if got := e.followUpTodoNote(h, user); got != "" {
+		t.Errorf("plain chat without a list: %q", got)
+	}
+}

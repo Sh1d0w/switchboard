@@ -126,10 +126,12 @@ func TestTodoWatchLeavesAlone(t *testing.T) {
 	if n := rt.takeNudge(); n != "" {
 		t.Fatalf("the check after a wait: %q", n)
 	}
+	// nothing open, yet it works on (more work came by message): put the new steps on the list
 	a.e.watchTodos(rt, h, "todo_update", todoList("Fix it=completed", "Old idea=cancelled"))
-	if n := run(h, rt, shCall("go test ./...", "ok")); n != "" {
+	if n := run(h, rt, shCall("go test ./...", "ok")); !strings.HasPrefix(n, "[Switchboard] Every item on your todo list is done, yet you've made 25 tool calls since") {
 		t.Fatalf("nothing open: %q", n)
 	}
+	a.e.loopWatch(rt, h, "run_started", nil) // (a new turn: its notes start afresh)
 	lead, _ := a.e.st.Thread(a.lead.ID)
 	lrt := &threadRT{id: lead.ID, ch: make(chan struct{})}
 	a.e.loopWatch(lrt, lead, "run_started", nil)

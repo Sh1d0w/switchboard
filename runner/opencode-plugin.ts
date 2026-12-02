@@ -72,10 +72,10 @@ export const SwitchboardMessages = async () => ({
     try {
       const { fixShell, checkSyntax } = await import("./shellfix.ts");
       const r = fixShell(output.args.command);
-      if (!r.notes.length || !(await checkSyntax(r.command))) return; // (a rewrite bash doesn't read: the command as written)
+      if (r.command === output.args.command || !(await checkSyntax(r.command))) return; // (a rewrite bash doesn't read: the command as written)
       output.args.command = r.command;
       if (fixed.size > 200) fixed.clear(); // (calls whose result never came: denied, aborted)
-      fixed.set(input.callID, r.notes);
+      if (r.notes.length) fixed.set(input.callID, r.notes);
     } catch {} // (a fix that fails leaves the command as the agent wrote it)
   },
   "tool.execute.after": async (input: { tool?: unknown; callID?: string } | undefined, output: { output?: unknown; metadata?: any }) => {
