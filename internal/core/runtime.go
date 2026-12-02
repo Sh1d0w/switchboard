@@ -440,6 +440,9 @@ func (e *Engine) chatSpec(t *store.Thread, p *store.Project) (*ChatSpec, error) 
 		spec.Image.Bootstrap, spec.Lean = "", true
 	}
 	secs, _ := e.st.Secrets(p.ID)
+	if !lean { // (first: the project's own variables override them)
+		spec.Env = append(spec.Env, cacheEnv()...)
+	}
 	for k, v := range p.Env {
 		spec.Env = append(spec.Env, k+"="+v)
 	}
@@ -502,6 +505,7 @@ type ChatPaths struct {
 	Identity                                                                 string // the host's machine-id file (HostIdentity)
 	Cleaner                                                                  string // an image to remove root-owned leftovers with (RemoveTree)
 	Container                                                                string // the container's name (chatContainerName; "": sb-<thread>)
+	Cache, GradleRO                                                          string // the project's package caches (caches.go; "": none)
 }
 
 // HostIdentity is a machine-id shared by every chat container on a host (with a fixed
@@ -571,6 +575,9 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 			args = append(args, "-v", paths.Upstream+":/sb/upstream:ro")
 		}
 	}
+	if !spec.Lean {
+		args = append(args, cacheArgs(paths)...) // (caches.go)
+	}
 	return append(args, "-v", paths.Secrets+":/sb/secrets",
 		"--hostname", "switchboard", "-v", paths.Identity+":/etc/machine-id:ro",
 		"-w", "/work", image, "node", "/sb/runner/main.ts")
@@ -587,6 +594,11 @@ func writeChatFiles(spec *ChatSpec, paths ChatPaths) error {
 	}
 	for _, d := range []string{paths.Work, paths.Home, paths.Upstream} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if !spec.Lean {
+		if err := cacheDirs(paths); err != nil {
 			return err
 		}
 	}
@@ -770,6 +782,9 @@ func (e *Engine) startContainer(threadID string, warm bool) error {
 	paths := ChatPaths{Work: filepath.Join(td, "work"), Home: filepath.Join(td, "home"), Cfg: e.cfgDir(t.ID), Sock: e.sockDir(t.ID),
 		Runner: e.cfg.RunnerDir, Memory: e.memoryDir(p.ID), Repos: e.reposDir(p.ID), Upstream: e.upstreamDir(p.ID),
 		Secrets: filepath.Join(e.cfg.RunDir, "s", t.ID), EnvFile: filepath.Join(e.cfg.RunDir, "s", t.ID+".env")}
+	if !spec.Lean {
+		paths.Cache, paths.GradleRO = filepath.Join(e.projectDir(p.ID), "cache"), filepath.Join(e.projectDir(p.ID), "gradle-ro")
+	}
 	paths.Cleaner = e.images.BaseTag()
 	if paths.Identity, err = HostIdentity(e.cfg.DataDir); err != nil {
 		return err

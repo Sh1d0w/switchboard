@@ -57,6 +57,7 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
+  sbctl project cache-clear <id>                     empty the project's shared package caches (Go, npm, pip, Gradle…)
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
                                                      --wait: follow until it and its agents finish
@@ -764,6 +765,15 @@ func projectCmd(args []string) error {
 			return err
 		}
 		return call("PUT", "/projects/"+pos[0]+"/secrets/"+pos[1], map[string]string{"value": pos[2], "scope": *scope}, nil)
+	case "cache-clear":
+		if err := need(args, 1, "project cache-clear <id>"); err != nil {
+			return err
+		}
+		if err := call("DELETE", "/projects/"+args[0]+"/cache", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("package caches emptied")
+		return nil
 	case "build":
 		fs := flag.NewFlagSet("build", flag.ExitOnError)
 		force := fs.Bool("force", false, "")

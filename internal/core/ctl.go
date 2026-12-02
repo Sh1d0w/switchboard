@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -252,6 +253,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				}
 				_ = json.Unmarshal(ev.Payload, &fin)
 				e.goBG(func() { e.tidyTurnEnded(t.ID, fin.StopReason) }) // a memory tidy that ended without reporting
+				if rt.machine == store.LocalMachine && !leanChat(t) { // what its Gradle downloaded, for the project's other chats (caches.go)
+					e.goBG(func() {
+						promoteGradle(ChatPaths{Home: filepath.Join(e.threadDir(t.ID), "home"), GradleRO: filepath.Join(e.projectDir(t.ProjectID), "gradle-ro")},
+							t.ProjectID, e.images.BaseTag(), e.cfg.UID, e.cfg.GID)
+					})
+				}
 				e.goBG(func() { // a plain chat that ended with its todo list open (todoend.go)
 					if cur, err := e.st.Thread(t.ID); err == nil {
 						e.todosLeftOpen(cur, fin.StopReason)

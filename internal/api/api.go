@@ -394,6 +394,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	h("PUT /api/v1/projects/{id}/secrets/{name}", a.putSecret)
+	// the project's package caches (Go, npm, pnpm, pip, uv, Composer, Bundler, Gradle's
+	// read-only one) on this server, emptied: its chats download again (core/caches.go)
+	h("DELETE /api/v1/projects/{id}/cache", func(w http.ResponseWriter, r *http.Request) error {
+		return ok(w, a.e.ClearProjectCache(r.PathValue("id")))
+	})
 	h("DELETE /api/v1/projects/{id}/secrets/{name}", func(w http.ResponseWriter, r *http.Request) error {
 		defer a.e.InvalidateSecrets(r.PathValue("id"))
 		return ok(w, a.st.DeleteSecret(r.PathValue("id"), r.PathValue("name")))
