@@ -49,7 +49,13 @@ Changing it re-reads the conversation once (the provider's prompt cache doesn't 
 A self-hosted model takes low, medium and high once its capability test saw it reason (the
 **reasoning** chip). Switchboard sends the level as `reasoning_effort`, which OpenAI-compatible
 servers read. **Default** sends none, so the server's own default holds; some servers then
-barely reason, so set a project's **Default effort** for them.
+barely reason, so set a project's **Default effort** for them (or the server's own default:
+squid5090 takes `--effort`).
+
+More effort isn't always better for an agent. On a small model (inkling-2-mini) working real
+bugs in this repository, **high** passed fewer tasks than **low** and made two to three times
+the tool calls, with more "fixed" claims its tests didn't back. Keep a small model on low and
+raise it for single questions that need deep reasoning, not for agent work.
 
 Agents get their parent's effort when they run the parent's model, and their model's default
 otherwise. Ask for one and the coordinator passes it: *"review it on Opus 5.5 at max
