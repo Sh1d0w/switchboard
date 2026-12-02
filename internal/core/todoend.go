@@ -24,7 +24,10 @@ import (
 var todoEndAsked sync.Map
 
 func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
-	if t.Kind != "chat" || stopReason != "end_turn" || e.isTidy(t) || t.DoneBy != "" {
+	// (not an automation's chat: its run is over and nobody watches it; not one the user
+	// stopped or archived as the turn ended)
+	if t.Kind != "chat" || stopReason != "end_turn" || e.isTidy(t) || t.DoneBy != "" || t.Automation != "" ||
+		t.Archived || t.Status != "idle" {
 		return
 	}
 	open := e.openTodoLines(t)
@@ -37,7 +40,11 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	if qs, _ := e.st.OpenQuestions(t.ID); len(qs) > 0 {
 		return
 	}
-	if evs, _ := e.st.RecentEvents(t.ID, []string{"assistant_text"}, 1); len(evs) > 0 {
+	var turn int64 // (this turn's start)
+	if evs, _ := e.st.RecentEvents(t.ID, []string{"run_started"}, 1); len(evs) > 0 {
+		turn = evs[len(evs)-1].ID
+	}
+	if evs, _ := e.st.RecentEvents(t.ID, []string{"assistant_text"}, 1); len(evs) > 0 && evs[len(evs)-1].ID > turn {
 		var p struct{ Text string }
 		if json.Unmarshal(evs[len(evs)-1].Payload, &p) == nil && strings.HasSuffix(strings.TrimSpace(p.Text), "?") {
 			return // (it asked the user something: the open items wait for the answer)
@@ -47,6 +54,9 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 	if evs, _ := e.st.RecentEvents(t.ID, []string{"user_message"}, 1); len(evs) > 0 {
 		userMsg = evs[len(evs)-1].ID
 	}
+	if userMsg > turn && turn > 0 {
+		return // (the user wrote as the turn ended: their message starts the next one)
+	}
 	if last, ok := todoEndAsked.Load(t.ID); ok && last.(int64) == userMsg {
 		return
 	}
@@ -55,7 +65,7 @@ func (e *Engine) todosLeftOpen(t *store.Thread, stopReason string) {
 		"The user sees that list as your progress. Update it now with your todo tool: mark what you finished completed and "+
 		"what you dropped cancelled, and leave open only what's really still to do. Don't redo any work or repeat your answer: "+
 		"just update the list (one short line to the user if something is really left).", strings.Join(open, "; "))
-	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, Kind: "system", Body: body}); err == nil {
+	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "system", Kind: "system", Body: body}); err == nil { // ("system": a context clear drops it)
 		e.wake(t.ID)
 	}
 }
