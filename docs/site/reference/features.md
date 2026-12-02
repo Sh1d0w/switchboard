@@ -424,6 +424,14 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** nothing to do (the note shows in the call's output).
 - **Parity:** server-side (the runner).
 
+### HELP-020 · A project's chats share package caches
+
+- **Behaviour:** Every agent used to start with empty caches and download its project's dependencies again ("go: downloading" in 36 calls across 31 chats of the live server, 11 of them past the shell's timeout). Each project now has one cache directory, mounted read-write at `/sb/cache` in its chats (not coordinators), and the package managers are pointed into it by their own variables: `GOMODCACHE` and `GOCACHE` (Go), `npm_config_cache` (npm), `PIP_CACHE_DIR` (pip), `UV_CACHE_DIR` (uv), `COMPOSER_CACHE_DIR` (Composer), `BUNDLE_USER_CACHE` (Bundler): only caches safe for several containers at once. The project's own environment variables override them. **Gradle** can't share a live cache between containers (its lock hand-over can't reach another container's network), so it reads a read-only cache at `/sb/gradle-ro` (`GRADLE_RO_DEP_CACHE`): after each turn the server copies what the chat's Gradle downloaded (`~/.gradle/caches/modules-2`) into it, at most every 2 minutes per chat, in a throwaway container that sees the chat's home read-only (files only, never a link, Gradle's locks and `gc.properties` left out, nothing already there replaced), on the control plane and on machines (each machine keeps its own). Not shared: pnpm's store (its variable makes npm warn on every run), Yarn classic, Maven and Cargo. Both mounts are in the chat's mount check. A project's deletion removes its caches; `DELETE /projects/{id}/cache` (`sbctl project cache-clear <id>`) empties them on the control plane. See the access decision.
+- **Acceptance:** a chat's env has the variables before the project's own (a project's `GOMODCACHE` wins); its `docker run` mounts the cache read-write and Gradle's read-only; a coordinator gets neither; a chat's Gradle download reaches the read-only cache and a file already there isn't replaced, while locks, a link to a host file and a link to a host directory don't, and the host file's contents never appear there; live, a second chat of a project installs an npm package `--offline` that the first downloaded, and can't write `/sb/gradle-ro`.
+- **API / events / tools:** `DELETE /projects/{id}/cache`; `sbctl project cache-clear <id>`.
+- **Desktop:** nothing to do.
+- **Parity:** server-side.
+
 ---
 
 ## PLAN: todos and the plan panel
