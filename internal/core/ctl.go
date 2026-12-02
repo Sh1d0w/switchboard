@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -274,6 +275,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				p.Items = capTodos(p.Items)
 				items, _ := json.Marshal(p.Items)
 				prev, _ := e.st.Todos(t.ID)
+				if bytes.Equal(prev, items) { // (the same list again: OpenCode sends it as a plan too, after the todo call)
+					continue
+				}
 				_ = e.st.SetTodos(t.ID, items)
 				ev.Payload, _ = json.Marshal(p)
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, prev)
@@ -288,6 +292,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			if ev.Type == "reasoning" || ev.Type == "assistant_text" {
 				e.loopWatch(rt, t, ev.Type, ev.Payload) // (the progress watchdog's quiet count, progress.go)
+			}
+			if ev.Type == "assistant_text" || ev.Type == "tool_call" {
+				e.watchReply(rt, ev.Type, ev.Payload) // (the user's message mid-turn, answered: replywatch.go)
 			}
 			if ev.Type == "run_started" || ev.Type == "assistant_text" {
 				rt.mu.Lock()
@@ -329,6 +336,7 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			}
 			// (kinds: the apps say so when it was the user's own message)
 			e.Emit(t.ProjectID, t.ID, "interjected", map[string]any{"mail_ids": ids, "kinds": kinds}, true)
+			rt.userInterjected(mails) // (a line back is due: replywatch.go)
 		}
 		files, _ := e.mailFiles(t, mails, false) // a tool's result carries text only
 		text := e.interjection(mails)
@@ -428,12 +436,34 @@ var runnerEventTypes = map[string]bool{
 
 // interjection: what a chat's messages look like when they arrive in the middle of its turn
 // (appended to a tool's result by the agent's plugin, runner/opencode-plugin.ts)
+//
+// The user's own words are marked as theirs: in a tool's result, among Switchboard's notes,
+// unmarked they read as one more note. A small model 360 calls into a turn took "maybe consult
+// advisor?" that way, answered nothing and never consulted (it had let seven todo reminders
+// pass the same way). Each gets a line back before the agent's next call: the user sees it
+// read their message.
 func (e *Engine) interjection(mails []store.Mail) string {
 	if len(mails) == 0 {
 		return ""
 	}
-	return "\n\n<messages-while-you-work>\n" + e.formatMail(mails, nil) + "\n</messages-while-you-work>\n" +
-		"These arrived while you were working. Take them into account from now on; if one asks you something, answer it before carrying on: the user in your reply (they read this chat), an agent with switchboard_send_message. Words relayed from an agent's chat need no answer: that agent has them."
+	marked := make([]store.Mail, len(mails))
+	user := false
+	for i, m := range mails {
+		marked[i] = m
+		if m.Kind == "user" {
+			marked[i].Body = "[The user wrote this to you in this chat, just now]\n" + m.Body
+			user = true
+		}
+	}
+	reply := "if one asks you something, answer it before carrying on: the user in your reply (they read this chat), an agent with switchboard_send_message."
+	if user {
+		reply = "The user's message comes first: before your next tool call, reply to them in a line or two of text in this chat: " +
+			"answer it, or say what you'll do about it (and do it: change course if they ask you to). Don't go on as if it hadn't come. " +
+			"An agent's message that asks you something gets its answer with switchboard_send_message."
+	}
+	return "\n\n<messages-while-you-work>\n" + e.formatMail(marked, nil) + "\n</messages-while-you-work>\n" +
+		"These arrived while you were working. Take them into account from now on; " + reply +
+		" Words relayed from an agent's chat need no answer: that agent has them."
 }
 
 // formatMail is what the agent reads of its messages; shown says which attached files it
