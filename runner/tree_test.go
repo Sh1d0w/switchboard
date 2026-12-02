@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,5 +166,192 @@ console.log(JSON.stringify(out));
 	}
 	if got[3] != true || got[4] != true || got[5] != false || got[6] != false {
 		t.Errorf("mayTouchFiles: %v", got[3:])
+	}
+}
+
+// runTree runs a script on WorkTree (tree.ts) with Node, as the runner does: steps are shell
+// commands run in dir, each followed by a fingerprint; it returns each one's result.
+type treeResult struct {
+	Tree    string   `json:"tree"`
+	Head    string   `json:"head"`
+	Changed []string `json:"tree_changed"`
+	More    int      `json:"tree_more"`
+	Skipped string   `json:"tree_skipped"`
+}
+
+func runTree(t *testing.T, repos map[string]string, tmp string, pruneMB float64, steps []string, dir string) []treeResult {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+import { WorkTree } from "./tree.ts";
+import { execSync } from "node:child_process";
+const [repos, tmp, pruneMB, steps, dir] = [JSON.parse(process.argv[1]), process.argv[2], Number(process.argv[3]), JSON.parse(process.argv[4]), process.argv[5]];
+const wt = new WorkTree(() => Object.entries(repos).map(([name, dir]) => ({ name, dir })), tmp, 5000, pruneMB);
+const out = [];
+for (const s of steps) {
+  execSync(s, { cwd: dir, shell: "/bin/sh", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  out.push(await wt.fingerprint());
+}
+await wt.fingerprint(); // (the last prune is done)
+console.log(JSON.stringify(out));
+`
+	rj, _ := json.Marshal(repos)
+	sj, _ := json.Marshal(steps)
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script, string(rj), tmp, fmt.Sprint(pruneMB), string(sj), dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var got []treeResult
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(steps) {
+		t.Fatalf("%v: %s", err, out)
+	}
+	for i, g := range got {
+		t.Logf("step %d %-50.50q %+v", i, steps[i], g)
+	}
+	return got
+}
+
+func shIn(t *testing.T, dir, script string) string {
+	t.Helper()
+	c := exec.Command("sh", "-c", script)
+	c.Dir = dir
+	c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s: %v: %s", script, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// The fingerprint writes nothing into the repository's own objects (they go to the runner's
+// private directory, which is pruned past its limit), diff-tree still names what changed,
+// and the repository stays sound (git fsck). A linked worktree (.git a file) works the same.
+func TestWorkTreeOwnObjects(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "app")
+	_ = os.MkdirAll(repo, 0o755)
+	shIn(t, repo, "git init -q && printf 'package x\\n' > x.go && git add -A && git commit -qm init && git worktree add -q ../wt -b side")
+	objects := func() string { return shIn(t, repo, "find .git/objects -type f | wc -l") }
+	before := objects()
+	tmp := filepath.Join(dir, "tmp")
+	// a 3 MB file rewritten three times, then 300 new files: well past a 4 MB limit
+	steps := []string{
+		"true",
+		"head -c 3000000 /dev/urandom > app/big.bin",
+		"head -c 3000000 /dev/urandom > app/big.bin",
+		"head -c 3000000 /dev/urandom > app/big.bin",
+		"mkdir app/many && for i in $(seq 1 300); do echo $i > app/many/f$i.go; done",
+		"echo y >> app/x.go && echo w > wt/w.go",
+		"true",
+	}
+	got := runTree(t, map[string]string{"app": repo, "wt": filepath.Join(dir, "wt")}, tmp, 4, steps, dir)
+	if after := objects(); after != before {
+		t.Errorf("the repository's objects went from %s to %s files", before, after)
+	}
+	for i, g := range got {
+		if g.Tree == "" || g.Skipped != "" || g.Head == "" {
+			t.Fatalf("step %d: %+v", i, g)
+		}
+	}
+	if strings.Join(got[3].Changed, ",") != "app/big.bin" || strings.Join(got[5].Changed, ",") != "app/x.go,wt/w.go" || got[6].Tree != got[5].Tree {
+		t.Errorf("changed paths after the prunes: %+v", got)
+	}
+	// 300 paths: grouped by directory
+	if strings.Join(got[4].Changed, ",") != "app/many/" || got[4].More != 0 {
+		t.Errorf("300 new files: %v (+%d)", got[4].Changed, got[4].More)
+	}
+	var size int64
+	_ = filepath.Walk(tmp, func(_ string, fi os.FileInfo, _ error) error {
+		if fi != nil && !fi.IsDir() {
+			size += fi.Size()
+		}
+		return nil
+	})
+	if size > 9<<20 { // (the latest tree's 3 MB file and the index, not four of them)
+		t.Errorf("the private objects weren't pruned: %d bytes", size)
+	}
+	if out := shIn(t, repo, "git status --porcelain"); out != "M x.go\n?? big.bin\n?? many/" {
+		t.Errorf("the repository's own index changed: %q", out)
+	}
+	if out := shIn(t, repo, "git fsck 2>&1 | grep -v '^Checking' || true"); out != "" {
+		t.Errorf("fsck: %q", out)
+	}
+}
+
+// HEAD: a commit and a checkout of another branch change it, an edit doesn't; an edit inside
+// a submodule or a nested repository changes the tree (it's fingerprinted too); a git add
+// that fails for more than a file is a skipped fingerprint, not the old tree.
+func TestWorkTreeHeadNestedFailures(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("as root, an unwritable directory is writable")
+	}
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "app")
+	_ = os.MkdirAll(repo, 0o755)
+	shIn(t, repo, "git init -q && echo a > a.go && git add -A && git commit -qm init && git branch other && "+
+		"mkdir -p vendor/lib && cd vendor/lib && git init -q && echo l > l.go && git add -A && git commit -qm lib")
+	tmp := filepath.Join(dir, "tmp")
+	steps := []string{
+		"true",                                    // 0
+		"echo b >> a.go",                          // 1 an edit: tree moves, head doesn't
+		"git commit -qam two",                     // 2 a commit: head moves, tree doesn't
+		"echo x >> vendor/lib/l.go",               // 3 an edit in the nested repository
+		"git checkout -q other",                   // 4 another branch: both move (a.go back, vendor gone from the index? it stays untracked)
+		"chmod 555 ../tmp/*.objects && echo c > c.go", // 5 the private object directory unwritable
+		"chmod 755 ../tmp/*.objects 2>/dev/null; true", // 6 afresh
+	}
+	got := runTree(t, map[string]string{"app": repo}, tmp, 64, steps, repo)
+	if got[1].Tree == got[0].Tree || got[1].Head != got[0].Head || strings.Join(got[1].Changed, ",") != "app/a.go" {
+		t.Errorf("an edit: %+v", got[1])
+	}
+	if got[2].Tree != got[1].Tree || got[2].Head == got[1].Head {
+		t.Errorf("a commit: %+v", got[2])
+	}
+	if got[3].Tree == got[2].Tree || strings.Join(got[3].Changed, ",") != "app/vendor/lib/l.go" {
+		t.Errorf("an edit in a nested repository: %+v", got[3])
+	}
+	if got[4].Head == got[3].Head || got[4].Tree == got[3].Tree {
+		t.Errorf("a checkout of another branch: %+v", got[4])
+	}
+	if got[5].Skipped == "" || got[5].Tree != "" || got[5].Head == "" {
+		t.Errorf("an unwritable object directory: %+v", got[5])
+	}
+	if got[6].Skipped != "" || got[6].Tree == "" {
+		t.Errorf("after the failure: %+v", got[6])
+	}
+}
+
+// addFailedPerFile and grouped (tree.ts).
+func TestWorkTreeHelpers(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	script := `
+import { addFailedPerFile, grouped } from "./tree.ts";
+const many = []; for (let i = 0; i < 150; i++) many.push("app/coverage/lcov-report/f" + i + ".html");
+const mixed = [...many, "app/x.go"];
+const flat = []; for (let i = 0; i < 150; i++) flat.push("app/f" + i + ".go");
+console.log(JSON.stringify([
+  addFailedPerFile("error: open(\"secret.go\"): Permission denied\nerror: unable to index file 'secret.go'\n"),
+  addFailedPerFile("error: 'nested/' does not have a commit checked out\nerror: unable to index file 'nested/'\n"),
+  addFailedPerFile("error: insufficient permission for adding an object to repository database /x\nerror: c.go: failed to insert into database\nerror: unable to index file 'c.go'\n"),
+  addFailedPerFile("fatal: Unable to create '/x/index.lock': File exists.\n"),
+  addFailedPerFile(""),
+  grouped(["a", "b"]), grouped(many), grouped(mixed), grouped(flat),
+]));
+`
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	want := `[true,true,false,false,false,{"paths":["a","b"],"more":0},{"paths":["app/coverage/lcov-report/"],"more":0},{"paths":["app/coverage/lcov-report/","app/x.go"],"more":0},{"paths":["app/"],"more":0}]`
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

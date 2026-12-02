@@ -6,12 +6,15 @@ import path from "node:path";
 import readline from "node:readline";
 import { ctl, saveFiles } from "./ctl.ts";
 import { branchRepos, changedFiles, publishBranches, uncommitted, workspaceChanges } from "./git.ts";
+import { flushRunner } from "./outbox.ts";
 
 // Tools on the chat's own work in a repository (pull requests, pushes): see branch_repos below.
 const REPO_TOOLS = new Set([
   "push_branch", "open_pull_request", "update_pull_request", "upload_image", "set_pull_request_state",
   "read_pull_request", "list_pull_requests", "comment_pull_request", "merge_pull_request",
 ]);
+
+const READS_CALLS = new Set(["report", "advise"]);
 
 const send = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + "\n");
 const reply = (id: unknown, result: unknown) => send({ jsonrpc: "2.0", id, result });
@@ -74,6 +77,9 @@ async function handle(msg: any) {
             return reply(id, { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true });
           }
         }
+        // the server reads the agent's tool calls for these (report: its run line and check;
+        // advise: the work so far): the runner sends the latest first (outbox.ts)
+        if (READS_CALLS.has(name)) await flushRunner();
         const r = await ctl("POST", "/tool", { name, args });
         let text = r.status === 200 ? String(r.json?.text ?? "") : `Error: HTTP ${r.status}`;
         if (r.status === 200) text += await saveFiles(r.json?.files); // files in messages it hands over
