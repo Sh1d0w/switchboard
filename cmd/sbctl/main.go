@@ -57,7 +57,7 @@ const usage = `sbctl — Switchboard from the terminal
   sbctl project list | show <id>
   sbctl project secret <id> <NAME> <value> [--scope chat|start|build]
   sbctl project build <id> [--force]
-  sbctl project cache-clear <id>                     empty the project's shared package caches (Go, npm, pip, Gradle…)
+  sbctl project cache-clear <id>                     empty the project's shared package caches on this server (Go, npm, pip…)
   sbctl chat new <project-id> [--orchestrator] [--model ID] [--title T] [--wait] [--allow push,pr] [message]
   sbctl send <chat-id> <message> [--wait] [--allow push,pr] [--mention MODEL-ID]...
                                                      --wait: follow until it and its agents finish
