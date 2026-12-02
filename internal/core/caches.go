@@ -6,10 +6,11 @@ package core
 // its Gradle jars again after a restart. A project now has one cache directory, mounted in
 // each of its chats at /sb/cache, and the package managers are pointed into it by their own
 // environment variables: only those whose caches are safe for several processes at once (Go's
-// module and build caches lock their files; npm's cache and pnpm's store check every entry's
-// integrity on read; pip and uv write atomically, uv locks; Composer and Bundler keep
-// downloaded archives). The project's own environment variables override these (they come
-// later in the env file).
+// module and build caches lock their files; npm's cache checks every entry's integrity on
+// read; pip and uv write atomically, uv locks; Composer and Bundler keep downloaded archives).
+// The project's own environment variables override these (they come later in the env file).
+// pnpm's store isn't pointed there: its variable (npm_config_store_dir) makes npm warn on
+// every run.
 //
 // Gradle can't share a live cache between containers: its cross-process lock hand-over pings
 // the lock's owner over localhost, which another container's network can't reach, so a
@@ -46,7 +47,6 @@ func cacheEnv() []string {
 		"GOMODCACHE=" + cacheMount + "/go/mod",
 		"GOCACHE=" + cacheMount + "/go/build",
 		"npm_config_cache=" + cacheMount + "/npm",
-		"npm_config_store_dir=" + cacheMount + "/pnpm-store", // (pnpm reads npm_config_*)
 		"PIP_CACHE_DIR=" + cacheMount + "/pip",
 		"UV_CACHE_DIR=" + cacheMount + "/uv",
 		"COMPOSER_CACHE_DIR=" + cacheMount + "/composer",

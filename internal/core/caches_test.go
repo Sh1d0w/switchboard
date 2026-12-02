@@ -41,7 +41,7 @@ func TestProjectCachesMountedAndPointedAt(t *testing.T) {
 	if mods := at("GOMODCACHE="); len(mods) != 2 || spec.Env[mods[0]] != "GOMODCACHE=/sb/cache/go/mod" || spec.Env[mods[1]] != "GOMODCACHE=/custom/mod" {
 		t.Fatalf("the project's own variable doesn't come last: %v", spec.Env)
 	}
-	for _, v := range []string{"GOCACHE=/sb/cache/go/build", "npm_config_cache=/sb/cache/npm", "npm_config_store_dir=/sb/cache/pnpm-store",
+	for _, v := range []string{"GOCACHE=/sb/cache/go/build", "npm_config_cache=/sb/cache/npm",
 		"PIP_CACHE_DIR=/sb/cache/pip", "UV_CACHE_DIR=/sb/cache/uv", "COMPOSER_CACHE_DIR=/sb/cache/composer",
 		"BUNDLE_USER_CACHE=/sb/cache/bundler", "GRADLE_RO_DEP_CACHE=/sb/gradle-ro"} {
 		if !slices.Contains(spec.Env, v) {
