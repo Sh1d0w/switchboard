@@ -564,3 +564,62 @@ func TestReportTodoIsTheReport(t *testing.T) {
 		t.Fatalf("open work that mentions a report: %v", err)
 	}
 }
+
+// A task that says not to commit: the runner lets the report through with uncommitted saying
+// so, and sends the changes it read; both reach the parent with the report. Without the
+// reason, the note is left out (the runner drops changes nobody asked to send).
+func TestReportLeftUncommitted(t *testing.T) {
+	e := newTestEngine(t)
+	lead := chatOn(t, e, KindCompatible, "http://127.0.0.1:1/v1", "")
+	h := &store.Thread{ProjectID: lead.ProjectID, ParentID: lead.ID, Kind: "sub", Role: "researcher", Status: "running"}
+	if err := e.st.CreateThread(h); err != nil {
+		t.Fatal(err)
+	}
+	e.Emit(lead.ProjectID, lead.ID, "subagent_started", map[string]any{"child": h.ID, "task": "Find why the cache misses. Do NOT commit or push anything."}, false)
+	if err := e.st.PutSecret(lead.ProjectID, "API_KEY", "sk-live-0123456789abcdef", "chat"); err != nil {
+		t.Fatal(err)
+	}
+	e.InvalidateSecrets(lead.ProjectID) // (as the API does when a secret is set)
+	if _, err := call(t, e, h, "report", `{"result":"Found the cause; patch below","uncommitted":"The task says do NOT commit",`+
+		`"workspace_changes":"### app\n\n$ git diff HEAD\n-a\n+b\n+.env: API_KEY=sk-live-0123456789abcdef"}`); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := e.st.TakeMail(lead.ID, 50, false)
+	if err != nil || len(ms) == 0 {
+		t.Fatalf("no mail: %v", err)
+	}
+	body := ms[len(ms)-1].Body
+	if !strings.Contains(body, "Left uncommitted (the agent's reason): The task says do NOT commit") ||
+		!strings.Contains(body, "The uncommitted changes:\n### app") || !strings.Contains(body, "+b") || strings.Contains(body, "sk-live") {
+		t.Fatalf("the parent reads: %q", body)
+	}
+	if n := uncommittedNote(map[string]any{}); n != "" {
+		t.Fatalf("nothing left uncommitted: %q", n)
+	}
+	if n := uncommittedNote(map[string]any{"workspace_changes": "x"}); !strings.Contains(n, "(none given)") || !strings.Contains(n, "x") {
+		t.Fatalf("changes without a reason still go: %q", n)
+	}
+	// a task that says nothing of not committing: refused once, then delivered
+	h2 := &store.Thread{ProjectID: lead.ProjectID, ParentID: lead.ID, Kind: "sub", Role: "backend", Status: "running"}
+	if err := e.st.CreateThread(h2); err != nil {
+		t.Fatal(err)
+	}
+	e.Emit(lead.ProjectID, lead.ID, "subagent_started", map[string]any{"child": h2.ID, "task": "Fix the cache miss and open a draft PR."}, false)
+	args := `{"result":"Fixed","uncommitted":"forgot","workspace_changes":"diff"}`
+	if _, err := call(t, e, h2, "report", args); err == nil || !strings.Contains(err.Error(), "doesn't say not to commit") {
+		t.Fatalf("no words against committing: %v", err)
+	}
+	if _, err := call(t, e, h2, "report", args); err != nil {
+		t.Fatalf("said again: %v", err)
+	}
+	for _, s := range []string{"Do NOT commit", "don't commit or push", "Review only, without committing", "no commits please", "read-only review", "Do not make any commits"} {
+		if !noCommit.MatchString(s) {
+			t.Errorf("%q not taken for no-commit", s)
+		}
+	}
+	for _, s := range []string{"Commit and push", "Fix it, commit, open a PR", "no, commit it"} {
+		if noCommit.MatchString(s) {
+			t.Errorf("%q taken for no-commit", s)
+		}
+	}
+}

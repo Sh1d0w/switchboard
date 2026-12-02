@@ -24,7 +24,7 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 		case r.Method == "PATCH" && r.URL.Path == "/repos/me/app/pulls/7":
 			_ = json.Unmarshal(b, &patched)
 			_, _ = w.Write([]byte(`{"html_url":"https://github.com/me/app/pull/7"}`))
-		case r.Method == "GET" && r.URL.Path == "/repos/me/app":
+		case r.Method == "GET" && (r.URL.Path == "/repos/me/app" || r.URL.Path == "/repos/me/other"):
 			_, _ = w.Write([]byte(`{"id":4242}`))
 		case r.Method == "POST" && r.URL.Path == "/user-attachments/assets":
 			uploadQuery, uploadAuth, uploaded = r.URL.RawQuery, r.Header.Get("Authorization"), b
@@ -64,6 +64,27 @@ func TestUpdatePRAndUploadGitHub(t *testing.T) {
 	githubUploads = srv.URL + "/nope"
 	if _, err := githubUploadImage(ctx, "me", "app", h, name, data); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("refusal: %v", err)
+	}
+	// refused for good (404): later uploads to that repository fail at once, without a request;
+	// another repository still tries
+	e := newTestEngine(t)
+	if _, err := e.uploadGitHub(ctx, "me", "app", "tok", h, name, data); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("first refusal: %v", err)
+	}
+	githubUploads = srv.URL // (it would work now: it isn't asked)
+	uploaded = nil
+	if _, err := e.uploadGitHub(ctx, "Me", "App", "tok", h, name, data); err == nil || !strings.Contains(err.Error(), "don't try again") || uploaded != nil {
+		t.Fatalf("second try: %v (uploaded %q)", err, uploaded)
+	}
+	if out, err := e.uploadGitHub(ctx, "me", "other", "tok", h, name, data); err != nil || !strings.Contains(out, "![") {
+		t.Fatalf("another repository: %v %q", err, out)
+	}
+	if out, err := e.uploadGitHub(ctx, "me", "app", "new-token", h, name, data); err != nil || !strings.Contains(out, "![") {
+		t.Fatalf("another token (GitHub reconnected): %v %q", err, out)
+	}
+	// a rate limit or a bad file isn't remembered
+	if (&uploadRefusal{code: 403}).permanent() || (&uploadRefusal{code: 422}).permanent() || strings.Contains((&uploadRefusal{code: 502}).Error(), "don't try again") {
+		t.Fatal("a passing refusal taken for good")
 	}
 }
 

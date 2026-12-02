@@ -9,9 +9,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -91,7 +93,7 @@ func (e *Engine) prTool(ctx context.Context, t *store.Thread, name string, a map
 		if name == "update_pull_request" {
 			return githubUpdatePR(ctx, fmt.Sprintf("%s/repos/%s/%s", githubAPI, owner, repo), h, num, s("title"), s("body"))
 		}
-		return githubUploadImage(ctx, owner, repo, h, fileName, data)
+		return e.uploadGitHub(ctx, owner, repo, token, h, fileName, data)
 	case "gitlab":
 		p, err := gitlabProjectPath(c.BaseURL, r.URL)
 		if err != nil {
@@ -186,9 +188,50 @@ func githubUploadImage(ctx context.Context, owner, repo string, h map[string]str
 		out.URL = out.Href
 	}
 	if resp.StatusCode >= 300 || out.URL == "" {
-		return "", fmt.Errorf("GitHub refused the image upload (HTTP %d %s): show the image in the chat instead (attach)", resp.StatusCode, out.Message)
+		return "", &uploadRefusal{code: resp.StatusCode, msg: out.Message}
 	}
 	return fmt.Sprintf("Uploaded. Paste this markdown into the pull request description or a comment:\n\n![%s](%s)", name, out.URL), nil
+}
+
+// uploadRefusedFor: after GitHub refuses a repository's image upload for good (the token can't
+// use the user-attachments endpoint: 404, or 401), later uploads there with that token fail at
+// once for this long. (403 may be a rate limit and 422 the file: those are tried again.) Uploads failed 80 times in the live server's logs, 69 of them 404s, often in
+// bursts of retries (8 in a row in one chat), each a wasted call.
+const uploadRefusedFor = time.Hour
+
+type uploadRefusal struct {
+	code int
+	msg  string
+}
+
+func (r *uploadRefusal) Error() string {
+	if r.permanent() {
+		return fmt.Sprintf("GitHub refused the image upload (HTTP %d %s): don't try again; show the image in the chat instead (switchboard_attach)", r.code, r.msg)
+	}
+	return fmt.Sprintf("GitHub refused the image upload (HTTP %d %s): show the image in the chat instead (switchboard_attach)", r.code, r.msg)
+}
+
+// permanent: a refusal that another try with the same token won't change.
+func (r *uploadRefusal) permanent() bool {
+	return r.code == 401 || r.code == 404
+}
+
+// uploadGitHub uploads an image, unless GitHub refused this repository's uploads for good
+// lately: then it fails at once, saying not to try again.
+func (e *Engine) uploadGitHub(ctx context.Context, owner, repo, token string, h map[string]string, name string, data []byte) (string, error) {
+	sum := sha256.Sum256([]byte(token)) // (another token, a reconnected GitHub, tries again)
+	key := strings.ToLower(owner+"/"+repo) + "\x00" + hex.EncodeToString(sum[:8])
+	if at, ok := e.uploadRefused.Load(key); ok && time.Since(at.(time.Time)) < uploadRefusedFor {
+		return "", fmt.Errorf("GitHub refuses image uploads for %s/%s (it did %s ago): don't try again. Attach the image in the chat instead "+
+			"(switchboard_attach): the user sees it there, and you can say in the pull request that the screenshots are in the chat",
+			owner, repo, time.Since(at.(time.Time)).Round(time.Minute))
+	}
+	out, err := githubUploadImage(ctx, owner, repo, h, name, data)
+	var refused *uploadRefusal
+	if errors.As(err, &refused) && refused.permanent() {
+		e.uploadRefused.Store(key, time.Now())
+	}
+	return out, err
 }
 
 // ---------- GitLab ----------

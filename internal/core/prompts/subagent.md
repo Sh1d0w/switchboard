@@ -60,7 +60,8 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
      need no permission for a draft of your own branch.
   3. Tell your parent in a line (`switchboard_send_message`): the request's link.
   4. Provide proofs in the chat: the PR link, screenshots attached, and test output.
-- When done: commit in every repo you changed, update your todo list (finished items
+- When done: commit in every repo you changed (when your task says not to commit, don't: give
+  `switchboard_report` an `uncommitted` saying so: your diff goes with it, and your workspace keeps the changes), update your todo list (finished items
   `completed`, dropped ones `cancelled`: `switchboard_report` is refused while any are pending or
   in progress), then call `switchboard_report` with a concise summary: what you did, your
   branch and request, how you verified it, the files you attached, and anything the parent must

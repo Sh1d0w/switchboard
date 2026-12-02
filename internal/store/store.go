@@ -1229,6 +1229,28 @@ func (s *Store) AppendEvent(e *Event) error {
 	return err
 }
 
+// ToolCallIDs returns the ids of a thread's newest n tool calls, oldest first (without their
+// payloads: a replayed call is told by its id).
+func (s *Store) ToolCallIDs(threadID string, n int) ([]string, error) {
+	rows, err := s.db.Query(`SELECT COALESCE(id_,'') FROM (SELECT id, json_extract(payload,'$.id') AS id_ FROM events WHERE thread_id=? AND type='tool_call'
+		AND json_valid(payload) ORDER BY id DESC LIMIT ?) ORDER BY id`, threadID, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
 // RecentEvents returns the newest n events of the given types for a thread, oldest first.
 func (s *Store) RecentEvents(threadID string, types []string, n int) ([]Event, error) {
 	q := `SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE thread_id=? AND type IN (` +

@@ -50,7 +50,8 @@ var allTools = []ToolDef{
 	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues"),
 			"not_shown":    str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise"),
-			"not_verified": str("Only when you changed files and could not run your checks after your last change (or one still fails and it isn't yours): exactly why. Leave it out otherwise")}, "result")},
+			"not_verified": str("Only when you changed files and could not run your checks after your last change (or one still fails and it isn't yours): exactly why. Leave it out otherwise"),
+			"uncommitted":  str("Only when your task says not to commit and you changed files: say so. Your uncommitted changes then go to the agent that started you with your report. Leave it out otherwise")}, "result")},
 	{"mark_done", "Mark a chat done once its job is finished: it is archived and its container, workspace and home are freed for good (the transcript, artifacts and published branch stay). Call it ONLY after the user has confirmed the job is delivered and finished. Without chat it marks you (started agents only: after report, then end your turn). With chat it marks one of the agents you started. Everything must be committed first: it refuses while a workspace has uncommitted or unpublished work, or while an agent it started is still working.",
 		obj(map[string]any{"chat": str("Optional: the id of one of the agents you started. Leave out to mark yourself done")})},
 	{"memory_read", "Read a project memory file (e.g. MEMORY.md or notes/build.md).", obj(map[string]any{"path": str("Path ending in .md")}, "path")},
@@ -328,7 +329,13 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if s("result") == "" && !e.isTidy(t) {
 			return "", fmt.Errorf("result is required: what you did, your branch, how you verified it, open issues")
 		}
-		text := unframed(s("result") + proofNote(a) + verifyNote(a))
+		if err := e.uncommittedGate(t, a); err != nil { // (left uncommitted with no word of it in its task: once)
+			return "", err
+		}
+		if ch, ok := a["workspace_changes"].(string); ok { // (the diff, untracked files as they are: secrets masked)
+			a["workspace_changes"] = e.maskText(t.ProjectID, ch)
+		}
+		text := unframed(s("result") + proofNote(a) + verifyNote(a) + uncommittedNote(a))
 		var run runNote
 		if !e.isTidy(t) {
 			if err := e.reportGate(t); err != nil { // (todos left open: nothing delivered)

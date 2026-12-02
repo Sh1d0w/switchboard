@@ -201,7 +201,8 @@ function onUpdate(u: any) {
       tools.set(u.toolCallId, t);
       const todos = t.rawInput?.todos;
       if (Array.isArray(todos) && /todo/i.test(String(t.title ?? ""))) {
-        emit("todo_update", { items: todos.map((x: any) => ({ content: x.content, status: x.status, priority: x.priority })) });
+        // (call: the server drops a list from a call it has had already: history replayed after a resume)
+        emit("todo_update", { call: u.toolCallId, items: todos.map((x: any) => ({ content: x.content, status: x.status, priority: x.priority })) });
       }
       const done = t.status === "completed" || t.status === "failed";
       const payload = {

@@ -42,21 +42,27 @@ type Engine struct {
 	// verifyAsked: helpers whose report was refused for want of a run after their last change
 	// (thread id → the event id of the change it was asked about): once per change (runledger.go)
 	verifyAsked sync.Map
-	cfg         Config
-	st          *store.Store
-	hub         *Hub
-	mu          sync.Mutex
-	rts         map[string]*threadRT // live thread runtimes, by thread id
-	queued      map[string][]Command // control for a chat whose runtime is being made (contextactions.go; under mu)
-	emitMu      sync.Mutex           // keeps event ids and publish order identical
-	secMu       sync.Mutex
-	secrets     map[string][]string // project -> secret values to mask (cache)
-	noteSecret  string              // what chats' note keys come from (notekey.go; under noteKeyMu)
-	locks       sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
-	reg         *Registry           // the images machines pull (registry.go, imageshare.go)
-	push        pusher              // the registry's loopback listener for this process's pushes
-	imageIDs    sync.Map            // image tag -> cachedID (imageshare.go)
-	baseJobs    sync.Map            // machine id -> *baseJob under way (imageshare.go)
+	// uploadRefused: GitHub repositories ("owner/repo") whose image upload was refused for
+	// good, with when (prtools.go)
+	uploadRefused sync.Map
+	// uncommittedAsked: helpers refused once for a report left uncommitted that nothing they
+	// were told explains (thread id → true; runledger.go)
+	uncommittedAsked sync.Map
+	cfg              Config
+	st               *store.Store
+	hub              *Hub
+	mu               sync.Mutex
+	rts              map[string]*threadRT // live thread runtimes, by thread id
+	queued           map[string][]Command // control for a chat whose runtime is being made (contextactions.go; under mu)
+	emitMu           sync.Mutex           // keeps event ids and publish order identical
+	secMu            sync.Mutex
+	secrets          map[string][]string // project -> secret values to mask (cache)
+	noteSecret       string              // what chats' note keys come from (notekey.go; under noteKeyMu)
+	locks            sync.Map            // "build:<project>" / "memory:<project>" -> *sync.Mutex
+	reg              *Registry           // the images machines pull (registry.go, imageshare.go)
+	push             pusher              // the registry's loopback listener for this process's pushes
+	imageIDs         sync.Map            // image tag -> cachedID (imageshare.go)
+	baseJobs         sync.Map            // machine id -> *baseJob under way (imageshare.go)
 
 	memIndexed sync.Map      // project id -> true once its memory index was built in this process
 	embedKick  chan struct{} // wakes the memory embedding worker (memsearch.go)
