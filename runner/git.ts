@@ -36,6 +36,7 @@ export async function prepareWorkspace(): Promise<string[]> {
     try {
       if (!fs.existsSync(path.join(dir, ".git"))) {
         await git(["clone", "-q", "--", `/sb/repos/${r.name}.git`, dir]);
+        upstreamSet.delete(r.name); // (a new clone has no upstream remote yet)
         await ensureUpstreamRemote(r, dir);
         let start = "HEAD";
         if (BRANCH && (await verify(`origin/${BRANCH}`, dir))) start = `origin/${BRANCH}`;
@@ -55,18 +56,26 @@ export async function prepareWorkspace(): Promise<string[]> {
 
 // Adds (or repairs) the read-only `upstream` remote and fetches it, including which branch
 // is the default (upstream/HEAD), so existing workspaces get it too.
+// (the remote and its HEAD once per repository per runner: a fetch is all a turn needs)
+const upstreamSet = new Set<string>();
 async function ensureUpstreamRemote(r: { name: string; upstream?: boolean }, dir: string) {
   if (!r.upstream) return;
-  const url = `/sb/upstream/${r.name}.git`;
-  try {
-    await git(["remote", "set-url", "upstream", url], dir);
-  } catch {
-    await git(["remote", "add", "upstream", url], dir);
+  const first = !upstreamSet.has(r.name);
+  if (first) {
+    const url = `/sb/upstream/${r.name}.git`;
+    try {
+      await git(["remote", "set-url", "upstream", url], dir);
+    } catch {
+      await git(["remote", "add", "upstream", url], dir);
+    }
   }
   await git(["fetch", "-q", "--prune", "upstream"], dir);
-  try {
-    await git(["remote", "set-head", "upstream", "-a"], dir);
-  } catch {}
+  if (first) {
+    try {
+      await git(["remote", "set-head", "upstream", "-a"], dir);
+    } catch {}
+    upstreamSet.add(r.name);
+  }
 }
 
 // Bring the read-only upstream copy up to date in each workspace (fast, local).

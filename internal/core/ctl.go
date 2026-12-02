@@ -83,6 +83,10 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		for {
 			ch := rt.wait()
 			if c, ok := rt.popControl(); ok {
+				if r.Context().Err() != nil { // its caller is gone (the turn ended): it waits for the next (as a machine's withdrawn call: undeliveredCall)
+					rt.push(c)
+					return
+				}
 				writeJSON(w, 200, c)
 				return
 			}

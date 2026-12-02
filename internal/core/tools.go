@@ -727,12 +727,12 @@ func (e *Engine) waitResult(t *store.Thread, mails []store.Mail) string {
 // read again: a turn confirms its messages before it says it's running.
 func (e *Engine) helpersAtWork(t *store.Thread) ([]store.Thread, bool) {
 	kids, _ := e.st.Children(t.ID)
+	if len(kids) == 0 {
+		return nil, false
+	}
+	pending, _ := e.st.PendingMailCounts() // (one query, not one per agent: this runs on every wake of a wait)
 	for _, k := range kids {
-		n, _ := e.st.PendingMail(k.ID)
-		if now, err := e.st.Thread(k.ID); err == nil {
-			k = *now
-		}
-		if e.busy(k.ID) || working(&k) || (n > 0 && k.Status != "error") || e.busyHelpers(k.ID, 1) {
+		if e.busy(k.ID) || working(&k) || (pending[k.ID] > 0 && k.Status != "error") || e.busyHelpers(k.ID, 1) {
 			return kids, true
 		}
 	}
