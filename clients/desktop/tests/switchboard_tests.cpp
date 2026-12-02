@@ -3570,6 +3570,13 @@ private slots:
         QVERIFY(h.texts().contains("docs-writer"));
         QCOMPARE(host.count("DELETE", "/pending-spawns/ps_2"), 0);
 
+        // the coordinator's chat deleted: the server drops its pending spawns without a
+        // pending_spawn event; thread_deleted reloads the list
+        pending = QJsonArray{};
+        b.handleEvent({{"id", 11}, {"type", "thread_deleted"}, {"project_id", "ps"}, {"thread_id", "h2"}, {"payload", QVariantMap{{"id", "h2"}}}});
+        QTRY_VERIFY(!h.texts().contains("docs-writer"));
+        QTRY_VERIFY(b.m_pendingSpawns.isEmpty());
+
         // an older server: no list, nothing shown, no toast
         QSignalSpy toasts(&b, &Backend::toast);
         older = true;

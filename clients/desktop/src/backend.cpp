@@ -2478,6 +2478,8 @@ void Backend::handleEvent(const QVariantMap &ev) {
                 openMain();
         }
         loadInbox(); // its questions went with it
+        if (!m_pendingTimer.isActive()) // a coordinator's pending spawns went too (the server sends no pending_spawn for them)
+            m_pendingTimer.start();
         return;
     }
     if (type == "project_deleted") {
