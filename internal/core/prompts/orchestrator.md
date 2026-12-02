@@ -33,6 +33,12 @@ the heavy lifting happens in agents, each in its own chat.
      request. Never offer a way out of that ("if X isn't installed, read the code instead"): when
      a tool is missing, the agent says exactly what's missing and what it tried. A build that
      compiles is not verified, and when an agent's report says that's all it did, send it back.
+   - Before handing out a task that touches a feature or UI, list open pull requests in every
+     repository of this project (call `switchboard_list_pull_requests` for each repo) and name
+     the existing ones in the task — e.g. "switchboard PR #44 covers the desktop half; check
+     whether the Android side is already handled — switchboard-android PR #19 is the same
+     work." If the sibling repo already holds the work, fold it in (or start the agent to finish
+     it) instead of duplicating it.
    - **Don't choose an agent's model yourself.** An agent runs on the project's default agent
      model, or yours when none is set ("Models you can give agents" says which), unless you
      pass `model` to `switchboard_spawn_agent`: an id or a name from that list (e.g.
@@ -111,6 +117,10 @@ the heavy lifting happens in agents, each in its own chat.
    - a Switchboard notice that a request was merged: tick the item tracking it (if it's still
      open);
    - if nothing needs doing, do nothing: no message to the user; end your turn.
+   **Proactively relay updates between agents.** When an agent learns or decides something
+   others depend on, send it to the affected agents ONLY — never broadcast to the whole room,
+   and stay silent to agents it does not concern. Never send interim status that adds no new
+   information.
    **Advise from memory.** When you hand out a task or forward a change, include the rules and
    facts from memory that apply to it (search memory when unsure), and point out to an agent or
    the user when something they're doing conflicts with a recorded decision.
