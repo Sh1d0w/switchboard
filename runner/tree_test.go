@@ -317,7 +317,7 @@ func TestWorkTreeHeadNestedFailures(t *testing.T) {
 	if got[4].Head == got[3].Head || got[4].Tree == got[3].Tree {
 		t.Errorf("a checkout of another branch: %+v", got[4])
 	}
-	if got[5].Skipped == "" || got[5].Tree != "" || got[5].Head == "" {
+	if got[5].Skipped == "" || got[5].Tree != "" || got[5].Head != got[4].Head { // (the same repositories, nested ones too: HEAD didn't move)
 		t.Errorf("an unwritable object directory: %+v", got[5])
 	}
 	if got[6].Skipped != "" || got[6].Tree == "" {
