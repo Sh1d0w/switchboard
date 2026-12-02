@@ -15,6 +15,7 @@ Rectangle {
     signal openBackups()
     signal openInbox()
     signal openAutomations()
+    signal hide() // out of the way, for a wider chat (Ctrl+Shift+B)
 
     ColumnLayout {
         anchors.fill: parent
@@ -44,6 +45,13 @@ Rectangle {
                 HoverHandler { id: connHover }
                 ToolTip.visible: connHover.hovered
                 ToolTip.text: backend.connected ? qsTr("Connected to Switchboard") : backend.error || qsTr("Connecting…")
+            }
+            IconButton {
+                objectName: "hideSidebar"
+                Layout.leftMargin: -4
+                icon: "panel-left"
+                tip: qsTr("Hide the sidebar (Ctrl+Shift+B)")
+                onClicked: side.hide()
             }
         }
 

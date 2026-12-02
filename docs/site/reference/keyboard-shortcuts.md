@@ -29,6 +29,7 @@ them, including the ones that work only in a panel or dialog.
 | **Ctrl+I** | Needs you: approvals and questions waiting for you |
 | **Ctrl+↑** / **Ctrl+↓** | Previous / next chat in the sidebar |
 | **Ctrl+B** | Show or hide the side panel |
+| **Ctrl+Shift+B** | Show or hide the sidebar (projects and chats); it stays as you left it |
 | **Ctrl+Shift+D** | Side panel: Changes on the chat's branch |
 | **Ctrl+Shift+A** | Side panel: Artifacts |
 | **Ctrl+Shift+M** | Side panel: Project memory |

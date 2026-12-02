@@ -47,6 +47,7 @@
 #include <QBuffer>
 #include <QWheelEvent>
 #include <QJSValue>
+#include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QJsonArray>
@@ -1272,7 +1273,7 @@ private slots:
 
             // every description wraps within its own width and stays inside the card's padding
             const auto descs = itemsNamed(card, "helpDesc");
-            QCOMPARE(descs.size(), 27); // (every row of the model)
+            QCOMPARE(descs.size(), 28); // (every row of the model)
             for (QQuickItem *d : descs) {
                 const QString t = d->property("text").toString();
                 QVERIFY2(d->property("contentWidth").toReal() <= d->width() + 0.5,
@@ -3764,11 +3765,221 @@ private slots:
             }
             return false;
         };
+        QSettings().remove("project/last"); // (nothing remembered: a first start)
         AppHarness h(host.url(), "dark", 300, 400);
         Backend &b = h.backend;
         b.refresh();
         QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
         QCOMPARE(b.m_projectId, QString("zeta")); // the latest created, not the last in the list ("alpha")
+        QSettings().remove("project/last");
+    }
+
+    // The app reopens on the project that was open when it closed (not the newest); one the
+    // server no longer has gives way to the newest.
+    void lastProjectOpensOnStart() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path == "/projects" && req.method == "GET") {
+                body = QJsonDocument(QJsonArray{QJsonObject{{"id", "beta"}, {"name", "Beta"}, {"created", 2}},
+                                                QJsonObject{{"id", "zeta"}, {"name", "Zeta"}, {"created", 4}},
+                                                QJsonObject{{"id", "alpha"}, {"name", "alpha"}, {"created", 3}}})
+                           .toJson();
+                return true;
+            }
+            return false;
+        };
+        auto clean = qScopeGuard([] { QSettings().remove("project/last"); });
+        QSettings().setValue("project/last", "beta"); // (the oldest)
+        {
+            Backend b(host.url());
+            b.refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
+            QCOMPARE(b.m_projectId, QString("beta"));
+            b.selectProject("alpha"); // the user moves on, then quits
+            QCOMPARE(QSettings().value("project/last").toString(), QString("alpha"));
+        }
+        {
+            Backend b(host.url()); // reopened
+            b.refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
+            QCOMPARE(b.m_projectId, QString("alpha"));
+        }
+        QSettings().setValue("project/last", "gone"); // deleted meanwhile
+        {
+            Backend b(host.url());
+            b.refresh();
+            QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
+            QCOMPARE(b.m_projectId, QString("zeta"));
+        }
+    }
+
+    // The window (Main.qml): the sidebar hides and comes back (Ctrl+Shift+B, its buttons), the side
+    // panel's edge drags to resize it within limits (a double click: the default), and both stay
+    // as the user left them for the next start. With SB_SHOTS set, pictures of each state.
+    void windowSidebarHidesAndPanelResizes() {
+        QTemporaryDir config;
+        QVERIFY(config.isValid());
+        const QByteArray oldXdg = qgetenv("XDG_CONFIG_HOME");
+        qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, config.path()); // (this test's prefs only)
+        auto restore = qScopeGuard([&] {
+            QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope,
+                               oldXdg.isEmpty() ? QDir::homePath() + "/.config" : QString::fromUtf8(oldXdg));
+            if (oldXdg.isEmpty())
+                qunsetenv("XDG_CONFIG_HOME");
+            else
+                qputenv("XDG_CONFIG_HOME", oldXdg);
+        });
+        QVERIFY(QDir().mkpath(config.path() + "/switchboard"));
+        QFile local(config.path() + "/switchboard/local"); // set up: no welcome screen
+        QVERIFY(local.open(QIODevice::WriteOnly));
+        local.close();
+        QVERIFY(QSettings().allKeys().isEmpty());
+
+        Translator translator;
+        Theme theme;
+        Markdown md(&theme);
+        PreviewSandbox preview;
+        Schedule schedule;
+        Clipboard clipboard;
+        HostSetup hostSetup;
+        MockGitHost host; // (answers, so the app stays connected; what it asks for is empty)
+        host.custom = [](const MockGitHost::Req &, int &, QByteArray &body) { body = "[]"; return true; };
+        Backend backend(host.url());
+        const QString pid = "pj_window";
+        backend.m_connected = true;
+        backend.m_providers = {QVariantMap{{"id", "pv"}, {"name", "Local"}}};
+        backend.m_projects = {QVariantMap{{"id", pid}, {"name", "Demo"}}, QVariantMap{{"id", "pj_two"}, {"name", "Website"}}};
+        backend.m_projectId = pid;
+        backend.m_project = backend.m_projects.first().toMap();
+        for (auto [id, parent, kind, title] : std::initializer_list<std::tuple<const char *, const char *, const char *, const char *>>{
+                 {"main", "", "orchestrator", "Main chat"}, {"h1", "main", "sub", "Fix the login form"}, {"h2", "main", "sub", "Write the release notes"}})
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", kind}, {"role", "coder"},
+                                                     {"title", title}, {"status", "idle"}, {"created", 1}, {"branch", "sb/x"}});
+        backend.m_collapsed.remove(pid);
+        backend.rebuildTree();
+        backend.m_threadId = "main";
+        backend.m_chat.apply(ev(1, "user_message", {{"text", "Make the left sidebar collapsible and the right one resizable."}}));
+        backend.m_chat.apply(ev(2, "assistant_message", {{"text", "On it."}}));
+        backend.m_inbox = {QVariantMap{{"id", "ib1"}, {"kind", "question"}, {"project_id", pid}, {"body", "{}"}}};
+
+        QStringList warnings;
+        int shotNo = 0;
+        auto open = [&](std::unique_ptr<QQmlApplicationEngine> &engine) -> QQuickWindow * {
+            engine = std::make_unique<QQmlApplicationEngine>();
+            QObject::connect(engine.get(), &QQmlEngine::warnings, [&](const QList<QQmlError> &ws) {
+                for (const auto &w : ws)
+                    warnings << w.toString();
+            });
+            engine->addImageProvider("icon", new IconProvider);
+            for (auto [name, obj] : std::initializer_list<std::pair<const char *, QObject *>>{
+                     {"translator", &translator}, {"theme", &theme}, {"backend", &backend}, {"hostSetup", &hostSetup}, {"markdown", &md},
+                     {"preview", &preview}, {"schedule", &schedule}, {"clipboard", &clipboard}})
+                engine->rootContext()->setContextProperty(name, obj);
+            backend.setEngine(engine.get());
+            engine->load(QUrl("qrc:/Main.qml"));
+            if (engine->rootObjects().isEmpty())
+                return nullptr;
+            auto *w = qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+            w->resize(1320, 860);
+            w->show();
+            w->requestActivate();
+            return QTest::qWaitForWindowExposed(w) ? w : nullptr;
+        };
+        auto item = [](QQuickWindow *w, const char *name) { return w->findChild<QQuickItem *>(name); };
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        auto shot = [&](QQuickWindow *w, const QString &name) {
+            const QString dir = qEnvironmentVariable("SB_SHOTS");
+            if (!dir.isEmpty()) {
+                QTest::qWait(400); // (animations done)
+                w->grabWindow().save(dir + QString("/window-%1-%2.png").arg(++shotNo).arg(name));
+            }
+        };
+        auto pref = [](const char *key) { return QSettings().value(QString("ui/layout/") + key); };
+
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = open(engine);
+        QVERIFY2(w, qPrintable(warnings.join("\n")));
+        QQuickItem *slot = item(w, "sidebarSlot"), *ins = item(w, "inspector"), *grip = item(w, "inspectorGrip");
+        QQuickItem *hide = item(w, "hideSidebar"), *show = item(w, "showSidebar");
+        QVERIFY(slot && ins && grip && hide && show);
+        QTRY_COMPARE(slot->width(), 264.0); // shown by default
+        QVERIFY(hide->isVisible());
+        QVERIFY(!show->isVisible());
+        shot(w, "sidebar-shown");
+
+        // ---- the sidebar ----
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(hide));
+        QTRY_VERIFY(!slot->isVisible());
+        QTRY_VERIFY(!slot->isVisible());
+        QVERIFY(show->isVisible());
+        QCOMPARE(pref("sidebarOpen").toString(), QString("false"));
+        shot(w, "sidebar-hidden");
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(show)); // the way back
+        QTRY_COMPARE(slot->width(), 264.0);
+        QVERIFY(!show->isVisible());
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!slot->isVisible());
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_COMPARE(slot->width(), 264.0);
+        QCOMPARE(pref("sidebarOpen").toString(), QString("true"));
+
+        // ---- the side panel ----
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(ins->width(), 528.0); // the default: 40% of the window, at most 560
+        QTRY_VERIFY(grip->isVisible());
+        shot(w, "panel-default");
+        auto drag = [&](int dx) {
+            const QPoint from = centre(grip);
+            QTest::mousePress(w, Qt::LeftButton, {}, from);
+            for (int i = 1; i <= 8; ++i) // (a pointer moves in steps)
+                QTest::mouseMove(w, from + QPoint(dx * i / 8, 0), 5);
+            QTest::mouseRelease(w, Qt::LeftButton, {}, from + QPoint(dx, 0), 5);
+        };
+        drag(-100); // toward the chat: wider
+        QTRY_COMPARE(ins->width(), 628.0);
+        QCOMPARE(pref("inspectorWidth").toInt(), 628);
+        drag(-400); // the chat keeps 400 px: 1320 - 264 - 400
+        QTRY_COMPARE(ins->width(), 656.0);
+        QCOMPARE(pref("inspectorWidth").toInt(), 656);
+        shot(w, "panel-widest");
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier); // the sidebar's room goes to the chat and the panel
+        QTRY_VERIFY(!slot->isVisible());
+        drag(-200);
+        QTRY_COMPARE(ins->width(), 856.0);
+        shot(w, "panel-wide-no-sidebar");
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier); // the sidebar back: the panel gives way
+        QTRY_COMPARE(slot->width(), 264.0);
+        QTRY_COMPARE(ins->width(), 656.0);
+        drag(600); // away from the chat: no narrower than its tabs need
+        QTRY_COMPARE(ins->width(), 360.0);
+        shot(w, "panel-narrowest");
+        QTest::mouseDClick(w, Qt::LeftButton, {}, centre(grip)); // the default again
+        QTRY_COMPARE(ins->width(), 528.0);
+        QCOMPARE(pref("inspectorWidth").toInt(), 0);
+        w->resize(1100, 860); // a narrower window: the user's width is held to what fits
+        drag(-300);
+        QTRY_COMPARE(ins->width(), 436.0); // 1100 - 264 - 400
+        w->resize(1320, 860);
+        QTRY_COMPARE(ins->width(), 436.0); // (kept as dragged when the window grows back)
+
+        // ---- the next start: as the user left them ----
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!slot->isVisible());
+        engine.reset();
+        w = open(engine);
+        QVERIFY(w);
+        slot = item(w, "sidebarSlot");
+        ins = item(w, "inspector");
+        QVERIFY(!slot->isVisible());
+        QVERIFY(item(w, "showSidebar")->isVisible());
+        QTest::keyClick(w, Qt::Key_B, Qt::ControlModifier);
+        QTRY_COMPARE(ins->width(), 436.0);
+        shot(w, "reopened");
+        engine.reset();
+
+        for (const QString &warning : std::as_const(warnings)) // (only the window's own files)
+            QVERIFY2(!QRegularExpression("(Main|Sidebar|ChatPane|Inspector)\\.qml").match(warning).hasMatch(), qPrintable(warning));
     }
 
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a

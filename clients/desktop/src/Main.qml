@@ -25,6 +25,18 @@ ApplicationWindow {
     property bool inspectorOpen: false
     function closeInspector() { backend.closeArtifact(); inspectorOpen = false }
     function toggleInspector() { if (inspectorOpen) closeInspector(); else inspectorOpen = true }
+    // The projects sidebar, hidden or shown (Ctrl+Shift+B) as the user last left it
+    property bool sidebarOpen: String(backend.pref("layout/sidebarOpen", true)) !== "false" // (QSettings may hand back text)
+    readonly property int sidebarWidth: 264
+    function toggleSidebar() { sidebarOpen = !sidebarOpen; backend.setPref("layout/sidebarOpen", sidebarOpen) }
+    // The side panel's width: the user's, once they dragged its edge (0: a share of the window).
+    // Kept between the panel's own minimum and what leaves the chat room, whatever the window does.
+    property real inspectorWidthPref: Math.max(0, Number(backend.pref("layout/inspectorWidth", 0)) || 0)
+    readonly property int inspectorMin: 360 // (its tabs still fit)
+    readonly property real inspectorMax: Math.max(inspectorMin, width - (sidebarOpen ? sidebarWidth : 0) - 400)
+    readonly property real inspectorWidth: inspectorWidthPref > 0 ? Math.max(inspectorMin, Math.min(inspectorWidthPref, inspectorMax))
+                                                                  : Math.min(560, width * 0.4)
+    function resizeInspector(w) { inspectorWidthPref = Math.round(Math.max(inspectorMin, Math.min(w, inspectorMax))) }
     // start a message in the open chat (a skill's /name), ready for the user to finish and send
     // Starts a message with text (a skill's "/name "), keeping what the user had written: it
     // follows as the skill's words (a skill already there gives way). toMain: in the project's
@@ -82,6 +94,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
     Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== "" && !projectDlg.opened; onActivated: projectDlg.openFor(true) }
     Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleInspector() }
+    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleSidebar() }
     Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
     Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
     Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
@@ -126,15 +139,26 @@ ApplicationWindow {
             // accept nothing): nothing here acts while a popup shows.
             enabled: !win.popupShown
             spacing: 0
-            Sidebar {
-                Layout.preferredWidth: 264
+            Item { // the sidebar slides under the chat's edge when hidden, keeping its own width
+                objectName: "sidebarSlot"
+                Layout.preferredWidth: win.sidebarOpen ? win.sidebarWidth : 0
                 Layout.fillHeight: true
-                onNewProject: projectDlg.openFor(false)
-                onOpenSettings: settings.openTab(0)
-                onOpenServer: settings.openTab(3)
-                onOpenBackups: settings.openTab(6)
-                onOpenInbox: inbox.open()
-                onOpenAutomations: automations.open()
+                clip: true
+                visible: Layout.preferredWidth > 0.5
+                Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                Sidebar {
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right // (mirrored: the left, still the chat's side)
+                    width: win.sidebarWidth
+                    onNewProject: projectDlg.openFor(false)
+                    onOpenSettings: settings.openTab(0)
+                    onOpenServer: settings.openTab(3)
+                    onOpenBackups: settings.openTab(6)
+                    onOpenInbox: inbox.open()
+                    onOpenAutomations: automations.open()
+                    onHide: win.toggleSidebar()
+                }
             }
             ChatPane {
                 id: chat
@@ -147,14 +171,21 @@ ApplicationWindow {
                 pullsOpen: win.inspectorOpen && inspector.tab === "pulls"
                 onToggleInspector: win.toggleInspector()
                 onOpenPulls: win.inspect("pulls")
+                sidebarOpen: win.sidebarOpen
+                onShowSidebar: win.toggleSidebar()
             }
             Inspector {
                 id: inspector
                 onBrowseArtifacts: artifactsBrowser.open()
                 Layout.fillHeight: true
-                Layout.preferredWidth: win.inspectorOpen ? Math.min(560, win.width * 0.4) : 0
+                objectName: "inspector"
+                Layout.preferredWidth: win.inspectorOpen ? win.inspectorWidth : 0
                 visible: Layout.preferredWidth > 1
-                Behavior on Layout.preferredWidth { NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                // (not while its edge is dragged: the panel keeps up with the pointer)
+                Behavior on Layout.preferredWidth { enabled: !inspector.resizing; NumberAnimation { duration: Ui.slow; easing.type: Easing.OutCubic } }
+                onResizeTo: (w) => win.resizeInspector(w)
+                onResizeDone: backend.setPref("layout/inspectorWidth", win.inspectorWidthPref)
+                onResetWidth: { win.inspectorWidthPref = 0; backend.setPref("layout/inspectorWidth", 0) }
                 onClose: win.closeInspector()
                 artifactExpanded: artifactViewer.visible
                 onExpandArtifact: artifactViewer.open()

@@ -93,6 +93,11 @@ from the GitLab list.
 
 ## 4b. The side panel (Ctrl+B)
 
+- Drag the panel's edge toward the chat to resize it (the chat keeps at least 400 px);
+  a double click on the edge gives back the default width. The width is kept for the next start.
+- **Ctrl+Shift+B** (or the panel icon by the Switchboard name) hides the projects sidebar; the
+  icon at the chat's top-left corner brings it back (with a dot while something needs you).
+  It reopens hidden or shown as you left it, on the project that was open.
 - **Changes** (Ctrl+Shift+D): what the open chat committed on its branch, per repository and
   file, compared with the default branch. It updates after each turn.
 - **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
