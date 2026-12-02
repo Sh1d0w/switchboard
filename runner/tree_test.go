@@ -181,6 +181,13 @@ type treeResult struct {
 
 func runTree(t *testing.T, repos map[string]string, tmp string, pruneMB float64, steps []string, dir string) []treeResult {
 	t.Helper()
+	return runTreeKeep(t, repos, tmp, pruneMB, 0, steps, dir)
+}
+
+// runTreeKeep is runTree with a prune that keeps the objects of at most keep tree entries
+// (0: the runner's own limit), past which it starts afresh.
+func runTreeKeep(t *testing.T, repos map[string]string, tmp string, pruneMB float64, keep int, steps []string, dir string) []treeResult {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
@@ -188,8 +195,9 @@ func runTree(t *testing.T, repos map[string]string, tmp string, pruneMB float64,
 	script := `
 import { WorkTree } from "./tree.ts";
 import { execSync } from "node:child_process";
-const [repos, tmp, pruneMB, steps, dir] = [JSON.parse(process.argv[1]), process.argv[2], Number(process.argv[3]), JSON.parse(process.argv[4]), process.argv[5]];
+const [repos, tmp, pruneMB, steps, dir, keep] = [JSON.parse(process.argv[1]), process.argv[2], Number(process.argv[3]), JSON.parse(process.argv[4]), process.argv[5], Number(process.argv[6])];
 const wt = new WorkTree(() => Object.entries(repos).map(([name, dir]) => ({ name, dir })), tmp, 5000, pruneMB);
+if (keep > 0) wt.pruneKeep = keep;
 const out = [];
 for (const s of steps) {
   execSync(s, { cwd: dir, shell: "/bin/sh", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
@@ -200,7 +208,7 @@ console.log(JSON.stringify(out));
 `
 	rj, _ := json.Marshal(repos)
 	sj, _ := json.Marshal(steps)
-	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script, string(rj), tmp, fmt.Sprint(pruneMB), string(sj), dir)
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script, string(rj), tmp, fmt.Sprint(pruneMB), string(sj), dir, fmt.Sprint(keep))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -282,6 +290,54 @@ func TestWorkTreeOwnObjects(t *testing.T) {
 	}
 }
 
+// A repository whose prune started afresh (too many files to keep one by one) can't say what
+// changed in it at its next fingerprint: that's tree_more, not a list of only the other
+// repository's paths (a doc there would hide a code change here).
+func TestWorkTreePruneAfresh(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	for _, r := range []string{a, b} {
+		_ = os.MkdirAll(r, 0o755)
+		shIn(t, r, "git init -q && printf 'package x\\n' > x.go && echo r > README.md && git add -A && git commit -qm init")
+	}
+	steps := []string{
+		"true",
+		"head -c 3000000 /dev/urandom > a/big.bin", // (past the limit: a's prune after it starts afresh, more than 2 entries to keep)
+		"echo y >> a/x.go && echo doc >> b/README.md",
+		"echo z >> a/x.go",
+	}
+	got := runTreeKeep(t, map[string]string{"a": a, "b": b}, filepath.Join(dir, "tmp"), 1, 2, steps, dir)
+	for i, g := range got {
+		if g.Tree == "" || g.Skipped != "" {
+			t.Fatalf("step %d: %+v", i, g)
+		}
+	}
+	if g := got[2]; strings.Join(g.Changed, ",") != "b/README.md" || g.More == 0 {
+		t.Errorf("after a prune afresh, a's change went unsaid: %+v", g)
+	}
+	if g := got[3]; strings.Join(g.Changed, ",") != "a/x.go" || g.More != 0 { // (known again)
+		t.Errorf("the next one: %+v", g)
+	}
+}
+
+// The private index never writes into the agent's .git, a split index's shared part included.
+func TestWorkTreeSplitIndex(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "app")
+	_ = os.MkdirAll(repo, 0o755)
+	shIn(t, repo, "git init -q && git config core.splitIndex true && echo a > a.go && git add -A && git commit -qm init")
+	list := func() string { return shIn(t, repo, "ls .git | sort") }
+	before := list()
+	steps := []string{"true", "for i in $(seq 1 40); do echo $i > f$i.go; done", "echo b >> a.go"}
+	got := runTree(t, map[string]string{"app": repo}, filepath.Join(dir, "tmp"), 64, steps, repo)
+	if got[2].Tree == "" || strings.Join(got[2].Changed, ",") != "app/a.go" {
+		t.Errorf("fingerprints: %+v", got)
+	}
+	if after := list(); after != before {
+		t.Errorf("the agent's .git changed:\n%s\n→\n%s", before, after)
+	}
+}
+
 // HEAD: a commit and a checkout of another branch change it, an edit doesn't; an edit inside
 // a submodule or a nested repository changes the tree (it's fingerprinted too); a git add
 // that fails for more than a file is a skipped fingerprint, not the old tree.
@@ -296,12 +352,12 @@ func TestWorkTreeHeadNestedFailures(t *testing.T) {
 		"mkdir -p vendor/lib && cd vendor/lib && git init -q && echo l > l.go && git add -A && git commit -qm lib")
 	tmp := filepath.Join(dir, "tmp")
 	steps := []string{
-		"true",                                    // 0
-		"echo b >> a.go",                          // 1 an edit: tree moves, head doesn't
-		"git commit -qam two",                     // 2 a commit: head moves, tree doesn't
-		"echo x >> vendor/lib/l.go",               // 3 an edit in the nested repository
-		"git checkout -q other",                   // 4 another branch: both move (a.go back, vendor gone from the index? it stays untracked)
-		"chmod 555 ../tmp/*.objects && echo c > c.go", // 5 the private object directory unwritable
+		"true",                      // 0
+		"echo b >> a.go",            // 1 an edit: tree moves, head doesn't
+		"git commit -qam two",       // 2 a commit: head moves, tree doesn't
+		"echo x >> vendor/lib/l.go", // 3 an edit in the nested repository
+		"git checkout -q other",     // 4 another branch: both move (a.go back, vendor gone from the index? it stays untracked)
+		"chmod 555 ../tmp/*.objects && echo c > c.go",  // 5 the private object directory unwritable
 		"chmod 755 ../tmp/*.objects 2>/dev/null; true", // 6 afresh
 	}
 	got := runTree(t, map[string]string{"app": repo}, tmp, 64, steps, repo)

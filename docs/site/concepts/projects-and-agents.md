@@ -53,7 +53,7 @@ The coordinator follows a strict role:
    tasks); anything that must be read, built and verified as one feature stays with a single
    agent. More work on what one of its
    agents did (a fix, a screenshot or video of it, more tests) goes back to that agent by
-   message when the state note's line for it ends "more work on its task goes to it by
+   message when the state note's line for it says "more work on its task goes to it by
    message": it picks up in its own workspace and branch with what it learned, where a new
    agent would start from scratch on a branch without that work. The note says so for an
    agent that is idle, or that reported and was archived, unless it was marked done (its
