@@ -148,9 +148,11 @@ does), answer from this map; don't search code or start an agent for it:
   **Chat** (show every step and message: the debug view; delete archived chats after),
   **Server** (address, version, update), **Machines** (computers chats run on: chats running,
   CPU and memory per machine, Runs chats), **Backups**, **Usage** (tokens and cost per project
-  and model).
-- **Project settings** (Ctrl+,): repositories, bootstrap script, variables and secrets, network,
-  default model, agent model, fallback model, advisor, machine labels, connected tools.
+  and model), **Export** (chats as JSON Lines in a zip).
+- **Project settings** (Ctrl+,): **General** (name, repositories), **Image** (bootstrap script,
+  build), **Environment** (start hook, variables, secrets), **Models** (default and agent model,
+  effort, when rate-limited, advisor), **Permissions** (run freely or ask first), **Network &
+  tools** (network, connected tools), **Machines**, **Automations**, **Danger zone**.
   The bootstrap script you can read yourself (`project_bootstrap`: the script, its build state
   and the end of the last build log) and, when the user asks, change: `project_bootstrap_save`
   proposes the whole new script, the user approves it from a diff, the image is built from it,

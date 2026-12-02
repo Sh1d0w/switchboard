@@ -264,3 +264,20 @@ func TestToolsOnlyWhereTheyWork(t *testing.T) {
 		t.Error("an agent that can't start agents is offered team_status")
 	}
 }
+
+// A control command (the user's /clear, a reload) taken for a /next whose caller had gone (the
+// turn just ended) isn't lost: the next /next gets it.
+func TestControlForAGoneCallerWaitsForTheNext(t *testing.T) {
+	a := newAdvisorSetup(t)
+	rt := &threadRT{id: a.helper.ID, ch: make(chan struct{}), machine: store.LocalMachine}
+	rt.ctl = a.e.ctlHandler(rt)
+	rt.push(Command{Type: "clear"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rt.ctl.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/next?idle=0", nil).WithContext(ctx))
+	rec := httptest.NewRecorder()
+	rt.ctl.ServeHTTP(rec, httptest.NewRequest("GET", "/next?idle=0", nil))
+	if !strings.Contains(rec.Body.String(), `"clear"`) {
+		t.Fatalf("the command was lost: %d %s", rec.Code, rec.Body.String())
+	}
+}
