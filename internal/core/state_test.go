@@ -201,6 +201,31 @@ func TestStateBlockSiblingPRs(t *testing.T) {
 	}
 }
 
+// The sibling section caps its repositories too: at most stateSiblingRepos groups are
+// listed, the rest are counted and said.
+func TestStateBlockSiblingRepoCap(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	for i := 1; i <= 5; i++ {
+		th := contextChat(t, e, "chat", "")
+		otherPR(t, e, th, fmt.Sprintf("app-repo-%d", i), 100+i, fmt.Sprintf("Request %d", i), int64(1000+i))
+	}
+	out := e.stateBlock(lead)
+	t.Logf("state note (%d bytes):\n%s", len(out), out)
+	for i := 2; i <= 5; i++ {
+		want := fmt.Sprintf("- app-repo-%d: #%d Request %d", i, 100+i, i)
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "- app-repo-1:") {
+		t.Errorf("the oldest repo group is listed (groups are newest first):\n%s", out)
+	}
+	if !strings.Contains(out, "(+1 more repos not listed)") {
+		t.Errorf("lacks the repo-count line:\n%s", out)
+	}
+}
+
 // A realistic project: 6 agents (3 with pull requests), a question, a pending spawn. The note
 // stays at a few hundred tokens.
 func TestStateBlockSize(t *testing.T) {
