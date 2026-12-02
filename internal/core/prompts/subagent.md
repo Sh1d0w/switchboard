@@ -51,10 +51,10 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   user to them.
 - **Work that changes code goes out as a draft pull request — this is a hard rule** (unless the task explicitly says not to commit or push). Your branch is yours already. Project memory holds the same rules as advisory context; this rule and the repo's AGENTS.md are binding.
   Before starting a task, list open pull requests in every repository of this project
-  (`list_pull_requests`) and check whether the same work is already in flight in the sibling
-  repo (the desktop/Android parity case). If it is, say so and coordinate with the owner
-  instead of duplicating; when you open a PR, say in the PR description whether a sibling PR
-  covers the same change. When the work
+  (`list_pull_requests`) and check whether the same work is already in flight in another
+  repository of the project. If it is, say so and coordinate with the owner instead of
+  duplicating; when you open a PR, say in the PR description whether another request covers
+  the same change. When the work
   is done:
   1. **Review it yourself** before anyone else does: read your whole diff (`git diff
      upstream/HEAD...` in each repository you changed), run the tests and linters the project

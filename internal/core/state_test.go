@@ -173,18 +173,18 @@ func TestStateBlockSiblingPRs(t *testing.T) {
 	mine := stateAgentFor(t, e, lead, "backend", "running", "Fix the login redirect loop")
 	statePR(t, e, mine, 41, "open", true, "pending")
 	sibling := contextChat(t, e, "chat", "")
-	otherPR(t, e, sibling, "switchboard", 22, "Fix the sidebar ordering", 2000)
-	otherPR(t, e, sibling, "switchboard-android", 19, "Add account icons to the sidebar", 4000)
+	otherPR(t, e, sibling, "app-server", 22, "Fix the sidebar ordering", 2000)
+	otherPR(t, e, sibling, "app-client", 19, "Add account icons to the sidebar", 4000)
 	for i, created := range []int64{3010, 3020, 3030, 3040, 3050, 3060} {
 		many := contextChat(t, e, "chat", "")
-		otherPR(t, e, many, "switchboard-android", 30+i, fmt.Sprintf("Android PR %d", i), created)
+		otherPR(t, e, many, "app-client", 30+i, fmt.Sprintf("PR %d", i), created)
 	}
 	out := e.stateBlock(lead)
 	t.Logf("state note (%d bytes):\n%s", len(out), out)
 	for _, want := range []string{
 		"Open requests in this project that no listed agent owns, by repo:",
-		"- switchboard: #22 Fix the sidebar ordering",
-		"- switchboard-android: #19 Add account icons to the sidebar",
+		"- app-server: #22 Fix the sidebar ordering",
+		"- app-client: #19 Add account icons to the sidebar",
 		"(+2 more)", // 7 open requests, 5 shown
 	} {
 		if !strings.Contains(out, want) {
