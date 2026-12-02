@@ -61,6 +61,7 @@ The API listens on `http://127.0.0.1:7777` by default. It has no accounts or tok
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v1/threads/{id}/events?since=N` | Stored events of one chat with an `id` greater than `N`, oldest first, at most 5000. |
+| `GET /api/v1/threads/{id}/events?last=N&before=M` | The chat's newest `N` stored events (at most 5000) with an `id` below `M` (`before` optional), oldest first: a transcript read from its end, page by page. |
 | `GET /api/v1/projects/{id}/events?since=N` | The same for a whole project. |
 | `GET /api/v1/last_event` | `{"id": N}`: the newest stored event id overall. |
 | `GET /api/v1/projects/{id}/last_event` | `{"id": N}`: the newest stored event id in a project. |

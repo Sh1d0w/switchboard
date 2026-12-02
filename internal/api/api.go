@@ -335,7 +335,8 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, rows)
 		return nil
 	})
-	// the pull and merge requests its helpers opened, newest first (?chat= for one chat's)
+	// the pull and merge requests its helpers opened, newest first: the open ones and the latest
+	// closed or merged (core/pulls.go); ?chat= for every one of a chat's
 	h("GET /api/v1/projects/{id}/pulls", func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
@@ -643,13 +644,24 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, t)
 		return nil
 	})
+	// ?since=N: the events after N, oldest first, at most 5000 a page. ?last=N: the newest N
+	// instead (with &before=ID, the newest N before that id), still oldest first: the apps
+	// open a chat at its end and read further back as it's scrolled up.
 	h("GET /api/v1/threads/{id}/events", func(w http.ResponseWriter, r *http.Request) error {
-		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-		evs, err := a.st.Events("", r.PathValue("id"), since, 5000)
+		q := r.URL.Query()
+		var evs []store.Event
+		var err error
+		if last, _ := strconv.Atoi(q.Get("last")); last > 0 {
+			before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+			evs, err = a.st.LastEvents(r.PathValue("id"), before, last)
+		} else {
+			since, _ := strconv.ParseInt(q.Get("since"), 10, 64)
+			evs, err = a.st.Events("", r.PathValue("id"), since, 5000)
+		}
 		if err != nil {
 			return err
 		}
-		if r.URL.Query().Get("lean") == "1" {
+		if q.Get("lean") == "1" {
 			leanEvents(evs)
 		}
 		writeJSON(w, 200, nonNil(evs))
