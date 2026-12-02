@@ -547,6 +547,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				kind = c.Kind
 			}
 			q = strings.TrimRight(q, "\n") + "\n\n" + askPRLine(ask.PR, kind)
+			if rec := e.prRecord(t.ProjectID, ask.PR); rec != "" { // (the request's own agent's record: askrecord.go)
+				q += "\n\n" + unframed(e.maskText(t.ProjectID, rec))
+			}
 		}
 		askJSON, _ := json.Marshal(ask)
 		it := &store.InboxItem{ProjectID: t.ProjectID, ThreadID: t.ID, Kind: "question", Body: q, Ask: askJSON}
