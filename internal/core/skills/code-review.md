@@ -11,7 +11,7 @@ Hold the change to one standard: **maintainable, minimal, correct code**. A smal
 
 This skill is for reviewing code. Answering review comments someone left on your own branch is different: address them and reply with `switchboard_review_reply`.
 
-The review is **read-only** unless the user asked for fixes: don't edit, commit, push, or otherwise change the branch. Do not `comment-pull-request` with anything except the findings below.
+The review is **read-only** unless the user asked for fixes: don't edit, commit, push, or otherwise change the branch. The one exception is the write-up in section 5: post it on the pull request with `switchboard_comment_pull_request`, and nothing else.
 
 Start with a todo list: scope, read, affected, check, verify, write up.
 
@@ -20,8 +20,9 @@ Start with a todo list: scope, read, affected, check, verify, write up.
 - The user's notes after `/code-review` come first: they name the target and any focus.
 - A pull request: read it with `switchboard_read_pull_request` (head and base branches), then `git fetch upstream && git fetch origin` and diff `git diff upstream/<base>...origin/<head>` (three dots: only the change, not what the base gained since). Read `git log <base>..<head>` too.
 - Before reviewing, list open pull requests in every repository of this project (`switchboard_list_pull_requests` per repo). If the same change is already in flight in another repository of the project, say so under Verdict/affected and name the sibling request — a reviewer who never saw the sibling PRs double-reports the same work.
-- A branch: `git diff upstream/HEAD...<branch>`.
-- No checkout: ask the coordinator to start an agent for the review, or review from the pull request alone and say so under Verified.
+- A branch: `git diff upstream/HEAD...<branch>`; your own uncommitted work: `git diff HEAD`.
+- No target given: the current branch against its base. If that's empty or ambiguous, ask.
+- No checkout (`/work` has no repositories, e.g. a coordinator's chat): ask the coordinator to start an agent for the review, or review from the pull request alone and say so under Verified.
 
 Read `AGENTS.md` / `CONTRIBUTING.md` in the repository and the rules in memory. A change that breaks one is a finding.
 
@@ -33,8 +34,8 @@ For every changed file, open the surrounding code: the callers of a changed func
 
 The change touches shared code paths. Enumerate what else consumes or depends on the changed code and check each, so the reviewer's findings are not only about the hunk:
 - Other consumers of the changed function/behavior (desktop/Android parity, docs, release/build flow).
-- Tests, screens and panels that read the changed data or trigger the changed path (e.g. the sidebar, settings, usage, automation panels in the review that sorted a sidebar list).
-- The parallel client's equivalent path (the parity rule in memory).
+- Tests, screens and panels that read the changed data or trigger the changed path.
+- The equivalent path in a parallel client, when the project keeps clients at parity.
 - Behavior the change could silently break: default selection, restore/initial state, ordering, existing tests.
 
 Report each as "checked, fine" or a finding with a path:line — do not leave affected consumers silent.
@@ -51,7 +52,7 @@ Go through every list for every file. Skip nothing because the diff "looks simpl
 
 ## 4. Verify, don't guess
 
-Run what the project runs: build, linters/vet, tests for the touched packages (whole suite for broad changes). Run the change itself when you can. When you suspect a bug, prove it with a quick test or command and quote the output; a demonstrated bug is reported at its real severity, a suspected one is marked as a question. Never report a command as run if you didn't run it.
+Run what the project runs: build, linters/vet, tests for the touched packages (whole suite for broad changes). Run the change itself when you can. When you suspect a bug, prove it with a quick test or command and quote the output; a demonstrated bug is reported at its real severity, a suspected one is marked as a question. Use `setsid nohup … < /dev/null &` for long builds. Never report a command as run if you didn't run it.
 
 ## 5. Write the review — comment on the PR
 
@@ -79,8 +80,8 @@ Request changes — one line why.
 - Related functionality checked: <each item, with path:line or "none found">
 ```
 
-- **Severity:** *blocker*: wrong results, data loss, security hole, crash, broken build/tests. *major*: real bug in a less common path, missing test for changed behavior, clear performance/design problem, docs now wrong. *minor*: worth fixing, safe to merge. *nit*: style/wording.
+- **Severity:** *blocker*: wrong results, data loss, security hole, crash, broken build/tests. *major*: real bug in a less common path, missing test for changed behavior, clear performance/design problem, docs now wrong. *minor*: worth fixing, safe to merge. *nit*: style/wording. Order findings by severity, then by file; leave out empty sections.
 - **Every finding** has `file:line`, the concrete problem and a concrete suggestion. No vague "consider refactoring".
-- **Verdict:** *approve*, *approve with nits*, or *request changes*.
+- **Verdict:** *approve* (no findings, and nothing unverified that matters), *approve with nits* (only nits or minors), or *request changes* (any blocker or major).
 - **Verified:** list exactly what you ran and its result, and what you could not run and why.
 - Say what is good when it helps the author keep it; no praise padding. Don't repeat the diff back.

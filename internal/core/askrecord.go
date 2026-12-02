@@ -53,7 +53,7 @@ func (e *Engine) prRecord(projectID string, asked *store.AskedPR) string {
 	if len(state) > 0 {
 		lines = append(lines, "The request: "+strings.Join(state, ", ")+".")
 	}
-	runLine, notes, reported := e.latestReport(pr.ThreadID)
+	runLine, notes, reportID, reported := e.latestReport(pr.ThreadID)
 	switch {
 	case !reported:
 		lines = append(lines, fmt.Sprintf("Its agent (%s) hasn't reported on it yet.", e.agentLabel(pr.ThreadID)))
@@ -64,6 +64,9 @@ func (e *Engine) prRecord(projectID string, asked *store.AskedPR) string {
 			lines = append(lines, "Its agent's last report has no record of what it ran after its last change.")
 		}
 		lines = append(lines, notes...)
+		if agent, err := e.st.Thread(pr.ThreadID); err == nil && e.ledgerOf(agent).ChangeID > reportID {
+			lines = append(lines, "It has changed files since that report: the report doesn't cover those changes.")
+		}
 	}
 	return "Switchboard's record of this request (not the agent's summary):\n" + "- " + strings.Join(lines, "\n- ")
 }
@@ -71,11 +74,11 @@ func (e *Engine) prRecord(projectID string, asked *store.AskedPR) string {
 // reportNote: the reasons a report gave for what it couldn't do (helperwork.go, runledger.go).
 var reportNotes = []string{"Not verified (the agent's reason): ", "Not shown on screen (the agent's reason): ", "Left uncommitted (the agent's reason): "}
 
-// latestReport: a chat's latest report's run line, and the reasons it gave.
-func (e *Engine) latestReport(threadID string) (runLine string, notes []string, ok bool) {
+// latestReport: a chat's latest report's run line, the reasons it gave, and its event id.
+func (e *Engine) latestReport(threadID string) (runLine string, notes []string, id int64, ok bool) {
 	evs, err := e.st.RecentEvents(threadID, []string{"agent_message"}, 30)
 	if err != nil {
-		return "", nil, false
+		return "", nil, 0, false
 	}
 	for i := len(evs) - 1; i >= 0; i-- { // (newest first)
 		var p struct {
@@ -94,7 +97,7 @@ func (e *Engine) latestReport(threadID string) (runLine string, notes []string, 
 				notes = append(notes, clip(strings.Join(strings.Fields(rest), " "), 400))
 			}
 		}
-		return oneLine(p.RunLine, 600), notes, true
+		return oneLine(p.RunLine, 600), notes, evs[i].ID, true
 	}
-	return "", nil, false
+	return "", nil, 0, false
 }

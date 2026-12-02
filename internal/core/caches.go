@@ -25,12 +25,14 @@ package core
 // past cacheLimit (sweepCaches).
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 const cacheMount = "/sb/cache"
@@ -74,7 +76,10 @@ func cacheArgs(paths ChatPaths) []string {
 var clearingMu sync.Map // project id → *sync.Mutex
 
 // emptyCache removes what's in a cache directory and keeps the directory: running chats have
-// it mounted, and one removed would leave them a deleted directory to write in.
+// it mounted, and one removed would leave them a deleted directory to write in. What this user
+// can't remove (Go's module cache is read-only) goes in a root container that mounts the
+// directory itself, never an entry of it: running chats name its entries, and one swapped for
+// a link between the two would have Docker mount what the link points to.
 func emptyCache(dir, image string) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -85,11 +90,24 @@ func emptyCache(dir, image string) error {
 	}
 	var first error
 	for _, en := range entries {
-		if err := RemoveTree(filepath.Join(dir, en.Name()), image); err != nil && first == nil { // (Go's module cache is read-only)
+		if err := os.RemoveAll(filepath.Join(dir, en.Name())); err != nil && first == nil {
 			first = err
 		}
 	}
-	return first
+	if first == nil || image == "" {
+		return first
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if _, derr := docker(ctx, "run", "--rm", "--pull=never", "--network", "none", "--user", "0:0",
+		"--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt", "no-new-privileges",
+		"--label", "switchboard=1", "-v", dir+":/x", image, "sh", "-c", "rm -rf /x/* /x/.[!.]* /x/..?*"); derr != nil {
+		return first
+	}
+	if rest, err := os.ReadDir(dir); err != nil || len(rest) > 0 {
+		return first
+	}
+	return nil
 }
 
 // ClearProjectCache empties a project's package caches on this server (a machine's go with the

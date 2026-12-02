@@ -116,10 +116,19 @@ func TestProjectCacheEmptiedAndCapped(t *testing.T) {
 	if ents, _ := os.ReadDir(smallDir); len(ents) != 2 {
 		t.Fatalf("the small cache was touched: %v", ents)
 	}
+	// an entry a chat made a link to elsewhere: the link goes, never what it points to
+	outside := t.TempDir()
+	_ = os.WriteFile(filepath.Join(outside, "keep"), []byte("x"), 0o644)
+	if err := os.Symlink(outside, filepath.Join(smallDir, "evil")); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.ClearProjectCache(small.ID); err != nil {
 		t.Fatal(err)
 	}
 	if ents, err := os.ReadDir(smallDir); err != nil || len(ents) != 0 {
 		t.Fatalf("cleared: %v %v", ents, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+		t.Fatalf("a link's target was emptied: %v", err)
 	}
 }
