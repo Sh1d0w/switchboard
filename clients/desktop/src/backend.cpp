@@ -28,6 +28,7 @@
 #include <QStandardPaths>
 #include <QUrlQuery>
 #include <algorithm>
+#include <limits>
 #include <memory>
 
 Backend::Backend(const QString &baseUrl, QObject *parent)
@@ -181,6 +182,32 @@ void Backend::loadHelperTodos(const QString &parentId) {
             helpersTouched();
         });
     }
+}
+
+static QVariantList sortedProjects(const QVariantList &list) {
+    QVariantList out = list;
+    std::stable_sort(out.begin(), out.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap pa = a.toMap(), pb = b.toMap();
+        const int byName = QString::compare(pa.value("name").toString(), pb.value("name").toString(), Qt::CaseInsensitive);
+        if (byName != 0)
+            return byName < 0;
+        return pa.value("id").toString() < pb.value("id").toString(); // stable: equal names keep a defined order
+    });
+    return out;
+}
+
+// The project to open at start: the one with the latest created (ties: the later listed).
+static QVariantMap newestProject(const QVariantList &list) {
+    int best = -1;
+    qint64 bestCreated = std::numeric_limits<qint64>::min();
+    for (int i = 0; i < list.size(); ++i) {
+        const qint64 created = list.at(i).toMap().value("created").toLongLong();
+        if (best < 0 || created >= bestCreated) {
+            best = i;
+            bestCreated = created;
+        }
+    }
+    return best < 0 ? QVariantMap{} : list.at(best).toMap();
 }
 
 static QString configDir() {
@@ -800,8 +827,11 @@ void Backend::refresh() {
         m_projects = data.toList();
         emit projectsChanged();
         scheduleTree();
-        if (m_projectId.isEmpty() && !m_projects.isEmpty())
-            selectProject(m_projects.last().toMap().value("id").toString());
+        if (m_projectId.isEmpty() && !m_projects.isEmpty()) {
+            const QVariantMap newest = newestProject(m_projects);
+            if (!newest.isEmpty())
+                selectProject(newest.value("id").toString());
+        }
     });
     loadModels();
     loadMachines();
@@ -1210,7 +1240,8 @@ void Backend::rebuildTree() {
         });
 
     QVariantList rows;
-    for (const auto &pv : std::as_const(m_projects)) {
+    const QVariantList projects = sortedProjects(m_projects);
+    for (const auto &pv : std::as_const(projects)) {
         const QVariantMap p = pv.toMap();
         const QString pid = p.value("id").toString();
         const QString mainId = mainOf(pid);

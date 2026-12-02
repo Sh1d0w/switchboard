@@ -3685,6 +3685,92 @@ private slots:
         h.shot("sidebar-project-names");
     }
 
+    // The sidebar lists projects A to Z by name, case-insensitively, however the server listed
+    // them; a project added by an event lands in its alphabetical slot.
+    void sidebarProjectsSortedAlphabetically() {
+        Backend b("http://127.0.0.1:1");
+        auto chat = [&](const char *id, const char *pid, qint64 created) {
+            b.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"},
+                                               {"role", "r"}, {"title", id}, {"status", "idle"}, {"created", created}, {"branch", ""}});
+        };
+        // seeded in created order, deliberately NOT alphabetical, with mixed case
+        b.m_projects = {QVariantMap{{"id", "p1"}, {"name", "charlie"}, {"created", 1}},
+                        QVariantMap{{"id", "p2"}, {"name", "Alpha"}, {"created", 2}},
+                        QVariantMap{{"id", "p3"}, {"name", "echo"}, {"created", 3}},
+                        QVariantMap{{"id", "p4"}, {"name", "Delta"}, {"created", 4}},
+                        QVariantMap{{"id", "p5"}, {"name", "bravo"}, {"created", 5}}};
+        chat("m1", "p1", 1); chat("m2", "p2", 2); chat("m3", "p3", 3); chat("m4", "p4", 4); chat("m5", "p5", 5);
+        // the open project (and its chats) must not affect the order; none selected here
+        b.rebuildTree();
+        QStringList titles;
+        for (const auto &v : b.m_threadModel.rows())
+            if (v.toMap().value("rowType") == "project")
+                titles << v.toMap().value("title").toString();
+        QCOMPARE(titles, (QStringList{"Alpha", "bravo", "charlie", "Delta", "echo"}));
+        // an event appends the unknown project at the end; it renders in its slot
+        const QVariantMap payload{{"id", "p6"}, {"name", "Beta"}, {"created", 6}};
+        b.handleEvent({{"id", 1}, {"type", "project"}, {"project_id", "p6"}, {"payload", payload}});
+        b.rebuildTree();
+        titles.clear();
+        for (const auto &v : b.m_threadModel.rows())
+            if (v.toMap().value("rowType") == "project")
+                titles << v.toMap().value("title").toString();
+        QCOMPARE(titles, (QStringList{"Alpha", "Beta", "bravo", "charlie", "Delta", "echo"}));
+    }
+
+    // The same order, through the QML sidebar (pictures with SB_SHOTS).
+    void sidebarProjectsSortedAlphabeticallyQML() {
+        AppHarness h("http://127.0.0.1:1", "dark", 300, 520);
+        Backend &b = h.backend;
+        const QStringList names{"Charlie", "alpha", "Echo", "bravo", "Delta", "Foxtrot"};
+        for (int i = 0; i < names.size(); ++i) {
+            const QString pid = "p" + QString::number(i), mid = "m" + QString::number(i);
+            b.m_threads.insert(mid, QVariantMap{{"id", mid}, {"project_id", pid}, {"parent_id", ""}, {"kind", "orchestrator"},
+                                                {"role", "r"}, {"title", names[i]}, {"status", "idle"}, {"created", i + 1}, {"branch", ""}});
+        }
+        // seeded out of order, oldest first; each one collapsed so the list reads as names
+        for (int i = 0; i < names.size(); ++i)
+            b.m_projects << QVariantMap{{"id", "p" + QString::number(i)}, {"name", names[i]}, {"created", i + 1}};
+        b.m_collapsed = QSet<QString>{"p0", "p1", "p2", "p3", "p4", "p5"};
+        b.rebuildTree();
+        QVERIFY(h.load("Rectangle { color: Ui.sidebar; Sidebar { anchors.fill: parent } }"));
+        auto shown = [&]() -> QStringList {
+            QStringList out;
+            for (QQuickItem *n : itemsNamed(h.view.contentItem(), "projectName"))
+                if (n->isVisible())
+                    out << n->property("text").toString();
+            return out;
+        };
+        QTRY_VERIFY(shown().size() == 6);
+        QCOMPARE(shown(), (QStringList{"alpha", "bravo", "Charlie", "Delta", "Echo", "Foxtrot"}));
+        h.shot("sidebar-sorted");
+    }
+
+    // At start the open project is the one with the latest created (never the alphabetically
+    // last one); a selection is kept as it is.
+    void sidebarInitialProjectSelection() {
+        MockGitHost host;
+        const QStringList ids{"zeta", "beta", "alpha"};
+        // created ascending, deliberately not alphabetical: alpha is the newest, and the
+        // alphabetically last one (Zeta) must not win
+        const QStringList names{"Zeta", "Beta", "alpha"};
+        host.custom = [&](const MockGitHost::Req &req, int &, QByteArray &body) {
+            if (req.path == "/projects" && req.method == "GET") {
+                QJsonArray arr;
+                for (int i = 0; i < ids.size(); ++i)
+                    arr << QJsonObject{{"id", ids.at(i)}, {"name", names.at(i)}, {"created", i + 1}};
+                body = QJsonDocument(arr).toJson();
+                return true;
+            }
+            return false;
+        };
+        AppHarness h(host.url(), "dark", 300, 400);
+        Backend &b = h.backend;
+        b.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!b.m_projectId.isEmpty(), 5000);
+        QCOMPARE(b.m_projectId, QString("alpha")); // the latest created: not "Zeta", the alphabetically last
+    }
+
     // The sidebar and the chat pane load and bind without QML warnings, with a main chat, a
     // helper and another top-level chat; the pane tells the main chat from the others.
     void sidebarAndChatPaneLoad() {
