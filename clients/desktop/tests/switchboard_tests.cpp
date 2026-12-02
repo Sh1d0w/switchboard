@@ -2629,7 +2629,7 @@ private slots:
         h.backend.m_threadId = "th_lone";
         h.backend.m_threads.insert("th_lone", QVariantMap{{"id", "th_lone"}, {"project_id", "pj"}, {"title", "Lone"}});
         emit h.backend.threadSelected();
-        QTRY_VERIFY(h.texts().contains("None from this chat yet"));
+        QTRY_VERIFY(h.texts().contains("None from this chat lately"));
         QVERIFY(h.texts().contains("Show the project's 5 requests"));
         // nothing at all
         h.backend.m_pulls.clear();
@@ -8278,6 +8278,133 @@ Rectangle {
         }
         QVERIFY(found);
         QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+
+        // right to left: the user's bubbles at the left, the agent's lines from the right
+        AppHarness rtl(host.url(), "dark", 1000, 720);
+        rtl.backend.setShowDetails(false);
+        rtl.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", "orchestrator"}, {"status", "idle"}});
+        QVERIFY2(rtl.load("Item { LayoutMirroring.enabled: true; LayoutMirroring.childrenInherit: true;"
+                          " ChatPane { anchors.fill: parent } }"), qPrintable(rtl.warnings.join("\n")));
+        QQuickItem *sk = itemsNamed(rtl.view.contentItem(), "transcriptSkeleton").value(0);
+        QVERIFY(sk);
+        host.getDelayMs = 1500;
+        rtl.backend.selectThread("t1");
+        QTRY_VERIFY_WITH_TIMEOUT(sk->opacity() > 0.99, 1000);
+        rtl.shot("chat-loading-skeleton-rtl");
+        int bubbles = 0;
+        for (QQuickItem *c : itemsNamed(sk, "skeletonBubble")) {
+            if (!c->isVisible())
+                continue;
+            QVERIFY2(c->mapToItem(sk, QPointF(c->width() / 2, 0)).x() < sk->width() / 2, "a bubble at the right");
+            ++bubbles;
+        }
+        QCOMPARE(bubbles, 2);
+        QTRY_VERIFY_WITH_TIMEOUT(!rtl.backend.historyLoading(), 3000);
+    }
+
+    // A chat whose newest page makes no rows (a stopped agent's status, again and again): it
+    // reads back until it shows something, never the empty chat's welcome. A coordinator reads
+    // back to the user's last message, so its plan (teamPlan) has the helpers since.
+    void chatReadsBackPastRowlessEvents() {
+        QVariantList all;
+        auto add = [&](const char *type, const QVariantMap &payload) {
+            const qint64 id = all.size() + 1;
+            all << QVariantMap{{"id", id}, {"thread_id", "t1"}, {"type", type}, {"payload", payload}, {"ts", 1700000000000 + id * 1000}};
+        };
+        add("user_message", {{"text", "Fix the flaky test"}});
+        add("run_started", {});
+        add("subagent_started", {{"child", "h1"}, {"title", "Helper 1"}, {"role", "coder"}, {"task", "fix it"}});
+        add("assistant_text", {{"message_id", "m1"}, {"text", "A helper is on it."}});
+        add("run_finished", {});
+        while (all.size() < 1105)
+            add("status", {{"status", "idle"}});
+        for (const char *kind : {"agent", "orchestrator"}) {
+            MockGitHost host;
+            serveHistory(host, all, false);
+            AppHarness h(host.url(), "dark", 1000, 720);
+            h.backend.setShowDetails(false);
+            h.backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"project_id", "p"}, {"kind", kind}, {"status", "idle"}, {"title", "Chat"}});
+            h.backend.m_threads.insert("h1", QVariantMap{{"id", "h1"}, {"project_id", "p"}, {"parent_id", "t1"}, {"kind", "agent"}, {"status", "idle"}, {"title", "Helper 1"}});
+            h.backend.m_projects = {QVariantMap{{"id", "p"}, {"name", "Demo"}}};
+            h.backend.m_projectId = "p";
+            QVERIFY2(h.load("Item { ChatPane { objectName: \"pane\"; anchors.fill: parent } }"), qPrintable(h.warnings.join("\n")));
+            QQuickItem *welcome = itemsNamed(h.view.contentItem(), "chatWelcome").value(0);
+            QVERIFY(welcome);
+            bool welcomed = false;
+            h.backend.selectThread("t1");
+            QVERIFY(h.backend.historyLoading() && !welcome->isVisible());
+            QObject::connect(welcome, &QQuickItem::visibleChanged, welcome, [&] { welcomed |= welcome->isVisible(); });
+            QTRY_VERIFY(!h.backend.historyLoading());
+            QTRY_VERIFY_WITH_TIMEOUT(!h.backend.historyOlder() && !h.backend.historyOlderLoading(), 3000);
+            QVERIFY2(h.backend.m_chat.rowCount() > 0, kind);
+            QCOMPARE(h.backend.m_history.value("t1").events.size(), all.size()); // three pages
+            QVERIFY(!welcome->isVisible());
+            QVERIFY(!welcomed);
+            const QVariantList plan = h.backend.teamPlan();
+            QCOMPARE(plan.size(), 1);
+            QCOMPARE(plan.first().toMap().value("id").toString(), QString("h1"));
+            QVERIFY2(h.bad().isEmpty(), qPrintable(h.bad().join("\n")));
+        }
+        for (const char *kind : {"agent", "orchestrator"}) { // no view: only a coordinator reads back
+            MockGitHost host;
+            serveHistory(host, all, false);
+            Backend backend(host.url());
+            backend.setShowDetails(false);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"kind", kind}, {"status", "idle"}});
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QTRY_VERIFY(!backend.historyOlderLoading());
+            const bool coordinator = QByteArray(kind) == "orchestrator";
+            QCOMPARE(backend.m_history.value("t1").events.size(), coordinator ? all.size() : 500);
+            QCOMPARE(backend.teamPlan().size(), coordinator ? 1 : 0);
+        }
+    }
+
+    // A project whose main chat the app knows opens on it at once (no wait for POST /main,
+    // which still goes out once: it warms the chat up); the answer doesn't open it again. One
+    // the app doesn't know yet waits for it. openMain() likewise.
+    void projectOpensOnItsKnownMainChat() {
+        MockGitHost host;
+        host.getDelayMs = 300;
+        host.delayMs = 300;
+        host.custom = [](const MockGitHost::Req &r, int &, QByteArray &out) {
+            if (r.method == "POST" && r.path == "/projects/p2/main")
+                out = R"({"id":"m2","project_id":"p2","kind":"orchestrator"})";
+            else if (r.method == "POST" && r.path == "/projects/p3/main")
+                out = R"({"id":"m3","project_id":"p3","kind":"orchestrator","created":5})";
+            else
+                out = r.path.endsWith("/events") || r.path.endsWith("/pulls") || r.path.endsWith("/artifacts") ? "[]" : "{}";
+            return true;
+        };
+        Backend backend(host.url());
+        backend.m_projects = {QVariantMap{{"id", "p1"}}, QVariantMap{{"id", "p2"}}, QVariantMap{{"id", "p3"}}};
+        backend.m_projectId = "p1";
+        for (auto [id, pid, parent, created] : std::initializer_list<std::tuple<const char *, const char *, const char *, int>>{
+                 {"m1", "p1", "", 1}, {"m2", "p2", "", 2}, {"h2", "p2", "m2", 3}, {"m2b", "p2", "", 4}})
+            backend.m_threads.insert(id, QVariantMap{{"id", id}, {"project_id", pid}, {"parent_id", parent}, {"kind", "orchestrator"}, {"created", created}});
+        backend.m_threadId = "m1";
+        auto posts = [&](const QString &path) {
+            int n = 0;
+            for (const auto &r : host.log)
+                n += r.method == "POST" && r.path == path;
+            return n;
+        };
+
+        backend.selectProject("p2");
+        QCOMPARE(backend.m_threadId, QString("m2")); // (its first: the server's choice too)
+        backend.selectThread("h2"); // the user moves on while main is out
+        QTRY_COMPARE(posts("/projects/p2/main"), 1);
+        QTest::qWait(400);
+        QCOMPARE(backend.m_threadId, QString("h2"));
+
+        backend.openMain();
+        QCOMPARE(backend.m_threadId, QString("m2"));
+        QTRY_COMPARE(posts("/projects/p2/main"), 2);
+
+        backend.selectProject("p3"); // its main chat isn't known yet: the answer opens it
+        QVERIFY(backend.m_threadId.isEmpty());
+        QTRY_COMPARE(backend.m_threadId, QString("m3"));
+        QCOMPARE(posts("/projects/p3/main"), 1);
     }
 
     // ===== @model mentions, effort, providers (MENTIONS-TESTS) =====

@@ -429,6 +429,7 @@ private:
     void loadThreadHistory(const QString &id, int gen);
     void loadWholeHistory(const QString &id, QVariantList acc, int gen);
     void showHistory(const QString &id, const QVariantList &events, bool older, bool remember);
+    void readBackToUser();
     void setHistoryLoading(bool on);
     QString historyPath(const QString &id) const; // the open view's GET /threads/{id}/events?…&
     // Chats opened before, as the open view sees them (the tidy view's lean: no tool output or

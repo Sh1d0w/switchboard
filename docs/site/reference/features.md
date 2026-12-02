@@ -950,7 +950,7 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
   - the list is `GET /projects/{id}/pulls`, reloaded when a project opens, on reconnecting, and on `pulls` and `pr_status` events for the open project (one reload for a burst);
   - clicking a row opens the request in the browser; its chat button (and the group's title) opens the agent's chat;
   - the header button appears once the project has a request, with a badge counting the open ones (red when one has conflicts, failing checks or changes requested); the tab shows the same count;
-  - empty: "No pull requests yet" ("Agents open a draft when their work is ready…"); none in this chat's tree: "None from this chat yet", with a button to show the project's;
+  - empty: "No pull requests yet" ("Agents open a draft when their work is ready…"); none in this chat's tree: "None from this chat lately", with a button to show the project's;
   - a narrow panel calls the tab "PRs".
 - **API / events / tools:** API: `GET /projects/{id}/pulls`; events: `pulls`, `pr_status`.
 - **Desktop:** side panel → Pull requests (Ctrl+Shift+P), or the pull-request button in the chat header.

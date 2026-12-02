@@ -1601,6 +1601,7 @@ void Backend::showHistory(const QString &id, const QVariantList &events, bool ol
     if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
         m_chat.endStreaming();
     emit historyPageChanged();
+    readBackToUser();
 }
 
 bool Backend::historyOlder() const {
@@ -1645,7 +1646,20 @@ void Backend::loadOlderHistory() {
                      m_chat.endStreaming();
              }
              emit historyPageChanged();
+             readBackToUser();
          });
+}
+
+// A coordinator's plan (teamPlan) is its helpers since the user's last message: what's held
+// of its chat reaches back to that message, page by page.
+void Backend::readBackToUser() {
+    const auto it = m_history.constFind(m_threadId);
+    if (it == m_history.constEnd() || !it->older || thread().value("kind") != QLatin1String("orchestrator"))
+        return;
+    for (auto ev = it->events.crbegin(); ev != it->events.crend(); ++ev)
+        if (ev->toMap().value("type") == QLatin1String("user_message"))
+            return;
+    loadOlderHistory();
 }
 
 void Backend::setHistoryLoading(bool on) {
