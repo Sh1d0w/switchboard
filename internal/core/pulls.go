@@ -79,9 +79,20 @@ func (e *Engine) emitPulls(projectID string) {
 	e.Emit(projectID, "", "pulls", map[string]string{"project": projectID}, true)
 }
 
-// PullRequests lists a project's requests, or one chat's.
+// A project's list shows its open requests and the latest closed or merged ones, not its
+// whole history: a week covers "what landed lately" for a quiet project, and the cap keeps a
+// busy one (dozens a day) to what fits a glance. Each chat's transcript keeps its own cards.
+const (
+	closedPullsFor = 7 * 24 * time.Hour
+	closedPullsMax = 20
+)
+
+// PullRequests lists a project's open and recently closed requests, or every one of a chat's.
 func (e *Engine) PullRequests(projectID, threadID string) ([]store.PullRequest, error) {
-	return e.st.PullRequests(projectID, threadID)
+	if threadID != "" {
+		return e.st.PullRequests(projectID, threadID)
+	}
+	return e.st.CurrentPullRequests(projectID, time.Now().Add(-closedPullsFor).UnixMilli(), closedPullsMax)
 }
 
 // RefreshPulls reads a project's open requests from their hosts now (the apps' Reload), then
@@ -92,7 +103,7 @@ func (e *Engine) RefreshPulls(ctx context.Context, projectID string) ([]store.Pu
 	for !e.pullWatching.CompareAndSwap(false, true) {
 		select {
 		case <-ctx.Done():
-			return e.st.PullRequests(projectID, "")
+			return e.PullRequests(projectID, "")
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -110,7 +121,7 @@ func (e *Engine) RefreshPulls(ctx context.Context, projectID string) ([]store.Pu
 		e.checkPull(c, &prs[i])
 		cancel()
 	}
-	return e.st.PullRequests(projectID, "")
+	return e.PullRequests(projectID, "")
 }
 
 // watchPulls reads every open request once (one sweep at a time, in the background).

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -1324,6 +1325,35 @@ func (s *Store) Events(projectID, threadID string, since int64, limit int) ([]Ev
 		e.Payload = json.RawMessage(p)
 		out = append(out, e)
 	}
+	return out, rows.Err()
+}
+
+// LastEvents is a chat's newest n stored events with an id below before (0: no bound), oldest
+// first: a long transcript is opened at its end and read back page by page.
+func (s *Store) LastEvents(threadID string, before int64, n int) ([]Event, error) {
+	if n <= 0 || n > 5000 {
+		n = 5000
+	}
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+	rows, err := s.db.Query(`SELECT id,project_id,thread_id,type,payload,ts FROM events WHERE thread_id=? AND id<? ORDER BY id DESC LIMIT ?`,
+		threadID, before, n)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var p string
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.ThreadID, &e.Type, &p, &e.TS); err != nil {
+			return nil, err
+		}
+		e.Payload = json.RawMessage(p)
+		out = append(out, e)
+	}
+	slices.Reverse(out) // (oldest first)
 	return out, rows.Err()
 }
 

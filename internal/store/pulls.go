@@ -127,7 +127,21 @@ func (s *Store) PullRequests(projectID, threadID string) ([]PullRequest, error) 
 	if threadID != "" {
 		q, args = q+` AND thread_id=?`, append(args, threadID)
 	}
-	rows, err := s.db.Query(q+` ORDER BY created DESC`, args...)
+	return s.queryPRs(q+` ORDER BY created DESC`, args...)
+}
+
+// CurrentPullRequests lists a project's requests worth showing, newest first: every open one,
+// and the closedMax closed or merged ones that changed last, if that was at closedSince or
+// later. ("updated" of a request that's no longer open is when it was seen closing: the
+// watcher reads open ones only.)
+func (s *Store) CurrentPullRequests(projectID string, closedSince int64, closedMax int) ([]PullRequest, error) {
+	return s.queryPRs(`SELECT `+prCols+` FROM pull_requests WHERE project_id=? AND (state='open' OR rowid IN (
+		SELECT rowid FROM pull_requests WHERE project_id=? AND state!='open' AND updated>=? ORDER BY updated DESC LIMIT ?))
+		ORDER BY created DESC`, projectID, projectID, closedSince, closedMax)
+}
+
+func (s *Store) queryPRs(q string, args ...any) ([]PullRequest, error) {
+	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}

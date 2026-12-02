@@ -109,8 +109,9 @@ A new app gets both from the start.
   Each row shows the request's title, repository, number and branch, the same chips, and when
   Switchboard last checked it. Click a row to open the request in your browser, or its chat
   button to open the agent's chat.
-- **Over the API.** `GET /api/v1/projects/{id}/pulls` (`?chat=` for one chat's) lists a
-  project's requests and how they stand. The `pulls` event says the list changed, and
+- **Over the API.** `GET /api/v1/projects/{id}/pulls` lists a project's open requests and
+  the 20 closed or merged ones that changed last within a week, and how they stand; `?chat=`
+  lists every one of a chat's. The `pulls` event says the list changed, and
   `pr_status` carries one request's new status to its agent's chat and its coordinator's.
 
 <!-- source: clients/desktop/src/PullsPanel.qml, PrStatusChips.qml, MessageDelegate.qml (gitC), chatmodel.cpp (pull_request, pr_status), backend.cpp (loadPulls) -->
