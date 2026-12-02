@@ -21,8 +21,17 @@ list first, then carries on.
   not "look at code"). An agent can't report while its list has items `pending` or
   `in_progress`: `report` answers "Update your todo list first: mark finished items completed
   and dropped ones cancelled", so a finished agent's list is always ticked off. An item
-  that is the report itself ("Report to the coordinator") is ticked when the report goes. An agent that
+  that is the report itself ("Report to the coordinator", "Write review report", "Report findings
+  ordered by severity") is ticked when the report goes. An agent that
   never wrote a list may still report; the reminder after its task asks for one.
+- **Keeping it current is checked.** When an agent's list has an open item and hasn't changed
+  for 25 tool calls and 8 minutes, Switchboard reminds it with its next tool result to bring
+  the list up to date, and to tell you in a line anything it has found that you should know
+  (a bug, a blocker, a result that changes the picture). An agent with no list is asked to
+  write one. Waiting doesn't count; at most four reminders a turn.
+- **Findings come as they happen.** Agents are told to say what matters in their chat as
+  soon as they find it, in a line or two, rather than saving everything for the report; routine
+  steps aren't narrated.
 - **The coordinator** is encouraged to keep one item per agent (named after what it
   delivers), plus integrate and report. It isn't forced to: without a list of its own, the
   plan panel shows its agents instead (below).
@@ -34,7 +43,7 @@ turns them into `todo_update` events with each item's `content`, `status` (`pend
 per chat (at most 200 items of 500 bytes each), and an agent whose container restarts finds
 its open todos in its instructions.
 
-<!-- source: internal/core/prompts/common.md "Todos"; internal/core/prompts/subagent.md; internal/core/prompts/orchestrator.md item 4; runner/main.ts:204-227; internal/core/ctl.go:349-368; internal/store/store.go:1255-1269; internal/core/agentcfg.go:204-207 -->
+<!-- source: internal/core/prompts/common.md "Todos"; internal/core/prompts/subagent.md; internal/core/todowatch.go; internal/core/helperwork.go (reportTodo); internal/core/prompts/orchestrator.md item 4; runner/main.ts:204-227; internal/core/ctl.go:349-368; internal/store/store.go:1255-1269; internal/core/agentcfg.go:204-207 -->
 
 ## The plan panel
 

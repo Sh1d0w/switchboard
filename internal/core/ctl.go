@@ -269,10 +269,14 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 				_ = e.st.SetTodos(t.ID, items)
 				ev.Payload, _ = json.Marshal(p)
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, prev)
+				e.watchTodos(rt, t, ev.Type, ev.Payload) // (a list standing still, todowatch.go)
 			}
 			if ev.Type == "run_started" || ev.Type == "tool_call" {
 				e.advisorWatch(rt, t, ev.Type, ev.Payload, nil) // (a reminder to consult, advisor.go)
 				e.loopWatch(rt, t, ev.Type, ev.Payload)         // (a turn going round in circles, loopguard.go)
+			}
+			if ev.Type == "tool_call" {
+				e.watchTodos(rt, t, ev.Type, ev.Payload) // (after loopWatch: a turn it reset starts afresh)
 			}
 			if ev.Type == "reasoning" || ev.Type == "assistant_text" {
 				e.loopWatch(rt, t, ev.Type, ev.Payload) // (the progress watchdog's quiet count, progress.go)
