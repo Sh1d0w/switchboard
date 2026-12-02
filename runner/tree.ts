@@ -48,6 +48,7 @@ const OFF_AFTER = 2;
 const MAX_PATHS = 100;
 const MAX_NESTED = 16;
 export const PRUNE_MIN_MB = 64;
+const MAX_PRUNE_KEEP = 20_000; // tree entries a prune keeps the objects of, one by one
 
 export type Repo = { name: string; dir: string };
 export type TreeState = { tree?: string; head?: string; tree_changed?: string[]; tree_more?: number; tree_skipped?: string };
@@ -272,6 +273,9 @@ export class WorkTree {
         const dir = this.dirOf(name);
         if (!dir) throw new Error("gone");
         const ls = await git(["ls-tree", "-r", "-t", st.tree], dir, 30_000, this.env(name, st));
+        // (a tree of very many files: moving its objects one by one takes longer than reading
+        // them again would; it starts afresh instead)
+        if (ls.split("\n").length > MAX_PRUNE_KEEP) throw new Error("too many to keep");
         fs.rmSync(fresh, { recursive: true, force: true });
         fs.mkdirSync(fresh, { mode: 0o700 });
         for (const id of [st.tree, ...ls.split("\n").map((l) => l.split(/\s+/)[2])]) {
