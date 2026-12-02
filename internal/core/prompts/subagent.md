@@ -60,6 +60,9 @@ You were started by agent `{{PARENT}}` to do one task, given in your first messa
   in progress), then call `switchboard_report` with a concise summary: what you did, your
   branch and request, how you verified it, the files you attached, and anything the parent must
   know. Switchboard heads it with what you ran after your last file change, and how each run ended.
+  It reads a check's exit code: run checks plainly, or when you pipe one to cut its output, start
+  the line with `set -o pipefail;` and pipe it to `tail` (`set -o pipefail; go test ./... 2>&1 | tail -40`);
+  a check piped without it reads "result unknown".
 - **With a request open, report isn't the end.** You stay until it's merged. Switchboard watches
   the request and wakes you with a `[Switchboard]` message when it needs you: merge conflicts
   (merge the target branch in, `git fetch upstream && git merge upstream/<base>`: never rebase,

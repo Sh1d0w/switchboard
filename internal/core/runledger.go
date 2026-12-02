@@ -734,7 +734,7 @@ func classifyShell(cmd, cwd string) shellClass {
 	c.movesOnly = moves && !c.writes && !c.runs
 	if lastRun >= 0 {
 		c.runAfterWrite = lastRun > lastWrite
-		c.own = lastRun == len(segs)-1
+		c.own = lastRun == len(segs)-1 || pipefailTail(segs, lastRun)
 		c.after = segs[lastRun].op
 		c.andAfter = !c.own
 		for _, s := range segs[lastRun : len(segs)-1] {
@@ -913,4 +913,33 @@ func nonFlags(args []string) []string {
 		}
 	}
 	return out
+}
+
+// pipefailSet: a "set -o pipefail" (or "set -euo pipefail", "set -o errexit -o pipefail").
+var pipefailSet = regexp.MustCompile(`^\s*set\s+(?:-[A-Za-z]+\s+|[A-Za-z]+\s+)*-[A-Za-z]*o\s+pipefail\b`)
+
+// pipefailTail: the run at i is piped to the end of the line, after a "set -o pipefail" earlier
+// on it: the line's exit is then the check's own unless what it's piped to fails (tail, grep…).
+// The prompts ask for it, so a piped check still says how it went.
+func pipefailTail(segs []shellSeg, i int) bool {
+	set := false
+	for _, s := range segs[:i] {
+		set = set || pipefailSet.MatchString(s.text)
+	}
+	if !set {
+		return false
+	}
+	for _, s := range segs[i : len(segs)-1] {
+		if s.op != "|" {
+			return false
+		}
+	}
+	// what it's piped to must pass whatever the check printed: tail, tee or cat (a grep that
+	// finds nothing exits 1 on a passing check; head can cut the check off with SIGPIPE)
+	for _, s := range segs[i+1:] {
+		if f := strings.Fields(s.text); len(f) == 0 || (f[0] != "tail" && f[0] != "tee" && f[0] != "cat") {
+			return false
+		}
+	}
+	return true
 }
