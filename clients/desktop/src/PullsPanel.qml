@@ -227,8 +227,8 @@ Item {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 48, 380)
                 icon: "git-pull-request"
-                title: pp.all.length > 0 ? qsTr("None from this chat yet") : qsTr("No pull requests yet")
-                text: pp.all.length > 0 ? qsTr("This chat's agents haven't opened a request. Others in the project have.")
+                title: pp.all.length > 0 ? qsTr("None from this chat lately") : qsTr("No pull requests yet")
+                text: pp.all.length > 0 ? qsTr("This chat's agents have no open or recently closed request. Others in the project have.")
                                         : qsTr("Agents open a draft when their work is ready, and Switchboard follows it until it's merged.")
                 actionText: pp.all.length > 0 ? (pp.all.length === 1 ? qsTr("Show the project's request") : qsTr("Show the project's %1 requests").arg(pp.all.length)) : ""
                 actionIcon: "git-pull-request"

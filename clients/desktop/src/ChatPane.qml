@@ -429,9 +429,10 @@ Rectangle {
             opacity: settling ? 0 : 1
             function settle() { positionViewAtEnd(); settling = false; olderNear() }
             function arrived() { atEnd = true; latestPinned = false; settling = true; Qt.callLater(list.settle) }
-            // A chat opens at its end; within a screen of the top, the page before it is read.
+            // A chat opens at its end; within a screen of the top (as a view of no rows yet is), the
+            // page before it is read.
             function olderNear() {
-                if (backend.historyOlder && !backend.historyOlderLoading && !settling && place === null && count > 0
+                if (backend.historyOlder && !backend.historyOlderLoading && !settling && place === null
                         && contentY - originY < height)
                     backend.loadOlderHistory()
             }
@@ -459,6 +460,7 @@ Rectangle {
                 place = null
                 if (atEnd || rows.length === 0) {
                     positionViewAtEnd()
+                    Qt.callLater(list.olderNear) // (a page of no rows, or too few to fill the view)
                     return
                 }
                 let row = -1, dy = rows[0].dy
@@ -488,7 +490,7 @@ Rectangle {
                     if (list.place === null)
                         list.arrived()
                 }
-                // (the model says its count once the reset is through, the view's part of it too)
+                // (the model says its count after every reset, once it's through, the view's part of it too)
                 function onCountChanged() {
                     if (list.place !== null)
                         list.restorePlace()
@@ -583,10 +585,12 @@ Rectangle {
 
             // empty chat: a calm welcome with ways to start
             Column {
+                objectName: "chatWelcome"
                 anchors.centerIn: parent
                 width: Math.min(560, parent.width - 48)
                 spacing: 14
-                visible: list.count === 0 && !pane.working && !backend.historyLoading // (not while it loads)
+                // (not while it loads, nor while what's read of it so far makes no rows)
+                visible: list.count === 0 && !pane.working && !backend.historyLoading && !backend.historyOlder
                 opacity: visible ? 1 : 0
                 Behavior on opacity { NumberAnimation { duration: Ui.slow } }
                 Rectangle {

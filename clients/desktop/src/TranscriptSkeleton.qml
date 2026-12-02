@@ -48,6 +48,7 @@ Item {
                     PauseAnimation { duration: (sk.blocks.length - 1 - block.wave) * 110 }
                 }
                 Rectangle { // the user's bubble, at the far side
+                    objectName: "skeletonBubble"
                     visible: block.b.kind === "user"
                     anchors.right: parent.right
                     width: parent.width * (block.b.w || 0)
