@@ -6761,6 +6761,19 @@ Rectangle {
         QVERIFY(view.grabWindow().save(dir + "/transcript-rich-light.png"));
     }
 
+    // A heading whose styled first part ends up formatted as the next is (they merge as it's
+    // set): the styling doesn't walk on into freed fragments. From a coordinator's real chat,
+    // which crashed the details view (an agent's message renders at 11 px there).
+    void markdownStylesMergingFragments() {
+        Theme theme(QDir::tempPath() + "/sb-no-theme");
+        Markdown md(&theme);
+        for (int px : {11, 12, 13, 15}) {
+            QTextDocument doc;
+            doc.setHtml(md.render("#### 1. **Exact Tools/Dependencies**\n\nafter", px));
+            QCOMPARE(doc.toPlainText(), QString("1. Exact Tools/Dependencies\nafter"));
+        }
+    }
+
     // The documents the transcript is filled with (fill, fillCode) look as the HTML did: the
     // same text, block spacing, lists, tables, links and colours.
     void filledDocumentsMatchTheHtml() {

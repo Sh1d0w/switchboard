@@ -427,7 +427,9 @@ QString Markdown::render(const QString &markdown, int px) const {
         cur.setPosition(b.position());
         cur.setBlockFormat(bf);
 
-        // Character styling, fragment by fragment.
+        // Character styling, fragment by fragment: worked out first, then set (setting a format
+        // can merge a fragment with the next, and an iterator on it would read freed memory).
+        QList<std::pair<std::pair<int, int>, QTextCharFormat>> styled; // (position, length), format
         for (auto it = b.begin(); !it.atEnd(); ++it) {
             const QTextFragment frag = it.fragment();
             if (!frag.isValid())
@@ -460,8 +462,11 @@ QString Markdown::render(const QString &markdown, int px) const {
             } else {
                 cf.setForeground(text);
             }
-            cur.setPosition(frag.position());
-            cur.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
+            styled.append({{frag.position(), frag.length()}, cf});
+        }
+        for (const auto &[span, cf] : std::as_const(styled)) {
+            cur.setPosition(span.first);
+            cur.setPosition(span.first + span.second, QTextCursor::KeepAnchor);
             cur.setCharFormat(cf);
         }
     }
