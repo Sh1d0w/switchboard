@@ -37,7 +37,7 @@ console.log(JSON.stringify([
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	want := `[{"exit":3},{"exit":0},{"exit":null,"timed_out":true},{"exit":null},{},{},"\n[exit 3]","","","",""]`
+	want := `[{"exit":3},{"exit":0},{"exit":null,"timed_out":true},{"exit":null,"stopped":true},{},{},"\n[exit 3]","","","",""]`
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}

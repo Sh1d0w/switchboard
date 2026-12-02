@@ -13,6 +13,7 @@ import { checkConfigMounts } from "./mounts.ts";
 import { holdAfterTurn } from "./held.ts";
 import { shellResult } from "./toolcall.ts";
 import { mayTouchFiles, WorkTree } from "./tree.ts";
+import { FLUSH_SOCK, Outbox } from "./outbox.ts";
 
 // ---------- local forwarders ----------
 
@@ -32,60 +33,17 @@ forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network
 
 // ---------- event batching ----------
 
-// ready: the event waits for more of its payload (the work tree's fingerprint), and the
-// events after it wait for it, so they keep their order.
-type Ev = { type: string; payload: unknown; ephemeral?: boolean; ready?: Promise<void> };
-let outbox: Ev[] = [];
-let flushTimer: NodeJS.Timeout | null = null;
-let flushing: Promise<void> = Promise.resolve();
-
-function emit(type: string, payload: unknown, ephemeral = false) {
-  outbox.push({ type, payload, ephemeral });
-  if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
-}
-
-// emitWith: an event whose payload gets more fields when they come (an error adds nothing).
-function emitWith(type: string, payload: Record<string, unknown>, more: Promise<Record<string, unknown>>) {
-  const ev: Ev = { type, payload };
-  ev.ready = more.then(
-    (m) => {
-      Object.assign(payload, m);
-      ev.ready = undefined;
-    },
-    () => {
-      ev.ready = undefined;
-    },
-  );
-  outbox.push(ev);
-  if (!flushTimer) flushTimer = setTimeout(() => void flush(), 60);
-}
+// (outbox.ts: in order; a tool call waits for the work tree's fingerprint; the MCP server has
+// it flushed before a report)
+const outbox = new Outbox(async (batch) => {
+  await ctl("POST", "/events", batch);
+});
+const emit = outbox.emit.bind(outbox);
+const emitWith = outbox.emitWith.bind(outbox);
+const flush = () => outbox.flush();
+outbox.serveFlush(FLUSH_SOCK);
 
 const workTree = new WorkTree(repoDirs);
-
-function flush(): Promise<void> {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  flushing = flushing.then(async () => {
-    while (outbox.length) {
-      if (outbox[0].ready) {
-        await outbox[0].ready;
-        continue;
-      }
-      const wait = outbox.findIndex((e) => e.ready);
-      const batch = wait < 0 ? outbox : outbox.slice(0, wait);
-      outbox = wait < 0 ? [] : outbox.slice(wait);
-      try {
-        await ctl("POST", "/events", batch);
-      } catch {
-        outbox = batch.filter((e) => !e.ephemeral).concat(outbox); // keep durable events
-        await sleep(1000);
-      }
-    }
-  });
-  return flushing;
-}
 
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n…(${s.length - n} more chars)` : s);
 
@@ -308,7 +266,7 @@ async function runStartHook() {
 
 // ---------- session lifecycle ----------
 
-const MCP = [{ name: "switchboard", command: "node", args: ["/sb/runner/mcp.ts"], env: [] }];
+const MCP = [{ name: "switchboard", command: "node", args: ["/sb/runner/mcp.ts"], env: [{ name: "SB_RUNNER_FLUSH", value: FLUSH_SOCK }] }];
 let acp: Acp;
 let sessionId = "";
 let preface = "";
