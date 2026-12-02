@@ -65,27 +65,9 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 		if h.Title != "" {
 			fmt.Fprintf(&b, "Task: %s\n", h.Title)
 		}
-		if raw, err := e.st.Todos(h.ID); err == nil && len(raw) > 2 {
-			var items []struct{ Content, Status string }
-			if json.Unmarshal(raw, &items) == nil && len(items) > 0 {
-				done := 0
-				for _, it := range items {
-					if it.Status == "completed" {
-						done++
-					}
-				}
-				fmt.Fprintf(&b, "Todos (%d of %d done; the open ones):\n", done, len(items))
-				for _, it := range items { // (finished ones only counted: what's left is the news)
-					if it.Status == "completed" || it.Status == "cancelled" {
-						continue
-					}
-					mark := map[string]string{"in_progress": "[>]"}[it.Status]
-					if mark == "" {
-						mark = "[ ]"
-					}
-					fmt.Fprintf(&b, "  %s %s\n", mark, clip(it.Content, 160))
-				}
-			}
+		if items := e.todosOf(&h); len(items) > 0 {
+			open, done := openTodoLines(items, "  ")
+			fmt.Fprintf(&b, "Todos (%d of %d done; the open ones):\n%s", done, len(items), open)
 		}
 		if latest := e.latestSteps(h.ID, 3); len(latest) > 0 {
 			b.WriteString("Latest:\n")
@@ -252,4 +234,24 @@ func (e *Engine) endedSilently(rt *threadRT, t *store.Thread, userTurn bool) {
 	}
 	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you. Its last words: %s. "+
 		"Ask it what's left (switchboard_send_message), or check on it (switchboard_team_status), and tell the user if it's stuck.", e.agentLabel(t.ID), last))
+}
+
+// openTodoLines lists a chat's open todos, one per line ("[>]" in progress), and counts the done
+// ones: finished ones are only counted, what's left is the news (and the tokens worth paying).
+func openTodoLines(items []todoItem, indent string) (open string, done int) {
+	var b strings.Builder
+	for _, it := range items {
+		switch it.Status {
+		case "completed":
+			done++
+		case "cancelled":
+		default:
+			mark := "[ ]"
+			if it.Status == "in_progress" {
+				mark = "[>]"
+			}
+			fmt.Fprintf(&b, "%s%s %s\n", indent, mark, clip(it.Content, 160))
+		}
+	}
+	return b.String(), done
 }

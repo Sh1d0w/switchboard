@@ -234,13 +234,14 @@ func TestReviewLimits(t *testing.T) {
 func TestReviewReplyTool(t *testing.T) {
 	f := reviewFixture(t)
 	e := f.e
-	for _, th := range []*store.Thread{f.lead, f.helper} { // offered to every chat
+	// offered to every chat that can be reviewed: not to a coordinator, which has no branch
+	for _, th := range []*store.Thread{f.lead, f.helper} {
 		found := false
 		for _, d := range e.toolsFor(th) {
 			found = found || d.Name == "review_reply"
 		}
-		if !found {
-			t.Fatalf("review_reply not offered to %s", th.Kind)
+		if found != !leanChat(th) {
+			t.Fatalf("review_reply offered to %s: %v", th.Kind, found)
 		}
 	}
 	_, cs, err := e.SendReview(f.helper.ID, "", store.Grant{}, []ReviewInput{in("a.go", 3, 3, "x := 1", "Why 1?"), in("b.go", 5, 6, "y\nz", "Drop this")}, false)

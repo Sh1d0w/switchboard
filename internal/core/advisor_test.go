@@ -184,7 +184,7 @@ func TestAdvisorConsultation(t *testing.T) {
 	}
 	for _, want := range []string{"Add an /images upload endpoint", "keep the images under 5 MB", "[>] Upload endpoint",
 		"FAILED: go test ./...", "panic: nil map write in blobs.go:42", "×3 in a row", "?? blobs.go", "Situation: stuck",
-		"Its latest reasoning", "MY HYPOTHESIS: the map is nil", "What it works with", "switchboard_report", "Verify before done"} {
+		"Its latest reasoning", "MY HYPOTHESIS: the map is nil", "What it works with", "switchboard_report", "Verify by running it", "When done"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}

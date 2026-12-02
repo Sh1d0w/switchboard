@@ -282,8 +282,8 @@ func (e *Engine) renderPreamble(p *store.Project, t *store.Thread, m *store.Mode
 		}
 	}
 	todos := ""
-	if raw, err := e.st.Todos(t.ID); err == nil && len(raw) > 2 {
-		todos = "## Your open todos\n\n" + string(raw)
+	if open, _ := openTodoLines(e.todosOf(t), ""); open != "" {
+		todos = "## Your open todos\n\n" + open
 	}
 	r := strings.NewReplacer(
 		"{{ROLE}}", role, "{{PROJECT}}", p.Name, "{{REPOS}}", strings.Join(repos, ", "),

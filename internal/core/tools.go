@@ -41,7 +41,7 @@ var allTools = []ToolDef{
 		obj(map[string]any{"role": str("Short role name, e.g. 'tester', 'backend', 'reviewer'"), "task": str("Complete task description: goal, relevant files, constraints, definition of done"), "model": str("Optional: a model id or name from \"Models you can give agents\" (e.g. 'Opus 5.5'), or the id in a model the user mentioned ([model \"…\" on account \"…\", id \"…\"] in the user's own message); leave out to give the agent the project's default agent model, or yours when none is set"),
 			"effort":  map[string]any{"type": "string", "enum": effortLevels, "description": "Optional: the agent's reasoning effort, only when the user asked for one; a level its model takes (\"Models you can give agents\" lists them). Left out: yours when it runs your model, else its model's default"},
 			"pending": str("Optional: the id of the pending spawn (ps_…, from Switchboard's state note) this agent is for, when you start one; it's then no longer listed. Without it, only a pending spawn with the very same task is")}, "role", "task")},
-	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task; an idle or finished agent you started picks it up in a new turn, in its own workspace and branch, so more work on what it did goes back to it this way.",
+	{"send_message", "Send a message to another agent in this project (your parent, an agent you started, or a sibling). It reaches a busy agent after its current step, so you can steer your agents mid-task; an idle or finished agent you started picks it up in a new turn, in its own workspace and branch.",
 		obj(map[string]any{"to": str("Agent id"), "text": str("Message")}, "to", "text")},
 	{"wait_for_messages", "Wait for messages or reports from other agents (or the user). Returns as soon as something arrives, or after the timeout. Use this instead of sleep.",
 		obj(map[string]any{"timeout_seconds": map[string]any{"type": "integer", "description": "Max seconds to wait (default 90, max 240)"}})},
@@ -56,7 +56,7 @@ var allTools = []ToolDef{
 	{"team_status", "What the agents you started are doing right now: each one's status, todo list and latest steps. Use it to answer the user's questions about progress at once, without interrupting anyone.", obj(map[string]any{})},
 	{"drop_pending", "Drop a pending spawn (a spawn_agent refused at the agent limit, listed in Switchboard's state note at the start of your turn) that is no longer wanted. Give the reason; tell the user when it was work they asked for. To start one instead, call spawn_agent once a slot is free.",
 		obj(map[string]any{"id": str("The pending spawn's id (ps_...)"), "reason": str("Why it's no longer wanted, in a few words")}, "id", "reason")},
-	{"report", "Final action of a started agent: deliver your result to the agent that started you.",
+	{"report", "Deliver your result to the agent that started you. With a pull request open you stay on (Switchboard wakes you for conflicts, checks and reviews); without one it's your final action.",
 		obj(map[string]any{"result": str("Summary: what you did, your branch, how you verified it, open issues"),
 			"not_shown":    str("Only when your change touches the user interface and you could not show it on screen: exactly why (the error output, the missing tool). Leave it out otherwise"),
 			"not_verified": str("Only when you changed files and could not run your checks after your last change (or one still fails and it isn't yours): exactly why. Leave it out otherwise"),
@@ -149,8 +149,16 @@ func (e *Engine) toolsFor(t *store.Thread) []ToolDef {
 			if !leanChat(t) {
 				continue
 			}
-		case "spawn_agent":
+		case "spawn_agent", "team_status": // (team_status shows the agents it started)
 			if e.depth(t) >= e.cfg.MaxDepth {
+				continue
+			}
+		case "push_branch", "open_pull_request": // a coordinator without a checkout has nothing to push (gitAction)
+			if e.leanNow(t) {
+				continue
+			}
+		case reviewReplyTool.Name: // its chat has no branch to review (reviewThread)
+			if leanChat(t) {
 				continue
 			}
 		case "artifact_delete": // the user's own chats only, never a helper
