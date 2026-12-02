@@ -285,7 +285,13 @@ func (e *Engine) ensureRunning(threadID string) { e.startChat(threadID, false) }
 func (e *Engine) startChat(threadID string, warm bool) {
 	fail := e.fail
 	if warm {
-		fail = func(id string, err error) { log.Printf("warming chat %s: %v", id, err) }
+		fail = func(id string, err error) {
+			if n, _ := e.st.PendingMail(id); n > 0 { // a message came meanwhile (its wake found this start under way): it can't be delivered
+				e.fail(id, err)
+				return
+			}
+			log.Printf("warming chat %s: %v", id, err)
+		}
 	}
 	l := e.lock("start:" + threadID)
 	if !l.TryLock() {
@@ -367,6 +373,24 @@ func (e *Engine) containerRunning(rt *threadRT) bool {
 	return chatRunning(e.bgCtx, rt.id, e.hostLabel(), filepath.Join(e.threadDir(rt.id), "work"))
 }
 
+// diedMidTurn: a helper's container went away in a turn (out of memory, docker or the server
+// restarted). Nothing restarts it by itself (a crash would only repeat), so the agent that
+// started it hears of it (woken, or with its next turn), unless it had already reported on
+// what it was given.
+func (e *Engine) diedMidTurn(t *store.Thread, wake bool) {
+	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || e.isTidy(t) || e.reportedSinceTask(t) {
+		return
+	}
+	tell := e.tellParent
+	if !wake {
+		tell = func(t *store.Thread, body string) {
+			_ = e.st.PutMail(&store.Mail{ThreadID: t.ParentID, Kind: "system", Body: body})
+		}
+	}
+	tell(t, fmt.Sprintf("[Switchboard] Your agent %s stopped in the middle of its work: its container exited (out of memory, or docker or the server restarted). "+
+		"Its workspace and branch are as it left them. Send it a message to start it again and carry on (switchboard_send_message), or tell the user.", e.agentLabel(t.ID)))
+}
+
 func (e *Engine) fail(threadID string, err error) {
 	if e.bgCtx.Err() != nil {
 		return // cut short by Close: the chat didn't fail
@@ -378,9 +402,9 @@ func (e *Engine) fail(threadID string, err error) {
 	}
 	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": err.Error()}, false)
 	e.setStatus(t, "error")
-	if t.ParentID != "" && !e.isTidy(t) && !e.reported(t) { // its coordinator no longer waits in a loop: it must hear of it
+	if t.ParentID != "" && !e.isTidy(t) && !e.reportedSinceTask(t) { // its coordinator no longer waits in a loop: it must hear of it
 		e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s couldn't run: %s. Tell the user, and start it again or another one if the work still needs doing.",
-			e.agentLabel(t.ID), clip(strings.Join(strings.Fields(err.Error()), " "), 300)))
+			e.agentLabel(t.ID), stateLine(err.Error(), 300)))
 	}
 }
 
@@ -552,7 +576,7 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 		"-v", paths.Work + ":/work",
 		"-v", paths.Home + ":/home/sb",
 		"-v", paths.Cfg + ":/sb/cfg:ro",
-		"-v", paths.Sock + ":/sb/sock",
+		"-v", paths.Sock + ":/sb/sock:ro", // (sockets connect read-only; nothing in there is the agent's to write: the host's runtime tmpfs)
 		"-v", paths.Runner + ":/sb/runner:ro",
 		"-v", paths.Memory + ":/sb/memory:ro"}
 	// OpenCode's config: Switchboard's, read-only (shadow.go)
@@ -578,9 +602,20 @@ func containerArgs(spec *ChatSpec, paths ChatPaths, host, image string, uid, gid
 	if !spec.Lean {
 		args = append(args, cacheArgs(paths)...) // (caches.go)
 	}
-	return append(args, "-v", paths.Secrets+":/sb/secrets",
+	// start secrets read-only (on the host's runtime tmpfs: the agent can't fill it); the host
+	// empties them once the start hook has read them (/secrets-read)
+	return append(args, "-v", paths.Secrets+":/sb/secrets:ro",
 		"--hostname", "switchboard", "-v", paths.Identity+":/etc/machine-id:ro",
 		"-w", "/work", image, "node", "/sb/runner/main.ts")
+}
+
+// EmptyDir removes what a directory holds and keeps it (a mount point): a chat's start secrets
+// once read.
+func EmptyDir(dir string) {
+	ents, _ := os.ReadDir(dir)
+	for _, ent := range ents {
+		_ = os.RemoveAll(filepath.Join(dir, ent.Name()))
+	}
 }
 
 // writeChatFiles prepares a chat's directories, config, start secrets and env file.
@@ -927,6 +962,7 @@ func (e *Engine) Restore() {
 		} else if live {
 			_ = e.st.RequeueMail(t.ID)
 			e.setStatus(&t, "stopped")
+			e.diedMidTurn(&t, false) // (at start: told with its next turn, not woken: no burst of starts, and a restored copy starts nothing)
 		}
 	}
 }
@@ -1055,12 +1091,19 @@ func (e *Engine) reconcileOne(id string, rt *threadRT, running bool, idleStop ti
 		return
 	}
 	if !running {
-		if t.Status == "running" || t.Status == "idle" || t.Status == "starting" {
+		if rt.machine == store.LocalMachine && e.containerRunning(rt) {
+			return // started since the tick's look (that look can be seconds old)
+		}
+		midTurn := t.Status == "running" || t.Status == "starting"
+		if midTurn || t.Status == "idle" {
 			e.Emit(t.ProjectID, t.ID, "container", map[string]string{"state": "exited"}, false)
 			e.setStatus(t, "stopped")
 		}
 		e.dropRuntime(id)
 		_ = e.st.RequeueMail(id)
+		if midTurn {
+			e.diedMidTurn(t, true)
+		}
 		return
 	}
 	rt.mu.Lock()

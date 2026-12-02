@@ -275,6 +275,11 @@ image another machine runs, and build secrets never leave the control plane.
   keys or Git credentials, and build secrets only when it has another kind of CPU than the
   server and builds its own images). Give sensitive projects a label
   that only trusted machines have.
+- **The run line is a check on mistakes, not on a hostile agent.** The agent's shell runs as
+  the same user as the runner in its container, so a deliberately hostile agent could send
+  the runner's events over `ctl.sock` itself and make its report's run line claim tests it
+  didn't run. Permissions are not affected: pushes, pull requests and approvals still need
+  your message or your answer. Read the diff of work you don't trust.
 - **Chat secrets and project variables are visible to `docker inspect`** on the machine
   running the chat, as with any container environment.
 - **The bootstrap script is baked into the image.** Build secrets aren't, but anything you

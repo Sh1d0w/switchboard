@@ -58,8 +58,12 @@ func (e *Engine) closeQuestion(t *store.Thread, id, reason string) (string, erro
 		if r := strings.TrimSpace(reason); r != "" {
 			why = " (" + cut(r, 200) + ")"
 		}
-		_ = e.st.PutMail(&store.Mail{ThreadID: owner.ID, FromThread: t.ID, Kind: store.NoteMail,
-			Body: fmt.Sprintf("[Switchboard] %s closed your question %s to the user%s: don't wait for its answer on the card.", e.agentLabel(t.ID), it.ID, why)})
+		if e.st.PutMail(&store.Mail{ThreadID: owner.ID, FromThread: t.ID, Kind: store.NoteMail,
+			Body: fmt.Sprintf("[Switchboard] %s closed your question %s to the user%s: don't wait for its answer on the card.", e.agentLabel(t.ID), it.ID, why)}) == nil {
+			if ort := e.liveRuntime(owner.ID); ort != nil {
+				ort.signal() // (ends its wait_for_messages now; a note starts no turn)
+			}
+		}
 	}
 	return "Closed question " + it.ID + "; its card now says it's no longer waiting for an answer.", nil
 }

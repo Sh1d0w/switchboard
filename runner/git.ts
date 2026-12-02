@@ -232,9 +232,12 @@ export async function publishBranches(): Promise<string[]> {
   }
   if (Object.keys(tips).length) {
     // Switchboard keeps what was published, and puts it back if another chat rewrites it
-    try {
-      await ctl("POST", "/published", { tips });
-    } catch {}
+    for (let i = 0; i < 3; i++) {
+      // (a machine's control plane away a moment: 502; again shortly)
+      const r = await ctl("POST", "/published", { tips }).catch(() => null);
+      if (r && r.status < 500) break;
+      await new Promise((res) => setTimeout(res, 2000));
+    }
   }
   return problems;
 }

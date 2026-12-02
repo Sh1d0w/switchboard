@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -295,6 +297,14 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 				}
 			}
 			if len(mails) > 0 {
+				if ctx.Err() != nil { // the call went away: they weren't handed over
+					ids := make([]int64, len(mails))
+					for i, m := range mails {
+						ids[i] = m.ID
+					}
+					_ = e.st.UndeliverMail(t.ID, ids)
+					return "Interrupted.", nil
+				}
 				files, _ := e.mailFiles(t, mails, false)
 				addFiles(ctx, files)
 				return e.waitResult(t, mails), nil
@@ -322,8 +332,15 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err != nil {
 			return "", err
 		}
+		// (newest first; a long-lived project has had hundreds of agents: the most recent
+		// listAgentsMax, then how many more)
+		slices.SortStableFunc(threads, func(a, b store.Thread) int { return cmp.Compare(b.Updated, a.Updated) })
 		var lines []string
-		for _, x := range threads {
+		for i, x := range threads {
+			if i == listAgentsMax {
+				lines = append(lines, fmt.Sprintf("… and %d older ones (finished long ago).", len(threads)-i))
+				break
+			}
 			me := ""
 			if x.ID == t.ID {
 				me = " (you)"
@@ -677,6 +694,9 @@ func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action strin
 	return fmt.Sprintf("Pushed %s to %s (commit %s): %s", res.Branch, res.Repo, res.Commit[:12], res.URL), nil
 }
 
+// listAgentsMax: list_agents shows this many chats, the most recently active.
+const listAgentsMax = 60
+
 // waitResult is what wait_for_messages returns of the messages that came. A message from
 // the user says so: bare, a small model read it as one more line of the work at hand and
 // went on with its helpers instead of doing what the user asked. It's Switchboard's own
@@ -684,12 +704,13 @@ func (e *Engine) runGitAction(ctx context.Context, t *store.Thread, action strin
 func (e *Engine) waitResult(t *store.Thread, mails []store.Mail) string {
 	parts := make([]string, len(mails))
 	for i, m := range mails {
-		parts[i] = e.formatMail(mails[i:i+1], nil)
+		parts[i] = e.formatMailOnly(mails[i:i+1], nil)
 		if m.Kind == "user" {
 			parts[i] = "[Switchboard] The user wrote to you. Their message comes first: do what it asks now, before going on with anything else.\n" + parts[i]
 		}
 	}
-	return strings.TrimLeft(e.noteFrame(t.ID, strings.Join(parts, "\n\n---\n\n")), "\n")
+	// (the reminder of open questions once, after them all)
+	return strings.TrimLeft(e.noteFrame(t.ID, strings.Join(parts, "\n\n---\n\n")+e.questionNoteFor(mails)), "\n")
 }
 
 // helpersAtWork: a chat's helpers, and whether any of them (or theirs) is at work: in a
@@ -735,8 +756,16 @@ func (e *Engine) waitSummary(t *store.Thread) string {
 		return "No new messages yet."
 	}
 	var s []string
+	archived := 0
 	for _, k := range kids {
+		if k.Archived && !working(&k) { // (finished: counted, not listed: a long-lived coordinator has had a hundred)
+			archived++
+			continue
+		}
 		s = append(s, fmt.Sprintf("%s%s: %s", k.ID, roleTag(k.Role), k.Status))
+	}
+	if archived > 0 {
+		s = append(s, fmt.Sprintf("%d finished and archived", archived))
 	}
 	if busy {
 		if leanChat(t) { // (a coordinator is woken by its agents' messages: no need to sit waiting)
@@ -824,6 +853,12 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 	if e.depth(parent) >= e.cfg.MaxDepth {
 		return nil, fmt.Errorf("agents at this depth cannot start more agents")
 	}
+	// One spawn at a time per project, and the helper is "starting" from the moment it exists
+	// (its container starts in the background): spawns in one breath (parallel tool calls)
+	// each count the ones before them.
+	l := e.lock("spawn:" + parent.ProjectID)
+	l.Lock()
+	defer l.Unlock()
 	active, err := e.activeAgents(parent.ProjectID) // helpers doing work right now; idle or finished ones don't count
 	if err != nil {
 		return nil, err
@@ -846,7 +881,7 @@ func (e *Engine) spawnPrepared(parent *store.Thread, role, task, modelID, effort
 	}
 	// (a helper of a chat limited to some repositories, such as an automation's run, is too)
 	child := &store.Thread{ProjectID: parent.ProjectID, ParentID: parent.ID, Kind: "sub", Role: role, Title: fallbackTitle(role, task), ModelID: modelID,
-		Repos: parent.Repos, Effort: effort}
+		Repos: parent.Repos, Effort: effort, Status: "starting"}
 	if prep != nil {
 		prep(child)
 	}
