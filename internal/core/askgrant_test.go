@@ -490,3 +490,65 @@ func TestMergeDraftErrorNamesTheRequest(t *testing.T) {
 		t.Errorf("a merge that failed after the draft was lifted: %s", e)
 	}
 }
+
+// A question about merging or readying one of the project's requests carries Switchboard's
+// own record of it: the request's state, its agent's run line and the reasons it gave, or that
+// it hasn't reported. Coordinators dropped those caveats; the user reads them anyway.
+func TestPRQuestionCarriesTheAgentsRecord(t *testing.T) {
+	f := newPRFixture(t, map[string]*fakePR{"app#20": {Draft: true, State: "open"}})
+	pr := &store.PullRequest{ThreadID: f.agent.ID, Repo: "app", ProjectID: f.agent.ProjectID, Kind: "pull_request", Number: 20,
+		URL: "https://github.com/me/app/pull/20", Branch: "sb/agent", State: "open", Draft: true, Checks: "failing", Conflict: true}
+	if err := f.e.st.PutPullRequest(pr); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(who *store.Thread) string {
+		t.Helper()
+		if out, isErr := f.tool(t, who, "ask_user", map[string]any{"question": "Merge PR #20? Tests pass.", "kind": "confirm",
+			"pull_request": map[string]any{"repo": "app", "number": 20, "action": "merge"}}); isErr {
+			t.Fatalf("ask_user: %s", out)
+		}
+		_, body := f.question(t, who)
+		return body
+	}
+	body := ask(f.lead)
+	for _, want := range []string{"Switchboard's record of this request (not the agent's summary)", "The request: draft, checks failing, conflicts with its base.",
+		"hasn't reported on it yet"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q:\n%s", want, body)
+		}
+	}
+	// after a report that couldn't verify everything
+	f.e.Emit(f.agent.ProjectID, f.agent.ID, "agent_message", map[string]any{"from": f.agent.ID, "to": f.lead.ID, "kind": "report",
+		"text": "Fixed the cache.\n\nNot verified (the agent's reason): no device to run the app on\n\nmore",
+		"run_line": "After the last file change (step 9 of 12): ran `go test ./...` (exit 0)."}, false)
+	pr.Checks, pr.Conflict, pr.Draft = "passing", false, false
+	_ = f.e.st.UpdatePullRequest(pr)
+	body = ask(f.lead)
+	for _, want := range []string{"The request: checks passing.", "Its agent's last report: After the last file change (step 9 of 12): ran `go test ./...` (exit 0).",
+		"Not verified (the agent's reason): no device to run the app on"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "more") {
+		t.Fatalf("the reason ran on past its paragraph:\n%s", body)
+	}
+	// a request Switchboard doesn't know (the user's own): nothing added
+	if out, isErr := f.tool(t, f.lead, "ask_user", map[string]any{"question": "Merge PR #7?", "kind": "confirm",
+		"pull_request": map[string]any{"repo": "app", "number": 7, "action": "merge"}}); isErr {
+		t.Fatalf("ask_user: %s", out)
+	}
+	items, _ := f.e.st.Inbox(true)
+	found := false
+	for _, it := range items {
+		if it.ThreadID == f.lead.ID && strings.HasPrefix(it.Body, "Merge PR #7?") {
+			found = true
+			if strings.Contains(it.Body, "Switchboard's record") {
+				t.Fatalf("a request it doesn't know:\n%s", it.Body)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("the question about #7 wasn't asked")
+	}
+}
