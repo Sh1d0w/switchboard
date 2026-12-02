@@ -8358,6 +8358,25 @@ Rectangle {
             QCOMPARE(backend.m_history.value("t1").events.size(), coordinator ? all.size() : 500);
             QCOMPARE(backend.teamPlan().size(), coordinator ? 1 : 0);
         }
+        { // a coordinator left while it reads back goes on when it's opened again
+            MockGitHost host;
+            serveHistory(host, all, false);
+            host.getDelayMs = 100;
+            Backend backend(host.url());
+            backend.setShowDetails(false);
+            backend.m_threads.insert("t1", QVariantMap{{"id", "t1"}, {"kind", "orchestrator"}, {"status", "idle"}});
+            backend.m_threads.insert("t2", QVariantMap{{"id", "t2"}, {"kind", "agent"}, {"status", "idle"}});
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyLoading());
+            QVERIFY(backend.historyOlderLoading());
+            backend.selectThread("t2");
+            QTest::qWait(300);
+            QCOMPARE(backend.m_history.value("t1").events.size(), 500);
+            backend.selectThread("t1");
+            QTRY_VERIFY(!backend.historyOlder() && !backend.historyOlderLoading());
+            QCOMPARE(backend.m_history.value("t1").events.size(), all.size());
+            QCOMPARE(backend.teamPlan().size(), 1);
+        }
     }
 
     // A project whose main chat the app knows opens on it at once (no wait for POST /main,

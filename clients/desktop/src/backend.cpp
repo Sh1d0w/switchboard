@@ -1539,6 +1539,7 @@ void Backend::selectThread(const QString &id) {
     if (cached != m_history.constEnd()) {
         setHistoryLoading(false); // live events go straight to the chat (and the copy)
         catchUp(id, cached->last, {}, ++m_historyGeneration);
+        readBackToUser(); // (if it was left before that)
     } else {
         setHistoryLoading(true);
         loadThreadHistory(id, ++m_historyGeneration);
