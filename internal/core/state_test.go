@@ -54,6 +54,12 @@ func TestStateBlock(t *testing.T) {
 	done := stateAgentFor(t, e, lead, "docs", "done", "Write the docs page for login")
 	stateReport(e, lead, done, "Docs written.")
 	_ = e.SetArchived(done.ID, true)
+	marked := stateAgentFor(t, e, lead, "styler", "done", "Restyle the login page")
+	stateReport(e, lead, marked, "Restyled.")
+	_ = e.SetArchived(marked.ID, true)
+	if ok, err := e.st.SetThreadDone(marked.ID, "user"); !ok || err != nil {
+		t.Fatal("not marked done", err)
+	}
 	stopped := stateAgentFor(t, e, lead, "migrator", "stopped", "Migrate the sessions table")
 	silent := stateAgentFor(t, e, lead, "explorer", "idle", "Find where tokens expire")
 	asked := stateAgentFor(t, e, lead, "answerer", "idle", "Answer a question")
@@ -80,12 +86,14 @@ func TestStateBlock(t *testing.T) {
 	for _, want := range []string{
 		"Agents at work in the project: 1 of 4 (3 free).",
 		running.ID + " (backend) [m]; running 0s; asked: Fix the login redirect",
-		tester.ID + " (tester) [m]; idle", "PR #36 open (draft, checks failing)", "(After the last file change: ran go test ./... (passed))",
+		tester.ID + " (tester) [m]; idle 0s, more work on its task goes to it by message", "PR #36 open (draft, checks failing)", "(After the last file change: ran go test ./... (passed))",
 		"asked: Add tests for the redirect",
-		silent.ID + " (explorer) [m]; idle, turn ended without a report",
-		asked.ID + " (answerer) [m]; idle, a message waiting to start its turn",
+		silent.ID + " (explorer) [m]; idle, turn ended without a report, more work on its task goes to it by message",
+		asked.ID + " (answerer) [m]; idle, a message waiting to start its turn;",
 		stopped.ID + " (migrator) [m]; stopped 0s; no report;",
-		done.ID + " (docs) [m]; done", "reported 0s ago; asked: Write the docs page",
+		// reported and archived, its workspace still there: follow-ups go to it; marked done: not
+		done.ID + " (docs) [m]; done 0s ago, more work on its task goes to it by message;", "reported 0s ago; asked: Write the docs page",
+		marked.ID + " (styler) [m]; done 0s ago;",
 		"Questions waiting for the user:\n- ib_", "asked by you", "Which database should we use?",
 		"Pending spawns", "(reviewer), waiting", "model Opus 5.5: Review PR #36 carefully",
 	} {

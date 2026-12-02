@@ -308,6 +308,23 @@ func (e *Engine) stateNote(t *store.Thread) (string, error) {
 	return b.String(), nil
 }
 
+// followUpHint ends the line of an agent that more work on its task should go back to
+// (orchestrator.md, rule 2, names it word for word).
+const followUpHint = "more work on its task goes to it by message"
+
+// takesFollowUps: more work on what the agent did goes to it by message rather than to a new
+// agent. A message wakes an idle agent, and brings back one that reported and was archived,
+// in the same session, workspace and branch, as long as those are still there: not when it
+// was marked done (its request merged, its work accepted, or the user's word) or its disk was
+// freed (then it would start a fresh session that doesn't know its task). Not one at work or
+// with a message already waiting (it has its next turn), nor one stopped or failed.
+func takesFollowUps(k store.Thread, waiting bool) bool {
+	if k.DoneBy != "" || k.Disk == diskFreed || waiting {
+		return false
+	}
+	return k.Status == "idle" || k.Status == "done"
+}
+
 // stateAgentRow is one agent's line: id and role, model, status, its request, its report,
 // what it was asked.
 func (e *Engine) stateAgentRow(a stateAgent) string {
@@ -328,6 +345,9 @@ func (e *Engine) stateAgentRow(a stateAgent) string {
 		status = "idle, turn ended without a report"
 	default:
 		status += " " + since(k.Updated)
+	}
+	if takesFollowUps(k, a.waiting) {
+		status += ", " + followUpHint
 	}
 	parts = append(parts, status)
 	if pr := a.pr; pr != nil {
