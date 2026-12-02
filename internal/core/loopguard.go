@@ -304,8 +304,9 @@ func joinNotes(a, b string) string { return strings.TrimSpace(a + "\n\n" + b) }
 // stopLoop ends the turn and says why: to the agent that started it (which decides what
 // next), and in the chat.
 func (e *Engine) stopLoop(rt *threadRT, t *store.Thread, why string) {
-	why = e.maskText(t.ProjectID, why) // (the titles are the agent's text, and go to its coordinator as Switchboard's words)
-	rt.push(Command{Type: "cancel"})   // not Stop: its work and its mail stay; a new message starts it again
+	// (the titles are the agent's text, and go to its coordinator inside Switchboard's words)
+	why = unframed(agentFrames.Replace(e.maskText(t.ProjectID, why)))
+	rt.push(Command{Type: "cancel"}) // not Stop: its work and its mail stay; a new message starts it again
 	e.Emit(t.ProjectID, t.ID, "error", map[string]string{"message": "Switchboard stopped this turn: " + clip(why, 1500)}, false)
 	if t.Kind != "sub" || t.ParentID == "" {
 		return

@@ -74,9 +74,12 @@ func (e *Engine) teamStatus(t *store.Thread) (string, error) {
 						done++
 					}
 				}
-				fmt.Fprintf(&b, "Todos (%d of %d done):\n", done, len(items))
-				for _, it := range items {
-					mark := map[string]string{"completed": "[x]", "in_progress": "[>]"}[it.Status]
+				fmt.Fprintf(&b, "Todos (%d of %d done; the open ones):\n", done, len(items))
+				for _, it := range items { // (finished ones only counted: what's left is the news)
+					if it.Status == "completed" || it.Status == "cancelled" {
+						continue
+					}
+					mark := map[string]string{"in_progress": "[>]"}[it.Status]
 					if mark == "" {
 						mark = "[ ]"
 					}
@@ -166,9 +169,14 @@ func firstNonEmpty(s ...string) string {
 // backToArchive files a helper away again after a turn another agent woke it for: one that
 // has reported is finished, and a question from its coordinator, or a stray message, would
 // otherwise leave it open in the sidebar for good. A turn the user spoke in keeps it open:
-// they're working with it. (A message brought it out of the archive: deliver.)
-func (e *Engine) backToArchive(t *store.Thread, userTurn bool) {
+// they're working with it. More work from its parent that ended with neither a new report nor
+// a word to the parent (told) isn't finished: it stays, and endedSilently tells the parent.
+// (A message brought it out of the archive: deliver.)
+func (e *Engine) backToArchive(t *store.Thread, userTurn, told bool) {
 	if t.Kind != "sub" || t.ParentID == "" || userTurn || t.Archived || e.keepRunOpen(t) || !e.reported(t) || e.hasOpenPR(t) {
+		return
+	}
+	if !told && !e.reportedSinceTask(t) {
 		return
 	}
 	if n, _ := e.st.PendingMail(t.ID); n > 0 {
@@ -179,18 +187,29 @@ func (e *Engine) backToArchive(t *store.Thread, userTurn bool) {
 }
 
 // reported: the helper delivered a report to its parent (it's finished, unless given more).
-func (e *Engine) reported(t *store.Thread) bool {
+func (e *Engine) reported(t *store.Thread) bool { return e.lastReport(t) > 0 }
+
+// reportedSinceTask: its latest report came after the latest message from its parent (its
+// task, or more work on it): what it was last given is done. Event ids are one sequence.
+func (e *Engine) reportedSinceTask(t *store.Thread) bool {
+	last := e.lastReport(t)
+	return last > 0 && last > e.lastFromParent(t)
+}
+
+// lastReport is the event id of the helper's newest report to its parent (0: none).
+func (e *Engine) lastReport(t *store.Thread) int64 {
 	evs, err := e.st.RecentEvents(t.ParentID, []string{"subagent_finished"}, 200)
 	if err != nil {
-		return false
+		return 0
 	}
+	var last int64
 	for _, ev := range evs {
 		var p struct{ Child string }
 		if json.Unmarshal(ev.Payload, &p) == nil && p.Child == t.ID {
-			return true
+			last = max(last, ev.ID)
 		}
 	}
-	return false
+	return last
 }
 
 // tellParent leaves Switchboard's note for the agent that started t, and wakes it.
@@ -204,11 +223,15 @@ func (e *Engine) tellParent(t *store.Thread, body string) {
 }
 
 // endedSilently: an agent's turn ended without a word to the agent that started it and
-// before it reported (its model stopped, or it forgot). The coordinator doesn't wait in a
-// loop any more, so without this it would never hear of it and the user would be left
-// waiting. (A report, a question to it, or more mail on the way says the agent isn't stuck.)
-func (e *Engine) endedSilently(rt *threadRT, t *store.Thread) {
-	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || e.isTidy(t) || e.reported(t) {
+// before it reported on what it was last given (its model stopped, or it forgot). The
+// coordinator doesn't wait in a loop any more, so without this it would never hear of it and
+// the user would be left waiting. (A report, a word to it, more mail on the way, a turn the
+// user spoke in, or a question or approval waiting for the user says the agent isn't stuck.)
+func (e *Engine) endedSilently(rt *threadRT, t *store.Thread, userTurn bool) {
+	if t.Kind != "sub" || t.ParentID == "" || t.DoneBy != "" || userTurn || e.isTidy(t) || e.reportedSinceTask(t) {
+		return
+	}
+	if waiting, _ := e.st.WaitingForUser(t.ID); waiting {
 		return
 	}
 	rt.mu.Lock()
@@ -224,7 +247,7 @@ func (e *Engine) endedSilently(rt *threadRT, t *store.Thread) {
 	if evs, err := e.st.RecentEvents(t.ID, []string{"assistant_text"}, 1); err == nil && len(evs) > 0 {
 		var p struct{ Text string }
 		if json.Unmarshal(evs[len(evs)-1].Payload, &p) == nil && strings.TrimSpace(p.Text) != "" {
-			last = "«" + clip(strings.Join(strings.Fields(p.Text), " "), 400) + "»"
+			last = "«" + stateLine(p.Text, 400) + "»" // (its words, never Switchboard's)
 		}
 	}
 	e.tellParent(t, fmt.Sprintf("[Switchboard] Your agent %s ended its turn without reporting to you or writing to you. Its last words: %s. "+

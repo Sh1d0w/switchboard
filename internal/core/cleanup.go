@@ -143,10 +143,9 @@ func (e *Engine) reclaimIfFinished(id string) {
 	if !l.TryLock() { // starting: not finished after all (and the sweep doesn't wait)
 		return
 	}
-	reclaimed := false
-	defer func() { // after the unlock: a message that came during the reclaim found the chat
-		// locked and woke nothing, so start it now
-		if n, _ := e.st.PendingMail(id); reclaimed && n > 0 {
+	defer func() { // after the unlock: a message that came during the reclaim (or the check that
+		// gave it up) found the chat locked and woke nothing, so start it now
+		if n, _ := e.st.PendingMail(id); n > 0 {
 			e.wake(id)
 		}
 	}()
@@ -158,7 +157,7 @@ func (e *Engine) reclaimIfFinished(id string) {
 	ctx, cancel := context.WithTimeout(e.bgCtx, 3*time.Minute)
 	defer cancel()
 	if doneRequestOf(t) != nil { // marked done but never freed (its turn didn't end well)
-		reclaimed = e.completeDone(ctx, id, checkNow)
+		e.completeDone(ctx, id, checkNow)
 		return
 	}
 	home := e.homeMachine(t)
@@ -183,7 +182,6 @@ func (e *Engine) reclaimIfFinished(id string) {
 	disk := t.Disk
 	if _, ok := e.freeIfUnchanged(id, mark, func(x *store.Thread) bool { return finished(x) && x.Disk == disk }); ok {
 		e.setDisk(id, diskFreed)
-		reclaimed = true
 	}
 }
 

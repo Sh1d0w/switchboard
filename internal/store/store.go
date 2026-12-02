@@ -1486,6 +1486,20 @@ func (s *Store) ConfirmMail(threadID string, ids []int64) (Grant, error) {
 	return g, nil
 }
 
+// UndeliverMail puts messages InterjectMail handed over back to waiting: the answer that
+// carried them never reached the agent (its caller gave up). (A permission one gave stays
+// with the turn: the user gave it.)
+func (s *Store) UndeliverMail(threadID string, ids []int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if _, err := s.db.Exec(`UPDATE mailbox SET delivered=0 WHERE thread_id=? AND id=? AND delivered>0`, threadID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RequeueMail returns in-flight messages to pending (the runner restarted or died).
 // InterjectMail takes the messages waiting for a chat in the middle of its turn: they're
 // delivered now (handed over with a tool's result). Permission one of them gives is added to
@@ -2125,6 +2139,13 @@ func (s *Store) CloseQuestion(id string) (*InboxItem, error) {
 		return it, ErrConflict
 	}
 	return it, nil
+}
+
+// WaitingForUser: the chat has a question or an approval the user hasn't answered yet.
+func (s *Store) WaitingForUser(threadID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM inbox WHERE thread_id=? AND answered=0`, threadID).Scan(&n)
+	return n > 0, err
 }
 
 // OpenQuestions are the questions still waiting for an answer in the given chats, oldest first.

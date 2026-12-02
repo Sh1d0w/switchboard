@@ -23,7 +23,11 @@ function lastLines(file: string, n: number): string {
       const len = Math.min(size, 16_384);
       const buf = Buffer.alloc(len);
       fs.readSync(fd, buf, 0, len, size - len);
-      return buf.toString("utf8").split("\n").slice(-n - 1).join("\n").trim();
+      // (progress bars redraw with \r: each redraw a line; every line, and the whole, kept short:
+      // the agent pays for this text on every wait_for)
+      const lines = buf.toString("utf8").split(/\r?\n|\r/).filter((l) => l.trim() !== "").slice(-n);
+      const out = lines.map((l) => (l.length > 300 ? l.slice(0, 300) + "…" : l)).join("\n");
+      return out.length > 2000 ? "…" + out.slice(-2000) : out;
     } finally {
       fs.closeSync(fd);
     }

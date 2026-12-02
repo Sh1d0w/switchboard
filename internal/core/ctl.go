@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -241,9 +242,12 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 					e.setStatus(cur, after) // it reported during the turn (reportStatus)
 				} else if err == nil && cur.Status == "running" {
 					e.setStatus(cur, "idle")
-					e.backToArchive(cur, userTurn)
+					rt.mu.Lock()
+					told := rt.toldParent
+					rt.mu.Unlock()
+					e.backToArchive(cur, userTurn, told)
 					e.finishMerged(cur) // (its request was merged while it worked: pulls.go)
-					e.endedSilently(rt, cur)
+					e.endedSilently(rt, cur, userTurn)
 				}
 				// marked done during the turn: freed now that its branch is published (in
 				// the background: freeing it closes this server)
@@ -311,6 +315,15 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 
 	// Messages that arrived during the turn, for the agent's plugin to hand over after a tool
 	// call (so a busy agent hears from the user or other agents without waiting to finish).
+	// The start hook has read the start secrets: they go (mounted read-only, the runner can't
+	// remove them). A machine's chats have theirs removed by the machine (machine/chats.go).
+	mux.HandleFunc("POST /secrets-read", func(w http.ResponseWriter, r *http.Request) {
+		if rt.machine == store.LocalMachine {
+			EmptyDir(filepath.Join(e.cfg.RunDir, "s", rt.id))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
 	mux.HandleFunc("POST /interject", func(w http.ResponseWriter, r *http.Request) {
 		t, err := thread()
 		if err != nil {
@@ -329,8 +342,9 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 			http.Error(w, err.Error(), 500)
 			return
 		}
+		ids := make([]int64, len(mails))
 		if len(mails) > 0 {
-			ids, kinds := make([]int64, len(mails)), make([]string, len(mails))
+			kinds := make([]string, len(mails))
 			for i, m := range mails {
 				ids[i], kinds[i] = m.ID, m.Kind
 			}
@@ -346,8 +360,13 @@ func (e *Engine) ctlHandler(rt *threadRT) http.Handler {
 		if text != "" { // (in a frame a tool's output can't imitate: notekey.go)
 			text = e.noteFrame(t.ID, text)
 		}
-		// "workspace": the advisor waits for the workspace's uncommitted changes (loopguard.go)
-		writeJSON(w, 200, map[string]any{"text": text, "files": files, "workspace": rt.takeWorkRequest()})
+		if r.Context().Err() != nil && len(ids) > 0 { // the plugin gave up waiting: they weren't handed over
+			_ = e.st.UndeliverMail(t.ID, ids)
+			return
+		}
+		// "workspace": the advisor waits for the workspace's uncommitted changes (loopguard.go);
+		// mail_ids: what this answer hands over (a machine's withdrawn call gives them back: undeliveredCall)
+		writeJSON(w, 200, map[string]any{"text": text, "files": files, "workspace": rt.takeWorkRequest(), "mail_ids": ids})
 	})
 
 	// The workspace's uncommitted changes, which the runner sends when /interject asked for them.
@@ -469,6 +488,25 @@ func (e *Engine) interjection(mails []store.Mail) string {
 // formatMail is what the agent reads of its messages; shown says which attached files it
 // also sees as images.
 func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
+	return e.formatMailOnly(mails, shown) + e.questionNoteFor(mails)
+}
+
+// questionNoteFor: when the user wrote (here, or in a helper's chat), the reminder of their
+// questions still open, which their message may answer ("" otherwise).
+func (e *Engine) questionNoteFor(mails []store.Mail) string {
+	for _, m := range mails {
+		if m.Kind == "user" || m.Kind == store.RelayMail {
+			if note := e.openQuestionNote(m.ThreadID); note != "" {
+				return "\n\n" + note
+			}
+			break
+		}
+	}
+	return ""
+}
+
+// formatMailOnly is formatMail without the open-question reminder.
+func (e *Engine) formatMailOnly(mails []store.Mail, shown map[string]bool) string {
 	var parts []string
 	for _, m := range mails {
 		switch m.Kind {
@@ -494,14 +532,6 @@ func (e *Engine) formatMail(mails []store.Mail, shown map[string]bool) string {
 		}
 	}
 	out := strings.Join(parts, "\n\n---\n\n")
-	for _, m := range mails { // the user wrote: their message may answer a question still open
-		if m.Kind == "user" || m.Kind == store.RelayMail {
-			if note := e.openQuestionNote(m.ThreadID); note != "" {
-				out += "\n\n" + note
-			}
-			break
-		}
-	}
 	if strings.HasPrefix(out, "/") { // OpenCode would take it for one of its commands and do nothing
 		out = "[Switchboard] The user's message:\n" + out
 	}

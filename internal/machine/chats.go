@@ -298,6 +298,11 @@ func (a *Agent) ctl(s savedChat) http.Handler {
 			a.attachment(w, r, s.ThreadID, sha)
 			return
 		}
+		if r.URL.Path == "/secrets-read" { // the start hook has read them: they go (here, where they are)
+			core.EmptyDir(a.paths(s.ThreadID, s.ProjectID).Secrets)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		// the control plane takes 128 MB of JSON; this is base64 in there
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 90<<20))
 		if err != nil {

@@ -37,10 +37,13 @@ func TestTeamStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"tester", "Write the tests", "1 of 2 done", "[x] Unit tests", "[>] Edge cases", "ran: go test ./..."} {
+	for _, want := range []string{"tester", "Write the tests", "1 of 2 done", "[>] Edge cases", "ran: go test ./..."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("team status lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "Unit tests") { // (finished items are counted, not listed)
+		t.Errorf("team status lists a finished item:\n%s", out)
 	}
 
 	// A message the helper received isn't one of its steps; its report is, through the

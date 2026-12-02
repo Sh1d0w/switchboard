@@ -36,7 +36,10 @@ forward(3128, `${SOCK_DIR}/egress.sock`); // HTTP(S) proxy enforcing the network
 // (outbox.ts: in order; a tool call waits for the work tree's fingerprint; the MCP server has
 // it flushed before a report)
 const outbox = new Outbox(async (batch) => {
-  await ctl("POST", "/events", batch);
+  const r = await ctl("POST", "/events", batch);
+  // (a machine's control plane away: 502 while it restarts; the events are kept and sent again.
+  // A refusal, 400/404, is final)
+  if (r.status >= 500 || r.status === 429) throw new Error(`events: ${r.status}`);
 });
 const emit = outbox.emit.bind(outbox);
 const emitWith = outbox.emitWith.bind(outbox);
@@ -260,8 +263,15 @@ async function runStartHook() {
     emit("start_hook", { ok: code === 0, code, output: clip(out, 4000) });
     await flush();
   } finally {
-    // Start-only secrets never outlive the hook, whether or not there is one.
-    for (const f of files) fs.rmSync(path.join(secDir, f), { force: true });
+    // Start-only secrets never outlive the hook, whether or not there is one: the host empties
+    // the directory (mounted read-only); removing them here covers a host that mounts it
+    // writable (an older machine)
+    for (const f of files) {
+      try {
+        fs.rmSync(path.join(secDir, f), { force: true });
+      } catch {}
+    }
+    if (files.length) await ctl("POST", "/secrets-read").catch(() => {});
   }
 }
 
@@ -327,13 +337,24 @@ async function restartAgent(newPreface: string | null) {
 }
 
 async function runPrompt(text: string, mailIds: number[], files: PromptFile[] = []) {
-  if (acp.dead) await restartAgent(null);
   if (preface) {
     text = preface + "\n\n" + text;
     preface = "";
   }
   emitWith("run_started", { mail_ids: mailIds }, workTree.fingerprint()); // (where the turn's file changes start from)
   await flush();
+  if (acp.dead) {
+    // after run_started: its messages are confirmed, so a failed restart is this turn's error
+    // (shown, and the turn ends) rather than messages taken and never handed over
+    try {
+      await restartAgent(null);
+    } catch (e: any) {
+      emit("error", { message: `agent didn't start again: ${e?.message ?? e}` });
+      emit("run_finished", { stop_reason: "error" });
+      await flush();
+      return;
+    }
+  }
   await fetchUpstream();
   // The user's attachments land in /work first; images also go to a model that can see.
   const images = new Map<string, Buffer>();
@@ -381,7 +402,10 @@ function watchControl(whole = false, abandon?: () => void) {
     while (!ac.signal.aborted) {
       try {
         const r = await ctl("GET", "/next?idle=0", undefined, ac.signal);
-        if (r.status !== 200) continue;
+        if (r.status !== 200) {
+          if (r.status !== 204) await sleep(1000); // (refused, e.g. the chat is gone: not in a tight loop)
+          continue;
+        }
         const cmd = r.json;
         if (cmd.type === "cancel" || cmd.type === "restart") {
           if (!whole) acp.notify("session/cancel", { sessionId });
@@ -515,7 +539,10 @@ async function main() {
         await sleep(1000);
         continue;
       }
-      if (r.status !== 200) continue;
+      if (r.status !== 200) {
+        if (r.status !== 204) await sleep(1000); // (refused, e.g. the chat is gone: not in a tight loop)
+        continue;
+      }
       cmd = r.json;
     }
     try {

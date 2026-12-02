@@ -162,7 +162,7 @@ func TestHelperStaysUntilMerged(t *testing.T) {
 	if th := d.thread(t, h.ID); th.Archived || th.Status != "idle" {
 		t.Errorf("reported with a request open: archived %v, status %s", th.Archived, th.Status)
 	}
-	d.e.backToArchive(d.thread(t, h.ID), false)
+	d.e.backToArchive(d.thread(t, h.ID), false, true)
 	if d.thread(t, h.ID).Archived {
 		t.Error("a turn its coordinator woke it for filed it away")
 	}

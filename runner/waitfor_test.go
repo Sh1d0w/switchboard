@@ -109,3 +109,38 @@ console.log(JSON.stringify(out));
 		t.Error("the message didn't end the wait early")
 	}
 }
+
+// The log's last lines that come with every wait_for answer stay short, whatever the output
+// looks like: a progress bar's thousands of \r redraws, or very long lines (the agent pays for
+// this text on every call).
+func TestWaitForTailStaysShort(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	log := filepath.Join(t.TempDir(), "build.log")
+	script := `
+import fs from "node:fs";
+import { waitFor } from "./waitfor.ts";
+const log = ` + "`" + log + "`" + `;
+const bar = Array.from({ length: 400 }, (_, i) => "progress " + i + "% " + "#".repeat(i)).join("\r");
+fs.writeFileSync(log, "> Task :compile\n" + bar + "\nwarning: " + "w".repeat(5000) + "\n");
+const r = await waitFor({ file: log, pattern: "NEVER", timeout_seconds: 1 }, async () => false);
+console.log(JSON.stringify({ len: r.text.length, last: r.text.includes("progress 399%"), clipped: r.text.includes("w…") }));
+`
+	cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", "--input-type=module", "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var got struct {
+		Len           int
+		Last, Clipped bool
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got.Len > 2600 || !got.Last || !got.Clipped {
+		t.Errorf("tail: %s", out)
+	}
+}

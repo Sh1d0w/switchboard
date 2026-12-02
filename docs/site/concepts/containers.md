@@ -81,12 +81,12 @@ Containers from before this label existed are restarted once, on their next mess
 | `/home/sb` | The chat's home (`HOME`): tool caches, the agent session | read-write |
 | `/home/sb/.config/opencode` | The agent's config and role prompt with memory, written by the host (the chat's host-only `cfg` folder) | read-only |
 | `/sb/cfg` | Host-written config, including the start hook | read-only |
-| `/sb/sock` | The three sockets: `gw.sock`, `ctl.sock`, `egress.sock` | — |
+| `/sb/sock` | The three sockets: `gw.sock`, `ctl.sock`, `egress.sock` | read-only (sockets still connect) |
 | `/sb/runner` | The runner | read-only |
 | `/sb/memory` | The project's memory files | read-only |
 | `/sb/repos/<repo>.git` | Each of the chat's repositories' mirror (`origin`), mounted one by one | read-write |
 | `/sb/upstream` | The upstream copies (`upstream`) | read-only |
-| `/sb/secrets` | Start-only secrets, removed before the agent runs | — |
+| `/sb/secrets` | Start-only secrets, removed by the host once the start hook has read them, before the agent runs | read-only |
 | `/etc/machine-id` | One id per machine, shared by its chats (so per-machine licences such as Unity's see one machine) | read-only |
 | `/work/opencode.json(c)`, `/work/.opencode`, `/work/AGENTS.md`, `/work/CLAUDE.md`, `/work/CONTEXT.md`, `~/.opencode`, `~/.claude/skills`, `~/.claude/CLAUDE.md`, `~/.agents/skills` | Empty read-only **stand-ins** over every place OpenCode would read config, commands, skills or instructions from | read-only |
 
