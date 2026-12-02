@@ -17,11 +17,24 @@ Item {
     readonly property var repo: repos[repoIndex] || null
     readonly property var files: repo ? repo.files : []
     readonly property var file: files[fileIndex] || null
+    // large: over the window (ChangesViewer), the files in a column beside the diff.
+    // suspended: the side panel's, while the large one shows (one view takes reveals and keys)
+    property bool large: false
+    property bool suspended: false
+    signal expandRequested()
+    signal dismissRequested()
+    // the other view's state, so the switch shows the same thing at once (a load then refreshes it)
+    function takeFrom(o) {
+        if (o.tid !== tid) return
+        repos = o.repos; error = o.error; picked = o.picked
+        repoIndex = o.repoIndex; fileIndex = o.fileIndex
+    }
 
     // A file:line chip in the chat (or the review bar) asked for a line: pick its repository
     // and file, then let the diff scroll there. Waits for a load in progress.
     Connections {
         target: Review
+        enabled: cv.large ? cv.visible : !cv.suspended
         function onRevealRequested() { if (cv.repos.length && !cv.loading) cv.applyReveal(); else cv.load() }
     }
     function applyReveal() {
@@ -93,8 +106,20 @@ Item {
         RowLayout { // repository tabs + refresh
             Layout.fillWidth: true
             Layout.margins: 12
+            Layout.leftMargin: cv.large ? 18 : 12
             Layout.bottomMargin: 6
             spacing: 6
+            Text { // (large: what this is, and whose)
+                visible: cv.large
+                textFormat: Text.PlainText
+                Layout.rightMargin: 8
+                Layout.maximumWidth: 420
+                text: qsTr("Changes") + (backend.thread.title ? " · " + backend.thread.title : "")
+                color: Ui.strong
+                font.pixelSize: Ui.fontLarge
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
             Repeater {
                 model: cv.repos
                 Chip { // the repository, and how many files it changed (none: dimmed)
@@ -115,11 +140,17 @@ Item {
             Item { Layout.fillWidth: true }
             Spinner { running: cv.loading; size: 12; visible: cv.loading }
             IconButton { icon: "refresh-cw"; tip: qsTr("Refresh"); onClicked: cv.load() }
+            IconButton {
+                objectName: "changesExpand"
+                icon: cv.large ? "minimize-2" : "maximize-2"
+                tip: cv.large ? qsTr("Back to the side panel (Esc)") : qsTr("Open large, to read and review the whole diff")
+                onClicked: cv.large ? cv.dismissRequested() : cv.expandRequested()
+            }
         }
 
         Text { textFormat: Text.PlainText; // branch, base, commits
             Layout.fillWidth: true
-            Layout.leftMargin: 14
+            Layout.leftMargin: cv.large ? 18 : 14
             Layout.rightMargin: 14
             visible: cv.repo !== null && !cv.repo.error
             text: cv.repo ? cv.repo.branch + " → " + (cv.repo.base || qsTr("start")) + " · "
@@ -153,33 +184,48 @@ Item {
             }
         }
 
-        ChangedFileList { // files
-            id: fileList
-            Layout.fillWidth: true
-            Layout.preferredHeight: implicitHeight
-            Layout.topMargin: 8
-            visible: cv.files.length > 0
-            files: cv.files
-            selected: cv.fileIndex
-            repo: cv.repo ? cv.repo.repo : ""
-            counts: cv.commentCounts
-            onPicked: (index) => cv.fileIndex = index
-        }
-
-        Rectangle { Layout.fillWidth: true; height: 1; color: Ui.line; visible: cv.files.length > 0; Layout.topMargin: 6 }
-
-        DiffView { // the selected file's diff, with review comments
-            id: diff
-            objectName: "diffView"
+        // the files above the diff; large: in a column beside it
+        GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: 8
             visible: cv.files.length > 0
-            repo: cv.repo ? cv.repo.repo : ""
-            commit: cv.repo ? (cv.repo.head || "") : ""
-            file: cv.file
-            truncated: !!(cv.repo && cv.repo.truncated)
+            columns: cv.large ? 2 : 1
+            rowSpacing: 0
+            columnSpacing: 0
+            ChangedFileList { // files
+                id: fileList
+                objectName: "changedFiles"
+                Layout.fillWidth: !cv.large
+                Layout.preferredWidth: cv.large ? Math.min(360, cv.width * 0.28) : -1
+                Layout.fillHeight: cv.large
+                Layout.preferredHeight: cv.large ? -1 : implicitHeight
+                Layout.bottomMargin: cv.large ? 0 : 6
+                implicitHeight: cv.large ? contentHeight : Math.min(contentHeight, 180)
+                files: cv.files
+                selected: cv.fileIndex
+                repo: cv.repo ? cv.repo.repo : ""
+                counts: cv.commentCounts
+                onPicked: (index) => cv.fileIndex = index
+            }
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Rectangle { width: cv.large ? 1 : parent.width; height: cv.large ? parent.height : 1; color: Ui.line }
+                DiffView { // the selected file's diff, with review comments
+                    id: diff
+                    objectName: "diffView"
+                    anchors.fill: parent
+                    anchors.topMargin: cv.large ? 0 : 1
+                    anchors.leftMargin: cv.large ? 1 : 0
+                    repo: cv.repo ? cv.repo.repo : ""
+                    commit: cv.repo ? (cv.repo.head || "") : ""
+                    file: cv.file
+                    truncated: !!(cv.repo && cv.repo.truncated)
+                }
+            }
         }
-        Item { Layout.fillHeight: true; visible: !diff.visible } // without a diff, the rest sits at the top
+        Item { Layout.fillHeight: true; visible: cv.files.length === 0 } // without a diff, the rest sits at the top
     }
 
     ReviewBar {

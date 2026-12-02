@@ -12,6 +12,9 @@ Rectangle {
     signal browseArtifacts() // the project's Artifacts browser (search, delete)
     signal expandArtifact() // the open artifact, in the large view
     property bool artifactExpanded: false
+    property bool changesExpanded: false // (the Changes tab's large view shows: this one waits)
+    signal expandChanges()
+    readonly property alias changes: changesView
     // its edge toward the chat drags to resize it; a double click gives back the default
     signal resizeTo(real w)
     signal resizeDone()
@@ -88,7 +91,13 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: ["changes", "artifacts", "memory", "skills", "pulls"].indexOf(ins.tab)
-            ChangesView { visible: ins.visible && ins.tab === "changes" }
+            ChangesView {
+                id: changesView
+                objectName: "changesView"
+                visible: ins.visible && ins.tab === "changes" && !ins.changesExpanded
+                suspended: ins.changesExpanded
+                onExpandRequested: ins.expandChanges()
+            }
             Item {
                 // the project's artifacts, newest first; one opens in place
                 ListView {

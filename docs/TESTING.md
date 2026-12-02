@@ -99,7 +99,10 @@ from the GitLab list.
   icon at the chat's top-left corner brings it back (with a dot while something needs you).
   It reopens hidden or shown as you left it, on the project that was open.
 - **Changes** (Ctrl+Shift+D): what the open chat committed on its branch, per repository and
-  file, compared with the default branch. It updates after each turn.
+  file, compared with the default branch. It updates after each turn. The ⤢ button by Refresh
+  opens it large over the window (files beside the diff) on the same file and line, with
+  commenting and the review bar as in the panel; Esc (after the line cursor) or ⤡ goes back to
+  the panel, on the file you were reading.
 - **Artifacts** (Ctrl+Shift+A): the project's artifacts; one opens in place. HTML artifacts
   and mermaid diagrams render in a sandbox with no network (`</>` shows the source). If a
   page tries to open a link you get its address and an **Open in browser** button. A page
