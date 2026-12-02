@@ -539,14 +539,21 @@ func TestReportTodoIsTheReport(t *testing.T) {
 	// holds the report up, and isn't ticked for it)
 	for _, s := range []string{"Report", "report findings", "Final report", "Write the report", "switchboard_report", "Report back to parent",
 		"Report to coordinator", "Send report to parent", "Send the final report to the coordinator.", "Call switchboard_report", "Report results to the user",
-		"  report back  "} {
+		"  report back  ", "Write review report", "Write the code-review report", "Write structured report", "Report findings ordered by severity",
+		"Report findings with verdict", "Report verdicts", "Report findings per PR", "Report to parent with screenshot attached",
+		"Report findings via switchboard_report", "Write up the report", "Post summary report to the coordinator"} {
 		if !reportTodo.MatchString(s) {
 			t.Errorf("%q isn't taken for the report", s)
 		}
 	}
 	for _, s := range []string{"Report export: add PDF option", "Report page: fix the header", "Write a report generator test",
 		"Fix bug and report back to parent thread code", "Reporting dashboard: add a chart", "Fix the report generator", "Write tests",
-		"Draft report and recommendation", "Report to coordinator the flaky test, then fix it"} {
+		"Draft report and recommendation", "Report to coordinator the flaky test, then fix it", "Self-review, commit, draft PR, report",
+		"Write findings by severity and report", "Review report generator", "Write review report generator", "Report with a fix, then commit",
+		"Report by email: add SMTP settings", "Status report page: add filters", "Report with a fix and commit",
+		"Write up report with repro steps and open the PR", "File report with upstream and link it in the PR",
+		"Call report with wrong arguments to test the error path", "Status report with PDF export", "Summary report by department",
+		"Report per tenant usage in billing", "Report via webhook when the build fails", "Review report"} {
 		if reportTodo.MatchString(s) {
 			t.Errorf("%q is taken for the report", s)
 		}

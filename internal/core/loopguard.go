@@ -61,6 +61,7 @@ type loopState struct {
 	prog       progress    // the progress watchdog's bookkeeping (progress.go)
 	stalled    bool        // the watchdog warned this turn: a loop or a stall after that stops it
 	noted      bool        // the turn was told how long it has taken (stepNote)
+	todo       todoWatch   // the todo watch's bookkeeping (todowatch.go)
 }
 
 // waitingCall: a call that waits on purpose (for messages, CI, a server coming up), by its

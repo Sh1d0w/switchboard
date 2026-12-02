@@ -77,10 +77,21 @@ func (e *Engine) todosOf(t *store.Thread) []todoItem {
 }
 
 // reportTodo: a todo that is entirely the report itself ("Report", "Send report to the
-// coordinator", "Final report", "Call switchboard_report"…). The whole item must be that:
-// "Report export: add PDF option" or "Fix bug and report back" are work, and stay open.
-var reportTodo = regexp.MustCompile(`(?i)^\s*((send|write|give|deliver|submit|call|make|file|final)\s+)?(the\s+|a\s+|my\s+|your\s+)?(final\s+)?(switchboard_)?report(\s+(back|results?|findings))?` +
-	`(\s+(to|for)\s+(the\s+|my\s+)?(parent|coordinator|lead|orchestrator|user|main\s+chat)(\s+(agent|chat))?)?\s*[.!]?\s*$`)
+// coordinator", "Final report", "Call switchboard_report", "Write review report", "Report
+// findings ordered by severity"…). The whole item must be that: "Report export: add PDF
+// option" or "Fix bug and report back" are work, and stay open. A reviewer's "Write review
+// report" once wasn't taken for it, and its finished report was refused and sent again.
+var reportTodo = regexp.MustCompile(`(?i)^\s*(` +
+	// a verb, then a kind of report ("Write review report", "Send the final report")
+	`(send|write|give|deliver|submit|call|make|file|final|post|compose|prepare)\s+(up\s+)?(the\s+|a\s+|my\s+|your\s+)?(final\s+)?` +
+	`(((code[- ]?)?review|structured|summary|findings|status|verification)\s+)?` +
+	// or none ("Report", "Final report"): a bare kind ("Status report") may be work
+	`|(the\s+|a\s+|my\s+|your\s+)?(final\s+)?)` +
+	`(switchboard_)?report(\s+(back|results?|findings|verdicts?))?` +
+	`(\s+(to|for)\s+(the\s+|my\s+)?(parent|coordinator|lead|orchestrator|user|main\s+chat)(\s+(agent|chat))?)?` +
+	// only these tails: "Report with a fix and commit" is work
+	`(\s+((ordered\s+)?by\s+severity|with\s+(the\s+|a\s+)?verdicts?|with\s+(the\s+)?screenshots?(\s+attached)?|per\s+(pr|pull\s+request)|via\s+switchboard_report))?` +
+	`\s*[.!]?\s*$`)
 
 // tickReportTodos marks the report's own todo items completed once the report is delivered.
 func (e *Engine) tickReportTodos(t *store.Thread) {
