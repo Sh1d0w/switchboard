@@ -29,11 +29,29 @@ const out = {};
 fs.writeFileSync(log, "> Task :compile\n");
 setTimeout(() => fs.appendFileSync(log, "> Task :test\nBUILD SUCCESSFUL in 3s\n"), 1500);
 out.file = await waitFor({ file: log, pattern: "BUILD (SUCCESSFUL|FAILED)", timeout_seconds: 10 }, no);
+// a port that opens while the wait runs: find a free one, close it, open it again later
+const probe = net.createServer();
+await new Promise((r) => probe.listen(0, "127.0.0.1", r));
+const port = probe.address().port;
+await new Promise((r) => probe.close(r));
 const srv = net.createServer();
-setTimeout(() => srv.listen(0, "127.0.0.1"), 1200);
-await new Promise((r) => setTimeout(r, 1300));
-out.port = await waitFor({ port: srv.address().port, timeout_seconds: 10 }, no);
+setTimeout(() => srv.listen(port, "127.0.0.1"), 1500);
+out.port = await waitFor({ port, timeout_seconds: 10 }, no);
 srv.close();
+// a line already in a log written with >> (an earlier run): found, and said to be old
+const old = log + ".old";
+fs.writeFileSync(old, "BUILD FAILED in 9s\n");
+out.old = await waitFor({ file: old, pattern: "BUILD (SUCCESSFUL|FAILED)", timeout_seconds: 5 }, no);
+// a progress bar's carriage returns: the line still matches
+const cr = log + ".cr";
+fs.writeFileSync(cr, "");
+setTimeout(() => fs.appendFileSync(cr, "10%\r50%\r100%\r\nDONE\r\n"), 1200);
+out.cr = await waitFor({ file: cr, pattern: "^DONE$", timeout_seconds: 5 }, no);
+// a FIFO isn't waited on
+const fifo = log + ".fifo";
+spawn("mkfifo", [fifo]).on("exit", () => {});
+await new Promise((r) => setTimeout(r, 300));
+out.fifo = await waitFor({ file: fifo, pattern: "x", timeout_seconds: 3 }, no);
 const p = spawn("sleep", ["1.5"]);
 out.pid = await waitFor({ pid: p.pid, timeout_seconds: 10 }, no);
 out.timeout = await waitFor({ file: log, pattern: "never-there", timeout_seconds: 2 }, no);
@@ -70,10 +88,19 @@ console.log(JSON.stringify(out));
 		}
 	}
 	check("file", false, "Matched after ", "s: BUILD SUCCESSFUL in 3s", "Last lines of", "> Task :test")
-	check("port", false, "accepts connections")
+	check("port", false, "accepts connections (after ")
+	if strings.Contains(out["port"].Text, "after 0s") {
+		t.Error("the port was open before the wait: closed-to-open isn't tested")
+	}
+	check("old", false, "Matched after 0s (this line was in the log before the wait started", "BUILD FAILED in 9s")
+	check("cr", false, "Matched after", ": DONE")
+	check("fifo", true, "isn't a regular file")
+	if strings.Contains(out["file"].Text, "before the wait started") {
+		t.Error("a line written during the wait was called old")
+	}
 	check("pid", false, "has ended")
 	check("timeout", false, "Timed out after 2s: no line matching /never-there/", "BUILD SUCCESSFUL in 3s")
-	check("mail", false, "Stopped waiting after", "a message arrived for you")
+	check("mail", false, "Stopped waiting after", "a message is waiting for you")
 	check("none", true, "exactly one of")
 	check("two", true, "exactly one of")
 	check("nopattern", true, "needs a pattern")

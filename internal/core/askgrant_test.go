@@ -507,7 +507,10 @@ func TestPRQuestionCarriesTheAgentsRecord(t *testing.T) {
 			"pull_request": map[string]any{"repo": "app", "number": 20, "action": "merge"}}); isErr {
 			t.Fatalf("ask_user: %s", out)
 		}
-		_, body := f.question(t, who)
+		id, body := f.question(t, who)
+		if _, err := f.e.st.CloseQuestion(id); err != nil { // (the next question is then the only one open)
+			t.Fatal(err)
+		}
 		return body
 	}
 	body := ask(f.lead)

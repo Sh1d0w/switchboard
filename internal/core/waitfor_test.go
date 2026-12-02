@@ -28,7 +28,8 @@ func TestWaitForToolOnTheServer(t *testing.T) {
 	if !has(h) || has(lead) {
 		t.Fatalf("offered: agent %v, coordinator %v", has(h), has(lead))
 	}
-	if !waitingCall.MatchString("switchboard_wait_for") || !waitingCall.MatchString("switchboard_wait_for_messages") || waitingCall.MatchString("await_format") {
+	if !waitingCall.MatchString("switchboard_wait_for") || !waitingCall.MatchString("switchboard_wait_for_messages") || waitingCall.MatchString("await_format") ||
+		waitingCall.MatchString("grep -rn wait_for runner/") || !waitingCall.MatchString("sleep 30; gh pr checks 3") {
 		t.Fatal("waitingCall")
 	}
 	rt := &threadRT{id: h.ID, ch: make(chan struct{})}

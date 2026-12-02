@@ -56,7 +56,7 @@ async function handle(msg: any) {
         if (name === "wait_for") {
           // answered here, in the container (waitfor.ts); a message for the agent ends the wait
           const { waitFor } = await import("./waitfor.ts");
-          const r = await waitFor(args, async () => Number((await ctl("GET", "/pending")).json?.n ?? 0) > 0);
+          const r = await waitFor(args, async () => Number((await ctl("GET", "/pending", undefined, AbortSignal.timeout(3000))).json?.n ?? 0) > 0);
           return reply(id, { content: [{ type: "text", text: r.text }], isError: r.isError });
         }
         if (name === "report") {

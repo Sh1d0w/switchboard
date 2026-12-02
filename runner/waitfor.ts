@@ -32,9 +32,14 @@ function lastLines(file: string, n: number): string {
   }
 }
 
-function portOpen(port: number): Promise<boolean> {
+// portOpen: the port answers on IPv4 or IPv6 loopback (a server on "localhost" may take either).
+async function portOpen(port: number): Promise<boolean> {
+  return (await portOpenOn("127.0.0.1", port)) || (await portOpenOn("::1", port));
+}
+
+function portOpenOn(host: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = net.connect({ host: "127.0.0.1", port });
+    const s = net.connect({ host, port });
     const done = (ok: boolean) => {
       s.destroy();
       resolve(ok);
@@ -74,10 +79,22 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
       return { text: `Error: the pattern isn't a regular expression: ${e?.message ?? e}`, isError: true };
     }
   }
+  if (file) {
+    try {
+      if (!fs.statSync(file).isFile()) return { text: `Error: ${file} isn't a regular file`, isError: true }; // (a FIFO would block)
+    } catch {} // (not there yet: it may come)
+  }
   const tail = () => (file ? `\n\nLast lines of ${file}:\n${lastLines(file, 15) || "(empty, or not there)"}` : "");
-  // the log is read from its start: a build started with `> log` wrote it afresh, and one that
-  // finished before the wait is found at once (the result says "after 0s" and the line)
+  // the log is read from its start (at most its last 16 MB): a build started with `> log`
+  // wrote it afresh, and one that finished before the wait is found at once. A line that was
+  // there before the wait started is said to be (from an earlier run, maybe: a log written
+  // with >>).
   let offset = 0;
+  let before = 0; // the log's size when the wait started
+  try {
+    before = fs.statSync(file).size;
+    offset = Math.max(0, before - (16 << 20));
+  } catch {}
   let carry = "";
   const t0 = Date.now();
   for (let tick = 0; ; tick++) {
@@ -87,16 +104,22 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
         const fd = fs.openSync(file, "r");
         try {
           const size = fs.fstatSync(fd).size;
-          if (size < offset) offset = 0; // (rewritten from the start)
-          const len = Math.min(size - offset, 4 << 20);
+          if (size < offset) [offset, carry, before] = [0, "", 0]; // (rewritten from the start)
+          const len = Math.min(size - offset, 16 << 20);
           if (len > 0) {
             const buf = Buffer.alloc(len);
             fs.readSync(fd, buf, 0, len, offset);
+            let pos = offset - Buffer.byteLength(carry); // (where the first line starts in the log)
             offset += len;
             const lines = (carry + buf.toString("utf8")).split("\n");
-            carry = lines.pop() ?? "";
-            for (const l of [...lines, carry]) {
-              if (re!.test(l)) return { text: `Matched after ${took}s: ${l.slice(0, 500)}${tail()}`, isError: false };
+            carry = (lines.pop() ?? "").slice(-4096); // (a line without an end, kept short)
+            for (const [i, l] of [...lines, carry].entries()) {
+              const at = pos;
+              pos += Buffer.byteLength(l) + 1;
+              if (re!.test(l.replace(/\r$/, "").slice(0, 4096))) {
+                const old = at < before && i < lines.length ? " (this line was in the log before the wait started: from an earlier run, maybe; start the job with > to empty the log)" : "";
+                return { text: `Matched after ${took}s${old}: ${l.slice(0, 500)}${tail()}`, isError: false };
+              }
             }
           }
         } finally {
@@ -111,7 +134,7 @@ export async function waitFor(args: WaitArgs, pending: () => Promise<boolean>, s
       return { text: `Timed out after ${secs}s: ${what}. Call wait_for again to keep waiting, or look at what's wrong.${tail()}`, isError: false };
     }
     if (tick % MAIL_EVERY === MAIL_EVERY - 1 && (await pending().catch(() => false))) {
-      return { text: `Stopped waiting after ${took}s: a message arrived for you (below). Call wait_for again afterwards if you still need to.${tail()}`, isError: false };
+      return { text: `Stopped waiting after ${took}s: a message is waiting for you (it comes with this result or right after). Call wait_for again afterwards if you still need to.${tail()}`, isError: false };
     }
     await sleep(TICK_MS);
   }
