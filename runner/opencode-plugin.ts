@@ -62,11 +62,29 @@ async function save(files: unknown[]): Promise<string> {
   }
 }
 
+// What the shell fixes changed (shellfix.ts), by call, said with that call's result.
+const fixed = new Map<string, string[]>();
+
 export const SwitchboardMessages = async () => ({
-  "tool.execute.after": async (input: { tool?: unknown } | undefined, output: { output?: unknown; metadata?: any }) => {
+  "tool.execute.before": async (input: { tool?: unknown; callID?: string } | undefined, output: { args?: any }) => {
+    // (without a call id the note couldn't be said: then nothing is changed)
+    if (input?.tool !== "bash" || !input.callID || typeof output?.args?.command !== "string") return;
+    try {
+      const { fixShell, checkSyntax } = await import("./shellfix.ts");
+      const r = fixShell(output.args.command);
+      if (!r.notes.length || !(await checkSyntax(r.command))) return; // (a rewrite bash doesn't read: the command as written)
+      output.args.command = r.command;
+      if (fixed.size > 200) fixed.clear(); // (calls whose result never came: denied, aborted)
+      fixed.set(input.callID, r.notes);
+    } catch {} // (a fix that fails leaves the command as the agent wrote it)
+  },
+  "tool.execute.after": async (input: { tool?: unknown; callID?: string } | undefined, output: { output?: unknown; metadata?: any }) => {
+    const notes = input?.callID ? fixed.get(input.callID) : undefined;
+    if (input?.callID) fixed.delete(input.callID);
     // Messages are taken (and marked delivered) only when this result can carry them;
     // otherwise they wait for the next step, or the next turn.
     if (!output || typeof output.output !== "string") return;
+    if (notes) output.output += "\n\n" + notes.join("\n");
     // A failed shell command says so: the model reads only its output, not its exit code.
     output.output += exitLine(input?.tool, output.metadata);
     const { text, files, workspace } = await interject();
