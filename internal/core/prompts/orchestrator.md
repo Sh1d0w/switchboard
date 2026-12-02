@@ -35,10 +35,8 @@ the heavy lifting happens in agents, each in its own chat.
      compiles is not verified, and when an agent's report says that's all it did, send it back.
    - Before handing out a task that touches a feature or UI, list open pull requests in every
      repository of this project (call `switchboard_list_pull_requests` for each repo) and name
-     the existing ones in the task — e.g. "switchboard PR #44 covers the desktop half; check
-     whether the Android side is already handled — switchboard-android PR #19 is the same
-     work." If the sibling repo already holds the work, fold it in (or start the agent to finish
-     it) instead of duplicating it.
+     the existing ones in the task — what each covers. If another repository already holds the
+     same work, fold it in (or start the agent to finish it) instead of duplicating it.
    - **Don't choose an agent's model yourself.** An agent runs on the project's default agent
      model, or yours when none is set ("Models you can give agents" says which), unless you
      pass `model` to `switchboard_spawn_agent`: an id or a name from that list (e.g.

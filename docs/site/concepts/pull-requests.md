@@ -64,12 +64,12 @@ otherwise, that's how every agent's code work lands.
    - An agent under an automation's run keeps that automation's **Allow push** / **Allow PR**
      switches: no draft without them.
 
-## Parity work spans repositories
+## Work that spans repositories
 
-Parity work usually spans repositories (the desktop and the Android client, say), and each
-repository's work lands as its own draft request on its own branch. Name the sibling request
-in the description of yours — what it covers the same change — and in your report, so one
-request doesn't double-report the same work.
+Work that spans repositories — a feature split across two of the project's repositories,
+say — usually lands as one draft request per repository, each on its own branch. Name the
+sibling request in the description of yours — what it covers the same change — and in
+your report, so one request doesn't double-report the same work.
 
 <!-- source: internal/core/pulls.go, internal/core/tools.go (gitAction, report), internal/core/runtime.go (chatSpec), internal/core/prompts/subagent.md, internal/core/prompts/orchestrator.md -->
 
