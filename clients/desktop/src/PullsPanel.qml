@@ -201,6 +201,20 @@ Item {
                         }
                     }
                 }
+                Text { // (the server lists the open ones and the latest others, not the whole history)
+                    objectName: "pullsWindow"
+                    visible: pp.openCount < pp.shown.length
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    Layout.bottomMargin: 14
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                    horizontalAlignment: Text.AlignHCenter
+                    text: qsTr("Merged and closed requests stay here for a week (the latest 20).")
+                    color: Ui.muted
+                    font.pixelSize: Ui.fontSmall
+                }
             }
         }
 

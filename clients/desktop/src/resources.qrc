@@ -92,6 +92,8 @@
         <file>RepoPicker.qml</file>
         <file>StatusPill.qml</file>
         <file>WorkingIndicator.qml</file>
+        <file>PulseDots.qml</file>
+        <file>TranscriptSkeleton.qml</file>
         <file>SendButton.qml</file>
         <file>ProjectDialog.qml</file>
         <file>InboxPopup.qml</file>

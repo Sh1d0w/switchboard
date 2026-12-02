@@ -108,12 +108,14 @@ void Backend::setShowDetails(bool on) {
     QSettings().setValue("chat/showDetails", on);
     m_chat.setTidy(!on);
     emit showDetailsChanged();
-    m_history.clear(); // (lean copies: the details view needs everything)
+    m_history.clear(); // (copies are as the view sees them: the tidy view's are lean)
     m_historyOrder.clear();
+    m_olderLoading = false;
+    emit historyPageChanged();
     if (!m_threadId.isEmpty()) { // replay the open chat in the other view
         setHistoryLoading(true);
         m_historyBuffer.clear();
-        loadThreadHistory(m_threadId, 0, {}, ++m_historyGeneration);
+        loadThreadHistory(m_threadId, ++m_historyGeneration);
     }
 }
 
@@ -1470,6 +1472,11 @@ void Backend::selectProject(const QString &id) {
     if (id == m_projectId)
         return;
     switchProject(id);
+    if (const QString main = mainOf(id); !main.isEmpty()) { // known: it opens at once (main warms it up)
+        selectThread(main);
+        findMain(false);
+        return;
+    }
     m_threadId.clear();
     setHistoryLoading(false); // (a load under way for the chat that was open is dropped)
     m_todos.clear();
@@ -1528,25 +1535,31 @@ void Backend::selectThread(const QString &id) {
         }
     });
     m_historyBuffer.clear();
+    m_olderLoading = false; // (a page on its way for the chat that was open is dropped)
     if (cached != m_history.constEnd()) {
         setHistoryLoading(false); // live events go straight to the chat (and the copy)
         catchUp(id, cached->last, {}, ++m_historyGeneration);
     } else {
         setHistoryLoading(true);
-        loadThreadHistory(id, 0, {}, ++m_historyGeneration);
+        loadThreadHistory(id, ++m_historyGeneration);
     }
+    emit historyPageChanged();
     loadHelperTodos(id);
 }
 
-// History is paged (the server returns up to 5000 events per call). Live events for
-// the chat are buffered meanwhile and applied after the load; ids de-duplicate.
-void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen) {
-    const QString lean = m_showDetails ? QString() : QStringLiteral("&lean=1");
-    call("GET", "/threads/" + id + "/events?since=" + QString::number(since) + lean, {},
-         [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
+QString Backend::historyPath(const QString &id) const {
+    return "/threads/" + id + "/events?" + (m_showDetails ? QString() : QStringLiteral("lean=1&"));
+}
+
+// A chat opens at its end: its newest events, a page of them; older pages come as it's
+// scrolled up (loadOlderHistory). Live events for the chat are buffered meanwhile and applied
+// after the load; ids de-duplicate.
+void Backend::loadThreadHistory(const QString &id, int gen) {
+    call("GET", historyPath(id) + "last=" + QString::number(kHistoryPage), {},
+         [this, id, gen](const QString &err, const QVariant &data) {
              if (id != m_threadId || gen != m_historyGeneration)
                  return;
-             if (!err.isEmpty() && acc.isEmpty() && m_chat.rowCount() > 0) { // keep what's shown
+             if (!err.isEmpty() && m_chat.rowCount() > 0) { // keep what's shown
                  setHistoryLoading(false);
                  for (const auto &ev : std::as_const(m_historyBuffer))
                      m_chat.apply(ev.toMap());
@@ -1554,22 +1567,84 @@ void Backend::loadThreadHistory(const QString &id, qint64 since, QVariantList ac
                  return;
              }
              const QVariantList page = err.isEmpty() ? data.toList() : QVariantList{};
+             if (page.size() > kHistoryPage) // a server without ?last= answered with the chat's start
+                 return page.size() >= 5000 ? loadWholeHistory(id, page, gen) : showHistory(id, page, false, true);
+             showHistory(id, page, page.size() == kHistoryPage, err.isEmpty());
+         });
+}
+
+// The rest of the history, 5000 events a call, from a server that can't give the newest first
+// (acc: what it gave so far, its last page full).
+void Backend::loadWholeHistory(const QString &id, QVariantList acc, int gen) {
+    call("GET", historyPath(id) + "since=" + QString::number(acc.last().toMap().value("id").toLongLong()), {},
+         [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
+             if (id != m_threadId || gen != m_historyGeneration)
+                 return;
+             const QVariantList page = err.isEmpty() ? data.toList() : QVariantList{};
              acc += page;
-             if (page.size() >= 5000) {
-                 loadThreadHistory(id, page.last().toMap().value("id").toLongLong(), acc, gen);
+             if (page.size() >= 5000)
+                 return loadWholeHistory(id, acc, gen);
+             showHistory(id, acc, false, err.isEmpty());
+         });
+}
+
+void Backend::showHistory(const QString &id, const QVariantList &events, bool older, bool remember) {
+    m_chat.load(events);
+    if (remember)
+        rememberHistory(id, events, older);
+    setHistoryLoading(false);
+    for (const auto &ev : std::as_const(m_historyBuffer)) {
+        cacheLive(id, ev.toMap());
+        m_chat.apply(ev.toMap());
+    }
+    m_historyBuffer.clear();
+    if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+        m_chat.endStreaming();
+    emit historyPageChanged();
+}
+
+bool Backend::historyOlder() const {
+    const auto it = m_history.constFind(m_threadId);
+    return it != m_history.constEnd() && it->older;
+}
+
+// The page before the oldest event shown. The transcript is built again with it (rows join
+// across the pages: a run of steps, a card and its later status); the view keeps its place.
+void Backend::loadOlderHistory() {
+    const auto it = m_history.constFind(m_threadId);
+    if (m_olderLoading || m_historyLoading || it == m_history.constEnd() || !it->older || it->events.isEmpty())
+        return;
+    const QString id = m_threadId;
+    const int gen = m_historyGeneration;
+    const qint64 first = it->events.first().toMap().value("id").toLongLong();
+    m_olderLoading = true;
+    emit historyPageChanged();
+    call("GET", historyPath(id) + "last=" + QString::number(kHistoryPage) + "&before=" + QString::number(first), {},
+         [this, id, gen, first](const QString &err, const QVariant &data) {
+             if (id != m_threadId || gen != m_historyGeneration)
+                 return; // (another chat is open: its own state was set when it opened)
+             m_olderLoading = false;
+             auto it = m_history.find(id);
+             if (!err.isEmpty() || it == m_history.end()) {
+                 emit historyPageChanged(); // (scrolling up again asks again)
                  return;
              }
-             m_chat.load(acc);
-             if (err.isEmpty())
-                 rememberHistory(id, acc);
-             setHistoryLoading(false);
-             for (const auto &ev : std::as_const(m_historyBuffer)) {
-                 cacheLive(id, ev.toMap());
-                 m_chat.apply(ev.toMap());
+             QVariantList older;
+             for (const auto &v : data.toList()) {
+                 const QVariantMap ev = v.toMap();
+                 const qint64 eid = ev.value("id").toLongLong();
+                 if (eid > 0 && eid < first && (older.isEmpty() || eid > older.last().toMap().value("id").toLongLong()))
+                     older << historyEvent(ev);
              }
-             m_historyBuffer.clear();
-             if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
-                 m_chat.endStreaming();
+             it->older = older.size() >= kHistoryPage;
+             if (!older.isEmpty()) {
+                 it->events = older + it->events;
+                 emit historyExtending();
+                 m_chat.load(it->events); // (what the stream brought meanwhile is in the copy too)
+                 if (!QStringList{"running", "starting"}.contains(thread().value("status").toString()))
+                     m_chat.endStreaming();
+             }
+             emit historyPageChanged();
          });
 }
 
@@ -1596,16 +1671,17 @@ QVariantMap Backend::leanEvent(const QVariantMap &ev) {
     return out;
 }
 
-void Backend::rememberHistory(const QString &id, const QVariantList &events) {
-    if (m_showDetails || id.isEmpty())
+void Backend::rememberHistory(const QString &id, const QVariantList &events, bool older) {
+    if (id.isEmpty())
         return;
     CachedHistory h;
+    h.older = older;
     h.events.reserve(events.size());
     for (const auto &v : events) {
         const QVariantMap ev = v.toMap();
         const qint64 eid = ev.value("id").toLongLong();
         if (eid > h.last) { // (stored events only, in order)
-            h.events.append(leanEvent(ev));
+            h.events.append(historyEvent(ev));
             h.last = eid;
         }
     }
@@ -1625,7 +1701,7 @@ void Backend::cacheLive(const QString &tid, const QVariantMap &ev) {
     const qint64 id = ev.value("id").toLongLong();
     if (id <= it->last)
         return; // ephemeral (progress, deltas), or already in it
-    it->events.append(leanEvent(ev));
+    it->events.append(historyEvent(ev));
     it->last = id;
 }
 
@@ -1633,7 +1709,7 @@ void Backend::cacheLive(const QString &tid, const QVariantMap &ev) {
 // the stream kept the copy current). Those join the copy and the chat as if the stream had
 // brought them, without reloading what's shown.
 void Backend::catchUp(const QString &id, qint64 since, QVariantList acc, int gen) {
-    call("GET", "/threads/" + id + "/events?lean=1&since=" + QString::number(since), {},
+    call("GET", historyPath(id) + "since=" + QString::number(since), {},
          [this, id, acc, gen](const QString &err, const QVariant &data) mutable {
              if (!err.isEmpty())
                  return; // the copy stays as shown; the stream goes on adding to it
@@ -1788,7 +1864,14 @@ QVariantList Backend::pasteFiles() {
     return {f};
 }
 
-void Backend::openMain() { findMain(true); }
+void Backend::openMain() {
+    if (const QString main = mainOf(m_projectId); !main.isEmpty()) {
+        selectThread(main);
+        findMain(false);
+    } else {
+        findMain(true);
+    }
+}
 
 // Finds (or creates) the open project's chat. Unless asked to, it doesn't take over from a
 // chat the user opened while the request was out.
@@ -2519,13 +2602,14 @@ void Backend::handleEvent(const QVariantMap &ev) {
     }
     if (type == "project_deleted") {
         const QString id = p.value("id").toString();
-        m_history.clear(); // (its chats' copies among them)
-        m_historyOrder.clear();
         for (auto it = m_threads.begin(); it != m_threads.end();) {
-            if (it.value().toMap().value("project_id").toString() == id)
+            if (it.value().toMap().value("project_id").toString() == id) {
+                m_history.remove(it.key()); // (and its copy)
+                m_historyOrder.removeOne(it.key());
                 it = m_threads.erase(it);
-            else
+            } else {
                 ++it;
+            }
         }
         if (!m_threads.contains(m_threadId)) {
             m_threadId.clear();

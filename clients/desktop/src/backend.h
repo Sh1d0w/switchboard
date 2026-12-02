@@ -67,6 +67,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool showDetails READ showDetails WRITE setShowDetails NOTIFY showDetailsChanged)
     // the open chat's history is on its way and nothing of it is shown yet
     Q_PROPERTY(bool historyLoading READ historyLoading NOTIFY historyLoadingChanged)
+    // A chat opens at its end; the server has more of it before what's shown (historyOlder), and
+    // that's being read (historyOlderLoading). loadOlderHistory() reads the next page back.
+    Q_PROPERTY(bool historyOlder READ historyOlder NOTIFY historyPageChanged)
+    Q_PROPERTY(bool historyOlderLoading READ historyOlderLoading NOTIFY historyPageChanged)
     // Bumped when any helper's progress changes; bind as (backend.helperRev, backend.helper(id)).
     Q_PROPERTY(int helperRev READ helperRev NOTIFY helpersChanged)
     // Why the project's main chat can't open (e.g. no default model), or empty.
@@ -109,6 +113,9 @@ public:
     QString activity() const { return m_activity; }
     bool showDetails() const { return m_showDetails; }
     bool historyLoading() const { return m_historyLoading; }
+    bool historyOlder() const;
+    bool historyOlderLoading() const { return m_olderLoading; }
+    Q_INVOKABLE void loadOlderHistory();
     void setShowDetails(bool on);
     int helperRev() const { return m_helperRev; }
     QString mainError() const { return m_mainError; }
@@ -383,6 +390,10 @@ signals:
     void activityChanged();
     void showDetailsChanged();
     void historyLoadingChanged();
+    void historyPageChanged();
+    // the open chat's transcript is about to be rebuilt with older history above what's shown
+    // (the view notes what it shows, to stay on it)
+    void historyExtending();
     void advisorChanged(const QString &model); // the server's default advisor (Settings → Models)
     void helpersChanged();
     void mainErrorChanged();
@@ -415,22 +426,31 @@ private:
     QString stateOf(const QVariantMap &thread, int attention) const;
     void scheduleTree();
     void rebuildTree();
-    void loadThreadHistory(const QString &id, qint64 since, QVariantList acc, int gen);
+    void loadThreadHistory(const QString &id, int gen);
+    void loadWholeHistory(const QString &id, QVariantList acc, int gen);
+    void showHistory(const QString &id, const QVariantList &events, bool older, bool remember);
     void setHistoryLoading(bool on);
-    // Chats opened before, as the tidy view sees them (lean: no tool output or reasoning
-    // text), kept current by the live stream: opening one again shows it at once, and only
-    // what's newer than the copy is asked for. The details view isn't cached.
+    QString historyPath(const QString &id) const; // the open view's GET /threads/{id}/events?…&
+    // Chats opened before, as the open view sees them (the tidy view's lean: no tool output or
+    // reasoning text), kept current by the live stream: opening one again shows it at once,
+    // and only what's newer than the copy is asked for. A copy holds the newest part of its
+    // chat: the pages read so far.
     struct CachedHistory {
         QVariantList events; // by id, ascending
         qint64 last = 0;
+        bool older = false; // the server has events before the first one here
     };
     QHash<QString, CachedHistory> m_history;
     QStringList m_historyOrder; // least recently opened first
     static constexpr int kHistoryChats = 16;
-    void rememberHistory(const QString &id, const QVariantList &events);
+    // events a page: a chat opens with its newest ones (for a long coordinator chat, about 200
+    // rows of the tidy view and 65 KB compressed, where all of its 7,154 were 950 KB)
+    static constexpr int kHistoryPage = 500;
+    void rememberHistory(const QString &id, const QVariantList &events, bool older);
     void cacheLive(const QString &tid, const QVariantMap &ev);
     void catchUp(const QString &id, qint64 since, QVariantList acc, int gen);
     static QVariantMap leanEvent(const QVariantMap &ev);
+    QVariantMap historyEvent(const QVariantMap &ev) const { return m_showDetails ? ev : leanEvent(ev); }
     void loadModels();
     void waitForLocal(int tries, std::function<void(const QString &)> done);
     void pruneCache();
@@ -504,6 +524,7 @@ private:
     QTimer m_buildLogTimer;
     ChatModel m_chat;
     bool m_historyLoading = false;
+    bool m_olderLoading = false; // loadOlderHistory's page is on its way
     QVariantList m_historyBuffer; // live events for the open chat while its history loads
 
     QPointer<QNetworkReply> m_stream;

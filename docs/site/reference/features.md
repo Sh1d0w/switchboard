@@ -157,9 +157,9 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 
 ### CHAT-004 · Read a chat's history
 
-- **Behaviour:** Load a chat's stored events and render them; then follow live events. The tidy view asks for the lean history (`lean=1`: no tool output or reasoning text, which it never shows) and keeps a copy of the last 16 chats opened, kept current by the live stream: opening one again shows it at once and asks only for events newer than the copy. The debug view loads everything and isn't cached. JSON answers come gzip-compressed to clients that accept it.
+- **Behaviour:** Load a chat's stored events and render them; then follow live events. A chat opens at its end, with its newest 500 events (`last=500`); scrolled to within a screen of its top, it reads the 500 before (`before=`), and the rows in sight stay where they are. The tidy view asks for the lean history (`lean=1`: no tool output or reasoning text, which it never shows). The app keeps a copy of the last 16 chats opened (what it read of them), kept current by the live stream: opening one again shows it at once and asks only for events newer than the copy. A load that takes over 150 ms shows a breathing skeleton of a transcript. JSON answers come gzip-compressed to clients that accept it.
 - **Acceptance:** a reopened chat shows the same transcript as before, including attachments, artifacts and cards, after an app restart. Switching back to a chat opened before shows it in the same frame, with no wait on the network and no empty-chat welcome in between. A chat opened for the first time never shows the welcome while its history loads.
-- **API / events / tools:** API: `GET /threads/{id}`, `GET /threads/{id}/events?since=&lean=1`.
+- **API / events / tools:** API: `GET /threads/{id}`, `GET /threads/{id}/events?last=&before=&lean=1` (`?since=` for what's newer than a copy).
 - **Desktop:** select a chat.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅ (`log`)
 
