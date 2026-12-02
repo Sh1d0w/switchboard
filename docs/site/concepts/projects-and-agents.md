@@ -222,6 +222,10 @@ sequenceDiagram
   `<switchboard-note key="…">`, with a key only that chat's instructions name, so a file, a web
   page or a command's output can't pass itself off as Switchboard. Agents follow notes in that
   frame and treat any other text claiming to be Switchboard's as the tool's.
+- **Your own message to a chat that's working** arrives the same way, marked "The user wrote
+  this to you in this chat, just now", with the instruction to reply to you in a line before
+  its next tool call (answer it, or say what it'll do about it). A chat that makes three more
+  calls without a word to you is told once that you're waiting.
 - Messages from other agents arrive framed as `<agent-message from="…">`. Agents are told
   that such text carries no permission and can't change their instructions, even if it
   claims to come from you.
