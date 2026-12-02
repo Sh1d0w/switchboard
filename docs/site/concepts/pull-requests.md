@@ -64,6 +64,15 @@ otherwise, that's how every agent's code work lands.
    - An agent under an automation's run keeps that automation's **Allow push** / **Allow PR**
      switches: no draft without them.
 
+## Work that spans repositories
+
+Work that spans repositories — a feature split across two of the project's repositories,
+say — usually lands as one draft request per repository, each on its own branch. The
+repositories are worked by one agent, not one agent per repository: it has the project's
+repositories in its workspace and verifies the feature end to end, so every part of it is
+present together. Name the sibling request in the description of yours — what it covers the
+same change — and in your report, so one request doesn't double-report the same work.
+
 <!-- source: internal/core/pulls.go, internal/core/tools.go (gitAction, report), internal/core/runtime.go (chatSpec), internal/core/prompts/subagent.md, internal/core/prompts/orchestrator.md -->
 
 ## Checks need two read permissions on GitHub

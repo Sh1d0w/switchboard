@@ -44,7 +44,14 @@ The coordinator follows a strict role:
 1. **Answer directly only what it already knows** (from the conversation, memory or agents'
    reports). If a running agent knows the area, it asks that agent.
 2. **Delegate everything else**: research, planning, exploring code, implementing, testing,
-   reviewing, docs. It never reads code or runs commands itself. More work on what one of its
+   reviewing, docs. It never reads code or runs commands itself. Related work on one feature
+   goes to a **single agent**, never to one agent per repository: every agent already has the
+   project's repositories in its workspace (`/work/<repo>` and `/sb/repos/<repo>.git`), and
+   verifying a feature end to end — building it, running it, testing it — needs every part of
+   it present together. The agent opens one draft request per repository it changed. Split
+   into separate agents only what is genuinely unrelated (different features, different
+   tasks); anything that must be read, built and verified as one feature stays with a single
+   agent. More work on what one of its
    agents did (a fix, a screenshot or video of it, more tests) goes back to that agent by
    message when the state note's line for it ends "more work on its task goes to it by
    message": it picks up in its own workspace and branch with what it learned, where a new
@@ -54,7 +61,10 @@ The coordinator follows a strict role:
    would come back with a fresh session that doesn't know its task), or it already has a
    message waiting. The coordinator starts a new agent for new work, for a review (a
    reviewer needs fresh eyes), or when the agent has no such line, and then names that
-   agent's branch in the task.
+   agent's branch in the task. Before handing out a task that touches a feature or UI, the
+   coordinator lists the open pull requests in every repository of the project and names
+   the sibling requests in the task text — what the user wants — so an agent doesn't
+   duplicate work already in flight. The note itself shows the same at a glance: the project's other open requests, those not on an agent's line, one line per repository (sibling work the coordinator shouldn't have to go looking for).
 3. **Delegate planning too.** For non-obvious work the first agent is a *planner* that
    writes a plan artifact (kind `plan`) with parallel parts. If you asked to review the
    plan, the coordinator waits for your go.
@@ -113,7 +123,7 @@ same work again. `sbctl chats` lists them too.
 The coordinator lives as long as the project, and its agents' reports and status checks
 would pile up in its context long after the work is done. When its context has grown past
 150k tokens (or 60% of a smaller window), its next turn starts a fresh session with a brief
-made right then: the state note above (its agents, pull requests, questions waiting for
+made right then: the state note above (its agents, pull requests, the project's other open requests, questions waiting for
 you, pending spawns), its open todos, and your recent conversation with it, word for word, so it still knows what
 you just talked about. Finished work drops out on its own. The chat shows a line, "Context
 refreshed at 290k tokens…", where it happened. It never happens in the middle of a turn.
@@ -180,18 +190,18 @@ sequenceDiagram
   participant H1 as Agent A
   participant H2 as Agent B
   participant I as Integrator agent
-  You->>C: "Add rate limiting, with tests"
+  You->>C: "Add rate limiting, and rewrite the export docs"
   C->>P: spawn_agent(planner, task)
   P-->>C: report (plan artifact)
   C->>You: the plan in two lines
   par in parallel
-    C->>H1: spawn_agent(backend, part 1)
-    C->>H2: spawn_agent(tests, part 2)
+    C->>H1: spawn_agent(feature, rate limiting)
+    C->>H2: spawn_agent(docs, export docs)
   end
   You->>C: "how's it going?"
   C->>C: team_status
   C-->>You: who is on what, what's done
-  H1-->>C: report (branch sb/H1)
+  H1-->>C: report (branches sb/H1, per repository)
   H2-->>C: report (branch sb/H2)
   C->>I: merge sb/H1 and sb/H2, run the tests
   I-->>C: report (verified, branch sb/I)

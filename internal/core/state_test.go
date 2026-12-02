@@ -155,6 +155,105 @@ func TestStateBlockCaps(t *testing.T) {
 	}
 }
 
+// sibling PRs: the project's open requests that no agent listed in the note owns (the work
+// in flight in a sibling repository), grouped by repository, one line per repo, capped.
+func otherPR(t *testing.T, e *Engine, other *store.Thread, repo string, n int, title string, created int64) {
+	t.Helper()
+	pr := &store.PullRequest{ThreadID: other.ID, Repo: repo, ProjectID: other.ProjectID, Kind: "pull_request", Number: n,
+		URL: fmt.Sprintf("https://example.test/%s/pr/%d", repo, n), Title: title, Branch: "sb/" + other.ID, Base: "main",
+		State: "open", Draft: true, Checks: "pending", Created: created}
+	if err := e.st.PutPullRequest(pr); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStateBlockSiblingPRs(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	mine := stateAgentFor(t, e, lead, "backend", "running", "Fix the login redirect loop")
+	statePR(t, e, mine, 41, "open", true, "pending")
+	sibling := contextChat(t, e, "chat", "")
+	otherPR(t, e, sibling, "app-server", 22, "Fix the sidebar ordering", 2000)
+	otherPR(t, e, sibling, "app-client", 19, "Add account icons to the sidebar", 4000)
+	for i, created := range []int64{3010, 3020, 3030, 3040, 3050, 3060} {
+		many := contextChat(t, e, "chat", "")
+		otherPR(t, e, many, "app-client", 30+i, fmt.Sprintf("PR %d", i), created)
+	}
+	out := e.stateBlock(lead)
+	t.Logf("state note (%d bytes):\n%s", len(out), out)
+	for _, want := range []string{
+		"Other open requests in this project (not on an agent's line above), by repo:",
+		"- app-server: #22 Fix the sidebar ordering",
+		"- app-client: #19 Add account icons to the sidebar",
+		"(+2 more)", // 7 open requests, 5 shown
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	// the listed agent's own request is listed once, in its own row
+	if strings.Count(out, "#41") != 1 {
+		t.Errorf("the listed agent's own request leaked into the sibling section:\n%s", out)
+	}
+	// a sibling request appears exactly once, in the sibling section
+	if strings.Count(out, "#19") != 1 {
+		t.Errorf("a sibling request listed twice:\n%s", out)
+	}
+}
+
+// One agent's request per repository (one agent for a feature across repositories): its line
+// shows its newest; the other is in the section, not lost. An agent past the note's cap of
+// agents has its request there too.
+func TestStateBlockSiblingAgentsSecondRequest(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	k := stateAgentFor(t, e, lead, "feature", "running", "Rate limiting, server and client")
+	otherPR(t, e, k, "app-server", 51, "Rate limiting: server", 1000)
+	otherPR(t, e, k, "app-client", 52, "Rate limiting: client", 2000)
+	for i := 0; i < stateAgents; i++ {
+		stateAgentFor(t, e, lead, fmt.Sprintf("w%d", i), "running", "Other work")
+	}
+	late := stateAgentFor(t, e, lead, "late", "idle", "Late work")
+	otherPR(t, e, late, "app-server", 60, "Late work", 500)
+	out := e.stateBlock(lead)
+	if !strings.Contains(out, "more not listed") {
+		t.Fatalf("expected agents past the cap:\n%s", out)
+	}
+	for _, n := range []string{"#51", "#52"} {
+		if strings.Count(out, n) != 1 {
+			t.Errorf("%s should show once (its agent's line or the section):\n%s", n, out)
+		}
+	}
+	if strings.Contains(out, "- "+late.ID) || !strings.Contains(out, "#60 Late work") {
+		t.Errorf("an agent past the cap: its request should be in the section:\n%s", out)
+	}
+}
+
+// The sibling section caps its repositories too: at most stateSiblingRepos groups are
+// listed, the rest are counted and said.
+func TestStateBlockSiblingRepoCap(t *testing.T) {
+	e := newTestEngine(t)
+	lead := contextChat(t, e, "orchestrator", "")
+	for i := 1; i <= 5; i++ {
+		th := contextChat(t, e, "chat", "")
+		otherPR(t, e, th, fmt.Sprintf("app-repo-%d", i), 100+i, fmt.Sprintf("Request %d", i), int64(1000+i))
+	}
+	out := e.stateBlock(lead)
+	t.Logf("state note (%d bytes):\n%s", len(out), out)
+	for i := 2; i <= 5; i++ {
+		want := fmt.Sprintf("- app-repo-%d: #%d Request %d", i, 100+i, i)
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "- app-repo-1:") {
+		t.Errorf("the oldest repo group is listed (groups are newest first):\n%s", out)
+	}
+	if !strings.Contains(out, "(+1 more repos not listed)") {
+		t.Errorf("lacks the repo-count line:\n%s", out)
+	}
+}
+
 // A realistic project: 6 agents (3 with pull requests), a question, a pending spawn. The note
 // stays at a few hundred tokens.
 func TestStateBlockSize(t *testing.T) {
