@@ -37,6 +37,10 @@ func TestClassifyShell(t *testing.T) {
 		{"git merge --ff-only origin/sb/t1", "", want{writes: true}}, // (a fast-forward changes the files too)
 		{"git -C /work/app merge origin/sb/t1", "", want{writes: true}},
 		{"git -C /work/.scratch/pr merge x", "", want{}},
+		{"set -o pipefail; go test ./... 2>&1 | tail -40", "", want{runs: true, after: true, own: true}},
+		{"set -euo pipefail; cd /work/app && go test ./... 2>&1 | tee /tmp/t.log | tail -20", "", want{runs: true, after: true, own: true}},
+		{"set -o pipefail; go test ./... 2>&1 | grep FAIL", "", want{runs: true, after: true}},
+		{"go test ./... 2>&1 | tail -40", "", want{runs: true, after: true}},
 		{"git checkout -b fix", "", want{}},
 		{"git checkout sb/t1", "", want{}},
 		{"git -C /work/app switch main", "", want{}},
