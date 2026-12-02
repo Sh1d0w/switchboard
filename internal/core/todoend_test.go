@@ -21,28 +21,60 @@ func TestTodosLeftOpenAtTurnEnd(t *testing.T) {
 	say := func(th *store.Thread, text string) {
 		e.Emit(th.ProjectID, th.ID, "assistant_text", map[string]string{"text": text}, false)
 	}
+	c.Status = "idle"
+	turn := func(th *store.Thread) { e.Emit(th.ProjectID, th.ID, "run_started", map[string]any{}, false) }
 	_ = e.st.SetTodos(c.ID, []byte(`[{"content":"Read the files","status":"completed"},{"content":"Write and run test scripts","status":"in_progress"},{"content":"Write risk summary","status":"pending"}]`))
 	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "review json"}, false)
+	turn(c)
 	say(c, "Done. Summary written.")
 
 	e.todosLeftOpen(c, "end_turn")
 	ms := mails(c)
-	if len(ms) != 1 || ms[0].Kind != "system" || !strings.Contains(ms[0].Body, `"Write and run test scripts" (in progress); "Write risk summary"`) ||
+	if len(ms) != 1 || ms[0].Kind != "system" || ms[0].FromThread != "system" || !strings.Contains(ms[0].Body, `"Write and run test scripts" (in progress); "Write risk summary"`) ||
 		!strings.Contains(ms[0].Body, "Don't redo any work") {
 		t.Fatalf("mail: %+v", ms)
 	}
+	turn(c)
 	e.todosLeftOpen(c, "end_turn") // (its short turn ended and left it open: not again)
 	if ms := mails(c); len(ms) != 0 {
 		t.Fatalf("asked twice: %+v", ms)
 	}
 	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "and the encoder?"}, false)
+	e.todosLeftOpen(c, "end_turn") // (the user wrote as the turn ended: their message's turn comes first)
+	if ms := mails(c); len(ms) != 0 {
+		t.Fatalf("raced the user's message: %+v", ms)
+	}
+	turn(c)
+	say(c, "Encoder checked.")
 	e.todosLeftOpen(c, "end_turn")
 	if ms := mails(c); len(ms) != 1 {
 		t.Fatalf("after the user wrote again: %+v", ms)
 	}
+	// stopped, archived, an automation's chat: nothing
+	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "more"}, false)
+	turn(c)
+	for _, mod := range []func(x *store.Thread){
+		func(x *store.Thread) { x.Status = "stopped" }, func(x *store.Thread) { x.Archived = true }, func(x *store.Thread) { x.Automation = "au_1" },
+	} {
+		x := *c
+		mod(&x)
+		e.todosLeftOpen(&x, "end_turn")
+	}
+	if ms := mails(c); len(ms) != 0 {
+		t.Fatalf("stopped, archived or automation: %+v", ms)
+	}
+	// a question in an earlier turn doesn't hold a later one back
+	say(c, "Which file next?")
+	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "tool.py"}, false)
+	turn(c)
+	e.todosLeftOpen(c, "end_turn") // (a tool-only turn: no words this turn)
+	if ms := mails(c); len(ms) != 1 {
+		t.Fatalf("an earlier turn's question: %+v", ms)
+	}
 
 	// waiting for the user, a turn that didn't end normally: nothing
 	e.Emit(c.ProjectID, c.ID, "user_message", map[string]string{"text": "go on"}, false)
+	turn(c)
 	say(c, "Should I also check the C accelerator?")
 	e.todosLeftOpen(c, "end_turn")
 	say(c, "Stopped.")
@@ -63,6 +95,8 @@ func TestTodosLeftOpenAtTurnEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = e.st.SetTodos(th.ID, []byte(`[{"content":"Fix it","status":"in_progress"}]`))
+		th.Status = "idle"
+		turn(th)
 		say(th, "Done.")
 		e.todosLeftOpen(th, "end_turn")
 		if ms := mails(th); len(ms) != 0 {
