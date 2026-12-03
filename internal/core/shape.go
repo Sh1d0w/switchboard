@@ -72,8 +72,13 @@ func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string)
 	if !s.changed {
 		return body, nil
 	}
+	return s.body(len(body)), nil
+}
+
+// body writes the fields back as a JSON object (size: the original's, to size the buffer).
+func (s *shaper) body(size int) []byte {
 	var b bytes.Buffer
-	b.Grow(len(body) + 64)
+	b.Grow(size + 64)
 	b.WriteByte('{')
 	for i, f := range s.fields {
 		if i > 0 {
@@ -85,7 +90,7 @@ func shapeBody(kind, suffix string, body []byte, step bool, effort, tier string)
 		b.Write(f.raw)
 	}
 	b.WriteByte('}')
-	return b.Bytes(), nil
+	return b.Bytes()
 }
 
 type bodyField struct {
