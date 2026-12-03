@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,6 +49,46 @@ type routeSpec struct {
 // principal is who a request acts for. There are no accounts yet: every caller is the
 // legacy admin, as before.
 func (a *API) principal(r *http.Request) *auth.Principal { return auth.LegacyAdmin }
+
+// audit records a served call in the audit log: the route and its ids, never what was sent.
+func (a *API) audit(r *http.Request, pattern string, perm auth.Perm, p *auth.Principal, sw *statusWriter) {
+	e := store.AuditEntry{ActorID: p.UserID, ActorName: p.Name, Action: pattern, Target: r.URL.Path, Status: sw.status()}
+	if perm.On == auth.Project {
+		e.ProjectID = r.PathValue("id")
+	}
+	if err := a.st.AddAudit(e); err != nil {
+		log.Printf("audit log: %v", err)
+	}
+}
+
+// statusWriter remembers the status a handler answered with.
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.code == 0 {
+		s.code = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.code == 0 {
+		s.code = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+func (s *statusWriter) status() int {
+	if s.code == 0 {
+		return http.StatusOK
+	}
+	return s.code
+}
 
 // roleIn is the caller's role in the project a route's resource belongs to. Only admins
 // exist until project membership does, and they don't need it.
@@ -86,6 +127,11 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 				return
 			}
 			r = r.WithContext(auth.With(r.Context(), p))
+			if perm.Audited(r.Method) {
+				sw := &statusWriter{ResponseWriter: w}
+				defer a.audit(r, pattern, perm, p, sw)
+				w = sw
+			}
 			if err := fn(w, r); err != nil {
 				code := http.StatusBadRequest
 				switch {
@@ -108,6 +154,17 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
 	a.backupRoutes(h)
+	h("GET /api/v1/audit", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
+		q := r.URL.Query()
+		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		l, err := a.st.Audit(store.AuditFilter{ProjectID: q.Get("project"), ActorID: q.Get("actor"), Before: before, Limit: limit})
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, l)
+		return nil
+	})
 	h("GET /api/v1/health", auth.Public, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "api": core.APIVersion, "time": time.Now().UTC()})
 		return nil

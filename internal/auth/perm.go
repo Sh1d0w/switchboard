@@ -89,6 +89,16 @@ func (p Perm) String() string {
 	return s
 }
 
+// Audited says whether calls to a route are written to the audit log: every change that
+// needs a maintainer or an admin, every answer to an inbox item (approvals), and everything
+// that needs re-authentication.
+func (p Perm) Audited(method string) bool {
+	if p.Fresh {
+		return true
+	}
+	return method != "GET" && method != "HEAD" && (p.Level >= Maintainer || p.On == Inbox)
+}
+
 // ReauthWindow is how long a re-authentication counts.
 const ReauthWindow = 5 * time.Minute
 

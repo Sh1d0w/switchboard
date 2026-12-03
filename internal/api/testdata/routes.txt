@@ -1,128 +1,129 @@
 # Every client route and what it needs (internal/auth). Generated: see routes_test.go.
-/api/v1/artifacts/{id}                               DELETE maintainer artifact
+/api/v1/artifacts/{id}                               DELETE maintainer artifact, audited
 /api/v1/artifacts/{id}                               GET    viewer artifact
 /api/v1/artifacts/{id}                               PUT    member artifact
+/api/v1/audit                                        GET    admin server
 /api/v1/automations                                  GET    user server
-/api/v1/automations                                  POST   maintainer body
+/api/v1/automations                                  POST   maintainer body, audited
 /api/v1/automations/preview                          POST   user server
-/api/v1/automations/restore                          POST   maintainer body
-/api/v1/automations/{id}                             DELETE maintainer automation
+/api/v1/automations/restore                          POST   maintainer body, audited
+/api/v1/automations/{id}                             DELETE maintainer automation, audited
 /api/v1/automations/{id}                             GET    viewer automation
-/api/v1/automations/{id}                             PATCH  maintainer automation
-/api/v1/automations/{id}/run                         POST   maintainer automation
+/api/v1/automations/{id}                             PATCH  maintainer automation, audited
+/api/v1/automations/{id}/run                         POST   maintainer automation, audited
 /api/v1/automations/{id}/runs                        GET    viewer automation
 /api/v1/backup                                       GET    admin server
-/api/v1/backup/destination                           PUT    admin server reauth
-/api/v1/backup/enable                                POST   admin server reauth
-/api/v1/backup/forget                                POST   admin server reauth
+/api/v1/backup/destination                           PUT    admin server reauth, audited
+/api/v1/backup/enable                                POST   admin server reauth, audited
+/api/v1/backup/forget                                POST   admin server reauth, audited
 /api/v1/backup/list                                  GET    admin server
-/api/v1/backup/run                                   POST   admin server
-/api/v1/backup/schedule                              PUT    admin server
-/api/v1/backup/test                                  POST   admin server
-/api/v1/backup/verify                                POST   admin server
+/api/v1/backup/run                                   POST   admin server, audited
+/api/v1/backup/schedule                              PUT    admin server, audited
+/api/v1/backup/test                                  POST   admin server, audited
+/api/v1/backup/verify                                POST   admin server, audited
 /api/v1/blobs/{sha}                                  GET    viewer blob
 /api/v1/connections                                  GET    admin server
-/api/v1/connections/github                           POST   admin server
-/api/v1/connections/github/token                     POST   admin server
-/api/v1/connections/gitlab                           POST   admin server
-/api/v1/connections/{id}                             DELETE admin server
-/api/v1/connections/{id}                             PATCH  admin server
+/api/v1/connections/github                           POST   admin server, audited
+/api/v1/connections/github/token                     POST   admin server, audited
+/api/v1/connections/gitlab                           POST   admin server, audited
+/api/v1/connections/{id}                             DELETE admin server, audited
+/api/v1/connections/{id}                             PATCH  admin server, audited
 /api/v1/connections/{id}/repos                       GET    admin server
-/api/v1/export                                       GET    admin server reauth
+/api/v1/export                                       GET    admin server reauth, audited
 /api/v1/export/preview                               GET    admin server
 /api/v1/health                                       GET    open
 /api/v1/inbox                                        GET    user server
-/api/v1/inbox/{id}/answer                            POST   member inbox
+/api/v1/inbox/{id}/answer                            POST   member inbox, audited
 /api/v1/inbox/{id}/diff                              GET    viewer inbox
 /api/v1/last_event                                   GET    user server
 /api/v1/machines                                     GET    admin server
-/api/v1/machines                                     POST   admin server
-/api/v1/machines/{id}                                DELETE admin server
-/api/v1/machines/{id}                                PATCH  admin server
+/api/v1/machines                                     POST   admin server, audited
+/api/v1/machines/{id}                                DELETE admin server, audited
+/api/v1/machines/{id}                                PATCH  admin server, audited
 /api/v1/machines/{id}/usage                          GET    admin server
-/api/v1/mcp/auth/complete                            POST   admin server
-/api/v1/mcp/auth/{state}                             DELETE admin server
+/api/v1/mcp/auth/complete                            POST   admin server, audited
+/api/v1/mcp/auth/{state}                             DELETE admin server, audited
 /api/v1/mcp/catalog                                  GET    user server
 /api/v1/mcp/servers                                  GET    admin server
-/api/v1/mcp/servers                                  POST   admin server
-/api/v1/mcp/servers/{id}                             DELETE admin server
-/api/v1/mcp/servers/{id}                             PATCH  admin server
-/api/v1/mcp/servers/{id}/auth                        POST   admin server
-/api/v1/mcp/servers/{id}/disconnect                  POST   admin server
-/api/v1/mcp/servers/{id}/refresh-tools               POST   admin server
+/api/v1/mcp/servers                                  POST   admin server, audited
+/api/v1/mcp/servers/{id}                             DELETE admin server, audited
+/api/v1/mcp/servers/{id}                             PATCH  admin server, audited
+/api/v1/mcp/servers/{id}/auth                        POST   admin server, audited
+/api/v1/mcp/servers/{id}/disconnect                  POST   admin server, audited
+/api/v1/mcp/servers/{id}/refresh-tools               POST   admin server, audited
 /api/v1/memory-search                                GET    admin server
-/api/v1/memory-search                                PUT    admin server
+/api/v1/memory-search                                PUT    admin server, audited
 /api/v1/models                                       GET    user server
 /api/v1/models/resolve                               GET    user server
-/api/v1/models/test                                  POST   admin server
-/api/v1/models/{id...}                               PATCH  admin server
-/api/v1/openrouter/auth                              POST   admin server
-/api/v1/openrouter/auth/{state}                      DELETE admin server
-/api/v1/openrouter/connect                           POST   admin server
+/api/v1/models/test                                  POST   admin server, audited
+/api/v1/models/{id...}                               PATCH  admin server, audited
+/api/v1/openrouter/auth                              POST   admin server, audited
+/api/v1/openrouter/auth/{state}                      DELETE admin server, audited
+/api/v1/openrouter/connect                           POST   admin server, audited
 /api/v1/pending-spawns                               GET    user server
 /api/v1/pending-spawns/{id}                          DELETE member spawn
 /api/v1/presets                                      GET    user server
 /api/v1/projects                                     GET    user server
-/api/v1/projects                                     POST   admin server
-/api/v1/projects/{id}                                DELETE maintainer project reauth
+/api/v1/projects                                     POST   admin server, audited
+/api/v1/projects/{id}                                DELETE maintainer project reauth, audited
 /api/v1/projects/{id}                                GET    viewer project
-/api/v1/projects/{id}                                PATCH  maintainer project
-/api/v1/projects/{id}/archive/delete                 POST   maintainer project
+/api/v1/projects/{id}                                PATCH  maintainer project, audited
+/api/v1/projects/{id}/archive/delete                 POST   maintainer project, audited
 /api/v1/projects/{id}/artifacts                      GET    viewer project
-/api/v1/projects/{id}/artifacts/delete               POST   maintainer project
-/api/v1/projects/{id}/build                          POST   maintainer project
-/api/v1/projects/{id}/cache                          DELETE maintainer project
+/api/v1/projects/{id}/artifacts/delete               POST   maintainer project, audited
+/api/v1/projects/{id}/build                          POST   maintainer project, audited
+/api/v1/projects/{id}/cache                          DELETE maintainer project, audited
 /api/v1/projects/{id}/events                         GET    viewer project
 /api/v1/projects/{id}/last_event                     GET    viewer project
 /api/v1/projects/{id}/main                           POST   member project
 /api/v1/projects/{id}/mcp                            GET    viewer project
 /api/v1/projects/{id}/mcp/calls                      GET    viewer project
-/api/v1/projects/{id}/mcp/{server}                   DELETE maintainer project
-/api/v1/projects/{id}/mcp/{server}                   PUT    maintainer project
+/api/v1/projects/{id}/mcp/{server}                   DELETE maintainer project, audited
+/api/v1/projects/{id}/mcp/{server}                   PUT    maintainer project, audited
 /api/v1/projects/{id}/memory                         GET    viewer project
 /api/v1/projects/{id}/memory-search                  GET    viewer project
 /api/v1/projects/{id}/memory-tidy                    GET    viewer project
-/api/v1/projects/{id}/memory-tidy                    POST   maintainer project
-/api/v1/projects/{id}/memory-tidy                    PUT    maintainer project
-/api/v1/projects/{id}/memory/revert                  POST   maintainer project
-/api/v1/projects/{id}/memory/{path...}               DELETE maintainer project
+/api/v1/projects/{id}/memory-tidy                    POST   maintainer project, audited
+/api/v1/projects/{id}/memory-tidy                    PUT    maintainer project, audited
+/api/v1/projects/{id}/memory/revert                  POST   maintainer project, audited
+/api/v1/projects/{id}/memory/{path...}               DELETE maintainer project, audited
 /api/v1/projects/{id}/memory/{path...}               GET    viewer project
-/api/v1/projects/{id}/memory/{path...}               PUT    maintainer project
+/api/v1/projects/{id}/memory/{path...}               PUT    maintainer project, audited
 /api/v1/projects/{id}/pending-spawns                 GET    viewer project
 /api/v1/projects/{id}/pulls                          GET    viewer project
 /api/v1/projects/{id}/schedules                      GET    viewer project
-/api/v1/projects/{id}/schedules                      POST   maintainer project
-/api/v1/projects/{id}/secrets/{name}                 DELETE maintainer project
-/api/v1/projects/{id}/secrets/{name}                 PUT    maintainer project
+/api/v1/projects/{id}/schedules                      POST   maintainer project, audited
+/api/v1/projects/{id}/secrets/{name}                 DELETE maintainer project, audited
+/api/v1/projects/{id}/secrets/{name}                 PUT    maintainer project, audited
 /api/v1/projects/{id}/skills                         GET    viewer project
-/api/v1/projects/{id}/skills/{name}                  DELETE maintainer project
+/api/v1/projects/{id}/skills/{name}                  DELETE maintainer project, audited
 /api/v1/projects/{id}/skills/{name}                  GET    viewer project
-/api/v1/projects/{id}/skills/{name}                  PUT    maintainer project
+/api/v1/projects/{id}/skills/{name}                  PUT    maintainer project, audited
 /api/v1/projects/{id}/threads                        GET    viewer project
 /api/v1/projects/{id}/threads                        POST   member project
 /api/v1/providers                                    GET    admin server
-/api/v1/providers                                    POST   admin server
-/api/v1/providers/{id}                               DELETE admin server
-/api/v1/providers/{id}                               PATCH  admin server
+/api/v1/providers                                    POST   admin server, audited
+/api/v1/providers/{id}                               DELETE admin server, audited
+/api/v1/providers/{id}                               PATCH  admin server, audited
 /api/v1/providers/{id}/account                       GET    admin server
 /api/v1/providers/{id}/catalog                       GET    admin server
-/api/v1/providers/{id}/models                        PUT    admin server
-/api/v1/providers/{id}/refresh                       POST   admin server
+/api/v1/providers/{id}/models                        PUT    admin server, audited
+/api/v1/providers/{id}/refresh                       POST   admin server, audited
 /api/v1/restore                                      GET    admin server
-/api/v1/restore                                      POST   admin server reauth
-/api/v1/restore/list                                 POST   admin server reauth
-/api/v1/schedules/{id}                               DELETE maintainer schedule
-/api/v1/schedules/{id}                               PUT    maintainer schedule
-/api/v1/schedules/{id}/run                           POST   maintainer schedule
-/api/v1/server/restart                               POST   admin server reauth
-/api/v1/server/update                                POST   admin server reauth
-/api/v1/server/update/{file}                         PUT    admin server reauth
+/api/v1/restore                                      POST   admin server reauth, audited
+/api/v1/restore/list                                 POST   admin server reauth, audited
+/api/v1/schedules/{id}                               DELETE maintainer schedule, audited
+/api/v1/schedules/{id}                               PUT    maintainer schedule, audited
+/api/v1/schedules/{id}/run                           POST   maintainer schedule, audited
+/api/v1/server/restart                               POST   admin server reauth, audited
+/api/v1/server/update                                POST   admin server reauth, audited
+/api/v1/server/update/{file}                         PUT    admin server reauth, audited
 /api/v1/settings/advisor                             GET    admin server
-/api/v1/settings/advisor                             PUT    admin server
+/api/v1/settings/advisor                             PUT    admin server, audited
 /api/v1/settings/repositories                        GET    admin server
-/api/v1/settings/repositories                        PUT    admin server reauth
+/api/v1/settings/repositories                        PUT    admin server reauth, audited
 /api/v1/settings/retention                           GET    admin server
-/api/v1/settings/retention                           PUT    admin server
+/api/v1/settings/retention                           PUT    admin server, audited
 /api/v1/stream                                       GET    user server
 /api/v1/threads                                      GET    user server
 /api/v1/threads/{id}                                 DELETE member thread
@@ -147,7 +148,7 @@
 /api/v1/threads/{id}/usage                           GET    viewer thread
 /api/v1/usage                                        GET    user server
 /api/v1/websearch                                    GET    admin server
-/api/v1/websearch                                    PUT    admin server
-/api/v1/websearch/restart                            POST   admin server
-/api/v1/websearch/test                               POST   admin server
+/api/v1/websearch                                    PUT    admin server, audited
+/api/v1/websearch/restart                            POST   admin server, audited
+/api/v1/websearch/test                               POST   admin server, audited
 /api/v1/whoami                                       GET    open

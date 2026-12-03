@@ -76,3 +76,27 @@ func TestContext(t *testing.T) {
 		t.Fatal("principal lost")
 	}
 }
+
+func TestAudited(t *testing.T) {
+	cases := []struct {
+		perm   Perm
+		method string
+		want   bool
+	}{
+		{Maintainer.On(Project), "PUT", true},
+		{Maintainer.On(Project), "GET", false},
+		{ServerAdmin, "POST", true},
+		{ServerAdmin, "GET", false},
+		{ServerAdmin.Reauth(), "GET", true}, // an export
+		{Member.On(Thread), "POST", false},
+		{Member.On(Inbox), "POST", true}, // approvals
+		{Viewer.On(Inbox), "GET", false},
+		{SignedIn, "POST", false},
+		{Public, "GET", false},
+	}
+	for _, c := range cases {
+		if got := c.perm.Audited(c.method); got != c.want {
+			t.Errorf("%s %s: %v, want %v", c.method, c.perm, got, c.want)
+		}
+	}
+}

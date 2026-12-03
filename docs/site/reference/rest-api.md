@@ -585,6 +585,18 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 
 <!-- source: internal/api/api.go:345-356, internal/core/usage.go:27-37, internal/store/store.go:869-879 -->
 
+## Audit log
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/audit` | Recorded actions, newest first |
+
+Every call that changes something and needs a project maintainer or an admin, every answer to an inbox item (approvals), and every call that needs re-authentication is recorded as it's served: `{id, ts, actor_id, actor_name, action, target, project_id, status}`. `action` is the route (`PUT /api/v1/projects/{id}/secrets/{name}`), `target` the path with its ids, `status` the HTTP status it got. What was sent with the request (a secret's value, a key) is never recorded. Until accounts exist `actor_id` is empty and `actor_name` is `admin`. Filter with `?project=`, `?actor=`; page with `?before=<id>` and `?limit=` (100 by default, at most 500). Rows are kept 400 days.
+
+Which routes are recorded, and the permission every route needs, is listed in `internal/api/testdata/routes.txt`.
+
+<!-- source: internal/api/api.go (audit, statusWriter); internal/auth/perm.go (Audited); internal/store/audit.go -->
+
 ## Export
 
 | Method | Path | What it does |

@@ -981,9 +981,12 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 		if n%8 == 0 { // every 2 minutes: how the open pull requests stand (pulls.go)
 			e.watchPulls()
 		}
-		if n%240 == 0 { // every hour: images no project needs any more, caches grown too big
+		if n%240 == 0 { // every hour: images no project needs any more, caches grown too big, old audit rows
 			e.sweepImages()
 			e.goBG(e.sweepCaches)
+			if err := e.st.PruneAudit(); err != nil {
+				log.Printf("pruning the audit log: %v", err)
+			}
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()

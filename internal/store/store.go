@@ -214,6 +214,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(pendingSchema); err != nil { // spawns refused at the agent limit (pending.go)
 		return nil, fmt.Errorf("pending spawns schema: %w", err)
 	}
+	if _, err := db.Exec(auditSchema); err != nil { // who did what (audit.go)
+		return nil, fmt.Errorf("audit schema: %w", err)
+	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
 		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {
 			return nil, err

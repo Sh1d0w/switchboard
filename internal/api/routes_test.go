@@ -50,7 +50,11 @@ func TestRoutePermissions(t *testing.T) {
 		}
 		seen[r.Pattern] = true
 		method, path, _ := strings.Cut(r.Pattern, " ")
-		lines = append(lines, fmt.Sprintf("%-52s %-6s %s", path, method, r.Perm))
+		line := fmt.Sprintf("%-52s %-6s %s", path, method, r.Perm)
+		if r.Perm.Audited(method) {
+			line += ", audited"
+		}
+		lines = append(lines, line)
 	}
 	sort.Strings(lines)
 	got := "# Every client route and what it needs (internal/auth). Generated: see routes_test.go.\n" + strings.Join(lines, "\n") + "\n"
@@ -145,5 +149,38 @@ func TestLegacyAdminReachesEveryRoute(t *testing.T) {
 	// and through the wrapper, for real
 	if code, _ := do(t, h, "GET", "/api/v1/projects", "", ""); code != 200 {
 		t.Fatalf("listing projects: %d", code)
+	}
+}
+
+// Changes that need a maintainer or an admin are recorded with the route and its ids, never
+// with what was sent; reads aren't.
+func TestAuditRecordsChangesNotValues(t *testing.T) {
+	a, h := testAPI(t)
+	code, p := do(t, h, "POST", "/api/v1/projects", "", `{"name":"demo"}`)
+	if code != 200 && code != 201 {
+		t.Fatalf("project: %d %v", code, p)
+	}
+	id := p["id"].(string)
+	if code, out := do(t, h, "PUT", "/api/v1/projects/"+id+"/secrets/API_TOKEN", "", `{"value":"hunter2-very-secret","scope":"chat"}`); code >= 300 {
+		t.Fatalf("secret: %d %v", code, out)
+	}
+	do(t, h, "GET", "/api/v1/projects/"+id, "", "")
+	l, err := a.st.Audit(store.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 2 {
+		t.Fatalf("want the project and the secret, got %+v", l)
+	}
+	sec := l[0]
+	if sec.Action != "PUT /api/v1/projects/{id}/secrets/{name}" || sec.Target != "/api/v1/projects/"+id+"/secrets/API_TOKEN" ||
+		sec.ProjectID != id || sec.ActorName != "admin" || sec.Status != 200 {
+		t.Fatalf("secret entry: %+v", sec)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", l), "hunter2") {
+		t.Fatal("a secret's value reached the audit log")
+	}
+	if code, _ := do(t, h, "GET", "/api/v1/audit?project="+id, "", ""); code != 200 {
+		t.Fatalf("reading the audit log: %d", code)
 	}
 }
