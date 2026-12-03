@@ -4,9 +4,13 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 // Pick a repository from a connected GitHub/GitLab account, or enter any git URL.
+// The picker stays open: a tap toggles a repository in the project (the parent decides), so the
+// filter stays put and several repositories matching it can be added in one session. A row
+// whose URL is already in the project shows a green check and is removed by the same tap.
 Popup {
     id: picker
     signal picked(string name, string url, string conn)
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     anchors.centerIn: Overlay.overlay
     width: 560
     height: 520
@@ -21,20 +25,44 @@ Popup {
     background: Rectangle { color: Ui.raised; radius: Math.max(Ui.radius, 12); border.color: Ui.line }
 
     property string source: ""   // connection id, or "" for a plain URL
+    property bool sourceChosen: false // the user tapped a chip: the source is kept, not re-picked
     property var repos: []
+    // the urls already in the project, normalized: their rows show a green check
+    property var addedUrls: []
+    // One shape for the same repository (the parent normalizes the project's rows with the same formula):
+    // lowercase scheme, host and (remote URLs only) path — those are case-insensitive on
+    // GitHub/GitLab — no trailing slash, no trailing ".git". Local paths keep their case.
+    function normUrl(u) {
+        let s = String(u || "").trim()
+        if (!s) return ""
+        const m = s.match(/^([a-z][a-z0-9+.-]*):\/\/([^/]+)(.*)$/i)
+        if (m) s = m[1].toLowerCase() + "://" + m[2].toLowerCase()
+                   + m[3].toLowerCase().replace(/\/+$/, "").replace(/\.git$/i, "")
+        else s = s.replace(/\/+$/, "").replace(/\.git$/i, "")
+        return s
+    }
+    readonly property var normAddedUrls: addedUrls.map(u => normUrl(u))
     property bool loading: false
     property string err: ""
     property int seq: 0 // only the newest request may update the list
 
     function pickDefault() {
         const ready = backend.connections.filter(c => c.ready)
+        if (picker.sourceChosen) {
+            // the user picked a chip: kept as it is; only a vanished connection falls back
+            if (source !== "" && ready.every(c => c.id !== source)) {
+                source = ready.length ? ready[0].id : ""
+                load()
+            }
+            return
+        }
         source = ready.length ? ready[0].id : ""
         load()
     }
-    onOpened: { search.text = ""; pickDefault(); backend.loadConnections() }
+    onOpened: { search.text = ""; sourceChosen = false; pickDefault(); backend.loadConnections() }
     Connections {
         target: backend
-        function onConnectionsChanged() { if (picker.opened && picker.source === "") picker.pickDefault() }
+        function onConnectionsChanged() { if (picker.opened) picker.pickDefault() }
     }
     function load() {
         const my = ++seq
@@ -51,9 +79,21 @@ Popup {
     }
     Timer { id: debounce; interval: 300; onTriggered: picker.load() }
 
-    contentItem: ColumnLayout {
+    contentItem: Item {
+        ColumnLayout {
         spacing: 10
-        Text { textFormat: Text.PlainText; Layout.margins: 18; Layout.bottomMargin: 0; text: qsTr("Add a repository"); color: Ui.strong; font.pixelSize: Ui.fontLarge + 1; font.weight: Font.DemiBold }
+        anchors.fill: parent
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.leftMargin: 18
+            Layout.rightMargin: 60
+            Layout.topMargin: 16
+            text: qsTr("Add a repository")
+            color: Ui.strong
+            font.pixelSize: Ui.fontLarge + 1
+            font.weight: Font.DemiBold
+        }
         Flow {
             Layout.fillWidth: true
             Layout.leftMargin: 18
@@ -67,13 +107,14 @@ Popup {
                     filled: picker.source === modelData.id
                     tint: picker.source === modelData.id ? Ui.accent : Ui.muted
                     clickable: true
-                    onClicked: { picker.source = modelData.id; picker.load() }
+                    onClicked: { picker.sourceChosen = true; picker.source = modelData.id; picker.load() }
                 }
             }
         }
         // connection: search + list
         Field {
             id: search
+            objectName: "repoSearch"
             visible: picker.source !== ""
             Layout.fillWidth: true
             Layout.leftMargin: 18
@@ -90,10 +131,12 @@ Popup {
             ScrollBar.vertical: ScrollBar {}
             delegate: Rectangle {
                 required property var modelData
+                objectName: "repoRow"
                 width: ListView.view.width
                 height: 52
                 color: rHover.hovered ? Ui.selection : "transparent"
                 Behavior on color { ColorAnimation { duration: Ui.fast } }
+                readonly property bool added: picker.normAddedUrls.indexOf(picker.normUrl(modelData.url)) >= 0
                 Column {
                     anchors.verticalCenter: parent.verticalCenter
                     x: 18
@@ -103,11 +146,12 @@ Popup {
                         spacing: 6
                         Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: modelData.full_name; color: Ui.strong; font.pixelSize: Ui.fontBody }
                         Icon { anchors.verticalCenter: parent.verticalCenter; visible: modelData.private; name: "lock"; size: 14; color: Ui.muted }
+                        Icon { anchors.verticalCenter: parent.verticalCenter; visible: added; objectName: "addedCheck"; name: "check"; size: 16; color: Ui.ok }
                     }
                     Text { textFormat: Text.PlainText; width: parent.width; text: modelData.description || ""; color: Ui.muted; font.pixelSize: Ui.fontSmall; elide: Text.ElideRight; visible: text !== "" }
                 }
                 HoverHandler { id: rHover; cursorShape: Qt.PointingHandCursor }
-                TapHandler { onTapped: { picker.picked(modelData.name, modelData.url, picker.source); picker.close() } }
+                TapHandler { onTapped: picker.picked(modelData.name, modelData.url, picker.source) }
             }
             Spinner { anchors.centerIn: parent; running: picker.loading; size: 20 }
             Text {
@@ -139,21 +183,52 @@ Popup {
                                                                : qsTr("Pick private repositories from a connection above."))
                 color: Ui.muted; font.pixelSize: Ui.fontSmall + 1
             }
-            Field { id: urlField; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
-            Field { id: nameField; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
+            Field { id: urlField; objectName: "urlField"; Layout.fillWidth: true; placeholderText: "https://github.com/owner/repo.git" }
+            Text {
+                id: duplicateHint
+                objectName: "duplicateHint"
+                textFormat: Text.PlainText
+                // typed duplicate of an existing row: a hint, not a silent no-op
+                visible: urlField.text.trim() !== "" && normAddedUrls.indexOf(normUrl(urlField.text.trim())) >= 0
+                Layout.leftMargin: 18
+                text: qsTr("This repository is already in the project.")
+                color: Ui.muted; font.pixelSize: Ui.fontSmall
+            }
+            Field { id: nameField; objectName: "nameField"; Layout.fillWidth: true; placeholderText: qsTr("Name (optional)") }
             Item { Layout.fillHeight: true }
             PrimaryButton {
+                objectName: "urlAdd"
                 Layout.alignment: Qt.AlignRight
                 text: qsTr("Add")
                 enabled: urlField.text.trim() !== ""
                 onClicked: {
                     const u = urlField.text.trim()
+                    if (!u) return
+                    // already in the project: no-op — keep what's typed (the hint shows why)
+                    const nu = normUrl(u)
+                    if (nu && normAddedUrls.indexOf(nu) >= 0) return
                     picker.picked(nameField.text.trim() || u.split(/[/:]/).pop().replace(/\.git$/, ""), u, "")
                     urlField.text = ""; nameField.text = ""
-                    picker.close()
                 }
             }
         }
         Item { Layout.preferredHeight: 8 }
+        }
+
+        // corner close: above the layout, anchored to the modal itself
+        IconButton {
+            id: pickerCloseButton
+            objectName: "pickerClose"
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 16
+            anchors.rightMargin: 16
+            icon: "x"
+            iconSize: 18
+            implicitWidth: 32
+            implicitHeight: 32
+            tip: qsTr("Close")
+            onClicked: picker.close()
+        }
     }
 }

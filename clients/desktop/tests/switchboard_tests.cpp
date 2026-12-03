@@ -64,11 +64,11 @@
 // texts it shows and the warnings QML printed. With SB_SHOTS set, shot() saves a picture there.
 struct QmlHarness {
     Theme theme;
-    Backend backend{"http://127.0.0.1:1"};
+    Backend backend;
     Schedule schedule;
     QQuickView view;
     QStringList warnings;
-    explicit QmlHarness(int w = 720, int h = 640) {
+    explicit QmlHarness(int w = 720, int h = 640, const QString &server = "http://127.0.0.1:1") : backend(server) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         QObject::connect(view.engine(), &QQmlEngine::warnings, [this](const QList<QQmlError> &ws) {
             for (const auto &x : ws)
@@ -106,6 +106,27 @@ struct QmlHarness {
         };
         walk(from ? from : view.contentItem());
         return out.join("\n");
+    }
+    // js in a component's own scope: its properties and the ids inside it
+    QVariant eval(QObject *component, const QString &js) {
+        QObject *child = component->findChildren<QObject *>(Qt::FindDirectChildrenOnly).value(0);
+        QQmlExpression e(qmlContext(child ? child : component), component, js);
+        const QVariant v = e.evaluate();
+        if (e.hasError())
+            warnings << e.error().toString();
+        return v;
+    }
+    void type(const QString &text) { // (one key at a time, each settled as between real keystrokes)
+        for (const QChar c : text) {
+            QTest::keyClick(&view, c.toLatin1());
+            QTest::qWait(2);
+        }
+    }
+    void click(QQuickItem *item) {
+        QTest::qWait(50);
+        const QPoint at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2)).toPoint();
+        QTest::mouseMove(&view, at);
+        QTest::mouseClick(&view, Qt::LeftButton, {}, at);
     }
     void shot(const QString &name) {
         const QString dir = qEnvironmentVariable("SB_SHOTS");
@@ -3068,6 +3089,166 @@ private slots:
         for (const QString &w : h.warnings)
             if (!w.contains("Connection refused"))
                 bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The add-repository picker stays open across taps (the filter survives), adds the rows
+    // with a green check for the ones already in the project, and a second tap removes one.
+    // The plain-URL form is add-only and leaves the picker open too.
+    void repoPickerToggles() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true}])";
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path == "/connections/cn_1/repos") {
+                const QString q = QUrlQuery(r.query).queryItemValue("q").toLower();
+                QJsonArray list;
+                for (const QString &repo : {QString("one"), QString("one-two"), QString("two")}) {
+                    const QString full = "o/" + repo;
+                    if (q.isEmpty() || full.toLower().contains(q))
+                        list.append(QJsonObject{{"name", repo}, {"full_name", full}, {"private", false}, {"url", QString("https://example.com/%1.git").arg(repo)}});
+                }
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "demo"},
+            {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        // every repository of the ready connection, then the filter narrows the list
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 3, 5000);
+        QObject *search = h.find("repoSearch");
+        QVERIFY(search);
+        h.click(qobject_cast<QQuickItem *>(search));
+        h.type("one");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000);
+        QCOMPARE(h.eval(picker, "search.text").toString(), QString("one"));
+        // clicking a row adds it: the picker stays open, the filter stays, the check shows
+        auto rows = [&] { QList<QQuickItem *> out;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "repoRow"))
+                if (i->isVisible()) out << i;
+            return out; };
+        auto checks = [&] { int n = 0;
+            for (QQuickItem *i : itemsNamed(h.view.contentItem(), "addedCheck"))
+                if (i->isVisible()) ++n;
+            return n; };
+        QCOMPARE(checks(), 0);
+        QList<QQuickItem *> rowsNow = rows();
+        QCOMPARE(rowsNow.size(), 2);
+        h.click(rowsNow.first()); // o/one
+        QTRY_VERIFY_WITH_TIMEOUT(h.eval(picker, "addedUrls.indexOf('https://example.com/one') >= 0").toBool(), 5000);
+        // the check: one for o/one
+        QTRY_COMPARE_WITH_TIMEOUT(checks(), 1, 5000);
+        QCOMPARE(h.eval(picker, "search.text").toString(), QString("one"));
+        QCOMPARE(picker->property("opened").toBool(), true);
+        QList<QQuickItem *> rowsAgain = rows();
+        QCOMPARE(rowsAgain.size(), 2);
+        h.click(rowsAgain.last()); // o/one-two
+        QTRY_COMPARE_WITH_TIMEOUT(checks(), 2, 5000);
+        QCOMPARE(h.eval(picker, "search.text").toString(), QString("one"));
+        // a second tap on the same row removes it: the check goes, the form shrinks
+        h.click(rows().first()); // o/one again
+        QTRY_COMPARE_WITH_TIMEOUT(checks(), 1, 5000);
+        // the project's form now holds the initial repo and o/one-two, nothing else
+        QCOMPARE(h.eval(pd, "repoRows.count").toInt(), 2);
+        QCOMPARE(h.eval(pd, "repoRows.get(1).url").toString(), QString("https://example.com/one-two.git"));
+        QCOMPARE(picker->property("opened").toBool(), true); // (still open)
+        h.shot("repo-picker-toggles");
+        QMetaObject::invokeMethod(picker, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
+    // The plain-URL form: it adds the address and stays open (fields clear, picker doesn't),
+    // and a duplicate is a no-op that keeps the fields.
+    void repoPickerUrlForm() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true}])";
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path == "/connections/cn_1/repos") { body = "[]"; return true; }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "demo"},
+            {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine()); // (the requests' callbacks run in it)
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        // wait for the connections, then switch to the plain-URL form
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "backend.connections.length").toInt(), 1, 5000);
+        picker->setProperty("source", QString(""));
+        QTest::qWait(50);
+        QObject *urlField = h.find("urlField");
+        QObject *nameField = h.find("nameField");
+        QVERIFY(urlField);
+        QVERIFY(nameField);
+        urlField->setProperty("text", QString("https://github.com/o/app.git"));
+        QTest::qWait(20);
+        QObject *addBtn = h.find("urlAdd");
+        QVERIFY(addBtn);
+        h.click(qobject_cast<QQuickItem *>(addBtn));
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(pd, "repoRows.count").toInt(), 2, 5000);
+        QCOMPARE(h.eval(pd, "repoRows.get(1).url").toString(), QString("https://github.com/o/app.git"));
+        QCOMPARE(h.eval(pd, "repoRows.get(1).rname").toString(), QString("app")); // (name from the URL)
+        // the form cleared and the picker stayed open
+        QCOMPARE(h.eval(picker, "urlField.text").toString(), QString(""));
+        QCOMPARE(picker->property("opened").toBool(), true);
+        h.shot("repo-picker-url");
+        // a duplicate is a no-op: the fields survive, the form does not change
+        urlField->setProperty("text", QString("https://github.com/o/app.git"));
+        QTest::qWait(20);
+        h.click(qobject_cast<QQuickItem *>(addBtn));
+        QCOMPARE(h.eval(pd, "repoRows.count").toInt(), 2);
+        QCOMPARE(h.eval(picker, "urlField.text").toString(), QString("https://github.com/o/app.git"));
+        // the duplicate hint shows while the typed URL is already in the project
+        QObject *hint = h.find("duplicateHint");
+        QCOMPARE(hint->property("visible").toBool(), true);
+        h.shot("repo-picker-duplicate");
+        QMetaObject::invokeMethod(picker, "close");
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
