@@ -150,6 +150,8 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM settings WHERE key IN ('memory_tidy:' || ?1, 'memory_tidy_schedule:' || ?1, 'memory_tidy_model:' || ?1)`,
 		`DELETE FROM settings WHERE substr(key, 1, length('base:' || ? || '/')) = 'base:' || ?1 || '/'`, // (its base's recorded tips)
 		`DELETE FROM project_members WHERE project_id=?`,
+		`DELETE FROM project_policy WHERE project_id=?`,
+		`DELETE FROM budgets WHERE scope='project' AND target=?`,
 		`DELETE FROM projects WHERE id=?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {

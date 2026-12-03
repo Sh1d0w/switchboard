@@ -212,6 +212,9 @@ func (s *Store) DeleteUser(id string) error {
 	if _, err := tx.Exec(`DELETE FROM project_members WHERE user_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM budgets WHERE scope='user' AND target=?`, id); err != nil {
+		return err
+	}
 	membersRev.Add(1)
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
 		return err

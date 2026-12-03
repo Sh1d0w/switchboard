@@ -186,6 +186,11 @@ var migrations = []struct{ add, then string }{
 	{`SELECT 1`, ""},
 	// who an automation runs for (members.go): it stops starting when they can't any more
 	{`ALTER TABLE schedules ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`, ""},
+	// who a turn runs for and whose budget its usage counts against (budgets.go)
+	{`ALTER TABLE threads ADD COLUMN actor_id TEXT NOT NULL DEFAULT ''`, ""},
+	{`ALTER TABLE usage ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`, ""},
+	{`CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, ts)`, ""},
+	{`CREATE INDEX IF NOT EXISTS usage_project ON usage(project_id, ts)`, ""},
 }
 
 type Store struct {
@@ -227,6 +232,9 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(accountsSchema); err != nil { // people, sessions, tokens (accounts.go)
 		return nil, fmt.Errorf("accounts schema: %w", err)
+	}
+	if _, err := db.Exec(budgetsSchema); err != nil { // spend limits and model access (budgets.go)
+		return nil, fmt.Errorf("budgets schema: %w", err)
 	}
 	if _, err := db.Exec(membersSchema); err != nil { // who may do what in a project (members.go)
 		return nil, fmt.Errorf("members schema: %w", err)
@@ -1157,6 +1165,7 @@ func (s *Store) SetThreadField(id, field, value string) error {
 type Usage struct {
 	ProjectID  string  `json:"project_id"`
 	ThreadID   string  `json:"-"`
+	UserID     string  `json:"-"` // whose turn it was (budgets.go)
 	ModelID    string  `json:"model_id"`
 	Input      int64   `json:"input"`
 	Output     int64   `json:"output"`
@@ -1169,8 +1178,8 @@ type Usage struct {
 func (s *Store) AddUsage(u Usage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO usage(project_id,thread_id,model_id,input,output,cached,cache_write,cost,ts) VALUES(?,?,?,?,?,?,?,?,?)`,
-		u.ProjectID, u.ThreadID, u.ModelID, u.Input, u.Output, u.Cached, u.CacheWrite, u.Cost, now())
+	_, err := s.db.Exec(`INSERT INTO usage(project_id,thread_id,model_id,input,output,cached,cache_write,cost,ts,user_id) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		u.ProjectID, u.ThreadID, u.ModelID, u.Input, u.Output, u.Cached, u.CacheWrite, u.Cost, now(), u.UserID)
 	return err
 }
 
