@@ -33,6 +33,12 @@ type Config struct {
 	UID, GID  int
 	MaxDepth  int
 	MaxActive int // per project
+	// VaultKey: the vault key when it isn't the file data/vault.key (a systemd credential or a
+	// command gave it): backups carry it, so a restore can open the credentials
+	VaultKey []byte
+	// KeySource: where the vault key came from (file, credential, command), for the
+	// security summary
+	KeySource string
 }
 
 type Engine struct {

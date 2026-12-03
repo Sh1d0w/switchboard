@@ -675,3 +675,31 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+// With the vault key kept outside the data directory (a systemd credential, a command), a
+// backup still carries it, so a restore opens the credentials; no copy is left in the stage.
+func TestBackupCarriesAnOutsideVaultKey(t *testing.T) {
+	src := t.TempDir()
+	e, _ := plane(t, src)
+	k, _ := os.ReadFile(filepath.Join(src, "vault.key"))
+	os.Remove(filepath.Join(src, "vault.key"))
+	e.cfg.VaultKey = k
+	key := backup.NewKey()
+	var buf bytes.Buffer
+	if _, err := e.WriteBackup(context.Background(), &buf, key, time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(src, "vault.key")); !os.IsNotExist(err) {
+		t.Fatal("the backup left the vault key in the data directory")
+	}
+	dst := filepath.Join(t.TempDir(), "restored")
+	if _, err := RestoreArchive(bytes.NewReader(buf.Bytes()), key, dst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SwapRestored(dst); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dst, "vault.key")); !bytes.Equal(got, k) {
+		t.Fatal("the restored vault key isn't the one in use")
+	}
+}

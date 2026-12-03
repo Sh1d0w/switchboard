@@ -1,6 +1,7 @@
 package listen
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 // interface again: one that went away is waited for, one whose index or addresses changed is
 // bound again, and one that became unsafe is closed (with its connections).
 type Mesh struct {
+	Scheme string // what the listeners speak, for the log: "http" (the default) or "https"
+
 	specs []Spec
 	allow []netip.Prefix
 	serve func(net.Listener) // hands a listener to the HTTP server
@@ -172,7 +175,7 @@ func (m *Mesh) reconcile(startup bool) error {
 		*st = ifState{index: ifc.Index, addrs: addrs, sources: sources, lns: lns}
 		for _, l := range lns {
 			l.setSources(sources)
-			log.Printf("listening on http://%s (%s; connections from %v only)", l.Addr(), s.Iface, sources)
+			log.Printf("listening on %s://%s (%s; connections from %v only)", cmp.Or(m.Scheme, "http"), l.Addr(), s.Iface, sources)
 			go m.serve(l)
 		}
 	}

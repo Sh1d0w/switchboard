@@ -73,6 +73,10 @@ func main() {
 	repo := flag.String("repo", "", "use runner/ and images/ from this Switchboard checkout instead of the built-in ones (development)")
 	idle := flag.Duration("idle-stop", 30*time.Minute, "stop chat containers idle this long")
 	auditSyslog := flag.Bool("audit-syslog", false, "also send every audit entry to the system log (facility auth, JSON), for a SIEM")
+	keyCommand := flag.String("vault-key-command", "", "a command that prints the vault key (32 bytes: raw, hex or base64), to keep it out of the data directory; a systemd credential named vault.key is used first when the unit passes one")
+	tlsCert := flag.String("tls-cert", "", "serve TLS on the mesh listeners with this certificate (PEM; re-read when it changes)")
+	tlsKey := flag.String("tls-key", "", "the TLS certificate's private key (PEM, mode 600)")
+	enterprise := flag.Bool("enterprise", false, "managed deployment: no in-app server update (update with your package or image), and the apps hide theirs")
 	flag.Parse()
 
 	// The control plane and this computer's machine daemon run in one process. It always
@@ -87,7 +91,20 @@ func main() {
 		if err := listen.Precheck(nf.specs, nf.allow); err != nil {
 			log.Fatal(err)
 		}
-		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) { _ = srv.Serve(l) })
+		wrap, err := meshTLS(*tlsCert, *tlsKey)
+		if err != nil {
+			log.Fatal(err)
+		}
+		nw.TLS = wrap != nil
+		mesh = listen.NewMesh(nf.specs, nf.allow, func(l net.Listener) {
+			if wrap != nil {
+				l = wrap(l)
+			}
+			_ = srv.Serve(l)
+		})
+		if wrap != nil {
+			mesh.Scheme = "https"
+		}
 		nw.Mesh = mesh
 		core.DenyNets(mesh.Denied) // agents may not reach the mesh
 	}
@@ -130,9 +147,16 @@ func main() {
 	}
 	defer st.Close()
 	// Keys and secrets are encrypted with a key kept outside the database file.
-	vaultKey, err := store.LoadVaultKey(filepath.Join(*data, "vault.key"))
+	vaultKey, keySource, err := store.FindVaultKey(filepath.Join(*data, "vault.key"), *keyCommand)
 	if err != nil {
 		log.Fatal(err)
+	}
+	var outsideKey []byte
+	if keySource != store.KeyFile {
+		outsideKey = vaultKey
+		if _, err := os.Stat(filepath.Join(*data, "vault.key")); err == nil {
+			log.Printf("the vault key comes from the %s, but a copy is still in %s: delete it once the server starts", keySource, filepath.Join(*data, "vault.key"))
+		}
 	}
 	if err := st.UseVaultKey(vaultKey); err != nil {
 		log.Fatal(err)
@@ -141,6 +165,7 @@ func main() {
 		DataDir: *data, RunDir: *run,
 		RunnerDir: runnerDir, ImagesDir: imagesDir,
 		UID: os.Getuid(), GID: os.Getgid(),
+		VaultKey: outsideKey, KeySource: string(keySource),
 	}, st)
 	if err != nil {
 		log.Fatal(err)
@@ -171,7 +196,7 @@ func main() {
 	// what's installed now in its place.
 	var restarting atomic.Bool
 	restart := func() { restarting.Store(true); stop() }
-	apiSrv := api.NewServer(eng, nw, restart)
+	apiSrv := api.NewServer(eng, nw, restart, api.Options{Managed: *enterprise})
 	srv = &http.Server{Handler: nw.HostGuard(apiSrv), ReadHeaderTimeout: 10 * time.Second}
 	closeAdmin, err := serveAdmin(*run, apiSrv.Admin) // break-glass, for this user's shell only
 	if err != nil {

@@ -22,6 +22,7 @@ type Network struct {
 	// also any IP address and any *.ts.net name.
 	Strict bool
 	Mesh   MeshListeners // nil without -listen-iface
+	TLS    bool          // the mesh listeners speak TLS (-tls-cert)
 }
 
 // MeshListeners: the mesh interface listeners (listen.Mesh) as they are now.
@@ -98,8 +99,12 @@ func (n *Network) ownOrigin(o string) bool {
 		}
 	}
 	if n.Strict {
+		scheme := "http://"
+		if n.TLS {
+			scheme = "https://"
+		}
 		for _, ap := range n.meshAddrs() {
-			if strings.EqualFold(o, "http://"+ap.String()) {
+			if strings.EqualFold(o, scheme+ap.String()) {
 				return true
 			}
 		}

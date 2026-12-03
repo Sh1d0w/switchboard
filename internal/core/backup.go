@@ -568,7 +568,17 @@ func (e *Engine) WriteBackup(ctx context.Context, w io.Writer, key []byte, creat
 	}
 	add("switchboard.db", filepath.Join(stage, "switchboard.db"))
 	for _, f := range []string{"vault.key", "machine-id", "instance"} {
+		if f == "vault.key" && len(e.cfg.VaultKey) == 32 {
+			continue // (the key in use, below: not a copy left in the directory)
+		}
 		add(f, filepath.Join(e.cfg.DataDir, f))
+	}
+	if len(e.cfg.VaultKey) == 32 { // (kept outside the data directory: the backup carries it all the same)
+		path := filepath.Join(stage, "vault.key")
+		if err := os.WriteFile(path, e.cfg.VaultKey, 0o600); err != nil {
+			return BackupContents{}, err
+		}
+		add("vault.key", path)
 	}
 	_ = filepath.WalkDir(filepath.Join(stage, "projects"), func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() {

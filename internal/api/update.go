@@ -35,6 +35,7 @@ type updater struct {
 	dir     string // where uploads wait: <data>/update
 	restart func() // nil: this server can't restart itself
 	exe     string // the binary to replace; "" is the running one (tests set it)
+	managed bool   // updated by its package or image only (-enterprise)
 }
 
 // target is the running binary's path, and whether it can be replaced in place (a package
@@ -50,12 +51,13 @@ func (u *updater) target() (string, bool) {
 	if p, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = p
 	}
-	return exe, u.restart != nil && syscall.Access(filepath.Dir(exe), 2 /* W_OK */) == nil
+	return exe, !u.managed && u.restart != nil && syscall.Access(filepath.Dir(exe), 2 /* W_OK */) == nil
 }
 
 func (u *updater) info() map[string]any {
 	_, can := u.target()
-	return map[string]any{"version": core.Build, "api": core.APIVersion, "arch": runtime.GOARCH, "updatable": can, "restartable": u.restart != nil}
+	return map[string]any{"version": core.Build, "api": core.APIVersion, "arch": runtime.GOARCH, "updatable": can, "restartable": u.restart != nil,
+		"managed": u.managed}
 }
 
 // put stores one uploaded file.
@@ -76,6 +78,9 @@ func (u *updater) put(name string, body io.Reader) error {
 func (u *updater) apply(version string) error {
 	exe, can := u.target()
 	if !can {
+		if u.managed {
+			return fmt.Errorf("this server is managed: update it with its package or image")
+		}
 		if u.restart == nil {
 			return fmt.Errorf("this server can't restart itself into an update")
 		}

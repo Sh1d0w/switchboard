@@ -25,9 +25,17 @@ type Server struct {
 	Admin        http.Handler // break-glass, for the 0600 socket only
 }
 
+// Options are how the server is run.
+type Options struct {
+	// Managed: an enterprise deployment updated by its package or image, never from the
+	// apps (the apps hide their update offer)
+	Managed bool
+}
+
 // NewServer serves the API and its break-glass handler.
-func NewServer(e *core.Engine, n *Network, restart func()) *Server {
+func NewServer(e *core.Engine, n *Network, restart func(), o Options) *Server {
 	a, h := build(e, n, restart)
+	a.up.managed = o.Managed
 	go a.ssoRecheck(context.Background()) // (the daily check with the identity provider)
 	return &Server{Handler: h, Admin: a.breakGlass()}
 }
