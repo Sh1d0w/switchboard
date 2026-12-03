@@ -15,4 +15,7 @@ func SameBuild(other string) bool {
 // /whoami as "api". It goes up when a client must be updated to work with the server. Apps from
 // another repository (Android) compare it instead of Build, whose commit count is this
 // repository's alone.
-const APIVersion = 1
+//
+// 2: accounts. Requests carry a bearer token, and 401 means "sign in" (client-contract.md,
+// "Accounts and signing in").
+const APIVersion = 2
