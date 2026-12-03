@@ -13,11 +13,19 @@ import (
 )
 
 // recordUsage stores one model response's tokens (measured by the gateway) with its cost at
-// the model's current prices.
+// the model's current prices, for the chat that asked.
 func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
 	if u.input+u.output+u.cached+u.cacheWrite == 0 {
 		return
 	}
+	if err := e.addUsage(t.ProjectID, t.ID, m, u); err != nil {
+		log.Printf("usage of chat %s on %s not recorded: %v", t.ID, m.ID, err)
+	}
+}
+
+// addUsage stores one model request's usage, priced at the model's current prices unless
+// the vendor said what it charged.
+func (e *Engine) addUsage(projectID, threadID string, m *store.Model, u tokenUsage) error {
 	c := m.Caps
 	cachedPrice := c.PriceCached
 	if cachedPrice == 0 {
@@ -27,7 +35,7 @@ func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
 	if u.cost > 0 { // what the vendor charged (routing and cache writes included)
 		cost = u.cost
 	}
-	_ = e.st.AddUsage(store.Usage{ProjectID: t.ProjectID, ThreadID: t.ID, ModelID: m.ID,
+	return e.st.AddUsage(store.Usage{ProjectID: projectID, ThreadID: threadID, ModelID: m.ID,
 		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost})
 }
 
