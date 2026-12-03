@@ -66,9 +66,9 @@ int main(int argc, char *argv[]) {
     Schedule schedule; // the automations editor's timetable logic
     Clipboard clipboard;
 
-    // All QML network access (images, markdown resources) may reach only the daemon.
-    // Declared before the engine so it outlives it.
-    GuardedNetworkFactory netFactory([&backend] { return backend.origin(); });
+    // All QML network access (images, markdown resources) may reach only the daemon, signed
+    // in as the app is. Declared before the engine so it outlives it.
+    GuardedNetworkFactory netFactory([&backend] { return backend.origin(); }, [&backend] { return backend.authorization(); });
     QObject::connect(&backend, &Backend::meshLost, &backend, [&netFactory] { netFactory.dropAll(); });
     HostSetup hostSetup; // setting up a server or machine over SSH (outlives the QML)
     QQmlApplicationEngine engine;

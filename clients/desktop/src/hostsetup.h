@@ -49,6 +49,8 @@ public:
     static QStringList networkArgs(const QString &mode, const QString &network, const QString &arg);
     // where the server bundles are (linux-amd64/, linux-arm64/), "" when none
     static QString bundleRoot();
+    // ssh options for every call: keys only, no prompts the app can't answer
+    static QStringList sshOptions();
 
 signals:
     void changed();
@@ -61,7 +63,6 @@ private:
     void runStep();
     void setStep(const QString &id, const QString &state, const QString &detail = {});
     void fail(const QString &message);
-    QStringList sshOptions() const;
     QProcess *spawn(const QString &program, const QStringList &args);
     void forgetSecrets();
     void stopProcess();

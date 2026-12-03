@@ -165,13 +165,15 @@ public:
     // Checks the server answers, saves it and restarts the app on it; the callback gets an
     // error message when it doesn't. Plain http to a name (it resolved to mesh addresses only)
     // needs confirming once: the callback then gets ("", warning), and confirmed=true goes on.
-    Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback, bool confirmed = false);
+    // sshTarget: the server was set up over SSH as that ("user@host"), kept to read its setup
+    // code there (readSetupCode)
+    Q_INVOKABLE void connectTo(const QString &url, const QJSValue &callback, bool confirmed = false, const QString &sshTarget = QString());
     // plain http: to a name, every address it resolves to must be on this computer or a mesh;
     // to a mesh address, the route must go out of a mesh interface (meshroute.h).
     // done(error, wasName, dial): dial is the base URL to send to: url itself, or for a name
     // the checked address (resolved once, so a second lookup can't lead elsewhere)
     void checkPlain(const QString &url, std::function<void(const QString &, bool, const QString &)> done);
-    void probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail);
+    void probeAndSave(const QString &url, const QString &dial, const QString &sshTarget, std::function<void(const QString &)> fail);
     void sendAt(const QString &base, const QString &dial, const QString &method, const QString &path, const QVariant &body,
                 std::function<void(const QString &, const QVariant &)> reply);
     QString dialBase() const {
@@ -182,8 +184,15 @@ public:
         QMutexLocker l(&m_dialLock);
         m_dial = dial;
     }
-    // a request to the server: the dial address, and the name it was typed as in Host
+    // a request to the server: the dial address, the name it was typed as in Host, and the
+    // session's Authorization header
     QNetworkRequest serverRequest(const QUrl &url) const;
+    // "Bearer <token>" while signed in, else empty (any thread: QML's image loader asks too).
+    // The session token lives in this process only: never on disk, gone when the app quits.
+    QByteArray authorization() const {
+        QMutexLocker l(&m_dialLock);
+        return m_token.isEmpty() ? QByteArray() : "Bearer " + m_token.toUtf8();
+    }
     // whether a request may go to the server now (the address checked, and plain http to a
     // mesh address still routed through a mesh interface); err: why not
     bool serverOk(QString *err);
@@ -197,6 +206,48 @@ public:
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void loadConnections();
+
+    // ---- accounts (client API level 2) ----
+    // GET /health "auth": "" (a server from before accounts), "setup" (new: nobody has claimed
+    // it), "off" (upgraded from before accounts: whoever reaches it runs it) or "required"
+    Q_PROPERTY(QString auth READ auth NOTIFY accountChanged)
+    // whoami's user while signed in ({} when not, and with accounts off)
+    Q_PROPERTY(QVariantMap user READ user NOTIFY accountChanged)
+    // what covers the window until it's done: "" (nothing), "claim" (Claim this server),
+    // "signin", "totp" (an admin's second factor, before anything else) or "review" (the
+    // people and machines a restore brought back)
+    Q_PROPERTY(QString gate READ gate NOTIFY accountChanged)
+    // why sign-in is asked now: the server's reason, "" the first time
+    Q_PROPERTY(QString signInReason READ signInReason NOTIFY accountChanged)
+    QString auth() const { return m_auth; }
+    QVariantMap user() const { return m_user; }
+    QString gate() const;
+    QString signInReason() const { return m_signInReason; }
+    // Each starts a session on success (the token stays in this process) and loads the
+    // server; callback(status, error, data) hears the answer either way (never the token).
+    // A 401 with data.totp asks for the authenticator code; 429 carries data.retry_after.
+    Q_INVOKABLE void signIn(const QString &name, const QString &password, const QString &totp, const QJSValue &callback);
+    Q_INVOKABLE void claim(const QString &setupCode, const QString &name, const QString &password, const QJSValue &callback);
+    // an invitation (a session) or a password reset code (data {ok, name}: sign in next)
+    Q_INVOKABLE void acceptCode(const QString &code, const QString &name, const QString &password, const QJSValue &callback);
+    Q_INVOKABLE void signOut();
+    // accounts off: Turn on accounts shows Claim this server (false: back)
+    Q_INVOKABLE void claimServer(bool on);
+    // The server's setup code, when this app can read it: from its data directory when the
+    // server is on this computer, over SSH when the app set it up there. callback(code, from):
+    // code "" when it can't (the person types it).
+    Q_INVOKABLE void readSetupCode(const QJSValue &callback);
+    // the second factor was set up, or the restore reviewed: what was waiting loads
+    Q_INVOKABLE void accountDone() { checkAccount(); }
+    // A request needed a fresh password (403 reauth; reauthRequested() asked for it): reauth()
+    // proves it (callback(error)) and repeats each waiting request once; cancelReauth() gives
+    // them their refusal.
+    Q_INVOKABLE void reauth(const QString &password, const QString &totp, const QJSValue &callback);
+    Q_INVOKABLE void cancelReauth();
+    // the app's session as the server names it (for sign-ins, and My account's sessions)
+    static QVariantMap device();
+    // this computer's server's data directory (SB_DATA in development, like SB_ADDR)
+    static QString localDataDir();
     // Opens the browser to create and install the Switchboard GitHub App, for a connection
     // called name. callback(status, error) hears how the server answered (error null when the
     // browser was opened); without one, an error is a toast.
@@ -383,6 +434,8 @@ signals:
     void openRouterStepChanged();
     void mcpServersChanged();
     void settingsRequested(int tab);
+    void accountChanged();
+    void reauthRequested(); // a request waits for the password again (reauth / cancelReauth)
     void projectSettingsRequested(const QString &projectId, const QString &section);
     void mcpStepChanged();
     // a project's connected tools changed (attached, a policy): its settings reload them
@@ -411,7 +464,25 @@ private:
     void call(const QString &method, const QString &path, const QVariant &body, Callback cb = {});
     // the same, with the HTTP status (0 when the server wasn't reached)
     using StatusCallback = std::function<void(int status, const QString &error, const QVariant &data)>;
-    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb);
+    // reauthed: the request was repeated after a re-authentication (not asked again)
+    void callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb, bool reauthed = false);
+    // ---- accounts ----
+    void load(); // everything the window shows, once signed in (refresh() checks that first)
+    void checkAccount();
+    void applyWhoami(const QVariantMap &who);
+    void startSession(const QString &path, const QVariantMap &body, const QJSValue &callback);
+    void setToken(const QString &token) {
+        QMutexLocker l(&m_dialLock);
+        m_token = token;
+    }
+    // An answer's account refusals: a 401 sign-in (the token sent, sentWith, dropped once),
+    // a 403 second-factor setup. True when it was one.
+    bool authAnswer(int status, const QVariantMap &body, const QByteArray &sentWith);
+    void dropSession(const QString &reason); // signed out: the token and what it loaded are gone
+    void clearData();
+    // a 403 reauth: then(true) once the password was given again, then(false) when not
+    void whenReauthed(std::function<void(bool)> then);
+    bool signedOut() const; // no session where one is needed: requests wait for sign-in
     void setError(const QString &e);
     void setConnected(bool c);
     void openStream();
@@ -464,6 +535,7 @@ private:
     QString m_base;
     bool m_baseChecked = false; // its address passed checkPlain (again after each disconnect)
     QString m_dial;              // the checked base URL requests go to ("": m_base); m_dialLock
+    QString m_token;             // the session token, in memory only ("": none); m_dialLock
     mutable QMutex m_dialLock;
     QTimer m_meshTimer;          // plain http to a mesh address: the route checked every second
     bool m_connected = false;
@@ -504,6 +576,15 @@ private:
     void setOrStep(const QString &s) { if (s != m_orStep) { m_orStep = s; emit openRouterStepChanged(); } }
     QString m_activity;
     QVariantMap m_server; // GET /whoami
+    QString m_auth;       // GET /health "auth"
+    QVariantMap m_user;   // whoami's user
+    QString m_signInReason;
+    bool m_totpSetup = false;     // a 403 asked for the second factor
+    bool m_restoreReview = false; // whoami.restore_review
+    bool m_claiming = false;      // accounts off: Turn on accounts
+    bool m_checkingAuth = false;  // checkAccount()'s GET /health is on its way
+    bool m_authChecked = false;   // since connecting
+    QList<std::function<void(bool)>> m_reauthWaiting;
     QString m_updating;
     void setUpdating(const QString &s) { if (s != m_updating) { m_updating = s; emit updatingChanged(); } }
     void upload(const QString &path, const QString &file, std::function<void(const QString &)> done);

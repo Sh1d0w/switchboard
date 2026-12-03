@@ -66,7 +66,7 @@ Backend::Backend(const QString &baseUrl, QObject *parent)
     connect(&m_reconnect, &QTimer::timeout, this, [this] {
         if (!m_connected)
             refresh();
-        else if (!m_stream && !m_streamStarting)
+        else if (!m_stream && !m_streamStarting && gate().isEmpty())
             startStream(); // resumes from the last event seen
     });
     // Bursts of status events rebuild the sidebar once.
@@ -305,6 +305,8 @@ QNetworkRequest Backend::serverRequest(const QUrl &url) const {
     const QUrl b(m_base);
     if (!m_dial.isEmpty() && m_dial != m_base) // (dialled by the checked address: the name stays in Host)
         req.setRawHeader("Host", (b.host() + (b.port() > 0 ? ":" + QString::number(b.port()) : QString())).toUtf8());
+    if (const QByteArray auth = authorization(); !auth.isEmpty())
+        req.setRawHeader("Authorization", auth);
     return req;
 }
 
@@ -461,7 +463,7 @@ static void restartApp() {
     QCoreApplication::quit();
 }
 
-void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool confirmed) {
+void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool confirmed, const QString &sshTarget) {
     const QString url = ServerAddress::normalize(rawUrl);
     QJSValue fn = callback;
     auto fail = [fn](const QString &err) mutable {
@@ -472,7 +474,7 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
         return fail(tr("Enter the server's address, e.g. https://box.your-tailnet.ts.net or http://10.8.0.1:7777"));
     // Plain http only to this computer or a mesh; to a name, only when all its addresses are
     // (and once confirmed: the name's owner decides where it points)
-    checkPlain(url, [this, url, fn, fail, confirmed](const QString &err, bool named, const QString &dial) mutable {
+    checkPlain(url, [this, url, fn, fail, confirmed, sshTarget](const QString &err, bool named, const QString &dial) mutable {
         if (!err.isEmpty())
             return fail(err);
         if (named && !confirmed) {
@@ -480,11 +482,11 @@ void Backend::connectTo(const QString &rawUrl, const QJSValue &callback, bool co
                 fn.call({QJSValue(QString()), QJSValue(tr("%1 is reached over plain http. That's safe only on a mesh that encrypts it (WireGuard, Tailscale, NetBird, ZeroTier, Nebula), never on a LAN. Connect anyway?").arg(QUrl(url).host()))});
             return;
         }
-        probeAndSave(url, dial, fail);
+        probeAndSave(url, dial, sshTarget, fail);
     });
 }
 
-void Backend::probeAndSave(const QString &url, const QString &dial, std::function<void(const QString &)> fail) {
+void Backend::probeAndSave(const QString &url, const QString &dial, const QString &sshTarget, std::function<void(const QString &)> fail) {
     QNetworkRequest req(QUrl(dial + "/api/v1/health"));
     if (dial != url) {
         const QUrl b(url);
@@ -492,9 +494,11 @@ void Backend::probeAndSave(const QString &url, const QString &dial, std::functio
     }
     req.setTransferTimeout(10000);
     QNetworkReply *r = m_net.get(req);
-    connect(r, &QNetworkReply::finished, this, [r, url, fail]() mutable {
+    connect(r, &QNetworkReply::finished, this, [r, url, sshTarget, fail]() mutable {
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // (/health is open on every server since accounts: only one from when servers took a
+        // token refuses it)
         if (status == 401)
             return fail(tr("That server runs an older Switchboard: set it up again from here (On a server → Set it up)."));
         if (r->error() != QNetworkReply::NoError || status != 200)
@@ -505,6 +509,12 @@ void Backend::probeAndSave(const QString &url, const QString &dial, std::functio
             return fail(tr("Couldn't save the server settings."));
         QFile::remove(configDir() + "/server-token"); // from when servers took one
         QFile::remove(configDir() + "/local");
+        QFile::remove(configDir() + "/server-ssh");
+        if (!sshTarget.isEmpty()) { // (where to read its setup code: not a secret)
+            QSaveFile t(configDir() + "/server-ssh");
+            if (t.open(QIODevice::WriteOnly) && t.write(sshTarget.toUtf8()) >= 0)
+                t.commit();
+        }
         restartApp();
     });
 }
@@ -512,12 +522,13 @@ void Backend::probeAndSave(const QString &url, const QString &dial, std::functio
 void Backend::useThisMachine() {
     QFile::remove(configDir() + "/server");
     QFile::remove(configDir() + "/server-token");
+    QFile::remove(configDir() + "/server-ssh");
     markLocal();
     restartApp();
 }
 
 void Backend::chooseServer() {
-    for (const char *f : {"/server", "/server-token", "/local"})
+    for (const char *f : {"/server", "/server-token", "/server-ssh", "/local"})
         QFile::remove(configDir() + f);
     restartApp();
 }
@@ -539,6 +550,8 @@ void Backend::setConnected(bool c) {
         m_baseChecked = false;
         dropServerConnections();
     }
+    if (!c)
+        m_authChecked = false; // (asked again on reconnecting: it may have been claimed, or restored)
     emit connectedChanged();
     if (c)
         setError({});
@@ -553,7 +566,7 @@ void Backend::call(const QString &method, const QString &path, const QVariant &b
     });
 }
 
-void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb) {
+void Backend::callStatus(const QString &method, const QString &path, const QVariant &body, StatusCallback cb, bool reauthed) {
     if (!m_baseChecked) { // nothing goes to a plain-http name before refresh() checked it
         if (!m_error.isEmpty() || ServerAddress::check(QUrl(m_base)) == ServerAddress::Plain::Refused) {
             if (cb)
@@ -568,7 +581,14 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
             cb(0, err, {});
         return;
     }
+    // signed out: nothing but the open routes goes until a session (no burst of refusals)
+    if (signedOut() && !path.startsWith("/auth/") && path != "/health" && path != "/whoami") {
+        if (cb)
+            cb(401, m_signInReason.isEmpty() ? tr("Sign in first.") : m_signInReason, {});
+        return;
+    }
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
+    const QByteArray sentWith = req.rawHeader("Authorization");
     req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     // (a test search or restart may download SearXNG first)
     req.setTransferTimeout(path.startsWith("/models/test") || path.startsWith("/websearch/") ? 600000 : 60000);
@@ -578,10 +598,27 @@ void Backend::callStatus(const QString &method, const QString &path, const QVari
     if (plain.isValid() && !plain.isNull())
         data = QJsonDocument::fromVariant(plain).toJson(QJsonDocument::Compact);
     QNetworkReply *reply = m_net.sendCustomRequest(req, method.toUtf8(), data);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, cb] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb, method, path, body, reauthed, sentWith] {
         reply->deleteLater();
+        if (!sentWith.isEmpty() && sentWith != authorization()) { // (the session it was for has ended: nothing of it is shown)
+            if (cb)
+                cb(401, m_signInReason.isEmpty() ? tr("Sign in first.") : m_signInReason, {});
+            return;
+        }
         const QVariant json = QJsonDocument::fromJson(reply->readAll()).toVariant();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 403 && json.toMap().value("reauth").toBool() && !reauthed && !sentWith.isEmpty()) {
+            // the password again, then the same request once more
+            const QString why = json.toMap().value("error").toString();
+            whenReauthed([this, method, path, body, cb, why, json](bool ok) {
+                if (ok)
+                    callStatus(method, path, body, cb, true);
+                else if (cb)
+                    cb(403, why, json);
+            });
+            return;
+        }
+        authAnswer(status, json.toMap(), sentWith);
         QString err;
         if (reply->error() == QNetworkReply::ConnectionRefusedError || reply->error() == QNetworkReply::HostNotFoundError) {
             setConnected(false);
@@ -704,10 +741,8 @@ QString Backend::serverUpdate() const {
 
 void Backend::loadServer() {
     call("GET", "/whoami", {}, [this](const QString &err, const QVariant &data) {
-        if (err.isEmpty()) {
-            m_server = data.toMap();
-            emit serverChanged();
-        }
+        if (err.isEmpty())
+            applyWhoami(data.toMap());
     });
 }
 
@@ -725,12 +760,22 @@ void Backend::upload(const QString &path, const QString &file, std::function<voi
     req.setTransferTimeout(600000);
     QNetworkReply *reply = m_net.put(req, f);
     f->setParent(reply);
-    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+    const QByteArray sentWith = req.rawHeader("Authorization");
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done, path, file, sentWith] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString err;
         if (status < 200 || status >= 300) {
-            err = QJsonDocument::fromJson(reply->readAll()).toVariant().toMap().value("error").toString();
+            const QVariantMap answer = QJsonDocument::fromJson(reply->readAll()).toVariant().toMap();
+            if (status == 403 && answer.value("reauth").toBool())
+                return whenReauthed([this, path, file, done, answer](bool ok) {
+                    if (ok)
+                        upload(path, file, done);
+                    else
+                        done(answer.value("error").toString());
+                });
+            authAnswer(status, answer, sentWith);
+            err = answer.value("error").toString();
             if (err.isEmpty())
                 err = reply->errorString();
         }
@@ -823,6 +868,44 @@ void Backend::refresh() {
         });
         return;
     }
+    if (m_authChecked && m_connected && gate().isEmpty())
+        return load(); // (known: just the data again)
+    checkAccount();
+}
+
+// Which accounts mode the server is in, then who this app is there: nothing else loads while
+// the window asks to claim it, to sign in, for a second factor or a restore's review. Asked on
+// connecting, and again when an answer says it changed.
+void Backend::checkAccount() {
+    if (m_checkingAuth)
+        return;
+    m_checkingAuth = true;
+    call("GET", "/health", {}, [this](const QString &err, const QVariant &data) {
+        m_checkingAuth = false;
+        if (!err.isEmpty())
+            return; // (unreachable: callStatus tries again)
+        m_authChecked = true;
+        const QString mode = data.toMap().value("auth").toString();
+        if (mode != m_auth) {
+            m_auth = mode;
+            m_claiming = m_claiming && mode == "off";
+            emit accountChanged();
+        }
+        if (gate() == "claim" || gate() == "signin") {
+            closeStream();
+            return;
+        }
+        call("GET", "/whoami", {}, [this](const QString &err, const QVariant &data) {
+            if (!err.isEmpty())
+                return;
+            applyWhoami(data.toMap());
+            if (gate().isEmpty())
+                load();
+        });
+    });
+}
+
+void Backend::load() {
     call("GET", "/projects", {}, [this](const QString &err, const QVariant &data) {
         if (!err.isEmpty())
             return;
@@ -851,10 +934,243 @@ void Backend::refresh() {
         startStream();
 }
 
+// ---------- accounts ----------
+
+QString Backend::gate() const {
+    if (m_auth == "setup" || (m_auth == "off" && m_claiming))
+        return "claim";
+    if (m_auth != "required")
+        return {};
+    if (authorization().isEmpty())
+        return "signin";
+    if (m_totpSetup || m_user.value("totp_required").toBool())
+        return "totp";
+    if (m_restoreReview)
+        return "review";
+    return {};
+}
+
+bool Backend::signedOut() const {
+    return m_auth == "setup" || (m_auth == "required" && authorization().isEmpty());
+}
+
+void Backend::applyWhoami(const QVariantMap &who) {
+    m_server = who;
+    emit serverChanged();
+    const QVariantMap user = who.value("user").toMap();
+    const bool review = who.value("restore_review").toBool();
+    if (user != m_user || review != m_restoreReview || m_totpSetup) {
+        m_user = user;
+        m_restoreReview = review;
+        m_totpSetup = false; // (whoami's totp_required says it now)
+        emit accountChanged();
+    }
+}
+
+QVariantMap Backend::device() {
+    return {{"name", QSysInfo::machineHostName()}, {"kind", "desktop"}};
+}
+
+QString Backend::localDataDir() {
+    if (const QString dev = qEnvironmentVariable("SB_DATA"); !dev.isEmpty())
+        return dev;
+    const QString xdg = qEnvironmentVariable("XDG_DATA_HOME"); // (as switchboardd reads it)
+    return (xdg.isEmpty() ? QDir::homePath() + "/.local/share" : xdg) + "/switchboard";
+}
+
+void Backend::startSession(const QString &path, const QVariantMap &body, const QJSValue &callback) {
+    QJSValue fn = callback;
+    callStatus("POST", path, body, [this, fn](int status, const QString &err, const QVariant &data) mutable {
+        QVariantMap answer = data.toMap();
+        const QString token = answer.take("token").toString(); // (QML never sees it)
+        if (err.isEmpty() && !token.isEmpty()) {
+            setToken(token);
+            m_user = answer.value("user").toMap();
+            m_signInReason.clear();
+            m_claiming = false;
+            m_auth = "required"; // (claimed now, if it wasn't)
+            emit accountChanged();
+            checkAccount(); // (whoami: a second factor or a restore's review may come first)
+        }
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(status), err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(answer)});
+    });
+}
+
+void Backend::signIn(const QString &name, const QString &password, const QString &totp, const QJSValue &callback) {
+    QVariantMap body{{"name", name.trimmed()}, {"password", password}, {"device", device()}};
+    if (!totp.trimmed().isEmpty())
+        body["totp"] = totp.trimmed();
+    startSession("/auth/login", body, callback);
+}
+
+void Backend::claim(const QString &setupCode, const QString &name, const QString &password, const QJSValue &callback) {
+    startSession("/auth/claim", {{"setup_code", setupCode.trimmed()}, {"name", name.trimmed()}, {"password", password}, {"device", device()}}, callback);
+}
+
+void Backend::acceptCode(const QString &code, const QString &name, const QString &password, const QJSValue &callback) {
+    startSession("/auth/accept", {{"code", code.trimmed()}, {"name", name.trimmed()}, {"password", password}, {"device", device()}}, callback);
+}
+
+void Backend::signOut() {
+    call("POST", "/auth/logout", {}, [this](const QString &, const QVariant &) { dropSession({}); });
+}
+
+void Backend::claimServer(bool on) {
+    if (on == m_claiming || (on && m_auth != "off"))
+        return;
+    m_claiming = on;
+    emit accountChanged();
+    if (!on)
+        refresh();
+}
+
+bool Backend::authAnswer(int status, const QVariantMap &body, const QByteArray &sentWith) {
+    if (status == 401 && body.value("signin").toBool()) {
+        if (m_auth != "required")
+            checkAccount(); // (claimed meanwhile: /health says so)
+        else if (!sentWith.isEmpty() && sentWith == authorization())
+            dropSession(body.value("error").toString()); // (once: the parallel refusals that follow sent the same token)
+        return true;
+    }
+    if (status == 401 && m_auth.isEmpty() && !body.contains("totp")) { // a server from before accounts that took a token
+        setError(tr("That server runs an older Switchboard: set it up again from here (On a server → Set it up)."));
+        return true;
+    }
+    if (status == 403 && body.value("totp_setup").toBool()) {
+        if (!m_totpSetup) {
+            m_totpSetup = true;
+            closeStream();
+            emit accountChanged();
+        }
+        return true;
+    }
+    return false;
+}
+
+void Backend::dropSession(const QString &reason) {
+    setToken({});
+    m_user.clear();
+    m_signInReason = reason;
+    m_totpSetup = m_restoreReview = false;
+    closeStream();
+    for (auto &then : std::exchange(m_reauthWaiting, {}))
+        then(false);
+    clearData();
+    emit accountChanged();
+}
+
+// what a session loaded, so the next one (perhaps someone else's) starts from nothing
+void Backend::clearData() {
+    m_projects.clear();
+    m_projectId.clear();
+    m_project.clear();
+    m_threads.clear();
+    m_threadId.clear();
+    m_todos.clear();
+    m_models.clear();
+    m_providers.clear();
+    m_inbox.clear();
+    m_artifacts.clear();
+    m_artifact.clear();
+    m_machines.clear();
+    m_pulls.clear();
+    m_automations.clear();
+    m_connections.clear();
+    m_mcpServers.clear();
+    m_backup.clear();
+    m_pendingSpawns.clear();
+    m_history.clear();
+    m_historyOrder.clear();
+    m_todosOf.clear();
+    m_stageOf.clear();
+    m_drafts.clear();
+    m_lastEventId = 0;
+    m_chat.clear();
+    rebuildTree();
+    emit projectsChanged();
+    emit projectChanged();
+    emit threadSelected();
+    emit threadChanged();
+    emit todosChanged();
+    emit modelsChanged();
+    emit inboxChanged();
+    emit artifactsChanged();
+    emit artifactChanged();
+    emit machinesChanged();
+    emit pullsChanged();
+    emit automationsChanged();
+    emit connectionsChanged();
+    emit mcpServersChanged();
+    emit backupChanged();
+}
+
+void Backend::whenReauthed(std::function<void(bool)> then) {
+    m_reauthWaiting << std::move(then);
+    if (m_reauthWaiting.size() == 1)
+        emit reauthRequested();
+}
+
+void Backend::reauth(const QString &password, const QString &totp, const QJSValue &callback) {
+    QJSValue fn = callback;
+    QVariantMap body{{"password", password}};
+    if (!totp.trimmed().isEmpty())
+        body["totp"] = totp.trimmed();
+    callStatus("POST", "/auth/reauth", body, [this, fn](int, const QString &err, const QVariant &data) mutable {
+        if (fn.isCallable() && m_engine)
+            fn.call({err.isEmpty() ? QJSValue(QJSValue::NullValue) : QJSValue(err), m_engine->toScriptValue(data)});
+        if (err.isEmpty())
+            for (auto &then : std::exchange(m_reauthWaiting, {}))
+                then(true);
+    });
+}
+
+void Backend::cancelReauth() {
+    for (auto &then : std::exchange(m_reauthWaiting, {}))
+        then(false);
+}
+
+void Backend::readSetupCode(const QJSValue &callback) {
+    QJSValue fn = callback;
+    auto reply = [this, fn](const QString &code, const QString &from) mutable {
+        static const QRegularExpression shape("^[A-Za-z0-9-]{8,64}$");
+        if (fn.isCallable() && m_engine)
+            fn.call({QJSValue(shape.match(code).hasMatch() ? code : QString()), QJSValue(from)});
+    };
+    // /health first: it writes a new code when the last one ran out
+    call("GET", "/health", {}, [this, reply](const QString &, const QVariant &) mutable {
+        const QHostAddress host(QUrl(m_base).host());
+        if (!chosenServer().remote && (host.isLoopback() || QUrl(m_base).host() == "localhost")) {
+            QFile f(localDataDir() + "/setup-code");
+            return reply(f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString(), "local");
+        }
+        QFile t(configDir() + "/server-ssh");
+        const QString target = t.open(QIODevice::ReadOnly) ? QString::fromUtf8(t.readAll()).trimmed() : QString();
+        static const QRegularExpression targetRe("^[A-Za-z0-9._@-]+$"); // (as HostSetup takes it)
+        if (target.isEmpty() || !targetRe.match(target).hasMatch() || target.startsWith('-'))
+            return reply({}, {});
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [p, reply, target](int code) mutable {
+            p->deleteLater();
+            const QString out = QString::fromUtf8(p->readAllStandardOutput()).trimmed().section('\n', -1).trimmed();
+            reply(code == 0 ? out : QString(), "ssh " + target);
+        });
+        connect(p, &QProcess::errorOccurred, this, [p, reply](QProcess::ProcessError e) mutable {
+            if (e != QProcess::FailedToStart)
+                return;
+            p->deleteLater();
+            reply({}, {});
+        });
+        p->start("ssh", HostSetup::sshOptions() << target << "cat \"${XDG_DATA_HOME:-$HOME/.local/share}/switchboard/setup-code\"");
+    });
+}
+
 // One live stream for all projects (the sidebar shows every project's agents). The first
 // time: note the newest event, load the chats, then stream from that event, so the replay
 // applies on top of the snapshot in order. After that a reconnect resumes where it stopped.
 void Backend::startStream() {
+    if (!gate().isEmpty())
+        return;
     if (m_lastEventId > 0) {
         openStream();
         return;
@@ -2357,6 +2673,7 @@ void Backend::download(const QString &path, const QString &file, const QJSValue 
         return finish(tr("Couldn't write %1: %2").arg(target, out->errorString()), {});
     QNetworkRequest req = serverRequest(QUrl(dialBase() + "/api/v1" + path));
     req.setTransferTimeout(120000); // (between bytes: a big export streams as it's made)
+    const QByteArray sentWith = req.rawHeader("Authorization");
     QNetworkReply *reply = m_net.get(req);
     m_download = reply;
     auto failed = std::make_shared<QByteArray>(); // an error answer's body, never written to the file
@@ -2373,13 +2690,25 @@ void Backend::download(const QString &path, const QString &file, const QJSValue 
         if (onProgress.isCallable() && m_engine)
             onProgress.call({QJSValue(double(*bytes))});
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, out, failed, target, finish]() mutable {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, out, failed, target, finish, path, file, onProgress, onDone, sentWith]() mutable {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         QString err;
         if (status >= 300) {
             failed->append(reply->readAll());
-            err = QJsonDocument::fromJson(*failed).toVariant().toMap().value("error").toString();
+            const QVariantMap answer = QJsonDocument::fromJson(*failed).toVariant().toMap();
+            err = answer.value("error").toString();
+            if (status == 403 && answer.value("reauth").toBool()) { // the password again, then once more
+                out->cancelWriting();
+                m_download = nullptr;
+                return whenReauthed([this, path, file, onProgress, onDone, finish, err](bool ok) mutable {
+                    if (ok)
+                        download(path, file, onProgress, onDone);
+                    else
+                        finish(err, {});
+                });
+            }
+            authAnswer(status, answer, sentWith);
             if (err.isEmpty())
                 err = tr("The server answered %1.").arg(status);
         } else if (out->error() != QFileDevice::NoError) {
@@ -2478,6 +2807,8 @@ void Backend::openStream() {
     closeStream();
     if (QString err; !serverOk(&err))
         return; // (refresh() opens it once the address is checked)
+    if (!gate().isEmpty())
+        return; // (signed out: signing in opens it)
     QUrl url(dialBase() + "/api/v1/stream");
     QUrlQuery q;
     q.addQueryItem("since", QString::number(m_lastEventId));
@@ -2490,14 +2821,17 @@ void Backend::openStream() {
     const int gen = ++m_streamGeneration;
     m_streamBuf.clear();
     m_stream = m_net.get(req);
+    const QByteArray sentWith = req.rawHeader("Authorization");
     connect(m_stream, &QNetworkReply::readyRead, this, &Backend::onStreamData);
-    connect(m_stream, &QNetworkReply::finished, this, [this, gen] {
+    connect(m_stream, &QNetworkReply::finished, this, [this, gen, sentWith] {
         if (gen != m_streamGeneration || !m_stream)
             return;
         QNetworkReply *r = m_stream;
         m_stream = nullptr;
         r->deleteLater();
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status >= 400 && authAnswer(status, QJsonDocument::fromJson(m_streamBuf + r->readAll()).toVariant().toMap(), sentWith))
+            return; // (signing in opens it again)
         if (r->error() == QNetworkReply::ConnectionRefusedError)
             setConnected(false);
         m_reconnect.start(); // resumes from m_lastEventId, so nothing is missed

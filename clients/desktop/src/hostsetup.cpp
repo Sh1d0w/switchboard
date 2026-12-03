@@ -107,7 +107,7 @@ void HostSetup::begin(const QString &mode, const QString &target) {
     connectStep();
 }
 
-QStringList HostSetup::sshOptions() const {
+QStringList HostSetup::sshOptions() {
     // keys only (the agent may ask to approve), no prompts the app can't answer; a host seen
     // for the first time is remembered
     return {"-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=accept-new", "-o", "ServerAliveInterval=15"};

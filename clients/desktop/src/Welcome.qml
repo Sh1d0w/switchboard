@@ -54,7 +54,8 @@ Rectangle {
                 return
             }
             // (the setup chose this address: no need to confirm plain http to it)
-            backend.connectTo(result.url, (e) => { welcome.err = e || ""; hostSetup.cancel() }, true)
+            // (and where it was set up: the claim reads its setup code there)
+            backend.connectTo(result.url, (e) => { welcome.err = e || ""; hostSetup.cancel() }, true, welcome.sshTarget)
         }
     }
 
