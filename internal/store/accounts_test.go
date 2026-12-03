@@ -53,3 +53,35 @@ func TestSessionsExpire(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// A restored server ends every session, token and invitation from the backup, and lets
+// only admins in until one has reviewed people and machines.
+func TestRestoreResetsTrust(t *testing.T) {
+	s := testStore(t)
+	u := &User{Name: "mara", Admin: true}
+	_ = s.ClaimServer(u, "hash")
+	_, _ = s.CreateSession(u.ID, SessionPhone, "phone", "h1")
+	_ = s.CreateAccessToken(&AccessToken{UserID: u.ID, Name: "ci", Expires: now() + day}, "h2")
+	_ = s.CreateInvite(&Invite{Admin: true, Expires: now() + day}, "h3")
+	if err := s.PrepareRestored(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SessionByToken("h1"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a session from the backup still works")
+	}
+	if _, _, err := s.AccessTokenByHash("h2"); !errors.Is(err, ErrNotFound) {
+		t.Fatal("a token from the backup still works")
+	}
+	if l, _ := s.Invites(); len(l) != 0 {
+		t.Fatal("an invitation from the backup is still pending")
+	}
+	if s.Setting("restore_review") != "1" {
+		t.Fatal("no review asked for")
+	}
+	// a backup from before accounts: nothing to review
+	s2 := testStore(t)
+	_ = s2.PrepareRestored()
+	if s2.Setting("restore_review") != "" {
+		t.Fatal("a review asked for on a server without accounts")
+	}
+}

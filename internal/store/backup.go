@@ -149,6 +149,14 @@ func (s *Store) stopRestored() error {
 		{`UPDATE automation_runs SET status='stopped', ended=?, error='the server was restored from a backup' WHERE status IN ('starting','running','needs_you')`, []any{now()}},
 		// a backup holds refresh tokens that may have been rotated since: sign in again
 		{`UPDATE mcp_servers SET status='needs_auth', status_detail='Restored from a backup: sign in again' WHERE auth='oauth' AND status!='new'`, nil},
+		// Nothing revoked after the backup comes back: every session, personal token and
+		// invitation in it ends, and only admins sign in until one has reviewed people and
+		// machines (POST /api/v1/auth/restore-review/done).
+		{`DELETE FROM sessions`, nil},
+		{`DELETE FROM access_tokens`, nil},
+		{`DELETE FROM invites`, nil},
+		{`INSERT INTO settings(key,value) SELECT 'restore_review','1' WHERE EXISTS (SELECT 1 FROM users)
+			ON CONFLICT(key) DO UPDATE SET value='1'`, nil},
 	} {
 		if _, err := tx.Exec(q.sql, q.args...); err != nil {
 			return err

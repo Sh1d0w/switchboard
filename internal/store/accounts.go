@@ -664,17 +664,6 @@ func (s *Store) ClaimServer(u *User, passwordHash string) error {
 	return tx.Commit()
 }
 
-// RevokeAllCredentials ends every session and personal token, and drops pending
-// invitations (a restored server: what was revoked after the backup mustn't come back).
-func revokeAllCredentials(x execer) error {
-	for _, q := range []string{`DELETE FROM sessions`, `DELETE FROM access_tokens`, `DELETE FROM invites`} {
-		if _, err := x.Exec(q); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // PruneCredentials removes expired sessions, tokens and invitations.
 func (s *Store) PruneCredentials() error {
 	s.mu.Lock()
