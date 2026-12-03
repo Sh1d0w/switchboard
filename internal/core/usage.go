@@ -13,11 +13,10 @@ import (
 )
 
 // recordUsage stores one model response's tokens (measured by the gateway) with its cost at
-// the model's current prices, for the chat that asked.
+// the model's current prices, for the chat that asked. A response whose vendor reported no
+// usage (a local server without usage chunks) is still a request: it's stored as a row of
+// zeros, so requests are counted and unmetered ones can be told apart.
 func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
-	if u.input+u.output+u.cached+u.cacheWrite == 0 {
-		return
-	}
 	if err := e.addUsage(t.ProjectID, t.ID, m, u); err != nil {
 		log.Printf("usage of chat %s on %s not recorded: %v", t.ID, m.ID, err)
 	}

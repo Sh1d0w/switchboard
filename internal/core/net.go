@@ -481,7 +481,9 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						outOfCredits()
 					}
 					u = u.normalise(k)
-					g.e.recordUsage(t, m, u)
+					if !countsTokens(r.URL.Path) && mt.errCode == 0 { // counting tokens is free, and an error is no reply
+						g.e.recordUsage(t, m, u)
+					}
 					if compaction {
 						g.e.compacted(t, mt.text.String())
 					} else {
@@ -499,4 +501,10 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	rp.ServeHTTP(w, r)
+}
+
+// countsTokens is whether a gateway path only counts a request's tokens (Anthropic's
+// count_tokens, Google's countTokens): free, and no model request.
+func countsTokens(path string) bool {
+	return strings.HasSuffix(path, "/count_tokens") || strings.HasSuffix(path, ":countTokens")
 }
