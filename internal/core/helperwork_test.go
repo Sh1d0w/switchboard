@@ -666,3 +666,37 @@ func TestReportLedLastStep(t *testing.T) {
 		t.Error("a report-led step mid-list was taken for the report")
 	}
 }
+
+// A follow-up's result sent to the coordinator as a message, with everything else done, ticks
+// the report step (it was left open: the turn ended on send_message, not report); while other
+// work is open, a message to the coordinator ticks nothing.
+func TestReportStepTickedByMessageToParent(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo"}
+	_ = e.st.CreateProject(p)
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	h := &store.Thread{ProjectID: p.ID, ParentID: lead.ID, Kind: "sub", Status: "running"}
+	_ = e.st.CreateThread(h)
+	set := func(items ...todoItem) {
+		raw, _ := json.Marshal(items)
+		if err := e.st.SetTodos(h.ID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send := func() {
+		if _, err := call(t, e, h, "send_message", `{"to":"`+lead.ID+`","text":"Neg merged, go test passes"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(todoItem{Content: "Fix the bug", Status: "in_progress"}, todoItem{Content: "Report to the coordinator", Status: "pending"})
+	send()
+	if items := e.todosOf(h); items[1].Status != "pending" {
+		t.Errorf("work still open, yet the report step was ticked: %+v", items)
+	}
+	set(todoItem{Content: "Merge Neg", Status: "completed"}, todoItem{Content: "Report exact test output", Status: "in_progress"})
+	send()
+	if items := e.todosOf(h); items[1].Status != "completed" {
+		t.Errorf("everything else done, the result sent: %+v", items)
+	}
+}
