@@ -79,15 +79,19 @@ Popup {
     }
     Timer { id: debounce; interval: 300; onTriggered: picker.load() }
 
-    contentItem: ColumnLayout {
+    contentItem: Item {
+        ColumnLayout {
         spacing: 10
-        Row {
+        anchors.fill: parent
+        Text {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.leftMargin: 18
-            Layout.rightMargin: 12
-            Text { textFormat: Text.PlainText; anchors.verticalCenter: parent.verticalCenter; text: qsTr("Add a repository"); color: Ui.strong; font.pixelSize: Ui.fontLarge + 1; font.weight: Font.DemiBold }
-            Item { Layout.fillWidth: true }
-            IconButton { icon: "x"; iconSize: 18; implicitWidth: 32; implicitHeight: 32; tip: qsTr("Close"); onClicked: picker.close() }
+            Layout.rightMargin: 60
+            text: qsTr("Add a repository")
+            color: Ui.strong
+            font.pixelSize: Ui.fontLarge + 1
+            font.weight: Font.DemiBold
         }
         Flow {
             Layout.fillWidth: true
@@ -208,5 +212,22 @@ Popup {
             }
         }
         Item { Layout.preferredHeight: 8 }
+        }
+
+        // corner close: above the layout, anchored to the modal itself
+        IconButton {
+            id: pickerCloseButton
+            objectName: "pickerClose"
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.topMargin: 10
+            anchors.rightMargin: 10
+            icon: "x"
+            iconSize: 18
+            implicitWidth: 32
+            implicitHeight: 32
+            tip: qsTr("Close")
+            onClicked: picker.close()
+        }
     }
 }
