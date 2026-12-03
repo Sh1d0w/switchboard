@@ -20,12 +20,14 @@ Popup {
 
     ListModel { id: repoRows } // (rows only come and go: its count tells the bindings)
     // the urls already in the form, normalized the same way the picker normalizes the repositories
-    // it offers, so a row already added shows the green check in the picker
+    // it offers, so a row already added shows the green check in the picker (lowercase scheme,
+    // host and, for remote URLs, path; local paths keep their case)
     function normUrl(u) {
         let s = String(u || "").trim()
         if (!s) return ""
         const m = s.match(/^([a-z][a-z0-9+.-]*):\/\/([^/]+)(.*)$/i)
-        if (m) s = m[1].toLowerCase() + "://" + m[2].toLowerCase() + m[3].replace(/\/+$/, "").replace(/\.git$/i, "")
+        if (m) s = m[1].toLowerCase() + "://" + m[2].toLowerCase()
+                   + m[3].toLowerCase().replace(/\/+$/, "").replace(/\.git$/i, "")
         else s = s.replace(/\/+$/, "").replace(/\.git$/i, "")
         return s
     }

@@ -3241,6 +3241,10 @@ private slots:
         h.click(qobject_cast<QQuickItem *>(addBtn));
         QCOMPARE(h.eval(pd, "repoRows.count").toInt(), 2);
         QCOMPARE(h.eval(picker, "urlField.text").toString(), QString("https://github.com/o/app.git"));
+        // the duplicate hint shows while the typed URL is already in the project
+        QObject *hint = h.find("duplicateHint");
+        QCOMPARE(hint->property("visible").toBool(), true);
+        h.shot("repo-picker-duplicate");
         QMetaObject::invokeMethod(picker, "close");
         QStringList bad;
         for (const QString &w : h.warnings)
