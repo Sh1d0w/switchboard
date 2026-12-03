@@ -157,13 +157,16 @@ func unreferencedBlobs(tx *sql.Tx, shas []string) ([]string, error) {
 		if !ValidBlobSHA(sha) || tx.QueryRow(`SELECT 1 FROM blobs WHERE sha=?`, sha).Scan(&one) != nil {
 			continue
 		}
-		like := "%" + sha + "%"
-		if tx.QueryRow(`SELECT 1 FROM uploads WHERE sha=? LIMIT 1`, sha).Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM events WHERE payload LIKE ? LIMIT 1`, like).Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM artifact_versions WHERE content LIKE ? LIMIT 1`, like).Scan(&one) == nil ||
-			// a message still waiting for its chat, or a question
-			tx.QueryRow(`SELECT 1 FROM mailbox WHERE body LIKE ? OR attachments LIKE ? LIMIT 1`, like, like).Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM inbox WHERE body LIKE ? LIMIT 1`, like).Scan(&one) == nil {
+		if tx.QueryRow(`SELECT 1 FROM uploads WHERE sha=? LIMIT 1`, sha).Scan(&one) == nil {
+			continue
+		}
+		// a message's attachments or an agent's media, an artifact, a message still waiting
+		// for its chat, a question (blobrefs.go)
+		live, err := liveRef(tx, sha, "")
+		if err != nil {
+			return nil, err
+		}
+		if live {
 			continue
 		}
 		if _, err := tx.Exec(`DELETE FROM blobs WHERE sha=?`, sha); err != nil {

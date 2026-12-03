@@ -27,27 +27,20 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 	}
 	defer tx.Rollback()
 	in, args := inList(ids)
-	// blobs these chats refer to (in their transcripts and artifacts), checked again after
-	// they're gone
+	// blobs these chats refer to (in their transcripts, artifacts, messages and questions),
+	// checked again after they're gone
 	candidates := map[string]bool{}
-	for _, q := range []string{
-		`SELECT payload FROM events WHERE thread_id IN ` + in + ` AND payload LIKE '%sha%'`,
-		`SELECT content FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
-	} {
-		rows, err := tx.Query(q, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var p string
-			if rows.Scan(&p) == nil {
-				for _, sha := range shaRefRe.FindAllString(p, -1) {
-					candidates[sha] = true
-				}
-			}
-		}
-		rows.Close()
+	rows, err := tx.Query(`SELECT DISTINCT sha FROM blob_refs WHERE thread_id IN `+in, args...)
+	if err != nil {
+		return nil, err
 	}
+	for rows.Next() {
+		var sha string
+		if rows.Scan(&sha) == nil {
+			candidates[sha] = true
+		}
+	}
+	rows.Close()
 	uploaded, err := forgetUploads(tx, ids) // files sent or about to be (none in a transcript yet)
 	if err != nil {
 		return nil, err
@@ -69,6 +62,7 @@ func (s *Store) DeleteThreads(ids []string) (orphanBlobs []string, err error) {
 		`DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE thread_id IN ` + in + `)`,
 		`DELETE FROM artifacts WHERE thread_id IN ` + in,
 		`DELETE FROM threads WHERE id IN ` + in,
+		`DELETE FROM blob_refs WHERE thread_id IN ` + in, // (every row they name went above)
 	} {
 		if _, err := tx.Exec(q, args...); err != nil {
 			return nil, err
@@ -115,12 +109,11 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 	// stays (no longer owned by any)
 	for _, sha := range owned {
 		var one int
-		if tx.QueryRow(`SELECT 1 FROM events WHERE project_id!=? AND payload LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM uploads u JOIN threads t ON t.id=u.thread_id WHERE t.project_id!=? AND u.sha=? LIMIT 1`, id, sha).Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM artifact_versions v JOIN artifacts a ON a.id=v.artifact_id WHERE a.project_id!=? AND v.content LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil ||
-			// a message waiting in another project's chat, or a question there
-			tx.QueryRow(`SELECT 1 FROM mailbox m JOIN threads t ON t.id=m.thread_id WHERE t.project_id!=? AND (m.body LIKE ? OR m.attachments LIKE ?) LIMIT 1`, id, "%"+sha+"%", "%"+sha+"%").Scan(&one) == nil ||
-			tx.QueryRow(`SELECT 1 FROM inbox WHERE project_id!=? AND body LIKE ? LIMIT 1`, id, "%"+sha+"%").Scan(&one) == nil {
+		other, err := liveRef(tx, sha, id)
+		if err != nil {
+			return nil, err
+		}
+		if other || tx.QueryRow(`SELECT 1 FROM uploads u JOIN threads t ON t.id=u.thread_id WHERE t.project_id!=? AND u.sha=? LIMIT 1`, id, sha).Scan(&one) == nil {
 			if _, err := tx.Exec(`UPDATE blobs SET project_id='' WHERE sha=?`, sha); err != nil {
 				return nil, err
 			}
@@ -142,6 +135,7 @@ func (s *Store) DeleteProject(id string) (blobs []string, err error) {
 		`DELETE FROM artifact_versions WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id=?)`,
 		`DELETE FROM artifacts WHERE project_id=?`,
 		`DELETE FROM blobs WHERE project_id=?`,
+		`DELETE FROM blob_refs WHERE project_id=?`, // (every row they name went above)
 		`DELETE FROM secrets WHERE project_id=?`,
 		`DELETE FROM mcp_calls WHERE project_id=?`, // connected tools (mcp.go), with its own servers
 		`DELETE FROM pull_requests WHERE project_id=?`,

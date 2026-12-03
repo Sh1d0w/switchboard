@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -217,6 +218,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(auditSchema); err != nil { // who did what (audit.go)
 		return nil, fmt.Errorf("audit schema: %w", err)
 	}
+	if _, err := db.Exec(blobRefsSchema); err != nil { // which rows mention which blobs (blobrefs.go)
+		return nil, fmt.Errorf("blob refs schema: %w", err)
+	}
 	for _, f := range []string{path, path + "-wal", path + "-shm"} { // transcripts: this user's only
 		if err := os.Chmod(f, 0o600); err != nil && !os.IsNotExist(err) {
 			return nil, err
@@ -252,6 +256,9 @@ func Open(path string) (*Store, error) {
 	}
 	if err := uniqueProviderNames(db); err != nil {
 		return nil, err
+	}
+	if err := healBlobRefs(db); err != nil { // (after the migrations: it reads mailbox.attachments)
+		return nil, fmt.Errorf("blob refs: %w", err)
 	}
 	return &Store{db: db}, nil
 }
@@ -1225,12 +1232,22 @@ func (s *Store) AppendEvent(e *Event) error {
 	if len(e.Payload) == 0 {
 		e.Payload = json.RawMessage("{}")
 	}
-	res, err := s.db.Exec(`INSERT INTO events(project_id,thread_id,type,payload,ts) VALUES(?,?,?,?,?)`, e.ProjectID, e.ThreadID, e.Type, string(e.Payload), e.TS)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	e.ID, err = res.LastInsertId()
-	return err
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO events(project_id,thread_id,type,payload,ts) VALUES(?,?,?,?,?)`, e.ProjectID, e.ThreadID, e.Type, string(e.Payload), e.TS)
+	if err != nil {
+		return err
+	}
+	if e.ID, err = res.LastInsertId(); err != nil {
+		return err
+	}
+	if err := addRefs(tx, refEvent, strconv.FormatInt(e.ID, 10), e.ProjectID, e.ThreadID, string(e.Payload)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ToolCallIDs returns the ids of a thread's newest n tool calls, oldest first (without their
@@ -1422,13 +1439,24 @@ func (s *Store) PutMail(m *Mail) error {
 	if !fromUser(m.FromThread, m.Kind) || m.PassedOn {
 		m.Grant.Ask = nil
 	}
-	res, err := s.db.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), attachmentsJSON(m.Attachments), askJSON(m.Grant.Ask), m.RunLine)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	m.ID, _ = res.LastInsertId()
-	return nil
+	defer tx.Rollback()
+	atts := attachmentsJSON(m.Attachments)
+	res, err := tx.Exec(`INSERT INTO mailbox(thread_id,from_thread,kind,body,created,grant_push,grant_pr,attachments,grant_ask,run_line) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		m.ThreadID, m.FromThread, m.Kind, m.Body, m.Created, b2i(m.Grant.Push), b2i(m.Grant.PR), atts, askJSON(m.Grant.Ask), m.RunLine)
+	if err != nil {
+		return err
+	}
+	if m.ID, err = res.LastInsertId(); err != nil {
+		return err
+	}
+	if err := addRefs(tx, refMailbox, strconv.FormatInt(m.ID, 10), threadProject(tx, m.ThreadID), m.ThreadID, m.Body, atts); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Mailbox states: 0 pending, -2 in flight (handed to the runner, not yet confirmed),
@@ -1778,6 +1806,9 @@ func (s *Store) CreateArtifact(a *Artifact) error {
 	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, 1, a.Content, a.Author, a.Created); err != nil {
 		return err
 	}
+	if err := addRefs(tx, refArtifact, a.ID+"/1", a.ProjectID, a.ThreadID, a.Content); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -1813,6 +1844,9 @@ func (s *Store) UpdateArtifact(id string, baseVersion int, content, author, titl
 		return nil, err
 	}
 	if _, err := tx.Exec(`INSERT INTO artifact_versions(artifact_id,version,content,author,ts) VALUES(?,?,?,?,?)`, a.ID, a.Version, content, author, a.Updated); err != nil {
+		return nil, err
+	}
+	if err := addRefs(tx, refArtifact, a.ID+"/"+strconv.Itoa(a.Version), a.ProjectID, a.ThreadID, content); err != nil {
 		return nil, err
 	}
 	a.Content, a.Author = content, author
@@ -2112,8 +2146,18 @@ func (s *Store) PutInbox(it *InboxItem) error {
 	defer s.mu.Unlock()
 	it.ID = NewID("ib_")
 	it.Created = now()
-	_, err := s.db.Exec(`INSERT INTO inbox(id,project_id,thread_id,kind,body,created,ask) VALUES(?,?,?,?,?,?,?)`, it.ID, it.ProjectID, it.ThreadID, it.Kind, it.Body, it.Created, string(it.Ask))
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO inbox(id,project_id,thread_id,kind,body,created,ask) VALUES(?,?,?,?,?,?,?)`, it.ID, it.ProjectID, it.ThreadID, it.Kind, it.Body, it.Created, string(it.Ask)); err != nil {
+		return err
+	}
+	if err := addRefs(tx, refInbox, it.ID, it.ProjectID, it.ThreadID, it.Body); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AnswerInbox records the answer to a pending item. check, if given, may refuse or reword
