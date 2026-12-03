@@ -17,8 +17,7 @@ API level 2. `GET /health` says which mode the server is in (`auth`), and every 
 
 | `auth` | Meaning | The client |
 |---|---|---|
-| `setup` | New, empty, nobody has claimed it | Shows **Claim this server**: setup code, name, password (twice). The code is printed in the server's log and written to `<data>/setup-code` (0600); it works for an hour, once, then a new one replaces it. The desktop reads it itself when the server is on this computer (`~/.local/share/switchboard/setup-code`) or set up over SSH (`cat` it there); otherwise the person types it. Also allowed with the code in `X-Setup-Code`: `GET /backup`, `POST /restore/list`, `POST /restore`, `GET /restore` (restoring a backup onto a new server) |
-| `off` | Upgraded from before accounts; anyone who reaches it is the admin, as before | Works as before, with a banner "Accounts are off. Anyone who reaches this server can use and manage it." and **Turn on accounts** (the same claim) |
+| `setup` | Nobody has claimed it: a new server, or one upgraded from before accounts (its data is kept and answers once it's claimed) | Shows **Claim this server**: setup code, name, password (twice). The code is printed in the server's log and written to `<data>/setup-code` (0600); it works for an hour, once, then a new one replaces it. The desktop reads it itself when the server is on this computer (`~/.local/share/switchboard/setup-code`) or set up over SSH (`cat` it there); otherwise the person types it. Also allowed with the code in `X-Setup-Code`: `GET /backup`, `POST /restore/list`, `POST /restore`, `GET /restore` (restoring a backup onto a new server) |
 | `required` | Claimed | Every request carries a token. A 401 means sign in (or unlock) again |
 
 **Tokens.** Opaque bearer tokens, sent as `Authorization: Bearer <token>` on every request: REST, the event stream, attachments, artifacts, images and downloads (no cookies, no query strings). `sbs_…` is an app session (from claim, login or an invitation); `sbp_…` a personal access token (scripts). Keep a session as the plan says: the desktop in memory only (gone when the app quits); Android encrypted with a Keystore key that needs strong biometrics, unlocked at start and after `relock_minutes` in the background; `sbctl` in a 0600 file.
@@ -168,8 +167,8 @@ Until the client is connected and has at least one provider and one project, the
 
 | Call | Answer |
 |---|---|
-| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "api": <n>, "time": "<RFC 3339>", "auth": "setup" \| "off" \| "required"}`. Open, always 200 |
-| `GET /api/v1/whoami` | Open. Without a valid token only `{"version", "api", "auth"}`. Signed in (or accounts `off`): also `{"arch", "updatable", "restartable", "url", "network"}`: the server's CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below); and with accounts on, `user` (below), `relock_minutes` and `restore_review`. `api` is the client API level (`core.APIVersion`, an integer; missing from servers older than it) |
+| `GET /api/v1/health` | `{"ok": true, "mode": "local", "version": "<build>", "api": <n>, "time": "<RFC 3339>", "auth": "setup" \| "required"}` (servers before phase 5 can also say `off`: treat it as `setup`). Open, always 200 |
+| `GET /api/v1/whoami` | Open. Without a valid token only `{"version", "api", "auth"}`. Signed in: also `{"arch", "updatable", "restartable", "url", "network"}`: the server's CPU (`amd64`, `arm64`), whether it can replace its own binary, whether it can restart itself, its main public URL, and how it's reached (below); `managed` (`-enterprise`: hide the app's server update, `updatable` is false); and with accounts on, `user` (below), `relock_minutes` and `restore_review`. `api` is the client API level (`core.APIVersion`, an integer; missing from servers older than it) |
 
 **API level 2** (accounts) means: the server may answer 401 and expects `Authorization: Bearer <token>` on every request (section "Accounts and signing in"). A level-1 client can't sign in, so it must be updated.
 

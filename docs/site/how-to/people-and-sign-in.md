@@ -24,8 +24,9 @@ characters or more. With sbctl, run `sbctl claim --code-file ~/.local/share/swit
 You're now the admin. Set up an authenticator app (TOTP) when asked: an admin has no admin
 powers until they do.
 
-A server upgraded from before accounts keeps working as it did (**Accounts are off**) until
-someone claims it the same way. Nothing is lost.
+A server upgraded from before accounts is claimed the same way. Until then it answers nothing;
+its projects, chats and settings are all there once it's claimed. Plan the upgrade with whoever
+will be its admin: the setup code is in the log of the first start.
 
 ## Invite people
 
@@ -104,6 +105,34 @@ Keep at least one local admin with a password and TOTP. It still works when the 
 values (passwords, keys, secrets). To collect it in a SIEM, start the server with
 `-audit-syslog`: every entry also goes to the system log (facility `auth`, tag `switchboard`)
 as one JSON object per line.
+
+## Harden the server
+
+The vault key in the data directory seals every credential in the database (provider keys,
+secrets, Git connections, second factors). Keep it off the disk:
+
+- **TPM2, with systemd.** Seal it to this computer:
+  `systemd-creds encrypt --with-key=tpm2 --name=vault.key data/vault.key /etc/switchboard/vault.key.cred`.
+  Add `LoadCredentialEncrypted=vault.key:/etc/switchboard/vault.key.cred` to the unit, then
+  delete `data/vault.key`. A copy of the disk alone no longer opens the credentials.
+- **A KMS or secrets agent.** Use `-vault-key-command 'your-cli get switchboard-vault-key'`. Any
+  command that prints the 32 bytes (raw, hex or base64) works.
+
+Backups still carry the key, encrypted with the backup key, so a restore opens everything.
+Keep the backup key apart from the backups.
+
+The rest:
+
+- **TLS on the mesh.** On a mesh without its own certificates, start with `-tls-cert` and
+  `-tls-key` (e.g. from your internal CA). `tailscale serve` doesn't need them.
+- **Managed updates.** `-enterprise` turns off updating the server from the apps; update it with
+  your package or image.
+- **A leaked machine token.** **Settings → Machines → New token** replaces it; run the install
+  command it shows on that machine.
+
+**Settings → Security** shows where the vault key is and whether the data is on an encrypted
+volume (LUKS). It also shows TLS, single sign-on, and any admin without a second factor.
+`GET /api/v1/metrics` serves Prometheus metrics to an admin's token.
 
 ## Locked out
 

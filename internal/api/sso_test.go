@@ -276,11 +276,17 @@ func TestSSORefusesForgeries(t *testing.T) {
 		return b64(head) + "." + b64(body) + "."
 	}
 	for name, tc := range map[string]func(nonce string) codeGrant{
-		"wrong audience": func(n string) codeGrant { return codeGrant{claims: f.claims("x", n, map[string]any{"aud": "another-app"})} },
-		"wrong issuer":   func(n string) codeGrant { return codeGrant{claims: f.claims("x", n, map[string]any{"iss": "https://evil.test"})} },
-		"wrong nonce":    func(n string) codeGrant { return codeGrant{claims: f.claims("x", "not-"+n, nil)} },
-		"expired":        func(n string) codeGrant { return codeGrant{claims: f.claims("x", n, map[string]any{"exp": time.Now().Add(-time.Hour).Unix()})} },
-		"alg none":       func(n string) codeGrant { return codeGrant{raw: none(f.claims("x", n, nil))} },
+		"wrong audience": func(n string) codeGrant {
+			return codeGrant{claims: f.claims("x", n, map[string]any{"aud": "another-app"})}
+		},
+		"wrong issuer": func(n string) codeGrant {
+			return codeGrant{claims: f.claims("x", n, map[string]any{"iss": "https://evil.test"})}
+		},
+		"wrong nonce": func(n string) codeGrant { return codeGrant{claims: f.claims("x", "not-"+n, nil)} },
+		"expired": func(n string) codeGrant {
+			return codeGrant{claims: f.claims("x", n, map[string]any{"exp": time.Now().Add(-time.Hour).Unix()})}
+		},
+		"alg none": func(n string) codeGrant { return codeGrant{raw: none(f.claims("x", n, nil))} },
 		"HS256 with the public key": func(n string) codeGrant {
 			return codeGrant{raw: hsWithPublicKey(f.claims("x", n, nil))}
 		},

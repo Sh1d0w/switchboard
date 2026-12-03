@@ -23,7 +23,7 @@ The server's own idea of its address (the first `-public-url` flag, or `http://`
 
 ### Accounts, tokens, and the two guards
 
-Every route but the open ones (`health`, `whoami`'s version, signing in) needs `Authorization: Bearer <token>`: an app session (`sbs_…`, from signing in) or a personal access token (`sbp_…`, from `POST /me/tokens` or `sbctl token create`). A new server answers nothing else until it's claimed with its one-time setup code; a server upgraded from before accounts keeps working as before (`auth: "off"`) until someone claims it. The modes, sessions, second factor, re-authentication and every sign-in call are in the [client contract](client-contract.md#accounts-and-signing-in).
+Every route but the open ones (`health`, `whoami`'s version, signing in) needs `Authorization: Bearer <token>`: an app session (`sbs_…`, from signing in) or a personal access token (`sbp_…`, from `POST /me/tokens` or `sbctl token create`). A new server, or one upgraded from before accounts, answers nothing else until it's claimed with its one-time setup code. There's no way to run without accounts. The modes, sessions, second factor, re-authentication and every sign-in call are in the [client contract](client-contract.md#accounts-and-signing-in).
 
 ```sh
 sbctl claim --code-file ~/.local/share/switchboard/setup-code   # a new server: become its admin
@@ -601,9 +601,24 @@ Per-chat stats (context used, tokens per second, time to first token) are in `GE
 | --- | --- | --- |
 | `GET` | `/api/v1/audit` | Recorded actions, newest first |
 
-Every call that changes something and needs a project maintainer or an admin, every answer to an inbox item (approvals), and every call that needs re-authentication is recorded as it's served: `{id, ts, actor_id, actor_name, action, target, project_id, status}`. `action` is the route (`PUT /api/v1/projects/{id}/secrets/{name}`), `target` the path with its ids, `status` the HTTP status it got. What was sent with the request (a secret's value, a key) is never recorded. Until accounts exist `actor_id` is empty and `actor_name` is `admin`. Filter with `?project=`, `?actor=`; page with `?before=<id>` and `?limit=` (100 by default, at most 500). Rows are kept 400 days.
+Every call that changes something and needs a project maintainer or an admin, every answer to an inbox item (approvals), and every call that needs re-authentication is recorded as it's served: `{id, ts, actor_id, actor_name, action, target, project_id, status}`. `action` is the route (`PUT /api/v1/projects/{id}/secrets/{name}`), `target` the path with its ids, `status` the HTTP status it got. What was sent with the request (a secret's value, a key) is never recorded. Filter with `?project=`, `?actor=`; page with `?before=<id>` and `?limit=` (100 by default, at most 500). Rows are kept 400 days.
 
 Which routes are recorded, and the permission every route needs, is listed in `internal/api/testdata/routes.txt`.
+
+## Security summary and metrics
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/api/v1/settings/security` | What protects the server (admins) |
+| `GET` | `/api/v1/metrics` | Prometheus metrics (admins) |
+
+`GET /api/v1/settings/security` answers:
+- `vault_key`: `file`, `credential` (a systemd credential) or `command` (`-vault-key-command`);
+- `encrypted_volume`: `yes` when the data directory is on dm-crypt/LUKS, `no`, or `unknown`;
+- `mesh_tls`, `managed`, `sso`;
+- `admins` and `admins_without_second_factor`.
+
+`GET /api/v1/metrics` is Prometheus text: `switchboard_users{state}`, `switchboard_projects`, `switchboard_live_chats`, `switchboard_spend_month_usd`, `switchboard_spend_month_tokens`, `switchboard_paused`. Scrape it with an admin's personal access token.
 
 <!-- source: internal/api/api.go (audit, statusWriter); internal/auth/perm.go (Audited); internal/store/audit.go -->
 
@@ -763,6 +778,7 @@ An expired or reused `state` shows "Link expired".
 | `POST` | `/api/v1/machines` | Add a machine; answers its token and install command |
 | `PATCH` | `/api/v1/machines/{id}` | Change name, labels, capacity or state |
 | `GET` | `/api/v1/machines/{id}/usage` | A live snapshot: CPU, memory, disks, Docker |
+| `POST` | `/api/v1/machines/{id}/token` | A new token (re-auth): the old one stops at once; the answer is like adding a machine (`token`, `install`) |
 | `DELETE` | `/api/v1/machines/{id}` | Remove a machine |
 | `GET` | `/machine/install.sh` | The installer script a new machine runs (public) |
 
@@ -779,6 +795,8 @@ The token is shown this once; the server keeps only its hash. Run the install co
 `PATCH /api/v1/machines/{id}` takes any of `{"name", "labels", "capacity", "state"}`. `capacity` is 1 to 256; labels are lower-cased and de-duplicated. Setting `state` back to `active` cancels a pending removal.
 
 `GET /api/v1/machines/{id}/usage` answers `{taken, hostname, os, kernel, arch, uptime_s, cpu, memory, disks, docker}`. It answers `503` when the machine can't be read now (offline, restarting, out of date, or not Linux).
+
+`POST /api/v1/machines/{id}/token` replaces a machine's token, for one that may have leaked. The machine's next request with the old token is refused and its chats pause until it runs the `install` command again with the new one.
 
 `DELETE /api/v1/machines/{id}` drains the machine: it takes no new chats, and leaves the pool once its chats are done. With `?force=1` it goes now: its chats stop and its token stops working at once. It answers `{"removed": true}` when the machine is already gone, `false` while it drains. This computer (`local`) can be drained but not removed.
 

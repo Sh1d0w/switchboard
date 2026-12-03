@@ -74,8 +74,8 @@ flowchart LR
   update, export) needs the password again within 5 minutes. Guessing is slowed down per
   account and server-wide. A device that joins the mesh reaches only the open calls, so mesh
   membership is no longer the lock, but still keep the tailnet or mesh to your own devices
-  (or use its ACLs). A server upgraded from before accounts keeps working without them (a
-  banner says so) until someone claims it. The network is changed only from the server's
+  (or use its ACLs). There's no way to run without accounts: a server upgraded from before
+  them answers nothing until someone claims it with its setup code, and keeps its data. The network is changed only from the server's
   shell, never through the API. Locked out: `switchboardd admin reset-password NAME` on the
   server.
 - **Credentials are bound to their row.** Provider keys, secrets, Git and connected-tool
