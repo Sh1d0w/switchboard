@@ -71,11 +71,15 @@ func (e *Engine) ownRequest(t *store.Thread, repo string, num int) bool {
 }
 
 // readyGate: an agent's own request goes to review only when its work is committed, its checks
-// ran after its last file change and passed, and a change to the user interface was shown. There's no way round
+// ran after its last file change and passed (when it changed more than documentation), and a change to the user interface was shown. There's no way round
 // it: unverified work stays a draft, and the report says why. (Not verifyGate: that one asks
 // once per change, and a refused ready mustn't use up the report's question.)
 func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 	const stay = " If you can't, leave it a draft and say why in your report."
+	files, listed := a["changed_files"].([]any)
+	if !listed { // (the runner lists them with every ready: without the list nothing was checked)
+		return errors.New("Switchboard couldn't read your workspace's changes, so it can't check this work is verified: call it again with state \"ready\"")
+	}
 	if dirty, _ := a["uncommitted_files"].([]any); len(dirty) > 0 {
 		var names []string
 		for _, f := range dirty {
@@ -86,7 +90,17 @@ func (e *Engine) readyGate(t *store.Thread, a map[string]any) error {
 		return fmt.Errorf("not yet: uncommitted changes in %s. Commit them (or delete files that shouldn't be kept), run your checks, "+
 			"then mark it ready.%s", fileList(names), stay)
 	}
-	switch why := e.ledgerOf(t).unverified(); why {
+	code := false // (documentation alone has nothing to run: verifyGate's rule too)
+	for _, f := range files {
+		if s, ok := f.(string); ok && changesCode(s) {
+			code = true
+		}
+	}
+	why := ""
+	if code {
+		why = e.ledgerOf(t).unverified()
+	}
+	switch why {
 	case "":
 	case "nothing":
 		return errors.New("not yet: you changed files after your last run of anything. Run your checks on this change (the build, " +

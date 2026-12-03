@@ -77,7 +77,7 @@ async function handle(msg: any) {
         }
         // marking a request ready: an agent's own goes to review as committed and checked (the
         // server reads the tool calls, refuses uncommitted work and pushes the branch)
-        const ready = name === "set_pull_request_state" && args.state === "ready";
+        const ready = name === "set_pull_request_state" && String(args.state ?? "").trim() === "ready"; // (as the server reads it)
         if (name === "set_pull_request_state") delete args.changed_files, delete args.uncommitted_files; // (only the runner fills them in)
         if (ready) {
           args.changed_files = await changedFiles().catch(() => []);
