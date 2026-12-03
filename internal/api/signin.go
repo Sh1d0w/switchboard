@@ -264,7 +264,7 @@ func (a *API) accountRoutes(h route) {
 			return err
 		}
 		p := auth.From(r.Context())
-		if p.Legacy {
+		if p.SetupCode {
 			return conflict("this server has no accounts yet")
 		}
 		if u := a.authenticate(w, r, p.Name, req.Password, req.TOTP, "auth.reauth"); u == nil {
@@ -283,7 +283,7 @@ func (a *API) accountRoutes(h route) {
 
 	me := func(r *http.Request) (*auth.Principal, *store.User, error) {
 		p := auth.From(r.Context())
-		if p.Legacy {
+		if p.SetupCode {
 			return nil, nil, conflict("this server has no accounts yet: claim it first")
 		}
 		u, err := a.st.User(p.UserID)

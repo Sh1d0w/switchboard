@@ -34,7 +34,7 @@ var resourceKind = map[auth.On]string{auth.Thread: "thread", auth.Artifact: "art
 // roleIn is the caller's role in the project the route's resource belongs to, asked only
 // when it matters (admins never need it).
 func (a *API) roleIn(r *http.Request, perm auth.Perm, p *auth.Principal) func() auth.Level {
-	if p == nil || p.Admin || p.Legacy {
+	if p == nil || p.Admin {
 		return nil
 	}
 	return func() auth.Level {
@@ -71,7 +71,7 @@ func (a *API) mayIn(r *http.Request, projectID string, lvl auth.Level) error {
 	if p == nil {
 		return forbidden("sign in to this server")
 	}
-	if p.Admin || p.Legacy {
+	if p.Admin {
 		return nil
 	}
 	if levelOf(a.st.Role(projectID, p.UserID)) >= lvl {
@@ -120,7 +120,7 @@ func (a *API) visible(r *http.Request) func(projectID string) bool {
 }
 
 func (a *API) visibleTo(p *auth.Principal) func(projectID string) bool {
-	if p != nil && (p.Admin || p.Legacy) {
+	if p != nil && p.Admin {
 		return func(string) bool { return true }
 	}
 	roles := map[string]string{}

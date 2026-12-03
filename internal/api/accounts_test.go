@@ -20,7 +20,12 @@ import (
 // Authorization. The tests of other features run as this admin.
 func asAdmin(t *testing.T, e *core.Engine, h http.Handler) http.Handler {
 	t.Helper()
-	tok := adminSession(t, e.Store(), store.NewID("admin-"))
+	return asAdminNamed(t, e.Store(), h, store.NewID("admin-"))
+}
+
+func asAdminNamed(t *testing.T, st *store.Store, h http.Handler, name string) http.Handler {
+	t.Helper()
+	tok := adminSession(t, st, name)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {
 			r.Header.Set("Authorization", "Bearer "+tok)
@@ -360,20 +365,46 @@ func TestReauth(t *testing.T) {
 	}
 }
 
-// A server upgraded from before accounts keeps working as before (off), until claimed.
-func TestUpgradedServerIsOff(t *testing.T) {
+// A server upgraded from before accounts (or restored from such a backup) starts in setup
+// mode: nothing answers until it's claimed with its setup code, and then its data is all there.
+// There's no way to run without accounts.
+func TestUpgradedServerNeedsClaiming(t *testing.T) {
 	_, h, e := plainAPI(t)
-	if _, err := e.Store().CreateProvider("p", "openai-compatible", "http://x/v1", ""); err != nil {
+	pv, err := e.Store().CreateProvider("p", "openai-compatible", "http://x/v1", "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c, out := call(t, h, "GET", "/api/v1/health", "", nil); out["auth"] != "off" || c != 200 {
+	if c, out := call(t, h, "GET", "/api/v1/health", "", nil); out["auth"] != "setup" || c != 200 {
 		t.Fatalf("health %v", out)
 	}
-	if c, _ := call(t, h, "GET", "/api/v1/providers", "", nil); c != 200 {
-		t.Fatalf("an upgraded server refused its user: %d", c)
+	if c, _ := call(t, h, "GET", "/api/v1/providers", "", nil); c != 401 {
+		t.Fatalf("an upgraded server answered without a sign-in: %d", c)
 	}
-	if c, _ := call(t, h, "POST", "/api/v1/users/invites", "", map[string]any{"admin": true}); c != 409 {
-		t.Fatalf("inviting before accounts are on: %d", c)
+	code, err := os.ReadFile(filepath.Join(e.DataDir(), "setup-code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", "/api/v1/providers", nil)
+	req.Header.Set("X-Setup-Code", strings.TrimSpace(string(code)))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 401 {
+		t.Fatalf("the setup code opened a route it isn't for: %d", rec.Code)
+	}
+	claim := map[string]any{"setup_code": strings.TrimSpace(string(code)), "name": "mara", "password": "a long enough passphrase", "device": map[string]string{"name": "laptop", "kind": "desktop"}}
+	c, out := call(t, h, "POST", "/api/v1/auth/claim", "", claim)
+	if c != 200 || out["token"] == nil {
+		t.Fatalf("claim: %d %v", c, out)
+	}
+	u, err := e.Store().UserByName("mara")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Store().SetTOTP(u.ID, auth.NewTOTPSecret(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if list := getList(t, h, "/api/v1/providers", out["token"].(string)); len(list) != 1 || list[0]["id"] != pv.ID {
+		t.Fatalf("the upgraded server's data after the claim: %v", list)
 	}
 }
 

@@ -34,7 +34,7 @@ func TestCheck(t *testing.T) {
 		{"reauth fresh", fresh, ServerAdmin.Reauth(), nil, Allow},
 		{"reauth stale", stale, ServerAdmin.Reauth(), nil, NeedReauth},
 		{"denied before reauth", user, ServerAdmin.Reauth(), nil, Deny},
-		{"legacy admin passes everything", LegacyAdmin, ServerAdmin.Reauth(), nil, Allow},
+		{"setup code passes everything", SetupAdmin, ServerAdmin.Reauth(), nil, Allow},
 	}
 	for _, c := range cases {
 		if got := Check(c.p, c.perm, c.role, now); got != c.want {
@@ -72,7 +72,7 @@ func TestContext(t *testing.T) {
 	if From(context.Background()) != nil {
 		t.Fatal("empty context has a principal")
 	}
-	if From(With(context.Background(), LegacyAdmin)) != LegacyAdmin {
+	if From(With(context.Background(), SetupAdmin)) != SetupAdmin {
 		t.Fatal("principal lost")
 	}
 }

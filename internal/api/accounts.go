@@ -18,20 +18,18 @@ import (
 
 // ---------- accounts: who is calling, and signing in ----------
 
-// The server is in one of three modes (GET /health "auth"):
+// The server is in one of two modes (GET /health "auth"):
 //
-//   - setup: nobody has an account and there's nothing on the server. Only health, the
-//     version part of whoami, claiming the server and restoring a backup answer, the last two
-//     with the one-time setup code.
-//   - off: nobody has an account, but the server holds data: it was upgraded from before
-//     accounts (or restored from such a backup). Anyone who reaches it is the admin, as
-//     before, and it can be claimed with the setup code.
+//   - setup: nobody has an account yet. A new server, one upgraded from before accounts, or
+//     one restored from such a backup: its data stays, but only health, the version part of
+//     whoami, claiming the server and restoring a backup answer, the last two with the
+//     one-time setup code.
 //   - required: once claimed. Every route but the open ones needs a token.
 //
-// A server that went required never leaves it: the last admin can't be removed.
+// There's no way to run without accounts: no flag, setting or loopback exception. A server
+// that went required never leaves it (the last admin can't be removed).
 const (
 	modeSetup    = "setup"
-	modeOff      = "off"
 	modeRequired = "required"
 )
 
@@ -39,8 +37,7 @@ const (
 const setupCodeLife = time.Hour
 
 type accounts struct {
-	// the mode once it's off or required: neither changes but by claiming (off → required),
-	// or by a restore, which restarts the server
+	// the mode once it's required: it never changes back (a restore restarts the server)
 	known atomic.Value
 
 	mu      sync.Mutex
@@ -60,13 +57,9 @@ func (a *API) mode() string {
 	if m, _ := a.acc.known.Load().(string); m != "" {
 		return m
 	}
-	switch {
-	case a.st.HasUsers() || a.st.Setting("auth_mode") == modeRequired:
+	if a.st.HasUsers() || a.st.Setting("auth_mode") == modeRequired {
 		a.acc.known.Store(modeRequired)
 		return modeRequired
-	case a.st.HasData():
-		a.acc.known.Store(modeOff)
-		return modeOff
 	}
 	return modeSetup // (asked again each time: the next answer may be the claim's)
 }
@@ -99,7 +92,11 @@ func (a *API) newSetupCodeLocked() string {
 	} else {
 		log.Printf("setup code: %v", err)
 	}
-	log.Printf("this server has no admin yet: claim it with the setup code %s (also in %s; it works for an hour, then a new one replaces it)", a.acc.code, path)
+	held := ""
+	if a.st.HasData() {
+		held = " Its data is kept; nothing answers until it's claimed."
+	}
+	log.Printf("this server has no admin yet: claim it with the setup code %s (also in %s; it works for an hour, then a new one replaces it).%s", a.acc.code, path, held)
 	return a.acc.code
 }
 
@@ -149,13 +146,10 @@ type signInProblem string
 
 // principal is who a request acts for (nil: nobody, with why).
 func (a *API) principal(r *http.Request, pattern string) (*auth.Principal, signInProblem) {
-	switch a.mode() {
-	case modeOff:
-		return auth.LegacyAdmin, ""
-	case modeSetup:
+	if a.mode() == modeSetup {
 		if c := r.Header.Get("X-Setup-Code"); c != "" && setupRoutes[pattern] {
 			if a.checkSetupCode(c) == nil {
-				return auth.LegacyAdmin, ""
+				return auth.SetupAdmin, ""
 			}
 			return nil, "that setup code isn't right"
 		}

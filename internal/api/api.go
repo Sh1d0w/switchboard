@@ -181,7 +181,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		}
 		out["url"] = a.base
 		out["network"] = a.net.Summary() // read-only: it changes only from the server's shell
-		if !p.Legacy {
+		if !p.SetupCode {
 			if u, err := a.st.User(p.UserID); err == nil {
 				out["user"] = a.userView(u)
 			}
@@ -473,7 +473,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	// project's maintainer).
 	h("POST /api/v1/projects", auth.SignedIn.Logged(), func(w http.ResponseWriter, r *http.Request) error {
 		p := auth.From(r.Context())
-		if p.Admin || p.Legacy {
+		if p.Admin {
 			return a.createProject(w, r)
 		}
 		if a.projectCreators() != "everyone" {
@@ -1494,7 +1494,7 @@ func (a *API) createProject(w http.ResponseWriter, r *http.Request) error {
 	if err := a.st.CreateProject(p); err != nil {
 		return err
 	}
-	if who := auth.From(r.Context()); who != nil && !who.Admin && !who.Legacy {
+	if who := auth.From(r.Context()); who != nil && !who.Admin {
 		// (someone allowed to create projects who isn't an admin: it's theirs to run)
 		if err := a.st.SetMember(p.ID, who.UserID, store.RoleMaintainer, "manual", who.UserID); err != nil {
 			return err

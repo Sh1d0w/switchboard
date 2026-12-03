@@ -18,16 +18,18 @@ type Principal struct {
 	// NeedsTOTP: an admin who hasn't set up a second factor yet. Until they do they have no
 	// admin powers (Admin is false) and the apps ask them to set it up.
 	NeedsTOTP bool
-	// Legacy is the caller of a server without accounts: anyone who reaches it, as before
-	// accounts existed. It may do everything, re-authentication included.
-	Legacy bool
+	// SetupCode: the caller holds the one-time setup code of a server nobody has claimed yet,
+	// and asks one of the few routes it opens (restoring a backup onto the new server). The
+	// code counts as re-authentication.
+	SetupCode bool
 }
 
-// LegacyAdmin is the principal of every request to a server without accounts.
-var LegacyAdmin = &Principal{Name: "admin", Admin: true, Legacy: true}
+// SetupAdmin is the principal of a request carrying a valid setup code, on the routes it
+// opens (api.setupRoutes).
+var SetupAdmin = &Principal{Name: "setup code", Admin: true, SetupCode: true}
 
 func (p *Principal) reauthed(now time.Time) bool {
-	return p.Legacy || (!p.ReauthAt.IsZero() && now.Sub(p.ReauthAt) <= ReauthWindow)
+	return p.SetupCode || (!p.ReauthAt.IsZero() && now.Sub(p.ReauthAt) <= ReauthWindow)
 }
 
 type ctxKey struct{}

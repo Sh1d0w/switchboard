@@ -234,14 +234,14 @@ func TestExportFailureCutsTheConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	// a server without accounts (signing in reads the database too, and this one breaks)
-	if _, err := st.CreateProvider("p", "openai-compatible", "http://127.0.0.1:1/v1", ""); err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(New(e, "https://box.example.ts.net", nil))
+	// signed in as the admin; the database breaks once the answer has begun (signing in reads
+	// it too, so not before)
+	h := asAdminNamed(t, st, New(e, "https://box.example.ts.net", nil), "admin")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(&breakOnHeader{ResponseWriter: w, brk: func() { st.Close() }}, r)
+	}))
 	t.Cleanup(srv.Close)
 	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // (the abort is expected)
-	st.Close()                                       // (every query fails from here)
 	resp, err := http.Get(srv.URL + "/api/v1/export?from=0&to=" + fmt.Sprint(time.Now().UnixMilli()))
 	if err == nil {
 		_, err = io.ReadAll(resp.Body)
@@ -251,3 +251,18 @@ func TestExportFailureCutsTheConnection(t *testing.T) {
 		t.Fatalf("the export failed, but the client got a whole answer (%d)", resp.StatusCode)
 	}
 }
+
+// breakOnHeader calls brk when the status is written: whatever the handler does next fails.
+type breakOnHeader struct {
+	http.ResponseWriter
+	brk func()
+}
+
+func (b *breakOnHeader) WriteHeader(code int) {
+	b.ResponseWriter.WriteHeader(code)
+	if code == 200 {
+		b.brk()
+	}
+}
+
+func (b *breakOnHeader) Unwrap() http.ResponseWriter { return b.ResponseWriter }

@@ -34,12 +34,9 @@ func testAPI(t *testing.T) (*API, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	// a server from before accounts (something on it, nobody signed up): accounts are off,
-	// and every caller is the legacy admin
-	if _, err := st.CreateProvider("p", "openai-compatible", "http://127.0.0.1:1/v1", ""); err != nil {
-		t.Fatal(err)
-	}
-	return build(e, &Network{PublicURLs: []string{"http://127.0.0.1:7777"}}, nil)
+	// a claimed server, every request signed in as its admin (who has re-authenticated)
+	a, h := build(e, &Network{PublicURLs: []string{"http://127.0.0.1:7777"}}, nil)
+	return a, asAdminNamed(t, st, h, "admin")
 }
 
 // TestRoutePermissions keeps every client route's permission in one reviewed table,
@@ -145,10 +142,11 @@ func TestNoRouteBypassesTheCheck(t *testing.T) {
 }
 
 // With no accounts, every caller is the legacy admin: nothing that worked before is refused.
-func TestLegacyAdminReachesEveryRoute(t *testing.T) {
+func TestAdminReachesEveryRoute(t *testing.T) {
 	a, h := testAPI(t)
+	admin := &auth.Principal{Name: "admin", Admin: true, ReauthAt: time.Now()}
 	for _, r := range a.routes {
-		if d := auth.Check(auth.LegacyAdmin, r.Perm, nil, time.Now()); d != auth.Allow {
+		if d := auth.Check(admin, r.Perm, nil, time.Now()); d != auth.Allow {
 			t.Errorf("%s (%s): refused (%d)", r.Pattern, r.Perm, d)
 		}
 	}
