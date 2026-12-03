@@ -987,6 +987,9 @@ func (e *Engine) Reconcile(ctx context.Context, idleStop time.Duration) {
 			if err := e.st.PruneAudit(); err != nil {
 				log.Printf("pruning the audit log: %v", err)
 			}
+			if err := e.st.PruneCredentials(); err != nil { // expired sessions, tokens, invitations
+				log.Printf("pruning sign-ins: %v", err)
+			}
 		}
 		if n%40 == 0 { // every 10 minutes: finished chats give their disk back, everywhere
 			e.sweepFinished()

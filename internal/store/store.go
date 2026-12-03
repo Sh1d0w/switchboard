@@ -223,6 +223,9 @@ func Open(path string) (*Store, error) {
 	if _, err := db.Exec(auditSchema); err != nil { // who did what (audit.go)
 		return nil, fmt.Errorf("audit schema: %w", err)
 	}
+	if _, err := db.Exec(accountsSchema); err != nil { // people, sessions, tokens (accounts.go)
+		return nil, fmt.Errorf("accounts schema: %w", err)
+	}
 	if _, err := db.Exec(blobRefsSchema); err != nil { // which rows mention which blobs (blobrefs.go)
 		return nil, fmt.Errorf("blob refs schema: %w", err)
 	}
