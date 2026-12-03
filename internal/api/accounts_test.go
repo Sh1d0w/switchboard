@@ -376,3 +376,43 @@ func TestUpgradedServerIsOff(t *testing.T) {
 		t.Fatalf("inviting before accounts are on: %d", c)
 	}
 }
+
+// Break-glass: from the server's shell, a reset code for a locked-out admin, a removed
+// second factor, an admin made again; a setup code only while nobody has claimed it.
+func TestBreakGlass(t *testing.T) {
+	a, h, e := plainAPI(t)
+	bg := a.breakGlass()
+	if c, out := do(t, bg, "POST", "/setup-code", "", ""); c != 200 || out["code"] == nil {
+		t.Fatalf("setup code on an unclaimed server: %d %v", c, out)
+	}
+	adminSession(t, e.Store(), "mara")
+	if c, _ := do(t, bg, "POST", "/setup-code", "", ""); c != 400 {
+		t.Fatalf("a setup code for a claimed server: %d", c)
+	}
+	c, out := do(t, bg, "POST", "/reset-password", "", `{"name":"mara"}`)
+	if c != 200 {
+		t.Fatalf("reset %d %v", c, out)
+	}
+	if c, _ := call(t, h, "POST", "/api/v1/auth/accept", "", map[string]any{"code": out["code"], "password": "back in after all"}); c != 200 {
+		t.Fatalf("break-glass reset code refused: %d", c)
+	}
+	if c, _ := do(t, bg, "POST", "/reset-totp", "", `{"name":"mara"}`); c != 200 {
+		t.Fatal("reset totp")
+	}
+	if u, _ := e.Store().UserByName("mara"); u.TOTP {
+		t.Fatal("second factor still set")
+	}
+	if c, _ := do(t, bg, "POST", "/reset-password", "", `{"name":"nobody"}`); c != 404 {
+		t.Fatal("unknown name")
+	}
+	l, _ := e.Store().Audit(store.AuditFilter{})
+	n := 0
+	for _, x := range l {
+		if x.ActorName == "break-glass" {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("break-glass audit rows: %d, want 3", n)
+	}
+}

@@ -57,6 +57,13 @@ func main() {
 	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
 		runDefault = filepath.Join(x, "switchboard")
 	}
+	if len(os.Args) > 1 && os.Args[1] == "admin" { // account recovery (admin.go)
+		if err := runAdmin(os.Args[2:], runDefault); err != nil {
+			fmt.Fprintln(os.Stderr, "switchboardd admin:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	var nf netFlags
 	nf.register(flag.CommandLine)
@@ -158,7 +165,13 @@ func main() {
 	// what's installed now in its place.
 	var restarting atomic.Bool
 	restart := func() { restarting.Store(true); stop() }
-	srv = &http.Server{Handler: nw.HostGuard(api.NewWithNetwork(eng, nw, restart)), ReadHeaderTimeout: 10 * time.Second}
+	apiSrv := api.NewServer(eng, nw, restart)
+	srv = &http.Server{Handler: nw.HostGuard(apiSrv), ReadHeaderTimeout: 10 * time.Second}
+	closeAdmin, err := serveAdmin(*run, apiSrv.Admin) // break-glass, for this user's shell only
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer closeAdmin()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
