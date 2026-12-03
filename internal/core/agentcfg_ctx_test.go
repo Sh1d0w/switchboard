@@ -93,3 +93,30 @@ func TestCompactReserve(t *testing.T) {
 		}
 	}
 }
+
+// Every chat runs as OpenCode's build agent with Switchboard's base text in place of the one
+// OpenCode picks per model family: the same instructions whatever the model.
+func TestSameBaseTextForEveryModel(t *testing.T) {
+	var got []string
+	for _, k := range []struct{ kind, url string }{{KindAnthropic, "https://api.anthropic.com"}, {KindOpenAI, "https://api.openai.com/v1"}, {"openai-compatible", "http://127.0.0.1:1/v1"}} {
+		e := newTestEngine(t)
+		th := chatOn(t, e, k.kind, k.url, "k")
+		p, _ := e.st.Project(th.ProjectID)
+		files, err := e.agentFiles(p, th)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg struct {
+			Agent map[string]struct {
+				Prompt string `json:"prompt"`
+			} `json:"agent"`
+		}
+		if err := json.Unmarshal([]byte(files["opencode.json"]), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, cfg.Agent["build"].Prompt)
+	}
+	if got[0] != prompt("base") || got[1] != got[0] || got[2] != got[0] {
+		t.Errorf("build's prompt differs by model or isn't Switchboard's base text: %q", got)
+	}
+}

@@ -201,8 +201,12 @@ func (e *Engine) agentFiles(p *store.Project, t *store.Thread) (map[string]strin
 		// how long a Switchboard tool may take (ms): longer than the longest wait_for_messages
 		"experimental": map[string]any{"mcp_timeout": mcpRequestTimeout.Milliseconds()},
 		// no session titles from OpenCode: Switchboard names chats itself, and on a self-hosted
-		// model each one would be a request that evicts the chat's cached prompt
-		"agent": map[string]any{"title": map[string]bool{"disable": true}},
+		// model each one would be a request that evicts the chat's cached prompt. build (the
+		// agent every chat runs as) gets Switchboard's base text in place of OpenCode's own,
+		// which OpenCode picks per model family and which contradicts Switchboard's rules ("never
+		// commit unless asked", "fewer than 4 lines", "use the Task tool"): every model reads the
+		// same instructions. OpenCode's tools, its environment block and AGENTS.md stay.
+		"agent": map[string]any{"title": map[string]bool{"disable": true}, "build": map[string]string{"prompt": prompt("base")}},
 	}
 	if perm == "ask" { // formatters and language servers run the repositories' programs unasked
 		cfg["formatter"], cfg["lsp"] = false, false
