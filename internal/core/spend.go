@@ -103,6 +103,17 @@ func (e *Engine) SetPaused(paused bool) error {
 	if err := e.st.SetSetting("models_paused", v); err != nil {
 		return err
 	}
+	if paused { // every turn under way stops now (its queued messages stay, for after)
+		e.mu.Lock()
+		live := make([]*threadRT, 0, len(e.rts))
+		for _, rt := range e.rts {
+			live = append(live, rt)
+		}
+		e.mu.Unlock()
+		for _, rt := range live {
+			rt.push(Command{Type: "cancel"})
+		}
+	}
 	e.Emit("", "", "server.paused", map[string]bool{"paused": paused}, false)
 	return nil
 }
@@ -116,6 +127,30 @@ func (e *Engine) spendAllowed(projectID, userID string, m *store.Model) error {
 	if err := e.modelAllowedIn(projectID, m); err != nil {
 		return err
 	}
+	// a restricted model runs only for a maintainer, however it was picked (a mention, an
+	// agent's spawn): the person the turn runs for decides
+	if userID != "" && e.st.Restricted(m.ID) && e.st.MayRun(projectID, userID) != "" {
+		return fmt.Errorf("%s is for this project's maintainers only", modelName(m))
+	}
+	return e.budgetsAllow(projectID, userID)
+}
+
+// embedAllowed: memory embeddings aren't chat models, so a project's model list doesn't
+// apply; the kill switch, local only and budgets do.
+func (e *Engine) embedAllowed(projectID string, m *store.Model) error {
+	if e.Paused() {
+		return ErrPaused
+	}
+	if projectID != "" && e.st.Policy(projectID).LocalOnly {
+		if pv, err := e.st.Provider(m.ProviderID); err != nil || !selfHosted(pv) {
+			return fmt.Errorf("this project uses self-hosted models only, and %s isn't one", modelName(m))
+		}
+	}
+	return e.budgetsAllow(projectID, "")
+}
+
+// budgetsAllow checks every budget in scope (the server's, the project's, the person's).
+func (e *Engine) budgetsAllow(projectID, userID string) error {
 	scopes := [][2]string{{store.ScopeServer, ""}, {store.ScopeProject, projectID}}
 	if userID != "" {
 		scopes = append(scopes, [2]string{store.ScopeUser, userID})
@@ -250,3 +285,15 @@ func (e *Engine) Spent(scope, target string) store.Spent { return e.spent(scope,
 
 // EffortRank orders effort levels (-1 for one Switchboard doesn't know).
 func EffortRank(level string) int { return slices.Index(effortLevels, level) }
+
+// signMessage adds who sent a person's message to a chat ("by": {"id", "name"}), for shared
+// chats and the record. Messages from before accounts have none.
+func (e *Engine) signMessage(t *store.Thread, payload map[string]any) {
+	id := e.st.ThreadActor(t.ID)
+	if id == "" {
+		return
+	}
+	if u, err := e.st.User(id); err == nil {
+		payload["by"] = map[string]string{"id": u.ID, "name": u.Name, "display": u.Display}
+	}
+}

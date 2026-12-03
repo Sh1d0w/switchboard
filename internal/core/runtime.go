@@ -1188,6 +1188,7 @@ func (e *Engine) PostUserMessageWith(threadID, text string, grant store.Grant, a
 	if len(plan.snaps) > 0 {
 		payload["mentions"] = plan.snaps
 	}
+	e.signMessage(t, payload)
 	e.Emit(t.ProjectID, t.ID, "user_message", payload, false)
 	if err := e.st.PutMail(&store.Mail{ThreadID: t.ID, FromThread: "user", Kind: "user", Body: body, Grant: grant, Attachments: atts}); err != nil {
 		if switched { // (the switch stays: say so rather than leave it unexplained)

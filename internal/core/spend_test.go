@@ -187,3 +187,38 @@ func TestGatewayBudgetAndEffortCap(t *testing.T) {
 		t.Fatalf("the chat wasn't told: %s", typesOf(evs))
 	}
 }
+
+// A restricted model runs only for maintainers, however a turn got to it; embeddings
+// aren't held to the project's list of chat models.
+func TestRestrictedModelByActor(t *testing.T) {
+	e, p, m, th := spendSetup(t)
+	dev := e.st.ThreadActor(th.ID)
+	_ = e.st.SetRestricted(m.ID, true)
+	_ = e.st.SetMember(p.ID, dev, store.RoleMember, "manual", "")
+	if err := e.spendAllowed(p.ID, dev, m); err == nil || !strings.Contains(err.Error(), "maintainers only") {
+		t.Fatalf("a member's turn on a restricted model: %v", err)
+	}
+	_ = e.st.SetMember(p.ID, dev, store.RoleMaintainer, "manual", "")
+	if err := e.spendAllowed(p.ID, dev, m); err != nil {
+		t.Fatalf("a maintainer's turn: %v", err)
+	}
+	_ = e.st.SetPolicy(p.ID, store.ProjectPolicy{Models: []string{"some-chat-model"}})
+	if err := e.embedAllowed(p.ID, m); err != nil {
+		t.Fatalf("embeddings held to the chat model list: %v", err)
+	}
+	_ = e.st.SetPolicy(p.ID, store.ProjectPolicy{LocalOnly: true})
+	if err := e.embedAllowed(p.ID, m); err == nil {
+		t.Fatal("a vendor's embeddings in a local-only project")
+	}
+}
+
+// A person's message says who sent it.
+func TestMessageSaysWhoSentIt(t *testing.T) {
+	e, _, _, th := spendSetup(t)
+	payload := map[string]any{"text": "hi"}
+	e.signMessage(th, payload)
+	by, _ := payload["by"].(map[string]string)
+	if by["name"] != "dev" {
+		t.Fatalf("by: %v", payload["by"])
+	}
+}
