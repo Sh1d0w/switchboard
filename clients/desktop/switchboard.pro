@@ -31,6 +31,7 @@ HEADERS += \
     src/netguard.h \
     src/prefs.h \
     src/previewsandbox.h \
+    src/qrcode.h \
     src/schedule.h \
     src/scrolling.h \
     src/threadmodel.h \
@@ -50,6 +51,7 @@ SOURCES += \
     src/mentions.cpp \
     src/prefs.cpp \
     src/previewsandbox.cpp \
+    src/qrcode.cpp \
     src/schedule.cpp \
     src/threadmodel.cpp \
     src/theme.cpp \

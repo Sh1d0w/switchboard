@@ -21,6 +21,7 @@
 #include "netguard.h"
 #include "prefs.h"
 #include "previewsandbox.h"
+#include "qrcode.h"
 #include "schedule.h"
 #include "scrolling.h"
 #include "theme.h"
@@ -59,6 +60,7 @@ int main(int argc, char *argv[]) {
     qmlRegisterUncreatableType<ThreadModel>("Switchboard", 1, 0, "ThreadModel", "provided by backend");
     qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel"); // a file's diff, for review comments
     qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");   // @model tokens in the composer and the transcript
+    qmlRegisterType<QrCode>("Switchboard", 1, 0, "QrCode");       // the second factor's link, to scan
 
     // Objects QML uses are declared before the engine, so they outlive it.
     Markdown markdown(&theme);
