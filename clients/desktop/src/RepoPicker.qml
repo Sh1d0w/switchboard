@@ -88,6 +88,7 @@ Popup {
             Layout.fillWidth: true
             Layout.leftMargin: 18
             Layout.rightMargin: 60
+            Layout.topMargin: 16
             text: qsTr("Add a repository")
             color: Ui.strong
             font.pixelSize: Ui.fontLarge + 1
@@ -220,8 +221,8 @@ Popup {
             objectName: "pickerClose"
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.topMargin: 10
-            anchors.rightMargin: 10
+            anchors.topMargin: 16
+            anchors.rightMargin: 16
             icon: "x"
             iconSize: 18
             implicitWidth: 32
