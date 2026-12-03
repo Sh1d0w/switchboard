@@ -46,8 +46,14 @@ func (s *Store) AddAudit(a AuditEntry) error {
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`INSERT INTO audit_log(ts,actor_id,actor_name,action,target,project_id,status) VALUES(?,?,?,?,?,?,?)`,
 		a.TS, a.ActorID, a.ActorName, a.Action, a.Target, a.ProjectID, a.Status)
+	if sink := s.auditSink; sink != nil {
+		sink(a)
+	}
 	return err
 }
+
+// SendAuditTo also hands every audit entry to sink as it's written (a SIEM, through syslog).
+func (s *Store) SendAuditTo(sink func(AuditEntry)) { s.auditSink = sink }
 
 // AuditFilter narrows Audit.
 type AuditFilter struct {

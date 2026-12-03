@@ -98,6 +98,13 @@ the email verified. A person can also link their own account from **My account**
 
 Keep at least one local admin with a password and TOTP. It still works when the IdP is down.
 
+## The audit log
+
+**Settings → Audit log** lists sign-ins, failures and every change people make, never the
+values (passwords, keys, secrets). To collect it in a SIEM, start the server with
+`-audit-syslog`: every entry also goes to the system log (facility `auth`, tag `switchboard`)
+as one JSON object per line.
+
 ## Locked out
 
 From the server's own shell, as its user (the server must be running):

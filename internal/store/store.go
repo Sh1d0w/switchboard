@@ -199,7 +199,9 @@ type Store struct {
 	db    *sql.DB
 	aead  cipher.AEAD // credentials encryption (vault.go); nil in tests
 	keyID string      // which key aead is (vault.go)
-	mu    sync.Mutex  // serialises writes; SQLite has one writer anyway
+	// auditSink gets every audit entry as it's written (audit.go)
+	auditSink func(AuditEntry)
+	mu        sync.Mutex // serialises writes; SQLite has one writer anyway
 }
 
 func Open(path string) (*Store, error) {

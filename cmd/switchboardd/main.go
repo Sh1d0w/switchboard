@@ -72,6 +72,7 @@ func main() {
 	run := flag.String("run", runDefault, "runtime directory for sockets (tmpfs, short path)")
 	repo := flag.String("repo", "", "use runner/ and images/ from this Switchboard checkout instead of the built-in ones (development)")
 	idle := flag.Duration("idle-stop", 30*time.Minute, "stop chat containers idle this long")
+	auditSyslog := flag.Bool("audit-syslog", false, "also send every audit entry to the system log (facility auth, JSON), for a SIEM")
 	flag.Parse()
 
 	// The control plane and this computer's machine daemon run in one process. It always
@@ -119,6 +120,11 @@ func main() {
 	}
 	_ = os.Remove(filepath.Join(*data, "token")) // from when the API took one
 	st, err := store.Open(filepath.Join(*data, "switchboard.db"))
+	if err == nil && *auditSyslog {
+		if err := sendAuditToSyslog(st); err != nil {
+			log.Fatalf("-audit-syslog: %v", err)
+		}
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
