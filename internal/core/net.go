@@ -395,7 +395,8 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// compacts the conversation. Only the chat's main session counts: OpenCode's own
 	// subagents send their parent's session id.
 	agentStep, compaction := false, false
-	tier := "" // the service tier this request was sent with (OpenRouter)
+	tier := ""                      // the service tier this request was sent with (OpenRouter)
+	var transport http.RoundTripper // (nil: the default)
 	if r.Method == http.MethodPost {
 		select {
 		case g.slots <- struct{}{}:
@@ -427,6 +428,16 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if body, err = shapeBody(pv.Kind, suffix, body, step, effortFor(t, m, p), tier); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		// images: at most as many as the model takes (a limit its server told before), and
+		// when it refuses a request for holding more, once more with the newest only (imagecap.go)
+		if imageRoute(pv.Kind, suffix) && bytes.Contains(body, []byte("image")) {
+			if limit := imageLimit(m.ID); limit > 0 {
+				if capped, _, err := capImages(pv.Kind, suffix, body, limit); err == nil {
+					body = capped
+				}
+			}
+			transport = &imageCapTransport{base: http.DefaultTransport, kind: pv.Kind, suffix: suffix, modelID: m.ID, chat: g.threadID, body: body}
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
@@ -493,6 +504,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		FlushInterval: -1,
+		Transport:     transport,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			log.Printf("gateway %s: %v", g.threadID, err)
 			http.Error(w, "model endpoint unreachable: "+err.Error(), http.StatusBadGateway)
