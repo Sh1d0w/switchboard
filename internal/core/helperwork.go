@@ -163,27 +163,36 @@ var (
 // when it can't, goes to its parent with the report (proofNote). The runner lists the
 // branch's changed files.
 func (e *Engine) proofGate(t *store.Thread, a map[string]any) error {
-	var ui []string
-	if files, ok := a["changed_files"].([]any); ok {
-		for _, f := range files {
-			if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) && !notCodePath(s) { // (not a coverage report's HTML)
-				ui = append(ui, s)
-			}
-		}
-	}
+	ui := uiChanges(a)
 	if len(ui) == 0 || proofNote(a) != "" || e.showedSomething(t) {
 		return nil
 	}
-	more := ""
-	if len(ui) > 5 {
-		ui, more = ui[:5], fmt.Sprintf(" and %d more", len(ui)-5)
-	}
-	return fmt.Errorf("Your change touches the user interface (%s%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
+	return fmt.Errorf("Your change touches the user interface (%s), and you haven't shown it. Run the app (offscreen or under Xvfb "+
 		"when there's no display: QT_QPA_PLATFORM=offscreen, xvfb-run), take a screenshot of the changed screen, look at it, "+
 		"and attach it (switchboard_attach): that's enough; put it in your pull request too when upload_image works for the "+
 		"repository (then update_pull_request). Then report again. "+
 		"If you really can't, call report again with not_shown saying exactly why (the error output, the missing tool): your "+
-		"coordinator gets that with your report", strings.Join(ui, ", "), more)
+		"coordinator gets that with your report", fileList(ui))
+}
+
+// uiChanges: the user-interface files among the branch's changes (the runner lists them).
+func uiChanges(a map[string]any) []string {
+	var ui []string
+	files, _ := a["changed_files"].([]any)
+	for _, f := range files {
+		if s, ok := f.(string); ok && uiFile.MatchString(s) && !testFile.MatchString(s) && !notCodePath(s) { // (not a coverage report's HTML)
+			ui = append(ui, s)
+		}
+	}
+	return ui
+}
+
+// fileList: the first five, and how many more.
+func fileList(files []string) string {
+	if len(files) > 5 {
+		return strings.Join(files[:5], ", ") + fmt.Sprintf(" and %d more", len(files)-5)
+	}
+	return strings.Join(files, ", ")
 }
 
 // showedSomething: since its task came, the chat attached an image or a video, or uploaded

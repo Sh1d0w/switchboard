@@ -904,16 +904,17 @@ Client-side rules to copy exactly (folding, card states, local preferences) are 
 - **Desktop:** transcript.
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 
-### GIT-007 · Agents deliver code as self-reviewed draft requests
+### GIT-007 · Agents deliver code as a draft, ready for review once verified
 
-- **Behaviour:** An agent's code work in a connected repository starts from the default branch's latest commit, and goes out as a draft pull/merge request after its self-review (unless project memory says otherwise). No permission is needed for that draft, or for pushing the agent's branch while its request is open.
+- **Behaviour:** An agent's code work in a connected repository starts from the default branch's latest commit, and goes out as a draft pull/merge request from its first commit. After its self-review the agent marks its own request ready for review; Switchboard pushes its latest commits first and allows it only when the agent's checks passed after its last file change (and a UI change was shown). No permission is needed for the draft, for pushing the agent's branch while its request is open, or for marking its own verified request ready.
 - **Acceptance:**
-  - an agent's draft without `review` is refused;
-  - `review` lands in the description under **Self-review**;
+  - an agent's draft opens without a self-review field;
+  - `set_pull_request_state` `ready` on the agent's own request is refused with uncommitted files, with nothing run after the last change, with a failing check, or with a UI change never shown; allowed once verified;
+  - ready for another chat's request, close and reopen still need the user's say-so;
   - a GitHub draft is `draft: true`, a GitLab one has a `Draft:` title;
   - an automation's run still needs its Allow switches;
   - a non-draft request still asks.
-- **API / events / tools:** tools: `open_pull_request` (`draft`, `review`), `push_branch`; events: `pull_request` (in the agent's chat and its coordinator's, with `draft`, `from`).
+- **API / events / tools:** tools: `open_pull_request` (`draft`), `set_pull_request_state`, `push_branch`; events: `pull_request` (in the agent's chat and its coordinator's, with `draft`, `from`).
 - **Desktop:** transcript cards (with the request's live status: GIT-009), the Pull requests panel (GIT-010).
 - **Parity:** Desktop ✅ · Android ☐ · sbctl ✅
 

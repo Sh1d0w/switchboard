@@ -176,3 +176,81 @@ func TestSetPRStatePermission(t *testing.T) {
 		t.Errorf("an agent with the PR grant passed on: %v", err)
 	}
 }
+
+// A started agent marks its own open request ready once its checks passed after its last
+// change (and a UI change was shown); not another chat's request, not a coordinator's, not an
+// agent under an automation, and closing or reopening its own stays the user's call.
+func TestOwnRequestReady(t *testing.T) {
+	e := newTestEngine(t)
+	p := &store.Project{Name: "demo", Repos: []store.Repo{{Name: "app", URL: "https://github.com/me/app.git", Conn: "cn_x"}}}
+	if err := e.st.CreateProject(p); err != nil {
+		t.Fatal(err)
+	}
+	lead := &store.Thread{ProjectID: p.ID, Kind: "orchestrator"}
+	_ = e.st.CreateThread(lead)
+	agent := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID}
+	other := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: lead.ID}
+	auto := &store.Thread{ProjectID: p.ID, Kind: "orchestrator", Automation: "au_x"}
+	_ = e.st.CreateThread(auto)
+	underAuto := &store.Thread{ProjectID: p.ID, Kind: "sub", ParentID: auto.ID}
+	for _, th := range []*store.Thread{agent, other, underAuto} {
+		_ = e.st.CreateThread(th)
+	}
+	for i, th := range []*store.Thread{agent, lead, underAuto} {
+		_ = e.st.PutPullRequest(&store.PullRequest{ThreadID: th.ID, Repo: "app", ProjectID: p.ID, Kind: "pull_request", Number: 7 + i, Draft: true})
+	}
+	if !e.ownRequest(agent, "app", 7) {
+		t.Error("the agent's own request")
+	}
+	if e.ownRequest(agent, "app", 8) || e.ownRequest(other, "app", 7) || e.ownRequest(lead, "app", 8) || e.ownRequest(underAuto, "app", 9) {
+		t.Error("another's request, a coordinator's, or an agent's under an automation counted as its own")
+	}
+	for _, s := range []string{"closed", "open"} {
+		if _, err := e.setPRState(context.Background(), agent, map[string]any{"number": 7.0, "state": s}); err == nil || !strings.Contains(err.Error(), "only the user") {
+			t.Errorf("%s of its own request: %v", s, err)
+		}
+	}
+
+	e.Emit(p.ID, agent.ID, "agent_message", map[string]any{"from": lead.ID, "to": agent.ID, "kind": "task", "text": "fix the cache"}, false)
+	tool := func(title string, extra map[string]any) {
+		pl := map[string]any{"title": title, "kind": "execute", "status": "completed", "input": "{}"}
+		for k, v := range extra {
+			pl[k] = v
+		}
+		e.Emit(p.ID, agent.ID, "tool_call", pl, false)
+	}
+	edit := func() {
+		tool("internal/cache.go", map[string]any{"kind": "edit", "input": `{"filePath":"/work/app/internal/cache.go","oldString":"a","newString":"b"}`})
+	}
+	code := map[string]any{"changed_files": []any{"app/internal/cache.go"}}
+	if err := e.readyGate(agent, code); err != nil {
+		t.Errorf("nothing changed in this task: %v", err)
+	}
+	if err := e.readyGate(agent, map[string]any{"uncommitted_files": []any{"app/internal/cache.go"}}); err == nil || !strings.Contains(err.Error(), "uncommitted changes") {
+		t.Errorf("uncommitted work: %v", err)
+	}
+	edit()
+	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "after your last run") {
+		t.Errorf("nothing run after the change: %v", err)
+	}
+	tool("go test ./...", map[string]any{"exit": 1})
+	if err := e.readyGate(agent, code); err == nil || !strings.Contains(err.Error(), "hasn't passed") {
+		t.Errorf("a failing check: %v", err)
+	}
+	tool("go test ./...", map[string]any{"exit": 0})
+	if err := e.readyGate(agent, code); err != nil {
+		t.Errorf("verified: %v", err)
+	}
+	ui := map[string]any{"changed_files": []any{"app/qml/Main.qml"}}
+	if err := e.readyGate(agent, ui); err == nil || !strings.Contains(err.Error(), "haven't shown it") {
+		t.Errorf("a UI change never shown: %v", err)
+	}
+	e.Emit(p.ID, agent.ID, "media", map[string]any{"mime": "image/png"}, false)
+	if err := e.readyGate(agent, ui); err != nil {
+		t.Errorf("a UI change shown: %v", err)
+	}
+	edit() // (changed again: checked again)
+	if err := e.readyGate(agent, code); err == nil {
+		t.Error("a change after the last passing run")
+	}
+}

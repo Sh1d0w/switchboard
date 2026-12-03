@@ -239,7 +239,9 @@ Changes a pull request's (GitHub) or merge request's (GitLab) state on one of th
 - **GitLab:** a draft is its title's `Draft:` prefix (other draft prefixes are recognised when it's made ready); close and reopen are state events.
 - A merged request, or one already in that state, says so; ready or draft on a closed one asks to reopen it first.
 
-**Refused:** `ready`, `closed` and `open` outside a turn the user asked for it: their own message (a top-level chat), or the pull request permission they gave with it (passed on to an agent by its coordinator). `draft` is always allowed.
+**An agent's own request.** A started agent (not one under an automation) may mark its own open request `ready` without being asked, once its work is verified. The runner sends the branch's changed files and the repositories with uncommitted changes; Switchboard refuses it while any are uncommitted, while the agent ran nothing after its last file change, or a check run after it hasn't passed since (`not yet: …`), or the change touches the user interface and no picture was shown. There is no reason to give instead: unverified work stays a draft. Otherwise Switchboard pushes the agent's latest commits to the request, then marks it ready.
+
+**Refused:** `ready` for any other request, `closed` and `open`, outside a turn the user asked for it: their own message (a top-level chat), or the pull request permission they gave with it (passed on to an agent by its coordinator). `draft` is always allowed.
 
 `ready` is also allowed by the user's own **Yes** to a question the agent asked about that very request (`ask_user` with `pull_request`, see below): that permission covers that one request, in that one chat, for the turn the answer starts, and is spent the first time it is used. The refusal says how to ask for it.
 
@@ -628,17 +630,16 @@ Pushes the branch and opens a pull request (GitHub) or merge request (GitLab) fo
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `repo` | string | no | Repository name; optional if the project has one. |
-| `title` | string | yes | Title. |
-| `body` | string | no | Description (Markdown). |
+| `title` | string | yes | Title: what it does, imperative, under 70 characters. |
+| `body` | string | no | Description (Markdown): Summary, Changes, Testing, then Screenshots and Notes when needed (the format in the agents' instructions). |
 | `base` | string | no | Target branch; defaults to the repository's default branch. |
 | `draft` | boolean | no | Open it as a draft. Default: true for an agent, false otherwise. |
-| `review` | string | an agent's draft: yes | What its self-review checked and fixed; added to the description under **Self-review**. |
 
 **Returns** `Opened pull request #N: <url>` (or merge request), or `... #N was already open and now has your latest commits: <url>`, or the approval message as above.
 
 **Rules for both**
 
-- **An agent's own draft needs no permission.** An agent (not an automation's run) opens a draft of its own branch, and pushes that branch while its request is open, without asking: it's how its code work goes out ([Agents' pull requests](../concepts/pull-requests.md)). It must give `review`. A request that isn't a draft still needs your permission.
+- **An agent's own draft needs no permission.** An agent (not an automation's run) opens a draft of its own branch, and pushes that branch while its request is open, without asking: it's how its code work goes out ([Agents' pull requests](../concepts/pull-requests.md)), from its first commit. It marks it ready for review itself once verified (`set_pull_request_state`). A request opened as anything but a draft still needs your permission.
 - **Your permission comes from your message, not the agent.** If your message for this turn allowed it (the app attaches push or PR permission to the message), the action runs at once. An agent can't grant it to itself: messages from other agents never carry permission. A message that waited more than 2 hours before its turn started no longer carries any. The exception is the main chat, which passes your permission on to the agents it starts or messages in that turn. Push permission allows `push_branch`; PR permission allows both.
 - **Otherwise you are asked.** Switchboard stages the exact commit now and puts an approval in your inbox (an `approval` event). If you approve, exactly that commit is published, even if the agent committed more since. The agent gets the outcome as a message. When an agent of the main chat asked, the main chat also gets a one-line summary (approved and done, failed, or declined).
 - Pushing to a branch other than the chat's own always asks you, even with permission.
