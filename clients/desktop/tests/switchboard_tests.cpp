@@ -37,6 +37,7 @@
 #include "meshroute.h"
 #include "serveraddress.h"
 #include "previewsandbox.h"
+#include "qrcode.h"
 #include "schedule.h"
 #include "scrolling.h"
 #include <QTimeZone>
@@ -51,6 +52,7 @@
 #include <QQmlContext>
 #include <QQmlExpression>
 #include <QJsonArray>
+#include <QMessageAuthenticationCode>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrlQuery>
@@ -163,6 +165,7 @@ struct MockGitHost {
         QString method, path;
         QJsonObject body;
         QString query; // (after the ?)
+        QByteArray authorization; // the Authorization header it came with
     };
     QTcpServer server;
     QJsonArray conns;
@@ -216,6 +219,9 @@ private:
         const QList<QByteArray> first = all.left(all.indexOf('\r')).split(' ');
         Req req{QString::fromLatin1(first.value(0)), QString::fromUtf8(first.value(1)).section('?', 0, 0).mid(7), // (without /api/v1)
                 QJsonDocument::fromJson(all.mid(head + 4, length)).object(), QString::fromUtf8(first.value(1)).section('?', 1)};
+        for (const QByteArray &line : all.left(head).split('\n'))
+            if (line.toLower().startsWith("authorization:"))
+                req.authorization = line.mid(14).trimmed();
         log << req;
         int status = 200;
         const QByteArray body = answer(req, status);
@@ -586,7 +592,8 @@ struct MainWindowHarness {
     QStringList warnings;
     int shotNo = 0;
     const QString pid = "pj_window";
-    MainWindowHarness() {
+    // server: a real one ("": the mock, which answers everything)
+    explicit MainWindowHarness(const QString &server = {}) : backend(server.isEmpty() ? host.url() : server) {
         host.custom = [this](const MockGitHost::Req &r, int &status, QByteArray &body) {
             if (custom && custom(r, status, body))
                 return true;
@@ -655,6 +662,32 @@ struct MainWindowHarness {
         return out.join("\n");
     }
 };
+
+// What an authenticator app shows for a base32 secret at time t (RFC 6238: SHA-1, 30 s, 6 digits).
+static QString totpCode(const QString &secret, qint64 t) {
+    static const QString alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    QByteArray key;
+    int buf = 0, bits = 0;
+    for (const QChar c : secret.toUpper()) {
+        const int v = alphabet.indexOf(c);
+        if (v < 0)
+            continue;
+        buf = (buf << 5) | v;
+        bits += 5;
+        if (bits >= 8) {
+            key.append(char((buf >> (bits - 8)) & 0xff));
+            bits -= 8;
+        }
+    }
+    quint64 step = quint64(t / 30);
+    QByteArray msg(8, 0);
+    for (int i = 7; i >= 0; --i, step >>= 8)
+        msg[i] = char(step & 0xff);
+    const QByteArray h = QMessageAuthenticationCode::hash(msg, key, QCryptographicHash::Sha1);
+    const int off = h[19] & 0xf;
+    const int bin = ((h[off] & 0x7f) << 24) | ((h[off + 1] & 0xff) << 16) | ((h[off + 2] & 0xff) << 8) | (h[off + 3] & 0xff);
+    return QString("%1").arg(bin % 1000000, 6, 10, QChar('0'));
+}
 
 class SwitchboardTests : public QObject {
     Q_OBJECT
@@ -810,6 +843,7 @@ private slots:
     void initTestCase() {
         qmlRegisterType<DiffModel>("Switchboard", 1, 0, "DiffModel");
         qmlRegisterType<Mentions>("Switchboard", 1, 0, "Mentions");
+        qmlRegisterType<QrCode>("Switchboard", 1, 0, "QrCode");
     }
 
     // The setup script's progress lines, and nothing else, become checklist updates.
@@ -1147,6 +1181,542 @@ private slots:
         c.connectTo("http://10.255.255.1:7777", js.globalObject().property("cb"), true);
         QTRY_VERIFY(!js.globalObject().property("got").isNull());
         QVERIFY2(js.evaluate("got[0]").toString().contains("Not sending anything"), qPrintable(js.evaluate("got[0]").toString()));
+    }
+
+    // ---- accounts (client API level 2) ----
+
+    // The session token goes with every request to the server: REST, the event stream and QML's
+    // blob loads (through the guarded manager), from this process's memory only (never QML,
+    // QSettings or a file). Signed out, nothing but the open routes is sent; a 401 sign-in
+    // drops the token and what it loaded, and asks again with the server's reason.
+    void accountsSessionOnEveryRequest() {
+        MockGitHost host;
+        bool expired = false;
+        const QByteArray user = R"({"id":"us_1","name":"mara","display":"Mara","admin":true,"totp":true,"totp_required":false})";
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path == "/health")
+                out = R"({"ok":true,"api":2,"auth":"required"})";
+            else if (r.path == "/auth/login")
+                out = R"({"token":"sbs_secret","expires":1,"session":"se_1","user":)" + user + "}";
+            else if (r.path == "/whoami")
+                out = r.authorization.isEmpty() ? R"({"api":2,"auth":"required"})" : R"({"api":2,"auth":"required","user":)" + user + "}";
+            else if (expired && r.path == "/projects") {
+                status = 401;
+                out = R"({"error":"your sign-in has ended: sign in again","signin":true})";
+            } else if (r.path == "/projects")
+                out = R"([{"id":"pj","name":"Demo","created":1}])";
+            else
+                out = r.path == "/last_event" || r.path == "/backup" ? "{}" : "[]";
+            return true;
+        };
+        Backend b(host.url());
+        QJSEngine js;
+        b.setEngine(&js);
+        b.m_projectId = "-"; // (nothing opens: no main chat is asked for)
+        b.refresh();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+        QTest::qWait(200);
+        QCOMPARE(host.count("GET", "/projects"), 0); // (nothing but health and whoami while signed out)
+        QVERIFY(b.authorization().isEmpty());
+
+        js.evaluate("var got = null; function cb(s, e, d) { got = [s, e || '', JSON.stringify(d)] }");
+        b.signIn("mara", "a long password", "", js.globalObject().property("cb"));
+        QTRY_VERIFY(!js.globalObject().property("got").isNull());
+        QCOMPARE(js.evaluate("got[0]").toInt(), 200);
+        QVERIFY2(!js.evaluate("got[2]").toString().contains("sbs_"), "QML never sees the token");
+        QCOMPARE(b.authorization(), QByteArray("Bearer sbs_secret"));
+        QTRY_COMPARE(b.gate(), QString());
+        QTRY_COMPARE(b.projects().size(), 1);
+        QCOMPARE(b.user().value("name").toString(), QString("mara"));
+        QTRY_VERIFY(host.count("GET", "/stream") > 0);
+        int signedIn = 0;
+        for (const auto &r : host.log)
+            if (r.path == "/auth/login")
+                signedIn = 1;
+            else if (signedIn && r.path != "/health")
+                QVERIFY2(r.authorization == "Bearer sbs_secret", qPrintable(r.method + " " + r.path + " went without the session"));
+        for (const QString &k : QSettings().allKeys())
+            QVERIFY(!QSettings().value(k).toString().contains("sbs_"));
+
+        // QML's blob loads carry it; nothing else is fetched
+        GuardedNetworkAccessManager g([&b] { return b.origin(); }, [&b] { return b.authorization(); });
+        const QString sha(64, 'a');
+        QNetworkReply *blob = g.get(QNetworkRequest(QUrl(host.url() + "/api/v1/blobs/" + sha)));
+        QTRY_VERIFY(blob->isFinished());
+        blob->deleteLater();
+        QCOMPARE(host.log.last().path, "/blobs/" + sha);
+        QCOMPARE(host.log.last().authorization, QByteArray("Bearer sbs_secret"));
+        const int before = host.log.size();
+        QNetworkReply *other = g.get(QNetworkRequest(QUrl(host.url() + "/api/v1/projects")));
+        QTRY_VERIFY(other->isFinished());
+        other->deleteLater();
+        QCOMPARE(host.log.size(), before);
+
+        // the session ends on the server: sign in again, with its reason; nothing of it stays
+        expired = true;
+        QSignalSpy changed(&b, &Backend::accountChanged);
+        b.refresh();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+        QCOMPARE(b.signInReason(), QString("your sign-in has ended: sign in again"));
+        QVERIFY(b.authorization().isEmpty());
+        QVERIFY(b.projects().isEmpty());
+        QVERIFY(b.user().isEmpty());
+    }
+
+    // What /health's auth makes of the window: setup → Claim this server, off → the app as
+    // before (Turn on accounts claims it), none (an older server) → a 401 says it's older.
+    void accountsModes() {
+        MockGitHost host;
+        QByteArray mode = "setup";
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path == "/health")
+                out = QJsonDocument(mode.isEmpty() ? QJsonObject{{"ok", true}} : QJsonObject{{"ok", true}, {"api", 2}, {"auth", QString(mode)}}).toJson();
+            else if (mode.isEmpty() && r.path == "/projects") {
+                status = 401;
+                out = R"({"error":"unauthorized"})";
+            } else
+                out = r.path == "/last_event" || r.path == "/backup" || r.path == "/whoami" ? "{}" : "[]";
+            return true;
+        };
+        {
+            Backend b(host.url());
+            b.m_projectId = "-";
+            b.refresh();
+            QTRY_COMPARE(b.gate(), QString("claim"));
+            QTest::qWait(200);
+            QCOMPARE(host.count("GET", "/projects"), 0);
+        }
+        mode = "off";
+        {
+            Backend b(host.url());
+            b.m_projectId = "-";
+            b.refresh();
+            QTRY_VERIFY(host.count("GET", "/projects") > 0);
+            QCOMPARE(b.auth(), QString("off"));
+            QCOMPARE(b.gate(), QString());
+            b.claimServer(true);
+            QCOMPARE(b.gate(), QString("claim"));
+            b.claimServer(false);
+            QCOMPARE(b.gate(), QString());
+        }
+        mode = "";
+        {
+            Backend b(host.url());
+            b.m_projectId = "-";
+            b.refresh();
+            QTRY_VERIFY2(b.error().contains("older Switchboard"), qPrintable(b.error()));
+            QCOMPARE(b.gate(), QString());
+        }
+    }
+
+    // A 403 reauth asks for the password once, however many requests wait behind it; given,
+    // each is repeated once on its own; cancelled, each hears the refusal. An admin's missing
+    // second factor (whoami, or a 403 totp_setup) covers the window with its setup.
+    void accountsReauthAndSecondFactor() {
+        MockGitHost host;
+        bool fresh = false, totpSet = true;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            const QByteArray user = totpSet ? R"({"id":"us_1","name":"mara","admin":true,"totp":true,"totp_required":false})"
+                                            : R"({"id":"us_1","name":"mara","admin":true,"totp":false,"totp_required":true})";
+            if (r.path == "/health")
+                out = R"({"ok":true,"api":2,"auth":"required"})";
+            else if (r.path == "/auth/login")
+                out = R"({"token":"sbs_x","user":)" + user + "}";
+            else if (r.path == "/whoami")
+                out = R"({"api":2,"auth":"required","user":)" + user + "}";
+            else if (r.path == "/auth/reauth") {
+                fresh = r.body["password"].toString() == "right" && r.body["totp"].toString() == "123456";
+                if (!fresh) {
+                    status = 401;
+                    out = R"({"error":"wrong name or password"})";
+                } else
+                    out = R"({"reauth_until":1})";
+            } else if (r.path == "/users/invites" && r.method == "POST") {
+                if (!fresh) {
+                    status = 403;
+                    out = R"({"error":"confirm it is you to continue","reauth":true})";
+                } else
+                    out = R"({"code":"sbi_code"})";
+            } else if (!totpSet && r.path == "/projects") {
+                status = 403;
+                out = R"({"error":"set up a second factor first","totp_setup":true})";
+            } else
+                out = r.path == "/last_event" || r.path == "/backup" ? "{}" : "[]";
+            return true;
+        };
+        Backend b(host.url());
+        QJSEngine js;
+        b.setEngine(&js);
+        b.m_projectId = "-";
+        b.refresh();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+        js.evaluate("var got = []; function cb(e, d) { got.push([e || '', d && d.code || '']) } function nop() {}");
+        b.signIn("mara", "right", "", js.globalObject().property("nop"));
+        QTRY_COMPARE(b.gate(), QString());
+
+        QSignalSpy asked(&b, &Backend::reauthRequested);
+        b.request("POST", "/users/invites", QVariantMap{{"admin", true}}, js.globalObject().property("cb"));
+        b.request("POST", "/users/invites", QVariantMap{{"admin", true}}, js.globalObject().property("cb"));
+        QTRY_COMPARE(host.count("POST", "/users/invites"), 2);
+        QTRY_COMPARE(asked.count(), 1);
+        QCOMPARE(js.evaluate("got.length").toInt(), 0); // (both wait)
+        js.evaluate("var re = null; function recb(e) { re = e || '' }");
+        b.reauth("wrong", "123456", js.globalObject().property("recb"));
+        QTRY_VERIFY(!js.globalObject().property("re").isNull());
+        QCOMPARE(js.evaluate("re").toString(), QString("wrong name or password"));
+        QCOMPARE(js.evaluate("got.length").toInt(), 0); // (still waiting: the dialog stays)
+        js.evaluate("re = null");
+        b.reauth("right", "123456", js.globalObject().property("recb"));
+        QTRY_COMPARE(js.evaluate("got.length").toInt(), 2);
+        QCOMPARE(js.evaluate("got[0][1] + got[1][1]").toString(), QString("sbi_codesbi_code"));
+        QCOMPARE(host.count("POST", "/users/invites"), 4); // each repeated once
+        QCOMPARE(asked.count(), 1);
+
+        fresh = false; // cancelled: the refusal
+        js.evaluate("got = []");
+        b.request("POST", "/users/invites", QVariantMap{{"admin", true}}, js.globalObject().property("cb"));
+        QTRY_COMPARE(asked.count(), 2);
+        b.cancelReauth();
+        QTRY_COMPARE(js.evaluate("got.length").toInt(), 1);
+        QCOMPARE(js.evaluate("got[0][0]").toString(), QString("confirm it is you to continue"));
+        QCOMPARE(host.count("POST", "/users/invites"), 5);
+
+        // an admin without a second factor: its setup first, nothing else loads
+        totpSet = false;
+        b.refresh();
+        QTRY_COMPARE(b.gate(), QString("totp"));
+        totpSet = true; // set up: whoami says so, and the window opens
+        b.accountDone();
+        QTRY_COMPARE(b.gate(), QString());
+        // a 403 totp_setup from any call covers it too
+        totpSet = false;
+        b.call("GET", "/projects", {});
+        QTRY_COMPARE(b.gate(), QString("totp"));
+    }
+
+    // The second factor's QR code reads back as the link, at every size it comes in.
+    void qrCodeReadsBack() {
+        int n = 0;
+        QCOMPARE((QrCode::encode("a", &n), n), 21);
+        const QByteArray uri = "otpauth://totp/Switchboard:mara?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=Switchboard";
+        QCOMPARE((QrCode::encode(uri, &n), n), 41); // version 6
+        QVERIFY((QrCode::encode(QByteArray(3000, 'x'), &n)).isEmpty()); // (too long)
+        const QString zbar = QStandardPaths::findExecutable("zbarimg");
+        if (zbar.isEmpty())
+            QSKIP("zbarimg isn't installed: the sizes are checked, the decoding isn't");
+        QTemporaryDir tmp;
+        for (const QByteArray &text : {QByteArray("a"), uri, QByteArray(300, 'x'), QByteArray("0123456789abcdef").repeated(40)}) {
+            const QVector<bool> m = QrCode::encode(text, &n);
+            QImage img((n + 8) * 4, (n + 8) * 4, QImage::Format_RGB32);
+            img.fill(Qt::white);
+            QPainter p(&img);
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x)
+                    if (m[y * n + x])
+                        p.fillRect((x + 4) * 4, (y + 4) * 4, 4, 4, Qt::black);
+            p.end();
+            const QString file = tmp.filePath("qr.png");
+            QVERIFY(img.save(file));
+            QProcess z;
+            z.start(zbar, {"-q", "--raw", file});
+            QVERIFY(z.waitForFinished(10000));
+            QCOMPARE(z.readAllStandardOutput().trimmed(), text);
+        }
+    }
+
+    // The account screens on a mock server, as pictures (SB_SHOTS): signing in with a code, the
+    // restore review, and My account and People in Settings.
+    void accountScreensShots() {
+        if (qEnvironmentVariable("SB_SHOTS").isEmpty())
+            QSKIP("set SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MainWindowHarness h;
+        QVERIFY(h.ready);
+        const QByteArray user = R"({"id":"us_1","name":"mara","display":"Mara Lind","admin":true,"totp":true,"totp_required":false,"created":1764000000000,"last_seen":1764700000000})";
+        bool review = true;
+        h.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &out) {
+            if (r.path == "/health")
+                out = R"({"ok":true,"api":2,"auth":"required"})";
+            else if (r.path == "/auth/login" && r.body["totp"].toString().isEmpty()) {
+                status = 401;
+                out = R"({"error":"enter the code from your authenticator app","totp":true})";
+            } else if (r.path == "/auth/login")
+                out = R"({"token":"sbs_x","user":)" + user + "}";
+            else if (r.path == "/whoami")
+                out = R"({"api":2,"auth":"required","restore_review":)" + QByteArray(review ? "true" : "false") + R"(,"user":)" + user + "}";
+            else if (r.path == "/auth/restore-review")
+                out = R"({"pending":true,"users":[{"id":"us_1","name":"mara","display":"Mara Lind","admin":true,"last_seen":1764700000000},)"
+                      R"({"id":"us_2","name":"lee","display":"Lee Chen","admin":true,"last_seen":1764000000000}],)"
+                      R"("machines":[{"id":"ma_1","name":"build-box","last_seen":1764600000000},{"id":"ma_2","name":"old-laptop","last_seen":1760000000000}]})";
+            else
+                return false;
+            return true;
+        };
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = h.open(engine);
+        QVERIFY2(w, qPrintable(h.warnings.join("\n")));
+        h.backend.m_projectId = "-";
+        h.backend.refresh();
+        QTRY_COMPARE(h.backend.gate(), QString("signin"));
+        auto item = [&](const char *name) { return w->findChild<QQuickItem *>(name); };
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        QTRY_VERIFY(item("nameField"));
+        h.shot(w, "signin");
+        item("nameField")->setProperty("text", "mara");
+        item("passwordField")->setProperty("text", "correct horse battery");
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(item("submitButton")));
+        QTRY_VERIFY(item("totpField") && item("totpField")->isVisible());
+        h.shot(w, "signin-code");
+        item("totpField")->setProperty("text", "123456");
+        QTest::mouseClick(w, Qt::LeftButton, {}, centre(item("submitButton")));
+        QTRY_COMPARE(h.backend.gate(), QString("review"));
+        QTRY_VERIFY(item("reviewDone"));
+        QTest::qWait(500);
+        h.shot(w, "restore-review");
+        QCOMPARE(h.ownWarnings(), QString());
+    }
+
+    // Against a real server (opt-in): a new one in setup mode, its data directory in SB_DATA
+    // (the setup code is read from there), pictures in SB_SHOTS. Claim it, set up the second
+    // factor, a token, an invitation and its acceptance, signing out and in with the code, a
+    // reset code, re-auth (SB_ACCOUNTS_REAUTH=1: waits the 5 minutes a sign-in counts as one),
+    // and the slowdown after wrong passwords.
+    void accountsWalkthrough() {
+        const QString server = qEnvironmentVariable("SB_ACCOUNTS_SERVER");
+        if (server.isEmpty() || qEnvironmentVariable("SB_SHOTS").isEmpty() || qEnvironmentVariable("SB_DATA").isEmpty())
+            QSKIP("set SB_ACCOUNTS_SERVER (a new server), SB_DATA (its data directory) and SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MainWindowHarness h(server);
+        QVERIFY(h.ready);
+        Backend &b = h.backend;
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = h.open(engine);
+        QVERIFY2(w, qPrintable(h.warnings.join("\n")));
+        QObject *root = engine->rootObjects().first();
+        auto item = [&](const char *name, QObject *in = nullptr) { return (in ? in : w)->findChild<QQuickItem *>(name); };
+        auto shown = [&](const char *name, QObject *in = nullptr) { QQuickItem *i = item(name, in); return i && i->isVisible() ? i : nullptr; };
+        auto centre = [](QQuickItem *i) { return i->mapToScene(QPointF(i->width() / 2, i->height() / 2)).toPoint(); };
+        auto click = [&](QQuickItem *i) { QVERIFY(i); QTest::mouseClick(w, Qt::LeftButton, {}, centre(i)); };
+        auto fill = [&](const char *name, const QString &text, QObject *in = nullptr) {
+            QQuickItem *f = item(name, in);
+            QVERIFY2(f, name);
+            f->setProperty("text", text);
+        };
+        qint64 lastStep = 0; // a code works once: each sign-in waits for the next
+        auto code = [&](const QString &secret) {
+            while (QDateTime::currentSecsSinceEpoch() / 30 <= lastStep)
+                QTest::qWait(500);
+            lastStep = QDateTime::currentSecsSinceEpoch() / 30;
+            return totpCode(secret, QDateTime::currentSecsSinceEpoch());
+        };
+        const QString pw = "a long test password", leePw = "another long password", leeNew = "a brand new password";
+        QObject *settings = root->findChild<QObject *>("settings");
+        QVERIFY(settings);
+
+        // ---- claim it: the code is read from its data directory ----
+        b.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString("claim"), 10000);
+        QTRY_VERIFY(item("setupCodeField") && !item("setupCodeField")->property("text").toString().isEmpty());
+        QFile codeFile(qEnvironmentVariable("SB_DATA") + "/setup-code");
+        QVERIFY(codeFile.open(QIODevice::ReadOnly));
+        QCOMPARE(item("setupCodeField")->property("text").toString(), QString::fromUtf8(codeFile.readAll()).trimmed());
+        h.shot(w, "claim");
+        fill("nameField", "mara");
+        fill("passwordField", pw);
+        fill("password2Field", pw);
+        click(item("submitButton"));
+
+        // ---- the second factor, before anything else ----
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString("totp"), 10000);
+        QTRY_VERIFY(shown("totpQr"));
+        const QString secret = item("totpSecret")->property("text").toString().remove(' ');
+        QVERIFY(!secret.isEmpty());
+        QTest::qWait(400);
+        h.shot(w, "second-factor");
+        if (const QString zbar = QStandardPaths::findExecutable("zbarimg"); !zbar.isEmpty()) { // the code on screen is the link
+            QQuickItem *qr = item("totpQr");
+            const QImage all = w->grabWindow();
+            const QPointF at = qr->mapToScene(QPointF(0, 0));
+            QTemporaryDir tmp;
+            all.copy(QRect(at.toPoint() - QPoint(12, 12), QSize(int(qr->width()) + 24, int(qr->height()) + 24))).save(tmp.filePath("qr.png"));
+            QProcess z;
+            z.start(zbar, {"-q", "--raw", tmp.filePath("qr.png")});
+            QVERIFY(z.waitForFinished(10000));
+            const QString uri = QString::fromUtf8(z.readAllStandardOutput()).trimmed();
+            QVERIFY2(uri.startsWith("otpauth://totp/") && uri.contains("secret=" + secret), qPrintable(uri));
+        }
+        fill("totpCodeField", code(secret));
+        click(item("totpConfirm"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString(), 10000);
+        QTRY_VERIFY(b.connected());
+        QCOMPARE(b.user().value("name").toString(), QString("mara"));
+        QVERIFY(b.user().value("totp").toBool());
+        h.shot(w, "signed-in");
+
+        // ---- My account: a token, shown once ----
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 9));
+        QObject *account = root->findChild<QObject *>("accountPane");
+        QVERIFY(account);
+        QTest::qWait(1200);
+        h.shot(w, "my-account");
+        fill("tokenName", "CI", account);
+        click(item("tokenCreate", account));
+        QTRY_VERIFY(shown("secretValue", account));
+        QVERIFY(item("secretValue", account)->property("text").toString().startsWith("sbp_"));
+        QTest::qWait(600);
+        h.shot(w, "token-created");
+
+        // ---- People: an invitation (a fresh sign-in counts as re-auth) ----
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QObject *people = root->findChild<QObject *>("peoplePane");
+        QVERIFY(people);
+        QTest::qWait(1000);
+        h.shot(w, "people");
+        fill("inviteName", "Lee", people);
+        click(item("inviteCreate", people));
+        QTRY_VERIFY(shown("secretValue", people));
+        const QString invite = item("secretValue", people)->property("text").toString();
+        QVERIFY(!invite.isEmpty());
+        QTest::qWait(600);
+        h.shot(w, "invitation");
+
+        // ---- sign out; the invitation makes Lee an account ----
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 9));
+        QTest::qWait(500);
+        click(item("signOut", account));
+        QTRY_COMPARE(b.gate(), QString("signin"));
+        QVERIFY(b.authorization().isEmpty());
+        QTRY_VERIFY(!settings->property("visible").toBool());
+        QTRY_VERIFY(shown("link-invite"));
+        h.shot(w, "signed-out");
+        click(item("link-invite"));
+        QTRY_VERIFY(shown("codeField"));
+        fill("codeField", invite);
+        fill("nameField", "lee");
+        fill("passwordField", leePw);
+        fill("password2Field", leePw);
+        QTest::qWait(300);
+        h.shot(w, "invitation-accept");
+        click(item("submitButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString("totp"), 10000); // (an admin: a second factor first)
+        QCOMPARE(b.user().value("name").toString(), QString("lee"));
+        b.signOut();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+
+        // ---- signing in asks for the code ----
+        QTRY_VERIFY(shown("nameField"));
+        fill("nameField", "mara");
+        fill("passwordField", pw);
+        click(item("submitButton"));
+        QTRY_VERIFY(shown("totpField"));
+        h.shot(w, "signin-code");
+        fill("totpField", code(secret));
+        click(item("submitButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString(), 10000);
+
+        // ---- a reset code for Lee, used from the sign-in screen ----
+        QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+        QTRY_VERIFY(shown("resetPassword-lee", people));
+        QTest::qWait(300);
+        click(item("resetPassword-lee", people));
+        QTRY_VERIFY(shown("secretValue", people));
+        const QString reset = item("secretValue", people)->property("text").toString();
+        QTest::qWait(600);
+        h.shot(w, "reset-code");
+        b.signOut();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+        QTRY_VERIFY(shown("link-reset"));
+        click(item("link-reset"));
+        QTRY_VERIFY(shown("codeField"));
+        fill("codeField", reset);
+        fill("passwordField", leeNew);
+        fill("password2Field", leeNew);
+        click(item("submitButton"));
+        QTRY_VERIFY(!shown("codeField")); // (back to signing in, the name filled in)
+        QCOMPARE(item("nameField")->property("text").toString(), QString("lee"));
+        h.shot(w, "reset-done");
+        click(item("submitButton"));
+        QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString("totp"), 10000);
+        QCOMPARE(b.user().value("name").toString(), QString("lee"));
+        b.signOut();
+        QTRY_COMPARE(b.gate(), QString("signin"));
+
+        // ---- re-auth: five minutes after signing in, inviting asks for the password again ----
+        if (qEnvironmentVariableIntValue("SB_ACCOUNTS_REAUTH")) {
+            QTRY_VERIFY(shown("nameField"));
+            fill("nameField", "mara");
+            fill("passwordField", pw);
+            click(item("submitButton"));
+            QTRY_VERIFY(shown("totpField"));
+            fill("totpField", code(secret));
+            click(item("submitButton"));
+            QTRY_COMPARE_WITH_TIMEOUT(b.gate(), QString(), 10000);
+            QTest::qWait((5 * 60 + 5) * 1000);
+            QMetaObject::invokeMethod(settings, "openTab", Q_ARG(QVariant, 10));
+            QTest::qWait(800);
+            fill("inviteName", "Sam", people);
+            click(item("inviteCreate", people));
+            QTRY_VERIFY(shown("reauthPassword"));
+            QTest::qWait(500);
+            h.shot(w, "reauth");
+            fill("reauthPassword", pw);
+            fill("reauthCode", code(secret));
+            click(item("reauthConfirm"));
+            QTRY_VERIFY(!shown("reauthPassword"));
+            QTRY_VERIFY(shown("secretValue", people)); // (the invitation went through on its own)
+            QTest::qWait(600);
+            h.shot(w, "reauth-done");
+            b.signOut();
+            QTRY_COMPARE(b.gate(), QString("signin"));
+        }
+
+        // ---- wrong passwords: the server slows down, the form says how long ----
+        QTRY_VERIFY(shown("nameField"));
+        QString err;
+        for (int i = 0; i < 8 && !err.startsWith("Too many"); ++i) {
+            fill("nameField", "mara");
+            fill("passwordField", "not the password at all");
+            click(item("submitButton"));
+            QTRY_VERIFY(!item("formError")->property("text").toString().isEmpty());
+            err = item("formError")->property("text").toString();
+            QTest::qWait(100);
+        }
+        QVERIFY2(err.startsWith("Too many tries"), qPrintable(err));
+        h.shot(w, "too-many-tries");
+        QCOMPARE(h.ownWarnings(), QString());
+        QStringList own;
+        for (const QString &warning : h.warnings)
+            if (QRegularExpression("(AccountGate|AccountPane|PeoplePane|ClaimForm|SignInForm|TotpSetup|ReauthDialog|RestoreReview|SecretCard)\\.qml").match(warning).hasMatch())
+                own << warning;
+        QVERIFY2(own.isEmpty(), qPrintable(own.join("\n")));
+    }
+
+    // Against a server whose accounts are off (opt-in: SB_ACCOUNTS_OFF_SERVER, with SB_DATA
+    // its data directory): the banner, and Turn on accounts opening the claim with its code.
+    void accountsOffBanner() {
+        const QString server = qEnvironmentVariable("SB_ACCOUNTS_OFF_SERVER");
+        if (server.isEmpty() || qEnvironmentVariable("SB_SHOTS").isEmpty())
+            QSKIP("set SB_ACCOUNTS_OFF_SERVER, SB_DATA and SB_SHOTS");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        MainWindowHarness h(server);
+        QVERIFY(h.ready);
+        std::unique_ptr<QQmlApplicationEngine> engine;
+        QQuickWindow *w = h.open(engine);
+        QVERIFY2(w, qPrintable(h.warnings.join("\n")));
+        h.backend.refresh();
+        QTRY_COMPARE_WITH_TIMEOUT(h.backend.auth(), QString("off"), 10000);
+        QTRY_VERIFY(h.backend.connected());
+        QQuickItem *banner = w->findChild<QQuickItem *>("accountsOff");
+        QTRY_VERIFY(banner && banner->isVisible());
+        QTest::qWait(800);
+        h.shot(w, "accounts-off");
+        QQuickItem *on = w->findChild<QQuickItem *>("turnOnAccounts");
+        QTest::mouseClick(w, Qt::LeftButton, {}, on->mapToScene(QPointF(on->width() / 2, on->height() / 2)).toPoint());
+        QTRY_COMPARE(h.backend.gate(), QString("claim"));
+        QTRY_VERIFY(w->findChild<QQuickItem *>("setupCodeField") && !w->findChild<QQuickItem *>("setupCodeField")->property("text").toString().isEmpty());
+        QTest::qWait(500);
+        h.shot(w, "turn-on-accounts");
+        QCOMPARE(h.ownWarnings(), QString());
     }
 
     // QML may fetch only the daemon's blobs (agent markdown embeds images).
