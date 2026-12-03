@@ -191,6 +191,8 @@ var migrations = []struct{ add, then string }{
 	{`ALTER TABLE usage ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`, ""},
 	{`CREATE INDEX IF NOT EXISTS usage_user ON usage(user_id, ts)`, ""},
 	{`CREATE INDEX IF NOT EXISTS usage_project ON usage(project_id, ts)`, ""},
+	// a session's absolute end, past any renewal (an IdP sign-in without a refresh token)
+	{`ALTER TABLE sessions ADD COLUMN cap INTEGER NOT NULL DEFAULT 0`, ""},
 }
 
 type Store struct {
@@ -232,6 +234,9 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(accountsSchema); err != nil { // people, sessions, tokens (accounts.go)
 		return nil, fmt.Errorf("accounts schema: %w", err)
+	}
+	if _, err := db.Exec(ssoSchema); err != nil { // the identity provider (sso.go)
+		return nil, fmt.Errorf("sso schema: %w", err)
 	}
 	if _, err := db.Exec(budgetsSchema); err != nil { // spend limits and model access (budgets.go)
 		return nil, fmt.Errorf("budgets schema: %w", err)

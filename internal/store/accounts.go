@@ -215,6 +215,9 @@ func (s *Store) DeleteUser(id string) error {
 	if _, err := tx.Exec(`DELETE FROM budgets WHERE scope='user' AND target=?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM user_sso WHERE user_id=?`, id); err != nil {
+		return err
+	}
 	membersRev.Add(1)
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
 		return err
@@ -313,6 +316,7 @@ type Session struct {
 	LastUsed int64  `json:"last_used"`
 	ReauthAt int64  `json:"-"`
 	Current  bool   `json:"current,omitempty"`
+	cap      int64  // absolute end past any renewal (0: none)
 }
 
 // SessionLimits are the admin's settings for how long sign-ins last.
@@ -370,8 +374,8 @@ const touchEvery = int64(time.Minute / time.Millisecond)
 // use, up to its absolute limit.
 func (s *Store) SessionByToken(hash string) (*Session, *User, error) {
 	var x Session
-	err := s.db.QueryRow(`SELECT id,user_id,kind,device,created,expires,last_used,reauth_at FROM sessions WHERE hash=?`, hash).
-		Scan(&x.ID, &x.UserID, &x.Kind, &x.Device, &x.Created, &x.Expires, &x.LastUsed, &x.ReauthAt)
+	err := s.db.QueryRow(`SELECT id,user_id,kind,device,created,expires,last_used,reauth_at,cap FROM sessions WHERE hash=?`, hash).
+		Scan(&x.ID, &x.UserID, &x.Kind, &x.Device, &x.Created, &x.Expires, &x.LastUsed, &x.ReauthAt, &x.cap)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -379,7 +383,7 @@ func (s *Store) SessionByToken(hash string) (*Session, *User, error) {
 		return nil, nil, err
 	}
 	t := now()
-	if t >= x.Expires {
+	if t >= x.Expires || (x.cap > 0 && t >= x.cap) {
 		return nil, nil, ErrNotFound
 	}
 	u, err := s.User(x.UserID)
@@ -394,6 +398,9 @@ func (s *Store) SessionByToken(hash string) (*Session, *User, error) {
 		if x.Kind == SessionPhone {
 			l := s.SessionLimits()
 			x.Expires = min(t+int64(l.PhoneDays)*day, x.Created+int64(l.PhoneMaxDays)*day)
+			if x.cap > 0 {
+				x.Expires = min(x.Expires, x.cap)
+			}
 		}
 		s.mu.Lock()
 		_, _ = s.db.Exec(`UPDATE sessions SET last_used=?, expires=? WHERE id=?`, x.LastUsed, x.Expires, x.ID)
@@ -686,4 +693,10 @@ func (s *Store) PruneCredentials() error {
 		}
 	}
 	return nil
+}
+
+// CapSession sets a session's absolute end, past any renewal (ms).
+func (s *Store) CapSession(id string, until int64) error {
+	_, err := s.db.Exec(`UPDATE sessions SET cap=?, expires=MIN(expires, ?) WHERE id=?`, until, until, id)
+	return err
 }

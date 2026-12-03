@@ -144,7 +144,8 @@ func (s *Store) UseVaultKey(key []byte) error {
 
 // The sealed columns, with what names their row (its primary key, which never changes).
 var sealedColumns = []struct{ table, col, key string }{{"providers", "api_key", "id"}, {"secrets", "value", "project_id || '/' || name"},
-	{"connections", "secret", "id"}, {"mcp_servers", "client", "id"}, {"mcp_servers", "credential", "id"}}
+	{"connections", "secret", "id"}, {"mcp_servers", "client", "id"}, {"mcp_servers", "credential", "id"},
+	{"sso_config", "client_secret", "id"}, {"user_sso", "refresh", "user_id"}}
 
 // sealColumn seals what a column still holds in the clear or as enc1, as enc2.
 func (s *Store) sealColumn(table, col, key string) (int, error) {
