@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -27,6 +28,7 @@ type Server struct {
 // NewServer serves the API and its break-glass handler.
 func NewServer(e *core.Engine, n *Network, restart func()) *Server {
 	a, h := build(e, n, restart)
+	go a.ssoRecheck(context.Background()) // (the daily check with the identity provider)
 	return &Server{Handler: h, Admin: a.breakGlass()}
 }
 

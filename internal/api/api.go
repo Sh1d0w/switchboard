@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"switchboard/internal/auth"
+	"sync"
 	"time"
 
 	"switchboard/internal/core"
@@ -35,6 +36,10 @@ type API struct {
 	net    *Network    // how it's reached (network.go)
 	routes []routeSpec // every client route and what it needs, in registration order
 	acc    accounts    // sign-in state (accounts.go)
+	flows  flows       // identity-provider sign-ins under way (sso.go)
+	ssoMu  sync.Mutex  // the IdP client, kept while its settings stay the same (sso.go)
+	ssoKey string
+	ssoIdP *auth.IdP
 }
 
 type handler = func(w http.ResponseWriter, r *http.Request) error
@@ -155,6 +160,10 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 				case errors.As(err, new(forbidden)):
 					code = http.StatusForbidden
 				}
+				if sd := (*slowDown)(nil); errors.As(err, &sd) {
+					writeSlowDown(w, sd)
+					return
+				}
 				writeJSON(w, code, map[string]string{"error": err.Error()})
 			}
 		})
@@ -174,7 +183,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		out["network"] = a.net.Summary() // read-only: it changes only from the server's shell
 		if !p.Legacy {
 			if u, err := a.st.User(p.UserID); err == nil {
-				out["user"] = userView(u)
+				out["user"] = a.userView(u)
 			}
 			roles, _ := a.st.Roles(p.UserID) // project id → viewer | member | maintainer (admins: every role, everywhere)
 			out["roles"] = roles
@@ -188,6 +197,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	})
 	a.accountRoutes(h)
 	a.memberRoutes(h)
+	a.ssoRoutes(h)
 	a.budgetRoutes(h)
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
@@ -207,6 +217,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		out := map[string]any{"ok": true, "mode": "local", "version": core.Build, "api": core.APIVersion, "time": time.Now().UTC(), "auth": a.mode()}
 		if out["auth"] != modeRequired {
 			a.setupCode() // (a new one when it ran out: the file stays current for the apps that read it)
+		}
+		if sso := a.ssoInfo(); sso != nil {
+			out["sso"] = sso // (the sign-in button, and what an app needs to start one)
 		}
 		writeJSON(w, 200, out)
 		return nil

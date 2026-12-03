@@ -34,9 +34,25 @@ func (d device) kind() string {
 }
 
 // userView is a user as the apps see them.
-func userView(u *store.User) map[string]any {
+func (a *API) userView(u *store.User) map[string]any {
+	_, err := a.st.LinkOf(u.ID)
+	sso := err == nil
 	return map[string]any{"id": u.ID, "name": u.Name, "display": u.Display, "admin": u.Admin, "disabled": u.Disabled,
-		"totp": u.TOTP, "totp_required": u.Admin && !u.TOTP, "created": u.Created, "last_seen": u.LastSeen}
+		"totp": u.TOTP, "totp_required": u.Admin && !a.secondFactor(u), "sso": sso, "password": u.Password() != "",
+		"created": u.Created, "last_seen": u.LastSeen}
+}
+
+// secondFactor: the account has one. A local password needs TOTP; an account that signs
+// in only through the identity provider has the IdP's own (its MFA and device rules).
+func (a *API) secondFactor(u *store.User) bool {
+	if u.TOTP {
+		return true
+	}
+	if u.Password() != "" {
+		return false
+	}
+	_, err := a.st.LinkOf(u.ID)
+	return err == nil
 }
 
 // authEvent records a sign-in event (they don't go through the route audit: most are open
@@ -60,7 +76,7 @@ func (a *API) newSession(w http.ResponseWriter, r *http.Request, u *store.User, 
 		return err
 	}
 	a.authEvent(r, action, u, d.Name, 200)
-	writeJSON(w, 200, map[string]any{"token": tok, "expires": s.Expires, "session": s.ID, "user": userView(u)})
+	writeJSON(w, 200, map[string]any{"token": tok, "expires": s.Expires, "session": s.ID, "user": a.userView(u)})
 	return nil
 }
 
@@ -446,7 +462,7 @@ func (a *API) accountRoutes(h route) {
 		}
 		out := make([]map[string]any, len(l))
 		for i := range l {
-			out[i] = userView(&l[i])
+			out[i] = a.userView(&l[i])
 		}
 		writeJSON(w, 200, out)
 		return nil
@@ -490,7 +506,7 @@ func (a *API) accountRoutes(h route) {
 		if err != nil {
 			return userErr(err)
 		}
-		writeJSON(w, 200, userView(u))
+		writeJSON(w, 200, a.userView(u))
 		return nil
 	})
 	h("DELETE /api/v1/users/{uid}", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {

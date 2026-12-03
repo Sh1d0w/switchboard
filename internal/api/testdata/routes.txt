@@ -7,6 +7,8 @@
 /api/v1/auth/claim                                   POST   open
 /api/v1/auth/login                                   POST   open
 /api/v1/auth/logout                                  POST   user server own, audited
+/api/v1/auth/oidc/finish                             POST   open
+/api/v1/auth/oidc/start                              POST   open
 /api/v1/auth/reauth                                  POST   user server own, audited
 /api/v1/auth/restore-review                          GET    admin server
 /api/v1/auth/restore-review/done                     POST   admin server reauth, audited
@@ -63,6 +65,7 @@
 /api/v1/mcp/servers/{id}/disconnect                  POST   admin server, audited
 /api/v1/mcp/servers/{id}/refresh-tools               POST   admin server, audited
 /api/v1/me/budget                                    GET    user server
+/api/v1/me/oidc/start                                POST   user server own, audited
 /api/v1/me/password                                  PUT    user server own, audited
 /api/v1/me/sessions                                  GET    user server own
 /api/v1/me/sessions/{sid}                            DELETE user server own, audited
@@ -159,6 +162,9 @@
 /api/v1/settings/retention                           PUT    admin server, audited
 /api/v1/settings/sessions                            GET    admin server
 /api/v1/settings/sessions                            PUT    admin server reauth, audited
+/api/v1/settings/sso                                 GET    admin server
+/api/v1/settings/sso                                 PUT    admin server reauth, audited
+/api/v1/settings/sso/test                            POST   admin server, audited
 /api/v1/stream                                       GET    user server
 /api/v1/threads                                      GET    user server
 /api/v1/threads/{id}                                 DELETE member thread
@@ -194,6 +200,7 @@
 /api/v1/users/{uid}                                  PATCH  admin server reauth, audited
 /api/v1/users/{uid}/reset-password                   POST   admin server reauth, audited
 /api/v1/users/{uid}/reset-totp                       POST   admin server reauth, audited
+/api/v1/users/{uid}/unlink-sso                       POST   admin server reauth, audited
 /api/v1/websearch                                    GET    admin server
 /api/v1/websearch                                    PUT    admin server, audited
 /api/v1/websearch/restart                            POST   admin server, audited

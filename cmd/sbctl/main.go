@@ -31,7 +31,7 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
-  sbctl login [--name N] | logout | whoami      sign in to SB_ADDR (or use SB_TOKEN)
+  sbctl login [--name N | --sso] | logout | whoami   sign in to SB_ADDR (or use SB_TOKEN)
   sbctl claim [--name N] [--code-file F]        become the admin of a new server
   sbctl token create <name> --days N [--read-only] | list | rm <id>   tokens for scripts (SB_TOKEN)
   sbctl totp setup                              set up a second factor

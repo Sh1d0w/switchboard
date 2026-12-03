@@ -190,8 +190,8 @@ func (a *API) principal(r *http.Request, pattern string) (*auth.Principal, signI
 	}
 	p.UserID, p.Name = u.ID, u.Name
 	// a local admin's powers need a second factor
-	p.Admin = u.Admin && u.TOTP
-	p.NeedsTOTP = u.Admin && !u.TOTP
+	p.Admin = u.Admin && a.secondFactor(u)
+	p.NeedsTOTP = u.Admin && !p.Admin
 	if a.restoreReview() && !u.Admin {
 		return nil, "this server was restored from a backup: an admin has to review who may sign in first"
 	}

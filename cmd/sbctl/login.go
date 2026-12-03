@@ -3,13 +3,19 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -129,6 +135,7 @@ func hostname() string {
 func loginCmd(args []string) error {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
 	name := fs.String("name", "", "the name you sign in with")
+	sso := fs.Bool("sso", false, "sign in with the server's identity provider, in the browser")
 	parse(fs, args)
 	var health map[string]any
 	if err := call("GET", "/health", nil, &health); err != nil {
@@ -137,6 +144,12 @@ func loginCmd(args []string) error {
 	switch health["auth"] {
 	case "setup", "off":
 		return errors.New("this server has no admin yet: claim it with `sbctl claim`")
+	}
+	if *sso {
+		if health["sso"] == nil {
+			return errors.New("this server has no single sign-on: sign in with your name and password")
+		}
+		return ssoLogin()
 	}
 	if *name == "" {
 		*name = ask("Name: ")
@@ -298,4 +311,94 @@ func tokenCmd(args []string) error {
 		return call("DELETE", "/me/tokens/"+args[1], nil, nil)
 	}
 	return fmt.Errorf("unknown token command %q", args[0])
+}
+
+// ssoLogin signs in through the identity provider: the browser goes to the IdP, which sends
+// it back to a port on this computer (the only redirect sbctl and the desktop use), and the
+// code goes to the server with the PKCE verifier.
+func ssoLogin() error {
+	const redirect = "http://127.0.0.1:33418/callback"
+	ln, err := net.Listen("tcp", "127.0.0.1:33418")
+	if err != nil {
+		return fmt.Errorf("port 33418 on this computer is busy (another sign-in, or the desktop app's): %v", err)
+	}
+	defer ln.Close()
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	verifier := base64.RawURLEncoding.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(verifier))
+	c, out, err := post("/auth/oidc/start", map[string]any{"redirect": redirect, "code_challenge": base64.RawURLEncoding.EncodeToString(sum[:])})
+	if err != nil {
+		return err
+	}
+	if c != 200 {
+		return errOf(out, c)
+	}
+	state, _ := out["state"].(string)
+	authURL, _ := out["url"].(string)
+	type result struct{ code, err string }
+	got := make(chan result, 1)
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		res := result{code: q.Get("code"), err: q.Get("error_description")}
+		if res.err == "" {
+			res.err = q.Get("error")
+		}
+		if q.Get("state") != state {
+			res = result{err: "the identity provider answered another sign-in"}
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if res.err != "" {
+			fmt.Fprint(w, "<p>Sign-in failed. You can close this tab and look at the terminal.</p>")
+		} else {
+			fmt.Fprint(w, "<p>Signed in. You can close this tab.</p>")
+		}
+		select {
+		case got <- res:
+		default:
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { // (the browser gets its page before the port closes)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}()
+	fmt.Fprintf(os.Stderr, "Opening the sign-in page. If it doesn't open, go to:\n\n  %s\n\n", authURL)
+	openBrowser(authURL)
+	select {
+	case res := <-got:
+		if res.err != "" {
+			return errors.New("sign-in failed: " + res.err)
+		}
+		c, out, err := post("/auth/oidc/finish", map[string]any{"state": state, "code": res.code, "code_verifier": verifier,
+			"device": map[string]string{"name": hostname(), "kind": "cli"}})
+		if err != nil {
+			return err
+		}
+		if c != 200 {
+			return errOf(out, c)
+		}
+		if err := saveToken(out["token"].(string)); err != nil {
+			return err
+		}
+		u, _ := out["user"].(map[string]any)
+		fmt.Printf("Signed in to %s as %v.\n", base, u["name"])
+		return nil
+	case <-time.After(10 * time.Minute):
+		return errors.New("the sign-in took too long: run `sbctl login --sso` again")
+	}
+}
+
+func openBrowser(u string) {
+	for _, cmd := range [][]string{{"xdg-open", u}, {"open", u}} {
+		if path, err := exec.LookPath(cmd[0]); err == nil {
+			_ = exec.Command(path, cmd[1:]...).Start()
+			return
+		}
+	}
 }
