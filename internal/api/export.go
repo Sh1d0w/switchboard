@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"switchboard/internal/auth"
 	"time"
 
 	"switchboard/internal/store"
@@ -35,10 +36,10 @@ type exportCount struct {
 	Chats int    `json:"chats"`
 }
 
-func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+func (a *API) exportRoutes(h route) {
 	// What an export with these filters holds ({chats, events, requests}), and the projects and models
 	// active in the range whatever the filters (with their chat counts), to pick from.
-	h("GET /api/v1/export/preview", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/export/preview", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		f, err := exportFilter(r)
 		if err != nil {
 			return err
@@ -79,7 +80,7 @@ func (a *API) exportRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return nil
 	})
 	// The chats as a zip of events.jsonl files (core/export.go) and a manifest, streamed as it's made.
-	h("GET /api/v1/export", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/export", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		f, err := exportFilter(r)
 		if err != nil {
 			return err

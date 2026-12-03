@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/core"
 	"switchboard/internal/store"
@@ -11,10 +12,10 @@ import (
 
 // Code review on a chat's diff (the Changes panel): comments on lines, saved as drafts or
 // sent at once; a review sends the drafts to the chat's agent as one message.
-func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+func (a *API) reviewRoutes(h route) {
 	// The comments on the chat's diff (drafts too), oldest first, each with its replies:
 	// ?limit= (default and max 1000) and ?offset= page them; total is how many there are.
-	h("GET /api/v1/threads/{id}/review", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads/{id}/review", auth.Viewer.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		cs, err := a.e.ReviewComments(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -30,7 +31,7 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return nil
 	})
 	// A comment for the review being written (a draft).
-	h("POST /api/v1/threads/{id}/review/comments", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/review/comments", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var in core.ReviewInput
 		if err := decode(r, &in); err != nil {
 			return err
@@ -43,7 +44,7 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return nil
 	})
 	// Edit a draft's text, or resolve / reopen a sent comment.
-	h("PATCH /api/v1/threads/{id}/review/comments/{cid}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/threads/{id}/review/comments/{cid}", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Body  *string `json:"body"`
 			State *string `json:"state"`
@@ -68,11 +69,11 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return ok(w, nil)
 	})
 	// Delete a draft (sent comments stay: the agent has read them).
-	h("DELETE /api/v1/threads/{id}/review/comments/{cid}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/threads/{id}/review/comments/{cid}", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DeleteReviewDraft(r.PathValue("id"), r.PathValue("cid")))
 	})
 	// Discard the review being written: every draft.
-	h("DELETE /api/v1/threads/{id}/review/comments", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/threads/{id}/review/comments", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		n, err := a.e.DiscardReview(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -81,7 +82,7 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return nil
 	})
 	// The user's reply in a comment's thread: sent to the agent at once.
-	h("POST /api/v1/threads/{id}/review/comments/{cid}/replies", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/review/comments/{cid}/replies", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Body  string      `json:"body"`
 			Grant store.Grant `json:"grant"`
@@ -98,7 +99,7 @@ func (a *API) reviewRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 	})
 	// Send a review: body (optional overall message), comments sent with it at once, and
 	// with drafts every saved draft too. At most 50 comments in all.
-	h("POST /api/v1/threads/{id}/review", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/review", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Body     string             `json:"body"`
 			Grant    store.Grant        `json:"grant"`

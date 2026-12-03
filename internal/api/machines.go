@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/core"
 )
@@ -15,8 +16,8 @@ var installScript []byte
 
 // machineRoutes: the pool as the app manages it (adding and removing machines mints and
 // revokes access, so only the owner can), and what a new machine downloads.
-func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error), root *http.ServeMux) {
-	h("GET /api/v1/machines", func(w http.ResponseWriter, r *http.Request) error {
+func (a *API) machineRoutes(h route, root *http.ServeMux) {
+	h("GET /api/v1/machines", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		ms, err := a.e.Machines()
 		if err != nil {
 			return err
@@ -24,7 +25,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		writeJSON(w, 200, ms)
 		return nil
 	})
-	h("POST /api/v1/machines", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/machines", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Name     string   `json:"name"`
 			Labels   []string `json:"labels"`
@@ -45,7 +46,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		writeJSON(w, 201, machineCreated(a, m, token))
 		return nil
 	})
-	h("PATCH /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/machines/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		m, err := a.st.Machine(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -85,7 +86,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		return nil
 	})
 	// a live snapshot: CPU, memory, disks, Docker and host facts (the app polls it while open)
-	h("GET /api/v1/machines/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/machines/{id}/usage", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		u, err := a.e.MachineUsage(r.Context(), r.PathValue("id"))
 		if errors.Is(err, core.ErrUsageUnavailable) {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
@@ -97,7 +98,7 @@ func (a *API) machineRoutes(h func(pattern string, fn func(w http.ResponseWriter
 		writeJSON(w, 200, u)
 		return nil
 	})
-	h("DELETE /api/v1/machines/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/machines/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		// ?force=1: now, without waiting for its chats (its token stops working at once)
 		removed, err := a.e.RemoveMachine(r.PathValue("id"), r.URL.Query().Get("force") == "1")
 		if err != nil {

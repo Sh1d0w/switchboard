@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/core"
 )
@@ -26,12 +27,12 @@ import (
 //	PUT    /api/v1/projects/{id}/mcp/{server}       {enabled?, tools?: {name: allow|ask|off}} (enabled left out: as it is)
 //	DELETE /api/v1/projects/{id}/mcp/{server}       forget its choices for a global server (it follows the global switch again)
 //	GET    /api/v1/projects/{id}/mcp/calls          the call log (?limit=&before=)
-func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error)) {
-	h("GET /api/v1/mcp/catalog", func(w http.ResponseWriter, r *http.Request) error {
+func (a *API) mcpRoutes(h route) {
+	h("GET /api/v1/mcp/catalog", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"presets": core.McpCatalog, "callback_port": core.McpPreferredCallbackPort})
 		return nil
 	})
-	h("GET /api/v1/mcp/servers", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/mcp/servers", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		xs, err := a.e.McpServers()
 		if err != nil {
 			return err
@@ -39,7 +40,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, xs)
 		return nil
 	})
-	h("POST /api/v1/mcp/servers", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/mcp/servers", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req core.McpServerReq
 		if err := decode(r, &req); err != nil {
 			return err
@@ -51,7 +52,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 201, v)
 		return nil
 	})
-	h("PATCH /api/v1/mcp/servers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/mcp/servers/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req core.McpServerPatch
 		if err := decode(r, &req); err != nil {
 			return err
@@ -63,10 +64,10 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, v)
 		return nil
 	})
-	h("DELETE /api/v1/mcp/servers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/mcp/servers/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DeleteMcpServer(r.Context(), r.PathValue("id")))
 	})
-	h("POST /api/v1/mcp/servers/{id}/auth", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/mcp/servers/{id}/auth", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			CallbackURL string `json:"callback_url"`
 		}
@@ -80,11 +81,11 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, st)
 		return nil
 	})
-	h("DELETE /api/v1/mcp/auth/{state}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/mcp/auth/{state}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		a.e.CancelMcpAuth(r.PathValue("state"))
 		return ok(w, nil)
 	})
-	h("POST /api/v1/mcp/auth/complete", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/mcp/auth/complete", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			core.McpAuthReturn
 			Iss *string `json:"iss"` // present (even empty) or absent: RFC 9207 tells them apart
@@ -110,7 +111,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, v)
 		return nil
 	})
-	h("POST /api/v1/mcp/servers/{id}/disconnect", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/mcp/servers/{id}/disconnect", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		v, err := a.e.DisconnectMcp(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -118,7 +119,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, v)
 		return nil
 	})
-	h("POST /api/v1/mcp/servers/{id}/refresh-tools", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/mcp/servers/{id}/refresh-tools", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		ch, err := a.e.RefreshMcpTools(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -126,7 +127,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, ch)
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/mcp", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/mcp", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		p, err := a.st.Project(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -138,7 +139,7 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		writeJSON(w, 200, map[string]any{"servers": xs, "network": p.Network, "permission": p.Permission, "context": a.e.McpContext(p)})
 		return nil
 	})
-	h("PUT /api/v1/projects/{id}/mcp/{server}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/projects/{id}/mcp/{server}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Enabled *bool             `json:"enabled"`
 			Tools   map[string]string `json:"tools"`
@@ -148,10 +149,10 @@ func (a *API) mcpRoutes(h func(pattern string, fn func(w http.ResponseWriter, r 
 		}
 		return ok(w, a.e.SetProjectMcpChoice(r.PathValue("id"), r.PathValue("server"), req.Enabled, req.Tools))
 	})
-	h("DELETE /api/v1/projects/{id}/mcp/{server}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}/mcp/{server}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DetachProjectMcp(r.PathValue("id"), r.PathValue("server")))
 	})
-	h("GET /api/v1/projects/{id}/mcp/calls", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/mcp/calls", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
 		xs, err := a.e.McpCalls(r.PathValue("id"), limit, before)

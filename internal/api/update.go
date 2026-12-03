@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"switchboard/internal/auth"
 	"sync"
 	"syscall"
 	"time"
@@ -159,11 +160,11 @@ func copyFile(from, to string) error {
 	return writeExecutable(to, f)
 }
 
-func (a *API) updateRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
-	h("PUT /api/v1/server/update/{file}", func(w http.ResponseWriter, r *http.Request) error {
+func (a *API) updateRoutes(h route) {
+	h("PUT /api/v1/server/update/{file}", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.up.put(r.PathValue("file"), r.Body))
 	})
-	h("POST /api/v1/server/update", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/server/update", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Version string `json:"version"`
 		}
@@ -177,7 +178,7 @@ func (a *API) updateRoutes(h func(string, func(http.ResponseWriter, *http.Reques
 		return nil
 	})
 	// Restarting runs what's installed now: how a server a package updated takes the update.
-	h("POST /api/v1/server/restart", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/server/restart", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		if a.up.restart == nil {
 			return fmt.Errorf("this server can't restart itself")
 		}

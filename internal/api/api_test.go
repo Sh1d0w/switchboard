@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"switchboard/internal/auth"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestServerUpdate(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
 	_ = os.WriteFile(a.up.exe, []byte("old"), 0o755)
 	mux := http.NewServeMux()
-	a.updateRoutes(func(p string, fn func(http.ResponseWriter, *http.Request) error) {
+	a.updateRoutes(func(p string, _ auth.Perm, fn func(http.ResponseWriter, *http.Request) error) {
 		mux.HandleFunc(p, func(w http.ResponseWriter, r *http.Request) {
 			if err := fn(w, r); err != nil {
 				writeJSON(w, 400, map[string]string{"error": err.Error()})

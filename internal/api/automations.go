@@ -4,15 +4,16 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/core"
 	"switchboard/internal/store"
 )
 
-func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+func (a *API) automationRoutes(h route) {
 	// every project's automations (no project), or one project's, with the server's time zone
 	// (automations from before time zones run in it)
-	h("GET /api/v1/automations", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/automations", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		project := r.URL.Query().Get("project")
 		if project != "" {
 			if _, err := a.st.Project(project); err != nil {
@@ -26,7 +27,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 200, map[string]any{"automations": xs, "server_tz": core.ServerTZ()})
 		return nil
 	})
-	h("GET /api/v1/automations/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/automations/{id}", auth.Viewer.On(auth.Automation), func(w http.ResponseWriter, r *http.Request) error {
 		x, err := a.e.Automation(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -34,7 +35,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 200, x)
 		return nil
 	})
-	h("POST /api/v1/automations", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/automations", auth.Maintainer.On(auth.Body), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			store.Automation
 			Resolves string `json:"resolves"` // an agent's proposal this replaces (Review in editor)
@@ -53,7 +54,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 201, out)
 		return nil
 	})
-	h("PATCH /api/v1/automations/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/automations/{id}", auth.Maintainer.On(auth.Automation), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			core.AutomationPatch
 			IfRev    *int   `json:"if_rev"`
@@ -73,10 +74,10 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 200, x)
 		return nil
 	})
-	h("DELETE /api/v1/automations/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/automations/{id}", auth.Maintainer.On(auth.Automation), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DeleteAutomation(r.PathValue("id"), "user", ""))
 	})
-	h("POST /api/v1/automations/{id}/run", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/automations/{id}/run", auth.Maintainer.On(auth.Automation), func(w http.ResponseWriter, r *http.Request) error {
 		t, run, err := a.e.RunAutomation(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -84,7 +85,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 200, map[string]any{"thread": t, "run": run})
 		return nil
 	})
-	h("GET /api/v1/automations/{id}/runs", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/automations/{id}/runs", auth.Viewer.On(auth.Automation), func(w http.ResponseWriter, r *http.Request) error {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		runs, err := a.e.AutomationRuns(r.PathValue("id"), limit)
 		if err != nil {
@@ -94,7 +95,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		return nil
 	})
 	// what the editor shows while a timetable is picked: always 200, with what's wrong as error
-	h("POST /api/v1/automations/preview", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/automations/preview", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Cron   string `json:"cron"`
 			OnceAt int64  `json:"once_at"`
@@ -112,7 +113,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		return nil
 	})
 	// a deleted automation back (the definition its deletion event carried), paused
-	h("POST /api/v1/automations/restore", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/automations/restore", auth.Maintainer.On(auth.Body), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Definition store.Automation `json:"definition"`
 		}
@@ -140,7 +141,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		}
 		return out
 	}
-	h("GET /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/schedules", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -161,7 +162,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		Task    string `json:"task"`
 		Enabled bool   `json:"enabled"`
 	}
-	h("POST /api/v1/projects/{id}/schedules", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/projects/{id}/schedules", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		var req legacyReq
 		if err := decode(r, &req); err != nil {
 			return err
@@ -177,7 +178,7 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		writeJSON(w, 201, legacy(*cur))
 		return nil
 	})
-	h("PUT /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/schedules/{id}", auth.Maintainer.On(auth.Schedule), func(w http.ResponseWriter, r *http.Request) error {
 		var req legacyReq
 		if err := decode(r, &req); err != nil {
 			return err
@@ -185,10 +186,10 @@ func (a *API) automationRoutes(h func(string, func(http.ResponseWriter, *http.Re
 		_, err := a.e.UpdateAutomation(r.PathValue("id"), core.AutomationPatch{Name: &req.Name, Cron: &req.Cron, Task: &req.Task, Enabled: &req.Enabled}, -1, "")
 		return ok(w, err)
 	})
-	h("DELETE /api/v1/schedules/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/schedules/{id}", auth.Maintainer.On(auth.Schedule), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DeleteAutomation(r.PathValue("id"), "user", ""))
 	})
-	h("POST /api/v1/schedules/{id}/run", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/schedules/{id}/run", auth.Maintainer.On(auth.Schedule), func(w http.ResponseWriter, r *http.Request) error {
 		t, _, err := a.e.RunAutomation(r.PathValue("id"))
 		if err != nil {
 			return err

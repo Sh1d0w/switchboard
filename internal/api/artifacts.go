@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/store"
 )
@@ -12,10 +13,10 @@ import (
 // Browsing and deleting a project's artifacts (the app's Artifacts browser). Deleting is
 // permanent; the user's deletes show in no transcript, but every app's lists follow the
 // artifacts_deleted event.
-func (a *API) artifactRoutes(h func(string, func(http.ResponseWriter, *http.Request) error)) {
+func (a *API) artifactRoutes(h route) {
 	// A bare array, as before: newest first, 200 at a time unless limit says otherwise (at
 	// most 1000). The number matching (before limit and offset) is in X-Total-Count.
-	h("GET /api/v1/projects/{id}/artifacts", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/artifacts", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		f, err := artifactFilter(r)
 		if err != nil {
 			return err
@@ -28,7 +29,7 @@ func (a *API) artifactRoutes(h func(string, func(http.ResponseWriter, *http.Requ
 		writeJSON(w, 200, nonNil(as))
 		return nil
 	})
-	h("DELETE /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/artifacts/{id}", auth.Maintainer.On(auth.Artifact), func(w http.ResponseWriter, r *http.Request) error {
 		ar, err := a.st.Artifact(r.PathValue("id"), 0)
 		if err != nil {
 			return err
@@ -41,7 +42,7 @@ func (a *API) artifactRoutes(h func(string, func(http.ResponseWriter, *http.Requ
 		return nil
 	})
 	// Several at once; all or nothing (an id of another project deletes none).
-	h("POST /api/v1/projects/{id}/artifacts/delete", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/projects/{id}/artifacts/delete", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			IDs []string `json:"ids"`
 		}

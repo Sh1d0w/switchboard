@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"switchboard/internal/auth"
 	"time"
 
 	"switchboard/internal/core"
@@ -26,12 +27,31 @@ import (
 )
 
 type API struct {
-	e    *core.Engine
-	st   *store.Store
-	base string // e.g. http://127.0.0.1:7777, for browser redirects
-	up   *updater
-	net  *Network // how it's reached (network.go)
+	e      *core.Engine
+	st     *store.Store
+	base   string // e.g. http://127.0.0.1:7777, for browser redirects
+	up     *updater
+	net    *Network    // how it's reached (network.go)
+	routes []routeSpec // every client route and what it needs, in registration order
 }
+
+type handler = func(w http.ResponseWriter, r *http.Request) error
+
+// route registers a client route with what it needs (NewWithNetwork).
+type route = func(pattern string, perm auth.Perm, fn handler)
+
+type routeSpec struct {
+	Pattern string
+	Perm    auth.Perm
+}
+
+// principal is who a request acts for. There are no accounts yet: every caller is the
+// legacy admin, as before.
+func (a *API) principal(r *http.Request) *auth.Principal { return auth.LegacyAdmin }
+
+// roleIn is the caller's role in the project a route's resource belongs to. Only admins
+// exist until project membership does, and they don't need it.
+func (a *API) roleIn(r *http.Request, perm auth.Perm) func() auth.Level { return nil }
 
 // New serves the API with today's flags: one base URL.
 func New(e *core.Engine, base string, restart func()) http.Handler {
@@ -41,10 +61,31 @@ func New(e *core.Engine, base string, restart func()) http.Handler {
 // NewWithNetwork serves the API. restart, when given, restarts the server into what's
 // installed (an update); nil when it can't.
 func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
+	_, h := build(e, n, restart)
+	return h
+}
+
+func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	a := &API{e: e, st: e.Store(), base: n.Primary(), net: n, up: &updater{dir: filepath.Join(e.DataDir(), "update"), restart: restart}}
 	mux := http.NewServeMux()
-	h := func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error) {
+	// Every client route is registered here, with what it needs: the check runs before the
+	// handler, which finds the caller with auth.From(r.Context()).
+	h := func(pattern string, perm auth.Perm, fn handler) {
+		a.routes = append(a.routes, routeSpec{pattern, perm})
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			p := a.principal(r)
+			switch auth.Check(p, perm, a.roleIn(r, perm), time.Now()) {
+			case auth.NeedSignIn:
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "sign in to this server"})
+				return
+			case auth.Deny:
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "you don't have permission for this"})
+				return
+			case auth.NeedReauth:
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "confirm it's you to continue", "reauth": true})
+				return
+			}
+			r = r.WithContext(auth.With(r.Context(), p))
 			if err := fn(w, r); err != nil {
 				code := http.StatusBadRequest
 				switch {
@@ -57,7 +98,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 			}
 		})
 	}
-	h("GET /api/v1/whoami", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/whoami", auth.Public, func(w http.ResponseWriter, r *http.Request) error {
 		out := a.up.info() // the server's version, and whether it can update itself
 		out["url"] = a.base
 		out["network"] = a.net.Summary() // read-only: it changes only from the server's shell
@@ -67,17 +108,17 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
 	a.backupRoutes(h)
-	h("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/health", auth.Public, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]any{"ok": true, "mode": "local", "version": core.Build, "api": core.APIVersion, "time": time.Now().UTC()})
 		return nil
 	})
 	// providers & models
-	h("GET /api/v1/providers", a.listProviders)
-	h("POST /api/v1/providers", a.createProvider)
-	h("DELETE /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/providers", auth.ServerAdmin, a.listProviders)
+	h("POST /api/v1/providers", auth.ServerAdmin, a.createProvider)
+	h("DELETE /api/v1/providers/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.st.DeleteProvider(r.PathValue("id")))
 	})
-	h("POST /api/v1/providers/{id}/refresh", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/providers/{id}/refresh", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		ms, err := a.e.RefreshModels(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -87,7 +128,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	})
 	// A provider's new name, service tier (OpenRouter) or key (a pasted replacement): any of
 	// them, all checked before any is applied.
-	h("PATCH /api/v1/providers/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/providers/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			APIKey      *string `json:"api_key"`
 			Name        *string `json:"name"`
@@ -154,7 +195,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// A curated provider's whole catalog (OpenRouter), and which of it the user enabled.
-	h("GET /api/v1/providers/{id}/catalog", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/providers/{id}/catalog", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		cat, err := a.e.Catalog(r.Context(), r.PathValue("id"), r.URL.Query().Get("fresh") == "1")
 		if err != nil {
 			return err
@@ -162,7 +203,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, cat)
 		return nil
 	})
-	h("PUT /api/v1/providers/{id}/models", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/providers/{id}/models", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Enabled []string `json:"enabled"`
 		}
@@ -176,7 +217,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(ms))
 		return nil
 	})
-	h("GET /api/v1/providers/{id}/account", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/providers/{id}/account", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		acc, err := a.e.OpenRouterAccount(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -187,7 +228,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	// Connecting an OpenRouter account: the app listens on a loopback port of its own and
 	// asks for the sign-in page (the PKCE verifier stays here); the browser brings the
 	// code back to the app, which hands it over with the state to finish.
-	h("POST /api/v1/openrouter/auth", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/openrouter/auth", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			CallbackURL string `json:"callback_url"`
 		}
@@ -201,11 +242,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]string{"url": u, "state": nonce, "callback_url": callback})
 		return nil
 	})
-	h("DELETE /api/v1/openrouter/auth/{state}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/openrouter/auth/{state}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		a.e.CancelOpenRouterAuth(r.PathValue("state"))
 		return ok(w, nil)
 	})
-	h("POST /api/v1/openrouter/connect", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/openrouter/connect", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			State      string `json:"state"`
 			Code       string `json:"code"`
@@ -228,7 +269,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// What a model name ("opus 5.5") resolves to, by the rules spawn_agent uses.
-	h("GET /api/v1/models/resolve", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/models/resolve", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		m, err := a.e.ResolveModel(r.URL.Query().Get("q"), r.URL.Query().Get("prefer"))
 		if err != nil {
 			return err
@@ -236,7 +277,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, m)
 		return nil
 	})
-	h("GET /api/v1/models", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/models", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		ms, err := a.st.Models()
 		if err != nil {
 			return err
@@ -245,7 +286,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// The user's prices for a model (USD per million tokens), for the usage report.
-	h("PATCH /api/v1/models/{id...}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/models/{id...}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		// Prices (USD per million tokens) and/or the context size, whichever are sent.
 		var req struct {
 			PriceIn     *float64 `json:"price_in"`
@@ -293,7 +334,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		}
 		return ok(w, nil)
 	})
-	h("POST /api/v1/models/test", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/models/test", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			ID string `json:"id"`
 		}
@@ -308,7 +349,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// projects
-	h("GET /api/v1/projects", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		ps, err := a.st.Projects()
 		if err != nil {
 			return err
@@ -316,11 +357,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(ps))
 		return nil
 	})
-	h("POST /api/v1/projects", a.createProject)
-	h("GET /api/v1/projects/{id}", a.getProject)
+	h("POST /api/v1/projects", auth.ServerAdmin, a.createProject)
+	h("GET /api/v1/projects/{id}", auth.Viewer.On(auth.Project), a.getProject)
 	// a chat's model requests one by one (input, cached, output…), oldest first: what each
 	// request cost, and whether the prompt cache held (?limit=, default 500, at most 5000)
-	h("GET /api/v1/threads/{id}/usage", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads/{id}/usage", auth.Viewer.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Thread(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -337,7 +378,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	})
 	// the pull and merge requests its helpers opened, newest first: the open ones and the latest
 	// closed or merged (core/pulls.go); ?chat= for every one of a chat's
-	h("GET /api/v1/projects/{id}/pulls", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/pulls", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -354,18 +395,18 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, prs)
 		return nil
 	})
-	h("PATCH /api/v1/projects/{id}", a.patchProject)
+	h("PATCH /api/v1/projects/{id}", auth.Maintainer.On(auth.Project), a.patchProject)
 	// deleting removes everything the project or chat made, everywhere (cleanup.go)
 	// (in the background: stopping containers and removing files can take a while; the apps
 	// hear of it through project_deleted / thread_deleted)
-	h("DELETE /api/v1/projects/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}", auth.Maintainer.On(auth.Project).Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
 		go a.e.DeleteProjectLogged(r.PathValue("id"))
 		return ok(w, nil)
 	})
-	h("DELETE /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/threads/{id}", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		t, err := a.st.Thread(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -376,7 +417,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		go a.e.DeleteChatLogged(r.PathValue("id"))
 		return ok(w, nil)
 	})
-	h("POST /api/v1/projects/{id}/build", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/projects/{id}/build", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		id := r.PathValue("id")
 		if _, err := a.st.Project(id); err != nil {
 			return err
@@ -394,17 +435,17 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 202, map[string]string{"status": "building"})
 		return nil
 	})
-	h("PUT /api/v1/projects/{id}/secrets/{name}", a.putSecret)
+	h("PUT /api/v1/projects/{id}/secrets/{name}", auth.Maintainer.On(auth.Project), a.putSecret)
 	// the project's package caches (Go, npm, pip, uv, Composer, Bundler) on this server,
 	// emptied: its chats download again (core/caches.go)
-	h("DELETE /api/v1/projects/{id}/cache", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}/cache", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.ClearProjectCache(r.PathValue("id")))
 	})
-	h("DELETE /api/v1/projects/{id}/secrets/{name}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}/secrets/{name}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		defer a.e.InvalidateSecrets(r.PathValue("id"))
 		return ok(w, a.st.DeleteSecret(r.PathValue("id"), r.PathValue("name")))
 	})
-	h("GET /api/v1/projects/{id}/threads", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/threads", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -415,11 +456,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(ts))
 		return nil
 	})
-	h("POST /api/v1/projects/{id}/threads", a.createThread)
+	h("POST /api/v1/projects/{id}/threads", auth.Member.On(auth.Project), a.createThread)
 	// spawns the coordinator asked for and the agent limit refused, still pending (core/state.go),
 	// oldest first: the coordinator starts or drops them, and the user may drop one from an app
 	// (open like other deletes: access-decisions.md)
-	h("GET /api/v1/pending-spawns", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/pending-spawns", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		ps, err := a.st.AllPendingSpawns()
 		if err != nil {
 			return err
@@ -427,10 +468,10 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, ps)
 		return nil
 	})
-	h("DELETE /api/v1/pending-spawns/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/pending-spawns/{id}", auth.Member.On(auth.Spawn), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DropPendingSpawn(r.PathValue("id"), r.URL.Query().Get("reason")))
 	})
-	h("GET /api/v1/projects/{id}/pending-spawns", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/pending-spawns", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -441,7 +482,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, ps)
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/memory", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/memory", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -452,7 +493,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(files))
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/memory/{path...}", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -463,7 +504,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]string{"path": r.PathValue("path"), "content": c})
 		return nil
 	})
-	h("PUT /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/projects/{id}/memory/{path...}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -475,7 +516,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		}
 		return ok(w, a.e.MemoryWrite(r.PathValue("id"), "", r.PathValue("path"), req.Content, "edited by user"))
 	})
-	h("GET /api/v1/projects/{id}/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/memory-search", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -487,7 +528,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// how memory is searched: keyword (always) plus an optional embedding model
-	h("GET /api/v1/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/memory-search", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		st, err := a.e.MemorySearchStatus()
 		if err != nil {
 			return err
@@ -495,7 +536,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, st)
 		return nil
 	})
-	h("PUT /api/v1/memory-search", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/memory-search", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			EmbeddingModel string `json:"embedding_model"`
 		}
@@ -504,7 +545,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		}
 		return ok(w, a.e.SetEmbeddingModel(r.Context(), req.EmbeddingModel))
 	})
-	h("DELETE /api/v1/projects/{id}/memory/{path...}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}/memory/{path...}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -516,7 +557,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	a.reviewRoutes(h)     // code review comments on a chat's diff
 	a.exportRoutes(h)     // chats as JSON Lines (export.go)
 	// All chats of all projects (the sidebar), with their undelivered-message counts.
-	h("GET /api/v1/threads", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		ts, err := a.st.Threads("")
 		if err != nil {
 			return err
@@ -531,7 +572,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(ts))
 		return nil
 	})
-	h("GET /api/v1/usage", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/usage", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
 		if days <= 0 || days > 366 {
 			days = 30
@@ -543,7 +584,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, u)
 		return nil
 	})
-	h("GET /api/v1/last_event", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/last_event", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		id, err := a.st.LastEventID("")
 		if err != nil {
 			return err
@@ -551,7 +592,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]int64{"id": id})
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/last_event", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/last_event", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		id, err := a.st.LastEventID(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -559,7 +600,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]int64{"id": id})
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/events", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/events", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
 		evs, err := a.st.Events(r.PathValue("id"), "", since, 5000)
 		if err != nil {
@@ -569,7 +610,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// threads
-	h("GET /api/v1/threads/{id}/changes", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads/{id}/changes", auth.Viewer.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		c, err := a.e.Changes(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -577,7 +618,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, c)
 		return nil
 	})
-	h("GET /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads/{id}", auth.Viewer.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		t, err := a.st.Thread(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -593,7 +634,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, resp)
 		return nil
 	})
-	h("PATCH /api/v1/threads/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/threads/{id}", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			ModelID  *string `json:"model_id"`
 			Title    *string `json:"title"`
@@ -647,7 +688,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	// ?since=N: the events after N, oldest first, at most 5000 a page. ?last=N: the newest N
 	// instead (with &before=ID, the newest N before that id), still oldest first: the apps
 	// open a chat at its end and read further back as it's scrolled up.
-	h("GET /api/v1/threads/{id}/events", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/threads/{id}/events", auth.Viewer.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		q := r.URL.Query()
 		var evs []store.Event
 		var err error
@@ -667,7 +708,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(evs))
 		return nil
 	})
-	h("POST /api/v1/threads/{id}/messages", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/messages", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Text        string             `json:"text"`
 			Grant       store.Grant        `json:"grant"`
@@ -680,12 +721,12 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
 	})
 	// A file removed from the message being written: gone from the server at once.
-	h("DELETE /api/v1/threads/{id}/attachments/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/threads/{id}/attachments/{sha}", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.DropAttachment(r.PathValue("id"), r.PathValue("sha")))
 	})
 	// A file to send with a message: the raw bytes, ?name= the file's name. The answer is
 	// the ref to send ({sha, name, mime, size}); the type is sniffed from the bytes.
-	h("POST /api/v1/threads/{id}/attachments", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/attachments", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, core.MaxAttachmentSize))
 		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("file too large (max %d MB)", core.MaxAttachmentSize>>20)})
@@ -700,14 +741,14 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 201, att)
 		return nil
 	})
-	h("POST /api/v1/threads/{id}/stop", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/stop", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		return ok(w, a.e.Stop(r.PathValue("id"), r.URL.Query().Get("tree") == "1"))
 	})
 	// The composer's /compact and /clear: summarise the chat's context now, or start its
 	// agent's next turn from a fresh session (the transcript stays). 202: under way, or
 	// after_turn when the chat is at work (it happens when the turn ends). 409: nothing to
 	// compact. The chat shows context_compacted / context_cleared when it's done.
-	h("POST /api/v1/threads/{id}/compact", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/compact", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		res, err := a.e.CompactContext(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -715,7 +756,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, http.StatusAccepted, res)
 		return nil
 	})
-	h("POST /api/v1/threads/{id}/clear", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/clear", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		res, err := a.e.ClearContext(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -729,7 +770,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	// Delete archived chats (with their helpers): the ones given, or all archived more than
 	// older_than_days ago (0: all). It answers what goes and what stays (and why) at once;
 	// the deleting itself runs on, and the apps hear thread_deleted.
-	h("POST /api/v1/projects/{id}/archive/delete", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/projects/{id}/archive/delete", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			IDs       []string `json:"ids"`
 			OlderThan *int     `json:"older_than_days"`
@@ -758,11 +799,11 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	// Archived chats are deleted on their own this many days after they were archived or
 	// last active (0: never).
 	// The server's default advisor model ("" for none); a project can choose another or none.
-	h("GET /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/settings/advisor", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
 		return nil
 	})
-	h("PUT /api/v1/settings/advisor", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/settings/advisor", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Model string `json:"model"`
 		}
@@ -783,18 +824,18 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]string{"model": a.e.AdvisorModel()})
 		return nil
 	})
-	h("GET /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/settings/retention", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, map[string]int{"days": a.e.RetentionDays()})
 		return nil
 	})
 	// The repository policy: where local repositories may live, and the user's own git
 	// servers (core/repopolicy.go). PUT replaces the lists it's given (a list left out stays)
 	// and answers both as saved.
-	h("GET /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/settings/repositories", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, a.e.RepoPolicy())
 		return nil
 	})
-	h("PUT /api/v1/settings/repositories", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/settings/repositories", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			LocalFolders *[]string `json:"local_folders"`
 			PrivateHosts *[]string `json:"private_hosts"`
@@ -816,7 +857,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, saved)
 		return nil
 	})
-	h("PUT /api/v1/settings/retention", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/settings/retention", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Days int `json:"days"`
 		}
@@ -825,7 +866,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		}
 		return ok(w, a.e.SetRetentionDays(req.Days))
 	})
-	h("POST /api/v1/threads/{id}/done", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/threads/{id}/done", auth.Member.On(auth.Thread), func(w http.ResponseWriter, r *http.Request) error {
 		res, err := a.e.MarkDone(r.Context(), r.PathValue("id"), "user", r.URL.Query().Get("discard") == "1")
 		var refusal *core.DoneRefusal
 		if errors.As(err, &refusal) {
@@ -839,7 +880,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// artifacts
-	h("GET /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/artifacts/{id}", auth.Viewer.On(auth.Artifact), func(w http.ResponseWriter, r *http.Request) error {
 		v, _ := strconv.Atoi(r.URL.Query().Get("version"))
 		ar, err := a.st.Artifact(r.PathValue("id"), v)
 		if err != nil {
@@ -848,7 +889,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, ar)
 		return nil
 	})
-	h("PUT /api/v1/artifacts/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/artifacts/{id}", auth.Member.On(auth.Artifact), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Content     string `json:"content"`
 			BaseVersion int    `json:"base_version"`
@@ -866,7 +907,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// inbox
-	h("GET /api/v1/inbox", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/inbox", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		items, err := a.st.Inbox(r.URL.Query().Get("all") != "1")
 		if err != nil {
 			return err
@@ -875,7 +916,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return nil
 	})
 	// a push or PR approval's staged commit, as approving publishes it (read on the host)
-	h("GET /api/v1/inbox/{id}/diff", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/inbox/{id}/diff", auth.Viewer.On(auth.Inbox), func(w http.ResponseWriter, r *http.Request) error {
 		d, err := a.e.ApprovalDiff(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
@@ -883,7 +924,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, d)
 		return nil
 	})
-	h("POST /api/v1/inbox/{id}/answer", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/inbox/{id}/answer", auth.Member.On(auth.Inbox), func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Text   string `json:"text"`
 			Always bool   `json:"always"` // a connected tool's call: approve and always allow that tool
@@ -894,7 +935,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		return ok(w, a.e.AnswerInboxAlways(r.PathValue("id"), req.Text, req.Always))
 	})
 	// blobs
-	h("GET /api/v1/blobs/{sha}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/blobs/{sha}", auth.Viewer.On(auth.Blob), func(w http.ResponseWriter, r *http.Request) error {
 		b, err := a.st.Blob(r.PathValue("sha"))
 		if err != nil {
 			return err
@@ -911,13 +952,13 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		http.ServeContent(w, r, b.Name, time.Time{}, f) // supports Range for video seeking
 		return nil
 	})
-	h("GET /api/v1/presets", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/presets", auth.SignedIn, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, core.Presets)
 		return nil
 	})
-	h("GET /api/v1/stream", a.stream)
+	h("GET /api/v1/stream", auth.SignedIn, a.stream)
 	// connections (GitHub / GitLab)
-	h("GET /api/v1/connections", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/connections", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		v, err := a.e.ConnectionViews(r.Context())
 		if err != nil {
 			return err
@@ -925,7 +966,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, v)
 		return nil
 	})
-	h("POST /api/v1/connections/gitlab", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/connections/gitlab", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Name    string `json:"name"`
 			BaseURL string `json:"base_url"`
@@ -942,7 +983,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 201, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
-	h("POST /api/v1/connections/github", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/connections/github", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		// The user's browser finishes the setup on github.com; see connectRoutes.
 		var req struct {
 			Name string `json:"name"`
@@ -957,7 +998,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, map[string]string{"url": a.base + "/connect/github/start?state=" + a.e.NewGitHubSetup(name)})
 		return nil
 	})
-	h("POST /api/v1/connections/github/token", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/connections/github/token", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Name  string `json:"name"`
 			Token string `json:"token"`
@@ -973,7 +1014,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 201, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
-	h("PATCH /api/v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PATCH /api/v1/connections/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		// {name}: rename; {token}: replace a personal access token (same account); or both.
 		var req struct {
 			Name  *string `json:"name"`
@@ -994,7 +1035,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, a.e.ConnectionView(r.Context(), *c))
 		return nil
 	})
-	h("GET /api/v1/connections/{id}/repos", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/connections/{id}/repos", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		repos, err := a.e.Repos(r.Context(), r.PathValue("id"), r.URL.Query().Get("q"))
 		if err != nil {
 			return err
@@ -1002,12 +1043,12 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 		writeJSON(w, 200, nonNil(repos))
 		return nil
 	})
-	h("DELETE /api/v1/connections/{id}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/connections/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		a.e.ForgetConnection(r.PathValue("id"))
 		return ok(w, a.st.DeleteConnection(r.PathValue("id")))
 	})
 	// The project's one main chat: its orchestrator (created on first use).
-	h("POST /api/v1/projects/{id}/main", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/projects/{id}/main", auth.Member.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		t, err := a.e.MainThread(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -1022,7 +1063,7 @@ func NewWithNetwork(e *core.Engine, n *Network, restart func()) http.Handler {
 	a.skillRoutes(h)
 	a.mcpRoutes(h) // connected tools (mcp.go)
 	root.Handle("/", a.guard(gzipJSON(mux)))
-	return root
+	return a, root
 }
 
 // connectRoutes serve the browser side of the GitHub App setup. GitHub sends the browser

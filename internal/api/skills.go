@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"switchboard/internal/auth"
 
 	"switchboard/internal/core"
 )
@@ -13,8 +14,8 @@ import (
 //	GET    /api/v1/projects/{id}/skills/{name}   one with its instructions (?source=system|project)
 //	PUT    /api/v1/projects/{id}/skills/{name}   {description, arguments, body, base_version?} or {content}: create or replace the project's
 //	DELETE /api/v1/projects/{id}/skills/{name}   the project's (a system skill it replaced comes back)
-func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error)) {
-	h("GET /api/v1/projects/{id}/skills", func(w http.ResponseWriter, r *http.Request) error {
+func (a *API) skillRoutes(h route) {
+	h("GET /api/v1/projects/{id}/skills", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -25,7 +26,7 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		writeJSON(w, 200, nonNil(xs))
 		return nil
 	})
-	h("GET /api/v1/projects/{id}/skills/{name}", func(w http.ResponseWriter, r *http.Request) error {
+	h("GET /api/v1/projects/{id}/skills/{name}", auth.Viewer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -36,7 +37,7 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		writeJSON(w, 200, s)
 		return nil
 	})
-	h("PUT /api/v1/projects/{id}/skills/{name}", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/projects/{id}/skills/{name}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}
@@ -70,7 +71,7 @@ func (a *API) skillRoutes(h func(pattern string, fn func(w http.ResponseWriter, 
 		writeJSON(w, 200, map[string]any{"ok": true, "created": created})
 		return nil
 	})
-	h("DELETE /api/v1/projects/{id}/skills/{name}", func(w http.ResponseWriter, r *http.Request) error {
+	h("DELETE /api/v1/projects/{id}/skills/{name}", auth.Maintainer.On(auth.Project), func(w http.ResponseWriter, r *http.Request) error {
 		if _, err := a.st.Project(r.PathValue("id")); err != nil {
 			return err
 		}

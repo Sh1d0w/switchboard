@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"switchboard/internal/auth"
 	"time"
 
 	"switchboard/internal/core"
@@ -10,12 +11,12 @@ import (
 
 // webSearchRoutes: Settings → Web search. The token of the user's own instance is
 // write-only: it's never sent back, only whether one is set.
-func (a *API) webSearchRoutes(h func(pattern string, fn func(w http.ResponseWriter, r *http.Request) error)) {
-	h("GET /api/v1/websearch", func(w http.ResponseWriter, r *http.Request) error {
+func (a *API) webSearchRoutes(h route) {
+	h("GET /api/v1/websearch", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, 200, a.e.WebSearchStatus(r.Context()))
 		return nil
 	})
-	h("PUT /api/v1/websearch", func(w http.ResponseWriter, r *http.Request) error {
+	h("PUT /api/v1/websearch", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req core.WebSearchSettings
 		if err := decode(r, &req); err != nil {
 			return err
@@ -27,7 +28,7 @@ func (a *API) webSearchRoutes(h func(pattern string, fn func(w http.ResponseWrit
 		return nil
 	})
 	// a search from the settings: {"query", "category"?, "time_range"?, "site"?, "limit"?}
-	h("POST /api/v1/websearch/test", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/websearch/test", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req map[string]any
 		if err := decode(r, &req); err != nil {
 			return err
@@ -42,7 +43,7 @@ func (a *API) webSearchRoutes(h func(pattern string, fn func(w http.ResponseWrit
 		return nil
 	})
 	// recreate the built-in instance; with {"update": true}, download the pinned image again
-	h("POST /api/v1/websearch/restart", func(w http.ResponseWriter, r *http.Request) error {
+	h("POST /api/v1/websearch/restart", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
 			Update bool `json:"update"`
 		}
