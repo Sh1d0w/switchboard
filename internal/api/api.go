@@ -179,6 +179,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			roles, _ := a.st.Roles(p.UserID) // project id → viewer | member | maintainer (admins: every role, everywhere)
 			out["roles"] = roles
 			out["project_creators"] = a.projectCreators()
+			out["paused"] = a.e.Paused() // the kill switch: model calls are refused
 			out["relock_minutes"] = a.st.SessionLimits().RelockMinutes
 			out["restore_review"] = p.Admin && a.restoreReview()
 		}
@@ -187,6 +188,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	})
 	a.accountRoutes(h)
 	a.memberRoutes(h)
+	a.budgetRoutes(h)
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)
 	a.backupRoutes(h)
@@ -766,6 +768,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			if err := a.e.CheckEffort(model, *req.Effort); err != nil {
 				return err
 			}
+			if err := a.mayUseEffort(a.st.ProjectOf("thread", id), *req.Effort); err != nil {
+				return err
+			}
 		}
 		if req.Title != nil {
 			if err := a.st.SetThreadField(id, "title", strings.TrimSpace(*req.Title)); err != nil {
@@ -773,6 +778,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			}
 		}
 		if req.ModelID != nil {
+			if err := a.mayUseModel(r, a.st.ProjectOf("thread", id), *req.ModelID); err != nil {
+				return err
+			}
 			if err := a.e.SetModel(id, *req.ModelID); err != nil {
 				return err
 			}
@@ -828,6 +836,9 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 			return err
 		}
 		if err := a.mayGrant(r, a.st.ProjectOf("thread", r.PathValue("id")), req.Grant); err != nil {
+			return err
+		}
+		if err := a.actsFor(r, r.PathValue("id")); err != nil {
 			return err
 		}
 		return ok(w, a.e.PostUserMessageWith(r.PathValue("id"), req.Text, req.Grant, req.Attachments, req.Mentions))
@@ -1052,6 +1063,11 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		}
 		if it.Kind == "approval" {
 			if err := a.mayIn(r, it.ProjectID, auth.Maintainer); err != nil {
+				return err
+			}
+		}
+		if it.ThreadID != "" { // (the turn it resumes runs for whoever answered)
+			if err := a.actsFor(r, it.ThreadID); err != nil {
 				return err
 			}
 		}
@@ -1513,6 +1529,17 @@ func (a *API) patchProject(w http.ResponseWriter, r *http.Request) error {
 	if err := req.apply(p, a.st); err != nil {
 		return err
 	}
+	for _, m := range []string{p.DefaultModel, p.DefaultAgentModel, p.Advisor, p.FallbackModel} {
+		if _, err := a.st.Model(m); err != nil {
+			continue // (not a model: none, or the advisor "off")
+		}
+		if err := a.mayUseModel(r, p.ID, m); err != nil {
+			return err
+		}
+	}
+	if err := a.mayUseEffort(p.ID, p.DefaultEffort); err != nil {
+		return err
+	}
 	if err := a.e.ValidateRepoConns(p.Repos); err != nil {
 		return err
 	}
@@ -1612,7 +1639,13 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 	if switchTo != "" {
 		t.ModelID = switchTo
 	}
+	if err := a.mayUseModel(r, p.ID, t.ModelID); err != nil {
+		return err
+	}
 	if err := a.st.CreateThread(t); err != nil {
+		return err
+	}
+	if err := a.actsFor(r, t.ID); err != nil {
 		return err
 	}
 	a.e.Emit(p.ID, t.ID, "thread", t, false)

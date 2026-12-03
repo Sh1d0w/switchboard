@@ -29,6 +29,10 @@
 /api/v1/backup/test                                  POST   admin server, audited
 /api/v1/backup/verify                                POST   admin server, audited
 /api/v1/blobs/{sha}                                  GET    viewer blob
+/api/v1/budgets                                      DELETE admin server reauth, audited
+/api/v1/budgets                                      GET    admin server
+/api/v1/budgets                                      PUT    admin server reauth, audited
+/api/v1/budgets/topup                                POST   admin server reauth, audited
 /api/v1/connections                                  GET    admin server
 /api/v1/connections/github                           POST   admin server, audited
 /api/v1/connections/github/token                     POST   admin server, audited
@@ -58,6 +62,7 @@
 /api/v1/mcp/servers/{id}/auth                        POST   admin server, audited
 /api/v1/mcp/servers/{id}/disconnect                  POST   admin server, audited
 /api/v1/mcp/servers/{id}/refresh-tools               POST   admin server, audited
+/api/v1/me/budget                                    GET    user server
 /api/v1/me/password                                  PUT    user server own, audited
 /api/v1/me/sessions                                  GET    user server own
 /api/v1/me/sessions/{sid}                            DELETE user server own, audited
@@ -71,6 +76,8 @@
 /api/v1/memory-search                                PUT    admin server, audited
 /api/v1/models                                       GET    user server
 /api/v1/models/resolve                               GET    user server
+/api/v1/models/restricted                            GET    user server
+/api/v1/models/restricted                            PUT    admin server, audited
 /api/v1/models/test                                  POST   admin server, audited
 /api/v1/models/{id...}                               PATCH  admin server, audited
 /api/v1/openrouter/auth                              POST   admin server, audited
@@ -87,6 +94,7 @@
 /api/v1/projects/{id}/archive/delete                 POST   maintainer project, audited
 /api/v1/projects/{id}/artifacts                      GET    viewer project
 /api/v1/projects/{id}/artifacts/delete               POST   maintainer project, audited
+/api/v1/projects/{id}/budget                         GET    viewer project
 /api/v1/projects/{id}/build                          POST   maintainer project, audited
 /api/v1/projects/{id}/cache                          DELETE maintainer project, audited
 /api/v1/projects/{id}/events                         GET    viewer project
@@ -108,6 +116,8 @@
 /api/v1/projects/{id}/memory/{path...}               DELETE maintainer project, audited
 /api/v1/projects/{id}/memory/{path...}               GET    viewer project
 /api/v1/projects/{id}/memory/{path...}               PUT    maintainer project, audited
+/api/v1/projects/{id}/models                         GET    viewer project
+/api/v1/projects/{id}/models                         PUT    admin server reauth, audited
 /api/v1/projects/{id}/pending-spawns                 GET    viewer project
 /api/v1/projects/{id}/pulls                          GET    viewer project
 /api/v1/projects/{id}/schedules                      GET    viewer project
@@ -139,6 +149,7 @@
 /api/v1/server/update/{file}                         PUT    admin server reauth, audited
 /api/v1/settings/advisor                             GET    admin server
 /api/v1/settings/advisor                             PUT    admin server, audited
+/api/v1/settings/pause                               PUT    admin server, audited
 /api/v1/settings/project-creators                    GET    user server
 /api/v1/settings/project-creators                    PUT    admin server, audited
 /api/v1/settings/repositories                        GET    admin server
@@ -170,6 +181,7 @@
 /api/v1/threads/{id}/stop                            POST   member thread
 /api/v1/threads/{id}/usage                           GET    viewer thread
 /api/v1/usage                                        GET    user server
+/api/v1/usage/report                                 GET    admin server
 /api/v1/users                                        GET    admin server
 /api/v1/users/directory                              GET    user server
 /api/v1/users/invites                                GET    admin server

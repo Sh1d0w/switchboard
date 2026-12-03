@@ -48,6 +48,9 @@ func (a *API) automationRoutes(h route) {
 		if err := a.mayIn(r, x.ProjectID, auth.Maintainer); err != nil {
 			return err
 		}
+		if err := a.mayUseModel(r, x.ProjectID, x.Model); err != nil {
+			return err
+		}
 		if err := a.e.CreateAutomation(&x, req.Resolves); err != nil {
 			return err
 		}
@@ -73,6 +76,11 @@ func (a *API) automationRoutes(h route) {
 		ifRev := -1
 		if req.IfRev != nil {
 			ifRev = *req.IfRev
+		}
+		if req.Model != nil {
+			if err := a.mayUseModel(r, a.st.ProjectOf("automation", r.PathValue("id")), *req.Model); err != nil {
+				return err
+			}
 		}
 		x, err := a.e.UpdateAutomation(r.PathValue("id"), req.AutomationPatch, ifRev, req.Resolves)
 		if err != nil {
