@@ -120,7 +120,13 @@ func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 func parse(fs *flag.FlagSet, args []string) []string {
 	var pos []string
 	for len(args) > 0 {
-		_ = fs.Parse(args)
+		// --help prints the flags and stops; a flag that isn't known stops too (the flag package
+		// said why): never run the command on a misread line (a claim would use up its code)
+		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		} else if err != nil {
+			os.Exit(2)
+		}
 		args = fs.Args()
 		if len(args) > 0 {
 			pos = append(pos, args[0])
