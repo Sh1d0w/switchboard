@@ -71,6 +71,13 @@ ApplicationWindow {
         target: Review
         function onRevealRequested() { inspector.tab = "changes"; win.inspectorOpen = true }
     }
+    // claiming the server, signing in, a second factor or a restore's review covers the window
+    readonly property bool gated: backend.setupDone && backend.gate !== ""
+    onGatedChanged: if (gated) { // (what was open belonged to the session that ended)
+        for (const p of [picker, settings, projectDlg, inbox, artifactsBrowser, automations, artifactViewer, changesViewer]) p.close()
+        if (help.visible) help.toggle()
+        if (lightbox.visible) lightbox.hide()
+    }
     readonly property bool needsProvider: backend.connected && backend.providers.length === 0
     readonly property bool needsProject: backend.connected && backend.providers.length > 0 && backend.projects.length === 0
 
@@ -82,27 +89,27 @@ ApplicationWindow {
         backend.selectThread(ts[(i + step + ts.length) % ts.length].threadId)
     }
 
-    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
-    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; onActivated: help.toggle() }
+    Shortcut { sequence: "F1"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: help.toggle() }
+    Shortcut { sequence: "Ctrl+/"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: help.toggle() }
     Shortcut { sequence: "Ctrl+Q"; context: Qt.ApplicationShortcut; onActivated: Qt.quit() }
-    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: backend.threadId !== ""; onActivated: picker.open() }
-    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !automations.opened && !projectDlg.opened; onActivated: projectDlg.openFor(false) }
-    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
-    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; onActivated: settings.openTab(0) }
-    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; onActivated: backend.stop(false) }
-    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; onActivated: backend.stop(true) }
-    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; onActivated: inbox.open() }
-    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== "" && !projectDlg.opened; onActivated: projectDlg.openFor(true) }
-    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleInspector() }
-    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; onActivated: win.toggleSidebar() }
-    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; onActivated: win.inspect("changes") }
-    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; onActivated: win.inspect("artifacts") }
-    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; onActivated: win.inspect("memory") }
-    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; onActivated: win.inspect("skills") }
-    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; onActivated: win.inspect("pulls") }
-    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: backend.projectId !== ""; onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
-    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(-1) }
-    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; onActivated: win.cycleThread(1) }
+    Shortcut { sequence: "Ctrl+K"; context: Qt.ApplicationShortcut; enabled: !win.gated && (backend.threadId !== ""); onActivated: picker.open() }
+    Shortcut { sequence: "Ctrl+N"; context: Qt.ApplicationShortcut; enabled: !win.gated && (!automations.opened && !projectDlg.opened); onActivated: projectDlg.openFor(false) }
+    Shortcut { sequence: "Ctrl+Shift+T"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: automations.opened ? automations.pressEscape() : automations.open() }
+    Shortcut { sequence: "Ctrl+Shift+S"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: settings.openTab(0) }
+    Shortcut { sequence: "Ctrl+."; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: backend.stop(false) }
+    Shortcut { sequence: "Ctrl+Shift+>"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: backend.stop(true) }
+    Shortcut { sequence: "Ctrl+I"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: inbox.open() }
+    Shortcut { sequence: "Ctrl+,"; context: Qt.ApplicationShortcut; enabled: !win.gated && (backend.projectId !== "" && !projectDlg.opened); onActivated: projectDlg.openFor(true) }
+    Shortcut { sequence: "Ctrl+B"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.toggleInspector() }
+    Shortcut { sequence: "Ctrl+Shift+B"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.toggleSidebar() }
+    Shortcut { sequence: "Ctrl+Shift+D"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.inspect("changes") }
+    Shortcut { sequence: "Ctrl+Shift+A"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.inspect("artifacts") }
+    Shortcut { sequence: "Ctrl+Shift+M"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.inspect("memory") }
+    Shortcut { sequence: "Ctrl+Shift+K"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.inspect("skills") }
+    Shortcut { sequence: "Ctrl+Shift+P"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.inspect("pulls") }
+    Shortcut { sequence: "Ctrl+Shift+F"; context: Qt.ApplicationShortcut; enabled: !win.gated && (backend.projectId !== ""); onActivated: artifactsBrowser.opened ? artifactsBrowser.close() : artifactsBrowser.open() }
+    Shortcut { sequence: "Ctrl+Up"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.cycleThread(-1) }
+    Shortcut { sequence: "Ctrl+Down"; context: Qt.ApplicationShortcut; enabled: !win.gated; onActivated: win.cycleThread(1) }
     // a dialog with its own Ctrl+S is open: the editors behind it leave the key alone
     readonly property bool saveKeyTaken: automations.opened || projectDlg.opened
     readonly property bool popupOpen: picker.opened || settings.opened || projectDlg.opened || inbox.opened || artifactsBrowser.opened || automations.opened || artifactViewer.opened || changesViewer.opened
@@ -132,8 +139,41 @@ ApplicationWindow {
         LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
         LayoutMirroring.childrenInherit: true
 
+        // Accounts off: anyone who reaches the server runs it, until someone claims it
+        Rectangle {
+            id: accountsOff
+            objectName: "accountsOff"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: visible ? offRow.implicitHeight + 14 : 0
+            visible: backend.auth === "off" && backend.connected
+            color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.12)
+            Rectangle { anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: Qt.rgba(Ui.warn.r, Ui.warn.g, Ui.warn.b, 0.4) }
+            RowLayout {
+                id: offRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 16
+                anchors.rightMargin: 12
+                spacing: 10
+                Icon { name: "triangle-alert"; size: 15; color: Ui.warn }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Accounts are off. Anyone who reaches this server can use and manage it.")
+                    color: Ui.strong; font.pixelSize: Ui.fontSmall + 1; elide: Text.ElideRight
+                }
+                PrimaryButton { objectName: "turnOnAccounts"; implicitHeight: 28; icon: "lock"; text: qsTr("Turn on accounts"); onClicked: backend.claimServer(true) }
+            }
+        }
+
         RowLayout {
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.top: accountsOff.bottom
             // A tap in a popup also reaches the tap handlers of whatever lies under it (Qt gives
             // pointer handlers under an accepted press a passive grab, and empty popup areas
             // accept nothing): nothing here acts while a popup shows.
@@ -198,7 +238,10 @@ ApplicationWindow {
 
         // ---- first run ----
         Rectangle {
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.top: accountsOff.bottom
             color: Ui.bg
             visible: opacity > 0
             opacity: (!backend.connected || win.needsProvider || win.needsProject) ? 1 : 0
@@ -274,6 +317,14 @@ ApplicationWindow {
     // The open chat's changes, large over the window (ChangesViewer.qml)
     ChangesViewer { id: changesViewer; objectName: "changesViewer"; source: inspector.changes }
     AutomationsBrowser { id: automations; objectName: "automations" }
+
+    // Claim, sign in, second factor, restore review: over everything but the first launch
+    AccountGate {
+        objectName: "accountGate"
+        anchors.fill: parent
+        z: 900
+    }
+    ReauthDialog { id: reauthDlg; objectName: "reauthDialog" }
 
     // First launch: choose where the control plane runs; nothing else until that's done.
     Welcome {

@@ -52,6 +52,23 @@ QtObject {
         if (bytes >= 1024) return qsTr("%1 KB").arg(Math.round(bytes / 1024))
         return qsTr("%1 bytes").arg(bytes)
     }
+    // A refusal from an account call, as the form shows it: 429's wait (retry_after, seconds)
+    // in words, else the server's own reason
+    function accountError(status, err, data) {
+        const s = data && data.retry_after ? data.retry_after : 0
+        if (status === 429 && s > 0)
+            return s < 60 ? qsTr("Too many tries: wait %1 seconds and try again.").arg(s)
+                          : qsTr("Too many tries: wait %1 minutes and try again.").arg(Math.ceil(s / 60))
+        return err || ""
+    }
+    function ago(ms) {
+        if (!ms) return qsTr("never")
+        const m = Math.round((Date.now() - ms) / 60000)
+        const h = Math.round(m / 60), d = Math.round(m / 1440)
+        return m < 1 ? qsTr("just now") : m === 1 ? qsTr("a minute ago") : m < 60 ? qsTr("%1 minutes ago").arg(m)
+             : h === 1 ? qsTr("an hour ago") : m < 48 * 60 ? qsTr("%1 hours ago").arg(h) : qsTr("%1 days ago").arg(d)
+    }
+    function day(ms) { return new Date(ms).toLocaleDateString(Qt.locale(), Locale.ShortFormat) }
     // Images the app shows as pictures. SVG is shown as a file: it's markup, and may come
     // from an agent.
     function isImage(mime) {

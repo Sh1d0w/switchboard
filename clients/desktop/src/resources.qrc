@@ -130,6 +130,15 @@
         <file>AttachmentGrid.qml</file>
         <file>DropOverlay.qml</file>
         <file>KeyCap.qml</file>
+        <file>AccountGate.qml</file>
+        <file>AccountPane.qml</file>
+        <file>ClaimForm.qml</file>
+        <file>PeoplePane.qml</file>
+        <file>ReauthDialog.qml</file>
+        <file>RestoreReview.qml</file>
+        <file>SecretCard.qml</file>
+        <file>SignInForm.qml</file>
+        <file>TotpSetup.qml</file>
         <file alias="i18n/en.json">i18n/en.json</file>
     </qresource>
 </RCC>

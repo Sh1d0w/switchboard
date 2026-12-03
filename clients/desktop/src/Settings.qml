@@ -6,14 +6,18 @@ import QtQuick.Layouts
 // Settings: a panel with its sections listed on the left and the open one on the right,
 // each with its own scroll. The sections keep their numbers (openTab(i) from elsewhere):
 // 0 Models, 1 Connections, 2 Usage, 3 Server, 4 Machines, 5 Chat, 6 Backups, 7 Web search,
-// 8 Export.
+// 8 Export, 9 My account (signed in), 10 People (admins).
 // Every page stays made while the panel is, so what's typed in one survives a visit to
 // another; a page loads what it shows when it's opened.
 Popup {
     id: dlg
     property int tab: 0
+    // what the person may see: their account once signed in, people for admins
+    readonly property bool signedIn: backend.user.id !== undefined
+    readonly property bool admin: signedIn && !!backend.user.admin
     // the sections in the order the list shows them, under their group's name
-    readonly property var sections: [
+    readonly property var sections: allSections.filter(s => s.shown === undefined || s.shown)
+    readonly property var allSections: [
         { group: qsTr("Agents") },
         { key: 0, icon: "bot", name: qsTr("Models"), blurb: qsTr("Model providers, the models agents use, the advisor and memory search.") },
         { key: 1, icon: "plug", name: qsTr("Connections"), blurb: qsTr("Git hosts, outside tools, and which repositories projects may use.") },
@@ -24,7 +28,10 @@ Popup {
         { key: 4, icon: "cpu", name: qsTr("Machines"), blurb: qsTr("The computers chats run on.") },
         { key: 6, icon: "cloud-upload", name: qsTr("Backups"), blurb: qsTr("Encrypted backups of everything on this server, to storage you own.") },
         { key: 2, icon: "gauge", name: qsTr("Usage"), blurb: qsTr("Tokens and cost per project and model.") },
-        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") }
+        { key: 8, icon: "download", name: qsTr("Export"), blurb: qsTr("Chats as JSON Lines in a zip, to look into what a model did.") },
+        { group: qsTr("Account"), shown: signedIn },
+        { key: 9, icon: "user", name: qsTr("My account"), blurb: qsTr("Who you are on this server, where you're signed in, your password and second factor."), shown: signedIn },
+        { key: 10, icon: "users", name: qsTr("People"), blurb: qsTr("Who can sign in, invitations, and how long sign-ins last."), shown: admin }
     ]
     readonly property var current: sections.find(s => s.key === tab) || sections[1]
 
@@ -39,6 +46,8 @@ Popup {
         if (i === 5) chatPane.loadRetention()
         if (i === 7) webSearchPane.load()
         if (i === 8) exportPane.load()
+        if (i === 9) accountPane.load()
+        if (i === 10) peoplePane.load()
     }
     function openTab(i) { backend.loadConnections(); loadTab(i); open() }
     // a section opened on one of its parts (Connections: "git", "tools", "repos")
@@ -182,6 +191,14 @@ Popup {
                 PanelPage {
                     current: dlg.tab === 8
                     ExportPane { id: exportPane; objectName: "exportPane"; Layout.fillWidth: true }
+                }
+                PanelPage {
+                    current: dlg.tab === 9
+                    AccountPane { id: accountPane; objectName: "accountPane"; Layout.fillWidth: true }
+                }
+                PanelPage {
+                    current: dlg.tab === 10 && dlg.admin
+                    PeoplePane { id: peoplePane; objectName: "peoplePane"; Layout.fillWidth: true }
                 }
             }
         }
