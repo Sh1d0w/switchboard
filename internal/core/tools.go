@@ -280,6 +280,9 @@ func (e *Engine) callTool(ctx context.Context, rt *threadRT, t *store.Thread, na
 		if err := e.deliver(t, to, "agent", s("text")); err != nil {
 			return "", err
 		}
+		if t.Kind == "sub" && to.ID == t.ParentID && len(e.unfinishedTodos(t)) == 0 {
+			e.tickReportTodos(t) // (all else done: a follow-up's result, sent as a message, is its report)
+		}
 		return "Sent.", nil
 
 	case "wait_for_messages":
