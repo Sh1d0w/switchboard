@@ -36,6 +36,8 @@ type Config struct {
 }
 
 type Engine struct {
+	spend     spendMeter // spend this month per budget scope (spend.go)
+	refusedAt sync.Map   // thread id → when its last refused model request was told (spend.go)
 	// repoFlagged: repositories a chat's start refused for what their host resolved to
 	// (project id + "\x00" + repo name → message), shown in project settings (repopolicy.go)
 	repoFlagged sync.Map

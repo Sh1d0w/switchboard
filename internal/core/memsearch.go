@@ -463,11 +463,14 @@ func (e *Engine) embedBatch(m *store.Model, pv *store.Provider, chunks []store.M
 // embed asks the embedding model for normalised vectors and records the request's usage
 // for projectID ("" for memory shared by projects: chunks are embedded once, by content).
 func (e *Engine) embed(ctx context.Context, projectID string, m *store.Model, pv *store.Provider, texts []string) ([][]float32, error) {
+	if err := e.spendAllowed(projectID, "", m); err != nil {
+		return nil, err
+	}
 	vecs, tokens, err := embedTexts(ctx, pv, m.Name, texts)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.addUsage(projectID, "", m, tokenUsage{input: tokens}); err != nil {
+	if err := e.addUsage(projectID, "", "", m, tokenUsage{input: tokens}); err != nil {
 		log.Printf("usage of embeddings on %s not recorded: %v", m.ID, err)
 	}
 	return vecs, nil

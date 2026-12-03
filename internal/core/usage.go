@@ -17,14 +17,14 @@ import (
 // usage (a local server without usage chunks) is still a request: it's stored as a row of
 // zeros, so requests are counted and unmetered ones can be told apart.
 func (e *Engine) recordUsage(t *store.Thread, m *store.Model, u tokenUsage) {
-	if err := e.addUsage(t.ProjectID, t.ID, m, u); err != nil {
+	if err := e.addUsage(t.ProjectID, t.ID, e.st.ThreadActor(t.ID), m, u); err != nil {
 		log.Printf("usage of chat %s on %s not recorded: %v", t.ID, m.ID, err)
 	}
 }
 
 // addUsage stores one model request's usage, priced at the model's current prices unless
 // the vendor said what it charged.
-func (e *Engine) addUsage(projectID, threadID string, m *store.Model, u tokenUsage) error {
+func (e *Engine) addUsage(projectID, threadID, userID string, m *store.Model, u tokenUsage) error {
 	c := m.Caps
 	cachedPrice := c.PriceCached
 	if cachedPrice == 0 {
@@ -34,8 +34,12 @@ func (e *Engine) addUsage(projectID, threadID string, m *store.Model, u tokenUsa
 	if u.cost > 0 { // what the vendor charged (routing and cache writes included)
 		cost = u.cost
 	}
-	return e.st.AddUsage(store.Usage{ProjectID: projectID, ThreadID: threadID, ModelID: m.ID,
-		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost})
+	if err := e.st.AddUsage(store.Usage{ProjectID: projectID, ThreadID: threadID, UserID: userID, ModelID: m.ID,
+		Input: u.input, Output: u.output, Cached: u.cached, CacheWrite: u.cacheWrite, Cost: cost}); err != nil {
+		return err
+	}
+	e.countSpend(projectID, userID, cost, u.input+u.output+u.cached+u.cacheWrite)
+	return nil
 }
 
 // Usage sums usage per project and model since local midnight days-1 days ago (days=1 is

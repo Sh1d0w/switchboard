@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -481,7 +482,8 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 	if err != nil {
 		return nil, broken("its project is gone")
 	}
-	if owner := e.st.AutomationOwner(x.ID); owner != "" {
+	owner := e.st.AutomationOwner(x.ID)
+	if owner != "" {
 		if why := e.st.MayRun(x.ProjectID, owner); why != "" {
 			return nil, broken("%s: a maintainer takes it over by saving it", why)
 		}
@@ -502,6 +504,12 @@ func (e *Engine) startRun(x *store.Automation) (*store.Thread, error) {
 	if model != "" {
 		if _, err := e.st.Model(model); err != nil {
 			return nil, broken("its model %q is gone: pick another", model)
+		}
+	}
+	// skipped, not started, when it couldn't make a single model call
+	if m, err := e.st.Model(cmp.Or(model, p.DefaultModel)); err == nil {
+		if err := e.spendAllowed(x.ProjectID, owner, m); err != nil {
+			return nil, broken("run skipped: %v", err)
 		}
 	}
 	loc, err := zone(x.TZ)

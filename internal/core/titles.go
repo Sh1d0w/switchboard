@@ -198,6 +198,9 @@ func (e *Engine) autoTitle(t *store.Thread, task string) {
 		if err != nil {
 			return
 		}
+		if e.spendAllowed(t.ProjectID, e.st.ThreadActor(t.ID), m) != nil {
+			return // (the fallback title stays)
+		}
 		ans, used, err := complete(ctx, pv, m.Name, titleSystem, titleRequest(task))
 		if err != nil {
 			log.Printf("title for %s: %v", t.ID, err)

@@ -226,6 +226,9 @@ func (e *Engine) consult(ctx context.Context, rt *threadRT, t *store.Thread, raw
 	if !ok {
 		return "", "", fmt.Errorf("this project has no advisor")
 	}
+	if err := e.spendAllowed(t.ProjectID, e.st.ThreadActor(t.ID), m); err != nil {
+		return "", "", err
+	}
 	if rt != nil {
 		rt.mu.Lock()
 		over := rt.advisor.consults >= maxConsultsPerTurn

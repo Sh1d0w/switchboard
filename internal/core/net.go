@@ -416,6 +416,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
+		if err := g.e.spendAllowed(t.ProjectID, g.e.st.ThreadActor(t.ID), m); err != nil {
+			// refused with a status the runner doesn't retry; the chat shows why
+			g.e.modelRefused(t, err)
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		main := r.Header.Get("X-Opencode-Parent-Session-Id") == ""
 		agentStep, compaction = main && len(req.Tools) > 0, main && req.Compaction
 		// then what Switchboard sets: the chat's effort on the agent's steps (requests with
@@ -424,7 +430,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			tier = pv.ServiceTier
 		}
 		step := len(req.Tools) > 0 && !req.Compaction
-		if body, err = shapeBody(pv.Kind, suffix, body, step, effortFor(t, m, p), tier); err != nil {
+		if body, err = shapeBody(pv.Kind, suffix, body, step, capEffort(m, effortFor(t, m, p), g.e.st.Policy(t.ProjectID).EffortCap), tier); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
