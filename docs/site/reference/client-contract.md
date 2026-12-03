@@ -38,12 +38,18 @@ API level 2. `GET /health` says which mode the server is in (`auth`), and every 
 | `POST /me/totp` | `{"code"}` | Keeps the second factor once a code proves it was scanned (10 minutes) |
 | `DELETE /me/totp` | | Needs re-auth |
 | `GET/POST /me/tokens`, `DELETE /me/tokens/{tid}` | `{"name", "days", "read_only"}` | `{"token", "info"}`; the token is shown once |
-| `GET /users`, `GET/POST /users/invites`, `DELETE /users/invites/{iid}` | `{"display", "admin": true}` | Admins. `{"code", "invite"}`: the person enters the code under **Have an invitation?** For now everyone invited is an admin |
+| `GET /users`, `GET/POST /users/invites`, `DELETE /users/invites/{iid}` | `{"display", "admin"}` | Admins. `{"code", "invite"}`: the person enters the code under **Have an invitation?** Someone who isn't an admin sees nothing until a maintainer adds them to a project |
+| `GET /users/{uid}/footprint`, `POST /users/{uid}/transfer` | `{"to"}` | Admins (transfer re-auth). Offboarding: `{"projects": {id: role}, "automations": [...]}`; transfer hands their automations to `to` |
+| `GET /users/directory` | | Everyone: `[{"id", "name", "display"}]` of the people who can sign in, to pick members from |
+| `GET /projects/{id}/members`, `PUT /projects/{id}/members/{uid}`, `DELETE /projects/{id}/members/{uid}` | `{"role": "viewer" \| "member" \| "maintainer"}` | Viewers list; maintainers change |
+| `GET/PUT /settings/project-creators` | `{"who": "admins" \| "everyone"}` | Who may create projects (PUT: admins). Someone who isn't an admin and creates one maintains it |
 | `PATCH /users/{uid}`, `DELETE /users/{uid}`, `POST /users/{uid}/reset-password`, `POST /users/{uid}/reset-totp` | `{"disabled"?, "display"?}` | Admins, re-auth. 409: the last active admin. A reset gives `{"code"}` for **Use a reset code** |
 | `GET/PUT /settings/sessions` | `{"desktop_days", "phone_days", "phone_max_days", "relock_minutes", "token_days"}` | Admins (PUT re-auth) |
 | `GET /auth/restore-review`, `POST /auth/restore-review/done` | | After a restore (`whoami.restore_review`): the people and machines that came back; done lets everyone else sign in |
 
 `user` is `{"id", "name", "display", "admin", "disabled", "totp", "totp_required", "created", "last_seen"}`.
+
+**Project roles.** Admins have every role in every project. Everyone else reaches a project only as its member: a **viewer** reads its chats, artifacts and automations; a **member** also works in its chats (messages, attachments, review comments, questions); a **maintainer** also changes the project, its members, secrets and automations, answers its approvals, and grants a push or pull request on a message. `whoami` returns `"roles": {project id: role}` (empty for admins, who need none) and `"project_creators"`: hide what the person can't do. Lists that span projects (`/projects`, `/threads`, `/inbox`, `/automations`, `/pending-spawns`, `/usage`) and the event stream show the person's projects only; server-wide events (no project) only reach admins. A request outside the person's role answers **403** `{"error"}`: show the error. An automation runs for its owner (whoever made, saved or approved it); when they're disabled, removed or no longer a maintainer it stops starting with a notice, and saving it makes the maintainer who saved it the owner.
 
 **Answers every client handles.**
 
@@ -52,7 +58,7 @@ API level 2. `GET /health` says which mode the server is in (`auth`), and every 
 - **403** `{"reauth": true}`: ask for the password (and code) again, `POST /auth/reauth`, then repeat the request once. Biometrics never count as re-auth.
 - **429** `{"error", "retry_after"}` and `Retry-After`: too many tries; say how long to wait.
 
-<!-- source: internal/api/accounts.go; internal/api/signin.go; internal/store/accounts.go -->
+<!-- source: internal/api/accounts.go; internal/api/signin.go; internal/api/roles.go; internal/store/accounts.go; internal/store/members.go -->
 
 ### Choosing the server
 

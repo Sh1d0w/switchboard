@@ -338,9 +338,11 @@ image another machine runs, and build secrets never leave the control plane.
 - **Subscription sign-in (Claude, ChatGPT) is not supported on purpose:** it would put a login
   token within reach of agents. Use API keys or your own model.
 
-- **Project roles are coming.** For now everyone with an account is an admin; the permission
-  each route will need is listed in
-  [Open-by-design decisions and future permissions](./access-decisions.md) and enforced from
-  the start for admins and the open routes.
+- **Project roles separate people, not chats.** A viewer, member or maintainer of a project
+  reaches only that project through the API, and an approval needs a maintainer. Every
+  project's chats still run as the same OS user on the same Docker, so isolation between
+  projects rests on containers: give sensitive projects their own machines. Each route's
+  permission is listed in
+  [Open-by-design decisions and future permissions](./access-decisions.md).
 
 <!-- source: docs/STATUS.md "Security model" → "Worth knowing", "Providers", "Known gaps"; internal/core/request.go (HasMCPServers, mcpTool); internal/core/mcp.go (mcpAutomationMay) -->
