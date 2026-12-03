@@ -209,6 +209,10 @@ func (s *Store) DeleteUser(id string) error {
 	if _, err := tx.Exec(`DELETE FROM invites WHERE user_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM project_members WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	membersRev.Add(1)
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=?`, id); err != nil {
 		return err
 	}
@@ -659,6 +663,10 @@ func (s *Store) ClaimServer(u *User, passwordHash string) error {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES('auth_mode','required') ON CONFLICT(key) DO UPDATE SET value='required'`); err != nil {
+		return err
+	}
+	// what was there before accounts runs for the admin who claimed the server
+	if _, err := tx.Exec(`UPDATE schedules SET owner_id=? WHERE owner_id=''`, u.ID); err != nil {
 		return err
 	}
 	return tx.Commit()

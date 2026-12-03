@@ -184,6 +184,8 @@ var migrations = []struct{ add, then string }{
 	// this entry only moves the schema version, so such a build refuses the database instead
 	// of taking enc2 values for clear text and sealing them again.
 	{`SELECT 1`, ""},
+	// who an automation runs for (members.go): it stops starting when they can't any more
+	{`ALTER TABLE schedules ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''`, ""},
 }
 
 type Store struct {
@@ -225,6 +227,9 @@ func Open(path string) (*Store, error) {
 	}
 	if _, err := db.Exec(accountsSchema); err != nil { // people, sessions, tokens (accounts.go)
 		return nil, fmt.Errorf("accounts schema: %w", err)
+	}
+	if _, err := db.Exec(membersSchema); err != nil { // who may do what in a project (members.go)
+		return nil, fmt.Errorf("members schema: %w", err)
 	}
 	if _, err := db.Exec(blobRefsSchema); err != nil { // which rows mention which blobs (blobrefs.go)
 		return nil, fmt.Errorf("blob refs schema: %w", err)
