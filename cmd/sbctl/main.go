@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -30,6 +31,10 @@ func envOr(k, d string) string {
 
 const usage = `sbctl — Switchboard from the terminal
 
+  sbctl login [--name N] | logout | whoami      sign in to SB_ADDR (or use SB_TOKEN)
+  sbctl claim [--name N] [--code-file F]        become the admin of a new server
+  sbctl token create <name> --days N [--read-only] | list | rm <id>   tokens for scripts (SB_TOKEN)
+  sbctl totp setup                              set up a second factor
   sbctl machine add <name> [--label L]... [--capacity N]   another computer to run chats on
   sbctl machine list | drain <id> | resume <id> | rm <id> [--now]  (rm drains first; --now doesn't wait)
   sbctl automation add <project> --name N (--cron "0 9 * * 1-5" | --once "2026-12-01 09:00") "instructions"
@@ -153,6 +158,21 @@ func need(pos []string, n int, what string) error {
 
 func run(cmd string, args []string) error {
 	switch cmd {
+	case "login":
+		return loginCmd(args)
+	case "logout":
+		return logoutCmd()
+	case "claim":
+		return claimCmd(args)
+	case "whoami":
+		return whoamiCmd()
+	case "token":
+		return tokenCmd(args)
+	case "totp":
+		if len(args) != 1 || args[0] != "setup" {
+			return errors.New("usage: sbctl totp setup")
+		}
+		return totpSetup()
 	case "provider":
 		return providerCmd(args)
 	case "machine":
@@ -1243,9 +1263,15 @@ func call(method, path string, body, out any) error {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 300 {
-		var e map[string]string
-		if json.Unmarshal(b, &e) == nil && e["error"] != "" {
-			return fmt.Errorf("%s", e["error"])
+		var e map[string]any
+		if json.Unmarshal(b, &e) == nil && e["error"] != nil {
+			switch {
+			case resp.StatusCode == 401:
+				return fmt.Errorf("%v (sbctl login)", e["error"])
+			case e["reauth"] == true:
+				return fmt.Errorf("%v: this needs the app, where you confirm your password", e["error"])
+			}
+			return fmt.Errorf("%v", e["error"])
 		}
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 	}
