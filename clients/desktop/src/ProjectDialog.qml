@@ -19,6 +19,24 @@ Popup {
     readonly property var presets: Object.keys(presetHosts).sort()
 
     ListModel { id: repoRows } // (rows only come and go: its count tells the bindings)
+    // the urls already in the form, normalized the same way the picker normalizes the repositories
+    // it offers, so a row already added shows the green check in the picker
+    function normUrl(u) {
+        let s = String(u || "").trim()
+        if (!s) return ""
+        const m = s.match(/^([a-z][a-z0-9+.-]*):\/\/([^/]+)(.*)$/i)
+        if (m) s = m[1].toLowerCase() + "://" + m[2].toLowerCase() + m[3].replace(/\/+$/, "").replace(/\.git$/i, "")
+        else s = s.replace(/\/+$/, "").replace(/\.git$/i, "")
+        return s
+    }
+    readonly property var addedUrls: {
+        var out = []
+        for (var i = 0; i < repoRows.count; i++) {
+            const u = normUrl(repoRows.get(i).url)
+            if (u && out.indexOf(u) < 0) out.push(u)
+        }
+        return out
+    }
     property string network: "open"
     property string permission: "auto"
     property var allow: []
@@ -464,11 +482,31 @@ Popup {
                     RepoPicker {
                         id: repoPicker
                         objectName: "repoPicker"
+                        addedUrls: dlg.addedUrls
                         onPicked: (name, url, conn) => {
+                            const u = (url || "").trim()
+                            if (!u) return
+                            const nu = normUrl(u)
+                            const already = () => {
+                                if (!nu || repoRows.count === 0) return -1
+                                for (let k = 0; k < repoRows.count; k++)
+                                    if (normUrl(repoRows.get(k).url) === nu) return k
+                                return -1
+                            }
                             let n = name, i = 2
                             const taken = () => { for (let k = 0; k < repoRows.count; k++) if (repoRows.get(k).rname === n) return true; return false }
+                            const dup = already()
+                            if (conn === "") {
+                                // the plain-URL form: adding only (no toggle); a URL already in
+                                // the form is left alone
+                                if (dup >= 0) return
+                            } else {
+                                // a row of a connection: a toggle (the same repository, by URL,
+                                // removes it); otherwise it is added
+                                if (dup >= 0) { repoRows.remove(dup); return }
+                            }
                             while (taken()) n = name + "-" + i++
-                            repoRows.append({ rname: n, url: url, conn: conn })
+                            repoRows.append({ rname: n, url: u, conn: conn })
                         }
                     }
                 }
