@@ -800,7 +800,7 @@ func TestMcpColumnsSealed(t *testing.T) {
 	if err := db.QueryRow(`SELECT client, credential FROM mcp_servers`).Scan(&c, &cr); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(c, "enc1:") || !strings.HasPrefix(cr, "enc1:") || strings.Contains(c+cr, "canary") {
+	if !strings.HasPrefix(c, "enc2:") || !strings.HasPrefix(cr, "enc2:") || strings.Contains(c+cr, "canary") {
 		t.Errorf("not sealed: %q %q", c, cr)
 	}
 	back, _ := st.McpServer(x.ID)

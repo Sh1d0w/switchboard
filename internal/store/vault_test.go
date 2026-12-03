@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -134,5 +135,67 @@ func TestSealedSetting(t *testing.T) {
 	}
 	if err := st.SetSealedSetting("websearch_token", ""); err != nil || st.Setting("websearch_token") != "" {
 		t.Errorf("not removed: %v", err)
+	}
+}
+
+// A secret copied into another project's row (or another name) doesn't open there: values
+// are bound to their row, not only their column.
+func TestVaultBindsValuesToTheirRow(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key, _ := LoadVaultKey(filepath.Join(dir, "vault.key"))
+	if err := st.UseVaultKey(key); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.PutSecret("pa", "TOKEN", "a-secret", "chat")
+	_ = st.PutSecret("pb", "TOKEN", "b-secret", "chat")
+	if _, err := st.db.Exec(`UPDATE secrets SET value=(SELECT value FROM secrets WHERE project_id='pa') WHERE project_id='pb'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Secrets("pb"); err == nil {
+		t.Fatal("project a's secret opened in project b's row")
+	}
+	if ss, err := st.Secrets("pa"); err != nil || ss[0].Value != "a-secret" {
+		t.Fatalf("the original no longer opens: %+v %v", ss, err)
+	}
+}
+
+// Values sealed as enc1 (bound to the column only) still open, and are sealed again as
+// enc2 when the key loads.
+func TestVaultRewritesEnc1(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key, _ := LoadVaultKey(filepath.Join(dir, "vault.key"))
+	if err := st.UseVaultKey(key); err != nil {
+		t.Fatal(err)
+	}
+	pv, _ := st.CreateProvider("a", "anthropic", "https://api.anthropic.com/v1", "")
+	// as the build before sealed it: enc1, the column as associated data
+	nonce := make([]byte, st.aead.NonceSize())
+	enc1 := legacyPrefix + base64.StdEncoding.EncodeToString(st.aead.Seal(nonce, nonce, []byte("sk-old"), []byte("providers.api_key")))
+	if _, err := st.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, enc1, pv.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := st.Provider(pv.ID); err != nil || p.APIKey != "sk-old" {
+		t.Fatalf("enc1 doesn't open: %+v %v", p, err)
+	}
+	if err := st.UseVaultKey(key); err != nil { // (the next start)
+		t.Fatal(err)
+	}
+	var raw string
+	_ = st.db.QueryRow(`SELECT api_key FROM providers WHERE id=?`, pv.ID).Scan(&raw)
+	if !strings.HasPrefix(raw, sealedPrefix+st.keyID+":") {
+		t.Fatalf("not rewritten as enc2: %q", raw)
+	}
+	if p, _ := st.Provider(pv.ID); p.APIKey != "sk-old" {
+		t.Fatalf("rewritten value reads %q", p.APIKey)
 	}
 }

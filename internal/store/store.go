@@ -180,12 +180,17 @@ var migrations = []struct{ add, then string }{
 	// a report's run line: Switchboard's own words on what the agent ran, read apart from the
 	// agent's (core/runledger.go)
 	{`ALTER TABLE mailbox ADD COLUMN run_line TEXT NOT NULL DEFAULT ''`, ""},
+	// Credentials are sealed per row (enc2, vault.go), which a build from before can't read:
+	// this entry only moves the schema version, so such a build refuses the database instead
+	// of taking enc2 values for clear text and sealing them again.
+	{`SELECT 1`, ""},
 }
 
 type Store struct {
-	db   *sql.DB
-	aead cipher.AEAD // credentials encryption (vault.go); nil in tests
-	mu   sync.Mutex  // serialises writes; SQLite has one writer anyway
+	db    *sql.DB
+	aead  cipher.AEAD // credentials encryption (vault.go); nil in tests
+	keyID string      // which key aead is (vault.go)
+	mu    sync.Mutex  // serialises writes; SQLite has one writer anyway
 }
 
 func Open(path string) (*Store, error) {
@@ -478,7 +483,7 @@ func (s *Store) CreateProvider(name, kind, baseURL, key string) (*Provider, erro
 		return nil, &ErrNameTaken{name}
 	}
 	p := &Provider{ID: NewID("pv_"), Name: name, Kind: kind, BaseURL: strings.TrimRight(baseURL, "/"), APIKey: key, Created: now()}
-	_, err := s.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`, p.ID, p.Name, p.Kind, p.BaseURL, s.seal("providers.api_key", p.APIKey), p.Created)
+	_, err := s.db.Exec(`INSERT INTO providers(id,name,kind,base_url,api_key,created) VALUES(?,?,?,?,?,?)`, p.ID, p.Name, p.Kind, p.BaseURL, s.seal("providers.api_key/"+p.ID, p.APIKey), p.Created)
 	p.HasKey = key != ""
 	return p, err
 }
@@ -495,7 +500,7 @@ func (s *Store) Providers() ([]Provider, error) {
 		if err := rows.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &p.Created, &p.ServiceTier); err != nil {
 			return nil, err
 		}
-		if p.APIKey, err = s.unseal("providers.api_key", p.APIKey); err != nil {
+		if p.APIKey, err = s.unseal("providers.api_key/"+p.ID, p.APIKey); err != nil {
 			return nil, err
 		}
 		p.HasKey = p.APIKey != ""
@@ -511,7 +516,7 @@ func (s *Store) Provider(id string) (*Provider, error) {
 		return nil, ErrNotFound
 	}
 	if err == nil {
-		p.APIKey, err = s.unseal("providers.api_key", p.APIKey)
+		p.APIKey, err = s.unseal("providers.api_key/"+p.ID, p.APIKey)
 	}
 	p.HasKey = p.APIKey != ""
 	return &p, err
@@ -521,7 +526,7 @@ func (s *Store) Provider(id string) (*Provider, error) {
 func (s *Store) SetProviderKey(id, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	res, err := s.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, s.seal("providers.api_key", key), id)
+	res, err := s.db.Exec(`UPDATE providers SET api_key=? WHERE id=?`, s.seal("providers.api_key/"+id, key), id)
 	if err != nil {
 		return err
 	}
@@ -906,7 +911,7 @@ func (s *Store) PutSecret(projectID, name, value, scope string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, err := s.db.Exec(`INSERT INTO secrets(project_id,name,value,scope) VALUES(?,?,?,?)
-	  ON CONFLICT(project_id,name) DO UPDATE SET value=excluded.value, scope=excluded.scope`, projectID, name, s.seal("secrets.value", value), scope)
+	  ON CONFLICT(project_id,name) DO UPDATE SET value=excluded.value, scope=excluded.scope`, projectID, name, s.seal("secrets.value/"+projectID+"/"+name, value), scope)
 	return err
 }
 
@@ -947,7 +952,7 @@ func (s *Store) Secrets(projectID string) ([]Secret, error) {
 		if err := rows.Scan(&x.Name, &x.Value, &x.Scope); err != nil {
 			return nil, err
 		}
-		if x.Value, err = s.unseal("secrets.value", x.Value); err != nil {
+		if x.Value, err = s.unseal("secrets.value/"+projectID+"/"+x.Name, x.Value); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -2062,7 +2067,7 @@ func (s *Store) PutConnection(c *Connection) error {
 	}
 	_, err := s.db.Exec(`INSERT INTO connections(id,kind,name,base_url,account,secret,created) VALUES(?,?,?,?,?,?,?)
 	  ON CONFLICT(id) DO UPDATE SET name=excluded.name, account=excluded.account, secret=excluded.secret`,
-		c.ID, c.Kind, c.Name, c.BaseURL, c.Account, s.seal("connections.secret", string(c.Secret)), c.Created)
+		c.ID, c.Kind, c.Name, c.BaseURL, c.Account, s.seal("connections.secret/"+c.ID, string(c.Secret)), c.Created)
 	return err
 }
 
@@ -2072,7 +2077,7 @@ func (s *Store) UpdateConnection(c *Connection) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	res, err := s.db.Exec(`UPDATE connections SET name=?, account=?, secret=? WHERE id=?`,
-		c.Name, c.Account, s.seal("connections.secret", string(c.Secret)), c.ID)
+		c.Name, c.Account, s.seal("connections.secret/"+c.ID, string(c.Secret)), c.ID)
 	if err != nil {
 		return err
 	}
@@ -2091,7 +2096,7 @@ func (s *Store) Connection(id string) (*Connection, error) {
 		return nil, ErrNotFound
 	}
 	if err == nil {
-		sec, err = s.unseal("connections.secret", sec)
+		sec, err = s.unseal("connections.secret/"+c.ID, sec)
 	}
 	c.Secret = json.RawMessage(sec)
 	return &c, err
@@ -2110,7 +2115,7 @@ func (s *Store) Connections() ([]Connection, error) {
 		if err := rows.Scan(&c.ID, &c.Kind, &c.Name, &c.BaseURL, &c.Account, &sec, &c.Created); err != nil {
 			return nil, err
 		}
-		if sec, err = s.unseal("connections.secret", sec); err != nil {
+		if sec, err = s.unseal("connections.secret/"+c.ID, sec); err != nil {
 			return nil, err
 		}
 		c.Secret = json.RawMessage(sec)

@@ -82,10 +82,10 @@ func (s *Store) scanMcpServer(sc interface{ Scan(...any) error }) (*McpServer, e
 	if err != nil {
 		return nil, err
 	}
-	if x.Client, err = s.unseal("mcp_servers.client", x.Client); err != nil {
+	if x.Client, err = s.unseal("mcp_servers.client/"+x.ID, x.Client); err != nil {
 		return nil, err
 	}
-	if x.Credential, err = s.unseal("mcp_servers.credential", x.Credential); err != nil {
+	if x.Credential, err = s.unseal("mcp_servers.credential/"+x.ID, x.Credential); err != nil {
 		return nil, err
 	}
 	if tools == "" {
@@ -116,7 +116,7 @@ func (s *Store) CreateMcpServer(x *McpServer) error {
 	res, err := s.db.Exec(`INSERT INTO mcp_servers(`+mcpServerCols+`) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
 		WHERE ?21 = '' OR EXISTS (SELECT 1 FROM projects WHERE id=?21)`,
 		x.ID, x.Name, x.Slug, x.URL, x.Preset, x.Auth, x.Status, x.StatusDetail, x.Account, x.Era, x.Issuer, x.Scope,
-		s.seal("mcp_servers.client", x.Client), s.seal("mcp_servers.credential", x.Credential), string(x.Tools),
+		s.seal("mcp_servers.client/"+x.ID, x.Client), s.seal("mcp_servers.credential/"+x.ID, x.Credential), string(x.Tools),
 		x.ToolsFetched, x.LastRefresh, x.TimeoutS, x.Created, x.Updated, x.ProjectID, b2i(x.GlobalOn))
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrConflict
@@ -202,7 +202,7 @@ func (s *Store) UpdateMcpServer(id string, f func(*McpServer) error) (*McpServer
 	_, err = s.db.Exec(`UPDATE mcp_servers SET name=?,slug=?,url=?,preset=?,auth=?,status=?,status_detail=?,account=?,era=?,issuer=?,scope=?,
 		client=?,credential=?,tools=?,tools_fetched=?,last_refresh=?,timeout_s=?,updated=? WHERE id=?`,
 		x.Name, x.Slug, x.URL, x.Preset, x.Auth, x.Status, x.StatusDetail, x.Account, x.Era, x.Issuer, x.Scope,
-		s.seal("mcp_servers.client", x.Client), s.seal("mcp_servers.credential", x.Credential), string(x.Tools),
+		s.seal("mcp_servers.client/"+x.ID, x.Client), s.seal("mcp_servers.credential/"+x.ID, x.Credential), string(x.Tools),
 		x.ToolsFetched, x.LastRefresh, x.TimeoutS, x.Updated, x.ID)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return nil, ErrConflict

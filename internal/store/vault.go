@@ -4,8 +4,10 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -16,9 +18,16 @@ import (
 // Credentials (provider keys, project secrets, Git connection secrets) are stored encrypted
 // with AES-256-GCM under a key kept in its own file beside the database, so a copy of the
 // database alone (a backup, a synced folder) reveals none of them. Each value is bound to
-// its column, so values can't be swapped between places.
+// its column and its row ("secrets.value/<project>/<name>"), so values can't be swapped
+// between places, nor one project's secret moved into another's row. A value also names the
+// key that sealed it (enc2:<key id>:…), so a key that doesn't fit says so.
+//
+// enc1 (bound to the column only) is still read, and rewritten as enc2 when the key loads.
 
-const sealedPrefix = "enc1:"
+const (
+	sealedPrefix = "enc2:"
+	legacyPrefix = "enc1:"
+)
 
 // LoadVaultKey reads the key file, creating it (owner-only, written atomically) when there
 // is none yet.
@@ -75,16 +84,18 @@ func (s *Store) UseVaultKey(key []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.aead = gcm
+	sum := sha256.Sum256(key)
+	s.keyID = hex.EncodeToString(sum[:4])
 	for _, c := range sealedColumns {
-		var v string
-		err := s.db.QueryRow(`SELECT ` + c.col + ` FROM ` + c.table + ` WHERE ` + c.col + ` LIKE '` + sealedPrefix + `%' LIMIT 1`).Scan(&v)
+		var row, v string
+		err := s.db.QueryRow(`SELECT `+c.key+`, `+c.col+` FROM `+c.table+` WHERE `+c.col+` LIKE 'enc_:%' LIMIT 1`).Scan(&row, &v)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := s.unseal(c.table+"."+c.col, v); err != nil {
+		if _, err := s.unseal(c.table+"."+c.col+"/"+row, v); err != nil {
 			s.aead = nil
 			return fmt.Errorf("vault.key doesn't open the stored credentials (was it replaced or lost? restore it from a backup): %v", err)
 		}
@@ -92,7 +103,7 @@ func (s *Store) UseVaultKey(key []byte) error {
 	// Anything to encrypt? Then the file needs rewriting afterwards, even after a crash.
 	for _, c := range sealedColumns {
 		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + c.table + ` WHERE ` + c.col + ` != '' AND ` + c.col + ` NOT LIKE '` + sealedPrefix + `%'`).Scan(&n); err != nil {
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + c.table + ` WHERE ` + c.col + ` != '' AND ` + c.col + ` NOT LIKE 'enc_:%'`).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
@@ -104,7 +115,7 @@ func (s *Store) UseVaultKey(key []byte) error {
 	}
 	sealed := 0
 	for _, c := range sealedColumns {
-		n, err := s.sealColumn(c.table, c.col)
+		n, err := s.sealColumn(c.table, c.col, c.key)
 		if err != nil {
 			return fmt.Errorf("encrypting %s.%s: %w", c.table, c.col, err)
 		}
@@ -131,22 +142,24 @@ func (s *Store) UseVaultKey(key []byte) error {
 	return nil
 }
 
-var sealedColumns = []struct{ table, col string }{{"providers", "api_key"}, {"secrets", "value"}, {"connections", "secret"},
-	{"mcp_servers", "client"}, {"mcp_servers", "credential"}}
+// The sealed columns, with what names their row (its primary key, which never changes).
+var sealedColumns = []struct{ table, col, key string }{{"providers", "api_key", "id"}, {"secrets", "value", "project_id || '/' || name"},
+	{"connections", "secret", "id"}, {"mcp_servers", "client", "id"}, {"mcp_servers", "credential", "id"}}
 
-func (s *Store) sealColumn(table, col string) (int, error) {
-	rows, err := s.db.Query(`SELECT rowid, ` + col + ` FROM ` + table + ` WHERE ` + col + ` != '' AND ` + col + ` NOT LIKE '` + sealedPrefix + `%'`)
+// sealColumn seals what a column still holds in the clear or as enc1, as enc2.
+func (s *Store) sealColumn(table, col, key string) (int, error) {
+	rows, err := s.db.Query(`SELECT rowid, ` + key + `, ` + col + ` FROM ` + table + ` WHERE ` + col + ` != '' AND ` + col + ` NOT LIKE '` + sealedPrefix + `%'`)
 	if err != nil {
 		return 0, err
 	}
 	type plain struct {
-		rowid int64
-		v     string
+		rowid  int64
+		row, v string
 	}
 	var todo []plain
 	for rows.Next() {
 		var p plain
-		if err := rows.Scan(&p.rowid, &p.v); err != nil {
+		if err := rows.Scan(&p.rowid, &p.row, &p.v); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -154,27 +167,45 @@ func (s *Store) sealColumn(table, col string) (int, error) {
 	}
 	rows.Close()
 	for _, p := range todo {
-		if _, err := s.db.Exec(`UPDATE `+table+` SET `+col+`=? WHERE rowid=?`, s.seal(table+"."+col, p.v), p.rowid); err != nil {
+		where := table + "." + col + "/" + p.row
+		v, err := s.unseal(where, p.v)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := s.db.Exec(`UPDATE `+table+` SET `+col+`=? WHERE rowid=?`, s.seal(where, v), p.rowid); err != nil {
 			return 0, err
 		}
 	}
 	return len(todo), nil
 }
 
-// seal encrypts a value for a column ("table.col"); empty stays empty. Without a key (tests)
-// values are stored as they are.
+// seal encrypts a value for its place: "table.col/<primary key>" (a setting: "settings.<key>",
+// which names its row already). Empty stays empty. Without a key (tests) values are stored as
+// they are.
 func (s *Store) seal(where, v string) string {
 	if s.aead == nil || v == "" {
 		return v
 	}
 	nonce := make([]byte, s.aead.NonceSize())
 	_, _ = rand.Read(nonce)
-	return sealedPrefix + base64.StdEncoding.EncodeToString(s.aead.Seal(nonce, nonce, []byte(v), []byte(where)))
+	return sealedPrefix + s.keyID + ":" + base64.StdEncoding.EncodeToString(s.aead.Seal(nonce, nonce, []byte(v), []byte(where)))
 }
 
 func (s *Store) unseal(where, v string) (string, error) {
-	enc, ok := strings.CutPrefix(v, sealedPrefix)
-	if !ok {
+	enc, aad := "", where
+	if rest, ok := strings.CutPrefix(v, sealedPrefix); ok {
+		kid, body, ok := strings.Cut(rest, ":")
+		if !ok {
+			return "", fmt.Errorf("%s: damaged encrypted value", where)
+		}
+		if s.aead != nil && kid != s.keyID {
+			return "", fmt.Errorf("%s: sealed with another vault key (%s, this one is %s)", where, kid, s.keyID)
+		}
+		enc = body
+	} else if rest, ok := strings.CutPrefix(v, legacyPrefix); ok {
+		enc = rest
+		aad, _, _ = strings.Cut(where, "/") // enc1 was bound to the column only
+	} else {
 		return v, nil // stored before encryption (encrypted on the next start)
 	}
 	if s.aead == nil {
@@ -184,9 +215,9 @@ func (s *Store) unseal(where, v string) (string, error) {
 	if err != nil || len(b) < s.aead.NonceSize() {
 		return "", fmt.Errorf("%s: damaged encrypted value", where)
 	}
-	out, err := s.aead.Open(nil, b[:s.aead.NonceSize()], b[s.aead.NonceSize():], []byte(where))
+	out, err := s.aead.Open(nil, b[:s.aead.NonceSize()], b[s.aead.NonceSize():], []byte(aad))
 	if err != nil {
-		return "", fmt.Errorf("%s: can't decrypt (wrong vault key?)", where)
+		return "", fmt.Errorf("%s: can't decrypt (wrong vault key, or moved from another row?)", where)
 	}
 	return string(out), nil
 }
