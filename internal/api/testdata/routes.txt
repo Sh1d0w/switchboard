@@ -53,6 +53,7 @@
 /api/v1/machines                                     POST   admin server, audited
 /api/v1/machines/{id}                                DELETE admin server, audited
 /api/v1/machines/{id}                                PATCH  admin server, audited
+/api/v1/machines/{id}/token                          POST   admin server reauth, audited
 /api/v1/machines/{id}/usage                          GET    admin server
 /api/v1/mcp/auth/complete                            POST   admin server, audited
 /api/v1/mcp/auth/{state}                             DELETE admin server, audited
@@ -77,6 +78,7 @@
 /api/v1/me/totp/start                                POST   user server own, audited
 /api/v1/memory-search                                GET    admin server
 /api/v1/memory-search                                PUT    admin server, audited
+/api/v1/metrics                                      GET    admin server
 /api/v1/models                                       GET    user server
 /api/v1/models/resolve                               GET    user server
 /api/v1/models/restricted                            GET    user server
@@ -160,6 +162,7 @@
 /api/v1/settings/repositories                        PUT    admin server reauth, audited
 /api/v1/settings/retention                           GET    admin server
 /api/v1/settings/retention                           PUT    admin server, audited
+/api/v1/settings/security                            GET    admin server
 /api/v1/settings/sessions                            GET    admin server
 /api/v1/settings/sessions                            PUT    admin server reauth, audited
 /api/v1/settings/sso                                 GET    admin server

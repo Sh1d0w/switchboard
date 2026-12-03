@@ -98,6 +98,21 @@ func (a *API) machineRoutes(h route, root *http.ServeMux) {
 		writeJSON(w, 200, u)
 		return nil
 	})
+	// A new token for a machine (one that may have leaked): the old one stops working at once,
+	// and the machine's chats pause until it runs the install command again with the new one.
+	h("POST /api/v1/machines/{id}/token", auth.ServerAdmin.Reauth(), func(w http.ResponseWriter, r *http.Request) error {
+		token, err := a.st.NewMachineToken(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		m, err := a.st.Machine(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		a.e.Emit("", "", "machines", nil, true)
+		writeJSON(w, 200, machineCreated(a, m, token))
+		return nil
+	})
 	h("DELETE /api/v1/machines/{id}", auth.ServerAdmin, func(w http.ResponseWriter, r *http.Request) error {
 		// ?force=1: now, without waiting for its chats (its token stops working at once)
 		removed, err := a.e.RemoveMachine(r.PathValue("id"), r.URL.Query().Get("force") == "1")

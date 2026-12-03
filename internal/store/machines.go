@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // Machines run chat containers for the control plane. "local" (this machine) is built in;
@@ -70,6 +71,29 @@ func (s *Store) CreateMachine(name string, labels []string, capacity int) (*Mach
 	_, err := s.db.Exec(`INSERT INTO machines(id,name,token_hash,labels,capacity,state,created) VALUES(?,?,?,?,?,?,?)`,
 		m.ID, m.Name, tokenHash(token), string(lj), m.Capacity, m.State, m.Created)
 	return m, token, err
+}
+
+// NewMachineToken gives a machine a new token: the old one stops working at once (its next
+// request is refused). The machine takes the new one by running the install command again.
+func (s *Store) NewMachineToken(id string) (string, error) {
+	if id == LocalMachine {
+		return "", fmt.Errorf("this machine has no token")
+	}
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	token := "sbm_" + hex.EncodeToString(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE machines SET token_hash=? WHERE id=?`, tokenHash(token), id)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return "", ErrNotFound
+	}
+	return token, nil
 }
 
 func (s *Store) MachineByToken(token string) (*Machine, error) {

@@ -198,6 +198,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 	a.accountRoutes(h)
 	a.memberRoutes(h)
 	a.ssoRoutes(h)
+	a.securityRoutes(h)
 	a.budgetRoutes(h)
 	a.updateRoutes(h)
 	a.webSearchRoutes(h)

@@ -297,3 +297,18 @@ func (e *Engine) signMessage(t *store.Thread, payload map[string]any) {
 		payload["by"] = map[string]string{"id": u.ID, "name": u.Name, "display": u.Display}
 	}
 }
+
+// KeySource is where the vault key came from: file, credential or command.
+func (e *Engine) KeySource() string {
+	if e.cfg.KeySource == "" {
+		return "file"
+	}
+	return e.cfg.KeySource
+}
+
+// LiveChats is how many chats have a runtime now.
+func (e *Engine) LiveChats() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.rts)
+}
