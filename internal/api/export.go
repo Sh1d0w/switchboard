@@ -85,18 +85,31 @@ func (a *API) exportRoutes(h route) {
 		if err != nil {
 			return err
 		}
-		name := fmt.Sprintf("switchboard-export-%s-%s.zip", time.UnixMilli(f.From).UTC().Format("20060102"), time.UnixMilli(f.To).UTC().Format("20060102"))
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-		w.Header().Set("Cache-Control", "no-store")
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) // (a big export takes a while)
-		w.WriteHeader(200)
-		if err := a.e.Export(w, f); err != nil {
-			// Past the header the status can't change: the connection is cut instead, so the
-			// client sees a failed download, not a short zip it would keep.
-			log.Printf("export: %v", err)
-			panic(http.ErrAbortHandler)
-		}
-		return nil
+		return a.sendExport(w, f)
 	})
+	// One project's chats, for its maintainers.
+	h("GET /api/v1/projects/{id}/export", auth.Maintainer.On(auth.Project).Reauth(), func(w http.ResponseWriter, r *http.Request) error {
+		f, err := exportFilter(r)
+		if err != nil {
+			return err
+		}
+		f.Projects = []string{r.PathValue("id")}
+		return a.sendExport(w, f)
+	})
+}
+
+func (a *API) sendExport(w http.ResponseWriter, f store.ExportFilter) error {
+	name := fmt.Sprintf("switchboard-export-%s-%s.zip", time.UnixMilli(f.From).UTC().Format("20060102"), time.UnixMilli(f.To).UTC().Format("20060102"))
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) // (a big export takes a while)
+	w.WriteHeader(200)
+	if err := a.e.Export(w, f); err != nil {
+		// Past the header the status can't change: the connection is cut instead, so the
+		// client sees a failed download, not a short zip it would keep.
+		log.Printf("export: %v", err)
+		panic(http.ErrAbortHandler)
+	}
+	return nil
 }

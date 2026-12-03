@@ -1050,7 +1050,7 @@ func build(e *core.Engine, n *Network, restart func()) (*API, http.Handler) {
 		if err != nil {
 			return err
 		}
-		if it.Kind == "approval" {
+		if it.Kind == "approval" || askedPR(it) {
 			if err := a.mayIn(r, it.ProjectID, auth.Maintainer); err != nil {
 				return err
 			}
@@ -1627,6 +1627,9 @@ func (a *API) createThread(w http.ResponseWriter, r *http.Request) error {
 
 // stream is the SSE event feed: replay stored events after ?since=, then live events
 // (including ephemeral text deltas). Filter with ?project=.
+// streamPing is how often a stream is pinged, and its sign-in checked again.
+var streamPing = 20 * time.Second
+
 func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	fl, okf := w.(http.Flusher)
 	if !okf {
@@ -1644,10 +1647,11 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	}
 	// only the caller's projects (server-wide events: admins), read again when a membership
 	// changes, so a removed member stops seeing a project at once
-	see, rev := a.visible(r), a.st.MembersRev()
+	who := auth.From(r.Context())
+	see, rev := a.visibleTo(who), a.st.MembersRev()
 	shown := func(ev *store.Event) bool {
 		if n := a.st.MembersRev(); n != rev {
-			see, rev = a.visible(r), n
+			see, rev = a.visibleTo(who), n
 		}
 		return see(ev.ProjectID)
 	}
@@ -1688,13 +1692,23 @@ func (a *API) stream(w http.ResponseWriter, r *http.Request) error {
 	}
 	fmt.Fprintf(w, "event: ready\ndata: {\"last\":%d}\n\n", last)
 	fl.Flush()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(streamPing)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return nil
 		case <-ping.C:
+			// the sign-in is checked again: a stream ends with its session (signed out,
+			// disabled, expired) and follows a change of admin rights
+			p, why := a.principal(r, "GET /api/v1/stream")
+			if why != "" {
+				return nil
+			}
+			if p.Admin != who.Admin {
+				who = p
+				see = a.visibleTo(who)
+			}
 			io.WriteString(w, ": ping\n\n")
 			fl.Flush()
 		case ev := <-sub.C:
