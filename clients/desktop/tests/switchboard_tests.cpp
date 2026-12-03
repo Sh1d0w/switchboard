@@ -3252,6 +3252,81 @@ private slots:
         QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
     }
 
+    // The floating corner close of the picker: a hover wash and an icon color change are the
+    // feedback (no tooltip), the button keeps its corner position, the hit area covers the
+    // corner ring, and the X closes the picker.
+    void repoPickerCornerCloseHover() {
+        MockGitHost host;
+        host.custom = [&](const MockGitHost::Req &r, int &status, QByteArray &body) {
+            if (r.path == "/connections") {
+                body = R"([{"id":"cn_1","kind":"github","name":"Work","account":"acme","ready":true}])";
+                return true;
+            }
+            if (r.path == "/presets" || r.path == "/settings/advisor") { body = "{}"; return true; }
+            if (r.path == "/connections/cn_1/repos") {
+                const QString q = QUrlQuery(r.query).queryItemValue("q").toLower();
+                QJsonArray list;
+                for (const QString &repo : {QString("one"), QString("one-two"), QString("two")}) {
+                    const QString full = "o/" + repo;
+                    if (q.isEmpty() || full.toLower().contains(q))
+                        list.append(QJsonObject{{"name", repo}, {"full_name", full}, {"private", false}, {"url", QString("https://example.com/%1.git").arg(repo)}});
+                }
+                body = QJsonDocument(list).toJson();
+                return true;
+            }
+            return false;
+        };
+        MockGitHost &mhost = host;
+        QmlHarness h(1000, 880, mhost.url());
+        Markdown md(&h.theme);
+        PreviewSandbox preview;
+        h.view.rootContext()->setContextProperty("markdown", &md);
+        h.view.rootContext()->setContextProperty("preview", &preview);
+        h.backend.m_projectId = "pj";
+        h.backend.m_project = {
+            {"id", "pj"}, {"name", "demo"},
+            {"repos", QVariantList{QVariantMap{{"name", "already"}, {"url", "https://example.com/already.git"}, {"conn", "cn_1"}}}},
+        };
+        QVERIFY2(h.load("import QtQuick\nItem { width: 1000; height: 880; ProjectDialog { objectName: \"pd\" } }"), qPrintable(h.warnings.join("\n")));
+        h.backend.setEngine(h.view.engine());
+        QObject *pd = h.find("pd");
+        QVERIFY(pd);
+        QMetaObject::invokeMethod(pd, "openFor", Q_ARG(QVariant, true));
+        QTest::qWait(50);
+        QObject *picker = pd->findChild<QObject *>("repoPicker");
+        QVERIFY(picker);
+        QMetaObject::invokeMethod(picker, "open");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 3, 5000);
+        // the filter stays and a repo is added: the check and the filter are in the picture
+        QObject *search = h.find("repoSearch");
+        QVERIFY(search);
+        h.click(qobject_cast<QQuickItem *>(search));
+        h.type("one");
+        QTRY_COMPARE_WITH_TIMEOUT(h.eval(picker, "repos.length").toInt(), 2, 5000);
+        QList<QQuickItem *> rows = itemsNamed(h.view.contentItem(), "repoRow");
+        QVERIFY(rows.size() >= 2);
+        h.click(rows.first()); // o/one
+        QTRY_VERIFY_WITH_TIMEOUT(h.eval(picker, "addedUrls.indexOf('https://example.com/one') >= 0").toBool(), 5000);
+        // hover the corner close button
+        QList<QQuickItem *> closeBtns = itemsNamed(h.view.contentItem(), "pickerClose");
+        QVERIFY(!closeBtns.isEmpty());
+        QQuickItem *btn = closeBtns.first();
+        const QPoint at = btn->mapToScene(QPointF(btn->width() / 2, btn->height() / 2)).toPoint();
+        QTest::mouseMove(&h.view, at);
+        QTest::qWait(200);
+        h.shot("picker-close-hover");
+        // the hit area is a little bigger than the visual: the corner's outer ring is covered
+        QTest::mouseMove(&h.view, QPoint(at.x() - 10, at.y() - 18));
+        QTest::qWait(150);
+        h.shot("picker-close-hover-edge");
+        QTest::mouseClick(&h.view, Qt::LeftButton, {}, at);
+        QCOMPARE(h.eval(picker, "opened").toBool(), false); // (the X closes the picker)
+        QStringList bad;
+        for (const QString &w : h.warnings)
+            if (!w.contains("Connection refused")) bad << w;
+        QVERIFY2(bad.isEmpty(), qPrintable(bad.join("\n")));
+    }
+
     // Opt-in pictures of Project settings in states a live server rarely shows (SB_SHOTS: the
     // folder, with SB_STATE_SHOTS set): a failed build with its log, secrets, a repository the
     // policy refuses, an allowlist with presets, labels no machine has, automations, unsaved
